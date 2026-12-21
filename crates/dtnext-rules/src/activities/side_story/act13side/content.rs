@@ -298,9 +298,7 @@ fn records<'a>(row: Record<'a>, field: &str) -> RuleResult<Vec<(&'a str, Record<
 }
 
 fn strings(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
-    let Some(list) = row.list(field) else {
-        return Ok(Vec::new());
-    };
+    let list = some_or!(row.list(field), return Ok(Vec::new()));
     (0..list.len())
         .map(|index| {
             list.str(index)

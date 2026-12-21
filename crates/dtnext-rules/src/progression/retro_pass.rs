@@ -27,9 +27,7 @@ pub fn retro_pass_reward(
     let value: serde_json::Value = dtnext_json::from_slice(&bytes)
         .map_err(|_| RuleError::internal("retro partition JSON is malformed"))?;
     let object = value.as_object().or_internal("retro partition root must be an object")?;
-    let Some(permissions) = object.get("rewardPerm") else {
-        return Ok(Vec::new());
-    };
+    let permissions = some_or!(object.get("rewardPerm"), return Ok(Vec::new()));
     let permissions = permissions.as_array().or_internal("retro.rewardPerm must be a string array")?;
     RuleError::internal_if(
         permissions.iter().any(|value| !value.is_string()),
@@ -41,18 +39,14 @@ pub fn retro_pass_reward(
     if !permitted {
         return Ok(Vec::new());
     }
-    let Some(retro) = package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id) else {
-        return Ok(Vec::new());
-    };
+    let retro = some_or!(package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id), return Ok(Vec::new()));
     let linked = retro
         .list("LinkedActId")
         .is_some_and(|ids| (0..ids.len()).any(|index| ids.str(index) == Some(activity_id)));
     if !linked {
         return Ok(Vec::new());
     }
-    let Some(activity) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id) else {
-        return Ok(Vec::new());
-    };
+    let activity = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id), return Ok(Vec::new()));
     if activity.bool("IsReplicate") != Some(true)
         || !act9d0::is_activity(package, activity_id)
         || !act9d0::rewarding(package, activity_id, now)

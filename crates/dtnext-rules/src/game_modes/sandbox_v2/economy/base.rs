@@ -108,9 +108,7 @@ fn upgrade_progress(ctx: &Context<'_>, next: &Value) -> Result<Vec<[i64; 2]>> {
                     .context("sandbox V2 base condition has no building")?;
                 values(&home_stage(ctx)["building"])
                     .filter(|building| {
-                        let Some(placed) = building["key"].as_str() else {
-                            return false;
-                        };
+                        let placed = some_or!(building["key"].as_str(), return false);
                         number(&building["hpRatio"]) > 0
                             && (placed == id
                                 || ctx.data["itemTrapData"][placed]["minLevelItemId"].as_str()

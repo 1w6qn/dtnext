@@ -30,15 +30,10 @@ pub(crate) fn trade_control_ceiling(
         if fixed.contains(&inst) || allowed.is_some_and(|current| !current.contains(&inst)) {
             continue;
         }
-        let path = |field| ["troop", "chars", key.as_str(), field];
-        let id = state.get_str(&path("charId"))?;
-        let level = state.get_i64(&path("level")).unwrap_or(1);
-        let phase = state.get_i64_or_zero(&path("evolvePhase"));
+        let operator = Operator::read(state, &key)?;
         let mut local = 0.0;
         let mut gain = [0.0_f64; 3];
-        for buff in
-            active_buffs_with_slot_selection(package, &id, level, phase, "CONTROL", false, true)
-        {
+        for buff in operator.buffs(package, "CONTROL", false, true) {
             let family = buff_group_key(&buff.buff_id);
             let desc = &buff.description;
             let (index, speed) = match family {
@@ -309,19 +304,12 @@ pub(crate) fn manufacture_control_ceiling(
         if excluded.contains(&inst) || power_staff.contains(&inst) {
             continue;
         }
-        let Some(id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
-            continue;
-        };
-        let level = state
-            .get_i64(&["troop", "chars", &key, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
-        let buffs =
-            active_buffs_with_slot_selection(package, &id, level, phase, "CONTROL", false, true);
+        let Some(operator) = Operator::read(state, &key) else { continue };
+        let buffs = operator.buffs(package, "CONTROL", false, true);
         if !buffs.is_empty() {
             active.insert(inst, buffs);
         }
-        members.push((inst, id));
+        members.push((inst, operator.id));
     }
     members.sort_unstable_by_key(|(inst, _)| *inst);
     let projection = control_projection_from_active(

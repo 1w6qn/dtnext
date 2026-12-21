@@ -196,27 +196,16 @@ pub(super) fn seed(
             if !ordinary_operator_offer(row, now) {
                 continue;
             }
-            let Some(id) = row["goodId"].as_str() else {
-                continue;
-            };
-            let Some(operator) = row["item"]["id"].as_str() else {
-                continue;
-            };
+            let id = some_or!(row["goodId"].as_str(), continue);
+            let operator = some_or!(row["item"]["id"].as_str(), continue);
             if !draft
                 .get_i64(&["dexNav", "character", operator, "charInstId"])
                 .is_some_and(|id| id > 0)
             {
                 continue;
             }
-            let Some(limit) = row["availCount"]
-                .as_i64()
-                .filter(|count| (1..=8).contains(count))
-            else {
-                continue;
-            };
-            let Some(price) = row["price"].as_i64().filter(|price| *price > 0) else {
-                continue;
-            };
+            let limit = some_or!(row["availCount"].as_i64().filter(|count| (1..=8).contains(count)), continue);
+            let price = some_or!(row["price"].as_i64().filter(|price| *price > 0), continue);
             let store = store_key(kind);
             let count = limit.saturating_sub(bought_count(&mut draft, store, id));
             if count <= 0 {

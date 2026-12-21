@@ -58,9 +58,7 @@ fn load_constants(package: Option<&Package>) -> LaborConstants {
 }
 
 fn control_level(state: &mut PlayerState) -> i64 {
-    let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
-        return 0;
-    };
+    let slots = some_or!(state.object_keys(&["building", "roomSlots"]), return 0);
     let mut level = 0;
     for slot in slots {
         let room = state

@@ -1,10 +1,10 @@
+use super::Event;
 use dtnext_rules_core::prelude::*;
 use super::{
     activity_state, activity_window, checkin_window, game_day_key,
-    json_rewards, orundum_receipt, require_dyn_act_config, require_type,
+    json_reward, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
-use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 use crate::random;
 
 const PRAY: &str = "PRAY_ONLY";
@@ -96,12 +96,11 @@ fn pray_choices(
 
 pub(super) fn pray_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
+    event: Event<'_>,
     pray_array: Option<&[Option<i64>]>,
     mut seed: u64,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id: activity_id } = event;
     require_type(package, activity_id, PRAY)?;
     pray_window(package, activity_id, now)?;
     let config = require_dyn_act_config(package, activity_id)?;
@@ -135,14 +134,7 @@ pub(super) fn pray_claim(
     let (best_amount, best_index) = best;
     let extra = i64::from(best_amount < PRAY_BONUS_THRESHOLD);
 
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        activity_id,
-        &[RewardBundle::new("4003", best_amount, "DIAMOND_SHD")],
-        None,
-    )?;
+    let items = event.grant_orundum(state, best_amount)?;
     activity.extend([
         ("lastTs".into(), Value::from(now)),
         ("extraCount".into(), Value::from(extra)),
@@ -207,10 +199,9 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
 
 pub(super) fn unique_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
+    event: Event<'_>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id: activity_id } = event;
     require_type(package, activity_id, UNIQUE)?;
     activity_window(package, activity_id, now)?;
     let path = ["activity", UNIQUE, activity_id, "reward"];
@@ -223,37 +214,15 @@ pub(super) fn unique_claim(
     let config = require_dyn_act_config(package, activity_id)?;
     let rows = config
         .field_array("itemList").filter(|rows| !rows.is_empty()).or_internal("唯一登录缺少奖励配置")?;
-    let configured_items = rows
-        .iter()
-        .map(|row| row.get("rewardItem").cloned().unwrap_or(Value::Null))
-        .collect::<Vec<_>>();
-    let rewards = json_rewards(package, &Value::Array(configured_items))?;
-    let rewards = rewards
-        .into_iter()
-        .zip(rows)
+    let rewards = rows.iter().map(|row| json_reward(package, &row["rewardItem"]))
+        .collect::<RuleResult<Vec<_>>>()?;
+    let rewards = rewards.into_iter().zip(rows)
         .filter_map(|(reward, row)| {
-            let need_storage_check = row["needStorageCheck"].as_bool().unwrap_or(false);
-            (!need_storage_check || !has_reward_item(state, &reward)).then_some(reward)
+            let check = row["needStorageCheck"].as_bool().unwrap_or_default();
+            (!check || !has_reward_item(state, &reward)).then_some(reward)
         })
         .collect::<Vec<_>>();
-    let mut items = Vec::new();
-    for reward in &rewards {
-        let batch = std::slice::from_ref(reward);
-        match reward.item_type.as_str() {
-            "CHAR" => {
-                items.extend(grant_rewards_with_chars(state, package, now, batch)?.reward_items)
-            }
-            "ITEM_PACK" | "MAGAZINE_LEAF" | "STICKER" => {
-                let granted = crate::grant::gallery::grant_bundles(state, package, now, batch)?;
-                items.extend(granted.iter().map(|item| item.to_json()));
-            }
-            _ => {
-                let granted =
-                    grant_activity_rewards(state, package, now, activity_id, batch, None)?;
-                items.extend(granted.iter().map(|item| item.to_json()));
-            }
-        }
-    }
+    let items = event.grant_login(state, &rewards, None)?;
     state.set_i64(&path, 0)?;
-    Ok(Map::from_iter([("reward".into(), Value::Array(items))]))
+    Ok(Map::from_iter([("reward".into(), items)]))
 }

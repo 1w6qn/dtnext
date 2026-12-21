@@ -23,9 +23,7 @@ pub(crate) fn settle_act42d0_medals(
             continue;
         }
         let previous = saved_progress(state, id);
-        let Some((progress, target)) = battle.progress(state, def, previous) else {
-            continue;
-        };
+        let (progress, target) = some_or!(battle.progress(state, def, previous), continue);
         let progress = progress.min(target);
         if target <= 0 || progress <= previous {
             continue;

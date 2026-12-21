@@ -88,13 +88,7 @@ pub(crate) fn grant_points(
     now: i64,
     reward: &RewardBundle,
 ) -> RuleResult<Option<Vec<GrantedItem>>> {
-    let Some(id) = reward
-        .id
-        .strip_suffix("_token_cap")
-        .filter(|id| is_activity(package, id))
-    else {
-        return Ok(None);
-    };
+    let id = some_or!(reward.id.strip_suffix("_token_cap").filter(|id| is_activity(package, id)), return Ok(None));
     let season = content::load(package, id)?;
     if !(season.start..=season.reward_end).contains(&now) {
         return Ok(Some(Vec::new()));
@@ -194,11 +188,11 @@ pub(crate) fn deliver_like(
 ) -> RuleResult {
     let id = string(like, "activityId")?;
     let season = content::load(package, id)?;
-    if string(like, "partnerUid")? != uid || string(like, "sourceUid")? == uid
-        || !(season.start..=season.reward_end).contains(&sent_at)
-    {
-        return Err(RuleError::bad_request("无效的促融共竞点赞记录"));
-    }
+    RuleError::reject_if(
+        string(like, "partnerUid")? != uid || string(like, "sourceUid")? == uid
+            || !(season.start..=season.reward_end).contains(&sent_at),
+        "无效的促融共竞点赞记录",
+    )?;
     season::check_entry(state)?;
     season::ensure(state, &season)?;
     if (season.start..=season.reward_end).contains(&now) {
@@ -265,8 +259,18 @@ fn reverse_open(state: &mut PlayerState, season: &Season) -> bool {
         .sum::<i64>() >= number(cond, "RequireStarCnt")
 }
 
+impl Season {
+    fn buff_path(&self, field: &'static str) -> [&str; 6] {
+        ["activity", FAMILY, &self.id, "troop", "buff", field]
+    }
+
+    fn collection_path(&self, group: &'static str, field: &'static str) -> [&str; 6] {
+        ["activity", FAMILY, &self.id, "collection", group, field]
+    }
+}
+
 fn buff_coin(state: &mut PlayerState, season: &Season) -> i64 {
-    state.get_i64_or_zero(&["activity", FAMILY, &season.id, "troop", "buff", "coin"])
+    state.get_i64_or_zero(&season.buff_path("coin"))
 }
 
 fn unlock_status(state: &mut PlayerState, season: &Season, now: i64) -> Value {
@@ -392,12 +396,12 @@ fn admission(
         let option = &args["option"];
         let selected = list(option, "modeList")?;
         let modes: BTreeSet<_> = selected.iter().filter_map(Value::as_str).collect();
-        if modes.is_empty()
-            || modes.len() != selected.len()
-            || modes.iter().any(|mode| !stages.contains_key(mode))
-        {
-            return Err(RuleError::bad_request("匹配项目不可用"));
-        }
+        RuleError::reject_if(
+            modes.is_empty()
+                || modes.len() != selected.len()
+                || modes.iter().any(|mode| !stages.contains_key(mode)),
+            "匹配项目不可用",
+        )?;
         let mentor = number(option, "mentorType");
         let reverse = number(option, "reverse");
         RuleError::reject_if(!(0..=2).contains(&mentor) || !(0..=1).contains(&reverse), "无效的匹配身份或互选设置")?;

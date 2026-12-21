@@ -121,18 +121,18 @@ impl Reading {
         if !balance_changed && !time_changed && !self.save_period {
             return Ok(());
         }
-        let mut candidate = state.fork();
-        if balance_changed {
-            candidate.wallet_set(WalletCurrency::Ap, clock.balance)?;
-        }
-        if time_changed {
-            candidate.set_i64(AT, clock.at)?;
-        }
-        if self.save_period {
-            ext_set_i64(&mut candidate, PERIOD, clock.period)?;
-        }
-        *state = candidate;
-        Ok(())
+        state.try_update(|candidate| {
+            if balance_changed {
+                candidate.wallet_set(WalletCurrency::Ap, clock.balance)?;
+            }
+            if time_changed {
+                candidate.set_i64(AT, clock.at)?;
+            }
+            if self.save_period {
+                ext_set_i64(candidate, PERIOD, clock.period)?;
+            }
+            Ok(())
+        })
     }
 }
 

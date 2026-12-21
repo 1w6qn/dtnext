@@ -1,3 +1,5 @@
+use crate::execution::Operation;
+use crate::player_ops::building::{BuildRoom, CleanRoomSlot, CompleteUpgradeRoom, DegradeRoom, UpgradeRoom};
 use crate::{persist, ShardError, ShardWorker};
 use dtnext_ops::building_room::{EditError as Error, EditResult, EditRoom, RoomAction};
 use dtnext_rules::{base_inspection, construction};
@@ -31,16 +33,17 @@ impl ShardWorker {
         if (state, level, room) != (edit.expected_state, edit.expected_level, edit.expected_room.as_str()) {
             return Err(Error::Conflict);
         }
+        let room_slot_id = id.to_owned();
         let result = match &edit.action {
-            RoomAction::Clean if state == -1 => self.clean_room_slot(uid, now, id).map(drop),
+            RoomAction::Clean if state == -1 => CleanRoomSlot { room_slot_id }.run(self, uid, now).map(drop),
             RoomAction::Build { room } if state == 0 && valid(room) && room != "NONE" =>
-                self.build_room(uid, now, id, room).map(drop),
+                BuildRoom { room_slot_id, room_id: room.clone() }.run(self, uid, now).map(drop),
             RoomAction::Upgrade if state == 2 && level > 0 =>
-                self.upgrade_room(uid, now, id, level + 1).map(drop),
+                UpgradeRoom { room_slot_id, target_level: level + 1 }.run(self, uid, now).map(drop),
             RoomAction::Finish if state == 1 && level > 0 =>
-                self.complete_upgrade_room(uid, now, id, level).map(drop),
+                CompleteUpgradeRoom { room_slot_id, target_level: level }.run(self, uid, now).map(drop),
             RoomAction::Downgrade if state == 2 && level > 1 =>
-                self.degrade_room(uid, now, id, Some(level)).map(drop),
+                DegradeRoom { room_slot_id, target_level: Some(level) }.run(self, uid, now).map(drop),
             RoomAction::Demolish if state == 2 && level == 1 && base_inspection::REMOVABLE.contains(&room) =>
                 self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_DEMOLISH_ROOM, |staged, package| {
                     construction::apply_timed_change(

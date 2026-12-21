@@ -1,36 +1,120 @@
 use super::*;
 
 // 已完成成就只保留达成标记，内容表阈值只能证明进度下界。
-fn sandbox_v3_achievement(
-    ctx: &mut Ctx,
-    state: &mut PlayerState,
-    theme: &str,
-    achieve: &str,
-    complete_threshold: i64,
-) -> Option<i64> {
-    let topic = ctx.sandbox_v3_topic(state, theme)?;
-    let collect = topic.get("collect");
-    let done = collect
-        .and_then(|collect| collect.get("complete"))
-        .and_then(|complete| complete.get("achievement"))
-        .and_then(Value::as_array)
-        .is_some_and(|list| {
-            list.iter()
-                .filter_map(Value::as_str)
-                .any(|id| id == achieve)
-        });
-    if done {
-        return Some(complete_threshold);
+fn achievement(topic: &Value, id: &str, threshold: i64) -> Option<i64> {
+    let collect = &topic["collect"];
+    if collect["complete"]["achievement"].array_items().any(|item| item.as_str() == Some(id)) {
+        return Some(threshold);
     }
-    let cur = collect
-        .and_then(|collect| collect.get("pending"))
-        .and_then(|pending| pending.get("achievement"))
-        .and_then(|achievement| achievement.get(achieve))
-        .and_then(Value::as_array)
-        .and_then(|pair| pair.first())
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    (cur > 0).then_some(cur)
+    let progress = collect["pending"]["achievement"][id][0].i64_or_zero();
+    (progress > 0).then_some(progress)
+}
+
+fn dungeon_count(state: &mut PlayerState, theme: &str, key: &str, min_level: i64) -> Option<i64> {
+    let counts = state.get(&[ext::EXT, "sandboxV3", theme, key])?;
+    Some(counts.as_object()?.iter()
+        .filter(|(id, _)| id.parse::<i64>().is_ok_and(|level| level >= min_level))
+        .map(|(_, value)| value.i64_or_zero())
+        .fold(0i64, i64::saturating_add))
+}
+
+fn difficulty_level(id: &str) -> Option<i64> {
+    id.rsplit('_').next()?.parse().ok()
+}
+
+// 导入档只能从兽栏和仓库推导捕获数下界，两者可能与新捕捉记录重叠。
+fn caught_animals(state: &mut PlayerState, theme: &str, ids: &str) -> i64 {
+    let wanted: Vec<_> = ids.split(';').filter(|id| !id.is_empty()).collect();
+    let matches = |id: &str| wanted.is_empty() || wanted.contains(&id);
+    let mut caught = 0i64;
+    let nodes = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "main", "stage", "node"]);
+    for (_, node) in nodes.into_iter().flatten() {
+        let Some(Value::Array(animals)) = node.get_value("animal") else { continue };
+        for enemy in animals.iter().flat_map(|animal| animal["enemy"].array_items()) {
+            if matches(enemy["id"].str_or_empty()) {
+                caught += enemy["count"].i64_or_zero();
+            }
+        }
+    }
+    let book = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "build", "animal"]);
+    for (id, count) in book.into_iter().flatten() {
+        if matches(id) {
+            caught += count.as_i64().unwrap_or(0);
+        }
+    }
+    let recorded = state.object_rows(&[ext::EXT, "medal", "sandboxV2Catches", theme])
+        .into_iter().flatten()
+        .filter(|(id, _)| matches(id))
+        .filter_map(|(_, count)| count.as_i64())
+        .fold(0i64, i64::saturating_add);
+    caught.max(recorded)
+}
+
+fn sandbox_v2(
+    state: &mut PlayerState,
+    template: &str,
+    theme: &str,
+    param: &[String],
+) -> Option<(i64, i64)> {
+    let arg = param.get(1).map_or("", String::as_str);
+    let target = match template {
+        "Sbv2FinishQuest" if arg.is_empty() => return None,
+        "Sbv2FinishQuest" | "Sbv2PlaceBuilding" | "Sbv2PassRiftLevel" => 1,
+        "Sbv2SurviveDays" => positive_param(param, 2)?,
+        _ => positive_param(param, 1)?,
+    };
+    let topic = state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+    let progress = match template {
+        "Sbv2UpgradeBase" => topic.member("base").and_then(|base| base.get_i64("baseLv")).unwrap_or(0),
+        "Sbv2FinishQuest" => {
+            // V2 的 quest.complete 保存任务行 ID，必须精确匹配。
+            let done = topic.member("quest").and_then(|quest| quest.get_value("complete"))
+                .is_some_and(|list| list.array_items().any(|item| item.as_str() == Some(arg)));
+            i64::from(done)
+        }
+        "Sbv2UnlockCook" => topic.member("cook")
+            .and_then(|cook| cook.member("book")?.field_count()).unwrap_or(0) as i64,
+        "Sbv2PlaceBuilding" => {
+            let placed = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "main", "stage", "node"])
+                .is_some_and(|mut nodes| nodes.any(|(_, node)| {
+                    node.get_value("building").is_some_and(|list| {
+                        list.array_items().any(|item| arg.is_empty() || item["key"].str_or_empty() == arg)
+                    })
+                }));
+            i64::from(placed)
+        }
+        "Sbv2PassRiftLevel" => {
+            // 百变陌域与狩猎陌域各有难度体系，同级狩猎通关不能计入。
+            let need = difficulty_level(arg);
+            let done = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "riftInfo", "difficultyLvMax"])
+                .is_some_and(|mut levels| levels.any(|(id, level)| {
+                    id.starts_with("random_dungeon_")
+                        && need.is_none_or(|need| level.as_i64().is_some_and(|level| level >= need))
+                }));
+            i64::from(done)
+        }
+        "Sbv2CatchAnimal" => caught_animals(state, theme, param.get(2).map_or("", String::as_str)),
+        "Sbv2UnlockTech" | "Sbv2KillBoss" => {
+            let (group, key) = if template == "Sbv2UnlockTech" { ("tech", "unlock") } else { ("base", "bossKill") };
+            topic.member(group).and_then(|row| row.get_value(key))
+                .map_or(0, |list| list.array_items().len() as i64)
+        }
+        "Sbv2SurviveDays" => {
+            // 只有当前险途局的 main.game.day 能与历史最佳天数比较。
+            let best = topic.member("challenge")
+                .and_then(|challenge| challenge.member("best")?.get_i64("day")).unwrap_or(0);
+            let running = if arg == "challenge"
+                && topic.member("status").and_then(|status| status.get_value("isChallenge")) == Some(Value::Bool(true))
+            {
+                topic.member("main").and_then(|main| main.member("game")?.get_i64("day")).unwrap_or(0)
+            } else {
+                0
+            };
+            best.max(running)
+        }
+        _ => return None,
+    };
+    Some((progress, target))
 }
 
 pub(super) fn sandbox_progress(
@@ -39,373 +123,63 @@ pub(super) fn sandbox_progress(
     template: &str,
     param: &[String],
 ) -> Option<(i64, i64)> {
-    match template {
-        "Sbv2BattleFinishWithChar" | "Sbv2PassRiftCount" => {
-            let index = if template == "Sbv2BattleFinishWithChar" { 2 } else { 1 };
-            progress_pair(counter_progress(&ctx.baselines, state, template, param, param_num(param, index, 0))?)
+    if template == "Sbv3DungeonKillEnemyType" {
+        if param.get(2)? != "BOSS" {
+            return None;
         }
-        "Sbv2UpgradeBase" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let topic = state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let level = topic.member("base").and_then(|base| base.get_i64("baseLv")).unwrap_or(0);
-            Some((level, target))
-        }
-        "Sbv2FinishQuest" => {
-            // V2 的 quest.complete 保存任务行 ID，必须精确匹配。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let cond = param.get(1).map(String::as_str).unwrap_or("");
-            if theme.is_empty() || cond.is_empty() {
-                return None;
-            }
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let done = state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme, "quest", "complete"])
-                .as_ref().and_then(Value::as_array)
-                .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(cond)));
-            Some((i64::from(done), 1))
-        }
-        "Sbv2UnlockCook" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let count = state.object_len(&["sandboxPerm", "template", "SANDBOX_V2", theme, "cook", "book"])
-                .unwrap_or(0) as i64;
-            Some((count, target))
-        }
-        "Sbv2PlaceBuilding" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let building_id = param.get(1).map(String::as_str).unwrap_or("");
-            if theme.is_empty() {
-                return None;
-            }
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let placed = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "main", "stage", "node"])
-                .is_some_and(|mut nodes| nodes.any(|(_, node)| {
-                    node.get_value("building").as_ref().and_then(Value::as_array).is_some_and(|list| {
-                        list.iter().any(|item| {
-                            let key = item.field_str("key").unwrap_or("");
-                            building_id.is_empty() || key == building_id
-                        })
-                    })
-                }));
-            Some((i64::from(placed), 1))
-        }
-        "Sbv2PassRiftLevel" => {
-            // 百变陌域与狩猎陌域各有难度体系，同级狩猎通关不能计入。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let difficulty = param.get(1).map(String::as_str).unwrap_or("");
-            if theme.is_empty() {
-                return None;
-            }
-            let need = difficulty
-                .rsplit("_")
-                .next()
-                .and_then(|tail| tail.parse::<i64>().ok());
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let done = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "riftInfo", "difficultyLvMax"])
-                .is_some_and(|mut levels| levels.any(|(id, level)| {
-                    id.starts_with("random_dungeon_")
-                        && need.is_none_or(|need| level.as_i64().is_some_and(|level| level >= need))
-                }));
-            Some((i64::from(done), 1))
-        }
-        "Sbv2CatchAnimal" => {
-            // 导入档只能从兽栏和仓库推导捕获数下界，两者可能与新捕捉记录重叠。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let wanted: Vec<&str> = param
-                .get(2)
-                .map(String::as_str)
-                .unwrap_or("")
-                .split(";")
-                .filter(|id| !id.is_empty())
-                .collect();
-            let in_wanted = |id: &str| wanted.is_empty() || wanted.contains(&id);
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let mut caught = 0i64;
-            if let Some(nodes) = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "main", "stage", "node"]) {
-                for (_, node) in nodes {
-                    let Some(Value::Array(animals)) = node.get_value("animal") else {
-                        continue;
-                    };
-                    for animal in animals {
-                        let Some(enemies) = animal.field_array("enemy") else {
-                            continue;
-                        };
-                        for enemy in enemies {
-                            let id = enemy.field_str("id").unwrap_or("");
-                            if !in_wanted(id) {
-                                continue;
-                            }
-                            caught += enemy.field_i64("count").unwrap_or(0);
-                        }
-                    }
-                }
-            }
-            if let Some(book) = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "build", "animal"]) {
-                for (id, count) in book {
-                    if in_wanted(id) {
-                        caught += count.as_i64().unwrap_or(0);
-                    }
-                }
-            }
-            let recorded = state.object_rows(&[ext::EXT, "medal", "sandboxV2Catches", theme])
-                .into_iter().flatten()
-                .filter(|(id, _)| in_wanted(id))
-                .filter_map(|(_, count)| count.as_i64())
-                .fold(0i64, i64::saturating_add);
-            Some((caught.max(recorded), target))
-        }
-        "Sbv2UnlockTech" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let count = state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme, "tech", "unlock"])
-                .as_ref().and_then(Value::as_array).map_or(0, |items| items.len() as i64);
-            Some((count, target))
-        }
-        "Sbv2SurviveDays" => {
-            // summary 仅是镜像，只有当前险途局的 main.game.day 能与历史最佳天数比较。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let mode = param.get(1).map(String::as_str).unwrap_or("");
-            let target = param_num(param, 2, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let topic = state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let history_best = topic.member("challenge")
-                .and_then(|challenge| challenge.member("best")?.get_i64("day"))
-                .unwrap_or(0);
-            let running = if mode == "challenge"
-                && topic.member("status").and_then(|status| status.get_value("isChallenge")) == Some(Value::Bool(true))
-            {
-                topic.member("main")
-                    .and_then(|main| main.member("game")?.get_i64("day"))
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            Some((history_best.max(running), target))
-        }
-        "Sbv2KillBoss" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
-            let count = state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme, "base", "bossKill"])
-                .as_ref().and_then(Value::as_array).map_or(0, |items| items.len() as i64);
-            Some((count, target))
-        }
-        "Sbv3BaseUpgrade" => {
-            // 未进局时 summary.baseLv 可能已为 1，官服勋章仍为 0，须以主题档为准。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let level = ctx.sandbox_v3_topic(state, theme)
-                .and_then(|topic| {
-                    topic
-                        .get("base")
-                        .and_then(|base| base.get("level"))
-                        .and_then(Value::as_i64)
-                })
-                .unwrap_or(0);
-            Some((level.max(0), target))
-        }
+        let target = positive_param(param, 3)?;
+        let count = dungeon_count(state, param.first()?, "dungeonBossKills", param_num(param, 1, 0))?;
+        return Some((count, target));
+    }
+    let theme = required_param(param, 0)?;
+    if template.starts_with("Sbv2") {
+        return sandbox_v2(state, template, theme, param);
+    }
+    let target = match template {
+        "Sbv3QuestFinish" => 1,
+        "Sbv3DeployBuilding" if param.get(1)? != "DECORATION" => return None,
+        "Sbv3DeployBuilding" => positive_param(param, 2)?,
+        _ => positive_param(param, 1)?,
+    };
+    let topic = ctx.sandbox_v3_topic(state, theme);
+    let progress = match template {
+        // 未进局时 summary.baseLv 可能已为 1，官服勋章仍为 0，须以主题档为准。
+        "Sbv3BaseUpgrade" => topic.map_or(0, |topic| topic["base"]["level"].i64_or_zero().max(0)),
         "Sbv3QuestFinish" => {
-            // V3 的 quest.complete 可存任务线 ID，例如 mainline4_7 属于 mainline4。兼容直接记录的任务 ID。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let quest = param.get(1).map(String::as_str).unwrap_or("");
-            if theme.is_empty() || quest.is_empty() {
-                return None;
-            }
-            let line = quest
-                .rsplit_once('_')
+            // V3 的 quest.complete 可存任务线 ID，例如 mainline4_7 属于 mainline4。
+            let quest = required_param(param, 1)?;
+            let line = quest.rsplit_once('_')
                 .filter(|(_, tail)| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
-                .map(|(line, _)| line)
-                .unwrap_or(quest);
-            let topic = ctx.sandbox_v3_topic(state, theme)?;
-            let group = topic.get("quest");
-            let complete_done = group
-                .and_then(|group| group.get("complete"))
-                .and_then(Value::as_array)
-                .is_some_and(|list| {
-                    list.iter()
-                        .filter_map(Value::as_str)
-                        .any(|id| id == quest || id == line)
-                });
-            let pending_done = group
-                .and_then(|group| group.get("pending"))
-                .and_then(Value::as_array)
-                .is_some_and(|list| {
-                    list.iter().any(|item| {
-                        item.field_str("id") == Some(quest)
-                            && item.field_i64("state").unwrap_or(0) >= 1
-                    })
-                });
-            Some((i64::from(complete_done || pending_done), 1))
+                .map_or(quest, |(line, _)| line);
+            let group = &topic?["quest"];
+            let completed = group["complete"].array_items().filter_map(Value::as_str)
+                .any(|id| id == quest || id == line);
+            let pending = group["pending"].array_items().any(|item| {
+                item.field_str("id") == Some(quest) && item["state"].i64_or_zero() >= 1
+            });
+            i64::from(completed || pending)
         }
-        "Sbv3BattleTaskCount" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let progress = sandbox_v3_achievement(ctx, state, theme, "achieve_3_26", 50)?;
-            Some((progress, target))
-        }
-        "Sbv3DungeonKillEnemyType" => {
-            let theme = param.first()?.as_str();
-            let min_level = param_num(param, 1, 0);
-            let target = param_num(param, 3, 0);
-            if param.get(2)?.as_str() != "BOSS" || target <= 0 {
-                return None;
-            }
-            let progress = state.get(&["dnExt", "sandboxV3", theme, "dungeonBossKills"])?;
-            let count = progress.as_object()?.iter()
-                .filter(|(key, _)| key.parse::<i64>().is_ok_and(|level| level >= min_level))
-                .map(|(_, value)| value.i64_or_zero())
-                .fold(0i64, i64::saturating_add);
-            Some((count, target))
-        }
-        "Sbv3ElectricScore" => {
-            // param = [主题, 产能]；getMethod「能源产能达到 3000」。
-            // 产能进度保存在主题成就，完成阈值为 4000。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let progress = sandbox_v3_achievement(ctx, state, theme, "achieve_2_3", 4000)?;
-            Some((progress, target))
-        }
-        "Sbv3GainCookbook" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let topic = ctx.sandbox_v3_topic(state, theme)?;
-            let count = topic
-                .get("inventory")
-                .and_then(|inventory| inventory.get("cookbook"))
-                .and_then(Value::as_array)
-                .map(|list| list.len() as i64)
-                .unwrap_or(0);
-            Some((count, target))
-        }
-        "Sbv3ClearDebris" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let topic = ctx.sandbox_v3_topic(state, theme)?;
-            let count = topic
-                .get("base")
-                .and_then(|base| base.get("debris"))
-                .and_then(Value::as_array)
-                .map(|list| list.len() as i64)
-                .unwrap_or(0);
-            Some((count, target))
-        }
+        "Sbv3BattleTaskCount" => achievement(topic?, "achieve_3_26", 50)?,
+        "Sbv3ElectricScore" => achievement(topic?, "achieve_2_3", 4000)?,
+        "Sbv3GainCookbook" => topic?["inventory"]["cookbook"].array_items().len() as i64,
+        "Sbv3ClearDebris" => topic?["base"]["debris"].array_items().len() as i64,
+        "Sbv3TechUnlock" => topic?["tech"]["unlock"].array_items().len() as i64,
         "Sbv3DeployBuilding" => {
-            // base.building 按物品 ID 分组，每个坐标条目对应一座建筑。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let kind = param.get(1).map(String::as_str).unwrap_or("");
-            let target = param_num(param, 2, 0);
-            if theme.is_empty() || target <= 0 || kind != "DECORATION" {
-                return None;
-            }
             let prefix = format!("{theme}_building_base_decoration");
-            let topic = ctx.sandbox_v3_topic(state, theme)?;
-            let count = topic
-                .get("base")
-                .and_then(|base| base.get("building"))
-                .and_then(Value::as_object)
-                .map(|building| {
-                    let mut hits = 0i64;
-                    for (id, entries) in building {
-                        if id.starts_with(&prefix) {
-                            hits += entries.as_array().map_or(0, |entries| entries.len() as i64);
-                        }
-                    }
-                    hits
-                })
-                .unwrap_or(0);
-            Some((count, target))
+            topic?["base"]["building"].object_entries()
+                .filter(|(id, _)| id.starts_with(&prefix))
+                .map(|(_, entries)| entries.array_items().len() as i64)
+                .sum()
         }
         "Sbv3PassDungeon" => {
             // 导入档只能推断难度通关下界，新局另计实际完成次数。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let min_level = param
-                .get(2)
-                .and_then(|value| value.parse::<i64>().ok())
-                .unwrap_or(0);
-            let topic = ctx.sandbox_v3_topic(state, theme)?;
-            let mut cleared = 0i64;
-            if let Some(map) = topic
-                .get("dungeon")
-                .and_then(|dungeon| dungeon.get("difficulty"))
-                .and_then(Value::as_object)
-            {
-                for (id, entry) in map {
-                    let level = id
-                        .rsplit("_")
-                        .next()
-                        .and_then(|tail| tail.parse::<i64>().ok())
-                        .unwrap_or(min_level);
-                    if level < min_level {
-                        continue;
-                    }
-                    if entry.field_i64("state").unwrap_or(0) >= 2 {
-                        cleared += 1;
-                    }
-                }
-            }
-            if let Some(counts) = state.get(&["dnExt", "sandboxV3", theme, "dungeonClears"]) {
-                let count = counts.object_entries()
-                    .filter(|(key, _)| key.parse::<i64>().is_ok_and(|level| level >= min_level))
-                    .map(|(_, value)| value.i64_or_zero())
-                    .fold(0i64, i64::saturating_add);
-                cleared = cleared.max(count);
-            }
-            Some((cleared, target))
+            let min_level = param.get(2).and_then(|value| value.parse().ok()).unwrap_or(0);
+            let cleared = topic?["dungeon"]["difficulty"].object_entries().filter(|(id, entry)| {
+                difficulty_level(id).is_none_or(|level| level >= min_level) && entry["state"].i64_or_zero() >= 2
+            }).count() as i64;
+            cleared.max(dungeon_count(state, theme, "dungeonClears", min_level).unwrap_or(0))
         }
-        "Sbv3TechUnlock" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let topic = ctx.sandbox_v3_topic(state, theme)?;
-            let count = topic
-                .get("tech")
-                .and_then(|tech| tech.get("unlock"))
-                .and_then(Value::as_array)
-                .map(|list| list.len() as i64)
-                .unwrap_or(0);
-            Some((count, target))
-        }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some((progress, target))
 }

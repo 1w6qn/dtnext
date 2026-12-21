@@ -138,9 +138,7 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
     }
     let keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)?;
     for key in keys {
-        let Some(record) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &key) else {
-            continue;
-        };
+        let record = some_or!(package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &key), continue);
         if record.str("StageId") != Some(wanted) {
             continue;
         }

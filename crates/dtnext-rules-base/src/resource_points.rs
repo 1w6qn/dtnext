@@ -3,7 +3,7 @@
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_rules_core::prelude::*;
-use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
+use crate::building_skills::{ActiveBuff, Operator};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room_speed::room_slots_of;
 
@@ -66,9 +66,7 @@ pub(crate) fn extra_recruit_slots(slots: &[(String, String, i64, Vec<i64>)]) -> 
 }
 
 pub fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
-    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
-        return 0;
-    };
+    let slot_keys = some_or!(state.object_keys(&["building", "roomSlots"]), return 0);
     let mut best = 0_i64;
     for slot_id in slot_keys {
         if state
@@ -182,9 +180,7 @@ fn ctx_from_active(
     package: Option<&Package>,
 ) -> ResourcePointCtx {
     let mut ctx = ctx_from_slots(slots, facility_level_scope_enabled(state));
-    let Some(package) = package else {
-        return ctx;
-    };
+    let package = some_or!(package, return ctx);
     let mut control = Vec::new();
     let mut external = Vec::new();
     let mut work = Vec::new();
@@ -235,9 +231,7 @@ fn for_each_producer(
             occupants: members.len() as i64,
         });
         for inst in members {
-            let Some(buffs) = active.get(inst) else {
-                continue;
-            };
+            let buffs = some_or!(active.get(inst), continue);
             let ap = read_building_ap(state, &inst.to_string()).unwrap_or(MAX_AP as f64);
             let points = produce_for_room(buffs, &ctx, Some(ap), dorm);
             visit(slot, room, buffs, points);
@@ -359,11 +353,7 @@ pub(crate) fn production_pool_with_frozen_crew(
     let mut roster = Vec::new();
     let mut sources = Vec::new();
     for key in state.object_keys(&["troop", "chars"])? {
-        let id = state.get_str(&["troop", "chars", &key, "charId"])?;
-        let level = state
-            .get_i64(&["troop", "chars", &key, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
+        let operator = Operator::read(state, &key)?;
         let inst = key.parse::<i64>().ok()?;
         roster.push(inst);
         for &room in &rooms {
@@ -375,8 +365,7 @@ pub(crate) fn production_pool_with_frozen_crew(
             } {
                 continue;
             }
-            let buffs =
-                active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
+            let buffs = operator.buffs(package, room, false, true);
             if !buffs.is_empty() {
                 let old = original_home.get(&inst).copied();
                 let final_home = assigned_home.get(&inst).copied();
@@ -526,9 +515,7 @@ fn resource_tags(text: &str) -> Vec<&str> {
     let mut cursor = 0;
     while let Some(pos) = text[cursor..].find("<$cc.") {
         let start = cursor + pos + 5;
-        let Some(end) = text[start..].find(">") else {
-            break;
-        };
+        let end = some_or!(text[start..].find(">"), break);
         let tag = &text[start..start + end];
         if tag.starts_with("bd_") {
             out.push(tag);
@@ -673,9 +660,7 @@ fn plain_number_after(text: &str, phrase: &str) -> Option<i64> {
 }
 
 fn strip_transformation(clause: &str) -> &str {
-    let Some(convert) = clause.find("转化为") else {
-        return clause;
-    };
+    let convert = some_or!(clause.find("转化为"), return clause);
     match clause[..convert].rfind("每") {
         Some(cut) => &clause[..cut],
         None => clause,
@@ -741,13 +726,9 @@ fn produce_for_room(
             }
             // 中枢专属句式也匹配后面的通用派系条件，必须先处理。
             if cleaned.contains("中枢内每有") {
-                let Some(term) = control_faction_term(cleaned) else {
-                    continue;
-                };
+                let term = some_or!(control_faction_term(cleaned), continue);
                 let count = ctx.control_factions.get(&term).copied().unwrap_or(0);
-                let Some(step) = step_after_phrase(cleaned, "中枢内每有") else {
-                    continue;
-                };
+                let step = some_or!(step_after_phrase(cleaned, "中枢内每有"), continue);
                 if step <= 0 || count <= 0 {
                     continue;
                 }
@@ -755,9 +736,7 @@ fn produce_for_room(
                 continue;
             }
             if cleaned.contains("宿舍和活动室以外") {
-                let Some(term) = work_facility_term(cleaned) else {
-                    continue;
-                };
+                let term = some_or!(work_facility_term(cleaned), continue);
                 let cap = plain_number_after(cleaned, "最多")
                     .unwrap_or(i64::MAX)
                     .max(0);
@@ -791,14 +770,9 @@ fn produce_for_room(
                 continue;
             }
             if cleaned.contains("每有") && cleaned.contains("名<$cc.") {
-                let Some(term) = external_faction_term(cleaned) else {
-                    continue;
-                };
+                let term = some_or!(external_faction_term(cleaned), continue);
                 let count = ctx.external_factions.get(&term).copied().unwrap_or(0);
-                let Some(step) = step_after_phrase(cleaned, "每有").filter(|step| *step > 0)
-                else {
-                    continue;
-                };
+                let step = some_or!(step_after_phrase(cleaned, "每有").filter(|step| *step > 0), continue);
                 let cap = plain_number_after(cleaned, "最多")
                     .unwrap_or(i64::MAX)
                     .max(0);
@@ -828,9 +802,7 @@ fn produce_for_room(
                 if !cleaned.contains("名干员") {
                     continue;
                 }
-                let Some(step) = first_number_in_any_tag_after(cleaned, pos) else {
-                    continue;
-                };
+                let step = some_or!(first_number_in_any_tag_after(cleaned, pos), continue);
                 let step = step.value as i64;
                 let occupants = dorm
                     .filter(|_| cleaned.contains("该宿舍内每有"))
@@ -842,9 +814,7 @@ fn produce_for_room(
                 continue;
             }
             if let Some(pos) = cleaned.find("当前宿舍每级提供") {
-                let Some(step) = first_number_after(cleaned, pos) else {
-                    continue;
-                };
+                let step = some_or!(first_number_after(cleaned, pos), continue);
                 let level = dorm.map_or(ctx.dorm_level_sum, |dorm| dorm.level);
                 for tag in resource_tags(cleaned) {
                     let gain = (step.value as i64) * level;
@@ -860,12 +830,8 @@ fn produce_for_room(
                 cleaned.find("当自身心情处于").map(|pos| (pos, false))
             };
             if let Some((pos, greater)) = mood {
-                let Some(threshold) = first_number_in_any_tag_after(cleaned, pos) else {
-                    continue;
-                };
-                let Some(ap) = self_ap else {
-                    continue;
-                };
+                let threshold = some_or!(first_number_in_any_tag_after(cleaned, pos), continue);
+                let ap = some_or!(self_ap, continue);
                 let need = ((threshold.value as i64) * MOOD_AP_PER_POINT) as f64;
                 let ok = if greater { ap > need } else { ap <= need };
                 if !ok {
@@ -914,30 +880,18 @@ fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<ResourceConversion> {
             continue;
         }
         for clause in desc.split("；").flat_map(|part| part.split(";")) {
-            let Some(convert) = clause.find("转化为") else {
-                continue;
-            };
+            let convert = some_or!(clause.find("转化为"), continue);
             let head = &clause[..convert];
-            let Some(per_pos) = head.rfind("每") else {
-                continue;
-            };
-            let Some(per) = first_number_after(head, per_pos) else {
-                continue;
-            };
+            let per_pos = some_or!(head.rfind("每"), continue);
+            let per = some_or!(first_number_after(head, per_pos), continue);
             let input_points = per.value as i64;
             if input_points <= 0 {
                 continue;
             }
-            let Some(from_tag) = resource_tag_after(head, per_pos) else {
-                continue;
-            };
+            let from_tag = some_or!(resource_tag_after(head, per_pos), continue);
             let tail = &clause[convert + "转化为".len()..];
-            let Some(multiplier) = first_number_after(tail, 0) else {
-                continue;
-            };
-            let Some(to_tag) = resource_tag_after(tail, 0) else {
-                continue;
-            };
+            let multiplier = some_or!(first_number_after(tail, 0), continue);
+            let to_tag = some_or!(resource_tag_after(tail, 0), continue);
             let output_points = multiplier.value as i64;
             if output_points <= 0 || from_tag == to_tag {
                 continue;
@@ -1032,18 +986,11 @@ fn active_from_state(
     for (_, room, _, members) in slots {
         for inst in members {
             let key = inst.to_string();
-            let Some(id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
-                continue;
-            };
-            let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-            let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
+            let Some(operator) = Operator::read(state, &key) else { continue };
             let dispersed = highest_per_slot
                 && room != "DORMITORY"
                 && read_building_ap(state, &key).unwrap_or(MAX_AP as f64) <= 0.0;
-            let buffs = active_buffs_with_slot_selection(
-                package, &id, level, phase, room, dispersed, highest_per_slot,
-            );
-            active.insert(*inst, buffs);
+            active.insert(*inst, operator.buffs(package, room, dispersed, highest_per_slot));
         }
     }
     active

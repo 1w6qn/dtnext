@@ -1,10 +1,11 @@
+use crate::battle::activity::{DropRound, Drops};
 use std::{borrow::Cow, sync::OnceLock};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::Deserialize;
 use crate::activities::shared::window::ActivityPeriod;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
+use dtnext_rules_core::stage::{COMPLETE_STATE, resolve_stage, stage_conditions_satisfied};
 
 pub const ID: &str = "1stact";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -165,12 +166,8 @@ pub(crate) fn battle_favor(package: &Package, stage: &str, now: i64) -> Vec<&'st
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    now: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at: now, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
     if stage_open(package, &stage.stage_id, now) != Some(true) {
         return;
@@ -292,21 +289,21 @@ pub fn buy(
         .count
         .checked_mul(count).filter(|&n| n <= i64::from(i32::MAX)).or_bad_request("兑换数量无效")?;
 
-    let mut draft = state.fork();
-    refresh(&mut draft, package, now)?;
-    let path = ["activity", "DEFAULT", ID, "shop", good_id];
-    let bought = draft
-        .get_i64(&path)
-        .unwrap_or_default().max(0).checked_add(count).or_bad_request("兑换数量无效")?;
-    RuleError::reject_if(good.limit >= 0 && bought > good.limit, "超过兑换上限")?;
-    let coin = draft.get_i64(&COIN).unwrap_or_default();
-    RuleError::reject_if(coin < cost, "猎人金币不足")?;
-    let item = crate::grant_rewards(&mut draft, Some(package), now, &[reward])?
-        .into_iter().next().or_internal("兑换物品发放失败")?;
-    draft.set_i64(&COIN, coin - cost)?;
-    if good.limit >= 0 {
-        draft.set_i64(&path, bought)?;
-    }
-    *state = draft;
-    Ok(item)
+    state.try_update(|draft| {
+        refresh(draft, package, now)?;
+        let path = ["activity", "DEFAULT", ID, "shop", good_id];
+        let bought = draft
+            .get_i64(&path)
+            .unwrap_or_default().max(0).checked_add(count).or_bad_request("兑换数量无效")?;
+        RuleError::reject_if(good.limit >= 0 && bought > good.limit, "超过兑换上限")?;
+        let coin = draft.get_i64(&COIN).unwrap_or_default();
+        RuleError::reject_if(coin < cost, "猎人金币不足")?;
+        let item = crate::grant_rewards(draft, Some(package), now, &[reward])?
+            .into_iter().next().or_internal("兑换物品发放失败")?;
+        draft.set_i64(&COIN, coin - cost)?;
+        if good.limit >= 0 {
+            draft.set_i64(&path, bought)?;
+        }
+        Ok(item)
+    })
 }

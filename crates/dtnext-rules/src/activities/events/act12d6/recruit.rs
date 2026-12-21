@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use std::collections::BTreeMap;
 use dtnext_rules_core::character::{
     official_skills, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
@@ -260,9 +261,7 @@ pub(super) fn activate(
         {
             continue;
         }
-        let Some(operator) = Operator::load(package, id).filter(|op| ticket.allows(op)) else {
-            continue;
-        };
+        let operator = some_or!(Operator::load(package, id).filter(|op| ticket.allows(op)), continue);
         if let Some(mut candidate) =
             rules
                 .snapshot(&operator, source, origin, true)
@@ -336,9 +335,7 @@ pub(super) fn activate(
             if hired.contains_key(id) || extras.contains_key(id) {
                 continue;
             }
-            let Some(operator) = Operator::load(package, id).filter(|op| ticket.allows(op)) else {
-                continue;
-            };
+            let operator = some_or!(Operator::load(package, id).filter(|op| ticket.allows(op)), continue);
             if let Some(mut candidate) = rules.snapshot(
                 &operator,
                 Some(source),
@@ -397,9 +394,7 @@ pub(super) fn select(
 ) -> RuleResult<Value> {
     require_recruitment(run)?;
     let ticket = Ticket::load(run, ticket_index)?;
-    if run.meta.active_ticket.as_deref() != Some(ticket_index) {
-        return Err(RuleError::bad_request("请先激活这张招募券或进阶券"));
-    }
+    RuleError::reject_if(run.meta.active_ticket.as_deref() != Some(ticket_index), "请先激活这张招募券或进阶券")?;
     RuleError::reject_if(upgrade_ticket != ticket.upgrade_only, "提交的券类型与道具不符")?;
     let count = ticket.count;
     // 旧客户端提交 -1 表示放弃本张券。

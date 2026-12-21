@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
 use crate::activities::shared::sidestory::battle as side_battle;
@@ -59,20 +60,12 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
-        return;
-    };
-    side_battle::clear_currency(first, normal, content::is_currency);
-    let Some((_, coin)) = edition_at(package, started_at, false).and_then(shop_currency) else {
-        return;
-    };
+    let suffix = some_or!(stage.stage_id.strip_prefix(STAGE_PREFIX), return);
+    side_battle::clear_currency(&mut drops.first, &mut drops.normal, content::is_currency);
+    let (_, coin) = some_or!(edition_at(package, started_at, false).and_then(shop_currency), return);
     // 内容包的 DisplayDetailRewards 未记录数量，两期 PRTS 关卡表的首通数相同。
     let first_count = match suffix {
         "01" | "02" | "03" => 40,
@@ -83,12 +76,5 @@ pub(crate) fn adjust_drops(
         _ => return,
     };
     let base = if suffix == "06" { 12 } else { stage.ap_cost };
-    side_battle::award_currency(
-        first,
-        normal,
-        coin,
-        first_count,
-        (suffix.len() == 2).then_some(base),
-        rank,
-    );
+    drops.award_currency(coin, first_count, (suffix.len() == 2).then_some(base), rank);
 }

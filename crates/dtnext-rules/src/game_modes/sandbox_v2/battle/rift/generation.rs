@@ -227,9 +227,7 @@ fn stages(
         let Some(kind @ ("BATTLE" | "COLLECT" | "HUNT")) = ctx.node_type(row) else {
             continue;
         };
-        let Some(stage) = row["stageId"].as_str() else {
-            continue;
-        };
+        let stage = some_or!(row["stageId"].as_str(), continue);
         if ctx.data["stageData"][stage].is_object() {
             pools.entry(kind).or_default().push(stage);
         }
@@ -517,9 +515,7 @@ pub(super) fn move_hunt_targets(ctx: &mut Context<'_>, from: &str, statuses: &Va
     }
     let sequence = num(&ctx.private["battleSeq"]).max(0) as u64;
     let day = num(&ctx.save["rift"]["game"]["day"]);
-    let Some(rares) = ctx.save["rift"]["enemy"]["rareAnimal"].as_object_mut() else {
-        return;
-    };
+    let rares = some_or!(ctx.save["rift"]["enemy"]["rareAnimal"].as_object_mut(), return);
     for (id, status) in statuses.object_entries() {
         let hp = num(&status["hpRatio"]);
         if hp <= 0 || !ctx.private["riftRare"][id].is_object() {

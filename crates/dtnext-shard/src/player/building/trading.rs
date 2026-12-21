@@ -1,7 +1,7 @@
 use super::PlayerWorker;
-use crate::{ShardError, ShardReply, ShardResult};
+use crate::ShardResult;
 use dtnext_contract::response;
-use dtnext_rules::{RuleError, TradingConstants};
+use dtnext_rules::{trading::DeliveryOutcome, RuleError, TradingConstants};
 
 impl PlayerWorker {
     fn accrue_before_trade(&mut self, trading: &TradingConstants, ts: i64) -> Result<(), RuleError> {
@@ -11,94 +11,24 @@ impl PlayerWorker {
         Ok(())
     }
 
-    pub(crate) fn settle_sale_response(
+    pub(crate) fn deliver_trade(
         &mut self,
-        ts: i64,
-        room_slot_ids: &[String],
         trading: &TradingConstants,
-    ) -> ShardResult {
-        self.accrue_before_trade(trading, ts)?;
-        let outcome = dtnext_rules::settle_sale(
-            &mut self.player,
-            self.package.as_deref(),
-            trading,
-            room_slot_ids,
-            ts,
-        )
-        .map_err(ShardError::from)?;
-        if outcome.count() > 0 {
-            let package = self.package.clone();
-            dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
-                .map_err(ShardError::from)?;
-        }
-        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, room_slot_ids, ts)
-            .map_err(ShardError::from)?;
-        tracing::info!(
-            rooms = room_slot_ids.len(),
-            orders = outcome.count(),
-            "settleSale"
-        );
-        Ok(self.delta_reply(response::settle_sale_body))
-    }
-
-    pub(crate) fn delivery_order_response(
-        &mut self,
         ts: i64,
-        slot_id: &str,
-        order_id: Option<i64>,
-        trading: &TradingConstants,
-    ) -> ShardResult {
+        slots: &[impl AsRef<str>],
+        deliver: impl FnOnce(&mut dtnext_state::PlayerState, Option<&dtnext_data::Package>) -> Result<DeliveryOutcome, RuleError>,
+    ) -> Result<DeliveryOutcome, RuleError> {
         self.accrue_before_trade(trading, ts)?;
-        let outcome = dtnext_rules::delivery_order(
-            &mut self.player,
-            self.package.as_deref(),
-            ts,
-            slot_id,
-            order_id,
-        )
-        .map_err(ShardError::from)?;
-        if outcome.count() > 0 {
-            let package = self.package.clone();
-            dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
-                .map_err(ShardError::from)?;
-        }
-        dtnext_rules::refresh_trading_timeline(
-            &mut self.player,
-            trading,
-            &[slot_id],
-            ts,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            slot = slot_id,
-            order_id = order_id,
-            delivered = outcome.count() > 0,
-            "deliveryOrder"
-        );
-        Ok(self.delta_reply(response::delivery_order_body))
-    }
-
-    pub(crate) fn delivery_batch_order_response(
-        &mut self,
-        ts: i64,
-        slot_list: &[String],
-        trading: &TradingConstants,
-    ) -> ShardResult {
-        self.accrue_before_trade(trading, ts)?;
-        let delivered = dtnext_rules::delivery_batch(
-            &mut self.player,
-            self.package.as_deref(),
-            ts,
-            slot_list,
-        )
-        .map_err(ShardError::from)?;
+        let package = self.package.as_deref();
+        let delivered = deliver(&mut self.player, package)?;
         if delivered.count() > 0 {
-            let package = self.package.clone();
-            dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
-                .map_err(ShardError::from)?;
+            dtnext_rules::recompute_char_scales_at(&mut self.player, package, ts)?;
         }
-        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, slot_list, ts)
-            .map_err(ShardError::from)?;
+        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, slots, ts)?;
+        Ok(delivered)
+    }
+
+    pub(crate) fn delivery_batch_reply(&mut self, delivered: DeliveryOutcome, rooms: usize) -> ShardResult {
         let mut map = serde_json::Map::new();
         for (slot_id, orders) in delivered.rooms {
             let gains = orders.iter().filter_map(|order| order.gain.as_ref())
@@ -106,7 +36,7 @@ impl PlayerWorker {
             map.insert(slot_id, serde_json::Value::Array(gains));
         }
         let delivered_bytes = serde_json::to_vec(&map)?;
-        tracing::info!(rooms = slot_list.len(), "deliveryBatchOrder");
+        tracing::info!(rooms, "deliveryBatchOrder");
         Ok(self.delta_reply(|delta| response::delivery_batch_order_body(&delivered_bytes, delta)))
     }
 
@@ -120,8 +50,7 @@ impl PlayerWorker {
         trading: &TradingConstants,
     ) -> ShardResult {
         if !dtnext_rules::labor::assist_unlocked(&mut self.player, self.package.as_deref()) {
-            let part = self.take_delta_part();
-            return Ok(ShardReply::plain(response::accelerate_order_body(0, part.as_bytes())));
+            return Ok(self.delta_reply(|delta| response::accelerate_order_body(0, delta)));
         }
         if let Some(order_id) = order_id {
             self.accrue_before_trade(trading, ts)?;
@@ -134,8 +63,7 @@ impl PlayerWorker {
                 cost,
                 ts,
                 package.as_deref(),
-            )
-            .map_err(ShardError::from)?;
+            )?;
             if outcome.applied && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
                 dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)?;
             }
@@ -152,13 +80,7 @@ impl PlayerWorker {
                 "accelerateOrder missing orderId; empty delta"
             );
         }
-        dtnext_rules::refresh_trading_timeline(
-            &mut self.player,
-            trading,
-            &[slot_id],
-            ts,
-        )
-        .map_err(ShardError::from)?;
+        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, &[slot_id], ts)?;
         Ok(self.delta_reply(|delta| response::accelerate_order_body(0, delta)))
     }
 
@@ -172,8 +94,7 @@ impl PlayerWorker {
         self.accrue_before_building_action(now)?;
         let outcome = dtnext_rules::trading::change_strategy_with_constants(
             &mut self.player, trading, slot_id, strategy,
-        )
-            .map_err(ShardError::from)?;
+        )?;
         tracing::info!(
             slot = slot_id,
             found = outcome.room_found,
@@ -198,8 +119,7 @@ impl PlayerWorker {
             slot_id,
             strategy,
             stock_limit,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         if timed && outcome.changed {
             if let Some(package) = self.package.as_deref() {
                 if dtnext_rules::trading::LONG_ORDER_MOOD.enabled(&mut self.player) {
@@ -227,18 +147,11 @@ impl PlayerWorker {
         trading: &TradingConstants,
     ) -> ShardResult {
         self.accrue_before_trade(trading, ts)?;
-        let outcome = dtnext_rules::delete_order(&mut self.player, slot_id, order_id)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::delete_order(&mut self.player, slot_id, order_id)?;
         if outcome.removed && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
             dtnext_rules::recompute_char_scales_at(&mut self.player, self.package.as_deref(), ts)?;
         }
-        dtnext_rules::refresh_trading_timeline(
-            &mut self.player,
-            trading,
-            &[slot_id],
-            ts,
-        )
-        .map_err(ShardError::from)?;
+        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, &[slot_id], ts)?;
         tracing::info!(
             slot = slot_id,
             order = order_id,

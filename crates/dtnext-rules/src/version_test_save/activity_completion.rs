@@ -10,36 +10,26 @@ use dtnext_rules_core::{
 use crate::{act9d0, autochess, mission};
 
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let mut draft = state.fork();
-    seed_regulation(&mut draft, package, now)?;
-    seed_side_stories(&mut draft, package, now)?;
-    *state = draft;
-    Ok(())
+    state.try_update(|draft| {
+        seed_regulation(draft, package, now)?;
+        seed_side_stories(draft, package, now)?;
+        Ok(())
+    })
 }
 
 fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(data) = autochess::AutoChessData::load(package) else {
-        return Ok(());
-    };
+    let data = some_or!(autochess::AutoChessData::load(package), return Ok(()));
     seed_released_special_terminal_themes(state, package, &data, now)?;
-    let Some((activity, version)) = data.active_version(now) else {
-        return Ok(());
-    };
+    let (activity, version) = some_or!(data.active_version(now), return Ok(()));
     if activity != autochess::data::ACTIVITY_ID || data.is_legacy() {
         return Ok(());
     }
-    let Some(season) = data.season(activity, version) else {
-        return Ok(());
-    };
-    let Some((group, metas)) = activity_missions(package, activity) else {
-        return Ok(());
-    };
+    let season = some_or!(data.season(activity, version), return Ok(()));
+    let (group, metas) = some_or!(activity_missions(package, activity), return Ok(()));
     if !group.is_open(now) || !group_unlocked(state, &group) {
         return Ok(());
     }
-    let Some(modes) = season["modeDataDict"].as_object() else {
-        return Ok(());
-    };
+    let modes = some_or!(season["modeDataDict"].as_object(), return Ok(()));
     let mut ids = Vec::new();
     let mut native_points = 0_i64;
     for meta in metas {
@@ -73,9 +63,7 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         if !solo {
             continue;
         }
-        let Some(target) = active_target(state, &meta) else {
-            continue;
-        };
+        let target = some_or!(active_target(state, &meta), continue);
         let [reward] = meta.rewards.as_slice() else {
             continue;
         };
@@ -108,9 +96,7 @@ fn seed_released_special_terminal_themes(
     if data.is_legacy() {
         return Ok(());
     }
-    let Some(catalog) = data.shared["skinDataDict"].as_object() else {
-        return Ok(());
-    };
+    let catalog = some_or!(data.shared["skinDataDict"].as_object(), return Ok(()));
     for (id, row) in catalog {
         let Some(kind) = row.get("type") else { continue; };
         let kind = kind.as_str().or_else(|| {

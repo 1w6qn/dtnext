@@ -34,9 +34,7 @@ impl StageMissionActivity {
     }
 
     pub(crate) fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-        let Some(edition) = self.open_edition(state, pkg, now, true) else {
-            return Ok(());
-        };
+        let edition = some_or!(self.open_edition(state, pkg, now, true), return Ok(()));
         refresh_edition(state, pkg, edition)
     }
 
@@ -55,9 +53,7 @@ impl StageMissionActivity {
         if rank < 2 || !belongs {
             return Ok(());
         }
-        let Some(edition) = self.open_edition(state, pkg, started_at, false) else {
-            return Ok(());
-        };
+        let edition = some_or!(self.open_edition(state, pkg, started_at, false), return Ok(()));
         record_clear(state, pkg, edition, stage, rank)
     }
 
@@ -90,9 +86,7 @@ pub(super) fn record_clear(
 ) -> RuleResult {
     let lone_trail = act25side::is_edition(edition);
     let missions = if lone_trail {
-        let Some((_, missions)) = activity_missions(pkg, edition) else {
-            return Ok(());
-        };
+        let (_, missions) = some_or!(activity_missions(pkg, edition), return Ok(()));
         missions
     } else {
         unlocked_missions(state, pkg, edition)

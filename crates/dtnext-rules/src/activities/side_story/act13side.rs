@@ -177,9 +177,7 @@ fn prepare(state: &mut PlayerState, package: &Package, activity: &Activity, now:
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(id) = activity_id(package, now, true) else {
-        return Ok(());
-    };
+    let id = some_or!(activity_id(package, now, true), return Ok(()));
     let activity = content::load(package, id)?;
     prepare(state, package, &activity, now)?;
     long_term::refresh(state, &activity, now, None)?;
@@ -270,9 +268,7 @@ pub(crate) fn on_win(
     stars: i64,
     daily_match: impl Fn(&[String]) -> bool,
 ) -> RuleResult {
-    let Some(id) = playing_id(package, now) else {
-        return Ok(());
-    };
+    let id = some_or!(playing_id(package, now), return Ok(()));
     let activity = content::load(package, id)?;
     prepare(state, package, &activity, now)?;
     long_term::refresh(state, &activity, now, Some((stage_id, stars)))?;

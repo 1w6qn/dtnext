@@ -100,9 +100,7 @@ pub(super) fn settle(
     let stage = open_stage(activity, stage_id, battle.started_at)
         .or_internal("开战关卡已从创伤干预配置移除")?;
     let total = missions(stage).count() as i64;
-    let Some(progress) = reported_waves(report, total) else {
-        return Ok(None);
-    };
+    let progress = some_or!(reported_waves(report, total), return Ok(None));
     outcome.progress = progress;
     for (mission, _, points) in
         missions(stage).filter(|(_, wave, _)| (1..=outcome.progress).contains(wave))

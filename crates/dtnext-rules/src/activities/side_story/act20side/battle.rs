@@ -1,8 +1,10 @@
+use dtnext_rules_core::some_or;
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::battle as side_battle;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::RewardBundle;
 
 use super::{active_id, coin, content, installed, stage_belongs, ORIGINAL, RERUN};
@@ -49,25 +51,17 @@ pub(crate) fn configured_parts(
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    regular: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal: regular, .. }: &mut Drops,
 ) {
-    let Some(stage_id) = stage.stage_id.strip_prefix("act20side_") else {
-        return;
-    };
+    let stage_id = some_or!(stage.stage_id.strip_prefix("act20side_"), return);
     side_battle::clear_currency(first, regular, |item| {
         [ORIGINAL, RERUN].into_iter().any(|id| coin(id) == Some(item))
     });
     if rank != COMPLETE_STATE {
         return;
     }
-    let Some(book) = active_id(package, started_at).and_then(coin) else {
-        return;
-    };
+    let book = some_or!(active_id(package, started_at).and_then(coin), return);
     let index = |suffix: &str| suffix.parse::<usize>().ok()?.checked_sub(1);
     let is_main_stage = index(stage_id).is_some();
     let initial = if is_main_stage {

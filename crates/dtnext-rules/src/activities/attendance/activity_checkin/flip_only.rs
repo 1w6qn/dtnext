@@ -1,8 +1,8 @@
+use super::Event;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::{item_type_name, pack_rewards};
 use serde::{Deserialize, Serialize};
-use crate::grant::grant_activity_rewards;
 use super::{
     activity_window, checkin_window, game_day_key, json_reward,
     require_dyn_act_config, require_type, response_field,
@@ -60,9 +60,7 @@ fn prizes(id: &str, config: &Value) -> RuleResult<&'static [(&'static str, i64)]
     let ignored: Option<BTreeSet<_>> = config["ignorePos"]
         .as_array()
         .and_then(|rows| rows.iter().map(Value::as_u64).collect());
-    let Some((grid, ignored)) = grid.zip(ignored) else {
-        return Err(RuleError::internal("翻牌活动缺少牌位配置"));
-    };
+    let (grid, ignored) = some_or!(grid.zip(ignored), return Err(RuleError::internal("翻牌活动缺少牌位配置")));
     RuleError::internal_if(ignored.iter().any(|pos| !(1..=grid).contains(pos)), "翻牌活动的隐藏牌位无效")?;
     match id {
         "act1flip" if grid - ignored.len() as u64 == ACT1_PRIZES.len() as u64 => Ok(&ACT1_PRIZES),
@@ -142,12 +140,11 @@ pub(super) fn refresh(
 
 pub(super) fn raffle(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     position: Option<i64>,
     mut seed: u64,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, FAMILY)?;
     let (_, end) = checkin_window(package, id, now)?;
     RuleError::reject_if(now > end, "当前不在可翻牌时间内")?;
@@ -197,14 +194,7 @@ pub(super) fn raffle(
             .ok_or_else(|| RuleError::internal(format!("翻牌奖励物品无效：{item_id}")))?
     };
     let reward = RewardBundle::new(item_id, count, &item_type);
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &[reward],
-        config.get("apSupplyOutOfDateDict"),
-    )?;
+    let items = event.grant(state, &[reward], config.get("apSupplyOutOfDateDict"))?;
     board.normal_rewards.insert(
         position,
         Card {
@@ -242,10 +232,9 @@ pub(super) fn raffle(
 
 pub(super) fn grand(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, FAMILY)?;
     activity_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
@@ -270,14 +259,7 @@ pub(super) fn grand(
     } else {
         vec![reward]
     };
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &rewards,
-        config.get("apSupplyOutOfDateDict"),
-    )?;
+    let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
     board.grand_status = 2;
     write_board(state, id, board)?;
     Ok(response_field("rewards", &items))

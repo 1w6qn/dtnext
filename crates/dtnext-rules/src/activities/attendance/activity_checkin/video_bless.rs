@@ -19,11 +19,10 @@ pub(super) fn refresh_video(
 
 pub(super) fn video_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     index: i64,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, "CHECKIN_VIDEO")?;
     let config = refresh_video(state, package, now, id)?;
     let mut activity = activity_state(state, "CHECKIN_VIDEO", id)?;
@@ -35,14 +34,7 @@ pub(super) fn video_claim(
     if mark.as_i64() != Some(0) {
         let row = required_field(required_field(&config, "checkInList")?, &index.to_string())?;
         let rewards = json_rewards(package, required_field(row, "itemList")?)?;
-        items = grant_activity_rewards(
-            state,
-            package,
-            now,
-            id,
-            &rewards,
-            config.get("apSupplyOutOfDateDict"),
-        )?;
+        items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
         *mark = Value::from(0);
         write_activity(state, "CHECKIN_VIDEO", id, activity)?;
     }
@@ -90,12 +82,11 @@ pub(super) fn refresh_bless(
 
 pub(super) fn bless_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     index: Option<i64>,
     is_festival: Option<i64>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, "BLESS_ONLY")?;
     let index = checkin_index(index)? as usize;
     let flag = is_festival.filter(|flag| matches!(flag, 0 | 1)).or_bad_request("isFestival 必须为 0 或 1")?;
@@ -131,26 +122,18 @@ pub(super) fn bless_claim(
         row
     };
     let rewards = json_rewards(package, required_field(reward_row, "itemList")?)?;
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &rewards,
-        config.get("apSupplyOutOfDateDict"),
-    )?;
+    let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
     write_activity(state, "BLESS_ONLY", id, activity)?;
     Ok(response_field("items", &items))
 }
 
 pub(super) fn change_festival_char(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     index: Option<i64>,
     new_char: Option<&str>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, "BLESS_ONLY")?;
     activity_window(package, id, now)?;
     let index = checkin_index(index)? as usize;

@@ -10,7 +10,7 @@ pub fn run_count(state: &mut PlayerState, key: &str) -> i64 {
 }
 
 fn constant(pkg: &Package) -> Option<Record<'_>> {
-    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+    pkg.rogue_root()?
         .table("Constant")
 }
 
@@ -48,9 +48,7 @@ fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let mut completed_groups = std::collections::BTreeSet::new();
     let mut ready_groups = std::collections::BTreeSet::new();
     for row in challenge_rows(detail) {
-        let Some(id) = row.str("ChallengeId") else {
-            continue;
-        };
+        let id = some_or!(row.str("ChallengeId"), continue);
         let group = row.i64("ChallengeGroup").unwrap_or(1);
         if outer["challenge"]["grade"][id].as_i64() == Some(2) {
             completed_groups.insert(group);
@@ -156,7 +154,7 @@ pub struct CheckedSarkaz {
 
 // 难度与挑战取决于 Enrolls，月度队伍在各自的起止时间及全部常驻时切换。
 fn next_unlock_change(pkg: &Package, detail: &Record<'_>, now: i64) -> Option<i64> {
-    let stored = pkg.record(RLV2_TABLE, "Topics", THEME)
+    let stored = pkg.rogue_topic(THEME)
         .and_then(|topic| topic.i64("FullStoredTime"))
         .filter(|&time| time > 0);
     let teams = dtnext_data::record::key_values(detail.list("MonthSquad"))
@@ -187,14 +185,10 @@ pub fn sync(
     }) {
         return monthly::initialise_theme_missions(state, pkg, THEME, now);
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
     let version = state.version();
     if state.object_len(OUTER).is_none() {
-        let Some(init) = find_init_row(&detail, "NORMAL", 0, None) else {
-            return Ok(());
-        };
+        let init = some_or!(find_init_row(&detail, "NORMAL", 0, None), return Ok(()));
         ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
     }
     initialise_outer(state, pkg, &detail, now)?;
@@ -236,9 +230,7 @@ pub(in crate::rlv2) fn initialise_outer(
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    let Some(common) = super::super::development::theme_data(pkg, THEME) else {
-        return 100;
-    };
+    let common = some_or!(super::super::development::theme_data(pkg, THEME), return 100);
     let points =
         super::super::development::theme_display_values(pkg, THEME, unlocked, "display_grow_point")
             .sum::<i64>();
@@ -270,9 +262,7 @@ pub(crate) fn settle(
     if !matches!(mode, "NORMAL" | "MONTH_TEAM") {
         return Ok(());
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
     let ending = brief["ending"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
     let band = brief["band"].str_or_empty();
@@ -361,13 +351,8 @@ fn visited_zone(current: &Value, id: &str) -> bool {
 }
 
 fn settle_narrator_chat(outer: &mut Value, detail: &Record<'_>, current: &Value) {
-    let Some(team) = current["game"]["predefined"].as_str() else {
-        return;
-    };
-    let Some(chat) = detail.dict_record("MonthSquad", team).and_then(|row| row.str("ChatId"))
-    else {
-        return;
-    };
+    let team = some_or!(current["game"]["predefined"].as_str(), return);
+    let chat = some_or!(detail.dict_record("MonthSquad", team).and_then(|row| row.str("ChatId")), return);
     let archive = detail
         .table("ArchiveComp")
         .and_then(|arc| arc.table("Chat"));
@@ -410,7 +395,7 @@ pub(crate) fn settle_challenge(
     success: bool,
     now: i64,
 ) -> RuleResult<Value> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("深入探索内容缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("深入探索内容缺失")?;
     let id = current["game"]["predefined"].str_or_empty();
     let challenge = detail.dict_record("Challenges", id).or_bad_request("深入探索条目无效")?;
     let ending = if success {
@@ -533,7 +518,7 @@ pub(in crate::rlv2) fn finish_initial_holdings(
                 .is_some_and(|event| event["type"].as_str() == Some("GAME_INIT_MODE_RELIC"))
         }).or_bad_request("当前没有待确认的初始持有物")?;
     queue.remove(0);
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题内容")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("缺少萨卡兹主题内容")?;
     let mut player = current["player"].take();
     for &item in items {
         if item.starts_with("rogue_4_fragment_") {

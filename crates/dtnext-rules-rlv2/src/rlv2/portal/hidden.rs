@@ -153,9 +153,7 @@ pub(in crate::rlv2) fn leave(
     player: &mut Value,
     zone: i64,
 ) -> RuleResult<bool> {
-    let Some(map_id) = current["map"]["zones"][zone.to_string()]["id"].as_str() else {
-        return Ok(false);
-    };
+    let map_id = some_or!(current["map"]["zones"][zone.to_string()]["id"].as_str(), return Ok(false));
     let theme = current["game"]["theme"].as_str();
     let caerula_hideout = map_id == "zone_7" && theme == Some("rogue_2");
     if (!map_id.starts_with("zone_portal_") && !caerula_hideout)
@@ -170,8 +168,7 @@ pub(in crate::rlv2) fn leave(
     if caerula_hideout {
         run_counter_add(state, &["passedZones"], 1);
     } else if theme == Some(super::super::sarkaz_mechanics::THEME) {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sarkaz_mechanics::THEME)
-            .or_internal("萨卡兹内容包缺失")?;
+        let detail = pkg.rogue_detail(super::super::sarkaz_mechanics::THEME).or_internal("萨卡兹内容包缺失")?;
         super::super::sarkaz_relics::project_layers(pkg, &detail, current, player);
     }
     crate::ext::ext_remove(state, &["rlv2", "portal", "hidden", &zone.to_string()])?;

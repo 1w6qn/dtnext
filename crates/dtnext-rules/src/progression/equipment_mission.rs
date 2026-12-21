@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use dtnext_rules_core::medal::param_num;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     char_profession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, CHAR_PATCH_TABLE,
@@ -37,106 +38,105 @@ struct MissionDef {
     equip_id: String,
     char_id: String,
     show_phase: i64,
+    kind: Kind,
+    target: i64,
 }
 
+#[derive(Default)]
 struct MissionIndex {
     defs: Vec<MissionDef>,
     by_char: HashMap<String, Vec<usize>>,
     by_owner: HashMap<String, Vec<usize>>,
 }
 
-static MISSION_INDEX: Mutex<Option<(usize, Arc<MissionIndex>)>> = Mutex::new(None);
-
 fn mission_index(package: &Package) -> Arc<MissionIndex> {
-    let key = package as *const Package as usize;
-    if let Ok(guard) = MISSION_INDEX.lock() {
-        if let Some((cached, index)) = guard.as_ref() {
-            if *cached == key {
-                return Arc::clone(index);
-            }
-        }
-    }
-    let mut defs = Vec::new();
-    let mut by_owner: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut by_char: HashMap<String, Vec<usize>> = HashMap::new();
-    if let Some(ids) = package.keys(UNIEQUIP_TABLE, MISSION_CONTAINER) {
-        for id in ids {
-            let Some(rec) = package.record(UNIEQUIP_TABLE, MISSION_CONTAINER, &id) else {
-                continue;
-            };
-            let template = rec.str("Template").unwrap_or("").to_string();
-            if template.is_empty() {
-                continue;
-            }
-            let equip_id = rec.str("UniEquipId").unwrap_or("").to_string();
-            let Some(equip) = package.record(UNIEQUIP_TABLE, EQUIP_CONTAINER, &equip_id) else {
-                continue;
-            };
-            let owner_char_id = equip.str("CharId").unwrap_or_default().to_string();
-            if owner_char_id.is_empty() {
-                continue;
-            }
-            let equip_template_id = equip.nonempty_str("TmplId")
-                .unwrap_or(&owner_char_id)
-                .to_string();
-            let index = defs.len();
-            by_owner.entry(owner_char_id).or_default().push(index);
-            by_char
-                .entry(equip_template_id.clone())
-                .or_default()
-                .push(index);
-            defs.push(MissionDef {
+    package.cached_projection(|| {
+        let mut index = MissionIndex::default();
+        for id in package.keys(UNIEQUIP_TABLE, MISSION_CONTAINER).unwrap_or_default() {
+            let Some(rec) = package.record(UNIEQUIP_TABLE, MISSION_CONTAINER, &id) else { continue };
+            let Some(template) = rec.nonempty_str("Template") else { continue };
+            let equip_id = rec.str("UniEquipId").unwrap_or_default();
+            let Some(equip) = package.record(UNIEQUIP_TABLE, EQUIP_CONTAINER, equip_id) else { continue };
+            let Some(owner) = equip.nonempty_str("CharId") else { continue };
+            let char_id = equip.nonempty_str("TmplId").unwrap_or(owner);
+            let params = str_list(&rec, "ParamList");
+            let (kind, target) = mission_goal(template, &params);
+            let slot = index.defs.len();
+            index.by_owner.entry(owner.to_owned()).or_default().push(slot);
+            index.by_char.entry(char_id.to_owned()).or_default().push(slot);
+            index.defs.push(MissionDef {
                 id,
-                template,
-                params: str_list(&rec, "ParamList"),
-                equip_id,
-                char_id: equip_template_id,
+                template: template.to_owned(),
+                params,
+                equip_id: equip_id.to_owned(),
+                char_id: char_id.to_owned(),
                 show_phase: equip.i64("ShowEvolvePhase").unwrap_or(2),
+                kind,
+                target,
             });
         }
+        index
+    })
+}
+
+fn param_text(params: &[String], index: usize) -> &str {
+    params.get(index).map_or("", String::as_str)
+}
+
+fn split_list(text: &str) -> impl Iterator<Item = &str> {
+    text.split(';').map(str::trim).filter(|s| !s.is_empty())
+}
+
+// EquipmentBattleCharKilled 的干员与召唤物清单还支持逗号。
+fn split_ids(text: &str) -> impl Iterator<Item = &str> {
+    text.split([';', ',']).map(str::trim).filter(|s| !s.is_empty())
+}
+
+#[derive(Default)]
+struct Damage {
+    total: Option<i64>,
+    by_type: Vec<i64>,
+    elements: Vec<i64>,
+    bursts: Vec<i64>,
+}
+
+impl Damage {
+    fn amount(&self, element: i64) -> Option<i64> {
+        match element {
+            0 => self.total,
+            _ => self.elements.get(usize::try_from(element).ok()? - 1).copied(),
+        }
     }
-    let index = Arc::new(MissionIndex { defs, by_char, by_owner });
-    if let Ok(mut guard) = MISSION_INDEX.lock() {
-        *guard = Some((key, Arc::clone(&index)));
+
+    fn typed(&self, kind: i64) -> Option<i64> {
+        self.by_type.get(usize::try_from(kind).ok()?).copied()
     }
-    index
-}
 
-fn param_num(params: &[String], index: usize, default: i64) -> i64 {
-    params
-        .get(index)
-        .and_then(|raw| raw.trim().parse::<i64>().ok())
-        .unwrap_or(default)
-}
+    fn burst(&self, element: i64) -> Option<i64> {
+        self.bursts.get(usize::try_from(element).ok()?.checked_sub(1)?).copied()
+    }
 
-fn param_text<'a>(params: &'a [String], index: usize) -> &'a str {
-    params.get(index).map(String::as_str).unwrap_or("")
-}
-
-fn split_list(text: &str) -> Vec<String> {
-    text.split(';')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// id 清单（分号或逗号分隔；`EquipmentBattleCharKilled` 的干员+召唤物清单实测用逗号）。
-fn split_ids(text: &str) -> Vec<String> {
-    text.split([';', ','])
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
-        .collect()
+    // BattleStats._GetCharCommonLogList 的编队元数据后依次为伤害、爆发和分类型伤害。
+    fn fill_packed(&mut self, row: &[Value]) {
+        if let Some((total, elements)) = row.get(4).and_then(Value::as_array).and_then(|v| v.split_first()) {
+            self.total.get_or_insert_with(|| damage_i64(total));
+            if self.elements.is_empty() {
+                self.elements.extend(elements.iter().map(damage_i64));
+            }
+        }
+        if self.bursts.is_empty() {
+            self.bursts.extend(row.get(5).into_iter().flat_map(JsonValueExt::array_items).map(number_i64));
+        }
+        if self.by_type.is_empty() {
+            self.by_type.extend(row.get(6).into_iter().flat_map(JsonValueExt::array_items).map(damage_i64));
+        }
+    }
 }
 
 #[derive(Default)]
 struct StatView {
-    char_damage: HashMap<String, i64>,
-    char_damage_by_type: HashMap<String, Vec<i64>>,
-    char_element_damage: HashMap<String, Vec<i64>>,
-    char_element_burst: HashMap<String, Vec<i64>>,
-    skill_casts: HashMap<(String, String), i64>,
+    damage: HashMap<String, Damage>,
+    skill_casts: HashMap<String, HashMap<String, i64>>,
     /// ListCounterPool 保留不同键首次出现的顺序，重复部署只增加原位计数。
     first_deployed: Option<String>,
     deploy: HashMap<String, i64>,
@@ -149,253 +149,106 @@ struct StatView {
     has_extra: bool,
 }
 
-fn number_i64(value: Option<&Value>) -> i64 {
+fn number_i64(value: &Value) -> i64 {
     match value {
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|value| value.ceil() as i64))
-            .unwrap_or(0),
-        Some(Value::String(text)) => text.trim().parse::<i64>().unwrap_or(0),
+        Value::Number(number) => number.as_i64()
+            .or_else(|| number.as_f64().map(|value| value.ceil() as i64)).unwrap_or(0),
+        Value::String(text) => text.trim().parse().unwrap_or(0),
         _ => 0,
     }
 }
 
-fn damage_i64(value: Option<&Value>) -> i64 {
+fn damage_i64(value: &Value) -> i64 {
     // 客户端累计 HP/EP 变动，输出总伤害可能以负值记录。
-    value
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
-        .filter(|value| value.is_finite())
-        .map_or(0, |value| value.abs().ceil() as i64)
+    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
+        .filter(|value| value.is_finite()).map_or(0, |value| value.abs().ceil() as i64)
 }
 
-fn stat_values(value: Option<&Value>, convert: fn(Option<&Value>) -> i64) -> Vec<i64> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| items.iter().map(|item| convert(Some(item))).collect())
-        .unwrap_or_default()
+fn add_count(counts: &mut HashMap<String, i64>, id: &str, value: i64) {
+    let count = counts.entry(id.to_owned()).or_default();
+    *count = count.saturating_add(value);
 }
 
 impl StatView {
     fn parse(stats: &Value, inst_by_char: &HashMap<String, i64>) -> Self {
         let mut view = StatView::default();
-        if let Some(advanced) = stats.field_object("charAdvancedStats") {
-            for (char_id, entry) in advanced {
-                if let Some(entry) = entry.as_object() {
-                    if let Some(damage) = entry.get("outputDamageTotal") {
-                        view.char_damage
-                            .insert(char_id.clone(), damage_i64(Some(damage)));
-                    }
-                    let by_type = stat_values(entry.get("outputDamageByTypeTotal"), damage_i64);
-                    if !by_type.is_empty() {
-                        view.char_damage_by_type.insert(char_id.clone(), by_type);
-                    }
-                    let element = stat_values(entry.get("outputElementDamageTotal"), damage_i64);
-                    if !element.is_empty() {
-                        view.char_element_damage.insert(char_id.clone(), element);
-                    }
-                    let burst = stat_values(entry.get("outputEpBreakCnt"), number_i64);
-                    if !burst.is_empty() {
-                        view.char_element_burst.insert(char_id.clone(), burst);
-                    }
-                }
-            }
+        for (id, entry) in stats["charAdvancedStats"].object_entries() {
+            view.damage.insert(id.clone(), Damage {
+                total: entry.get("outputDamageTotal").map(damage_i64),
+                by_type: entry["outputDamageByTypeTotal"].array_items().map(damage_i64).collect(),
+                elements: entry["outputElementDamageTotal"].array_items().map(damage_i64).collect(),
+                bursts: entry["outputEpBreakCnt"].array_items().map(number_i64).collect(),
+            });
         }
-        if let Some(rows) = stats.field_array("charStats") {
-            view.has_char_stats = !rows.is_empty();
-            for row in rows {
-                let key = row.get("Key");
-                let Some(char_id) = key
-                    .and_then(|key| key.get("charId"))
-                    .and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                let counter = key
-                    .and_then(|key| key.get("counterType"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let value = number_i64(row.get("Value")).max(0);
-                let slot = match counter {
-                    "SPAWN" => {
-                        if value > 0
-                            && char_id.starts_with("char_")
-                            && view.first_deployed.is_none()
-                        {
-                            view.first_deployed = Some(char_id.to_owned());
-                        }
-                        &mut view.deploy
+        for row in stats["charStats"].array_items() {
+            view.has_char_stats = true;
+            let key = &row["Key"];
+            let Some(id) = key.field_str("charId") else { continue };
+            let value = number_i64(&row["Value"]).max(0);
+            let counts = match key["counterType"].str_or_empty() {
+                "SPAWN" => {
+                    if value > 0 && id.starts_with("char_") && view.first_deployed.is_none() {
+                        view.first_deployed = Some(id.to_owned());
                     }
-                    "DEAD" => &mut view.dead,
-                    "WITHDRAW" => &mut view.withdrawn,
-                    _ => continue,
-                };
-                let count = slot.entry(char_id.to_owned()).or_default();
-                *count = count.saturating_add(value);
-            }
-        }
-        if let Some(rows) = stats.field_array("skillTrigStats") {
-            view.has_skill_stats = !rows.is_empty();
-            for row in rows {
-                let key = row.get("Key");
-                let Some(char_id) = key
-                    .and_then(|key| key.get("charId"))
-                    .and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                let Some(skill_id) = key
-                    .and_then(|key| key.get("skillId"))
-                    .and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                let value = number_i64(row.get("Value")).max(0);
-                let count = view
-                    .skill_casts
-                    .entry((char_id.to_string(), skill_id.to_string()))
-                    .or_default();
-                *count = count.saturating_add(value);
-            }
-        }
-        if let Some(info) = stats.field_object("extraBattleInfo") {
-            view.has_extra = !info.is_empty();
-            for (name, value) in info {
-                if let Some(id) = name.strip_prefix("OUTPUT_DAMAGE_TOTAL,") {
-                    let damage = number_i64(Some(value)).saturating_neg().max(0);
-                    view.char_damage.insert(id.to_owned(), damage);
-                    continue;
+                    &mut view.deploy
                 }
-                let value = number_i64(Some(value)).max(0);
-                if value > 0 {
-                    view.extra.insert(name.clone(), value);
-                }
+                "DEAD" => &mut view.dead,
+                "WITHDRAW" => &mut view.withdrawn,
+                _ => continue,
+            };
+            add_count(counts, id, value);
+        }
+        for row in stats["skillTrigStats"].array_items() {
+            view.has_skill_stats = true;
+            let key = &row["Key"];
+            let Some(id) = key.field_str("charId") else { continue };
+            let Some(skill) = key.field_str("skillId") else { continue };
+            let counts = view.skill_casts.entry(id.to_owned()).or_default();
+            add_count(counts, skill, number_i64(&row["Value"]).max(0));
+        }
+        for (name, value) in stats["extraBattleInfo"].object_entries() {
+            view.has_extra = true;
+            let value = number_i64(value);
+            if let Some(id) = name.strip_prefix("OUTPUT_DAMAGE_TOTAL,") {
+                view.damage.entry(id.to_owned()).or_default().total = Some(value.saturating_neg().max(0));
+            } else if value > 0 {
+                view.extra.insert(name.clone(), value);
             }
         }
         if let Some(rows) = stats.field_object("charList") {
-            for (char_id, inst) in inst_by_char {
-                let Some(row) = rows.get(&inst.to_string()).and_then(Value::as_array) else {
-                    continue;
-                };
-                view.read_packed_char_stats(char_id, row);
+            for (id, inst) in inst_by_char {
+                if let Some(row) = rows.field_array(&inst.to_string()) {
+                    view.damage.entry(id.clone()).or_default().fill_packed(row);
+                }
             }
         }
         view
     }
 
-    fn read_packed_char_stats(&mut self, char_id: &str, row: &[Value]) {
-        // BattleStats._GetCharCommonLogList 先写三个伤害区间/快照字段和编队元数据。
-        if let Some((total, elements)) = row
-            .get(4)
-            .and_then(Value::as_array)
-            .and_then(|values| values.split_first())
-        {
-            self.char_damage
-                .entry(char_id.to_owned())
-                .or_insert_with(|| damage_i64(Some(total)));
-            if !elements.is_empty() {
-                self.char_element_damage
-                    .entry(char_id.to_owned())
-                    .or_insert_with(|| {
-                        elements
-                            .iter()
-                            .map(|value| damage_i64(Some(value)))
-                            .collect()
-                    });
-            }
-        }
-        if let Some(bursts) = row.get(5).filter(|value| value.is_array()) {
-            self.char_element_burst
-                .entry(char_id.to_owned())
-                .or_insert_with(|| stat_values(Some(bursts), number_i64));
-        }
-        if let Some(by_type) = row.get(6).filter(|value| value.is_array()) {
-            self.char_damage_by_type
-                .entry(char_id.to_owned())
-                .or_insert_with(|| stat_values(Some(by_type), damage_i64));
-        }
+    fn damage_sum(&self, ids: &str) -> Option<i64> {
+        split_ids(ids).filter_map(|id| self.damage.get(id)?.total).reduce(i64::saturating_add)
     }
 
-    fn damage(&self, char_id: &str) -> Option<i64> {
-        self.char_damage.get(char_id).copied()
+    fn skill_casts(&self, char_id: &str, skills: &str) -> Option<i64> {
+        let counts = self.skill_casts.get(char_id);
+        self.has_skill_stats.then(|| split_list(skills)
+            .filter_map(|id| counts?.get(id).copied()).fold(0, i64::saturating_add))
     }
 
-    fn damage_sum(&self, ids: &[String]) -> Option<i64> {
-        ids.iter()
-            .filter_map(|id| self.damage(id))
-            .reduce(i64::saturating_add)
-    }
-
-    fn damage_by_type(&self, char_id: &str, damage_type: i64) -> Option<i64> {
-        let index = usize::try_from(damage_type).ok()?;
-        self.char_damage_by_type
-            .get(char_id)
-            .and_then(|values| values.get(index).copied())
-    }
-
-    fn element_damage(&self, char_id: &str, element: i64) -> Option<i64> {
-        let index = usize::try_from(element).ok()?.checked_sub(1)?;
-        self.char_element_damage
-            .get(char_id)
-            .and_then(|values| values.get(index).copied())
-    }
-
-    fn element_burst(&self, char_id: &str, element: i64) -> Option<i64> {
-        let index = usize::try_from(element).ok()?.checked_sub(1)?;
-        self.char_element_burst
-            .get(char_id)
-            .and_then(|values| values.get(index).copied())
-    }
-
-    fn skill_casts(&self, char_id: &str, skill_ids: &[String]) -> Option<i64> {
-        if !self.has_skill_stats {
+    fn deploy_sum(&self, ids: &str) -> Option<i64> {
+        let mut ids = split_list(ids).peekable();
+        if (!self.has_char_stats && !self.has_extra) || ids.peek().is_none() {
             return None;
         }
-        Some(
-            skill_ids
-                .iter()
-                .filter_map(|skill| {
-                    self.skill_casts
-                        .get(&(char_id.to_string(), skill.clone()))
-                        .copied()
-                })
-                .fold(0, i64::saturating_add),
-        )
-    }
-
-    fn deploy_count(&self, char_id: &str) -> Option<i64> {
-        if !self.has_char_stats {
-            return None;
-        }
-        Some(self.deploy.get(char_id).copied().unwrap_or(0))
-    }
-
-    fn deploy_sum(&self, ids: &[String]) -> Option<i64> {
-        if (!self.has_char_stats && !self.has_extra) || ids.is_empty() {
-            return None;
-        }
-        Some(ids.iter().fold(0i64, |total, id| {
+        Some(ids.fold(0i64, |total, id| {
             let manual = self.deploy.get(id).copied().unwrap_or(0);
             let automatic = self.extra.get(&format!("SPAWN,{id}")).copied().unwrap_or(0);
             total.saturating_add(manual).saturating_add(automatic)
         }))
     }
 
-    fn dead_count(&self, char_id: &str) -> Option<i64> {
-        if !self.has_char_stats {
-            return None;
-        }
-        Some(self.dead.get(char_id).copied().unwrap_or(0))
-    }
-
     fn extra_sum(&self, spec: &str) -> Option<i64> {
-        let patterns: Vec<Vec<&str>> = spec
-            .split(';')
-            .map(str::trim)
-            .filter(|pattern| !pattern.is_empty())
+        let patterns: Vec<Vec<&str>> = split_list(spec)
             .map(|pattern| pattern.split(',').collect())
             .collect();
         if !self.has_extra || patterns.is_empty() {
@@ -426,10 +279,8 @@ impl StatView {
         Some(self.extra.get(&key).copied().unwrap_or(0))
     }
 
-    fn kill_sum(&self, ids: &[String]) -> Option<i64> {
-        ids.iter().try_fold(0i64, |total, id| {
-            Some(total.saturating_add(self.kill_count(id)?))
-        })
+    fn kill_sum(&self, ids: &str) -> Option<i64> {
+        split_ids(ids).try_fold(0i64, |total, id| Some(total.saturating_add(self.kill_count(id)?)))
     }
 }
 
@@ -465,22 +316,11 @@ impl BattleCtx {
                 ctx.has_unresolved_member = true;
             }
         }
-        let Some(slots) = input.squad.field_array("slots") else {
-            return ctx;
-        };
-        for slot in slots {
-            let Some(inst) = slot.field_i64("charInstId") else {
-                continue;
-            };
-            if inst <= 0 {
-                continue;
-            }
+        for slot in input.squad["slots"].array_items() {
+            let Some(inst) = slot.field_i64("charInstId").filter(|&id| id > 0) else { continue };
             ctx.member_count += 1;
             let inst_text = inst.to_string();
-            let char_id = state
-                .get(&["troop", "chars", inst_text.as_str(), "charId"])
-                .and_then(|value| value.as_str().map(str::to_string));
-            let Some(char_id) = char_id else {
+            let Some(char_id) = state.get_str(&["troop", "chars", &inst_text, "charId"]) else {
                 ctx.has_unresolved_member = true;
                 continue;
             };
@@ -489,14 +329,9 @@ impl BattleCtx {
                 .filter(|id| !id.is_empty())
                 .unwrap_or(&char_id);
             if selected != char_id {
-                let allowed = package
-                    .record(
-                        CHAR_PATCH_TABLE,
-                        PATCH_INFOS_CONTAINER,
-                        &char_id,
-                    )
-                    .and_then(|patch| patch.list("TmplIds"))
-                    .is_some_and(|ids| (0..ids.len()).any(|i| ids.str(i) == Some(selected)));
+                let templates = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id)
+                    .and_then(|patch| patch.list("TmplIds"));
+                let allowed = dtnext_data::record::strings(templates).any(|id| id == selected);
                 if !allowed
                     || !state.contains(&["troop", "chars", inst_text.as_str(), "tmpl", selected])
                     || !dtnext_rules_core::character::template_unlocked(state, package, selected)
@@ -509,11 +344,6 @@ impl BattleCtx {
             ctx.inst_by_char.insert(char_id, inst);
         }
         ctx
-    }
-
-    fn deployed(&self, stats: &StatView, char_id: &str) -> bool {
-        stats
-            .deploy_count(char_id).is_some_and(|count| count > 0)
     }
 
     fn other_members(&self, char_id: &str) -> usize {
@@ -543,84 +373,25 @@ fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
         .and_then(|rec| rec.i64(field))
 }
 
-/// 星级（1..6）：内容包 `Rarity` 是 0 基枚举（TIER_1 = 0）。
-fn char_star(package: &Package, char_id: &str) -> Option<i64> {
-    Some(char_attr(package, char_id, "Rarity")? + 1)
-}
-
-fn char_position(package: &Package, char_id: &str) -> Option<i64> {
-    char_attr(package, char_id, "Position")
-}
-
-enum Advance {
-    Sum(i64),
-    Hit,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Sum,
     Field,
     Once,
 }
 
-const SUM_TEMPLATES: &[&str] = &[
-    "EquipmentDamageTotal",
-    "EquipmentDamageTotalWithToken",
-    "EquipmentDamageTypeTotal",
-    "EquipmentElementBurst",
-    "EquipmentSkillCast",
-    "EquipmentDeployTotal",
-    "EquipmentCharKilled",
-    "EquipmentEventTotal",
-];
-
-const FIELD_TEMPLATES: &[&str] = &[
-    "EquipmentBattleCharDamage",
-    "EquipmentBattleCharKilled",
-    "EquipmentSkillCastBattle",
-    "EquipmentDeployStage",
-    "EquipmentEventBattleMore",
-    "EquipmentSquadProStage",
-    "EquipmentSquadStarStage",
-    "EquipmentDeployCharAndKillCnt",
-    "EquipmentDeployCharOrder",
-];
-
-fn kind_of(template: &str) -> Kind {
-    if SUM_TEMPLATES.contains(&template) {
-        Kind::Sum
-    } else if FIELD_TEMPLATES.contains(&template) {
-        Kind::Field
-    } else {
-        Kind::Once
-    }
-}
-
-fn target_of(template: &str, params: &[String]) -> i64 {
-    match kind_of(template) {
-        Kind::Sum => match template {
-            "EquipmentDamageTotal" | "EquipmentDamageTotalWithToken" => param_num(params, 1, 1),
-            "EquipmentDamageTypeTotal" | "EquipmentElementBurst" | "EquipmentSkillCast" => {
-                param_num(
-                    params,
-                    if template == "EquipmentSkillCast" {
-                        2
-                    } else {
-                        1
-                    },
-                    1,
-                )
-            }
-            "EquipmentDeployTotal" => param_num(params, 0, 1),
-            "EquipmentCharKilled" => param_num(params, 1, 1),
-            "EquipmentEventTotal" => param_num(params, 2, 1),
-            _ => param_num(params, 0, 1),
-        }
-        .max(1),
-        Kind::Field => param_num(params, 0, 1).max(1),
-        Kind::Once => 1,
-    }
+fn mission_goal(template: &str, params: &[String]) -> (Kind, i64) {
+    let (kind, index) = match template {
+        "EquipmentDeployTotal" => (Kind::Sum, 0),
+        "EquipmentDamageTotal" | "EquipmentDamageTotalWithToken" | "EquipmentDamageTypeTotal"
+        | "EquipmentElementBurst" | "EquipmentCharKilled" => (Kind::Sum, 1),
+        "EquipmentSkillCast" | "EquipmentEventTotal" => (Kind::Sum, 2),
+        "EquipmentBattleCharDamage" | "EquipmentBattleCharKilled" | "EquipmentSkillCastBattle"
+        | "EquipmentDeployStage" | "EquipmentEventBattleMore" | "EquipmentSquadProStage"
+        | "EquipmentSquadStarStage" | "EquipmentDeployCharAndKillCnt" | "EquipmentDeployCharOrder" => (Kind::Field, 0),
+        _ => return (Kind::Once, 1),
+    };
+    (kind, param_num(params, index, 1).max(1))
 }
 
 // ParamList 末项按分号分组。SquadNum 只给人数上限，SquadProEx 列出禁用职业，其他模板用「上限,约束」。
@@ -634,16 +405,12 @@ fn squad_rule_hit(
 ) -> Option<bool> {
     let spec = param_text(params, spec_index);
     if template == "EquipmentSquadProEx" {
-        let banned: HashSet<String> = split_list(spec).into_iter().collect();
+        let banned: HashSet<_> = split_list(spec).collect();
         if banned.is_empty() {
             return Some(true);
         }
-        let others = ctx.other_char_ids(char_id)?;
-        for id in others {
-            let Some(profession) = char_profession(package, id) else {
-                return None;
-            };
-            if banned.contains(&profession) {
+        for id in ctx.other_char_ids(char_id)? {
+            if banned.contains(char_profession(package, id)?.as_str()) {
                 return Some(false);
             }
         }
@@ -655,12 +422,8 @@ fn squad_rule_hit(
     }
     // 多组「上限,约束」：上限取各组最大值，约束取并集逐人校验。
     let mut max_others: Option<i64> = None;
-    let mut constraints: Vec<String> = Vec::new();
-    for group in spec
-        .split(';')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-    {
+    let mut constraints = Vec::new();
+    for group in split_list(spec) {
         let (max_raw, constraint) = match group.split_once(',') {
             Some((max, constraint)) => (max.trim(), constraint.trim()),
             None => (group, ""),
@@ -669,13 +432,11 @@ fn squad_rule_hit(
             max_others = Some(max_others.map_or(max, |current| current.max(max)));
         }
         if !constraint.is_empty() {
-            constraints.push(constraint.to_string());
+            constraints.push(constraint);
         }
     }
-    if let Some(max) = max_others {
-        if ctx.other_members(char_id) as i64 > max {
-            return Some(false);
-        }
+    if max_others.is_some_and(|max| ctx.other_members(char_id) as i64 > max) {
+        return Some(false);
     }
     if constraints.is_empty() {
         return Some(true);
@@ -683,19 +444,14 @@ fn squad_rule_hit(
     let others = ctx.other_char_ids(char_id)?;
     for id in others {
         let mut allowed = false;
-        for constraint in &constraints {
-            let hit = if constraint == "MELEE" || constraint == "RANGED" {
-                let position = char_position(package, id)?;
-                let want = if constraint == "MELEE" {
-                    POSITION_MELEE
-                } else {
-                    POSITION_RANGED
-                };
-                position == want
-            } else if let Ok(star) = constraint.parse::<i64>() {
-                char_star(package, id)? == star
-            } else {
-                char_profession(package, id)? == *constraint
+        for &constraint in &constraints {
+            let hit = match constraint {
+                "MELEE" => char_attr(package, id, "Position")? == POSITION_MELEE,
+                "RANGED" => char_attr(package, id, "Position")? == POSITION_RANGED,
+                _ => match constraint.parse::<i64>() {
+                    Ok(star) => char_attr(package, id, "Rarity")? + 1 == star,
+                    Err(_) => char_profession(package, id)? == constraint,
+                },
             };
             if hit {
                 allowed = true;
@@ -709,257 +465,109 @@ fn squad_rule_hit(
     Some(true)
 }
 
-fn advance_for(
+fn next_progress(
     package: &Package,
     def: &MissionDef,
     ctx: &BattleCtx,
     stats: &StatView,
-) -> Option<Advance> {
+    current: i64,
+    target: i64,
+) -> Option<i64> {
     let template = def.template.as_str();
-    let params = def.params.as_slice();
-    let char_id = def.char_id.as_str();
-    let kind = kind_of(template);
-    let required_stage = param_text(params, 1);
-    match kind {
-        Kind::Once => {
-            if ctx.complete_state < 3 {
-                return None;
-            }
-            if !required_stage.is_empty()
-                && !required_stage.contains(';')
-                && ctx.stage_id != required_stage
-            {
-                return None;
-            }
-            if !required_stage.is_empty() && required_stage.contains(';') {
-                let stages = split_list(required_stage);
-                if !stages.iter().any(|stage| stage == &ctx.stage_id) {
-                    return None;
-                }
-            }
-            let squad_membership_suffices =
-                template == "EquipmentEventStageMore" && fall_down_event(param_text(params, 3));
-            if !squad_membership_suffices && !ctx.deployed(stats, char_id) {
-                return None;
-            }
-        }
-        _ => {
-            if ctx.complete_state < 2 {
-                return None;
-            }
+    let id = def.char_id.as_str();
+    let text = |index| param_text(&def.params, index);
+    let num = |index, default| param_num(&def.params, index, default);
+    let damage = stats.damage.get(id);
+    if def.kind == Kind::Sum {
+        let delta = match template {
+            "EquipmentDamageTotal" => damage?.amount(num(2, 0))?,
+            "EquipmentDamageTotalWithToken" if split_ids(text(0)).next().is_none() => stats.damage.get(text(2))?.total?,
+            "EquipmentDamageTotalWithToken" => stats.damage_sum(text(0))?,
+            "EquipmentDamageTypeTotal" => damage?.typed(num(2, 0))?,
+            "EquipmentElementBurst" => damage?.burst(num(2, 0))?,
+            "EquipmentSkillCast" => stats.skill_casts(id, text(1))?,
+            "EquipmentDeployTotal" => stats.deploy_sum(text(1))?,
+            "EquipmentCharKilled" => stats.kill_sum(text(0))?,
+            "EquipmentEventTotal" => stats.extra_sum(text(1))?,
+            _ => return None,
+        };
+        return (delta > 0).then(|| current.saturating_add(delta).min(target));
+    }
+
+    if def.kind == Kind::Once {
+        let stage = text(1);
+        let matches = if stage.contains(';') {
+            split_list(stage).any(|id| id == ctx.stage_id)
+        } else {
+            stage.is_empty() || stage == ctx.stage_id
+        };
+        if ctx.complete_state < 3 || !matches {
+            return None;
         }
     }
+    let deploy = stats.deploy.get(id).copied().unwrap_or(0);
+    let require_deploy = match template {
+        "EquipmentEventStageMore" => !fall_down_event(text(3)),
+        "EquipmentEventBattleMore" => !fall_down_event(text(2)),
+        "EquipmentDeployCharAndKillCnt" | "EquipmentDeployCharOrder" => false,
+        _ => true,
+    };
+    if require_deploy && deploy == 0 {
+        return None;
+    }
+    let first = stats.first_deployed.as_deref() == Some(id);
     let hit = match template {
-        "EquipmentDamageTotal" => {
-            let element = param_num(params, 2, 0);
-            let value = if element == 0 {
-                stats.damage(char_id)?
-            } else {
-                stats.element_damage(char_id, element)?
-            };
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentDamageTotalWithToken" => {
-            let mut ids = split_ids(param_text(params, 0));
-            if ids.is_empty() {
-                ids.push(param_text(params, 2).to_string());
-            }
-            let value = stats.damage_sum(&ids)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentDamageTypeTotal" => {
-            let damage_type = param_num(params, 2, 0);
-            let value = stats.damage_by_type(char_id, damage_type)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentElementBurst" => {
-            let element = param_num(params, 2, 0);
-            let value = stats.element_burst(char_id, element)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentSkillCast" => {
-            let skills = split_list(param_text(params, 1));
-            let value = stats.skill_casts(char_id, &skills)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentDeployTotal" => {
-            let tokens = split_list(param_text(params, 1));
-            let value = stats.deploy_sum(&tokens)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentCharKilled" => {
-            let ids = split_ids(param_text(params, 0));
-            let value = stats.kill_sum(&ids)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentEventTotal" => {
-            let key = param_text(params, 1);
-            let value = stats.extra_sum(key)?;
-            return (value > 0).then_some(Advance::Sum(value));
-        }
-        "EquipmentBattleCharDamage" => {
-            let ids = split_ids(param_text(params, 1));
-            let threshold = param_num(params, 2, 0);
-            if !ctx.deployed(stats, char_id) {
-                return None;
-            }
-            stats.damage_sum(&ids).map(|value| value >= threshold)?
-        }
-        "EquipmentBattleCharKilled" => {
-            let ids = split_ids(param_text(params, 1));
-            let threshold = param_num(params, 2, 0);
-            if !ctx.deployed(stats, char_id) {
-                return None;
-            }
-            stats.kill_sum(&ids).map(|value| value >= threshold)?
-        }
-        "EquipmentSkillCastBattle" => {
-            let skills = split_list(param_text(params, 1));
-            let threshold = param_num(params, 2, 0);
-            let skill_char = param_text(params, 3);
-            if !ctx.deployed(stats, char_id) {
-                return None;
-            }
-            stats
-                .skill_casts(skill_char, &skills)
-                .map(|value| value >= threshold)?
-        }
-        "EquipmentDeployStage" => {
-            let need = param_num(params, 1, 1);
-            let tokens = split_list(param_text(params, 2));
-            if !ctx.deployed(stats, char_id) {
-                return None;
-            }
-            stats.deploy_sum(&tokens)? >= need
-        }
-        "EquipmentEventBattleMore" => {
-            let key = param_text(params, 2);
-            let threshold = param_num(params, 3, 1);
-            if !fall_down_event(key) && !ctx.deployed(stats, char_id) {
-                return None;
-            }
-            stats.extra_sum(key).map(|value| value >= threshold)?
-        }
+        "EquipmentBattleCharDamage" => stats.damage_sum(text(1))? >= num(2, 0),
+        "EquipmentBattleCharKilled" => stats.kill_sum(text(1))? >= num(2, 0),
+        "EquipmentSkillCastBattle" => stats.skill_casts(text(3), text(1))? >= num(2, 0),
+        "EquipmentDeployStage" => stats.deploy_sum(text(2))? >= num(1, 1),
+        "EquipmentEventBattleMore" => stats.extra_sum(text(2))? >= num(3, 1),
         "EquipmentSquadProStage" | "EquipmentSquadStarStage" => {
-            if !ctx.deployed(stats, char_id) {
-                return None;
-            }
-            squad_rule_hit(package, template, params, char_id, ctx, 2)?
+            squad_rule_hit(package, template, &def.params, id, ctx, 2)?
         }
         "EquipmentDeployCharAndKillCnt" => {
-            let deploy_need = param_num(params, 1, 1);
-            let kill_need = param_num(params, 4, 0);
-            let deploy = stats.deploy_count(char_id)?;
-            let kills = stats.kill_count(char_id)?;
-            deploy >= deploy_need && kills >= kill_need
+            stats.has_char_stats && deploy >= num(1, 1) && stats.kill_count(id)? >= num(4, 0)
         }
-        "EquipmentDeployCharOrder" => {
-            param_num(params, 1, 0) == 1 && stats.first_deployed.as_deref() == Some(char_id)
-        }
+        "EquipmentDeployCharOrder" => num(1, 0) == 1 && first,
         "EquipmentDeployOneNoEvac" => {
-            param_num(params, 3, 0) == 1
-                && stats.first_deployed.as_deref() == Some(char_id)
-                && stats.dead_count(char_id)? == 0
-                && stats.withdrawn.get(char_id).copied().unwrap_or(0) == 0
+            num(3, 0) == 1 && first && stats.dead.get(id).copied().unwrap_or(0) == 0
+                && stats.withdrawn.get(id).copied().unwrap_or(0) == 0
         }
-        "EquipmentSquadPro"
-        | "EquipmentSquadPos"
-        | "EquipmentSquadStar"
-        | "EquipmentSquadNum"
-        | "EquipmentSquadProEx" => squad_rule_hit(package, template, params, char_id, ctx, 3)?,
-        "EquipmentSquadNoAnyDead" => {
-            stats.has_char_stats
-                && !stats
-                    .dead
-                    .iter()
-                    .any(|(id, count)| id.starts_with("char_") && *count > 0)
+        "EquipmentSquadPro" | "EquipmentSquadPos" | "EquipmentSquadStar"
+        | "EquipmentSquadNum" | "EquipmentSquadProEx" => {
+            squad_rule_hit(package, template, &def.params, id, ctx, 3)?
         }
-        "EquipmentCharKilledStage" => {
-            let threshold = param_num(params, 3, 1);
-            let ids = split_ids(param_text(params, 2));
-            stats.kill_sum(&ids).map(|value| value >= threshold)?
-        }
-        "EquipmentEventStageMore" => {
-            let key = param_text(params, 3);
-            let threshold = param_num(params, 4, 1);
-            stats.extra_sum(key).map(|value| value >= threshold)?
-        }
-        "EquipmentEventStageKill" => {
-            let kill_need = param_num(params, 3, 1);
-            let key = param_text(params, 4);
-            let stat_need = param_num(params, 5, 1);
-            let kills = stats.kill_count(char_id)?;
-            let stat = stats.extra_sum(key)?;
-            kills >= kill_need && stat >= stat_need
-        }
-        "EquipmentSkillCastStage" => {
-            let skills = split_list(param_text(params, 2));
-            let threshold = param_num(params, 3, 1);
-            stats
-                .skill_casts(char_id, &skills)
-                .map(|value| value >= threshold)?
-        }
-        "EquipmentDamageStage" => {
-            let threshold = param_num(params, 3, 0);
-            let element = param_num(params, 4, 0);
-            let value = if element == 0 {
-                stats.damage(char_id)?
-            } else {
-                stats.element_damage(char_id, element)?
-            };
-            value >= threshold
-        }
-        "EquipmentDamageTypeStage" => {
-            let threshold = param_num(params, 3, 0);
-            let damage_type = param_num(params, 4, 0);
-            stats
-                .damage_by_type(char_id, damage_type)
-                .map(|value| value >= threshold)?
-        }
-        "EquipmentElementBurstStage" => {
-            let threshold = param_num(params, 3, 1);
-            let element = param_num(params, 4, 0);
-            stats
-                .element_burst(char_id, element)
-                .map(|value| value >= threshold)?
-        }
+        "EquipmentSquadNoAnyDead" => !stats.dead.iter().any(|(id, count)| id.starts_with("char_") && *count > 0),
+        "EquipmentCharKilledStage" => stats.kill_sum(text(2))? >= num(3, 1),
+        "EquipmentEventStageMore" => stats.extra_sum(text(3))? >= num(4, 1),
+        "EquipmentEventStageKill" => stats.kill_count(id)? >= num(3, 1) && stats.extra_sum(text(4))? >= num(5, 1),
+        "EquipmentSkillCastStage" => stats.skill_casts(id, text(2))? >= num(3, 1),
+        "EquipmentDamageStage" => damage?.amount(num(4, 0))? >= num(3, 0),
+        "EquipmentDamageTypeStage" => damage?.typed(num(4, 0))? >= num(3, 0),
+        "EquipmentElementBurstStage" => damage?.burst(num(4, 0))? >= num(3, 1),
         "EquipmentStageDeployCntAndSpec" => {
-            let max_others = param_num(params, 3, 0);
-            if !stats.has_char_stats {
-                return None;
-            }
-            let deployers = stats
-                .deploy
-                .iter()
-                .filter(|(id, count)| {
-                    **count > 0 && id.starts_with("char_") && id.as_str() != char_id
-                })
+            let others = stats.deploy.iter()
+                .filter(|(char_id, count)| **count > 0 && char_id.starts_with("char_") && char_id.as_str() != id)
                 .count() as i64;
-            deployers <= max_others
+            others <= num(3, 0)
         }
         _ => false,
     };
-    hit.then_some(Advance::Hit)
+    hit.then(|| if def.kind == Kind::Once { target } else { current.saturating_add(1) })
 }
 
-fn saved_mission(
-    state: &mut PlayerState,
-    mission_id: &str,
-) -> Option<(i64, i64, Map<String, Value>)> {
-    let value = state.get(&["equipment", "missions", mission_id])?;
-    let object = value.as_object()?.clone();
+fn saved_mission(state: &mut PlayerState, id: &str) -> (i64, i64, Map<String, Value>) {
+    let Some(Value::Object(object)) = state.get(&["equipment", "missions", id]) else {
+        return Default::default();
+    };
     let current = object.field_i64("value").unwrap_or(0);
     let target = object.field_i64("target").unwrap_or(0);
-    Some((current, target, object))
+    (current, target, object)
 }
 
 pub fn apply_advances(state: &mut PlayerState, advances: &[EquipMissionAdvance]) -> RuleResult {
     for advance in advances {
-        let existing = saved_mission(state, &advance.mission_id);
-        let (current, target, mut object) = match existing {
-            Some((current, target, object)) => (current, target, object),
-            None => (0, 0, Map::new()),
-        };
+        let (current, target, mut object) = saved_mission(state, &advance.mission_id);
         let next_value = current.max(advance.value.max(0));
         let next_target = if advance.target > 0 {
             target.max(advance.target)
@@ -981,9 +589,7 @@ pub fn apply_advances(state: &mut PlayerState, advances: &[EquipMissionAdvance])
 
 /// 为客户端可见的未解锁模组任务补齐初始进度，否则客户端找不到任务条目时不会设置本地描述文本。
 pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleResult<usize> {
-    let Some(rows) = state.object_rows(&["troop", "chars"]) else {
-        return Ok(0);
-    };
+    let rows = some_or!(state.object_rows(&["troop", "chars"]), return Ok(0));
     let index = mission_index(package);
     let mut visible = vec![false; index.defs.len()];
     for (_, row) in rows {
@@ -1003,10 +609,7 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleRe
                 None if def.char_id == owner => &row,
                 _ => continue,
             };
-            let unlocked = profile.member("equip").is_some_and(|equips| {
-                equips.member(&def.equip_id).and_then(|entry| entry.get_i64("locked")) == Some(0)
-            });
-            visible[i] = !unlocked;
+            visible[i] = !profile_unlocked(profile, &def.equip_id);
         }
     }
 
@@ -1015,10 +618,7 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleRe
         if !visible {
             continue;
         }
-        let target = target_of(&def.template, &def.params);
-        if target <= 0 {
-            continue;
-        }
+        let target = def.target;
         let current = state.get_i64_or_zero(&["equipment", "missions", def.id.as_str(), "value"]);
         let saved_target = state.get_i64_or_zero(&["equipment", "missions", def.id.as_str(), "target"]);
         if state.contains(&["equipment", "missions", def.id.as_str()]) && saved_target >= target {
@@ -1036,49 +636,16 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleRe
     Ok(count)
 }
 
-fn mission_finished(state: &mut PlayerState, mission_id: &str, target: i64) -> bool {
-    match saved_mission(state, mission_id) {
-        Some((value, saved_target, _)) => {
-            let target = saved_target.max(target);
-            target > 0 && value >= target
-        }
-        None => false,
-    }
+fn profile_unlocked(profile: &dtnext_state::ObjectRow<'_>, equip_id: &str) -> bool {
+    profile.member("equip").and_then(|equips| equips.member(equip_id)?.get_i64("locked")) == Some(0)
 }
 
 // 官服存档不保留已解锁模组的任务，不能在同步或战斗时重新补入。
 fn equip_unlocked(state: &mut PlayerState, inst: i64, equip_id: &str) -> bool {
-    let inst_text = inst.to_string();
-    if state.get_i64(&[
-        "troop",
-        "chars",
-        inst_text.as_str(),
-        "equip",
-        equip_id,
-        "locked",
-    ]) == Some(0)
-    {
-        return true;
-    }
-    let Some(templates) = state.object_keys(&["troop", "chars", inst_text.as_str(), "tmpl"]) else {
-        return false;
-    };
-    for template in templates {
-        if state.get_i64(&[
-            "troop",
-            "chars",
-            inst_text.as_str(),
-            "tmpl",
-            template.as_str(),
-            "equip",
-            equip_id,
-            "locked",
-        ]) == Some(0)
-        {
-            return true;
-        }
-    }
-    false
+    let inst = inst.to_string();
+    state.object_row(&["troop", "chars", &inst]).is_some_and(|profile| profile_unlocked(&profile, equip_id))
+        || state.object_rows(&["troop", "chars", &inst, "tmpl"])
+            .is_some_and(|mut templates| templates.any(|(_, profile)| profile_unlocked(&profile, equip_id)))
 }
 
 pub fn record_battle_progress(
@@ -1104,50 +671,18 @@ pub fn record_battle_progress(
         if ctx.assist_char.as_ref() == Some(char_id) {
             continue;
         }
-        let Some(indices) = index.by_char.get(char_id) else {
-            continue;
-        };
+        let indices = some_or!(index.by_char.get(char_id), continue);
         for idx in indices {
             let def = &index.defs[*idx];
-            if def.char_id != *char_id {
-                continue;
-            }
             if seen.contains(&def.id) {
                 continue;
             }
-            let kind = kind_of(def.template.as_str());
-            let target = target_of(def.template.as_str(), &def.params);
-            if target <= 0 {
+            let (current, saved_target, _) = saved_mission(state, &def.id);
+            let target = saved_target.max(def.target);
+            if current >= target || equip_unlocked(state, *inst, &def.equip_id) {
                 continue;
             }
-            if mission_finished(state, &def.id, target) {
-                continue;
-            }
-            if equip_unlocked(state, *inst, &def.equip_id) {
-                continue;
-            }
-            let Some(advance) = advance_for(package, def, &ctx, &stats) else {
-                continue;
-            };
-            let existing = saved_mission(state, &def.id);
-            let current = existing.as_ref().map(|(value, _, _)| *value).unwrap_or(0);
-            let saved_target = existing.as_ref().map(|(_, target, _)| *target).unwrap_or(0);
-            let target = saved_target.max(target);
-            let next = match (kind, advance) {
-                (Kind::Sum, Advance::Sum(delta)) => {
-                    if delta <= 0 {
-                        continue;
-                    }
-                    current.saturating_add(delta).min(target)
-                }
-                (Kind::Sum, Advance::Hit) => continue,
-                (_, Advance::Sum(_)) => continue,
-                (Kind::Once, Advance::Hit) => target,
-                (Kind::Field, Advance::Hit) => current.saturating_add(1),
-            };
-            if next <= current {
-                continue;
-            }
+            let next = some_or!(next_progress(package, def, &ctx, &stats, current, target), continue);
             seen.insert(def.id.clone());
             advances.push(EquipMissionAdvance {
                 mission_id: def.id.clone(),

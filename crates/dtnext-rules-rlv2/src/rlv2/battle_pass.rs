@@ -28,14 +28,13 @@ fn cap(detail: &Record<'_>, now: i64) -> Option<i64> {
 }
 
 pub fn sample_cap(pkg: &Package, theme: &str, now: i64) -> Option<i64> {
-    if pkg
-        .record(RLV2_TABLE, "Topics", theme)
+    if pkg.rogue_topic(theme)
         .and_then(|topic| topic.i64("StartTime"))
         .is_some_and(|start| now < start)
     {
         return Some(0);
     }
-    cap(&pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?, now)
+    cap(&pkg.rogue_detail(theme)?, now)
 }
 
 fn deliver<'a>(
@@ -85,34 +84,27 @@ pub fn claim_samples(
     theme: &str,
     rewards: &[String],
 ) -> RuleResult<Vec<Value>> {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
-        return Ok(Vec::new());
-    };
-    let Some(bp) = state
-        .get(&["rlv2", "outer", theme, "bp"])
-        .filter(Value::is_object)
-    else {
-        return Ok(Vec::new());
-    };
+    let detail = some_or!(pkg.rogue_detail(theme), return Ok(Vec::new()));
+    let bp = some_or!(state.get(&["rlv2", "outer", theme, "bp"]).filter(Value::is_object), return Ok(Vec::new()));
     let eligible = bp["point"].i64_or_zero()
         .min(sample_cap(pkg, theme, now).unwrap_or(0));
     let rows: std::collections::BTreeMap<_, _> = milestones(&detail)
         .filter(|row| row.i64("TokenNum").is_some_and(|token| token <= eligible))
         .filter_map(|row| Some((row.str("Id")?, row)))
         .collect();
-    let mut candidate = state.fork();
-    let items = deliver(
-        &mut candidate,
-        pkg,
-        now,
-        theme,
-        bp,
-        rewards
-            .iter()
-            .filter_map(|id| rows.get(id.as_str()).copied()),
-    )?;
-    *state = candidate;
-    Ok(items)
+    state.try_update(|candidate| {
+        let items = deliver(
+            candidate,
+            pkg,
+            now,
+            theme,
+            bp,
+            rewards
+                .iter()
+                .filter_map(|id| rows.get(id.as_str()).copied()),
+        )?;
+        Ok(items)
+    })
 }
 
 pub fn purchase_levels(
@@ -123,8 +115,8 @@ pub fn purchase_levels(
     target: &str,
     quoted: i64,
 ) -> RuleResult<Vec<Value>> {
-    let topic = pkg.record(RLV2_TABLE, "Topics", theme).or_bad_request("未知集成战略主题")?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_bad_request("未知集成战略主题")?;
+    let topic = pkg.rogue_topic(theme).or_bad_request("未知集成战略主题")?;
+    let detail = pkg.rogue_detail(theme).or_bad_request("未知集成战略主题")?;
     let stored = topic
         .i64("FullStoredTime")
         .is_some_and(|start| start > 0 && now >= start);
@@ -162,17 +154,17 @@ pub fn purchase_levels(
     RuleError::reject_if(diamond < cost, "至纯源石不足")?;
     let point = point.saturating_add(threshold - base).min(active_cap);
     bp["point"] = json!(point);
-    let mut candidate = state.fork();
-    (pkg.services.spend_diamonds)(&mut candidate, pkg, now, cost)?;
-    let items = deliver(
-        &mut candidate,
-        pkg,
-        now,
-        theme,
-        bp,
-        rows.into_iter()
-            .filter(|row| row.i64("Level").is_some_and(|n| n > level && n <= wanted)),
-    )?;
-    *state = candidate;
-    Ok(items)
+    state.try_update(|candidate| {
+        (pkg.services.spend_diamonds)(candidate, pkg, now, cost)?;
+        let items = deliver(
+            candidate,
+            pkg,
+            now,
+            theme,
+            bp,
+            rows.into_iter()
+                .filter(|row| row.i64("Level").is_some_and(|n| n > level && n <= wanted)),
+        )?;
+        Ok(items)
+    })
 }

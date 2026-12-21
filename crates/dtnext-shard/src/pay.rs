@@ -235,9 +235,7 @@ impl ShardWorker {
             let mut messages = notices.take(&mut staged.player)?;
             messages.extend(self.reward_notices(uid, &mut staged.player, now)?);
             let mut reply = render(outcome, &staged.take_delta_part())?;
-            if !messages.is_empty() {
-                reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
-            }
+            reply.attach_pushes(messages, true)?;
             orders[index].receipt.as_mut().expect("receipt of committed order").presented = true;
             Some(reply)
         } else {

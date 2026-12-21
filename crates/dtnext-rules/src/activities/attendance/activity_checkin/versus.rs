@@ -70,12 +70,11 @@ pub(super) fn refresh(
 
 pub(super) fn sign(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     taste_choice: Option<i64>,
     totals: Option<&BTreeMap<String, i64>>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, FAMILY)?;
     let choice = taste_choice
         .filter(|choice| matches!(choice, 0..=2)).or_bad_request("tasteChoice 必须为 0、1 或 2")?;
@@ -130,14 +129,7 @@ pub(super) fn sign(
         rewards.push(reward_from_record(package, reward)?);
         activity.insert("voteRewardState".into(), Value::from(2));
     }
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &rewards,
-        Some(&flat_expiries(config)),
-    )?;
+    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
     activity.insert("signedCnt".into(), Value::from(next));
     activity.insert("availSignCnt".into(), Value::from(0));
     activity.insert("canVote".into(), Value::Bool(false));

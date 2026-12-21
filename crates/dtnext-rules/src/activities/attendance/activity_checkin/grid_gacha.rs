@@ -1,6 +1,6 @@
+use super::Event;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use crate::grant::grant_activity_rewards;
 use super::{
     TABLE, activity_seed, game_day_key, orundum_receipt,
     require_dyn_act_config, require_type, response_field,
@@ -325,24 +325,13 @@ pub(super) fn refresh(
 
 pub(super) fn claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     version: Version,
     mut seed: u64,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, version.state_key())?;
     let day = ActivityDay::read(package, id, now)?;
-    let grant = |state: &mut PlayerState, count| {
-        grant_activity_rewards(
-            state,
-            package,
-            now,
-            id,
-            &[RewardBundle::new("4003", count, "DIAMOND_SHD")],
-            None,
-        )
-    };
     let payouts = Payouts::read(package, id, version)?;
     match version {
         Version::Original => {
@@ -371,7 +360,7 @@ pub(super) fn claim(
                     .map(|position| position.pair());
                 activity.grand_positions = matrix.into_iter().map(Position::pair).collect();
             }
-            let items = grant(state, activity.reward_count)?;
+            let items = event.grant_orundum(state, activity.reward_count)?;
             let response = original_response(&activity, &progress, &items);
             save_original(state, id, activity, progress)?;
             Ok(response)
@@ -408,7 +397,7 @@ pub(super) fn claim(
                 new_position: added,
             };
             activity.best_ratio = activity.matrix.len() as f64 / BOARD_SIZE as f64;
-            let items = grant(state, count)?;
+            let items = event.grant_orundum(state, count)?;
             write_progress(state, version, id, activity)?;
             Ok(response_field("items", &items))
         }

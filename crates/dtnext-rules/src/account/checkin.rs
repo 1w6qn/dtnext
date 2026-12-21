@@ -144,9 +144,7 @@ fn prepare_day(
 }
 
 pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some((group_id, _)) = current_group(package, now) else {
-        return Ok(());
-    };
+    let (group_id, _) = some_or!(current_group(package, now), return Ok(()));
     // 时钟倒流时保留已投影的状态，照常允许客户端同步其他分区。
     let Ok((map, day, changed)) = prepare_day(state, package, now, &group_id) else {
         return Ok(());
@@ -277,32 +275,26 @@ pub fn team_collection_reward(
         return Ok(Vec::new());
     }
 
-    let mut prepared = state.fork();
-    let items = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
-    RuleError::internal_if(items.is_empty(), "团队收集奖励未实际发放")?;
     team.insert(reward_id.to_string(), Value::from(1));
-    prepared.set_value(&["collectionReward"], Value::Object(collection))?;
-    *state = prepared;
-    Ok(items)
+    state.try_update(|prepared| {
+        let items = crate::grant_rewards(prepared, Some(package), now, &[reward])?;
+        RuleError::internal_if(items.is_empty(), "团队收集奖励未实际发放")?;
+        prepared.set_value(&["collectionReward"], Value::Object(collection))?;
+        Ok(items)
+    })
 }
 
 // PC 按显示信赖百分比累加。TraverseCharForceId 只排除 HandbookDict.IsLimited 模板，不能合并整个 SpCharGroups。
 fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i64 {
-    let Some(chars) = state.object_rows(&["troop", "chars"]) else {
-        return 0;
-    };
-    let Some(favor) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
-        return 0;
-    };
+    let chars = some_or!(state.object_rows(&["troop", "chars"]), return 0);
+    let favor = some_or!(package.root_record(FAVOR_TABLE, FAVOR_CLASS), return 0);
     let thresholds: Vec<_> = favor.records("FavorFrames").filter_map(|frame| {
         let data = frame.table("Data")?;
         Some((data.i64("FavorPoint")?, data.i64("Percent")?))
     }).collect();
     let mut best = std::collections::BTreeMap::<String, i64>::new();
     for (_, row) in chars {
-        let Some(char_id) = row.get_str("charId").map(|id| id.into_owned()) else {
-            continue;
-        };
+        let char_id = some_or!(row.get_str("charId").map(|id| id.into_owned()), continue);
         let favor = row.get_f64("favorPoint").unwrap_or(0.0).max(0.0).floor() as i64;
         best.entry(char_id)
             .and_modify(|value| *value = (*value).max(favor))
@@ -324,15 +316,11 @@ fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i6
 }
 
 fn belongs_to_power(package: &Package, char_id: &str, power_id: &str) -> bool {
-    let Some(handbook) = package.record(HANDBOOK_INFO_TABLE, "HandbookDict", char_id) else {
-        return false;
-    };
+    let handbook = some_or!(package.record(HANDBOOK_INFO_TABLE, "HandbookDict", char_id), return false);
     if handbook.bool("IsLimited").unwrap_or(false) {
         return false;
     }
-    let Some(record) = package.record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id) else {
-        return false;
-    };
+    let record = some_or!(package.record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id), return false);
     let matches = |power: Record<'_>| {
         ["NationId", "GroupId", "TeamId"].into_iter().any(|field| power.str(field) == Some(power_id))
     };

@@ -63,13 +63,9 @@ pub fn upgrade_mission_status_encoding(state: &mut PlayerState) -> RuleResult {
     if !needs_mission_status_upgrade(state) {
         return Ok(());
     }
-    let Some(mut current) = owned_current(state) else {
-        return Ok(());
-    };
+    let mut current = some_or!(owned_current(state), return Ok(()));
     for bucket in ["daily", "long"] {
-        let Some(groups) = current["mission"][bucket].as_object_mut() else {
-            continue;
-        };
+        let groups = some_or!(current["mission"][bucket].as_object_mut(), continue);
         for rows in groups.values_mut().filter_map(Value::as_array_mut) {
             for row in rows {
                 let native = match row["status"].as_i64() {
@@ -143,9 +139,7 @@ pub fn build_missions(
     cfg: Record<'_>,
     daily: bool,
 ) -> serde_json::Map<String, Value> {
-    let Some(groups) = cfg.list("MissionGroupId") else {
-        return Default::default();
-    };
+    let groups = some_or!(cfg.list("MissionGroupId"), return Default::default());
     (0..groups.len())
         .filter_map(|i| {
             let id = groups.str(i)?;
@@ -241,9 +235,7 @@ fn open_remaining(
 
 pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     upgrade_mission_status_encoding(state)?;
-    let Some(mut current) = owned_current(state) else {
-        return Ok(());
-    };
+    let mut current = some_or!(owned_current(state), return Ok(()));
     if now < value_i64(&current["start"]) {
         return Ok(());
     }
@@ -314,19 +306,13 @@ pub fn advance(
     if amount <= 0 || state.get(OPEN).is_none_or(|open| !is_true(&open)) {
         return Ok(());
     }
-    let Some(current) = owned_current(state) else {
-        return Ok(());
-    };
+    let current = some_or!(owned_current(state), return Ok(()));
     if finish(&current, now) || now < value_i64(&current["start"]) {
         return Ok(());
     }
     refresh(state, pkg, now)?;
-    let Some(mut current) = owned_current(state) else {
-        return Ok(());
-    };
-    let Some(data) = table(pkg) else {
-        return Ok(());
-    };
+    let mut current = some_or!(owned_current(state), return Ok(()));
+    let data = some_or!(table(pkg), return Ok(()));
     let bucket = if matches!(kind, Progress::Ap) {
         "daily"
     } else {
@@ -337,14 +323,8 @@ pub fn advance(
     }
     if let Some(groups) = current["mission"][bucket].as_object_mut() {
         for (id, rows) in groups {
-            let Some(defs) =
-                lookup(data, "MissionDataMap", id).and_then(|row| row.list("MissionList"))
-            else {
-                continue;
-            };
-            let Some(rows) = rows.as_array_mut() else {
-                continue;
-            };
+            let defs = some_or!(lookup(data, "MissionDataMap", id).and_then(|row| row.list("MissionList")), continue);
+            let rows = some_or!(rows.as_array_mut(), continue);
             for row in rows {
                 if row["status"].as_i64() != Some(MISSION_ONGOING) {
                     continue;

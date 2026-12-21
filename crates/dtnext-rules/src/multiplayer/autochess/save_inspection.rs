@@ -190,9 +190,7 @@ pub fn set_value(
     {
         return Ok(false);
     }
-    let Some(season) = data.season(activity, version) else {
-        return Ok(false);
-    };
+    let season = some_or!(data.season(activity, version), return Ok(false));
     let path = match key {
         "trophies" => vec![ROOT, "seasons", activity, "trophyNum"],
         "balance" => {
@@ -206,9 +204,7 @@ pub fn set_value(
             vec![ROOT, "shop", "seasonShop", id, "coin"]
         }
         _ => {
-            let Some(id) = key.strip_prefix("strategy:") else {
-                return Ok(false);
-            };
+            let id = some_or!(key.strip_prefix("strategy:"), return Ok(false));
             if expected != 0
                 || value != 1
                 || season["bandDataListDict"].get(id).is_none()

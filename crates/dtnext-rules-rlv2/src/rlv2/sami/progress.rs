@@ -1,4 +1,5 @@
-use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development, RLV2_DETAILS, RLV2_TABLE};
+use crate::rlv2::content::RogueTables;
+use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development};
 use common::increment;
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use dtnext_rules_core::prelude::*;
@@ -176,9 +177,7 @@ pub(in crate::rlv2) fn check_entry(
     let grade = args.mode_grade;
     RuleError::reject_if(!common::difficulty_open(detail, mode, grade, now), "该行动难度尚未开放")?;
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    if mode == "NORMAL" && !normal_available(&outer, grade, highest_clear(&outer)) {
-        return Err(RuleError::bad_request("请先完成上一级挑战自然"));
-    }
+    RuleError::reject_if(mode == "NORMAL" && !normal_available(&outer, grade, highest_clear(&outer)), "请先完成上一级挑战自然")?;
     // 导入的存档可能缺少旧对局记录，已解锁的模式仍然有效。
     if mode != "NORMAL" && !normal_played(state, &outer)
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
@@ -193,9 +192,7 @@ pub(in crate::rlv2) fn check_entry(
         args.predefined_id.as_deref().unwrap_or_default(),
         now,
     )?;
-    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
-        return Err(RuleError::bad_request("萨米探索尚在开局冷却中"));
-    }
+    RuleError::reject_if(authored_reopen_cooldown_active(state, pkg, THEME, mode, now), "萨米探索尚在开局冷却中")?;
     Ok(())
 }
 
@@ -261,27 +258,16 @@ pub(in crate::rlv2) fn unlock_culture_band(state: &mut PlayerState, buff: &str) 
 }
 
 pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
-    let Some(start) = pkg
-        .record(RLV2_TABLE, "Topics", THEME)
-        .and_then(|topic| topic.i64("StartTime"))
-    else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    let start = some_or!(pkg.rogue_topic(THEME).and_then(|topic| topic.i64("StartTime")), return Ok(()));
     if now < start {
         return Ok(());
     }
     if state.object_len(OUTER).is_none() {
-        let Some(init) = super::super::find_init_row(&detail, "NORMAL", 0, None) else {
-            return Ok(());
-        };
+        let init = some_or!(super::super::find_init_row(&detail, "NORMAL", 0, None), return Ok(()));
         super::super::ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
     }
-    let Some(mut outer) = state.get(OUTER) else {
-        return Ok(());
-    };
+    let mut outer = some_or!(state.get(OUTER), return Ok(()));
     let before = outer.clone();
     unlock_band(&mut outer, "rogue_3_band_1");
     for (node, band) in CULTURE_BANDS {
@@ -377,9 +363,7 @@ fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64
             if item.i64("SortId") != Some(3) || !common::enrollment_open(detail, item.str("EnrollId"), now) {
                 continue;
             }
-            let Some(id) = item.str("EndBookId") else {
-                continue;
-            };
+            let id = some_or!(item.str("EndBookId"), continue);
             let slot = &mut outer["collect"]["endBook"][id];
             if slot["state"].i64_or_zero() == 0 {
                 *slot = if count >= 5 {
@@ -401,9 +385,7 @@ pub(crate) fn settle(
     success: bool,
     now: i64,
 ) -> RuleResult {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
     let mode = brief["mode"].str_or_empty();
     let ending = brief["ending"].str_or_empty();
     if success && !ending.is_empty() {
@@ -485,15 +467,10 @@ pub(in crate::rlv2) fn mark_collected(
     {
         return Ok(());
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
-    let Some(archive) = detail.table("ArchiveComp") else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    let archive = some_or!(detail.table("ArchiveComp"), return Ok(()));
     let path = if kind == "chaos" {
-        let module = pkg
-            .record(RLV2_TABLE, "Modules", THEME)
+        let module = pkg.rogue_module(THEME)
             .and_then(|row| row.table("Chaos"));
         let id = module
             .and_then(|row| row.dict_record("ChaosDatas", id))

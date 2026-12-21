@@ -17,20 +17,6 @@ pub(super) use history::{Season as HistorySeason, load as load_history};
 pub use rewards::v2_confirm_missions;
 pub use snapshot::get as v2_get_snapshot;
 
-fn six_array(value: Option<&Value>) -> [i64; 6] {
-    let mut out = [0i64; 6];
-    if let Some(list) = value.and_then(Value::as_array) {
-        for (idx, item) in list.iter().take(6).enumerate() {
-            out[idx] = item.i64_or_zero();
-        }
-    }
-    out
-}
-
-fn six_json(values: &[i64; 6]) -> Value {
-    json!(values)
-}
-
 fn ensure_crisis_v2_root(mut root: Value) -> Value {
     if !root.is_object() {
         root = json!({});
@@ -39,8 +25,7 @@ fn ensure_crisis_v2_root(mut root: Value) -> Value {
     map.entry("current").or_insert_with(|| json!(""));
     map.remove("currentSeason");
     map.entry("seasons").or_insert_with(|| json!({}));
-    map.entry("shop")
-        .or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
+    map.entry("shop").or_insert_with(empty_shop);
     // 官服初值都是 -1（无「上次新纪录」「下次刷新」）。
     map.entry("newRecordTs").or_insert_with(|| json!(-1));
     map.entry("nst").or_insert_with(|| json!(-1));
@@ -56,32 +41,22 @@ fn store_crisis_v2(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
 }
 
 fn ensure_v2_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
-    let seasons = ensure_obj_child(root, "seasons");
-    let season = ensure_obj_child(seasons, season_id);
-    if !season.is_object() {
-        *season = json!({});
-    }
+    let season = ensure_season(root, "seasons", season_id);
     let map = season.as_object_mut().expect("season");
     map.entry("permanent").or_insert_with(|| json!({}));
     map.entry("temporary").or_insert_with(|| json!({}));
     map.entry("social")
         .or_insert_with(|| json!({ "assistCnt": 0, "maxPnt": "0", "chars": [] }));
     let perm = ensure_obj_child(season, "permanent");
-    if !perm.is_object() {
-        *perm = json!({});
-    }
     let pm = perm.as_object_mut().expect("permanent");
     pm.entry("state").or_insert_with(|| json!(false));
-    pm.entry("scoreTotal")
-        .or_insert_with(|| json!([0, 0, 0, 0, 0, 0]));
-    pm.entry("scoreSingle")
-        .or_insert_with(|| json!([0, 0, 0, 0, 0, 0]));
+    for field in ["scoreTotal", "scoreSingle"] {
+        pm.entry(field).or_insert_with(|| Value::from(vec![0; 6]));
+    }
     pm.entry("comment").or_insert_with(|| json!([]));
-    pm.entry("rune").or_insert_with(|| json!({}));
-    pm.entry("exRunes").or_insert_with(|| json!({}));
-    pm.entry("runePack").or_insert_with(|| json!({}));
-    pm.entry("challenge").or_insert_with(|| json!({}));
-    pm.entry("reward").or_insert_with(|| json!({}));
+    for field in ["rune", "exRunes", "runePack", "challenge", "reward"] {
+        pm.entry(field).or_insert_with(|| json!({}));
+    }
     season
 }
 
@@ -113,28 +88,22 @@ pub struct Schedule {
 
 impl Schedule {
     pub(super) fn load(doc: &Value) -> anyhow::Result<Self> {
-        let info = doc
-            .get("info")
-            .ok_or_else(|| anyhow::anyhow!("missing info"))?;
-        let stages =
-            child(info, "mapStageDataMap").ok_or_else(|| anyhow::anyhow!("missing stages"))?;
-        let details = child(info, "mapDetailDataMap")
-            .ok_or_else(|| anyhow::anyhow!("missing stage details"))?;
+        use anyhow::Context as _;
+        let info = doc.get("info").context("missing info")?;
+        let stages = info.field_object("mapStageDataMap").context("missing stages")?;
+        let details = info.field_object("mapDetailDataMap").context("missing stage details")?;
         anyhow::ensure!(!json_str(info, "seasonId").is_empty(), "missing season id");
         anyhow::ensure!(
-            stages.as_object().unwrap().iter().all(|(id, stage)| {
+            stages.iter().all(|(id, stage)| {
                 map_stage_type(info, id).is_some()
                     && !json_str(stage, "stageId").is_empty()
-                    && child(details, id).is_some()
+                    && details.field_object(id).is_some()
             }),
             "invalid map catalog"
         );
         anyhow::ensure!(
-            stages
-                .as_object()
-                .unwrap()
-                .values()
-                .filter(|stage| { json_str(stage, "stageType") == "PERMANENT" })
+            stages.values()
+                .filter(|stage| json_str(stage, "stageType") == "PERMANENT")
                 .count()
                 == 1,
             "expected one permanent map"
@@ -142,10 +111,7 @@ impl Schedule {
         let schedule = if let Some(rules) = doc.get("serverRules") {
             Schedule::deserialize(rules)?
         } else {
-            let rotations = stages
-                .as_object()
-                .unwrap()
-                .values()
+            let rotations = stages.values()
                 .filter(|stage| json_str(stage, "stageType") == "TEMPORARY");
             let start_ts = rotations
                 .clone()
@@ -156,9 +122,7 @@ impl Schedule {
                 .map(|stage| json_i64(stage, "rewardEndTime"))
                 .max()
                 .unwrap_or(0);
-            let end = end
-                .checked_add(1)
-                .ok_or_else(|| anyhow::anyhow!("season window overflow"))?;
+            let end = end.checked_add(1).context("season window overflow")?;
             Self {
                 start_ts,
                 battle_end_ts: end,

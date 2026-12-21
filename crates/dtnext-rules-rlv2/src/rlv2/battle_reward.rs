@@ -9,9 +9,7 @@ pub(super) fn gain_sami_totem(
     id: &str,
     now: i64,
 ) -> RuleResult {
-    let Some(totem) = current.pointer("/module/totem").filter(|totem| totem.is_object()) else {
-        return Ok(());
-    };
+    let totem = some_or!(current.pointer("/module/totem").filter(|totem| totem.is_object()), return Ok(()));
     let mut pieces = totem["totemPiece"].as_array().cloned().unwrap_or_default();
     let index = pieces.iter()
         .filter_map(|piece| piece["index"].as_str()?.strip_prefix("t_")?.parse::<usize>().ok())
@@ -76,9 +74,7 @@ pub(super) fn append_recruit_ticket_rewards(
     if theme == "rogue_6" {
         return Ok(());
     }
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Ok(());
-    };
+    let current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     let mut pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
     if theme == super::sarkaz_mechanics::THEME {
         let current = super::sarkaz_mechanics::current(state)?;
@@ -349,9 +345,7 @@ pub(super) fn grant_reward_item(
                     .unwrap_or(i64::MAX);
                 let mut exp = property.field_i64("exp").unwrap_or(0);
                 while level < max_level {
-                    let Some(row) = rows.iter().find(|row| row.level == level + 1) else {
-                        break;
-                    };
+                    let row = some_or!(rows.iter().find(|row| row.level == level + 1), break);
                     if row.exp <= 0 || exp < row.exp {
                         break;
                     }
@@ -506,9 +500,7 @@ pub(super) fn grant_reward_item(
                         let amount = buff.num("count").unwrap_or(0.0) as i64;
                         match buff.key.as_str() {
                             "immediate_reward" | "immediate_cost" => {
-                                let Some(reward) = buff.text("id").filter(|reward| reward != id) else {
-                                    continue;
-                                };
+                                let reward = some_or!(buff.text("id").filter(|reward| reward != id), continue);
                                 let count = if buff.key == "immediate_cost" { -amount } else { amount };
                                 if count != 0 {
                                     pushes.extend(grant_reward_item(
@@ -803,9 +795,7 @@ pub fn choose_battle_reward(
     if group.field_i64("done").unwrap_or(0) != 0 {
         return Ok((false, Vec::new()));
     }
-    let Some(items) = group.field_array("items") else {
-        return Ok((false, Vec::new()));
-    };
+    let items = some_or!(group.field_array("items"), return Ok((false, Vec::new())));
     let Some(mut item) = items
         .iter()
         .find(|item| item.field_i64("sub") == Some(sub))

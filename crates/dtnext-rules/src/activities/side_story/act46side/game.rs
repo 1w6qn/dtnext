@@ -351,11 +351,7 @@ impl Game {
     ) -> RuleResult<(bool, bool)> {
         let points = *self.card(index)?;
         let combo = matches!(run.mining, Mining::Combo) && points == self.last_card + 1;
-        if !matches!(run.mining, Mining::AfterMove) && !combo {
-            return Err(RuleError::bad_request(
-                "先前进才能采集，连续采集需要递增点数",
-            ));
-        }
+        RuleError::reject_if(!matches!(run.mining, Mining::AfterMove) && !combo, "先前进才能采集，连续采集需要递增点数")?;
         let node = &self.node_list[self.step % self.node_list.len()];
         RuleError::reject_if(node.is_node_lock || node.resource_id.is_empty(), "当前位置无法采集")?;
         let resource = node.resource_id.clone();

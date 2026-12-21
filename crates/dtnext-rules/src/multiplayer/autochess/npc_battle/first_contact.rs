@@ -1,5 +1,6 @@
 // 只观测单个阻挡者的首次命中，不能用于结算。
 
+use dtnext_rules_core::some_or;
 use super::{
     BattleSpec, Cell, Failure, Release,
     empty_board::{CenterPath, Step},
@@ -97,9 +98,7 @@ pub fn first_blocked_hit(
         if from != path.exit {
             return Err(Failure::Unavailable);
         }
-        let Some((contact_tick, approach_cell)) = candidate else {
-            continue;
-        };
+        let (contact_tick, approach_cell) = some_or!(candidate, continue);
         let key = (contact_tick, spawn.local_instance);
         if chosen.is_none_or(|(previous, _, _)| key < previous) {
             chosen = Some((key, approach_cell, enemy.hit_points));
@@ -108,9 +107,7 @@ pub fn first_blocked_hit(
     let Some(((contact_tick, enemy_instance), approach_cell, hit_points)) = chosen else {
         return Ok(None);
     };
-    let Some(hit_tick) = contact_tick.checked_add(blocker.windup_ticks) else {
-        return Err(Failure::Unavailable);
-    };
+    let hit_tick = some_or!(contact_tick.checked_add(blocker.windup_ticks), return Err(Failure::Unavailable));
     if hit_tick > spec.level().deadline {
         return Ok(None);
     }

@@ -1,20 +1,15 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 
 const ORIGINAL_TOKEN: &str = "act13side_token_model";
 const RERUN_TOKEN: &str = "act13side_token_model_rep_1";
 
 pub(crate) fn adjust_stage_drops(
-    package: &Package,
-    now: i64,
-    stage: &StandardBattleStage,
-    stars: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, now, stage, rank: stars, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
-    let Some(number) = stage.stage_id.strip_prefix("act13side_") else {
-        return;
-    };
+    let number = some_or!(stage.stage_id.strip_prefix("act13side_"), return);
     let token = super::playing_id(package, now).map(|id| {
         if id == "act13side" {
             ORIGINAL_TOKEN
@@ -33,9 +28,7 @@ pub(crate) fn adjust_stage_drops(
             if !matches!(reward.id.as_str(), ORIGINAL_TOKEN | RERUN_TOKEN) {
                 return true;
             }
-            let Some(token) = token.filter(|_| amount > 0) else {
-                return false;
-            };
+            let token = some_or!(token.filter(|_| amount > 0), return false);
             if reward.id != token {
                 reward.id = token.to_owned();
             }

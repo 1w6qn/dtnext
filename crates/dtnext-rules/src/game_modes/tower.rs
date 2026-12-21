@@ -140,90 +140,31 @@ struct DetailConst {
     sweep_open_hard: i64,
 }
 
-impl Default for DetailConst {
-    fn default() -> Self {
-        Self {
-            unlock_stage: "main_01-05".to_string(),
-            unlock_modules: 1,
-            init_char_count: 20,
-            subcard_stage: 4,
-            record_no_reset_start: 1_776_283_200,
-            lower_item: "mod_update_token_1".to_string(),
-            higher_item: "mod_update_token_2".to_string(),
-            lower_limit: 60,
-            higher_limit: 24,
-            sweep_cost: 2,
-            squad_mem_start: 0,
-            recruit_times: 2,
-            recruit_choice: 5,
-            assist_limit: 1,
-            sweep_start: 0,
-            sweep_open_normal: 1,
-            sweep_open_hard: 1,
-        }
-    }
-}
-
 fn detail_const(package: Option<&Package>) -> DetailConst {
-    let mut out = DetailConst::default();
-    let Some(root) = package.and_then(|pkg| pkg.root_record(TOWER_TABLE, TOWER_CLASS)) else {
-        return out;
-    };
-    let Some(detail) = root.table("DetailConst") else {
-        return out;
-    };
-    if let Some(stage) = detail.str("UnlockLevelId") {
-        out.unlock_stage = stage.to_string();
+    let detail = package
+        .and_then(|pkg| pkg.root_record(TOWER_TABLE, TOWER_CLASS))
+        .and_then(|root| root.table("DetailConst"));
+    let number = |key, default| detail.and_then(|row| row.i64(key)).unwrap_or(default);
+    let text = |key, default: &str| detail.and_then(|row| row.str(key)).unwrap_or(default).to_owned();
+    DetailConst {
+        unlock_stage: text("UnlockLevelId", "main_01-05"),
+        unlock_modules: number("UnlockModuleNumRequirement", 1).max(0) as usize,
+        init_char_count: number("InitCharCount", 20).max(1),
+        subcard_stage: number("SubcardStageSort", 4),
+        record_no_reset_start: number("RecordNoResetStartTime", 1_776_283_200),
+        lower_item: text("LowerItemId", "mod_update_token_1"),
+        higher_item: text("HigherItemId", "mod_update_token_2"),
+        lower_limit: number("LowerItemLimit", 60),
+        higher_limit: number("HigherItemLimit", 24),
+        sweep_cost: number("SweepCostCount", 2),
+        squad_mem_start: number("SquadMemStartTime", 0),
+        recruit_times: number("CharRecruitTimes", 2).max(1),
+        recruit_choice: number("CharRecruitChoiceCount", 5).max(1),
+        assist_limit: number("AssistCharLimit", 1).max(0),
+        sweep_start: number("SweepStartTime", 0).max(0),
+        sweep_open_normal: number("SweepOpenOrdinaryLayer", 1).max(1),
+        sweep_open_hard: number("SweepOpenDifficultLayer", 1).max(1),
     }
-    if let Some(count) = detail.i64("UnlockModuleNumRequirement") {
-        out.unlock_modules = count.max(0) as usize;
-    }
-    if let Some(count) = detail.i64("InitCharCount") {
-        out.init_char_count = count.max(1);
-    }
-    if let Some(stage) = detail.i64("SubcardStageSort") {
-        out.subcard_stage = stage;
-    }
-    if let Some(ts) = detail.i64("RecordNoResetStartTime") {
-        out.record_no_reset_start = ts;
-    }
-    if let Some(value) = detail.str("LowerItemId") {
-        out.lower_item = value.to_string();
-    }
-    if let Some(value) = detail.str("HigherItemId") {
-        out.higher_item = value.to_string();
-    }
-    if let Some(value) = detail.i64("LowerItemLimit") {
-        out.lower_limit = value;
-    }
-    if let Some(value) = detail.i64("HigherItemLimit") {
-        out.higher_limit = value;
-    }
-    if let Some(value) = detail.i64("SweepCostCount") {
-        out.sweep_cost = value;
-    }
-    if let Some(value) = detail.i64("SquadMemStartTime") {
-        out.squad_mem_start = value;
-    }
-    if let Some(value) = detail.i64("CharRecruitTimes") {
-        out.recruit_times = value.max(1);
-    }
-    if let Some(value) = detail.i64("CharRecruitChoiceCount") {
-        out.recruit_choice = value.max(1);
-    }
-    if let Some(value) = detail.i64("AssistCharLimit") {
-        out.assist_limit = value.max(0);
-    }
-    if let Some(value) = detail.i64("SweepStartTime") {
-        out.sweep_start = value.max(0);
-    }
-    if let Some(value) = detail.i64("SweepOpenOrdinaryLayer") {
-        out.sweep_open_normal = value.max(1);
-    }
-    if let Some(value) = detail.i64("SweepOpenDifficultLayer") {
-        out.sweep_open_hard = value.max(1);
-    }
-    out
 }
 
 fn tower_record<'a>(package: Option<&'a Package>, tower_id: &str) -> Option<Record<'a>> {
@@ -231,9 +172,7 @@ fn tower_record<'a>(package: Option<&'a Package>, tower_id: &str) -> Option<Reco
 }
 
 fn tower_levels(package: Option<&Package>, tower_id: &str, is_hard: bool) -> Vec<String> {
-    let Some(record) = tower_record(package, tower_id) else {
-        return Vec::new();
-    };
+    let record = some_or!(tower_record(package, tower_id), return Vec::new());
     let field = if is_hard { "HardLevels" } else { "Levels" };
     str_list(&record, field)
 }
@@ -251,14 +190,10 @@ fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a
 }
 
 fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
-    let Some(record) =
-        package.and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
-    else {
-        return Vec::new();
-    };
-    let Some(power) = record.table("MainPower") else {
-        return Vec::new();
-    };
+    let power = package
+        .and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
+        .and_then(|record| record.table("MainPower"));
+    let power = some_or!(power, return Vec::new());
     ["NationId", "GroupId", "TeamId"]
         .iter()
         .filter_map(|field| power.str(field).map(str::to_string))
@@ -284,14 +219,10 @@ struct SeasonInfo {
 struct TowerSeasons(Vec<Arc<SeasonInfo>>);
 
 fn season_infos(package: &Package) -> TowerSeasons {
-    let Some(keys) = package.keys(TOWER_TABLE, SEASON_INFOS) else {
-        return TowerSeasons(Vec::new());
-    };
+    let keys = some_or!(package.keys(TOWER_TABLE, SEASON_INFOS), return TowerSeasons(Vec::new()));
     let mut out = Vec::with_capacity(keys.len());
     for key in keys {
-        let Some(record) = package.record(TOWER_TABLE, SEASON_INFOS, &key) else {
-            continue;
-        };
+        let record = some_or!(package.record(TOWER_TABLE, SEASON_INFOS, &key), continue);
         let missions = package.record(TOWER_TABLE, MISSION_GROUP, &key)
             .and_then(|group| group.list("MissionIds"));
         let missions = dtnext_data::record::strings(missions)
@@ -388,23 +319,13 @@ struct LevelDrop {
 }
 
 fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
-    let Some(level) = package.record(TOWER_TABLE, LEVELS, level_id) else {
-        return Vec::new();
-    };
-    let Some(drop_info) = level.table("DropInfo") else {
-        return Vec::new();
-    };
-    let Some(list) = drop_info.list("DisplayDropInfo") else {
-        return Vec::new();
-    };
+    let package = some_or!(package, return Vec::new());
+    let level = some_or!(package.record(TOWER_TABLE, LEVELS, level_id), return Vec::new());
+    let drop_info = some_or!(level.table("DropInfo"), return Vec::new());
+    let list = some_or!(drop_info.list("DisplayDropInfo"), return Vec::new());
     let mut out = Vec::new();
     for entry in list.records() {
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
+        let value = some_or!(entry.table("Value"), continue);
         let item_id = value
             .str("ItemId")
             .or_else(|| entry.str("Key"))
@@ -572,28 +493,8 @@ fn tower_rewards(package: &Package, row: Record<'_>) -> Result<Vec<GrantedItem>,
         .collect())
 }
 
-fn mission_target(mission: &MissionDef) -> i64 {
-    let pick = |index: usize| -> i64 {
-        mission
-            .param
-            .get(index)
-            .and_then(|raw| raw.parse::<i64>().ok())
-            .unwrap_or(1)
-            .max(1)
-    };
-    match mission.template.as_str() {
-        "TowerRecruit" => pick(1),
-        "TowerSettleLayer" => pick(3),
-        _ => 1,
-    }
-}
-
 fn empty_tactical() -> Value {
-    let mut map = Map::new();
-    for key in TACTICAL_KEYS {
-        map.insert(key.to_string(), Value::String(String::new()));
-    }
-    Value::Object(map)
+    TACTICAL_KEYS.into_iter().map(|key| (key.to_owned(), json!(""))).collect()
 }
 
 fn empty_halftime() -> Value {
@@ -601,17 +502,24 @@ fn empty_halftime() -> Value {
 }
 
 fn empty_current() -> Value {
+    current_run(STATE_NONE, "", 0, false, &[])
+}
+
+fn current_run(state: &str, tower: &str, start: i64, hard: bool, levels: &[String]) -> Value {
+    let layer: Vec<_> = levels.iter()
+        .map(|level| json!({ "id": level, "try": 0, "pass": false }))
+        .collect();
     json!({
         "status": {
-            "state": STATE_NONE,
-            "tower": "",
+            "state": state,
+            "tower": tower,
             "coord": 0,
             "tactical": empty_tactical(),
             "strategy": "OPTIMIZE",
-            "start": 0,
-            "isHard": false,
+            "start": start,
+            "isHard": hard,
         },
-        "layer": [],
+        "layer": layer,
         "cards": {},
         "godCard": { "id": "", "subGodCardId": "" },
         "halftime": empty_halftime(),
@@ -623,30 +531,22 @@ fn ensure_tower_value(mut root: Value) -> Value {
     if !root.is_object() {
         root = json!({});
     }
-    let object = root.as_object_mut().expect("root object");
-    if !object.get("current").map(Value::is_object).unwrap_or(false) {
-        object.insert("current".to_string(), empty_current());
+    if !root["current"].is_object() {
+        root["current"] = empty_current();
     }
-    if !object.get("outer").map(Value::is_object).unwrap_or(false) {
-        object.insert("outer".to_string(), json!({}));
+    for key in ["outer", "season"] {
+        if !root[key].is_object() {
+            root[key] = json!({});
+        }
     }
-    if !object.get("season").map(Value::is_object).unwrap_or(false) {
-        object.insert("season".to_string(), json!({}));
-    }
-    let outer = object
-        .get_mut("outer")
-        .and_then(Value::as_object_mut)
-        .expect("outer object");
+    let outer = root["outer"].as_object_mut().expect("outer object");
     outer.entry("training").or_insert_with(|| json!({}));
     outer.entry("towers").or_insert_with(|| json!({}));
     outer.entry("hasTowerPass").or_insert_with(|| json!(0));
     outer.entry("pickedGodCard").or_insert_with(|| json!({}));
     outer.entry("tactical").or_insert_with(empty_tactical);
     outer.entry("strategy").or_insert_with(|| json!("NONE"));
-    let season = object
-        .get_mut("season")
-        .and_then(Value::as_object_mut)
-        .expect("season object");
+    let season = root["season"].as_object_mut().expect("season object");
     season.entry("id").or_insert_with(|| json!(""));
     season.entry("finishTs").or_insert_with(|| json!(0));
     season.entry("missions").or_insert_with(|| json!({}));
@@ -693,15 +593,10 @@ fn read_tower(state: &mut PlayerState) -> Value {
     ensure_tower_value(root)
 }
 
-fn store_tower(state: &mut PlayerState, root: Value) -> RuleResult<bool> {
-    let mut root = root;
-    let legacy_reward = root["current"].get("reward").cloned();
-    if let Some(reward) = legacy_reward {
+fn store_tower(state: &mut PlayerState, mut root: Value) -> RuleResult<bool> {
+    if let Some(reward) = root["current"].as_object_mut().and_then(|run| run.remove("reward")) {
         if ext_get(state, &["tower", CURRENT_REWARD]).is_none() {
             ext_set(state, &["tower", CURRENT_REWARD], reward)?;
-        }
-        if let Some(current) = root["current"].as_object_mut() {
-            current.remove("reward");
         }
     }
     Ok(state.set_value(&["tower"], root)?)
@@ -726,14 +621,21 @@ fn current_state(root: &Value) -> &str {
         .unwrap_or(STATE_NONE)
 }
 
-fn require_state(root: &Value, expected: &str) -> RuleResult {
-    let state = current_state(root);
-    if state == expected {
-        return Ok(());
+fn load_run(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    expected: &str,
+) -> RuleResult<(Value, Option<Arc<SeasonInfo>>)> {
+    let mut root = read_tower(state);
+    let season = ensure_period(state, package, &mut root, now)?;
+    let current = current_state(&root);
+    if current != expected {
+        return Err(RuleError::bad_request(format!(
+            "保全派驻状态非法：当前 {current}，期望 {expected}"
+        )));
     }
-    Err(RuleError::bad_request(format!(
-        "保全派驻状态非法：当前 {state}，期望 {expected}"
-    )))
+    Ok((root, season))
 }
 
 pub fn tower_seed(uid: &str, seq: u64, now: i64, tag: &str) -> u64 {
@@ -777,22 +679,16 @@ fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailCon
         return cleared;
     }
     let chars = state.get(&["troop", "chars"]).unwrap_or_default();
-    let unlocked = chars.object_values()
-        .filter(|char| {
-            let templates = char["tmpl"].object_values();
-            std::iter::once(*char).chain(templates).any(|form| {
-                form["equip"].as_object().is_some_and(|equip| {
-                    equip.iter().any(|(id, item)| {
-                        (item["locked"].as_i64() == Some(0)
-                            || item["locked"].as_bool() == Some(false))
-                            && package
-                                .record(UNIEQUIP_TABLE, EQUIP_DICT, id)
-                                .and_then(|record| record.i64("Type"))
-                                .is_some_and(|kind| kind > 0)
-                    })
-                })
+    let unlocked = chars.object_values().filter(|char| {
+        std::iter::once(*char).chain(char["tmpl"].object_values()).any(|form| {
+            form["equip"].object_entries().any(|(id, item)| {
+                (item["locked"].as_i64() == Some(0) || item["locked"].as_bool() == Some(false))
+                    && package.record(UNIEQUIP_TABLE, EQUIP_DICT, id)
+                        .and_then(|record| record.i64("Type"))
+                        .is_some_and(|kind| kind > 0)
             })
-        });
+        })
+    });
     unlocked.take(detail.unlock_modules).count() == detail.unlock_modules
 }
 
@@ -803,9 +699,7 @@ fn training_completed(root: &Value, tower: &str) -> bool {
 
 pub(crate) fn seed_maxed_unlocks(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let pkg = Some(package);
-    let Some(mut ids) = package.keys(TOWER_TABLE, TOWERS) else {
-        return Ok(());
-    };
+    let mut ids = some_or!(package.keys(TOWER_TABLE, TOWERS), return Ok(()));
     if !tower_unlocked(state, package, &detail_const(pkg)) {
         return Ok(());
     }
@@ -847,12 +741,8 @@ pub fn create_game(
     now: i64,
 ) -> RuleResult<bool> {
     let mut root = read_tower(state);
-    let Some(pkg) = package else {
-        return Ok(false);
-    };
-    let Some(area) = tower_record(package, tower) else {
-        return Ok(false);
-    };
+    let pkg = some_or!(package, return Ok(false));
+    let area = some_or!(tower_record(package, tower), return Ok(false));
     let levels = tower_levels(package, tower, is_hard);
     if levels.is_empty() || !tower_unlocked(state, pkg, &detail_const(package)) {
         return Ok(false);
@@ -877,26 +767,8 @@ pub fn create_game(
     }
     ensure_period(state, package, &mut root, now)?;
     RuleError::reject_if(current_state(&root) != STATE_NONE, "已有进行中的保全派驻对局，请先结算")?;
-    let layer: Vec<Value> = levels
-        .iter()
-        .map(|level| json!({ "id": level, "try": 0, "pass": false }))
-        .collect();
-    let mut current = empty_current();
-    {
-        let status = current
-            .get_mut("status")
-            .and_then(Value::as_object_mut)
-            .expect("status object");
-        status.insert(
-            "state".to_string(),
-            json!(if training { "STANDBY" } else { "INIT_GOD_CARD" }),
-        );
-        status.insert("tower".to_string(), json!(tower));
-        status.insert("start".to_string(), json!(now));
-        status.insert("isHard".to_string(), json!(is_hard));
-    }
-    current["layer"] = Value::Array(layer);
-    root["current"] = current;
+    let initial = if training { "STANDBY" } else { "INIT_GOD_CARD" };
+    root["current"] = current_run(initial, tower, now, is_hard, &levels);
     store_tower(state, root)?;
     ext_remove(state, &["tower", PENDING_BATTLE])?;
     ext_set(state, &["tower", RUN_FAILURES], json!(0))?;
@@ -911,9 +783,7 @@ pub fn init_god_card(
     god_card_id: &str,
     now: i64,
 ) -> RuleResult {
-    let mut root = read_tower(state);
-    let season = ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "INIT_GOD_CARD")?;
+    let (mut root, season) = load_run(state, package, now, "INIT_GOD_CARD")?;
     let tower = at_str(&root["current"]["status"], "tower");
     let area_card = tower_record(package, tower).and_then(|area| area.str("CardId"));
     let in_season = season
@@ -940,21 +810,18 @@ pub fn init_game(
     tactical: &Value,
     now: i64,
 ) -> RuleResult {
-    let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "INIT_BUFF")?;
+    let (mut root, _) = load_run(state, package, now, "INIT_BUFF")?;
     RuleError::reject_if(!matches!(strategy, "NONE" | "OPTIMIZE"), "未知干员调配策略")?;
     let pkg = package.or_internal("缺少保全派驻内容包")?;
     let map = tactical.as_object().or_bad_request("tactical 必须是职业到战术 buff 的对象")?;
     let can_use_b = at_i64(&root["outer"], "hasTowerPass") > 0;
     let mut normalized = empty_tactical();
     for id in pkg.keys(TOWER_TABLE, TACTICAL_BUFFS).into_iter().flatten() {
-        if let Some(buff) = pkg.record(TOWER_TABLE, TACTICAL_BUFFS, &id) {
-            if let Some(key) = tactical_profession(pkg, buff) {
-                if buff.bool("IsDefaultActive") == Some(true) {
-                    normalized[key] = json!(id);
-                }
-            }
+        if let Some(key) = pkg.record(TOWER_TABLE, TACTICAL_BUFFS, &id)
+            .filter(|buff| buff.bool("IsDefaultActive") == Some(true))
+            .and_then(|buff| tactical_profession(pkg, buff))
+        {
+            normalized[key] = json!(id);
         }
     }
     for (key, value) in map {
@@ -986,6 +853,13 @@ pub fn init_game(
     Ok(())
 }
 
+fn active_layer<'a>(current: &'a Value, error: &str) -> RuleResult<(usize, &'a [Value], &'a str)> {
+    let coord = at_i64(&current["status"], "coord").max(0) as usize;
+    let layers = current["layer"].as_array().or_bad_request(error)?;
+    let entry = layers.get(coord).filter(|entry| !layer_passed(entry)).or_bad_request(error)?;
+    Ok((coord, layers, at_str(entry, "id")))
+}
+
 pub fn battle_start(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -993,15 +867,10 @@ pub fn battle_start(
     battle_id: &str,
     now: i64,
 ) -> RuleResult {
-    let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "STANDBY")?;
+    let (mut root, _) = load_run(state, package, now, "STANDBY")?;
     let current = &mut root["current"];
-    let coord = at_i64(&current["status"], "coord").max(0) as usize;
-    let stage = current["layer"]
-        .get(coord)
-        .filter(|entry| !layer_passed(entry))
-        .map(|entry| at_str(entry, "id").to_owned()).or_bad_request("当前没有待作战的保全派驻层")?;
+    let (coord, _, stage) = active_layer(current, "当前没有待作战的保全派驻层")?;
+    let stage = stage.to_owned();
     RuleError::reject_if(!same_stage(package, &stage, stage_id), "只能开始当前保全派驻层")?;
     let tries = at_i64(&current["layer"][coord], "try");
     current["layer"][coord]["try"] = json!(tries.saturating_add(1));
@@ -1061,21 +930,14 @@ pub fn battle_finish(
             ..Default::default()
         });
     };
-    let mut root = read_tower(state);
-    let season = ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "STANDBY")?;
-    let coord = at_i64(&root["current"]["status"], "coord").max(0) as usize;
-    let layer = root["current"]["layer"].as_array().or_bad_request("当前没有可结算的保全派驻层")?;
-    let stage = layer
-        .get(coord)
-        .filter(|entry| !layer_passed(entry))
-        .map(|entry| at_str(entry, "id").to_owned()).or_bad_request("当前没有可结算的保全派驻层")?;
+    let (mut root, season) = load_run(state, package, now, "STANDBY")?;
+    let (coord, layer, stage) = active_layer(&root["current"], "当前没有可结算的保全派驻层")?;
     let complete_state = report["completeState"].as_i64().or_bad_request("保全派驻战报缺少作战结果")?;
     if at_str(&pending, "stageId") != stage
         || at_str(&report, "battleId") != at_str(&pending, "battleId")
         || report["stageId"]
             .as_str()
-            .is_some_and(|id| !same_stage(package, &stage, id))
+            .is_some_and(|id| !same_stage(package, stage, id))
         || !(0..=3).contains(&complete_state)
     {
         return Err(RuleError::bad_request("保全派驻战报与当前作战不匹配"));
@@ -1099,7 +961,7 @@ pub fn battle_finish(
         let best = at_i64(record, if hard { "hardBest" } else { "best" });
         outcome.is_new_record = !training && prev_cleared + 1 > best;
         if !training {
-            outcome.drop = accumulate_level_drops(state, &root, package, &stage)?;
+            outcome.drop = accumulate_level_drops(state, &root, package, stage)?;
         }
         let next = coord + 1;
         let current = &mut root["current"];
@@ -1138,28 +1000,13 @@ pub fn battle_finish(
 }
 
 fn parse_trap(value: &Value) -> Vec<TrapInfo> {
-    let Some(info) = value
-        .get("battleData")
-        .and_then(|battle| battle.get("stats"))
-        .and_then(|stats| stats.get("extraBattleInfo"))
-        .and_then(Value::as_object)
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for key in info.keys() {
-        if !key.starts_with("DETAILED") || !key.ends_with("legion_gain_reward_trap") {
-            continue;
-        }
-        let parts: Vec<&str> = key.split(',').collect();
-        if parts.len() >= 3 {
-            out.push(TrapInfo {
-                id: parts[1].to_string(),
-                alias: parts[2].to_string(),
-            });
-        }
-    }
-    out
+    value["battleData"]["stats"]["extraBattleInfo"].object_entries()
+        .filter(|(key, _)| key.starts_with("DETAILED") && key.ends_with("legion_gain_reward_trap"))
+        .filter_map(|(key, _)| {
+            let mut parts = key.split(',').skip(1);
+            Some(TrapInfo { id: parts.next()?.into(), alias: parts.next()?.into() })
+        })
+        .collect()
 }
 
 pub fn choose_sub_god_card(
@@ -1168,9 +1015,7 @@ pub fn choose_sub_god_card(
     sub_god_card_id: &str,
     now: i64,
 ) -> RuleResult {
-    let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "SUB_GOD_CARD_RECRUIT")?;
+    let (mut root, _) = load_run(state, package, now, "SUB_GOD_CARD_RECRUIT")?;
     let god_card = at_str(&root["current"]["godCard"], "id").to_string();
     let sub_card = package.and_then(|pkg| pkg.record(TOWER_TABLE, SUB_CARDS, sub_god_card_id));
     let main_card = package.and_then(|pkg| pkg.record(TOWER_TABLE, MAIN_CARDS, &god_card));
@@ -1188,17 +1033,7 @@ pub fn choose_sub_god_card(
     root["current"]["status"]["state"] = json!("STANDBY");
     root["current"]["godCard"]["subGodCardId"] = json!(sub_god_card_id);
     root["current"]["halftime"] = empty_halftime();
-    let picked = &mut root["outer"]["pickedGodCard"][&god_card];
-    if !picked.is_array() {
-        *picked = json!([]);
-    }
-    let list = picked.as_array_mut().expect("picked card list");
-    if !list
-        .iter()
-        .any(|value| value.as_str() == Some(sub_god_card_id))
-    {
-        list.push(json!(sub_god_card_id));
-    }
+    rewards::push_unique(&mut root["outer"]["pickedGodCard"][&god_card], sub_god_card_id);
     store_tower(state, root)?;
     Ok(())
 }

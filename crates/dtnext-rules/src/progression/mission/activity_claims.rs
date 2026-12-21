@@ -1,8 +1,9 @@
+use dtnext_rules_core::some_or;
 use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 use super::*;
 use std::collections::HashMap;
-use crate::activities::missions::stage_records;
+use crate::activities::missions::{act11d0, halfidle, stage_records};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 
@@ -34,14 +35,22 @@ pub fn confirm_activity_missions(
     }
     let (open, duplicates) = match activity_id {
         crate::default_activity::ID => return default_activity_claims::confirm(state, pkg, now, claim),
-        mission_only::ID => return mission_only::confirm(state, pkg, now, claim),
-        main_buff::ID => return main_buff::claim(state, pkg, now, claim),
+        mission_only::ID => match claim {
+            ActivityClaim::Group(mission_only::ID) => return mission_only::confirm_group(state, pkg, now),
+            ActivityClaim::Group(_) => return Ok(MissionOutcome::default()),
+            _ => (mission_only::reward_open(pkg, now), DuplicateIds::Keep),
+        },
+        main_buff::ID => (
+            !matches!(claim, ActivityClaim::Group(_)) && main_buff::claim_open(pkg, now),
+            DuplicateIds::Keep,
+        ),
         crate::act5d0::ORIGINAL | crate::act5d0::RERUN => (true, DuplicateIds::Keep),
         crate::multiplayer::interlock::ID => return interlock::claim(state, pkg, now, claim),
-        crate::multiplay::ID => return multiplay::claim(state, pkg, now, claim),
-        crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
-            return act11d0_claims::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
-        }
+        crate::multiplay::ID => (crate::multiplay::mission_reward_activity(state, now).is_some(), DuplicateIds::Keep),
+        crate::act11d0::ORIGINAL | crate::act11d0::RERUN => (
+            crate::act11d0::edition_at(pkg, now, true) == Some(activity_id) && act11d0::unlocked(state),
+            DuplicateIds::Skip,
+        ),
         id if act19side::is_edition(id) => (act19side::claim_open(state, pkg, now, id), DuplicateIds::Skip),
         id if uses_racing_activity_group(pkg, id) => (true, DuplicateIds::Skip),
         crate::act21side::ORIGINAL | crate::act21side::RERUN => (
@@ -72,7 +81,7 @@ pub fn confirm_activity_missions(
         crate::autochess_verify1::ID => {
             return crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim)
         }
-        crate::halfidle::ID => return halfidle_claims::confirm(state, pkg, now, claim),
+        crate::halfidle::ID => (crate::halfidle::missions::active(state, pkg, now), DuplicateIds::Skip),
         crate::arkodc::ACTIVITY_ID | crate::act54side::ID => (true, DuplicateIds::Skip),
         crate::act55side::ID => return act55side_claims::confirm(state, pkg, now, claim),
         crate::mainline_bp::ID => return crate::mainline_bp::claim_missions(state, pkg, now, claim),
@@ -102,7 +111,7 @@ pub(super) enum DuplicateIds {
     Skip,
 }
 
-pub(super) fn confirm_activity_ids(
+fn confirm_activity_ids(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -112,10 +121,38 @@ pub(super) fn confirm_activity_ids(
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let Some((group, missions)) = activity_missions(pkg, activity_id) else {
-        return Ok(out);
+        return match activity_id {
+            main_buff::ID => Err(RuleError::internal("第十二章战备支援缺少任务组")),
+            crate::multiplay::ID => Err(RuleError::internal("罗德岛防御协议缺少活动任务配置")),
+            _ => Ok(out),
+        };
     };
-    for meta in requested_missions(activity_id, claim, &group, &missions, duplicates) {
-        confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
+    let mut requested = requested_missions(activity_id, claim, &group, &missions, duplicates).peekable();
+    match activity_id {
+        crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
+            if requested.peek().is_none() {
+                return Ok(out);
+            }
+            refresh_wolumonde(state, pkg, now)?;
+        }
+        crate::halfidle::ID => halfidle::refresh_group(state, pkg, &group, &missions)?,
+        _ => {}
+    }
+    for meta in requested {
+        match activity_id {
+            crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
+                act11d0_claims::claim(state, pkg, now, meta, &group, &mut out)?;
+            }
+            crate::halfidle::ID => {
+                halfidle_claims::claim_refreshed(state, pkg, now, meta, &group, &mut out)?;
+            }
+            crate::multiplay::ID => multiplay::claim_one(state, pkg, now, meta, &group, &mut out)?,
+            main_buff::ID => main_buff::claim_one(state, pkg, now, meta, &group, &mut out)?,
+            _ => confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?,
+        }
+    }
+    if activity_id == crate::halfidle::ID && out.changed {
+        halfidle::refresh_group(state, pkg, &group, &missions)?;
     }
     Ok(out)
 }
@@ -192,18 +229,14 @@ pub(super) fn confirm_data_only_mission(
         out.changed = true;
         return Ok(());
     }
-    let Some(meta) = activity_mission(pkg, mission_id) else {
-        return Ok(());
-    };
+    let meta = some_or!(activity_mission(pkg, mission_id), return Ok(()));
     if matches!(
         meta.mission_group.as_str(),
         "act13side" | "act13sre" | crate::mainline_bp::ID
     ) {
         return Ok(());
     }
-    let Some(group) = activity_group(pkg, &meta.mission_group) else {
-        return Ok(());
-    };
+    let group = some_or!(activity_group(pkg, &meta.mission_group), return Ok(()));
     confirm_loaded_activity_mission(state, pkg, now, &meta, &group, out)
 }
 
@@ -269,9 +302,7 @@ fn confirm_loaded_activity_mission(
         if !crate::multiplay_verify2::missions::available(state, pkg, now) {
             return Ok(());
         }
-        let Some(changed) = crate::multiplay_verify2::missions::update_mission(state, pkg, meta)? else {
-            return Ok(());
-        };
+        let changed = some_or!(crate::multiplay_verify2::missions::update_mission(state, pkg, meta)?, return Ok(()));
         out.changed |= changed;
     }
     if crate::mainss::is_activity(pkg, id) {

@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
@@ -19,12 +20,8 @@ pub(crate) fn stage_available(
     if archived(package, now) {
         return archive_open(state, package, now);
     }
-    let Some(id) = active_id(package, now) else {
-        return false;
-    };
-    let Some(suffix) = stage.zone_id.split_once('_').map(|(_, suffix)| suffix) else {
-        return false;
-    };
+    let id = some_or!(active_id(package, now), return false);
+    let suffix = some_or!(stage.zone_id.split_once('_').map(|(_, suffix)| suffix), return false);
     let base = stage.stage_id.trim_end_matches("#f#");
     let sub = matches!(base, "act12side_s03" | "act12side_s04");
     let zone = format!(
@@ -165,13 +162,9 @@ const RERUN_RATES: [[u64; 4]; 9] = [
 ];
 
 pub(crate) fn adjust_drops(
-    package: &Package,
+    DropRound { package, stage, battle_id, rank: victory, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
     activity_id: Option<&str>,
-    stage: &StandardBattleStage,
-    victory: i64,
-    battle_id: &str,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
 ) {
     if !super::is_stage(&stage.stage_id) {
         return;
@@ -208,9 +201,7 @@ pub(crate) fn adjust_drops(
             false
         }
     });
-    let Some(tier) = tier else {
-        return;
-    };
+    let tier = some_or!(tier, return);
     let choices: Vec<_> = random_stage_charms(package, id, &stage.stage_id)
         .into_iter()
         .filter(|item| match tier {

@@ -43,9 +43,7 @@ pub fn change_secretary(
     skin_id: &str,
 ) -> RuleResult<bool> {
     let key = char_inst_id.to_string();
-    let Some(_) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-        return Ok(false);
-    };
+    let _ = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), return Ok(false));
     let package = package.or_internal("内容包未加载，无法校验秘书皮肤")?;
     let char_id = crate::char_rotation::secretary_profile(state, package, char_inst_id, skin_id)?;
     state.set_value(&["status", "secretary"], Value::String(char_id))?;
@@ -246,11 +244,11 @@ pub fn exchange_diamond_shard(
         .unwrap_or(DEFAULT_DIAMOND_TO_SHD)
         .max(1);
     let amount = count.checked_mul(rate).or_bad_request("兑换数量超出上限")?;
-    let mut next = state.fork();
-    Resource::Wallet(WalletCurrency::AndroidDiamond).debit(&mut next, None, "至纯源石", count)?;
-    let added = Resource::Wallet(WalletCurrency::DiamondShard).credit(&mut next, amount)?;
-    *state = next;
-    Ok(DiamondShardOutcome::Ok { shard: added })
+    state.try_update(|next| {
+        Resource::Wallet(WalletCurrency::AndroidDiamond).debit(next, None, "至纯源石", count)?;
+        let added = Resource::Wallet(WalletCurrency::DiamondShard).credit(next, amount)?;
+        Ok(DiamondShardOutcome::Ok { shard: added })
+    })
 }
 
 fn constant(package: Option<&Package>, field: &str) -> Option<i64> {

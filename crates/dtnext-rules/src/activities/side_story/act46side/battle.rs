@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro;
@@ -80,9 +81,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
     if !stage_belongs(stage) {
         return None;
     }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, stage, now));
-    };
+    let edition = some_or!(edition_at(package, now, false), return Some(retro_stage(package, stage, now)));
     Some(sidestory::edition_zone_open(
         package, stage, edition, ORIGINAL, RERUN, now,
     ))
@@ -128,40 +127,22 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
-        return;
-    };
-    let Some(coin) = side_battle::edition_currency(
-        first,
-        normal,
-        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, coin)) = drops.edition_currency(
+        &stage.stage_id, STAGE_PREFIX, [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
         || edition_at(package, started_at, false),
-    ) else {
-        return;
-    };
+    ) else { return };
     // 两期关卡的探测器数量见 PRTS，内容包的 DisplayDetailRewards 仅存掉落种类。
-    let count = match suffix {
-        "01" | "02" | "03" => 30,
-        "04" | "05" | "ex01" | "ex02" => 40,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
-        "s05" => 100,
-        _ => return,
-    };
-    first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    let count = some_or!(side_battle::first_clear_10(suffix).or_else(|| (suffix == "s05").then_some(100)), return);
+    drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
     if matches!(
         suffix,
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09"
     ) && rank >= 2
     {
-        normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
+        drops.normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
     }
 }
 
@@ -188,18 +169,14 @@ pub(crate) fn refresh_traps(
     package: &Package,
     now: i64,
 ) -> RuleResult<Vec<TrapUnlock>> {
-    let Some(config) = trap_config(state, package, now) else {
-        return Ok(Vec::new());
-    };
+    let config = some_or!(trap_config(state, package, now), return Ok(Vec::new()));
     let Some(missions) = package
         .record(ACTIVITY_TABLE, "ActivityTrapMissions", TRAP_DOMAIN)
         .and_then(|row| row.list("TrapMissions"))
     else {
         return Ok(Vec::new());
     };
-    let Some(traps) = config.list("TemplateTraps") else {
-        return Ok(Vec::new());
-    };
+    let traps = some_or!(config.list("TemplateTraps"), return Ok(Vec::new()));
     let current = state.get(DOMAIN);
     let mut next = current
         .clone()
@@ -223,9 +200,7 @@ pub(crate) fn refresh_traps(
             continue;
         };
         for reward in rewards.records() {
-            let Some((id, count)) = reward.str("Id").zip(reward.i64("Count")) else {
-                continue;
-            };
+            let (id, count) = some_or!(reward.str("Id").zip(reward.i64("Count")), continue);
             if count <= 0
                 || trap_count(&next, id) > 0
                 || !traps.records()

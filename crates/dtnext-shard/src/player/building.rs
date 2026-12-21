@@ -1,9 +1,7 @@
 mod construction;
 mod manufacture;
 mod social;
-mod staffing;
 mod trading;
-mod training;
 mod workshop;
 
 use super::PlayerWorker;

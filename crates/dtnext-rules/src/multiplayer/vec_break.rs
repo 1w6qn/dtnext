@@ -109,9 +109,7 @@ pub fn version(package: &Package, id: &str) -> Option<Version> {
 }
 
 pub(crate) fn stage_belongs(package: &Package, stage: &str) -> bool {
-    let Some((id, _)) = stage.split_once('_') else {
-        return false;
-    };
+    let (id, _) = some_or!(stage.split_once('_'), return false);
     (id == "act1vecb" || id.ends_with("break"))
         && find_season(package, id).is_some_and(|season| season.kind(stage).is_some())
 }
@@ -441,9 +439,7 @@ pub fn start_battle(
         .kind(request.stage_id)
         .filter(|kind| (*kind == StageKind::Defense) == (request.mode == BattleMode::Defense))
         .or_bad_request("关卡与矢量突破赛季或战斗类型不符")?;
-    if !stage_open(state, package, &season, &node, request.stage_id, kind, now) {
-        return Err(RuleError::bad_request("矢量突破关卡未解锁或尚未开放"));
-    }
+    RuleError::reject_if(!stage_open(state, package, &season, &node, request.stage_id, kind, now), "矢量突破关卡未解锁或尚未开放")?;
     let limit = if kind == StageKind::Defense {
         season
             .defense(request.stage_id)
@@ -652,9 +648,7 @@ pub fn finish_battle(
     else {
         return Ok(Finish::default());
     };
-    let Some(kind) = season.kind(&battle.stage_id) else {
-        return Ok(Finish::default());
-    };
+    let kind = some_or!(season.kind(&battle.stage_id), return Ok(Finish::default()));
     let mut node = read_season(state, &season);
     let point = stat_number(node["milestone"].get("point")).max(0);
     let mut outcome = Finish {

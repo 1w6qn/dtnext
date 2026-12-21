@@ -54,9 +54,7 @@ pub(crate) fn escort_task(
     } else {
         edition_at(package, now, false)
     };
-    let Some(mode) = mode else {
-        return Ok(None);
-    };
+    let mode = some_or!(mode, return Ok(None));
     let data = content::load(package)?;
     sync_map(state, package, &data, mode, now)?;
     for (&task_id, task) in &data.tasks {

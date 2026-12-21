@@ -38,13 +38,8 @@ pub(crate) fn adjust_first_clear_rewards(stage_id: &str, rewards: &mut [RewardBu
 
 pub(crate) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
     for hidden_id in [DV_S1, DV_S2] {
-        let Some(definition) = package.record(ACTIVITY_TABLE, "HiddenStageData", hidden_id)
-        else {
-            continue;
-        };
-        let Some(show_stage) = definition.str("ShowStageId") else {
-            continue;
-        };
+        let definition = some_or!(package.record(ACTIVITY_TABLE, "HiddenStageData", hidden_id), continue);
+        let show_stage = some_or!(definition.str("ShowStageId"), continue);
         if stage_cleared(state, show_stage) {
             update_missions(state, hidden_id, None)?;
         }

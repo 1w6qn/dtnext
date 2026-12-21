@@ -636,9 +636,7 @@ fn configure_sami_shop(
     event_index: i64,
     generation: i64,
 ) {
-    let Some(goods) = shop["goods"].as_array_mut() else {
-        return;
-    };
+    let goods = some_or!(shop["goods"].as_array_mut(), return);
     let mut rng = SeededRng::new(seed(now, "rogue_3", &format!("invite|{event_index}|{generation}")));
     if super::sami_chaos::invite_available(state, detail, current, now)
         && rng_chance(&mut rng, 0.8)
@@ -653,9 +651,7 @@ fn configure_sami_shop(
         }
     }
     for good in goods {
-        let Some(base) = good["origCost"].as_i64() else {
-            continue;
-        };
+        let base = some_or!(good["origCost"].as_i64(), continue);
         let previous = good["priceCount"].as_i64().unwrap_or(base);
         let price = super::sami_chaos::shop_price(current, base, previous);
         good["priceCount"] = json!(price);
@@ -771,9 +767,7 @@ pub(super) fn sync_rl06_merchant_shelf(
     shop: &mut Value,
 ) {
     let gold = shop_gold_id(detail, "rogue_6");
-    let Some(goods) = shop["goods"].as_array_mut() else {
-        return;
-    };
+    let goods = some_or!(shop["goods"].as_array_mut(), return);
     goods.retain_mut(|good| {
         if good["count"].i64_or_zero() <= 0 || good["priceId"].as_str() != Some(&gold) {
             return true;
@@ -808,9 +802,7 @@ pub fn repair_rl06_shop_prices(pkg: &Package, current: &mut Value) {
     else {
         return;
     };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6") else {
-        return;
-    };
+    let detail = some_or!(pkg.rogue_detail("rogue_6"), return);
     if map_node["type"] != RL06_SCRAP_SHOP && shop["hasBoss"] == false {
         return;
     }
@@ -839,8 +831,7 @@ pub(super) fn configure_rl06_shop(
     if !is_rl06_merchant(node_type) {
         return 0;
     }
-    let data = pkg
-        .record(RLV2_TABLE, RLV2_MODULES, theme)
+    let data = pkg.rogue_module(theme)
         .and_then(|module| module.table("Scrap"));
     let gold_id = shop_gold_id(detail, theme);
     if secret {
@@ -957,9 +948,7 @@ fn append_scrap_goods(
     gold_id: &str,
     rng: &mut SeededRng,
 ) {
-    let Some(rows) = data.list(table) else {
-        return;
-    };
+    let rows = some_or!(data.list(table), return);
     let mut candidates: Vec<_> = (0..rows.len())
         .filter_map(|i| {
             let row = rows.table(i)?;
@@ -995,12 +984,8 @@ pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail:
     if let Some(inventory) = current["module"]["scrap"]["inventory"].as_object()
     {
         for (inst_id, scrap) in inventory {
-            let Some(item_id) = scrap.field_str("id") else {
-                continue;
-            };
-            let Some(value) = scrap.field_i64("value") else {
-                continue;
-            };
+            let item_id = some_or!(scrap.field_str("id"), continue);
+            let value = some_or!(scrap.field_i64("value"), continue);
             let price = super::blackstream_mechanics::scrap_sale_value(current, value);
             recycle.push(json!({
                 "index": inst_id,
@@ -1111,9 +1096,7 @@ fn pay_shop_price(
         .to_string();
 
     if price_id == gold_id {
-        let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) else {
-            return false;
-        };
+        let property = some_or!(player.get_mut("property").and_then(Value::as_object_mut), return false);
         let gold = property.field_i64("gold").unwrap_or(0);
         if gold < price_count {
             return false;
@@ -1150,12 +1133,8 @@ fn pay_shop_price(
         return true;
     }
 
-    let Some(inv) = current.get_mut("inventory") else {
-        return false;
-    };
-    let Some(consumable) = inv.get_mut("consumable").and_then(Value::as_object_mut) else {
-        return false;
-    };
+    let inv = some_or!(current.get_mut("inventory"), return false);
+    let consumable = some_or!(inv.get_mut("consumable").and_then(Value::as_object_mut), return false);
     let have = consumable
         .get(price_id)
         .and_then(Value::as_i64)
@@ -1183,9 +1162,7 @@ fn buy_shop_good(
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
     let half = shop["id"] == "zone_6_shop";
-    let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
-        return Ok(false);
-    };
+    let goods = some_or!(shop.get_mut("goods").and_then(Value::as_array_mut), return Ok(false));
     let position = if sky_shop {
         // 易与下发字符串货位（如 g_final），客户端原样回传。只认当前货架的唯一原值。
         let mut matches = goods.iter().enumerate().filter(|(_, good)| {
@@ -1195,9 +1172,7 @@ fn buy_shop_good(
     } else {
         good_position(goods, select)
     };
-    let Some(position) = position else {
-        return Ok(false);
-    };
+    let position = some_or!(position, return Ok(false));
     let good = &goods[position];
     let count = good.field_i64("count").unwrap_or(0);
     if count <= 0 {
@@ -1220,9 +1195,7 @@ fn buy_shop_good(
         if price_id != shop_gold_id(detail, theme) {
             return Ok(false);
         }
-        let Some((_, price)) = rl06_gold_quote(pkg, detail, current, good) else {
-            return Ok(false);
-        };
+        let (_, price) = some_or!(rl06_gold_quote(pkg, detail, current, good), return Ok(false));
         price
     } else if theme == super::sarkaz_mechanics::THEME && price_id == "rogue_4_gold"
         && good["_retainDiscount"].as_f64() != Some(0.0)
@@ -1307,19 +1280,11 @@ fn hire_shop_good(
     if remaining <= 0 {
         return Ok(false);
     }
-    let Some(goods) = shop["goods"].as_array_mut() else {
-        return Ok(false);
-    };
-    let Some(position) = good_position(goods, select) else {
-        return Ok(false);
-    };
+    let goods = some_or!(shop["goods"].as_array_mut(), return Ok(false));
+    let position = some_or!(good_position(goods, select), return Ok(false));
     let good = &mut goods[position];
-    let Some(id) = good["itemId"].as_str() else {
-        return Ok(false);
-    };
-    let Some(cost) = good["priceCount"].as_i64().filter(|cost| *cost >= 0) else {
-        return Ok(false);
-    };
+    let id = some_or!(good["itemId"].as_str(), return Ok(false));
+    let cost = some_or!(good["priceCount"].as_i64().filter(|cost| *cost >= 0), return Ok(false));
     let gold = shop_gold_id(detail, "rogue_6");
     if good["count"].as_i64() != Some(1)
         || good["priceId"].as_str() != Some(&gold)
@@ -1392,9 +1357,7 @@ fn recycle_sarkaz_fragment(
     index: &str,
 ) -> RuleResult {
     let remaining = shop["recycleCount"].i64_or_zero().clamp(0, 5);
-    if remaining == 0 || !sarkaz_shop_upgrade(current, "node_update_7") {
-        return Err(RuleError::bad_request("本商店当前不能回购思绪"));
-    }
+    RuleError::reject_if(remaining == 0 || !sarkaz_shop_upgrade(current, "node_update_7"), "本商店当前不能回购思绪")?;
     let fragment = current
         .pointer_mut("/module/fragment/fragments")
         .and_then(Value::as_object_mut)
@@ -1438,7 +1401,7 @@ fn recycle_rl06_scrap(
     let free_refresh = scrap::sale_refreshes_shop(current, inst_id);
     pushes.extend(scrap::sell(state, pkg, current, player, inst_id, now)?);
     if free_refresh {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6").or_internal("黑流树海主题缺失")?;
+        let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
         let seq = event_index
             .strip_prefix("e_").and_then(|s| s.parse().ok()).or_internal("商店事件缺少 index")?;
         refresh_rl06_shelf(state, pkg, current, &detail, shop, now, seq)?;
@@ -1536,9 +1499,7 @@ fn apply_shop_action(
     if pending_has_battle(pending) {
         return Ok((false, Vec::new()));
     }
-    let Some(shop_position) = find_shop_event(pending).filter(|&pos| pos == 0) else {
-        return Ok((false, Vec::new()));
-    };
+    let shop_position = some_or!(find_shop_event(pending).filter(|&pos| pos == 0), return Ok((false, Vec::new())));
     let rl06_node_type = if theme == "rogue_6" {
         let node_type = cursor_node(&current)
             .and_then(|cursor| cursor.node["type"].as_i64())
@@ -1864,9 +1825,7 @@ pub(super) fn refresh_rl06_shelf(
         return Ok(false);
     };
     let node_type = map_node["type"].i64_or_zero();
-    let Some(remaining) = rl06_refresh_remaining(state, current, shop, node_type) else {
-        return Ok(false);
-    };
+    let remaining = some_or!(rl06_refresh_remaining(state, current, shop, node_type), return Ok(false));
     let generation = RL06_REFRESH_LIMIT - remaining + 1;
     let next_remaining = remaining - 1;
     let next_price = rl06_refresh_cost(pkg, current, node_type, next_remaining);
@@ -1926,9 +1885,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     if pending_has_battle(&pending) {
         return Ok(false);
     }
-    let Some(shop_position) = find_shop_event(&pending).filter(|&pos| pos == 0) else {
-        return Ok(false);
-    };
+    let shop_position = some_or!(find_shop_event(&pending).filter(|&pos| pos == 0), return Ok(false));
     let event_index_text = pending[shop_position].field_str("index")
         .unwrap_or_default()
         .to_string();
@@ -1942,9 +1899,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             return Ok(false);
         };
         let node_type = map_node["type"].i64_or_zero();
-        let Some(remaining) = rl06_refresh_remaining(state, &current, &shop, node_type) else {
-            return Ok(false);
-        };
+        let remaining = some_or!(rl06_refresh_remaining(state, &current, &shop, node_type), return Ok(false));
         let cost = rl06_refresh_cost(pkg, &current, node_type, remaining);
         let gold = shop_gold_id(&detail, &theme);
         if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &gold, cost)
@@ -2054,9 +2009,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     }
 
     let (cost, generation) = if theme == "rogue_5" {
-        let Some(cost) = super::jiyuan_mechanics::refresh_quote(state, &current, &shop, false) else {
-            return Ok(false);
-        };
+        let cost = some_or!(super::jiyuan_mechanics::refresh_quote(state, &current, &shop, false), return Ok(false));
         (cost, super::jiyuan_mechanics::next_shop_generation(state))
     } else {
         (1, 1)
@@ -2107,12 +2060,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
 pub fn shop_battle_start(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
     let _ = pkg;
     let theme = common::require_theme(state)?;
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(false);
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Ok(false);
-    };
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
+    let mut player = some_or!(current.get("player").cloned(), return Ok(false));
     if player.field_str("state") != Some("PENDING") {
         return Ok(false);
     }
@@ -2129,9 +2078,7 @@ pub fn shop_battle_start(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
     if shop_position != 0 {
         return Ok(false);
     }
-    let Some(mut shop) = shop_content(&pending[shop_position]) else {
-        return Ok(false);
-    };
+    let mut shop = some_or!(shop_content(&pending[shop_position]), return Ok(false));
     if shop.field_bool("canBattle") != Some(true)
         || shop["hasBoss"] == false
         || (theme == "rogue_3" && current["game"]["mode"] == "CHALLENGE")
@@ -2139,14 +2086,10 @@ pub fn shop_battle_start(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
     {
         return Ok(false);
     }
-    let Some(goods) = shop.field_array("goods") else {
-        return Ok(false);
-    };
+    let goods = some_or!(shop.field_array("goods"), return Ok(false));
     let mut add_exclude_list = Vec::with_capacity(goods.len());
     for good in goods {
-        let Some(item_id) = good.field_str("itemId") else {
-            return Ok(false);
-        };
+        let item_id = some_or!(good.field_str("itemId"), return Ok(false));
         add_exclude_list.push(item_id.to_string());
     }
     let Some(CursorNode { index: node_index, zone, x, y, node, .. }) = cursor_node(&current) else {
@@ -2228,8 +2171,6 @@ fn take_shop_item(
     if pool.is_empty() {
         return;
     }
-    let Some(index) = pool_index(rng, &pool, pool_config, item_pool_kind(kind)) else {
-        return;
-    };
+    let index = some_or!(pool_index(rng, &pool, pool_config, item_pool_kind(kind)), return);
     out.push((pool[index].clone(), price));
 }

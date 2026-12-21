@@ -80,9 +80,7 @@ pub fn start(
     assist_friend: Option<&str>,
 ) -> RuleResult<String> {
     let activity = content::load(package, activity_id)?;
-    if !activity.schedule.playing(now) || !entry_unlocked(state) {
-        return Err(RuleError::bad_request("视相博物馆关卡未开放"));
-    }
+    RuleError::reject_if(!activity.schedule.playing(now) || !entry_unlocked(state), "视相博物馆关卡未开放")?;
     let stage = activity
         .stages
         .get(stage_id).or_bad_request("未知的视相博物馆关卡")?;
@@ -189,9 +187,7 @@ pub fn finish(
         }
     };
     let activity = content::load(package, activity_id)?;
-    if now < battle.started_at || now > activity.schedule.reward_end {
-        return Err(RuleError::bad_request("视相博物馆结算已结束"));
-    }
+    RuleError::reject_if(now < battle.started_at || now > activity.schedule.reward_end, "视相博物馆结算已结束")?;
     let stage = activity
         .stages
         .get(&battle.stage_id).or_internal("视相博物馆对局关卡缺少配置")?;

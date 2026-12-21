@@ -52,9 +52,7 @@ fn profile(
     let mut skills = Vec::new();
     if let Some(list) = def.list("Skills") {
         for skill in list.records() {
-            let Some(id) = skill.nonempty_str("SkillId") else {
-                continue;
-            };
+            let id = some_or!(skill.nonempty_str("SkillId"), continue);
             let field = if skill.table("InitialUnlockCond").is_some() {
                 "InitialUnlockCond"
             } else {
@@ -87,9 +85,7 @@ fn profile(
     let mut equip = Map::new();
     let mut current_equip = None;
     for id in module_ids {
-        let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", id) else {
-            continue;
-        };
+        let row = some_or!(package.record(UNIEQUIP_TABLE, "EquipDict", id), continue);
         let visible = grade.0 >= row.i64("ShowEvolvePhase").unwrap_or(2);
         let unlocked = visible
             && grade
@@ -139,12 +135,8 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
         .unwrap_or_default();
     module_ids.sort();
     for id in module_ids {
-        let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", &id) else {
-            continue;
-        };
-        let Some(base) = row.nonempty_str("CharId") else {
-            continue;
-        };
+        let row = some_or!(package.record(UNIEQUIP_TABLE, "EquipDict", &id), continue);
+        let base = some_or!(row.nonempty_str("CharId"), continue);
         let template = row.nonempty_str("TmplId")
             .unwrap_or(base);
         modules.entry(template.to_owned()).or_default().push(id);
@@ -153,15 +145,11 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
     let mut roster = Vec::new();
     let favor = load_max_favor(package);
     for id in keys.into_iter().filter(|id| id.starts_with("char_")) {
-        let Some(def) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else {
-            continue;
-        };
+        let def = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
         if def.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let Some(grade) = highest_phase(&def) else {
-            continue;
-        };
+        let grade = some_or!(highest_phase(&def), continue);
         let mut skill_level = 1;
         if let Some(levels) = def.list("AllSkillLvlup") {
             for index in 0..levels.len() {

@@ -111,9 +111,7 @@ pub fn refresh(
         return Ok(Unlocks::default());
     }
     WALLET.credit(state, 0)?;
-    let Some(activity) = content::active(package, now)? else {
-        return Ok(Unlocks::default());
-    };
+    let activity = some_or!(content::active(package, now)?, return Ok(Unlocks::default()));
     if cleared_stage.is_none() {
         seed_stage_entries(state, package, now)?;
     }
@@ -251,9 +249,7 @@ pub fn settle(
     card_list: &[String],
 ) -> RuleResult<Settlement> {
     let activity = content::load(package, activity_id)?;
-    if !(activity.start..=activity.end).contains(&now) || !entered(state) {
-        return Err(RuleError::bad_request("战时新闻委员会当前不可印刷"));
-    }
+    RuleError::reject_if(!(activity.start..=activity.end).contains(&now) || !entered(state), "战时新闻委员会当前不可印刷")?;
     let paper = activity
         .papers
         .iter().find(|paper| paper.id == newspaper_id).or_bad_request("未知的报纸版面")?;

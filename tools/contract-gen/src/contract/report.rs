@@ -7,7 +7,7 @@ use serde_json::json;
 use super::*;
 
 impl Contracts {
-    pub(crate) fn write_route_index(&self, mut out: impl Write) -> Result<()> {
+    pub fn write_route_index(&self, mut out: impl Write) -> Result<()> {
         let endpoints: Vec<_> = self.rows.iter().map(|row| json!({
             "method": row.method.as_str(),
             "path": row.path,
@@ -28,7 +28,7 @@ impl Contracts {
         Ok(())
     }
 
-    pub(crate) fn print_report(&self) {
+    pub fn print_report(&self) {
         let surface = &self.surface;
         let rows = &self.rows;
         let covered = surface.iter().filter(|code| code.implemented).count();

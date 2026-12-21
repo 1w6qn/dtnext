@@ -9,9 +9,7 @@ pub(crate) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     if !active(state, pkg, now) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, ID) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, ID), return Ok(()));
     refresh_group(state, pkg, &group, &missions)
 }
 

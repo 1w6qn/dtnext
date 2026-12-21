@@ -597,16 +597,12 @@ async fn submit_actor_op(
             return Ok(vec![response(SERVER_INTERNAL)]);
         };
         let mut items = code_body(coin);
-        for row in rows(&result["itemChanges"]) {
-            if let (Some(id), Some(count)) = (row["itemId"].as_u64(), row["count"].as_u64()) {
-                items.bytes(2, int_pair(id, count).as_slice());
-            }
+        for (id, count) in super::play::settlement_items(&result) {
+            items.bytes(2, int_pair(id, count).as_slice());
         }
         alter.bytes(2, items.as_slice());
         if let Some(reset_time) = result["dailyTaskTs"].as_u64() {
-            let mut daily = code_body(reset_time);
-            daily.varint(2, 1);
-            tasks.bytes(3, daily.as_slice());
+            tasks.bytes(3, int_pair(reset_time, 1).as_slice());
         }
         if let Some((flag, status)) = task {
             write_guide_change(session, &mut tasks, flag, status);
@@ -686,8 +682,9 @@ fn guide_flags(profile: &Value) -> BTreeMap<String, u64> {
         .unwrap_or_default()
         > 0
         && saved["capture_catch_guide_02"].is_null();
+    let legacy_guide = if legacy_progress { 2 } else { 0 };
     let mut flags = [
-        ("arkdex_battle_guide", if legacy_progress { 2 } else { 0 }),
+        ("arkdex_battle_guide", legacy_guide),
         ("area_2_guard", flag(&profile["dex"]["glimmerUnlocked"])),
         ("area_3_guard", flag(&profile["dex"]["protectedUnlocked"])),
         ("terminal_guide", u64::from(legacy_progress)),
@@ -695,18 +692,12 @@ fn guide_flags(profile: &Value) -> BTreeMap<String, u64> {
         ("terminal_guide_arkdex", 1),
         ("arkhub_login", 1),
         ("arkdex_mmkabi1", 1),
-        (
-            "capture_catch_guide_02",
-            if legacy_progress { 2 } else { 0 },
-        ),
+        ("capture_catch_guide_02", legacy_guide),
         ("pixel_unlock", u64::from(legacy_progress)),
         ("pixel_unlock_system", u64::from(legacy_progress)),
         ("area_2_block", 1),
         ("area_1_block", 1),
-        (
-            "capture_catch_guide_01",
-            if legacy_progress { 2 } else { 0 },
-        ),
+        ("capture_catch_guide_01", legacy_guide),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
@@ -727,7 +718,7 @@ fn task(key: &str, status: u64) -> ProtoBuilder {
     body
 }
 
-fn int_pair(key: u64, value: u64) -> ProtoBuilder {
+pub(super) fn int_pair(key: u64, value: u64) -> ProtoBuilder {
     let mut body = code_body(key);
     body.varint(2, value);
     body
@@ -1021,23 +1012,10 @@ fn creature_doc(dex: &Value) -> ProtoBuilder {
             continue;
         };
         for persona in rows(&species["personas"]).filter_map(Value::as_u64) {
-            let mut collection = int_pair(template, persona);
-            // The saved persona set records discovery, independent of current ownership.
-            collection.varint(3, 1);
-            body.bytes(2, collection.as_slice());
+            body.bytes(2, super::play::discovered(template, persona).as_slice());
         }
     }
-    for row in rows(&dex["squads"]) {
-        let mut squad = code_body(row["squadIdx"].as_u64().unwrap_or_default());
-        for slot in rows(&row["slot"]) {
-            if let (Some(index), Some(id)) =
-                (slot["slotIdx"].as_u64(), slot["creatureUniqueId"].as_u64())
-            {
-                squad.bytes(2, int_pair(index, id).as_slice());
-            }
-        }
-        body.bytes(3, squad.as_slice());
-    }
+    super::play::write_squads(&mut body, dex, true);
     put_number(&mut body, 4, &dex["followingCreatureUniqueId"]);
     put_number(&mut body, 5, &dex["trade"]["wanting"]);
     put_number(&mut body, 6, &dex["trade"]["giving"]);

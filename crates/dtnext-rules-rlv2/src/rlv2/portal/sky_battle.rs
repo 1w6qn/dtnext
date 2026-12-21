@@ -185,9 +185,7 @@ pub(in crate::rlv2) fn settle(
 ) -> RuleResult {
     let zone = zone.to_string();
     let path = ["rlv2", "run", "sky", "battles", &zone, node];
-    let Some(mut previous) = node_battle(state, &path, stage)? else {
-        return Ok(());
-    };
+    let mut previous = some_or!(node_battle(state, &path, stage)?, return Ok(()));
     let progress_path = [
         "rlv2",
         "current",
@@ -221,9 +219,7 @@ pub(in crate::rlv2) fn settle(
         crate::ext::ext_remove(state, &path)?;
         return Ok(());
     }
-    let Some(attempt) = attempt else {
-        return Ok(());
-    };
+    let attempt = some_or!(attempt, return Ok(()));
     // 客户端只序列化本次尝试的 m_killedEnemies，并在下次开战时读取累计值。
     let mut actions = BTreeMap::new();
     if let Some(snapshot) = previous.snapshot {

@@ -192,12 +192,8 @@ fn repair_replay_flags(root: &mut Map<String, Value>) {
         .get("dnExt")
         .and_then(|ext| ext.pointer("/battle/replays"))
         .and_then(Value::as_object);
-    let Some(dungeon) = root.field_object("dungeon") else {
-        return;
-    };
-    let Some(stages) = dungeon.field_object("stages") else {
-        return;
-    };
+    let dungeon = some_or!(root.field_object("dungeon"), return);
+    let stages = some_or!(dungeon.field_object("stages"), return);
     let legacy = dungeon.field_object("battleReplays");
     let has_replay = |map: Option<&Map<String, Value>>, id: &str| {
         map.and_then(|map| map.get(id))
@@ -221,9 +217,7 @@ fn repair_replay_flags(root: &mut Map<String, Value>) {
 }
 
 fn repair_birthday(status: &mut Map<String, Value>) {
-    let Some(birthday) = status.get("birthday").filter(|value| !value.is_null()) else {
-        return;
-    };
+    let birthday = some_or!(status.get("birthday").filter(|value| !value.is_null()), return);
     let month = birthday["month"].as_i64();
     let day = birthday["day"].as_i64();
     if !month.zip(day).is_some_and(|(month, day)| crate::birthday::valid_birthday(month, day)) {
@@ -233,9 +227,7 @@ fn repair_birthday(status: &mut Map<String, Value>) {
 }
 
 fn repair_completed_training(root: &mut Map<String, Value>) {
-    let Some(rooms) = root["building"].pointer("/rooms/TRAINING").and_then(Value::as_object) else {
-        return;
-    };
+    let rooms = some_or!(root["building"].pointer("/rooms/TRAINING").and_then(Value::as_object), return);
     let candidates: Vec<_> = rooms.iter().filter_map(|(slot, room)| {
         let trainee = &room["trainee"];
         if trainee["state"].as_i64() != Some(2) {
@@ -461,9 +453,7 @@ fn plan(
         "/roguelike/current/initialRewards/relic/items",
         "/roguelike/current/initialRewards/recruit/items",
     ] {
-        let Some(items) = repaired.pointer_mut(path) else {
-            continue;
-        };
+        let items = some_or!(repaired.pointer_mut(path), continue);
         if let Some(options) = items.as_object_mut() {
             *items = Value::Array(std::mem::take(options).into_values().collect());
         }

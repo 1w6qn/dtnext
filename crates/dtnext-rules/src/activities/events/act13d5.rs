@@ -1,5 +1,6 @@
 //! 玛莉娅·临光的两期活动，共用关卡进度，各自保存新闻与证券。
 
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
@@ -9,7 +10,7 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
 use dtnext_rules_core::activity::act13d5::{ORIGINAL_SHOP, RERUN_SHOP, RERUN_TOKEN, TOKEN};
@@ -83,9 +84,7 @@ fn refresh_state(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(id) = edition_at(package, now, true) else {
-        return Ok(());
-    };
+    let id = some_or!(edition_at(package, now, true), return Ok(()));
     if !unlocked(state) {
         return Ok(());
     }
@@ -166,12 +165,7 @@ pub(crate) fn rerun_rewards(
         return vec![reward];
     };
     let duplicates = dtnext_rules_core::reward::duplicate_count(reward.count, owned, limit);
-    let Some(intel) = duplicates
-        .checked_mul(unit_value)
-        .filter(|value| *value > 0)
-    else {
-        return vec![reward];
-    };
+    let intel = some_or!(duplicates.checked_mul(unit_value).filter(|value| *value > 0), return vec![reward]);
     let mut rewards = Vec::new();
     reward.count -= duplicates;
     if reward.count > 0 {
@@ -197,23 +191,13 @@ pub(crate) fn grant_securities(state: &mut PlayerState, reward: &RewardBundle) -
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    now: i64,
-    stage: &StandardBattleStage,
-    victory: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at: now, stage, rank: victory, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
-    let Some(code) = stage.stage_id.strip_prefix("act13d5_") else {
-        return;
-    };
+    let code = some_or!(stage.stage_id.strip_prefix("act13d5_"), return);
     sidestory::battle::clear_currency(first, normal, is_securities);
-    let Some(id) = edition_at(package, now, false) else {
-        return;
-    };
-    let Some(token) = detail(package, id).and_then(|row| row.str("TokenItemId")) else {
-        return;
-    };
+    let id = some_or!(edition_at(package, now, false), return);
+    let token = some_or!(detail(package, id).and_then(|row| row.str("TokenItemId")), return);
 
     if victory == COMPLETE_STATE {
         if let Some(count) = crate::act9d0::first_coin_count(id, &stage.stage_id) {
@@ -243,11 +227,7 @@ pub(crate) fn battle_favor<'a>(
     if !stage.starts_with("act13d5_") {
         return Vec::new();
     }
-    let Some(package) = package else {
-        return Vec::new();
-    };
-    let Some(id) = edition_at(package, now, false) else {
-        return Vec::new();
-    };
+    let package = some_or!(package, return Vec::new());
+    let id = some_or!(edition_at(package, now, false), return Vec::new());
     detail(package, id).map_or_else(Vec::new, |detail| favor_chars(detail, now))
 }

@@ -294,9 +294,7 @@ fn records<'a, T>(
 }
 
 fn strings<'a>(row: Record<'a>, field: &str) -> Option<Vec<&'a str>> {
-    let Some(list) = row.list(field) else {
-        return Some(Vec::new());
-    };
+    let list = some_or!(row.list(field), return Some(Vec::new()));
     (0..list.len()).map(|index| list.str(index)).collect()
 }
 

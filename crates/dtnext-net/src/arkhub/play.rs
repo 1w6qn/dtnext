@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use super::duel_round::{DuelConfig, DuelStage, Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE};
 use super::messages::*;
+use super::scene::int_pair;
 use super::wire::{Frame, ProtoBuilder};
 use super::{
     code_body, command, error_packet, fields, packet, sequenced, with_sequence, Context, Packet, Session,
@@ -174,9 +175,7 @@ pub(super) async fn walk_for_encounter(
 
 pub(super) fn reward_items(body: &mut ProtoBuilder, field: u32, info: &Value) {
     for reward in rows(info, "rewards") {
-        let mut item = ProtoBuilder::new();
-        item.varint(1, number(reward, "id"))
-            .varint(2, number(reward, "count"));
+        let item = int_pair(number(reward, "id"), number(reward, "count"));
         body.bytes(field, item.as_slice());
     }
 }
@@ -198,9 +197,7 @@ pub(super) fn player_alter(
         if count == 0 {
             changes.varint(3, id);
         } else {
-            let mut item = ProtoBuilder::new();
-            item.varint(1, id).varint(2, count);
-            changes.bytes(2, item.as_slice());
+            changes.bytes(2, int_pair(id, count).as_slice());
         }
     }
     if !changes.as_slice().is_empty() {
@@ -308,28 +305,12 @@ async fn capture(
                     .await
                     .and_then(|result| result["battleId"].as_str().map(str::to_owned));
             }
-            let result = match id {
-                Some(id) if (1..=3).contains(&complete) => {
-                    command(
-                        context,
-                        &session.uid,
-                        "endCapture",
-                        json!({
-                            "battleId": id, "completeState": complete, "captured": slots,
-                        }),
-                    )
-                    .await
-                }
-                None if complete == 1 => {
-                    command(
-                        context,
-                        &session.uid,
-                        "endCapture",
-                        json!({"battleId": "", "completeState": 1, "captured": slots}),
-                    )
-                    .await
-                }
-                _ => None,
+            let result = if complete == 1 || (id.is_some() && (2..=3).contains(&complete)) {
+                command(context, &session.uid, "endCapture", json!({
+                    "battleId": id.unwrap_or_default(), "completeState": complete, "captured": slots,
+                })).await
+            } else {
+                None
             };
             let mut settle = ProtoBuilder::new();
             let mut notify = Vec::new();
@@ -368,11 +349,7 @@ async fn capture(
                             rows(profile, "creatures").find(|row| number(row, "uniqueId") == id)
                         });
                         changes.bytes(1, creature_data(row.unwrap_or(creature)).as_slice());
-                        let mut collection = ProtoBuilder::new();
-                        collection
-                            .varint(1, number(creature, "templateId"))
-                            .varint(2, number(creature, "persona"))
-                            .varint(3, 1);
+                        let collection = discovered(number(creature, "templateId"), number(creature, "persona"));
                         changes.bytes(3, collection.as_slice());
                     }
                 }
@@ -467,14 +444,10 @@ async fn shop(session: &Session, context: &Context, frame: &Frame) -> io::Result
     match frame.sub_id {
         GET_SHOP_INFO_REQ => {
             let shop = info.get("shopInfo").unwrap_or(info);
-            let mut stock = ProtoBuilder::new();
-            stock.varint(1, number(shop, "nextRefreshTs"));
+            let mut stock = code_body(number(shop, "nextRefreshTs"));
             for item in rows(shop, "items") {
-                let mut entry = ProtoBuilder::new();
-                entry
-                    .varint(1, number(item, "index"))
-                    .varint(2, number(item, "itemId"))
-                    .varint(3, number(item, "price"))
+                let mut entry = int_pair(number(item, "index"), number(item, "itemId"));
+                entry.varint(3, number(item, "price"))
                     .varint(4, number(item, "count"));
                 stock.bytes(2, entry.as_slice());
             }
@@ -516,18 +489,25 @@ async fn shop(session: &Session, context: &Context, frame: &Frame) -> io::Result
     Ok(packets)
 }
 
-fn write_squads(body: &mut ProtoBuilder, data: &Value) {
+pub(super) fn discovered(template: u64, persona: u64) -> ProtoBuilder {
+    let mut collection = int_pair(template, persona);
+    collection.varint(3, 1);
+    collection
+}
+
+pub(super) fn write_squads(body: &mut ProtoBuilder, data: &Value, snapshot: bool) {
     for squad in rows(data, "squads") {
-        let mut squad_body = ProtoBuilder::new();
-        squad_body.varint(1, number(squad, "squadIdx"));
+        let mut entry = code_body(number(squad, "squadIdx"));
         for slot in rows(squad, "slot") {
-            let mut slot_body = ProtoBuilder::new();
-            slot_body
-                .varint(1, number(slot, "slotIdx"))
-                .varint(2, number(slot, "creatureUniqueId"));
-            squad_body.bytes(2, slot_body.as_slice());
+            let index = slot["slotIdx"].as_u64();
+            let creature = slot["creatureUniqueId"].as_u64();
+            // 快照略过缺字段的槽位，增量用零值清空。
+            if snapshot && (index.is_none() || creature.is_none()) {
+                continue;
+            }
+            entry.bytes(2, int_pair(index.unwrap_or_default(), creature.unwrap_or_default()).as_slice());
         }
-        body.bytes(4, squad_body.as_slice());
+        body.bytes(if snapshot { 3 } else { 4 }, entry.as_slice());
     }
 }
 
@@ -591,7 +571,7 @@ pub(super) fn creature_change(result: &Value) -> ProtoBuilder {
     for id in rows(result, "deletedCreatureIds").filter_map(Value::as_u64) {
         body.varint(2, id);
     }
-    write_squads(&mut body, result);
+    write_squads(&mut body, result, false);
     if let Some(id) = result["followingCreatureUniqueId"].as_u64() {
         body.varint(5, id);
     }

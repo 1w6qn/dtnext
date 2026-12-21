@@ -119,9 +119,7 @@ pub(super) fn before<'a>(
     pool: &PoolInfo,
     count: i64,
 ) -> RuleResult<Option<Draw<'a>>> {
-    let Some(rule) = tables.kernel_target_rules.get(&pool.pool_id) else {
-        return Ok(None);
-    };
+    let rule = some_or!(tables.kernel_target_rules.get(&pool.pool_id), return Ok(None));
     let id = pool.pool_id.as_str();
     if let Some(raw) = state.get(&["dnExt", "gacha", PRIVATE, id]) {
         return Ok(serde_json::from_value::<Ledger>(raw)

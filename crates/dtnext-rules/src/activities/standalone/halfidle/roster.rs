@@ -332,9 +332,7 @@ pub(super) fn recruit_normal(
     let kind = PoolKind::read(pool)
         .filter(|kind| *kind != PoolKind::Direct).or_bad_request("该任命池不支持随机任命")?;
     let max = content.constants.i64("GachaNumMax").or_internal("次生预案缺少任命次数上限")?;
-    if !(1..=max).contains(&count) || (kind == PoolKind::Pack && count != 1) {
-        return Err(RuleError::bad_request("次生预案任命次数无效"));
-    }
+    RuleError::reject_if(!(1..=max).contains(&count) || (kind == PoolKind::Pack && count != 1), "次生预案任命次数无效")?;
     let used = upcoming_draws(progress, pool_id);
     let item = pool_item(pool)?;
     let balance = spend_balance(&progress.inventory, item, cost_for_pool(pool, used, count)?)?;
@@ -714,9 +712,7 @@ pub(super) fn upgrade(
             ("LevelExpItemId", cost)
         }
         Upgrade::Skill => {
-            if dest <= operator.skill_lvl.max(1) || dest > cap.skill {
-                return Err(RuleError::bad_request("次生预案目标技能等级无效"));
-            }
+            RuleError::reject_if(dest <= operator.skill_lvl.max(1) || dest > cap.skill, "次生预案目标技能等级无效")?;
             let cost = skill_cost(content, &operator, rank, dest, &discount)?;
             operator.skill_lvl = dest;
             ("SkillExpItemId", cost)

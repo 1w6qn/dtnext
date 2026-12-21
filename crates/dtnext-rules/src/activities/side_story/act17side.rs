@@ -114,9 +114,7 @@ pub(crate) fn score_shop_activity(package: &Package, now: i64) -> Option<&'stati
 }
 
 pub(crate) fn grant_compass(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let Some(group) = compass_group(&reward.id) else {
-        return Ok(false);
-    };
+    let group = some_or!(compass_group(&reward.id), return Ok(false));
     let shop = shop_id(group);
     ShopCoin::new(shop, ["activity", TYPE, group, "coin"])
         .credit_mirrors(state, reward.count)?;
@@ -448,9 +446,7 @@ fn complete_node(state: &mut PlayerState, node: &str) -> RuleResult {
 fn refresh_logs(state: &mut PlayerState, group: &Group<'_>) -> RuleResult {
     let mut chapters: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (&id, row) in &group.archives {
-        let Some(chapter) = row.nonempty_str("ChapterId") else {
-            continue;
-        };
+        let chapter = some_or!(row.nonempty_str("ChapterId"), continue);
         let target = row.str("NodeId").unwrap_or_default();
         let unlocked = match row.i64_or_zero("UnlockCondition") {
             0 => true,
@@ -537,9 +533,7 @@ fn refresh_group(
         .collect();
     let mut visible = BTreeSet::new();
     for (&node, &row) in &group.nodes {
-        let Some(place) = row.str("PlaceId") else {
-            continue;
-        };
+        let place = some_or!(row.str("PlaceId"), continue);
         if cleared_node(state, group, node) {
             complete_node(state, node)?;
             visible.insert(place);
@@ -585,9 +579,7 @@ fn refresh_group(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(group) = current_group(state, package, now)? else {
-        return Ok(());
-    };
+    let group = some_or!(current_group(state, package, now)?, return Ok(()));
     crate::activities::missions::refresh_deepsea_missions(state, package, now, group.id)?;
     refresh_group(state, package, &group, now)
 }
@@ -675,9 +667,7 @@ fn read_event(
         }
     }
     for (&id, row) in &group.nodes {
-        let Some(home) = row.str("PlaceId") else {
-            continue;
-        };
+        let home = some_or!(row.str("PlaceId"), continue);
         if place.is_some_and(|place| place != home) || node.is_some_and(|node| node != id) {
             continue;
         }
@@ -767,9 +757,7 @@ fn open_treasure(
     let row = *group.treasures.get(node).or_bad_request("愚人号宝箱与节点不匹配")?;
     let treasure = Treasure::from_row(group.id, row)
         .filter(|entry| entry.id == treasure).or_bad_request("愚人号宝箱与节点不匹配")?;
-    if group.nodes.get(node).and_then(|row| row.str("PlaceId")) != Some(place) {
-        return Err(RuleError::bad_request("愚人号宝箱与地点不匹配"));
-    }
+    RuleError::reject_if(group.nodes.get(node).and_then(|row| row.str("PlaceId")) != Some(place), "愚人号宝箱与地点不匹配")?;
     if treasure.opened(state) {
         return Ok(Vec::new());
     }

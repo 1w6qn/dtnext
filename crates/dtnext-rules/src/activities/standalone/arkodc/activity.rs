@@ -1,8 +1,9 @@
+use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
+use dtnext_rules_core::stage::{COMPLETE_STATE, resolve_stage, stage_conditions_satisfied};
 use super::{
     content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE, MAIN_STAGE,
     SECOND_BATTLE, SHOP_ID,
@@ -85,9 +86,7 @@ pub(crate) fn on_stage_clear(
     if !first_pass {
         return Ok(None);
     }
-    let Some(activity) = Activity::load(package, ACTIVITY_ID) else {
-        return Ok(None);
-    };
+    let activity = some_or!(Activity::load(package, ACTIVITY_ID), return Ok(None));
     // TO-5 打开旅行小记第二篇；入口动画表还记录 TO-ST-3 的第三篇提示。
     Ok((stage_id == activity.entry_stage_id || stage_id == "act53side_05"
         || activity.update_stage_id.as_deref() == Some(stage_id))
@@ -104,9 +103,7 @@ pub(crate) fn record_campaign(
     if kills <= 0 {
         return Ok(());
     }
-    let Some(activity) = Activity::load(package, ACTIVITY_ID) else {
-        return Ok(());
-    };
+    let activity = some_or!(Activity::load(package, ACTIVITY_ID), return Ok(()));
     if stage_id == activity.campaign_stage_id
         && stage_open(package, stage_id, started_at)
         && (1..=activity.campaign_enemy_count).contains(&kills)
@@ -118,18 +115,11 @@ pub(crate) fn record_campaign(
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
-    let Some(name) = stage.stage_id.strip_prefix("act53side_") else {
-        return;
-    };
-    let Some(activity) = Activity::load(package, ACTIVITY_ID) else {
-        return;
-    };
+    let name = some_or!(stage.stage_id.strip_prefix("act53side_"), return);
+    let activity = some_or!(Activity::load(package, ACTIVITY_ID), return);
     // 关卡表仅标记活动币掉落类别，首通数量来自国服关卡报酬表。
     let first_count = match name {
         "01" | "02" | "03" => 30,

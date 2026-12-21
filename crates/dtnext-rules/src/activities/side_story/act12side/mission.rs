@@ -158,9 +158,7 @@ pub(crate) fn record_battle(
         content::RERUN => RERUN_POINTS,
         _ => return Ok(()),
     };
-    let Some((group, missions)) = activity_missions(package, battle.activity_id) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(package, battle.activity_id), return Ok(()));
     let mut gained = 0i64;
     for meta in &missions {
         let Some((target, delta)) =

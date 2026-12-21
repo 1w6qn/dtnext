@@ -36,9 +36,7 @@ pub fn record_battle_stats(
     stats: &BattleMedalStats<'_>,
 ) -> RuleResult<BattleMedalOutcome> {
     let mut out = BattleMedalOutcome::default();
-    let Some(event) = battle_event(stats, pkg, started_at, now) else {
-        return Ok(out);
-    };
+    let event = some_or!(battle_event(stats, pkg, started_at, now), return Ok(out));
     let defs = medal_defs(pkg, event.time);
     for def in defs.iter() {
         if stats.complete_state < 2 || !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
@@ -47,9 +45,7 @@ pub fn record_battle_stats(
         if entry_done(state, &def.id) {
             continue;
         }
-        let Some(award) = event.single_award(pkg, def, stats) else {
-            continue;
-        };
+        let award = some_or!(event.single_award(pkg, def, stats), continue);
         ensure_medal_entry(state, &def.id)?;
         if matches!(award, SingleAward::Progress) {
             state.set_value(
@@ -72,9 +68,7 @@ pub fn record_battle_stats(
             if entry_done(state, &def.id) {
                 continue;
             }
-            let Some(rule) = event.stage_rule(def, stats) else {
-                continue;
-            };
+            let rule = some_or!(event.stage_rule(def, stats), continue);
             let target = rule.target;
             let stages = stages.get_or_insert_with(|| load_stages(state));
             let progress = rule.wanted
@@ -104,9 +98,7 @@ pub fn record_battle_stats(
     let baselines = freeze_baselines(state, &defs, &consumption)?;
     let mut seen: HashSet<String> = HashSet::new();
     for def in defs.iter() {
-        let Some((key, delta)) = cumulative_battle_delta(pkg, def, stats, event.time) else {
-            continue;
-        };
+        let (key, delta) = some_or!(cumulative_battle_delta(pkg, def, stats, event.time), continue);
         if seen.insert(key.clone()) {
             bump_counter(state, &key, delta);
             out.counters.push((key, delta));
@@ -119,15 +111,11 @@ pub fn record_battle_stats(
             {
                 continue;
             }
-            let Some(key) = counter_key(&def.template, &def.params) else {
-                continue;
-            };
+            let key = some_or!(counter_key(&def.template, &def.params), continue);
             if !seen.contains(&key) {
                 continue;
             }
-            let Some(rule) = event.counter_rule(def, saved_target(state, &def.id)) else {
-                continue;
-            };
+            let rule = some_or!(event.counter_rule(def, saved_target(state, &def.id)), continue);
             let target = rule.target;
             let base = baselines.get(key.as_str()).copied().unwrap_or(0);
             let progress = base

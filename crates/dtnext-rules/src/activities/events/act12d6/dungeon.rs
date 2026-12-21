@@ -325,9 +325,7 @@ pub(super) fn initial_reward(
 
 pub(super) fn initial_scene(run: &mut Run<'_>, choice: &str) -> RuleResult<Value> {
     run.require(FIRST_SCENE)?;
-    if run.current["initialRewards"]["scene"]["choices"][choice] != true {
-        return Err(RuleError::bad_request("开局行动奖励不存在"));
-    }
+    RuleError::reject_if(run.current["initialRewards"]["scene"]["choices"][choice] != true, "开局行动奖励不存在")?;
     let items = apply_choice(run, choice)?;
     run.current["initialRewards"]["scene"]["done"] = json!(true);
     run.set_phase(FIRST_RECRUIT);

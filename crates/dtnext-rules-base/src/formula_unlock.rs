@@ -1,5 +1,6 @@
 //! 配方按历史最高等级和当前房间数解锁，降级不会撤销已达到的等级。
 
+use dtnext_rules_core::some_or;
 use std::collections::HashMap;
 
 use dtnext_state::PlayerState;
@@ -30,13 +31,8 @@ pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
     let mut snapshot = RoomUnlockSnapshot::default();
     if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
         for slot_id in slot_ids {
-            let Some(room_id) = state.get_str(&["building", "roomSlots", &slot_id, "roomId"])
-            else {
-                continue;
-            };
-            let Some(flag) = room_type_flag(&room_id) else {
-                continue;
-            };
+            let room_id = some_or!(state.get_str(&["building", "roomSlots", &slot_id, "roomId"]), continue);
+            let flag = some_or!(room_type_flag(&room_id), continue);
             let raw_level = state.get_i64_or_zero(&["building", "roomSlots", &slot_id, "level"]);
             let status = state.get_i64_or_zero(&["building", "roomSlots", &slot_id, "state"]);
             let level = crate::construction::completed_slot_level(status, raw_level);
@@ -51,9 +47,7 @@ pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
         }
     }
     for room_id in ext_object_keys(state, &["building", "maxLevelReached"]) {
-        let Some(flag) = room_type_flag(&room_id) else {
-            continue;
-        };
+        let flag = some_or!(room_type_flag(&room_id), continue);
         let reached = ext_get_i64(state, &["building", "maxLevelReached", &room_id]).unwrap_or(0);
         let best = snapshot.max_levels.entry(flag).or_insert(0);
         if reached > *best {

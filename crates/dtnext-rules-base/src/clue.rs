@@ -7,7 +7,8 @@ use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
+use crate::building_skills::{ActiveBuff, Operator};
+use crate::room::room_members;
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
 
@@ -72,9 +73,7 @@ impl ClueConstants {
 
 pub fn load_clue_constants(package: &Package) -> ClueConstants {
     let mut out = ClueConstants::default();
-    let Some(root) = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS) else {
-        return out;
-    };
+    let root = some_or!(package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS), return out);
     if let Some(v) = root.i64("InventoryLimit").filter(|v| *v > 0) {
         out.inventory_limit = v;
     }
@@ -175,12 +174,8 @@ fn add_social_point(state: &mut PlayerState, amount: i64) -> RuleResult<i64> {
 
 /// 会客室是否有进驻干员（空会客室不发放每日线索）。
 fn meeting_staffed(state: &mut PlayerState) -> bool {
-    let Some(slots) = state.get(&["building", "roomSlots"]) else {
-        return false;
-    };
-    let Some(map) = slots.as_object() else {
-        return false;
-    };
+    let slots = some_or!(state.get(&["building", "roomSlots"]), return false);
+    let map = some_or!(slots.as_object(), return false);
     map.values().any(|slot| {
         slot.field_str("roomId") == Some("MEETING")
             && slot.field_array("charInstIds").is_some_and(|list| !list.is_empty())
@@ -335,24 +330,10 @@ fn named_control_room_condition(description: &str) -> Option<&str> {
 }
 
 fn room_char_ids(state: &mut PlayerState, room_type: &str) -> Vec<String> {
-    let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
-        return Vec::new();
-    };
     let mut char_ids = Vec::new();
-    for slot_id in slots {
-        if state
-            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
-            .as_deref()
-            != Some(room_type)
-        {
-            continue;
-        }
-        for inst in room_members(state, &slot_id) {
-            let key = inst.to_string();
-            if let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) {
-                char_ids.push(char_id);
-            }
-        }
+    for slot in crate::room::slot_ids(state, room_type) {
+        char_ids.extend(room_members(state, &slot)
+            .filter_map(|inst| state.get_str(&["troop", "chars", &inst.to_string(), "charId"])));
     }
     char_ids.sort_unstable();
     char_ids.dedup();
@@ -453,9 +434,7 @@ fn meeting_special_speed(
     let desc = buff.description.as_str();
     match buff_family(&buff.buff_id) {
         "meet_spd_bd" => {
-            let Some(every) = desc.find('每') else {
-                return Ok(None);
-            };
+            let every = some_or!(desc.find('每'), return Ok(None));
             let base = percent_values(&desc[..every])
                 .first()
                 .copied()
@@ -463,9 +442,7 @@ fn meeting_special_speed(
             if pool.is_none() {
                 *pool = Some(crate::resource_points::resource_pool_from_state(state, package)?);
             }
-            let Some(pool) = pool.as_ref() else {
-                return Ok(None);
-            };
+            let pool = some_or!(pool.as_ref(), return Ok(None));
             let Some(extra) =
                 crate::resource_points::resource_point_scaled_percent(&desc[every..], pool)
             else {
@@ -475,9 +452,7 @@ fn meeting_special_speed(
         }
         "meet_spd&sami" => {
             let percents = percent_values(desc);
-            let Some(base) = percents.first().copied() else {
-                return Ok(None);
-            };
+            let base = some_or!(percents.first().copied(), return Ok(None));
             let has_partner = members
                 .iter()
                 .copied()
@@ -513,9 +488,7 @@ fn meeting_special_speed(
             let matched = super::skill_text::room_has_name(
                 package, &room_char_ids(state, "DORMITORY"), name,
             );
-            let Some(value) = percent_values(desc).first().copied() else {
-                return Ok(None);
-            };
+            let value = some_or!(percent_values(desc).first().copied(), return Ok(None));
             Ok(Some(if matched {
                 value
             } else {
@@ -528,46 +501,20 @@ fn meeting_special_speed(
 
 /// hire_spd&clue 的每招募位加成作用于会客室。
 fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slots: i64) -> f64 {
-    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
-        return 0.0;
-    };
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut best: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
-    for slot_id in slot_keys {
-        if state
-            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
-            .as_deref()
-            != Some("HIRE")
-        {
-            continue;
-        }
+    for slot_id in crate::room::slot_ids(state, "HIRE") {
         for inst in room_members(state, &slot_id) {
             let key = inst.to_string();
-            let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-                continue;
-            };
-            let char_level = state
-                .get_i64(&["troop", "chars", key.as_str(), "level"])
-                .unwrap_or(1);
-            let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
+            let Some(operator) = Operator::read(state, &key) else { continue };
             let ap = read_building_ap(state, &key).unwrap_or(1.0);
-            for buff in active_buffs_with_slot_selection(
-                package,
-                &char_id,
-                char_level,
-                phase,
-                "HIRE",
-                ap <= 0.0,
-                highest_per_slot,
-            ) {
+            for buff in operator.buffs(package, "HIRE", ap <= 0.0, highest_per_slot) {
                 let description = buff.description.as_str();
                 if !description.contains("线索搜集速度") || !description.contains("每个招募位")
                 {
                     continue;
                 }
-                let Some(anchor) = description.find("线索搜集速度") else {
-                    continue;
-                };
+                let anchor = some_or!(description.find("线索搜集速度"), continue);
                 let Some(per) = percent_values(&description[..anchor])
                     .last()
                     .copied()
@@ -588,12 +535,8 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
 }
 
 fn control_meeting_speed_up(state: &mut PlayerState) -> f64 {
-    let Some(slots) = state.object_keys(&["building", "rooms", "CONTROL"]) else {
-        return 0.0;
-    };
-    let Some(slot_id) = slots.first() else {
-        return 0.0;
-    };
+    let slots = some_or!(state.object_keys(&["building", "rooms", "CONTROL"]), return 0.0);
+    let slot_id = some_or!(slots.first(), return 0.0);
     state
         .get_f64(&[
             "building",
@@ -624,17 +567,6 @@ fn gathering_speed(package: &Package) -> i64 {
         .and_then(|phase| phase.i64("GatheringSpeed"))
         .filter(|value| *value > 0)
         .unwrap_or(100)
-}
-
-fn room_members(state: &mut PlayerState, slot: &str) -> Vec<i64> {
-    state
-        .get(&["building", "roomSlots", slot, "charInstIds"])
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|id| id.as_i64().filter(|id| *id > 0))
-        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -678,7 +610,7 @@ impl SoloConsumption {
         enabled_at: i64,
         previous: Option<SoloRun>,
     ) -> Option<Self> {
-        let members = room_members(state, slot);
+        let members: Vec<_> = room_members(state, slot).collect();
         let mut sole = None;
         for &inst in &members {
             let key = inst.to_string();
@@ -694,15 +626,9 @@ impl SoloConsumption {
         }
         let inst = sole?;
         let key = inst.to_string();
-        let char_id = state.get_str(&["troop", "chars", &key, "charId"])?;
-        let level = state
-            .get_i64(&["troop", "chars", &key, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
+        let operator = Operator::read(state, &key)?;
         // 2.7.91 内容包：两档均为严格超过 16 心情，分别保证莱茵生命、罗德岛制药。
-        let faction = active_buffs_with_slot_selection(
-            package, &char_id, level, phase, "MEETING", false, true,
-        )
+        let faction = operator.buffs(package, "MEETING", false, true)
         .iter()
         .find_map(|buff| match buff.buff_id.as_str() {
             "meet_spd&condChar_mustget[000]" => Some(GuaranteeFaction::Rhine),
@@ -870,24 +796,18 @@ pub(crate) fn next_clue_completion_at(
     cursor: i64,
     fixed_calendar: Option<i64>,
 ) -> RuleResult<Option<i64>> {
-    let Some(enabled_at) = ext_get_i64(state, GUARANTEE_ENABLED_AT) else {
-        return Ok(None);
-    };
+    let enabled_at = some_or!(ext_get_i64(state, GUARANTEE_ENABLED_AT), return Ok(None));
     if enabled_at > cursor {
         return Ok(None);
     }
-    let Some(earliest) = cursor.checked_add(1) else {
-        return Ok(None);
-    };
+    let earliest = some_or!(cursor.checked_add(1), return Ok(None));
     let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
     let mut next = None;
     for slot in state
         .object_keys(&["building", "rooms", "MEETING"])
         .unwrap_or_default()
     {
-        let Some(room) = state.get(&["building", "rooms", "MEETING", &slot]) else {
-            continue;
-        };
+        let room = some_or!(state.get(&["building", "rooms", "MEETING", &slot]), continue);
         let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
         let remaining = threshold.saturating_sub(room["processPoint"].i64_or_zero());
         let at = if remaining <= 0 {
@@ -996,12 +916,8 @@ pub(crate) fn accrue_meeting_interval(
 ) -> RuleResult<MeetingAccrual> {
     let calendar = fixed_calendar.unwrap_or(now);
     let mut outcome = MeetingAccrual::default();
-    let Some(package) = package else {
-        return Ok(outcome);
-    };
-    let Some(slot_keys) = state.object_keys(&["building", "rooms", "MEETING"]) else {
-        return Ok(outcome);
-    };
+    let package = some_or!(package, return Ok(outcome));
+    let slot_keys = some_or!(state.object_keys(&["building", "rooms", "MEETING"]), return Ok(outcome));
     let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
     let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
     let use_tendency = tendency_enabled(state);
@@ -1009,9 +925,7 @@ pub(crate) fn accrue_meeting_interval(
         crate::accrue::building_clock(state).unwrap_or(since).max(since)
     });
     for slot_id in slot_keys {
-        let Some(old) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
-            continue;
-        };
+        let old = some_or!(state.get(&["building", "rooms", "MEETING", slot_id.as_str()]), continue);
         let mut room = old.clone();
         if refresh_daily_boundary(state, &mut room, calendar)? {
             outcome.changed = true;
@@ -1135,7 +1049,7 @@ fn meeting_speed_at(
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
-    let members = room_members(state, slot_id);
+    let members: Vec<_> = room_members(state, slot_id).collect();
     if members.is_empty() {
         return Ok(None);
     }
@@ -1172,32 +1086,16 @@ fn meeting_speed_at(
     let mut resource_pool = None;
     for &inst in &members {
         let key = inst.to_string();
-        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-            continue;
-        };
-        let char_level = state
-            .get_i64(&["troop", "chars", key.as_str(), "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
+        let Some(operator) = Operator::read(state, &key) else { continue };
         let ap = read_building_ap(state, &key).unwrap_or(1.0);
         let dispersed = ap <= 0.0;
-        deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
-        let buffs = active_buffs_with_slot_selection(
-            package,
-            &char_id,
-            char_level,
-            phase,
-            "MEETING",
-            dispersed,
-            elapsed_clock_active,
-        );
+        deficit += char_clue_bonus(char_rarity_index(package, &operator.id), operator.phase, dispersed);
+        let buffs = operator.buffs(package, "MEETING", dispersed, elapsed_clock_active);
         let control_condition_active = buffs
             .iter()
             .filter(|buff| buff.buff_id.starts_with("meet_spd_notOwned_P"))
             .all(|buff| {
-                let Some(name) = named_control_room_condition(&buff.description) else {
-                    return false;
-                };
+                let name = some_or!(named_control_room_condition(&buff.description), return false);
                 let Some(char_id) = names
                     .get_or_insert_with(|| load_char_names(package))
                     .id_by_name(name)
@@ -1296,9 +1194,7 @@ fn board_of(room: &Value) -> Value {
 }
 
 fn clear_board_entry(room: &mut Value, clue_id: &str) -> bool {
-    let Some(map) = room.get_mut("board").and_then(Value::as_object_mut) else {
-        return false;
-    };
+    let map = some_or!(room.get_mut("board").and_then(Value::as_object_mut), return false);
     let dead: Vec<String> = map
         .iter()
         .filter(|(_, id)| id.as_str() == Some(clue_id))
@@ -1324,9 +1220,7 @@ pub fn get_daily_clue(
     now: i64,
 ) -> RuleResult<DailyClueOutcome> {
     let mut outcome = DailyClueOutcome::default();
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let boundary_changed = refresh_daily_boundary(state, &mut room, now)?;
     // 历史存档的 dailyReward 可能为 null。
@@ -1423,14 +1317,10 @@ fn send_clue_inner(
     if clue_id.is_empty() {
         return Ok(outcome);
     }
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
-    let Some(index) = find_clue(&own, clue_id) else {
-        return Ok(outcome);
-    };
+    let index = some_or!(find_clue(&own, clue_id), return Ok(outcome));
     let mut clue = own.remove(index);
     if friend_id.is_empty() {
         return Ok(outcome);
@@ -1456,12 +1346,8 @@ pub fn send_clue_auto(
     now: i64,
 ) -> RuleResult<SendClueOutcome> {
     let outcome = SendClueOutcome::default();
-    let Some((_, room)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
-    let Some(first) = room["ownStock"].as_array().and_then(|own| own.first()) else {
-        return Ok(outcome);
-    };
+    let (_, room) = some_or!(load_meeting(state), return Ok(outcome));
+    let first = some_or!(room["ownStock"].as_array().and_then(|own| own.first()), return Ok(outcome));
     let clue_id = first["id"].str_or_empty();
     let friend_id = first["uid"].str_or_empty();
     send_clue_inner(state, constants, clue_id, friend_id, now)
@@ -1512,9 +1398,7 @@ fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Rule
 /// 旧服务端会把领取的外来线索移到 ownStock。只用本地投递回执、
 /// 稳定事件 ID 与发送/接收归属共同证明它确实是他人投递的线索。
 fn proven_received_clue(state: &mut PlayerState, clue: &Value, recipient: &str) -> bool {
-    let Some(id) = clue.field_str("id") else {
-        return false;
-    };
+    let id = some_or!(clue.field_str("id"), return false);
     let mut parts = id.splitn(4, ':');
     let (Some("clue"), Some(sender), Some(target), Some(source_id)) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -1664,9 +1548,7 @@ fn receive_clue_to_stock_inner(
     if clue_ids.is_empty() {
         return Ok(outcome);
     }
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
     let mut receive = array_of(&room, "receiveStock");
@@ -1678,9 +1560,7 @@ fn receive_clue_to_stock_inner(
     };
     let mut credits = 0i64;
     for id in clue_ids {
-        let Some(index) = find_clue(&receive, id) else {
-            continue;
-        };
+        let index = some_or!(find_clue(&receive, id), continue);
         // 缺失到期时间的旧线索仍可领取。
         if now.is_some_and(|now| {
             receive[index].field_i64("ts")
@@ -1727,17 +1607,11 @@ pub fn put_clue_to_the_board(state: &mut PlayerState, clue_id: &str) -> RuleResu
     if clue_id.is_empty() {
         return Ok(outcome);
     }
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
-    let Some(index) = find_clue(&own, clue_id) else {
-        return Ok(outcome);
-    };
-    let Some(ty) = own[index].field_str("type") else {
-        return Ok(outcome);
-    };
+    let index = some_or!(find_clue(&own, clue_id), return Ok(outcome));
+    let ty = some_or!(own[index].field_str("type"), return Ok(outcome));
     let ty = ty.to_string();
     own[index]["inUse"] = json!(1);
     let mut board = board_of(&room);
@@ -1758,9 +1632,7 @@ pub fn put_clue_to_the_board_auto(
     now: i64,
 ) -> RuleResult<BoardOutcome> {
     let mut outcome = BoardOutcome::default();
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
     let mut board = board_of(&room);
@@ -1800,22 +1672,14 @@ pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> RuleResult<Boa
     if ty.is_empty() {
         return Ok(outcome);
     }
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let mut board = board_of(&room);
-    let Some(map) = board.as_object_mut() else {
-        return Ok(outcome);
-    };
-    let Some(clue_id) = map.remove(ty).and_then(|v| v.as_str().map(str::to_string)) else {
-        return Ok(outcome);
-    };
+    let map = some_or!(board.as_object_mut(), return Ok(outcome));
+    let clue_id = some_or!(map.remove(ty).and_then(|v| v.as_str().map(str::to_string)), return Ok(outcome));
     room["board"] = board;
     for key in ["ownStock", "receiveStock"] {
-        let Some(list) = room.get_mut(key).and_then(Value::as_array_mut) else {
-            continue;
-        };
+        let list = some_or!(room.get_mut(key).and_then(Value::as_array_mut), continue);
         if let Some(index) = find_clue(list, &clue_id) {
             list[index]["inUse"] = json!(0);
         }
@@ -1841,13 +1705,9 @@ pub fn delete_own_clue(
     if clue_id.is_empty() {
         return Ok(outcome);
     }
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let Some(own) = room.get_mut("ownStock").and_then(Value::as_array_mut) else {
-        return Ok(outcome);
-    };
+    let own = some_or!(room.get_mut("ownStock").and_then(Value::as_array_mut), return Ok(outcome));
     let before = own.len();
     own.retain(|clue| clue.field_str("id") != Some(clue_id));
     if own.len() == before {
@@ -1867,13 +1727,9 @@ pub fn delete_receive_clue(state: &mut PlayerState, clue_id: &str) -> RuleResult
     if clue_id.is_empty() {
         return Ok(outcome);
     }
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let Some(receive) = room.get_mut("receiveStock").and_then(Value::as_array_mut) else {
-        return Ok(outcome);
-    };
+    let receive = some_or!(room.get_mut("receiveStock").and_then(Value::as_array_mut), return Ok(outcome));
     let before = receive.len();
     receive.retain(|clue| clue.field_str("id") != Some(clue_id));
     if receive.len() == before {
@@ -1955,9 +1811,7 @@ pub fn get_clue_box(
     now: i64,
 ) -> RuleResult<ClueBoxOutcome> {
     let mut outcome = ClueBoxOutcome::default();
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     outcome.purged = purge_expired(&mut room, constants, now);
     commit_room(state, &slot_id, &old, &room)?;
@@ -1989,9 +1843,7 @@ pub struct MeetingRewardOutcome {
 
 pub fn get_meetingroom_reward(state: &mut PlayerState) -> RuleResult<MeetingRewardOutcome> {
     let mut outcome = MeetingRewardOutcome::default();
-    let Some((slot_id, old)) = load_meeting(state) else {
-        return Ok(outcome);
-    };
+    let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
     let mut granted = 0i64;
     if let Some(reward) = room.field_object("socialReward") {

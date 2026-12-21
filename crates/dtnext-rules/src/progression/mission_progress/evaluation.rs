@@ -1,19 +1,16 @@
+use dtnext_rules_core::some_or;
 use dtnext_rules_core::character::assist_rarity_limit;
 use dtnext_rules_core::mission::{counter_or_stage_progress, diy_comfort_value};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
 
 fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
-    let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
-        return 0;
-    };
+    let rec = some_or!(pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id), return 0);
     // 内容包的 Rarity 是整数枚举（TIER_1=0 … TIER_6=5），任务参数用 1 基星级（4/5/6）。
     if let Some(rarity) = rec.i64("Rarity") {
         return rarity + 1;
     }
-    let Some(rarity) = rec.str("Rarity") else {
-        return 0;
-    };
+    let rarity = some_or!(rec.str("Rarity"), return 0);
     match rarity.rsplit_once('_') {
         Some((_, digits)) => digits.parse::<i64>().unwrap_or(0),
         None => 0,
@@ -32,9 +29,7 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         .get(5)
         .cloned()
         .unwrap_or_else(|| "ALL".to_string());
-    let Some(insts) = state.object_keys(&["troop", "chars"]) else {
-        return 0;
-    };
+    let insts = some_or!(state.object_keys(&["troop", "chars"]), return 0);
     let mut matched = 0;
     for inst in insts {
         let level = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "level"]);
@@ -43,9 +38,7 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         if (phase, level) < (need_phase, need_level) {
             continue;
         }
-        let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
-            continue;
-        };
+        let char_id = some_or!(state.get_str(&["troop", "chars", inst.as_str(), "charId"]), continue);
         // 三星养成返还指定的是三星干员，四/五星不能代替。
         if need_rarity > 0 && char_rarity(pkg, &char_id) != need_rarity {
             continue;
@@ -71,35 +64,25 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
         .split('^')
         .filter_map(|value| value.parse::<i64>().ok())
         .collect();
-    let Some(insts) = state.object_keys(&["troop", "chars"]) else {
-        return 0;
-    };
+    let insts = some_or!(state.object_keys(&["troop", "chars"]), return 0);
     let mut matched = 0;
     for inst in insts {
         let phase = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "evolvePhase"]);
         if phase < 2 {
             continue;
         }
-        let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
-            continue;
-        };
+        let char_id = some_or!(state.get_str(&["troop", "chars", inst.as_str(), "charId"]), continue);
         let rarity = char_rarity(pkg, &char_id);
         if !rarities.is_empty() && !rarities.contains(&rarity) {
             continue;
         }
-        let Some(equip) = state.get(&["troop", "chars", inst.as_str(), "equip"]) else {
-            continue;
-        };
-        let Some(map) = equip.as_object() else {
-            continue;
-        };
+        let equip = some_or!(state.get(&["troop", "chars", inst.as_str(), "equip"]), continue);
+        let map = some_or!(equip.as_object(), continue);
         for (equip_id, entry) in map {
             if entry.field_i64("locked") != Some(0) {
                 continue;
             }
-            let Some(def) = pkg.record(UNIEQUIP_TABLE, "EquipDict", equip_id) else {
-                continue;
-            };
+            let def = some_or!(pkg.record(UNIEQUIP_TABLE, "EquipDict", equip_id), continue);
             // INITIAL 是精二默认的干员证章；只有真正解锁的 ADVANCED 模组才计数。
             if def.i64("Type") != Some(1) || def.str("CharId") != Some(char_id.as_str()) {
                 continue;
@@ -122,9 +105,7 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     }
     let need_level = int_or(&meta.param[2], 1);
     let room_type = &meta.param[3];
-    let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
-        return 0;
-    };
+    let slots = some_or!(state.object_keys(&["building", "roomSlots"]), return 0);
     let mut matched = 0;
     for slot in slots {
         let room_id = state
@@ -187,9 +168,7 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     if need <= 0 {
         return -1;
     }
-    let Some(chars) = state.object_rows(&["troop", "chars"]) else {
-        return 0;
-    };
+    let chars = some_or!(state.object_rows(&["troop", "chars"]), return 0);
     let points = chars.map(|(_, row)| dtnext_rules_core::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)));
     dtnext_rules_core::favor::percent_counts(pkg, points).into_iter()
         .filter(|(percent, _)| *percent >= need)

@@ -28,6 +28,43 @@ pub fn require_dyn_act_config(package: &Package, activity_id: &str) -> RuleResul
     Ok(decoded)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Activity,
+    Gacha,
+}
+
+// 卡池的 hg__internal__JObject 允许 Base64 填充与空白穿插，也允许文档尾部有多余字节。
+pub fn decode_gacha_value(input: &str) -> Option<Value> {
+    fn value(ch: u8) -> Option<u8> {
+        Some(match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        })
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    for ch in input.bytes() {
+        if ch == b'=' || ch.is_ascii_whitespace() {
+            continue;
+        }
+        let v = value(ch)?;
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    let mut entries = usize::MAX;
+    document(&mut out.as_slice(), Source::Gacha, 0, &mut entries, false)
+}
+
 fn decode_dyn_act(input: &str) -> Value {
     if input.len() > MAX_BASE64_BYTES {
         return Value::Null;
@@ -40,7 +77,7 @@ fn decode_dyn_act(input: &str) -> Value {
     }
     let mut input = bytes.as_slice();
     let mut entries = MAX_ENTRIES;
-    match document(&mut input, 0, &mut entries, false) {
+    match document(&mut input, Source::Activity, 0, &mut entries, false) {
         Some(value) if input.is_empty() => value,
         _ => Value::Null,
     }
@@ -57,11 +94,14 @@ fn fixed<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
 }
 
 fn length(input: &mut &[u8]) -> Option<usize> {
-    usize::try_from(i32::from_le_bytes(fixed(input)?)).ok()
+    usize::try_from(u32::from_le_bytes(fixed(input)?)).ok()
 }
 
-fn document(input: &mut &[u8], depth: usize, entries: &mut usize, array: bool) -> Option<Value> {
-    if depth >= MAX_DEPTH {
+fn document(
+    input: &mut &[u8], source: Source, depth: usize, entries: &mut usize, array: bool,
+) -> Option<Value> {
+    let gacha = source == Source::Gacha;
+    if depth >= MAX_DEPTH + usize::from(gacha) {
         return None;
     }
     let size = length(input)?.checked_sub(4)?;
@@ -74,25 +114,38 @@ fn document(input: &mut &[u8], depth: usize, entries: &mut usize, array: bool) -
         let name_end = body.iter().position(|byte| *byte == 0)?;
         let name = std::str::from_utf8(take(&mut body, name_end + 1)?.strip_suffix(&[0])?).ok()?;
         let value = match kind {
-            0x01 => Value::from(f64::from_le_bytes(fixed(&mut body)?)),
+            0x01 => {
+                let value = f64::from_le_bytes(fixed(&mut body)?);
+                if gacha && !value.is_finite() {
+                    return None;
+                }
+                Value::from(value)
+            }
             0x02 => {
                 let size = length(&mut body)?;
                 let bytes = take(&mut body, size)?.strip_suffix(&[0])?;
                 Value::from(std::str::from_utf8(bytes).ok()?)
             }
-            0x03 | 0x04 => document(&mut body, depth + 1, entries, kind == 0x04)?,
+            0x03 | 0x04 => document(&mut body, source, depth + 1, entries, kind == 0x04)?,
             0x08 => match fixed(&mut body)? {
                 [0] => Value::Bool(false),
                 [1] => Value::Bool(true),
+                _ if gacha => Value::Bool(true),
                 _ => return None,
             },
             0x0a => Value::Null,
             0x10 => Value::from(i32::from_le_bytes(fixed(&mut body)?)),
+            0x09 if gacha => return None,
             0x09 | 0x12 => Value::from(i64::from_le_bytes(fixed(&mut body)?)),
             _ => return None,
         };
         if array {
-            if name != values.len().to_string() {
+            let sequential = if gacha {
+                name.parse::<usize>().ok()? == values.len()
+            } else {
+                name == values.len().to_string()
+            };
+            if !sequential {
                 return None;
             }
             values.push(value);

@@ -55,14 +55,13 @@ pub(in crate::rlv2) fn check_entry(
 ) -> RuleResult {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let outer = state.get(OUTER).unwrap_or_default();
-    let topic = pkg.record(RLV2_TABLE, "Topics", THEME).or_internal("古堡主题内容缺失")?;
+    let topic = pkg.rogue_topic(THEME).or_internal("古堡主题内容缺失")?;
     let cooldown_field = if mode == "MONTH_TEAM" {
         "MonthModeReOpenCoolDown"
     } else {
         "OrdiModeReOpenCoolDown"
     };
-    let cooldown = pkg
-        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    let cooldown = pkg.rogue_root()
         .and_then(|root| root.table("Constant")?.i64(cooldown_field))
         .unwrap_or(60);
     let previous = outer["record"]["last"].i64_or_zero();
@@ -123,9 +122,7 @@ pub(crate) fn record_normal_exploration(
 }
 
 pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return);
     let clear = highest_clear(outer);
     for (mode, enabled) in [
         (
@@ -144,8 +141,7 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
         }
     }
     if outer["collect"]["mode"]["MONTH_TEAM"]["state"] == 1 {
-        let stored = pkg
-            .record(RLV2_TABLE, "Topics", THEME)
+        let stored = pkg.rogue_topic(THEME)
             .and_then(|topic| topic.i64("FullStoredTime"))
             .is_some_and(|time| now >= time);
         let valid: Vec<_> = detail
@@ -361,9 +357,7 @@ pub(in crate::rlv2) fn finish_initial_event(
         return Err(out_of_order());
     }
     let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
-    let Some(event) = pending.first() else {
-        return Ok(false);
-    };
+    let event = some_or!(pending.first(), return Ok(false));
     let mut candidate = state.fork();
     match event["type"].as_str() {
         Some("GAME_INIT_MODE_RELIC") => {
@@ -546,21 +540,13 @@ fn assign_rewards(
 }
 
 pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, player: &mut Value) {
-    let Some(game) = state.run_part("game") else {
-        return;
-    };
+    let game = some_or!(state.run_part("game"), return);
     if game["theme"] != THEME || game["mode"] != "CHALLENGE" {
         return;
     }
-    let Some(id) = game["predefined"].as_str() else {
-        return;
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
-    };
-    let Some(challenge) = detail.dict_record("Challenges", id) else {
-        return;
-    };
+    let id = some_or!(game["predefined"].as_str(), return);
+    let detail = some_or!(pkg.rogue_detail(THEME), return);
+    let challenge = some_or!(detail.dict_record("Challenges", id), return);
     if let Some((kind, current, target)) = challenge_progress(state, &challenge, player) {
         player["innerMission"] = json!([{"tmpl":kind,"progress":[current,target]}]);
     }
@@ -606,21 +592,12 @@ pub(crate) fn settle_predefined(
     outer: &mut Value,
     now: i64,
 ) -> RuleResult<Option<Value>> {
-    let Some(id) = current["game"]["predefined"].as_str() else {
-        return Ok(None);
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(None);
-    };
+    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
     let mode = current["game"]["mode"].as_str();
     if mode == Some("CHALLENGE") {
-        let Some(challenge) = detail.dict_record("Challenges", id) else {
-            return Ok(None);
-        };
-        let Some((_, value, target)) = challenge_progress(state, &challenge, &current["player"])
-        else {
-            return Ok(None);
-        };
+        let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
+        let (_, value, target) = some_or!(challenge_progress(state, &challenge, &current["player"]), return Ok(None));
         let before = outer["challenge"]["reward"][id].as_i64() == Some(1)
             || outer["challenge"]["grade"][id].as_i64() == Some(2);
         let complete = !before && value >= target;
@@ -650,9 +627,7 @@ pub(crate) fn settle_predefined(
     if mode != Some("MONTH_TEAM") {
         return Ok(None);
     }
-    let Some(row) = detail.dict_record("MonthSquad", id) else {
-        return Ok(None);
-    };
+    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
     let reached = current["player"]["cursor"]["zone"].i64_or_zero();
     let target = row
         .str("ZoneId")
@@ -672,8 +647,7 @@ pub(crate) fn settle_predefined(
     let items = if complete {
         let items = assign_rewards(state, pkg, now, &row, "Items")?;
         outer["monthTeam"]["reward"][id] = json!(1);
-        let during_original_period = pkg
-            .record(RLV2_TABLE, "Topics", THEME)
+        let during_original_period = pkg.rogue_topic(THEME)
             .and_then(|topic| topic.i64("FullStoredTime"))
             .is_some_and(|time| now < time)
             && row.i64("EndTime").is_some_and(|end| now < end);

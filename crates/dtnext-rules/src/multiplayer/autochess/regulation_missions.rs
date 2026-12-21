@@ -93,12 +93,8 @@ pub(crate) fn confirm(
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
-    let Some(season) = open_season(package, now) else {
-        return Ok(out);
-    };
-    let Some((group, missions)) = activity_missions(package, ACTIVITY_ID) else {
-        return Ok(out);
-    };
+    let season = some_or!(open_season(package, now), return Ok(out));
+    let (group, missions) = some_or!(activity_missions(package, ACTIVITY_ID), return Ok(out));
     let path = state_path(ACTIVITY_ID, &["missionPoint"]);
     if now < group.start_ts || (group.end_ts > 0 && now > group.end_ts) || !state.contains(&path) {
         return Ok(out);
@@ -106,9 +102,7 @@ pub(crate) fn confirm(
     let mut next = state.fork();
     let mut points = next.get(&path).unwrap_or_default();
     for mission in &missions {
-        let Some(mut node) = claimable_node(&mut next, ACTIVITY_ID, mission, &claim) else {
-            continue;
-        };
+        let mut node = some_or!(claimable_node(&mut next, ACTIVITY_ID, mission, &claim), continue);
         let [reward] = mission.rewards.as_slice() else {
             return Err(RuleError::internal("卫戍协议目标奖励缺失"));
         };

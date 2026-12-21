@@ -5,12 +5,8 @@ use dtnext_rules_core::character::{
 };
 
 pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
-    let Some(troop) = root.get_mut("troop").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let Some(chars) = troop.get_mut("chars").and_then(Value::as_object_mut) else {
-        return;
-    };
+    let troop = some_or!(root.get_mut("troop").and_then(Value::as_object_mut), return);
+    let chars = some_or!(troop.get_mut("chars").and_then(Value::as_object_mut), return);
     let mut highest = 0i64;
     for (key, value) in chars.iter_mut() {
         let Ok(inst) = key.parse::<i64>() else {
@@ -20,9 +16,7 @@ pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
             continue;
         }
         highest = highest.max(inst);
-        let Some(character) = value.as_object_mut() else {
-            continue;
-        };
+        let character = some_or!(value.as_object_mut(), continue);
         let Some(char_id) = character.field_str("charId")
             .filter(|id| !id.is_empty())
             .map(str::to_string)
@@ -96,12 +90,8 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
             continue;
         };
         entry.insert("charInstId".into(), Value::from(inst));
-        let Some(package) = package else {
-            continue;
-        };
-        let Some(base) = character.field_str("charId") else {
-            continue;
-        };
+        let package = some_or!(package, continue);
+        let base = some_or!(character.field_str("charId"), continue);
         let requested = entry.field_str("currentTmpl")
             .filter(|id| !id.is_empty());
         // 槽位模板覆盖另有 PlayerSquadTmpl 语义；此处只校正明确的基础职业槽位。
@@ -109,15 +99,11 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
         {
             continue;
         }
-        let Some((target, _, profile)) = dtnext_rules_core::character::active_profile_ref(character) else {
-            continue;
-        };
+        let (target, _, profile) = some_or!(dtnext_rules_core::character::active_profile_ref(character), continue);
         if target != base || package.record(CHARACTER_TABLE, CHARACTERS, base).is_none() {
             continue;
         }
-        let Some(skills) = profile.field_array("skills") else {
-            continue;
-        };
+        let skills = some_or!(profile.field_array("skills"), continue);
         repair_skill_index(entry, "skillIndex", skills);
     }
 }
@@ -248,17 +234,13 @@ fn default_skin(package: &Package, base: &str, target: &str, _phase: i64) -> Opt
 }
 
 fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, package: &Package) {
-    let Some(status) = root.get_mut("status").and_then(Value::as_object_mut) else {
-        return;
-    };
+    let status = some_or!(root.get_mut("status").and_then(Value::as_object_mut), return);
     let current = status.field_str("secretary");
     let current_skin = status.field_str("secretarySkinId");
     // 内容包可能落后于导入存档。真实拥有但本包尚不认识的职业，不据此改换秘书。
     if current.is_some_and(|current| {
         roster.values().any(|character| {
-            let Some(base) = character.field_str("charId") else {
-                return false;
-            };
+            let base = some_or!(character.field_str("charId"), return false);
             let owns = current == base
                 || character
                     .get("tmpl")
@@ -292,9 +274,7 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
             .values()
             .filter_map(Value::as_object)
             .any(|character| {
-                let Some(base) = character.field_str("charId") else {
-                    return false;
-                };
+                let base = some_or!(character.field_str("charId"), return false);
                 let owns = secretary == base
                     || character.field_object("tmpl")
                         .and_then(|templates| templates.get(secretary))
@@ -307,9 +287,7 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
     let selected = current
         .and_then(|current| candidates.iter().find(|(_, base, _)| base == current))
         .or_else(|| candidates.first());
-    let Some((_, secretary, skin)) = selected else {
-        return;
-    };
+    let (_, secretary, skin) = some_or!(selected, return);
     status.insert("secretary".into(), Value::String(secretary.clone()));
     status.insert("secretarySkinId".into(), Value::String(skin.clone()));
     // 动态开关属于已失效皮肤，换回默认外观后不能沿用。

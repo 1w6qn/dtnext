@@ -214,12 +214,7 @@ fn settle_legacy(
     let season = run.season(data)?;
     let eligible = eligible && data.reward_version(run.end_ts)
         .is_some_and(|(activity, _)| activity == run.activity_id);
-    let active_bonds: Vec<_> = run.economy.bonds.iter()
-        .filter(|(_, bond)| bond.is_active)
-        .map(|(id, bond)| {
-            (id.as_str(), i64::from(bond.stack_persist_cnt) + i64::from(bond.stack_tmp_cnt))
-        })
-        .collect();
+    let active_bonds: Vec<_> = run.economy.active_bonds().collect();
     let deployed = deployed_chars(run);
     let deployed_bonds: Vec<_> = deployed.iter()
         .filter_map(|row| row["chessId"].as_str())
@@ -366,10 +361,7 @@ fn settle_with(
         }
     }
     if let Some(season) = regulation.filter(|_| eligible && data.regulation_open(package, run.end_ts)) {
-        let active_bonds: Vec<_> = run.economy.bonds.iter()
-            .filter(|(_, bond)| bond.is_active)
-            .map(|(id, bond)| (id.as_str(), i64::from(bond.stack_persist_cnt) + i64::from(bond.stack_tmp_cnt)))
-            .collect();
+        let active_bonds: Vec<_> = run.economy.active_bonds().collect();
         let mut peaks = run.economy.bond_peaks.clone();
         for &(id, layers) in &active_bonds {
             let peak = peaks.entry(id.to_owned()).or_default();
@@ -493,18 +485,9 @@ fn counter(state: &mut PlayerState, path: &[&str]) -> RuleResult<i64> {
 }
 
 fn deployed_chars(run: &Run) -> Vec<Value> {
-    run.economy
-        .positions
-        .values()
+    run.economy.positions.values()
+        .filter(|position| run.economy.board_cells.battlefield.contains(&position.position))
         .filter_map(|position| {
-            if !run
-                .economy
-                .board_cells
-                .battlefield
-                .contains(&position.position)
-            {
-                return None;
-            }
             let character = run.economy.characters.get(&position.inst_id)?;
             let slot = run.squad.get(&character.chess_id)?;
             let equip_ids: Vec<_> = character

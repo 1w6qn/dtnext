@@ -1,3 +1,4 @@
+use crate::some_or;
 use super::*;
 
 pub struct StageList {
@@ -173,9 +174,7 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
     let mut roster_count = 0;
     if let Some(keys) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) {
         for id in keys {
-            let Some(rec) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id) else {
-                continue;
-            };
+            let rec = some_or!(package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id), continue);
             let mut params = str_list(&rec, "UnlockParam");
             if original_casimir {
                 crate::activity::act13d5::original_medal_params(&id, &mut params);
@@ -311,9 +310,7 @@ fn crisis_v2_permanent_maps(defs: &[MedalDef]) -> HashMap<String, String> {
             continue;
         }
         for node in nodes.split(';') {
-            let Some((map_id, key)) = node.split_once('^') else {
-                continue;
-            };
+            let (map_id, key) = some_or!(node.split_once('^'), continue);
             if key.starts_with("pack_") || key.starts_with("reward_") {
                 out.entry(season_id.to_string())
                     .or_insert_with(|| map_id.to_string());
@@ -325,13 +322,9 @@ fn crisis_v2_permanent_maps(defs: &[MedalDef]) -> HashMap<String, String> {
 
 fn load_tower_levels(pkg: &Package) -> HashMap<String, (i64, i64)> {
     let mut out = HashMap::new();
-    let Some(tower_ids) = pkg.keys(TOWER_TABLE, TOWER_CONTAINER) else {
-        return out;
-    };
+    let tower_ids = some_or!(pkg.keys(TOWER_TABLE, TOWER_CONTAINER), return out);
     for tower_id in tower_ids {
-        let Some(record) = pkg.record(TOWER_TABLE, TOWER_CONTAINER, &tower_id) else {
-            continue;
-        };
+        let record = some_or!(pkg.record(TOWER_TABLE, TOWER_CONTAINER, &tower_id), continue);
         let normal = record
             .list("Levels")
             .map(|list| list.len() as i64)

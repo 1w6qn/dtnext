@@ -1,5 +1,6 @@
 //! 泰拉饭的活动进度、涂写本与市场代币。
 
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
@@ -8,7 +9,7 @@ use dtnext_data::List;
 use serde::Serialize;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
 
@@ -170,9 +171,7 @@ pub fn claim(
         return Ok(Vec::new());
     }
     let handbook = Handbook::load(package)?;
-    if state.get_i64(REWARD_STATE) != Some(FINISHED) && !handbook.complete(state) {
-        return Err(RuleError::bad_request("涂写本的记录数量不足"));
-    }
+    RuleError::reject_if(state.get_i64(REWARD_STATE) != Some(FINISHED) && !handbook.complete(state), "涂写本的记录数量不足")?;
     let reward = grant_rewards_with_chars(
         state,
         package,
@@ -289,11 +288,8 @@ fn unlock_entries(
 }
 
 pub(crate) fn adjust_drops(
-    stage: &StandardBattleStage,
-    rank: i64,
-    battle_id: &str,
-    first: &mut [RewardBundle],
-    normal: &mut Vec<RewardBundle>,
+    DropRound { stage, battle_id, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
     let suffix = stage
         .stage_id

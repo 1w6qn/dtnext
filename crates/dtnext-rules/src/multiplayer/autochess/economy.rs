@@ -205,7 +205,7 @@ impl IntrinsicBonds {
         let diy = if self.solo_diy.is_empty() {
             None
         } else {
-            let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
+            let normal = normal_id(season, chess_id);
             self.solo_diy.get(normal).and_then(|id| {
                 season["bondInfoDict"].as_object()?.get_key_value(id).map(|(key, _)| key.as_str())
             })
@@ -219,7 +219,7 @@ impl IntrinsicBonds {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Economy {
     #[serde(skip)]
@@ -290,40 +290,11 @@ struct RoundPromotionBonus {
 impl Economy {
     pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
-            other_character_copies: BTreeMap::new(),
-            overflow_character_rewards: VecDeque::new(),
-            equipment_stock_base: None,
-            intrinsic: IntrinsicBonds::default(),
-            coin: 0,
             shop_level: 1,
-            upgrade_price: 0,
-            refresh_price: 0,
-            free_refresh_cnt: 0,
-            pending_character_upgrades: 0,
-            pending_equipment_upgrades: 0,
-            refresh_seq: 0,
-            bond_refreshes: VecDeque::new(),
-            goods: BTreeMap::new(),
-            special_goods: BTreeMap::new(),
-            pending_promotion_shops: VecDeque::new(),
-            pending_special_choices: VecDeque::new(),
-            special_choices_remaining: 0,
-            deployment_limit: 0,
-            equipment_bonds_dirty: false,
-            promotion_bonus: None,
-            equipment_promotion_bonus: None,
-            preferential_refreshes: VecDeque::new(),
-            characters: BTreeMap::new(),
-            equipment: BTreeMap::new(),
-            positions: BTreeMap::new(),
-            token_positions: Vec::new(),
-            bonds: BTreeMap::new(),
-            bond_peaks: BTreeMap::new(),
-            board_cells: BoardCells::default(),
             title_counters: track_titles.then(TitleCounters::default),
-            opening_bans: BTreeSet::new(),
             rng: seed,
             next_inst_id: 1,
+            ..Self::default()
         }
     }
 
@@ -347,7 +318,7 @@ impl Economy {
     pub(super) fn count_characters(&self, season: &Value, counts: &mut BTreeMap<String, usize>) {
         let held = self.characters.values().map(|unit| &unit.chess_id);
         for id in held.chain(&self.overflow_character_rewards) {
-            let normal = season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id);
+            let normal = normal_id(season, id);
             let copies = if season["charChessDataDict"][id]["isGolden"] == true { 3 } else { 1 };
             *counts.entry(normal.to_owned()).or_default() += copies;
         }
@@ -415,9 +386,7 @@ impl Economy {
         cards: impl ExactSizeIterator<Item = &'a str>,
         account_for_offers: bool,
     ) -> Option<usize> {
-        let Some(mut used) = self.equipment_stock() else {
-            return self.sample(cards.len());
-        };
+        let mut used = some_or!(self.equipment_stock(), return self.sample(cards.len()));
         if account_for_offers {
             for good in self.goods.values().filter(|good| good.chess_type == EQUIP) {
                 used.include(&good.chess_id);
@@ -442,6 +411,12 @@ impl Economy {
             let picked = offset < weight;
             offset = offset.saturating_sub(weight);
             picked
+        })
+    }
+
+    pub(super) fn active_bonds(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.bonds.iter().filter(|(_, bond)| bond.is_active).map(|(id, bond)| {
+            (id.as_str(), i64::from(bond.stack_persist_cnt) + i64::from(bond.stack_tmp_cnt))
         })
     }
 
@@ -471,19 +446,13 @@ impl Economy {
         season: &Value,
         band_id: &str,
     ) -> RuleResult {
+        let bonus = |(before_award, extra_choices)| RoundPromotionBonus { before_award, extra_choices };
         self.promotion_bonus = if data.is_legacy() {
             None
         } else {
-            round_promotion_bonus(season, band_id)?
-                .map(|(before_award, extra_choices)| RoundPromotionBonus { before_award, extra_choices })
+            round_promotion_bonus(season, band_id)?.map(bonus)
         };
-        self.equipment_promotion_bonus =
-            round_equipment_bonus(season, band_id)?.map(|(before_award, extra_choices)| {
-                RoundPromotionBonus {
-                    before_award,
-                    extra_choices,
-                }
-            });
+        self.equipment_promotion_bonus = round_equipment_bonus(season, band_id)?.map(bonus);
         Ok(())
     }
 
@@ -875,13 +844,7 @@ impl Economy {
             .map(|item| item.inst_id)
             .collect();
         for item in projections {
-            let Some(unit) = self
-                .characters
-                .values()
-                .find(|unit| unit.equip_inst_ids.contains(&item))
-            else {
-                continue;
-            };
+            let unit = some_or!(self.characters.values().find(|unit| unit.equip_inst_ids.contains(&item)), continue);
             let inst_id = unit.inst_id;
             let upgrade = text_opt(
                 &shop.season["charChessDataDict"][&unit.chess_id],
@@ -930,7 +893,7 @@ impl Economy {
         inst_id: i32,
         chess_id: &str,
     ) -> RuleResult {
-        RuleError::reject_if(!shop.squad.contains_key(shop.normal_id(chess_id)), "卫戍协议变换干员不在本局棋池")?;
+        RuleError::reject_if(!shop.squad.contains_key(normal_id(shop.season, chess_id)), "卫戍协议变换干员不在本局棋池")?;
         let identifier = number(&shop.season["charChessDataDict"][chess_id], "identifier")?;
         let sold_price = number(shop.char_price(chess_id)?, "chessSoldPrice")?;
         let replacement_inst_id = self.allocate_id()?;
@@ -987,7 +950,7 @@ impl Economy {
         chess_id: &str,
     ) -> RuleResult<bool> {
         let shop = Shop::for_effect(context)?;
-        RuleError::reject_if(!shop.squad.contains_key(shop.normal_id(chess_id)), "卫戍协议奖励干员不在本局棋池")?;
+        RuleError::reject_if(!shop.squad.contains_key(normal_id(shop.season, chess_id)), "卫戍协议奖励干员不在本局棋池")?;
         let mut next = self.clone();
         if next.try_acquire_character(&shop, chess_id)?.is_none() {
             return Ok(false);
@@ -1084,11 +1047,9 @@ impl Economy {
         context: &EffectContext<'_>,
         inst_id: i32,
     ) -> RuleResult<Option<String>> {
-        let Some(unit) = self.characters.get(&inst_id) else {
-            return Ok(None);
-        };
+        let unit = some_or!(self.characters.get(&inst_id), return Ok(None));
         let shop = Shop::for_effect(context)?;
-        if shop.normal_id(&unit.chess_id) != unit.chess_id
+        if normal_id(shop.season, &unit.chess_id) != unit.chess_id
             || context.season["charShopChessDatas"][&unit.chess_id].is_null()
         {
             return Ok(None);
@@ -1100,9 +1061,7 @@ impl Economy {
             .map(|(slot, _)| *slot)
             .collect();
         let mut next = self.clone();
-        let Some(index) = next.sample(slots.len()) else {
-            return Ok(None);
-        };
+        let index = some_or!(next.sample(slots.len()), return Ok(None));
         let current = next
             .goods
             .remove(&slots[index])
@@ -1270,11 +1229,7 @@ impl Economy {
             } else {
                 // Normal and elite versions of one operator count once, including for 独行.
                 counted
-                    .map(|unit| {
-                        season["chessNormalIdLookupDict"][&unit.chess_id]
-                            .as_str()
-                            .unwrap_or(&unit.chess_id)
-                    })
+                    .map(|unit| normal_id(season, &unit.chess_id))
                     .collect::<BTreeSet<_>>()
                     .len()
             } as i32;
@@ -1621,9 +1576,7 @@ impl Economy {
         let stock = self.character_stock(shop);
         let mut offers = BTreeMap::new();
         for slot in 0..3 {
-            let Some(mut choice) = stock.draw(self, &choices).cloned() else {
-                break;
-            };
+            let mut choice = some_or!(stock.draw(self, &choices).cloned(), break);
             choices.retain(|good| good.chess_id != choice.chess_id);
             choice.slot_id = slot;
             choice.price = 0;
@@ -1706,9 +1659,7 @@ impl Economy {
     }
 
     fn reward_equipment_promotion(&mut self, season: &Value) -> RuleResult {
-        let Some(bonus) = &mut self.equipment_promotion_bonus else {
-            return Ok(());
-        };
+        let bonus = some_or!(&mut self.equipment_promotion_bonus, return Ok(()));
         if bonus.before_award == 0 {
             return Ok(());
         }
@@ -1720,6 +1671,10 @@ impl Economy {
         let offers = self.special_equipment_offers(season, self.shop_level.saturating_add(1), count)?;
         self.enqueue_special_goods(offers);
         Ok(())
+    }
+
+    pub(super) fn deployed(&self) -> impl Iterator<Item = &Character> {
+        self.characters.values().filter(move |unit| self.is_deployed(unit.inst_id))
     }
 
     pub(super) fn is_deployed(&self, inst_id: i32) -> bool {
@@ -2030,9 +1985,7 @@ impl Economy {
                         && self.board_cells.equipment_bench.contains(cell),
                     _ => false,
                 };
-                if !allowed || (position.chess_type != TOKEN && !updated.insert(id)) {
-                    return Err(RuleError::bad_request("卫戍协议棋子或站位不可用"));
-                }
+                RuleError::reject_if(!allowed || (position.chess_type != TOKEN && !updated.insert(id)), "卫戍协议棋子或站位不可用")?;
             }
             if position.chess_type == TOKEN {
                 tokens.push(position);
@@ -2104,24 +2057,10 @@ impl<'a> Shop<'a> {
             .get(&level.to_string()).or_bad_request("卫戍协议商店等级不可用")
     }
 
-    fn normal_id<'b>(&'b self, id: &'b str) -> &'b str {
-        self.season["chessNormalIdLookupDict"][id]
-            .as_str()
-            .unwrap_or(id)
-    }
-
     fn char_price(&self, id: &str) -> RuleResult<&Value> {
-        let row = &self.season["charChessDataDict"][id];
-        let normal = self.normal_id(id);
-        let tier = number(&self.season["charShopChessDatas"][normal], "chessLevel")?.to_string();
-        let golden = row["isGolden"].as_bool();
-        self.season["shopCharChessInfoData"][&tier]
-            .as_array()
-            .and_then(|prices| {
-                prices
-                    .iter()
-                    .find(|entry| entry["isGolden"].as_bool() == golden)
-            }).or_internal("缺少卫戍协议干员商品价格")
+        let normal = normal_id(self.season, id);
+        let tier = number(&self.season["charShopChessDatas"][normal], "chessLevel")?;
+        price_by_tier(self.season, id, tier)
     }
 
     fn characters(&self, level: i32, exact: bool) -> RuleResult<Vec<ShopGood>> {
@@ -2130,9 +2069,7 @@ impl<'a> Shop<'a> {
         let mut slots: Vec<_> = self.squad.keys().collect();
         slots.sort_unstable();
         for id in slots {
-            let Some(shop_row) = rows.get(id) else {
-                continue;
-            };
+            let shop_row = some_or!(rows.get(id), continue);
             let tier = number(shop_row, "chessLevel")?;
             if tier > level
                 || (exact && tier != level)
@@ -2152,12 +2089,8 @@ impl<'a> Shop<'a> {
     }
 
     fn bonds_exclude(&self, row: &Value) -> bool {
-        let Some(bonds) = row["bondIds"].as_array() else {
-            return false;
-        };
-        let Some(disabled) = self.mode["inactiveBondIdList"].as_array() else {
-            return false;
-        };
+        let bonds = some_or!(row["bondIds"].as_array(), return false);
+        let disabled = some_or!(self.mode["inactiveBondIdList"].as_array(), return false);
         let core = bonds.iter().filter(|id| {
             id.as_str().is_some_and(|id| {
                 self.data.shared["bondInfoDict"][id]["isPower"].as_bool() == Some(true)
@@ -2221,6 +2154,17 @@ fn offer(id: &str, row: &Value, chess_type: u8, price: i32) -> RuleResult<ShopGo
         price,
         is_frozen: false,
     })
+}
+
+pub(super) fn normal_id<'a>(season: &'a Value, id: &'a str) -> &'a str {
+    season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id)
+}
+
+pub(super) fn price_by_tier<'a>(season: &'a Value, id: &str, tier: i32) -> RuleResult<&'a Value> {
+    let golden = season["charChessDataDict"][id]["isGolden"].as_bool();
+    season["shopCharChessInfoData"][tier.to_string()].array_items()
+        .find(|entry| entry["isGolden"].as_bool() == golden)
+        .or_internal("缺少卫戍协议干员商品价格")
 }
 
 fn object(value: &Value) -> RuleResult<&Map<String, Value>> {

@@ -56,9 +56,7 @@ pub(super) fn unlock(
 ) -> RuleResult<(Value, BTreeMap<String, i64>)> {
     let config = content.detail.dict_record("TechTreeData", node).or_bad_request("营建策略节点不存在")?;
     RuleError::reject_if(progress.tech.has(node), "营建策略节点已点亮")?;
-    if strings(config.list("PrevNodeId")).any(|id| !progress.tech.has(id)) {
-        return Err(RuleError::bad_request("请先点亮所有前置营建策略节点"));
-    }
+    RuleError::reject_if(strings(config.list("PrevNodeId")).any(|id| !progress.tech.has(id)), "请先点亮所有前置营建策略节点")?;
     let cost_key = content
         .constants
         .str("TechCostItemId")

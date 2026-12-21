@@ -1,5 +1,52 @@
 use super::*;
 
+fn roster_progress(
+    pkg: &Package,
+    chars: &[MedalChar],
+    template: &str,
+    param: &[String],
+) -> Option<(i64, i64)> {
+    fn count(chars: &[MedalChar], matches: impl Fn(&MedalChar) -> bool) -> i64 {
+        chars.iter().filter(|entry| matches(entry)).count() as i64
+    }
+    let raw = param.first().map_or("", String::as_str);
+    let target = param_num(param, 0, 0);
+    let need = param_num(param, 1, match template {
+        "CharEvolveCount" | "CharEvolvePhase" => 2,
+        "CharSkillSpecCount" => 3,
+        "CharSkillCount" => 7,
+        _ => 5,
+    });
+    let hits = match template {
+        "CharNum" => chars.len() as i64,
+        "CharEvolveCount" => count(chars, |entry| entry.phase >= need),
+        "CharSkillSpecCount" => count(chars, |entry| entry.highest_spec.is_some_and(|level| level >= need)),
+        "CharSkillCount" if target > 0 => count(chars, |entry| entry.skill_level >= need),
+        "CharEvolvePhase" if !raw.is_empty() => {
+            let hit = chars.iter().any(|entry| entry.id.as_deref() == Some(raw) && entry.phase >= need);
+            return Some((i64::from(hit), 1));
+        }
+        "GotChars" if !raw.contains(';') => count(chars, |entry| {
+            entry.id.as_deref().is_some_and(|id| char_rarity(pkg, id) >= need)
+        }),
+        "GotChars" | "CharPotential" => {
+            let ids: Vec<_> = raw.split(';').filter(|s| !s.is_empty()).collect();
+            // 满潜判定直接比较 potentialRank，官服存档中 rank=4 的干员尚未计入。
+            let potential = template == "CharPotential";
+            if potential && ids.is_empty() {
+                return Some((count(chars, |entry| entry.potential >= need), target));
+            }
+            let hits = count(chars, |entry| {
+                entry.id.as_deref().is_some_and(|id| ids.contains(&id))
+                    && (!potential || entry.potential >= need)
+            });
+            return Some((hits, ids.len() as i64));
+        }
+        _ => return None,
+    };
+    Some((hits, target))
+}
+
 pub(super) fn evaluate_progress(
     pkg: &Package,
     ctx: &mut Ctx,
@@ -20,146 +67,25 @@ pub(super) fn evaluate_progress(
         "ActMultiplayVerify2StageTotalScore" | "ActMultiplayVerify2PassStageWithScore" => {
             crate::multiplay_verify2::missions::medal_progress(state, pkg, now, template, param)
         }
-        "PlayerLevel" => {
-            let level = state.get_i64_or_zero(&["status", "level"]);
-            Some((level, param_num(param, 0, 0)))
-        }
+        "PlayerLevel" => Some((state.get_i64_or_zero(&["status", "level"]), param_num(param, 0, 0))),
         "JoinGameDays" => {
-            let register = state.get_i64(&["status", "registerTs"])?;
-            if register <= 0 {
-                return None;
-            }
-            let target = param_num(param, 0, 0);
-            if target <= 0 {
-                return None;
-            }
-            Some((join_game_days(register, now), target))
+            let register = state.get_i64(&["status", "registerTs"]).filter(|&ts| ts > 0)?;
+            Some((join_game_days(register, now), positive_param(param, 0)?))
         }
-        "CharNum" => {
-            let count = ctx.chars.get_or_init(|| char_entries(state)).len() as i64;
-            Some((count, param_num(param, 0, 0)))
-        }
-        "GotChars" => {
-            let raw = param.first().map(String::as_str).unwrap_or("");
+        "CharNum" | "GotChars" | "CharEvolveCount" | "CharPotential" | "CharSkillSpecCount"
+        | "CharSkillCount" | "CharEvolvePhase" => {
             let chars = ctx.chars.get_or_init(|| char_entries(state));
-            if raw.contains(';') {
-                let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
-                let hits = chars
-                    .iter()
-                    .filter(|entry| {
-                        entry.id.as_deref().is_some_and(|id| wanted.contains(&id))
-                    })
-                    .count() as i64;
-                Some((hits, wanted.len() as i64))
-            } else {
-                let need = param_num(param, 1, 5);
-                let hits = chars
-                    .iter()
-                    .filter(|entry| {
-                        entry.id.as_deref().is_some_and(|id| char_rarity(pkg, id) >= need)
-                    })
-                    .count() as i64;
-                Some((hits, param_num(param, 0, 0)))
-            }
-        }
-        "CharEvolveCount" => {
-            let need = param_num(param, 1, 2);
-            let hits = ctx
-                .chars.get_or_init(|| char_entries(state))
-                .iter()
-                .filter(|entry| entry.phase >= need)
-                .count() as i64;
-            Some((hits, param_num(param, 0, 0)))
-        }
-        "CharPotential" => {
-            // 满潜判定直接比较 potentialRank，官服存档中 rank=4 的干员尚未计入。
-            let need = param_num(param, 1, 5);
-            let raw = param.first().map(String::as_str).unwrap_or("");
-            let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
-            if !wanted.is_empty() {
-                let hits = ctx
-                    .chars.get_or_init(|| char_entries(state))
-                    .iter()
-                    .filter(|entry| {
-                        entry.id.as_deref().is_some_and(|id| wanted.contains(&id))
-                            && entry.potential >= need
-                    })
-                    .count() as i64;
-                Some((hits, wanted.len() as i64))
-            } else {
-                let hits = ctx
-                    .chars.get_or_init(|| char_entries(state))
-                    .iter()
-                    .filter(|entry| entry.potential >= need)
-                    .count() as i64;
-                Some((hits, param_num(param, 0, 0)))
-            }
-        }
-        "CharSkillSpecCount" => {
-            let need = param_num(param, 1, 3);
-            let hits = ctx
-                .chars.get_or_init(|| char_entries(state))
-                .iter()
-                .filter(|entry| entry.highest_spec.is_some_and(|level| level >= need))
-                .count() as i64;
-            Some((hits, param_num(param, 0, 0)))
-        }
-        "CharSkillCount" => {
-            let target = param_num(param, 0, 0);
-            let need = param_num(param, 1, 7);
-            if target <= 0 {
-                return None;
-            }
-            let hits = ctx
-                .chars.get_or_init(|| char_entries(state))
-                .iter()
-                .filter(|entry| entry.skill_level >= need)
-                .count() as i64;
-            Some((hits, target))
-        }
-        "CharEvolvePhase" => {
-            let char_id = param.first()?.as_str();
-            let need = param_num(param, 1, 2);
-            if char_id.is_empty() {
-                return None;
-            }
-            let hit = ctx.chars.get_or_init(|| char_entries(state)).iter().any(|entry| {
-                entry.id.as_deref() == Some(char_id)
-                    && entry.phase >= need
-            });
-            Some((i64::from(hit), 1))
+            roster_progress(pkg, chars, template, param)
         }
         "GainSixStarGroupPoint" => {
-            let group = param.first()?.as_str();
-            let target = param_num(param, 1, 0);
-            if group.is_empty() || target <= 0 {
-                return None;
-            }
+            let group = required_param(param, 0)?;
+            let target = positive_param(param, 1)?;
             let point = state.get_i64(&["dungeon", "sixStar", "groups", group, "point"])?;
             Some((point, target))
         }
-        "Rlv2KillWeather" | "Rlv2CopperDraw" | "Rlv2MoveByScrap" | "Rlv2TotemResonance"
-        | "Rlv2GainCapsule" | "Rlv2SpecialZoneEnter" => {
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
-                .and_then(progress_pair)
-        }
-        "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar"
-            if param.first().is_some_and(|theme| theme == "rogue_4") =>
-        {
-            let target_index = match template {
-                "Rlv2PassZone" => 2,
-                "Rlv2FinishBattleWithSpecChar" => 3,
-                _ => 1,
-            };
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, target_index, 0))
-                .and_then(progress_pair)
-        }
         "Rlv2PassNode" | "Rlv2EndingCollect" | "Rlv2CollectRelic" | "Rlv2GetTeamReward" | "Rlv2BpLevel" => {
-            let theme = param.first()?.as_str();
-            let target = param.get(1)?.trim().parse::<i64>().ok()?;
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
+            let theme = required_param(param, 0)?;
+            let target = positive_param(param, 1)?;
             let row = ctx.rlv2_theme(state, theme)?;
             let progress = match template {
                 // 勋章只统计常规行动与实践者列表中的结局。
@@ -168,9 +94,10 @@ pub(super) fn evaluate_progress(
                 "Rlv2GetTeamReward" => row.team_rewards,
                 "Rlv2BpLevel" => rlv2_bp_level(pkg, theme, row.bp_point),
                 _ => match theme {
-                    "rogue_4" => counter_progress(&ctx.baselines, state, template, param, target)
-                        .and_then(progress_pair)
-                        .map_or(row.stage_sum, |(value, _)| row.stage_sum.max(value)),
+                    "rogue_4" => match counter_progress(&ctx.baselines, state, template, param, target) {
+                        Some(Derived::Progress { progress, .. }) => row.stage_sum.max(progress),
+                        _ => row.stage_sum,
+                    },
                     "rogue_2" => row.stage_sum.max(rlv2::caerula_progress_value(state, "passedNodes")),
                     _ => row.stage_sum,
                 },
@@ -178,8 +105,7 @@ pub(super) fn evaluate_progress(
             Some((progress, target))
         }
         "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_6")) => {
-            let target = param_num(param, 2, 0);
-            if target <= 0 { return None; }
+            let target = positive_param(param, 2)?;
             let row = ctx.rlv2_theme(state, param.first()?)?;
             let best = param.get(1)?.split(',')
                 .filter_map(|mode| row.ending_grade.get(mode))
@@ -231,11 +157,8 @@ pub(super) fn evaluate_progress(
 
         "CrisisV2NodeSome" => {
             // 节点键格式为「地图 ID^节点键」，ACTIVED 待领取也算达成。
-            let season_id = param.first()?.as_str();
-            let nodes = param.get(1)?.as_str();
-            if season_id.is_empty() || nodes.is_empty() {
-                return None;
-            }
+            let season_id = required_param(param, 0)?;
+            let nodes = required_param(param, 1)?;
             let season = ctx.crisis_v2.get_or_insert_with(|| load_crisis_v2(state)).get(season_id)?;
             let permanent_map = ctx.defs.crisis_perm_maps.get(season_id).map(String::as_str);
             let mut hits = 0i64;
@@ -292,11 +215,8 @@ pub(super) fn evaluate_progress(
             Some((i64::from(reached >= need), 1))
         }
         "CrisisTaskSome" | "CrisisUnlockPermRuneSome" => {
-            let season_id = param.first()?.as_str();
-            let ids = param.get(1)?;
-            if season_id.is_empty() || ids.is_empty() {
-                return None;
-            }
+            let season_id = required_param(param, 0)?;
+            let ids = required_param(param, 1)?;
             let season = ctx.crisis_v1.get_or_insert_with(|| load_crisis_v1(state)).get(season_id)?;
             let hits = ids.split(';').filter(|id| !id.is_empty()).filter(|&id| {
                 if template == "CrisisTaskSome" {
@@ -315,29 +235,11 @@ pub(super) fn evaluate_progress(
             let hits = rotations.split(';').filter(|round| completed[*round].as_bool() == Some(true)).count() as i64;
             Some((hits, param_num(param, 2, 0)))
         }
-        "TotalSimpleTokenCount" => {
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, 2, 0))
-                .and_then(progress_pair)
-        }
-        "PassStageKilledTotal" => {
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, 3, 0))
-                .and_then(progress_pair)
-        }
-        "CrisisUseAssist" | "CrisisV2UseAssist" => {
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, 1, 0))
-                .and_then(progress_pair)
-        }
         "CrisisStageScoreBeforeTime" => {
             // 存档只有赛季永久点数，无法逐关核对风险等级。
-            let season_id = param.first()?.as_str();
-            let threshold = param_num(param, 2, 0);
-            let deadline = param
-                .get(3)
-                .and_then(|raw| raw.trim().parse::<i64>().ok())
-                .unwrap_or(0);
-            if season_id.is_empty() || threshold <= 0 {
-                return None;
-            }
+            let season_id = required_param(param, 0)?;
+            let threshold = positive_param(param, 2)?;
+            let deadline = param_num(param, 3, 0);
             let &(permanent, _) = ctx.crisis_points
                 .get_or_insert_with(|| load_crisis_points(state))
                 .get(season_id)?;
@@ -345,21 +247,15 @@ pub(super) fn evaluate_progress(
             Some((i64::from(in_window && permanent >= threshold), 1))
         }
         "RecalRuneStageScoreSome" => {
-            let season_id = param.first()?.as_str();
-            let stage_id = param.get(1)?.as_str();
-            let threshold = param_num(param, 2, 0);
-            if season_id.is_empty() || stage_id.is_empty() || threshold <= 0 {
-                return None;
-            }
+            let season_id = required_param(param, 0)?;
+            let stage_id = required_param(param, 1)?;
+            let threshold = positive_param(param, 2)?;
             let record = state.get_i64_or_zero(&["recalRune", "seasons", season_id, "stage", stage_id, "record"]);
             Some((i64::from(record >= threshold), 1))
         }
         "CampaignsDiamondLimit" => {
             // 只有参战记录才能证明参与剿灭，getInfo 也会给新号建立上限字段。
-            let target = param_num(param, 0, 0);
-            if target <= 0 {
-                return None;
-            }
+            let target = positive_param(param, 0)?;
             let root = state.get(&["campaignsV2"])?;
             let participated = root["campaignCurrentFee"].as_i64().is_some_and(|fee| fee > 0)
                 || root["instances"].as_object().is_some_and(|instances| {

@@ -50,12 +50,8 @@ pub(crate) fn initialize_default(state: &mut PlayerState, package: &Package, now
     else {
         return Ok(());
     };
-    let Some(skin) = card_entry(data, NameCardKind::Skin, id) else {
-        return Ok(());
-    };
-    let Some(show_detail) = skin.bool("DefaultShowDetail") else {
-        return Ok(());
-    };
+    let skin = some_or!(card_entry(data, NameCardKind::Skin, id), return Ok(()));
+    let show_detail = some_or!(skin.bool("DefaultShowDetail"), return Ok(()));
     // FBO 会省略零值和 false，确认内置主题还需检查解锁条件和排期均为空。
     if skin.str("Id") != Some(id)
         || skin.i64_or_zero("UnlockConditionCnt") != 0
@@ -127,9 +123,7 @@ pub fn edit_name_card(
     if flag <= 0 || flag & !ALL_FLAGS != 0 {
         return Ok(false);
     }
-    let Some(content) = content.as_object() else {
-        return Ok(false);
-    };
+    let content = some_or!(content.as_object(), return Ok(false));
     let package = package.or_internal("内容包未加载，无法校验名片")?;
     let data = card_data(package)?;
     let mut style = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
@@ -146,9 +140,7 @@ pub fn edit_name_card(
         RuleError::reject_if(components.len() > limit, "名片组件数量超过上限")?;
         let mut seen = HashSet::with_capacity(components.len());
         for component in components {
-            let Some(id) = component.as_str() else {
-                return Ok(false);
-            };
+            let id = some_or!(component.as_str(), return Ok(false));
             if card_entry(data, NameCardKind::Component, id).is_none() {
                 return Err(RuleError::bad_request(format!("未知可移除名片组件：{id}")));
             }
@@ -160,9 +152,7 @@ pub fn edit_name_card(
     }
 
     if flag & (SKIN_ID | SKIN_TMPL) != 0 {
-        let Some(id) = content.field_str("skinId") else {
-            return Ok(false);
-        };
+        let id = some_or!(content.field_str("skinId"), return Ok(false));
         if id.is_empty() {
             return Ok(false);
         }
@@ -172,9 +162,7 @@ pub fn edit_name_card(
             skin.insert("selected".to_string(), Value::String(id.to_string()));
         }
         if flag & SKIN_TMPL != 0 {
-            let Some(template) = content.field_i64("skinTmpl") else {
-                return Ok(false);
-            };
+            let template = some_or!(content.field_i64("skinTmpl"), return Ok(false));
             let count = skin_data
                 .i64("SkinTmplCnt").filter(|count| *count > 0).or_internal("名片皮肤模板数量无效")?;
             RuleError::reject_if(template < 0 || template >= count, "名片皮肤模板编号超出范围")?;
@@ -185,16 +173,12 @@ pub fn edit_name_card(
     }
 
     if flag & MISC != 0 {
-        let Some(misc) = content.field_object("misc") else {
-            return Ok(false);
-        };
+        let misc = some_or!(content.field_object("misc"), return Ok(false));
         // 旧档用 0/1 表示布尔值。语义相同时保留原表示，避免无效编辑推进任务。
         let mut updates = Vec::new();
         for field in ["showDetail", "showBirthday"] {
             if let Some(value) = misc.get(field) {
-                let Some(value) = boolean(value) else {
-                    return Ok(false);
-                };
+                let value = some_or!(boolean(value), return Ok(false));
                 updates.push((field, value));
             }
         }

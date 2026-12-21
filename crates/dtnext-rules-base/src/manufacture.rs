@@ -88,8 +88,12 @@ pub struct ManufactureAccrual {
     pub process_point: f64,
 }
 
-fn path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
+pub(crate) fn path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
     ["building", "rooms", "MANUFACTURE", slot_id, field]
+}
+
+pub(crate) fn production_speed(state: &mut PlayerState, slot: &str) -> f64 {
+    1.0 + state.get(&path(slot, "buff")).and_then(|buff| buff["speed"].as_f64()).unwrap_or_default()
 }
 
 const WAREHOUSE_ENABLED_AT: &[&str] = &["building", "manufactureWarehouseAt"];
@@ -127,9 +131,7 @@ pub fn enable_construction_warehouse(
     package: &Package,
     now: i64,
 ) -> RuleResult {
-    let mut slots = state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default();
-    slots.sort_unstable();
-    for slot in slots {
+    for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
         let room = ["building", "roomSlots", slot.as_str()];
         if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
             continue;
@@ -245,13 +247,7 @@ pub(crate) fn enable_staffing_timeline(state: &mut PlayerState, now: i64) -> Rul
 }
 
 fn staffed(state: &mut PlayerState, slot_id: &str) -> bool {
-    state
-        .get(&["building", "roomSlots", slot_id, "charInstIds"])
-        .as_ref()
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|id| id.as_i64().is_some_and(|id| id > 0))
+    crate::room::room_members(state, slot_id).next().is_some()
 }
 
 /// state drives the native clock; the recipe and pending count preserve a paused plan.
@@ -266,9 +262,7 @@ pub(crate) fn refresh_staffing_state(
     {
         return Ok(false);
     }
-    let Some(current) = state.get_i64(&path(slot_id, "state")) else {
-        return Ok(false);
-    };
+    let current = some_or!(state.get_i64(&path(slot_id, "state")), return Ok(false));
     let planned = state.get_i64(&path(slot_id, "remainSolutionCnt")).is_some_and(|count| count > 0)
         && state.get_str(&path(slot_id, "formulaId")).is_some_and(|id| !id.is_empty());
     let staffed = staffed(state, slot_id);
@@ -299,9 +293,7 @@ pub fn accrue_manufacture(
     if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
         return Ok(ManufactureAccrual::default());
     }
-    let Some(formula) = formula_for(state, formulas, slot_id)? else {
-        return Ok(ManufactureAccrual::default());
-    };
+    let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(ManufactureAccrual::default()));
     accrue_manufacture_with(state, &formula, slot_id, ts)
 }
 
@@ -335,11 +327,7 @@ pub fn accrue_manufacture_with(
         set_field(state, slot_id, "lastUpdateTime", ts)?;
         return Ok(ManufactureAccrual::default());
     }
-    let speed_bonus = state
-        .get(&path(slot_id, "buff"))
-        .and_then(|buff| buff.get("speed").and_then(|v| v.as_f64()))
-        .unwrap_or(0.0);
-    let speed = 1.0 + speed_bonus;
+    let speed = production_speed(state, slot_id);
     if speed <= 0.0 {
         return Ok(ManufactureAccrual::default());
     }
@@ -559,9 +547,7 @@ fn collect_room(
     if harvested <= 0 {
         return Ok(harvested);
     }
-    let Some(formula) = formula_for(state, formulas, slot_id)? else {
-        return Ok(harvested);
-    };
+    let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(harvested));
     let mut costs = merged_costs(formula.costs)?;
     let mut prepaid = reservation::read(state, slot_id)?;
     let mut batches = harvested;
@@ -609,11 +595,7 @@ fn collect_room(
                 costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
             )?;
         }
-        let speed = 1.0
-            + state
-                .get(&path(slot_id, "buff"))
-                .and_then(|buff| buff.get("speed")?.as_f64())
-                .unwrap_or(0.0);
+        let speed = production_speed(state, slot_id);
         // 副手报告按旧配方和收货时的有效速度，累计各生产线实际投入的秒数。
         let seconds = (count > 0 && formula.cost_point > 0 && speed > 0.0)
             .then(|| (batches as f64 * formula.cost_point as f64 / speed).round() as i64);
@@ -812,9 +794,7 @@ pub fn accelerate_solution(
     if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
         return Ok(empty());
     }
-    let Some(formula) = formula_for(state, formulas, slot_id)? else {
-        return Ok(empty());
-    };
+    let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(empty()));
     accelerate_solution_with(state, &formula, slot_id, cost, reduce_time_unit, ts)
 }
 

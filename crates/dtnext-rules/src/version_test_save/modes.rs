@@ -6,9 +6,7 @@ use crate::mainss;
 fn seed_owned_base_operators(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
-    let Some(roster) = state.get(&["troop", "chars"]) else {
-        return Ok(());
-    };
+    let roster = some_or!(state.get(&["troop", "chars"]), return Ok(()));
     let existing = state.get(&["building", "chars"]);
     let missing: Vec<_> = roster.object_entries().filter_map(|(key, operator)| {
         let instance = key.parse::<i64>().ok().filter(|id| *id > 0)?;
@@ -65,9 +63,7 @@ fn open_retro_blocks(state: &mut PlayerState, package: &Package, now: i64) -> Ru
         .unwrap_or_default();
     ids.sort_unstable();
     for id in ids {
-        let Some(row) = package.record(RETRO_TABLE, "RetroActList", &id) else {
-            continue;
-        };
+        let row = some_or!(package.record(RETRO_TABLE, "RetroActList", &id), continue);
         let kind = package.enum_name("enum__Torappu_RetroType", row.i64_or_zero("Type"));
         if !matches!(kind, Some("SIDESTORY" | "BRANCHLINE"))
             || !row

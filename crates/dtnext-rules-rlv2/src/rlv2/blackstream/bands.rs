@@ -1,9 +1,10 @@
+use crate::rlv2::content::RogueTables;
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use super::super::{EV_STORY, has_relic};
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
-    RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, pick_n, recruit, relic_buffs,
+    RelicBuff, add_property_i64, pick_n, recruit, relic_buffs,
     rng_below, rng_chance, seed,
 };
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -106,9 +107,7 @@ impl RecruitEffects {
         if self.buffs.is_empty() {
             return 0;
         }
-        let Some(char) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
-            return 0;
-        };
+        let char = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return 0);
         let deltas = self.buffs
             .iter()
             .filter(|buff| {
@@ -401,12 +400,7 @@ fn zone_mercenary_ids(pkg: &Package, current: &Value, count: usize, seed: u64) -
     if count == 0 || !is_rl06(current) {
         return Vec::new();
     }
-    let Some(items) = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .and_then(|detail| detail.list("Items"))
-    else {
-        return Vec::new();
-    };
+    let items = some_or!(pkg.rogue_detail(THEME).and_then(|detail| detail.list("Items")), return Vec::new());
     let pool: BTreeSet<_> = items.records()
         .filter_map(|row| {
             let id = row.str("Key")?;
@@ -523,9 +517,7 @@ pub(in crate::rlv2) fn on_zone_revealed(
     }
     let key = zone.to_string();
     let area = &map["zones"][&key];
-    let Some(nodes) = area["nodes"].as_object() else {
-        return Ok(0);
-    };
+    let nodes = some_or!(area["nodes"].as_object(), return Ok(0));
     if nodes.is_empty()
         || nodes
             .values()
@@ -534,13 +526,7 @@ pub(in crate::rlv2) fn on_zone_revealed(
         return Ok(0);
     }
     let entered = ext_get(state, &entered_path(&key));
-    let Some(zone_id) = entered
-        .as_ref()
-        .and_then(Value::as_str)
-        .or_else(|| area["id"].as_str())
-    else {
-        return Ok(0);
-    };
+    let zone_id = some_or!(entered.as_ref().and_then(Value::as_str).or_else(|| area["id"].as_str()), return Ok(0));
     let paid = reveal_paid_path(zone_id);
     if ext_get_i64(state, &paid).unwrap_or_default() != 0 {
         return Ok(0);
@@ -646,7 +632,7 @@ pub(in crate::rlv2) fn geology_battle_reward(
     if !rng_chance(&mut rng, (0.20 + 0.02 * stacks as f64).min(0.60)) {
         return None;
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+    let detail = pkg.rogue_detail(THEME)?;
     let id = super::super::blackstream_relics::draw(state, &detail, current, "drop_extra_pool",
         now, &format!("band-geology-drop|{battle_id}"), 1).pop()?;
     Some(json!({"index":reward_index, "done":0, "items":[{"id":id,"count":1,"sub":0}]}))

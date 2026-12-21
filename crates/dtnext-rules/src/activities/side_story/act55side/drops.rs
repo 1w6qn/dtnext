@@ -1,9 +1,11 @@
+use dtnext_rules_core::some_or;
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::Package;
 
 use super::{COIN, stage_open};
 use crate::activities::shared::sidestory::battle as side_battle;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::random::seeded_stage_drop;
 
 const EARLY_MATERIALS: [&str; 6] = ["30011", "30021", "30031", "30041", "30051", "30061"];
@@ -93,33 +95,17 @@ const JOINT_DROPS: [JointDrops; 6] = [
 ];
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    battle_id: &str,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
-    furniture: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, battle_id, rank, .. }: DropRound<'_>,
+    Drops { first, normal, furniture, .. }: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix("act55side_") else {
-        return;
-    };
+    let suffix = some_or!(stage.stage_id.strip_prefix("act55side_"), return);
     side_battle::clear_currency(first, normal, |id| id == COIN);
     if !stage_open(package, &stage.stage_id, started_at) {
         return;
     }
-    let first_count = match suffix {
-        "01" | "02" | "03" => 30,
-        "04" | "05" | "ex01" | "ex02" => 40,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
-        _ => return,
-    };
+    let Some(first_count) = side_battle::first_clear_10(suffix) else { return };
     first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
-    let Some(index) = suffix.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else {
-        return;
-    };
+    let index = some_or!(suffix.parse::<usize>().ok().filter(|n| (1..=9).contains(n)), return);
     if rank == COMPLETE_STATE {
         normal.push(RewardBundle::new(COIN, stage.ap_cost, "ACTIVITY_ITEM"));
         roll_drops(

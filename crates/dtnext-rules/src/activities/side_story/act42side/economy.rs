@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
 
@@ -81,38 +82,17 @@ impl super::Battle<'_> {
 
     pub(crate) fn adjust_drops(
         &self,
-        stage: &StandardBattleStage,
-        rank: i64,
-        first: &mut Vec<RewardBundle>,
-        normal: &mut Vec<RewardBundle>,
+        DropRound { stage, rank, .. }: DropRound<'_>,
+        drops: &mut Drops,
     ) {
-        let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
-            return;
-        };
-        let Some(currency) = side_battle::edition_currency(
-            first,
-            normal,
-            [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+        let Some((suffix, currency)) = drops.edition_currency(
+            &stage.stage_id, STAGE_PREFIX, [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
             || self.edition,
-        ) else {
+        ) else { return };
+        // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。
+        let Some(first_clear) = side_battle::first_clear_10(suffix).or_else(|| (suffix == "s05").then_some(100)) else {
             return;
         };
-        // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。
-        let first_clear = match suffix {
-            "01" | "02" | "03" => 30,
-            "04" | "05" | "ex01" | "ex02" => 40,
-            "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
-            "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
-            "s05" => 100,
-            _ => return,
-        };
-        side_battle::award_currency(
-            first,
-            normal,
-            currency,
-            first_clear,
-            (suffix.len() == 2).then_some(stage.ap_cost),
-            rank,
-        );
+        drops.award_currency(currency, first_clear, (suffix.len() == 2).then_some(stage.ap_cost), rank);
     }
 }

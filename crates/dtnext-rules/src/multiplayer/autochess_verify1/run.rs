@@ -276,9 +276,7 @@ pub(super) fn choose_band(
         .activity
         .band_data_list_dict
         .get(band_id).or_bad_request("当前无法选择该卫戍策略")?;
-    if run.phase != SELECT_TEAM || (run.mode == TRAINING && band_id != "band_kalts") {
-        return Err(RuleError::bad_request("当前无法选择该卫戍策略"));
-    }
+    RuleError::reject_if(run.phase != SELECT_TEAM || (run.mode == TRAINING && band_id != "band_kalts"), "当前无法选择该卫戍策略")?;
     progression::check_band(state, band_id)?;
     run.band_id = band_id.to_owned();
     run.hp = number(band, "totalHp");
@@ -559,15 +557,13 @@ impl Run {
             }
         }
         RuleError::reject_if(self.finished_reports.contains(&digest), "卫戍回合战报已使用")?;
-        if self.phase != BATTLE || self.round_started_ts.is_none_or(|start| now < start) {
-            return Err(RuleError::bad_request("卫戍回合已经结束"));
-        }
-        if report["interrupt"] != 0
-            || report["giveUp"] != 0
-            || !matches!(report["completeState"].as_i64(), Some(1 | 3))
-        {
-            return Err(RuleError::bad_request("卫戍回合战斗未完成"));
-        }
+        RuleError::reject_if(self.phase != BATTLE || self.round_started_ts.is_none_or(|start| now < start), "卫戍回合已经结束")?;
+        RuleError::reject_if(
+            report["interrupt"] != 0
+                || report["giveUp"] != 0
+                || !matches!(report["completeState"].as_i64(), Some(1 | 3)),
+            "卫戍回合战斗未完成",
+        )?;
         // 2.4.01 以对局的生命值加护盾初始化战场生命值，战报记录战场剩余值。
         let starting_life = self.hp + self.shield;
         let left = &report["battleData"]["stats"]["leftHp"];

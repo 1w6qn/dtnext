@@ -4,7 +4,7 @@ use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTA
 use crate::random::{fnv1a_add, RandomSource};
 use dtnext_rules_core::prelude::*;
 use crate::construction::ITEM_TYPE_GOLD;
-use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
+use crate::building_skills::{buff_group_key, ActiveBuff};
 use crate::mood::{
     BUILDING_AP_FIX, parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
 };
@@ -265,16 +265,12 @@ fn collect_cost_rules(
             continue;
         }
         if buff.description.contains("宿舍内每有") {
-            let Some((threshold, step)) = dorm_cost_condition(&buff.description) else {
-                continue;
-            };
+            let (threshold, step) = some_or!(dorm_cost_condition(&buff.description), continue);
             if ctx.dorm_low_mood(threshold) < step {
                 continue;
             }
         }
-        let Some(rule) = parse_cost_rule(&buff.description, &buff.buff_id, fixed) else {
-            continue;
-        };
+        let rule = some_or!(parse_cost_rule(&buff.description, &buff.buff_id, fixed), continue);
         let better = match by_group.get(&rule.group) {
             None => true,
             Some(prev) => match (rule.kind, prev.kind) {
@@ -393,16 +389,10 @@ pub fn load_workshop_bonus_legacy(package: &Package) -> HashMap<String, Vec<Stri
 
 fn read_workshop_bonus(package: &Package, decode_list: bool) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
-    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
-        return out;
-    };
-    let Some(list) = root.list(WORKSHOP_BONUS_FIELD) else {
-        return out;
-    };
+    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return out);
+    let list = some_or!(root.list(WORKSHOP_BONUS_FIELD), return out);
     for entry in list.records() {
-        let Some(char_id) = entry.str("Key") else {
-            continue;
-        };
+        let char_id = some_or!(entry.str("Key"), continue);
         let mut ids = Vec::new();
         if let Some(values) = if decode_list { entry.string_list("Value") } else { entry.list("Value") } {
             for j in 0..values.len() {
@@ -456,9 +446,7 @@ pub fn load_item_catalog(package: &Package) -> ItemCatalog {
         let Ok(item_id) = std::str::from_utf8(key) else {
             continue;
         };
-        let Some(name) = record.str("Name") else {
-            continue;
-        };
+        let name = some_or!(record.str("Name"), continue);
         let rarity = record.i64_or_zero("Rarity");
         catalog.by_id.insert(
             item_id.to_string(),
@@ -502,13 +490,9 @@ impl CharNameIndex {
 
 pub fn load_char_names(package: &Package) -> CharNameIndex {
     let mut catalog = CharNameIndex::default();
-    let Some(char_ids) = package.keys(CHARACTER_TABLE, CHARS_CONTAINER) else {
-        return catalog;
-    };
+    let char_ids = some_or!(package.keys(CHARACTER_TABLE, CHARS_CONTAINER), return catalog);
     for char_id in char_ids {
-        let Some(name) = super::skill_text::character_name(package, &char_id) else {
-            continue;
-        };
+        let name = some_or!(super::skill_text::character_name(package, &char_id), continue);
         if name.is_empty() {
             continue;
         }
@@ -543,18 +527,9 @@ pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Optio
         if !targets_match(buff, formula_type) {
             continue;
         }
-        let Some(tier_tag) = tag_text_after(desc, "产出<@cc.kw>") else {
-            continue;
-        };
-        let Some(tier) = tier_tag
-            .strip_prefix('T')
-            .and_then(|digits| digits.parse::<i64>().ok())
-        else {
-            continue;
-        };
-        let Some(item_name) = tag_text_after(desc, "必定为<@cc.kw>") else {
-            continue;
-        };
+        let tier_tag = some_or!(tag_text_after(desc, "产出<@cc.kw>"), continue);
+        let tier = some_or!(tier_tag.strip_prefix('T').and_then(|digits| digits.parse::<i64>().ok()), continue);
+        let item_name = some_or!(tag_text_after(desc, "必定为<@cc.kw>"), continue);
         if item_name.is_empty() {
             continue;
         }
@@ -653,12 +628,8 @@ fn keyword_name(text: &str) -> Option<&str> {
 }
 
 fn dorm_mood_threshold(desc: &str) -> i64 {
-    let Some((_, rest)) = desc.split_once("宿舍内每有") else {
-        return 4;
-    };
-    let Some((_, rest)) = rest.split_once("心情") else {
-        return 4;
-    };
+    let (_, rest) = some_or!(desc.split_once("宿舍内每有"), return 4);
+    let (_, rest) = some_or!(rest.split_once("心情"), return 4);
     first_tag_number(rest)
         .map(|value| value.round() as i64)
         .filter(|value| *value > 0)
@@ -702,31 +673,14 @@ pub fn workshop_prob_context(
         dorm_mood_threshold_inclusive: workshop_dorm_threshold_fix_enabled(state),
         ..WorkshopProbContext::default()
     };
-    if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
-        for slot_id in slot_ids {
-            let room_id = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
-            if room_id.as_deref() != Some(crate::room::DORMITORY_ROOM) {
-                continue;
-            }
-            let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"])
-            else {
-                continue;
-            };
-            let Some(list) = members.as_array() else {
-                continue;
-            };
-            for inst in list.iter().filter_map(|value| value.as_i64()) {
-                if inst <= 0 {
-                    continue;
-                }
-                let key = inst.to_string();
-                let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-                ctx.dorm_aps.push(ap);
-                if let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) {
-                    if let Some(name) = names.name_of(&char_id) {
-                        ctx.dorm_names.insert(name.to_string());
-                    }
-                }
+    for slot in crate::room::slot_ids(state, crate::room::DORMITORY_ROOM) {
+        for inst in crate::room::room_members(state, &slot) {
+            let key = inst.to_string();
+            ctx.dorm_aps.push(read_building_ap(state, &key).unwrap_or(MAX_AP as f64));
+            if let Some(name) = state.get_str(&["troop", "chars", &key, "charId"])
+                .and_then(|id| names.name_of(&id))
+            {
+                ctx.dorm_names.insert(name.to_owned());
             }
         }
     }
@@ -735,29 +689,14 @@ pub fn workshop_prob_context(
         ctx.resource_points = crate::resource_points::resource_pool_from_state(state, package)?;
     } else if let Some(room_types) = state.object_keys(&["building", "rooms"]) {
         for room_type in room_types {
-            let Some(slot_ids) = state.object_keys(&["building", "rooms", &room_type]) else {
-                continue;
-            };
-            for slot_id in slot_ids {
-                let path = [
-                    "building",
-                    "rooms",
-                    room_type.as_str(),
-                    slot_id.as_str(),
-                    "buff",
-                    "point",
-                ];
-                let Some(points) = state.get(&path) else {
-                    continue;
-                };
-                let Some(map) = points.as_object() else {
-                    continue;
-                };
-                for (id, value) in map {
-                    let Some(amount) = value.as_i64() else {
-                        continue;
-                    };
-                    *ctx.resource_points.entry(id.clone()).or_insert(0) += amount;
+            for slot in state.object_keys(&["building", "rooms", &room_type]).unwrap_or_default() {
+                let path = ["building", "rooms", &room_type, &slot, "buff", "point"];
+                if let Some(Value::Object(points)) = state.get(&path) {
+                    for (id, value) in points {
+                        if let Some(amount) = value.as_i64() {
+                            *ctx.resource_points.entry(id).or_insert(0) += amount;
+                        }
+                    }
                 }
             }
         }
@@ -834,17 +773,13 @@ fn extra_outcome_multiplier_with_fix(
         if !workshop_skill_matches_formula(buff, formula, fixed) {
             continue;
         }
-        let Some(anchor) = buff.description.find("副产品的产出概率") else {
-            continue;
-        };
+        let anchor = some_or!(buff.description.find("副产品的产出概率"), continue);
         if !targets_match(buff, &formula_type) {
             continue;
         }
         let desc = buff.description.as_str();
         if desc.contains("原始心情消耗为") {
-            let Some(need) = first_tag_number_after(desc, "原始心情消耗为") else {
-                continue;
-            };
+            let need = some_or!(first_tag_number_after(desc, "原始心情消耗为"), continue);
             if (need * AP_PER_POINT as f64).round() as i64 != formula.ap_cost {
                 continue;
             }
@@ -854,9 +789,7 @@ fn extra_outcome_multiplier_with_fix(
             Some(end) => &clause[..end],
             None => clause,
         };
-        let Some(percent) = parse_percent_values(clause).first().copied() else {
-            continue;
-        };
+        let percent = some_or!(parse_percent_values(clause).first().copied(), continue);
         let factor = if desc.contains("宿舍内每有") {
             let low = ctx.dorm_low_mood(dorm_mood_threshold(desc));
             if low <= 0 {
@@ -930,64 +863,21 @@ pub fn plan_workshop_synthesis(
     if times <= 0 {
         return Ok(None);
     }
-    let Some(formula) = formulas.get(formula_id) else {
-        return Ok(None);
-    };
+    let formula = some_or!(formulas.get(formula_id), return Ok(None));
     if !formula_unlocked(state, formula) {
         return Ok(None);
     }
-    let mut workshop_char = None;
-    let mut workshop_slot: Option<String> = None;
-    if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
-        for slot_id in slot_ids {
-            let Some(room_id) = state.get_str(&["building", "roomSlots", &slot_id, "roomId"])
-            else {
-                continue;
-            };
-            if room_id != WORKSHOP_ROOM {
-                continue;
-            }
-            let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"])
-            else {
-                continue;
-            };
-            let Some(list) = members.as_array() else {
-                continue;
-            };
-            let Some(inst) = list
-                .iter()
-                .filter_map(|value| value.as_i64())
-                .find(|id| *id > 0)
-            else {
-                continue;
-            };
-            let inst_key = inst.to_string();
-            let Some(char_id) = state.get_str(&["troop", "chars", &inst_key, "charId"]) else {
-                continue;
-            };
-            let level = state
-                .get_i64(&["troop", "chars", &inst_key, "level"])
-                .unwrap_or(1);
-            let phase = state.get_i64_or_zero(&["troop", "chars", &inst_key, "evolvePhase"]);
-            let ap = read_building_ap(state, &inst_key).unwrap_or(0.0);
-            workshop_char = Some((inst, char_id, level, phase, ap));
-            workshop_slot = Some(slot_id);
-            break;
-        }
-    }
-    let can_bonus = matches!(&workshop_char, Some((_, _, _, _, ap)) if *ap > 0.0);
-    let buffs = match (&workshop_char, can_bonus) {
-        (Some((_, char_id, level, phase, _)), true) => active_buffs_with_slot_selection(
-            package,
-            char_id,
-            *level,
-            *phase,
-            WORKSHOP_ROOM,
-            false,
-            crate::accrue::building_clock(state).is_some(),
-        ),
-        _ => Vec::new(),
-    };
+    let mut workshop_slot = None;
+    let workshop_char = crate::room::slot_ids(state, WORKSHOP_ROOM).into_iter().find_map(|slot| {
+        let operator = crate::workshop::workshop_operator(state, &slot)?;
+        workshop_slot = Some(slot);
+        Some(operator)
+    });
+    let working = workshop_char.as_ref().filter(|(_, _, ap)| *ap > 0.0);
+    let can_bonus = working.is_some();
+    let buffs = working.map_or_else(Vec::new, |(_, operator, _)| {
+        operator.buffs(package, WORKSHOP_ROOM, false, crate::accrue::building_clock(state).is_some())
+    });
     let prob_ctx = if can_bonus {
         workshop_prob_context(state, names, Some(package))?
     } else {
@@ -1013,7 +903,7 @@ pub fn plan_workshop_synthesis(
     for (resource, per) in per_batch {
         affordable = affordable.min(resource.balance(state).max(0) / per);
     }
-    if let Some((_, _, _, _, ap)) = &workshop_char {
+    if let Some((_, _, ap)) = &workshop_char {
         if ap_cost_per > 0 {
             // 单次消耗是整数 raw AP；仅计算可合成次数时舍去不足 1 raw AP 的部分。
             affordable = affordable.min(ap.max(0.0) as i64 / ap_cost_per);
@@ -1030,21 +920,13 @@ pub fn plan_workshop_synthesis(
                 "workshop_formula_bonus1" | "workshop_formula_bonus2"
             )
         });
-    let bonus_ids = match (&workshop_char, can_bonus) {
-        (Some((_, char_id, _, _, _)), true) => bonus_map
-            .get(char_id)
-            .map(|ids| {
-                ids.iter()
-                    .filter(|id| {
-                        !formula.extra_outcome_group.is_empty()
-                            && ws_bonus_matches_active_skill(&buffs, id, formula)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let bonus_ids: Vec<_> = working
+        .and_then(|(_, operator, _)| bonus_map.get(&operator.id))
+        .into_iter()
+        .flatten()
+        .filter(|id| !formula.extra_outcome_group.is_empty() && ws_bonus_matches_active_skill(&buffs, id, formula))
+        .cloned()
+        .collect();
     let bonus_active = if charge_skill_active {
         1
     } else {
@@ -1053,12 +935,8 @@ pub fn plan_workshop_synthesis(
     let mut bonus_entries: HashMap<String, (i64, i64)> = HashMap::new();
     if let Some(keys) = state.object_keys(&["building", "status", "workshop", "bonus"]) {
         for key in keys {
-            let Some(value) = state.get(&["building", "status", "workshop", "bonus", &key]) else {
-                continue;
-            };
-            let Some(items) = value.as_array() else {
-                continue;
-            };
+            let value = some_or!(state.get(&["building", "status", "workshop", "bonus", &key]), continue);
+            let items = some_or!(value.as_array(), continue);
             let cur = items.first().and_then(|v| v.as_i64()).unwrap_or(0);
             let total = items.get(1).and_then(|v| v.as_i64()).unwrap_or(1);
             bonus_entries.insert(key, (cur, total));
@@ -1176,9 +1054,7 @@ pub fn plan_workshop_synthesis(
 }
 
 pub fn forced_drop_item(item_id: &str, forced: Option<&ForcedDrop>, items: &ItemCatalog) -> String {
-    let Some(forced) = forced else {
-        return item_id.to_string();
-    };
+    let forced = some_or!(forced, return item_id.to_string());
     if items.rarity(item_id) != Some(forced.tier) {
         return item_id.to_string();
     }

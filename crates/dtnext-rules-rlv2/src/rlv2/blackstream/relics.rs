@@ -57,9 +57,7 @@ pub(in crate::rlv2) fn random_pool(
         .as_ref()
         .and_then(Value::as_array)
         .map(|rows| rows.iter().filter_map(Value::as_str).collect());
-    let Some(catalog) = archive(detail).and_then(|row| row.list("Relic")) else {
-        return Vec::new();
-    };
+    let catalog = some_or!(archive(detail).and_then(|row| row.list("Relic")), return Vec::new());
     let mut pool: Vec<_> = (0..catalog.len())
         .filter_map(|i| catalog.table(i)?.str("Key"))
         .filter(|id| {
@@ -111,9 +109,7 @@ fn candidates(
         serde_json::from_str(include_str!("relics/pools.json"))
             .expect("embedded RL06 collectible pool data")
     });
-    let Some(rows) = definitions.get(code) else {
-        return available.into_iter().map(|id| (id, 1)).collect();
-    };
+    let rows = some_or!(definitions.get(code), return available.into_iter().map(|id| (id, 1)).collect());
     if reward_pools::uses_rarity(state) {
         let weights = reward_pools::relic(code).unwrap_or(&[1; 3]);
         let ids: BTreeSet<_> = rows.iter().filter_map(|(suffix, _)| {
@@ -512,9 +508,7 @@ pub(in crate::rlv2) fn shop_price(
     id: &str,
     price: i64,
 ) -> i64 {
-    let Some(kind) = roguelike_item_type(pkg, detail, id) else {
-        return price;
-    };
+    let kind = some_or!(roguelike_item_type(pkg, detail, id), return price);
     let rarity = match rarity(detail, id) {
         4 => "SUPER_RARE",
         3 => "RARE",

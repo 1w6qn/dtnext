@@ -39,21 +39,15 @@ pub(crate) fn record_clear(
 }
 
 pub(super) fn refresh_permissions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(root) = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS) else {
-        return Ok(());
-    };
+    let root = some_or!(package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS), return Ok(()));
     let tracked = state.get(&["dnExt", HISTORY, "stages"]);
-    let Some(tracked) = tracked.as_ref().and_then(Value::as_object) else {
-        return Ok(());
-    };
+    let tracked = some_or!(tracked.as_ref().and_then(Value::as_object), return Ok(()));
     let mut additions = Vec::new();
     for (retro_id, retro) in dictionary(root, RETRO_ACT_LIST) {
         if !tracked.contains_key(retro_id) {
             continue;
         }
-        let Some(ids) = retro.list("LinkedActId") else {
-            continue;
-        };
+        let ids = some_or!(retro.list("LinkedActId"), continue);
         for id in (0..ids.len()).filter_map(|i| ids.str(i)) {
             if !super::is_activity(package, id)
                 || !super::rewarding(package, id, now)

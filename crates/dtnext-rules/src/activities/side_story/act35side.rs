@@ -96,9 +96,7 @@ pub fn refresh(
     if battle.is_some_and(|(stage, _)| !stage.starts_with("act35side_")) {
         return Ok(None);
     }
-    let Some(activity) = content::active(package, now)? else {
-        return Ok(None);
-    };
+    let activity = some_or!(content::active(package, now)?, return Ok(None));
     if battle.is_some_and(|(stage, _)| {
         stage != activity.entry_requirement && stage != activity.campaign_stage
     }) {
@@ -522,9 +520,7 @@ pub fn claim(
     let got_path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"];
     let got = milestone_got(state, activity_id)?;
     let points = state.get_i64_or_zero(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"]);
-    if !milestone::request_reachable(&activity.milestones, milestone_id, points) {
-        return Err(RuleError::bad_request("结业奖励不存在或经验不足"));
-    }
+    RuleError::reject_if(!milestone::request_reachable(&activity.milestones, milestone_id, points), "结业奖励不存在或经验不足")?;
     let original_got = if activity.is_replicate {
         milestone_got(state, "act35side")?
     } else {

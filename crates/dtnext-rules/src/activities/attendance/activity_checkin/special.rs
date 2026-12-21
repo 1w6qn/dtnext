@@ -15,12 +15,11 @@ pub(super) fn refresh_reward_only(state: &mut PlayerState, id: &str) -> RuleResu
 
 pub(super) fn reward_only(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     pool_id: Option<&str>,
     claim: bool,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, REWARD_ONLY)?;
     activity_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;

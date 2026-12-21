@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 use crate::grant::reward_item_without_char;
 use dtnext_rules_core::mission::collection::{
@@ -15,9 +16,7 @@ pub(super) fn confirm_mission(
     meta: &MissionDef,
     out: &mut MissionOutcome,
 ) -> RuleResult {
-    let Some(target) = target(meta) else {
-        return Ok(());
-    };
+    let target = some_or!(target(meta), return Ok(()));
     if !edition.rewards_open(state, now)
         || !group_unlocked(state, &edition.group)
         || !edition.group.mission_ids.contains(&meta.id)
@@ -54,9 +53,7 @@ pub(super) fn confirm(
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let editions = editions(pkg);
-    let Some(edition) = editions.iter().find(|edition| edition.id == activity_id) else {
-        return Ok(out);
-    };
+    let edition = some_or!(editions.iter().find(|edition| edition.id == activity_id), return Ok(out));
     for meta in requested_missions(activity_id, claim, &edition.group, &edition.missions, DuplicateIds::Keep) {
         confirm_mission(state, pkg, now, edition, meta, &mut out)?;
     }
@@ -71,12 +68,8 @@ pub fn claim_milestone(
     index: i64,
 ) -> RuleResult<Vec<Value>> {
     let editions = editions(pkg);
-    let Some(edition) = editions.iter().find(|edition| edition.id == activity_id) else {
-        return Ok(Vec::new());
-    };
-    let Some(row) = edition.milestones.get(&index) else {
-        return Ok(Vec::new());
-    };
+    let edition = some_or!(editions.iter().find(|edition| edition.id == activity_id), return Ok(Vec::new()));
+    let row = some_or!(edition.milestones.get(&index), return Ok(Vec::new()));
     let items = take_milestone(state, pkg, now, edition, index, row)?;
     Ok(items.iter().map(reward_item_without_char).collect())
 }

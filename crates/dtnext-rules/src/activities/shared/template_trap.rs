@@ -28,13 +28,8 @@ pub(crate) fn valid_template_squad(
     domain: &[&str],
     squad: &[String],
 ) -> bool {
-    let Some(consts) = config.table("TrapConstData") else {
-        return false;
-    };
-    let Some(maximum) = consts.i64("TrapMaximum").and_then(|value| usize::try_from(value).ok())
-    else {
-        return false;
-    };
+    let consts = some_or!(config.table("TrapConstData"), return false);
+    let maximum = some_or!(consts.i64("TrapMaximum").and_then(|value| usize::try_from(value).ok()), return false);
     if squad.len() > maximum || (squad.is_empty() && consts.bool("MustSelectTrap") == Some(true)) {
         return false;
     }
@@ -95,24 +90,14 @@ pub fn set_trap_squad(
     trap_domain_id: Option<&str>,
     trap_squad: Option<&[String]>,
 ) -> RuleResult<TrapSquadOutcome> {
-    let Some(domain_id) = trap_domain_id.map(str::trim).filter(|id| !id.is_empty()) else {
-        return Ok(rejected());
-    };
-    let Some(squad) = trap_squad else {
-        return Ok(rejected());
-    };
-    let Some(mut root) = state.get(&["templateTrap"]) else {
-        return Ok(rejected());
-    };
+    let domain_id = some_or!(trap_domain_id.map(str::trim).filter(|id| !id.is_empty()), return Ok(rejected()));
+    let squad = some_or!(trap_squad, return Ok(rejected()));
+    let mut root = some_or!(state.get(&["templateTrap"]), return Ok(rejected()));
     if !root.is_object() {
         return Ok(rejected());
     }
-    let Some(domains) = root.get_mut("domains").and_then(Value::as_object_mut) else {
-        return Ok(rejected());
-    };
-    let Some(domain) = domains.get_mut(domain_id).and_then(Value::as_object_mut) else {
-        return Ok(rejected());
-    };
+    let domains = some_or!(root.get_mut("domains").and_then(Value::as_object_mut), return Ok(rejected()));
+    let domain = some_or!(domains.get_mut(domain_id).and_then(Value::as_object_mut), return Ok(rejected()));
     let next = Value::Array(squad.iter().cloned().map(Value::String).collect());
     if domain.get("squad") == Some(&next) {
         return Ok(TrapSquadOutcome {

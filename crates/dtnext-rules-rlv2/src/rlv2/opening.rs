@@ -1,3 +1,4 @@
+use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
@@ -6,7 +7,7 @@ use super::content::{band_ref_rows, relic_buffs, vec_strings};
 use super::random::{pick_pool_n, pool_index};
 use super::{
     blackstream_progress, caerula_progress, development, jiyuan_copper, mode_id, sami_chaos, seed,
-    training_effects, RLV2_DETAILS, RLV2_MODULES, RLV2_TABLE,
+    training_effects,
 };
 
 pub(super) fn band_options(ids: impl IntoIterator<Item = String>) -> Value {
@@ -150,9 +151,7 @@ pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Valu
 }
 
 pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {
-    let Some(rows) = detail.list("Difficulties") else {
-        return mode_grade;
-    };
+    let rows = some_or!(detail.list("Difficulties"), return mode_grade);
     let want = mode_id(mode);
     for i in 0..rows.len() {
         let Some(row) = rows.table(i) else { continue };
@@ -169,23 +168,15 @@ pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64)
 
 /// 归航信标的支援资格从历史关卡编号推断。
 pub(super) fn has_reached_zone3(record: &Value) -> bool {
-    let Some(stage_cnt) = record.field_object("stageCnt") else {
-        return false;
-    };
+    let stage_cnt = some_or!(record.field_object("stageCnt"), return false);
     stage_cnt.keys().any(|key| {
-        let Some((head, tail)) = key.split_once('_') else {
-            return false;
-        };
+        let (head, tail) = some_or!(key.split_once('_'), return false);
         if !head.starts_with("ro") || !head[2..].chars().all(|c| c.is_ascii_digit()) {
             return false;
         }
         let mut parts = tail.split('_');
-        let Some(kind) = parts.next() else {
-            return false;
-        };
-        let Some(zone_number) = parts.next().and_then(|n| n.parse::<i64>().ok()) else {
-            return false;
-        };
+        let kind = some_or!(parts.next(), return false);
+        let zone_number = some_or!(parts.next().and_then(|n| n.parse::<i64>().ok()), return false);
         match kind {
             // ro<N>_n_2_5 / ro<N>_e_3_1：层号之后还有节点号。
             "n" | "e" => zone_number >= 2 && parts.next().is_some(),
@@ -323,26 +314,26 @@ pub(super) fn finish_mapped_opening(
     mut player: Value,
     event: Value,
 ) -> RuleResult<Vec<Value>> {
-    let mut candidate = state.fork();
-    let pushes = if event["type"] == "GAME_INIT_TEAM" {
-        let path = ["rlv2", "run", "mappedCharacter"];
-        let character = crate::ext::ext_get(&mut candidate, &path).or_bad_request("没有待加入的映射对象")?;
-        current["troop"]["chars"]["1"] = character;
-        crate::ext::ext_remove(&mut candidate, &path)?;
-        candidate.save_part("troop", current["troop"].take())?;
-        Vec::new()
-    } else {
-        let pushes = grant_mode_relics(
-            &mut candidate, pkg, now, theme, &mut current, &mut player, &event,
-        )?;
-        for part in ["inventory", "module", "buff"] {
-            candidate.set_value(&["rlv2", "current", part], current[part].take())?;
-        }
-        pushes
-    };
-    candidate.save_part("player", player)?;
-    *state = candidate;
-    Ok(pushes)
+    state.try_update(|candidate| {
+        let pushes = if event["type"] == "GAME_INIT_TEAM" {
+            let path = ["rlv2", "run", "mappedCharacter"];
+            let character = crate::ext::ext_get(candidate, &path).or_bad_request("没有待加入的映射对象")?;
+            current["troop"]["chars"]["1"] = character;
+            crate::ext::ext_remove(candidate, &path)?;
+            candidate.save_part("troop", current["troop"].take())?;
+            Vec::new()
+        } else {
+            let pushes = grant_mode_relics(
+                candidate, pkg, now, theme, &mut current, &mut player, &event,
+            )?;
+            for part in ["inventory", "module", "buff"] {
+                candidate.set_value(&["rlv2", "current", part], current[part].take())?;
+            }
+            pushes
+        };
+        candidate.save_part("player", player)?;
+        Ok(pushes)
+    })
 }
 
 pub(super) fn grant_mode_relics(
@@ -354,8 +345,7 @@ pub(super) fn grant_mode_relics(
     player: &mut Value,
     event: &Value,
 ) -> RuleResult<Vec<Value>> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, theme)
+    let detail = pkg.rogue_detail(theme)
         .ok_or_else(|| RuleError::internal(format!("缺少集成战略主题内容 {theme}")))?;
     let items = event["content"]["initModeRelic"]["items"].as_array().or_internal("开局藏品列表缺失")?;
     let mut pushes = Vec::new();
@@ -469,9 +459,7 @@ pub(super) fn init_gift_items(pkg: &Package, theme: &str, legacy: &[String]) -> 
     let mut order: Vec<String> = Vec::new();
     let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     for id in legacy {
-        let Some(buffs) = relic_buffs(pkg, theme, id) else {
-            continue;
-        };
+        let buffs = some_or!(relic_buffs(pkg, theme, id), continue);
         for buff in buffs {
             if buff.key != "init_gift" {
                 continue;
@@ -507,9 +495,7 @@ pub(super) fn challenge_explore_tool_items(detail: &Record<'_>, mode: &str) -> O
     let mut items = Map::new();
     let mut slot = 0usize;
     for entry in rows.records() {
-        let Some(id) = entry.str("Key") else {
-            continue;
-        };
+        let id = some_or!(entry.str("Key"), continue);
         if id.is_empty() {
             continue;
         }
@@ -527,21 +513,13 @@ pub(super) fn pick_band_grant(
     select: &str,
     pool_config: Option<&RunPoolConfig>,
 ) -> String {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
-        return relic_id.to_string();
-    };
-    let Some(relics) = detail.list("Relics") else {
-        return relic_id.to_string();
-    };
+    let detail = some_or!(pkg.rogue_detail(theme), return relic_id.to_string());
+    let relics = some_or!(detail.list("Relics"), return relic_id.to_string());
     let prefix = format!("{relic_id}_");
     let mut variants: Vec<String> = Vec::new();
     for entry in relics.records() {
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
-        let Some(suffix) = key.strip_prefix(&prefix) else {
-            continue;
-        };
+        let key = some_or!(entry.str("Key"), continue);
+        let suffix = some_or!(key.strip_prefix(&prefix), continue);
         if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
             variants.push(key.to_string());
         }
@@ -569,7 +547,7 @@ pub(super) fn module_state(
     predefined: Option<&str>,
     unlocked: Option<&Value>,
 ) -> Value {
-    let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) else {
+    let Some(module) = pkg.rogue_module(theme) else {
         return json!({});
     };
     let mut out = Map::new();
@@ -677,9 +655,7 @@ fn dice_predefine_count(
     mode_grade: i64,
     predefined: Option<&str>,
 ) -> i64 {
-    let Some(rows) = dice.list("DicePredefines") else {
-        return 1;
-    };
+    let rows = some_or!(dice.list("DicePredefines"), return 1);
     let want = mode_id(mode);
     let predefined = predefined.unwrap_or("");
     for i in 0..rows.len() {
@@ -699,9 +675,7 @@ fn dice_predefine_count(
 }
 
 pub(super) fn buff_unlocked(unlocked: Option<&Value>, buff_id: &str) -> bool {
-    let Some(map) = unlocked.and_then(Value::as_object) else {
-        return false;
-    };
+    let map = some_or!(unlocked.and_then(Value::as_object), return false);
     match map.get(buff_id) {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
@@ -714,15 +688,11 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
     if theme != "rogue_2" {
         return 0;
     }
-    let Some(map) = unlocked.and_then(Value::as_object) else {
-        return 0;
-    };
+    let map = some_or!(unlocked.and_then(Value::as_object), return 0);
     if map.is_empty() {
         return 0;
     }
-    let Some(root) = pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable") else {
-        return 0;
-    };
+    let root = some_or!(pkg.rogue_root(), return 0);
     let Some(developments) = root
         .table("CustomizeData")
         .and_then(|customize| customize.table("Rl02"))
@@ -732,18 +702,12 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
     };
     let mut total = 0;
     for row in developments.records() {
-        let Some(node_id) = row.str("Key") else {
-            continue;
-        };
+        let node_id = some_or!(row.str("Key"), continue);
         if !buff_unlocked(unlocked, node_id) {
             continue;
         }
-        let Some(value) = row.table("Value") else {
-            continue;
-        };
-        let Some(display) = value.list("BuffDisplayInfo") else {
-            continue;
-        };
+        let value = some_or!(row.table("Value"), continue);
+        let display = some_or!(value.list("BuffDisplayInfo"), continue);
         for item in display.records() {
             if item.str("DisplayType") != Some("display_dice_point") {
                 continue;
@@ -773,9 +737,7 @@ pub(super) fn startbuff_choices(
     let mut candidates: Vec<String> = Vec::new();
     if let Some(choices) = detail.list("Choices") {
         for entry in choices.records() {
-            let Some(key) = entry.str("Key") else {
-                continue;
-            };
+            let key = some_or!(entry.str("Key"), continue);
             if !key.contains("startbuff") {
                 continue;
             }

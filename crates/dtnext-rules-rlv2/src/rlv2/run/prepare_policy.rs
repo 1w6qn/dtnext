@@ -1,7 +1,8 @@
+use crate::rlv2::content::RogueTables;
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use super::super::{opening::find_init_row, RLV2_DETAILS, RLV2_TABLE};
+use super::super::{opening::find_init_row};
 
 const NAME: &str = "rlv2-prepare-abandon";
 const BUNDLED: &[u8] = include_bytes!("../../../../../data/rule-data/rlv2-prepare-abandon.json");
@@ -32,15 +33,13 @@ fn select(package: &Package, data: &[u8]) -> Result<Option<BTreeSet<String>>, St
     let mut policies = config.policies.into_iter().filter(|policy| {
         policy.content_hashes.iter().any(|hash| hash == &package.content_hash)
     });
-    let Some(policy) = policies.next() else {
-        return Ok(None);
-    };
+    let policy = some_or!(policies.next(), return Ok(None));
     if policies.next().is_some() {
         return Err("multiple preparation cancellation policies match this package".into());
     }
     let mut themes = BTreeSet::new();
     for theme in policy.cancel_normal_themes {
-        if !package.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+        if !package.rogue_detail(&theme)
             .is_some_and(|detail| find_init_row(&detail, "NORMAL", 0, None).is_some())
         {
             return Err(format!("unknown normal-mode preparation theme: {theme}"));

@@ -87,9 +87,7 @@ pub struct SetAssistOutcome {
 }
 
 pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
-    let Some(keys) = state.object_keys(&["troop", "chars"]) else {
-        return false;
-    };
+    let keys = some_or!(state.object_keys(&["troop", "chars"]), return false);
     keys.iter().any(|key| key.parse::<i64>() == Ok(inst_id))
 }
 
@@ -153,9 +151,7 @@ fn building_assist_slot_unlocked(state: &mut PlayerState, package: Option<&Packa
         .filter(|levels| levels.len() == EMPTY_ASSIST_SLOTS.len())
         .and_then(|levels| levels.i64(slot))
         .filter(|level| *level > 0);
-    let Some(required) = required else {
-        return false;
-    };
+    let required = some_or!(required, return false);
     state.get(&["building", "roomSlots"]).and_then(|rooms| {
         let mut controls = rooms.as_object()?.values().filter(|room| room["roomId"] == "CONTROL");
         let control = controls.next()?;

@@ -6,14 +6,14 @@ use crate::{
 };
 
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let mut draft = state.fork();
-    seed_hologram(&mut draft, package, now)?;
-    seed_campaign(&mut draft, package, now)?;
-    tower::seed_maxed_unlocks(&mut draft, package, now)?;
-    tower::seed_template_milestones(&mut draft, package, now)?;
-    seed_stronghold_access(&mut draft, package, now)?;
-    *state = draft;
-    Ok(())
+    state.try_update(|draft| {
+        seed_hologram(draft, package, now)?;
+        seed_campaign(draft, package, now)?;
+        tower::seed_maxed_unlocks(draft, package, now)?;
+        tower::seed_template_milestones(draft, package, now)?;
+        seed_stronghold_access(draft, package, now)?;
+        Ok(())
+    })
 }
 
 fn seed_hologram(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -129,18 +129,12 @@ fn seed_campaign(state: &mut PlayerState, package: &Package, now: i64) -> RuleRe
 }
 
 fn seed_stronghold_access(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(data) = autochess::AutoChessData::load(package) else {
-        return Ok(());
-    };
-    let Some((activity, version)) = data.active_version(now) else {
-        return Ok(());
-    };
+    let data = some_or!(autochess::AutoChessData::load(package), return Ok(()));
+    let (activity, version) = some_or!(data.active_version(now), return Ok(()));
     if data.is_legacy() {
         return Ok(());
     }
-    let Some(season) = data.season(activity, version) else {
-        return Ok(());
-    };
+    let season = some_or!(data.season(activity, version), return Ok(()));
     if let Some(id) = season
         .pointer("/trainingData/trainingConstData/trainingModeId")
         .and_then(Value::as_str)

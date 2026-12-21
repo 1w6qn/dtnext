@@ -1,3 +1,4 @@
+use crate::some_or;
 use super::*;
 
 #[derive(Debug, Clone, Default)]
@@ -91,18 +92,14 @@ pub fn meta_from_record(
 }
 
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let Some(rec) = pkg.record(MISSION_TABLE, "Missions", mission_id) else {
-        return act3d0_daily::mission(mission_id);
-    };
+    let rec = some_or!(pkg.record(MISSION_TABLE, "Missions", mission_id), return act3d0_daily::mission(mission_id));
     let mut meta = meta_from_record(pkg, mission_id, &rec, None);
     meta.rewards = rewards_of(pkg, &rec);
     Some(meta)
 }
 
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
-    let Some(rec) = pkg.record(MISSION_TABLE, "MissionGroups", group_id) else {
-        return act3d0_daily::group(group_id);
-    };
+    let rec = some_or!(pkg.record(MISSION_TABLE, "MissionGroups", group_id), return act3d0_daily::group(group_id));
     Some(GroupDef {
         ty: mission_type(pkg, &rec).to_owned(),
         pre_mission_group: rec.str("PreMissionGroup").unwrap_or("").to_string(),
@@ -251,9 +248,7 @@ pub fn period_rewards_for_group(
     };
     let mut out = Vec::new();
     for key in pkg.keys(MISSION_TABLE, container).unwrap_or_default() {
-        let Some(rec) = pkg.record(MISSION_TABLE, container, &key) else {
-            continue;
-        };
+        let rec = some_or!(pkg.record(MISSION_TABLE, container, &key), continue);
         if !group.is_empty() && rec.str("GroupId") != Some(group) {
             continue;
         }

@@ -92,9 +92,7 @@ fn medal_activity_open(pkg: &Package, activity: dtnext_data::Record<'_>, now: i6
 }
 
 fn stage_belongs_to_activity(pkg: &Package, stage_id: &str, activity_id: &str) -> bool {
-    let Some(activity) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id) else {
-        return false;
-    };
+    let activity = some_or!(pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id), return false);
     if let Some(owner) = stage_activity(pkg, stage_id) {
         return same_medal_activity(owner, activity);
     }
@@ -143,9 +141,7 @@ fn exact_battle_stat(stats: &Value, event: &str) -> i64 {
 }
 
 fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &str) -> i64 {
-    let Some(rows) = enemy_stats.as_array() else {
-        return 0;
-    };
+    let rows = some_or!(enemy_stats.as_array(), return 0);
     let mut sum = 0;
     for row in rows {
         let key = row.get("Key");
@@ -174,9 +170,7 @@ fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &st
 fn fall_down_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
     let native = enemy_stats.array_items()
         .filter(|row| {
-            let Some(key) = row.get("Key") else {
-                return false;
-            };
+            let key = some_or!(row.get("Key"), return false);
             key["counterType"].as_str() == Some("FALLDOWN")
                 && (enemy_ids.is_empty()
                     || key["enemyId"]
@@ -191,9 +185,7 @@ fn fall_down_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
 }
 
 fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
-    let Some(map) = extra_info.as_object() else {
-        return 0;
-    };
+    let map = some_or!(extra_info.as_object(), return 0);
     let mut sum = 0i64;
     for (name, value) in map {
         // 同一战报行即使命中多个参数也只计一次，避免重叠统计名导致双计。
@@ -224,9 +216,7 @@ fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
 
 // 战报用「统计类型,参数」复合键，勋章参数只给裸 ID。沿用 DoctoratePy 的子串匹配，缺键计零。
 fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
-    let Some(map) = extra_info.as_object() else {
-        return 0;
-    };
+    let map = some_or!(extra_info.as_object(), return 0);
     let needle = needle.trim();
     if needle.is_empty() {
         return 0;
@@ -238,9 +228,7 @@ fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
 }
 
 fn enemy_stat_row(enemy_stats: &Value, enemy_id: &str, counter_type: &str) -> i64 {
-    let Some(rows) = enemy_stats.as_array() else {
-        return 0;
-    };
+    let rows = some_or!(enemy_stats.as_array(), return 0);
     for row in rows {
         let key = row.get("Key");
         let id = key
@@ -259,9 +247,7 @@ fn enemy_stat_row(enemy_stats: &Value, enemy_id: &str, counter_type: &str) -> i6
 }
 
 fn enemy_stat_hit(enemy_stats: &Value, enemy_id: &str) -> bool {
-    let Some(rows) = enemy_stats.as_array() else {
-        return false;
-    };
+    let rows = some_or!(enemy_stats.as_array(), return false);
     rows.iter().any(|row| {
         row.get("Key")
             .and_then(|key| key.get("enemyId"))

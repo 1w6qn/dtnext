@@ -90,28 +90,28 @@ fn grant_gallery_item(
     }
     RuleError::internal_if(reward.count != 1, "特辑封面和收藏贴是唯一物品")?;
     let package = package.or_internal("形艺唯一物品发放缺少内容包")?;
-    let mut draft = state.fork();
-    initialize(&mut draft)?;
-    match reward.item_type.as_str() {
-        "MAGAZINE_LEAF" => {
-            leaf_definition(package, &reward.id, now)?;
-            if draft.get(&["gallery", "leafMap", &reward.id]).is_none() {
-                draft.set_value(
-                    &["gallery", "leafMap", &reward.id],
-                    json!({
-                        "leafId": reward.id, "decorList": [], "charSkin": null, "getTs": now, "version": 0,
-                    }),
-                )?;
+    state.try_update(|draft| {
+        initialize(draft)?;
+        match reward.item_type.as_str() {
+            "MAGAZINE_LEAF" => {
+                leaf_definition(package, &reward.id, now)?;
+                if draft.get(&["gallery", "leafMap", &reward.id]).is_none() {
+                    draft.set_value(
+                        &["gallery", "leafMap", &reward.id],
+                        json!({
+                            "leafId": reward.id, "decorList": [], "charSkin": null, "getTs": now, "version": 0,
+                        }),
+                    )?;
+                }
             }
-        }
-        "STICKER" => {
-            RuleError::internal_if(item_definition(package, "STICKER", &reward.id).is_none(), "形艺收藏贴配置无效")?;
-            if draft.get(&["gallery", "stickerMap", &reward.id]).is_none() {
-                draft.set_i64(&["gallery", "stickerMap", &reward.id], now)?;
+            "STICKER" => {
+                RuleError::internal_if(item_definition(package, "STICKER", &reward.id).is_none(), "形艺收藏贴配置无效")?;
+                if draft.get(&["gallery", "stickerMap", &reward.id]).is_none() {
+                    draft.set_i64(&["gallery", "stickerMap", &reward.id], now)?;
+                }
             }
+            _ => unreachable!(),
         }
-        _ => unreachable!(),
-    }
-    *state = draft;
-    Ok(true)
+        Ok(true)
+    })
 }

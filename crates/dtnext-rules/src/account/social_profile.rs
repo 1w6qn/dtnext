@@ -49,9 +49,7 @@ pub fn social_profile_context(
             if friend_uid.is_empty() || friend_uid == viewer_uid {
                 continue;
             }
-            let Some(ts) = visit.as_i64() else {
-                continue;
-            };
+            let ts = some_or!(visit.as_i64(), continue);
             if ts > 0 && ts <= now && game_day_key(ts) == business_day {
                 visited_friend_ids.insert(friend_uid);
             }
@@ -61,9 +59,7 @@ pub fn social_profile_context(
     if !viewer_uid.is_empty() {
         if let Some(room) = meeting_room(viewer) {
             for clue in live_clues(&room, now) {
-                let Some(sender) = clue.get("uid").and_then(account_id) else {
-                    continue;
-                };
+                let sender = some_or!(clue.get("uid").and_then(account_id), continue);
                 if sender.is_empty() || sender == viewer_uid {
                     continue;
                 }
@@ -374,9 +370,7 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
         }
         if let Some(Value::Object(mut templates)) = char.remove("tmpl") {
             for (id, profile) in &mut templates {
-                let Some(profile) = profile.as_object_mut() else {
-                    continue;
-                };
+                let profile = some_or!(profile.as_object_mut(), continue);
                 if let Some(skin) = profile.get("skin").cloned() {
                     profile.insert("skinId".to_owned(), skin);
                 }

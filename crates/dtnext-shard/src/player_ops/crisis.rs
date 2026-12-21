@@ -308,9 +308,7 @@ impl ShardWorker {
             |worker, staged, mut reply| {
                 let previous = &worker.players.get(uid).expect("crisis player prepared").player;
                 let messages = dtnext_rules::push_refresh::crisis_notices(previous, staged, &tables)?;
-                if !messages.is_empty() {
-                    reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
-                }
+                reply.attach_pushes(messages, true)?;
                 worker.append_player_result(uid, now, op, staged)?;
                 Ok(reply)
             },

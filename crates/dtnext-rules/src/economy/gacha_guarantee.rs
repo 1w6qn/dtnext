@@ -71,9 +71,7 @@ fn store(state: &mut PlayerState, pool: &PoolInfo, ledger: &Ledger) -> RuleResul
 }
 
 fn existing(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<Option<Ledger>> {
-    let Some(value) = ext_get(state, &["gacha", LEDGER_ROOT, &pool.pool_id]) else {
-        return Ok(None);
-    };
+    let value = some_or!(ext_get(state, &["gacha", LEDGER_ROOT, &pool.pool_id]), return Ok(None));
     let ledger: Ledger = serde_json::from_value(value)
         .map_err(|error| RuleError::internal(format!("目标保障账本解码失败：{error}")))?;
     ledger.validate(pool)?;

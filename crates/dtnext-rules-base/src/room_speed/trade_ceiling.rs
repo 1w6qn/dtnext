@@ -167,15 +167,10 @@ pub(crate) fn long_order_rate_bound(
     let mut lines = slots.iter().filter(|s| s.1 == "MANUFACTURE").count() as i64;
     for key in state.object_keys(&["troop", "chars"])? {
         let inst = key.parse::<i64>().ok()?;
-        let id = state.get_str(&["troop", "chars", &key, "charId"])?;
-        let lv = state
-            .get_i64(&["troop", "chars", &key, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
-        let skills =
-            |room| active_buffs_with_slot_selection(package, &id, lv, phase, room, false, true);
+        let operator = Operator::read(state, &key)?;
+        let skills = |room| operator.buffs(package, room, false, true);
         if fixed.contains(&inst) {
-            roster.push((inst, id, Vec::new()));
+            roster.push((inst, operator.id, Vec::new()));
             continue;
         }
         central.extend(
@@ -184,9 +179,9 @@ pub(crate) fn long_order_rate_bound(
             }),
         );
         let buffs = skills("TRADING");
-        unknown |= character_name(package, &id).is_none();
+        unknown |= character_name(package, &operator.id).is_none();
         lines += durin_provider_lines(&buffs, i64::MAX);
-        roster.push((inst, id, buffs));
+        roster.push((inst, operator.id, buffs));
     }
     if slots
         .iter()

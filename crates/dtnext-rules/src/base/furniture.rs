@@ -148,32 +148,20 @@ impl FurnitureIndex {
 
 pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     let mut index = FurnitureIndex::default();
-    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
-        return index;
-    };
-    let Some(custom) = root.table("CustomData") else {
-        return index;
-    };
-    let Some(list) = custom.list("Furnitures") else {
-        return index;
-    };
+    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return index);
+    let custom = some_or!(root.table("CustomData"), return index);
+    let list = some_or!(custom.list("Furnitures"), return index);
     for i in 0..list.len() {
         let Some(entry) = list.table(i) else { continue };
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
+        let key = some_or!(entry.str("Key"), continue);
+        let value = some_or!(entry.table("Value"), continue);
         let byproduct_percentage = value.i64_or_zero("ProcessedByProductPercentage")
             .clamp(0, MAX_BYPRODUCT_PERCENTAGE);
         let mut byproduct_group = Vec::new();
         if let Some(group) = value.list("ProcessedByProductGroup") {
             for j in 0..group.len() {
                 let Some(item) = group.table(j) else { continue };
-                let Some(item_id) = item.str("ItemId") else {
-                    continue;
-                };
+                let item_id = some_or!(item.str("ItemId"), continue);
                 byproduct_group.push(ByProductItem {
                     item_id: item_id.to_string(),
                     item_count: item.i64("ItemCount").unwrap_or(1).max(1),
@@ -196,9 +184,7 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     }
     if let Some(groups) = custom.list("Groups") {
         for entry in groups.records() {
-            let Some(row) = entry.table("Value") else {
-                continue;
-            };
+            let row = some_or!(entry.table("Value"), continue);
             let (Some(threshold), Some(bonus), Some(members)) = (
                 row.i64("Count").filter(|count| *count > 0),
                 row.i64("Comfort").filter(|comfort| *comfort > 0),
@@ -237,22 +223,16 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
 impl FurnitureIndex {
     pub fn solution_comfort(&self, solution: &serde_json::Value) -> i64 {
         let mut total = 0i64;
-        let Some(object) = solution.as_object() else {
-            return 0;
-        };
+        let object = some_or!(solution.as_object(), return 0);
         for key in ["wallPaper", "floor"] {
             if let Some(id) = object.get(key).and_then(serde_json::Value::as_str) {
                 total += self.comfort(id);
             }
         }
         for key in ["carpet", "other"] {
-            let Some(list) = object.get(key).and_then(serde_json::Value::as_array) else {
-                continue;
-            };
+            let list = some_or!(object.get(key).and_then(serde_json::Value::as_array), continue);
             for item in list {
-                let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
+                let id = some_or!(item.get("id").and_then(serde_json::Value::as_str), continue);
                 total += self.comfort(id);
             }
         }
@@ -345,9 +325,7 @@ pub fn decompose_furniture(
             if rng.next_f64() >= chance {
                 continue;
             }
-            let Some((item_id, item_count)) = weighted_byproduct(&mut rng, group) else {
-                continue;
-            };
+            let (item_id, item_count) = some_or!(weighted_byproduct(&mut rng, group), continue);
             if item_count <= 0 {
                 continue;
             }

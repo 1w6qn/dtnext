@@ -6,34 +6,22 @@ use super::sandbox::number;
 fn flag(v: &Value) -> bool {
     v.as_bool().unwrap_or_else(|| number(v) > 0)
 }
-fn members(v: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    v.object_entries()
-        .map(|(k, v)| (k.as_str(), v))
-}
-fn rows(v: &Value) -> impl Iterator<Item = &Value> {
-    v.array_items()
-}
 fn ids(v: &Value) -> BTreeSet<&str> {
-    rows(v).filter_map(Value::as_str).collect()
+    v.array_items().filter_map(Value::as_str).collect()
 }
-fn newly<'a>(a: &Value, b: &'a Value) -> Vec<&'a str> {
+fn newly<'a>(a: &Value, b: &'a Value) -> BTreeSet<&'a str> {
     let before = ids(a);
-    ids(b)
-        .into_iter()
-        .filter(|id| !before.contains(id))
-        .collect()
+    let mut additions = ids(b);
+    additions.retain(|id| !before.contains(*id));
+    additions
 }
 fn changed<'a>(a: &Value, b: &'a Value, eligible: impl Fn(&Value) -> bool) -> Vec<&'a str> {
-    let mut keys: Vec<_> = members(b)
-        .filter_map(|(id, value)| (eligible(value) && !eligible(&a[id])).then_some(id))
+    let mut keys: Vec<_> = b.object_entries()
+        .filter_map(|(id, value)| (eligible(value) && !eligible(&a[id])).then_some(id.as_str()))
         .collect();
     keys.sort_unstable();
     keys
 }
-fn message(path: &str, payload: Value) -> Value {
-    json!({"path":path,"payload":payload})
-}
-
 pub(super) fn merge(response: &mut Value, events: Vec<Value>) {
     if events.is_empty() {
         return;
@@ -51,36 +39,76 @@ pub(super) fn merge(response: &mut Value, events: Vec<Value>) {
     }
 }
 
-fn each(
-    out: &mut Vec<Value>,
-    path: &str,
-    topic: &str,
-    field: &str,
-    ids: impl IntoIterator<Item = impl AsRef<str>>,
-) {
-    for id in ids {
-        let id = id.as_ref();
-        if !id.is_empty() {
-            out.push(message(path, json!({"topicId":topic,(field):id})));
+struct Notices<'a> {
+    version: u8,
+    topic: &'a str,
+    messages: Vec<Value>,
+}
+
+impl<'a> Notices<'a> {
+    fn new(version: u8, topic: &'a str, before: &Value, after: &Value) -> Self {
+        let mut out = Self { version, topic, messages: Vec::new() };
+        let achievements = newly(
+            &before["collect"]["complete"]["achievement"],
+            &after["collect"]["complete"]["achievement"],
+        );
+        out.each("Achievement", "achievementId", achievements);
+        out
+    }
+
+    fn push(&mut self, event: &str, payload: Value) {
+        let path = format!("sandboxV{}{event}", self.version);
+        self.messages.push(json!({"path": path, "payload": payload}));
+    }
+
+    fn each<'b>(&mut self, event: &str, field: &str, ids: impl IntoIterator<Item = &'b str>) {
+        for id in ids {
+            if !id.is_empty() {
+                self.push(event, json!({"topicId": self.topic, (field): id}));
+            }
         }
     }
-}
-fn track(out: &mut Vec<Value>, path: &str, topic: &str, code: i64, extra: &[&str]) {
-    out.push(message(
-        path,
-        json!({"topicId":topic,"trackType":code,"extraInfos":extra}),
-    ));
+
+    fn track(&mut self, code: i64, extra: &[&str]) {
+        self.push("Track", json!({"topicId": self.topic, "trackType": code, "extraInfos": extra}));
+    }
+
+    fn track_collections(&mut self, before: &Value, after: &Value, first: i64) {
+        for (key, code) in [("quest", first), ("music", first + 1)] {
+            for id in newly(&before["collect"]["complete"][key], &after["collect"]["complete"][key]) {
+                self.track(code, &[id]);
+            }
+        }
+    }
+
+    fn quests<'b>(
+        &mut self, data: &Value, old: &BTreeMap<&'b str, i64>, new: &BTreeMap<&'b str, i64>,
+        prior: &Value, complete: &Value, completed_quests: &'b [String],
+    ) {
+        self.each("QuestLineStart", "questLineId", started_lines(data, old, new, prior));
+        let lines = newly(prior, complete);
+        let mut finished: BTreeSet<_> = new.iter().filter_map(|(&id, &state)| {
+            (state > 0 && old.get(id).copied().unwrap_or(0) == 0).then_some(id)
+        }).collect();
+        finished.extend(completed_quests.iter().map(String::as_str));
+        // 重启锚点的基地任务线完成后，同步移除并行的子任务。
+        if self.version == 3 && lines.contains("basenpcline") {
+            finished.extend(old.iter().filter_map(|(&id, &state)| {
+                (state == 0 && !new.contains_key(id) && quest_line(data, id) == Some("basenpcline"))
+                    .then_some(id)
+            }));
+        }
+        self.each("QuestFinish", "questId", finished);
+        self.each("QuestLineFinish", "questLineId", lines);
+    }
 }
 
 fn progress_done(v: &Value) -> bool {
     let goal = number(&v[1]);
     goal > 0 && number(&v[0]) >= goal
 }
-fn array_at<'a>(save: &'a Value, path: &str) -> &'a Value {
-    save.pointer(path).unwrap_or(&Value::Null)
-}
 fn by_quest(v: &Value) -> BTreeMap<&str, i64> {
-    rows(&v["quest"]["pending"])
+    v["quest"]["pending"].array_items()
         .filter_map(|row| Some((row["id"].as_str()?, number(&row["state"]))))
         .collect()
 }
@@ -95,7 +123,7 @@ fn started_lines<'a>(
     previous: &BTreeMap<&str, i64>,
     current: &BTreeMap<&str, i64>,
     complete: &Value,
-) -> Vec<&'a str> {
+) -> BTreeSet<&'a str> {
     let mut existing: BTreeSet<_> = previous
         .keys()
         .filter_map(|id| quest_line(data, id))
@@ -107,8 +135,6 @@ fn started_lines<'a>(
             let line = quest_line(data, id)?;
             (*state == 0 && !existing.contains(line)).then_some(line)
         })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
         .collect()
 }
 
@@ -119,90 +145,27 @@ pub(super) fn v2(
     closing_rift: bool,
 ) -> Vec<Value> {
     let (topic, data, after) = (ctx.topic, ctx.data, &ctx.save);
-    let mut out = Vec::new();
-    let achievements = newly(
-        array_at(before, "/collect/complete/achievement"),
-        array_at(after, "/collect/complete/achievement"),
-    );
-    each(
-        &mut out,
-        "sandboxV2Achievement",
-        topic,
-        "achievementId",
-        achievements,
-    );
-
-    let mut recipes = changed(
-        &before["build"]["book"],
-        &after["build"]["book"],
-        Value::is_number,
-    );
+    let mut out = Notices::new(2, topic, before, after);
+    let mut recipes = changed(&before["build"]["book"], &after["build"]["book"], Value::is_number);
     if new_game {
         recipes.retain(|id| data["craftItemData"][*id]["buildingUnlockDesc"] != "初始解锁");
     }
     if !recipes.is_empty() {
-        out.push(message(
-            "sandboxV2BuildRecipe",
-            json!({"topicId":topic,"items":recipes}),
-        ));
-        for id in &recipes {
-            track(&mut out, "sandboxV2Track", topic, 6, &[id]);
+        out.push("BuildRecipe", json!({"topicId": topic, "items": recipes}));
+        for id in recipes {
+            out.track(6, &[id]);
         }
     }
-    let foods = changed(
-        &before["cook"]["book"],
-        &after["cook"]["book"],
-        Value::is_number,
-    );
-    each(
-        &mut out,
-        "sandboxV2CookRecipe",
-        topic,
-        "itemId",
-        foods.iter().copied(),
-    );
+    let foods = changed(&before["cook"]["book"], &after["cook"]["book"], Value::is_number);
+    out.each("CookRecipe", "itemId", foods.iter().copied());
     for id in foods {
-        track(&mut out, "sandboxV2Track", topic, 8, &[id]);
+        out.track(8, &[id]);
     }
 
-    let old = by_quest(before);
-    let new = by_quest(after);
-    let completed = ctx.mode.initial_completed_lines
-        .unwrap_or(&before["quest"]["complete"]);
-    each(
-        &mut out,
-        "sandboxV2QuestLineStart",
-        topic,
-        "questLineId",
-        started_lines(data, &old, &new, completed),
-    );
-    each(
-        &mut out,
-        "sandboxV2QuestFinish",
-        topic,
-        "questId",
-        new.iter().filter_map(|(id, state)| {
-            (*state > 0 && old.get(id).copied().unwrap_or(0) == 0).then_some(*id)
-        }),
-    );
-    each(
-        &mut out,
-        "sandboxV2QuestLineFinish",
-        topic,
-        "questLineId",
-        newly(completed, &after["quest"]["complete"]),
-    );
-    each(
-        &mut out,
-        "sandboxV2ZoneUnlock",
-        topic,
-        "zoneId",
-        changed(
-            &before["main"]["map"]["zone"],
-            &after["main"]["map"]["zone"],
-            |row| flag(&row["state"]),
-        ),
-    );
+    let completed = ctx.mode.initial_completed_lines.unwrap_or(&before["quest"]["complete"]);
+    out.quests(data, &by_quest(before), &by_quest(after), completed, &after["quest"]["complete"], &[]);
+    let zones = changed(&before["main"]["map"]["zone"], &after["main"]["map"]["zone"], |row| flag(&row["state"]));
+    out.each("ZoneUnlock", "zoneId", zones);
 
     let new_rift = &after["riftInfo"];
     let prev_rift = &before["riftInfo"];
@@ -212,65 +175,24 @@ pub(super) fn v2(
     let previous_game = &prev_rift["gameInfo"];
     let entering =
         game.is_object() && (!previous_game.is_object() || previous_res["instId"] != res["instId"]);
-    let target = |row: &Value, field: &str| row[field].str_or_empty().to_owned();
+    let main_done = |game: &Value| progress_done(&game["mainProgress"]) && !flag(&game["mainFail"]);
+    let pending = number(&previous_game["status"]) == 0
+        && !flag(&previous_game["mainFail"]) && !main_done(previous_game);
+    let target = [res["mainTarget"].str_or_empty()];
     if entering {
-        each(
-            &mut out,
-            "sandboxV2RiftMainStart",
-            topic,
-            "targetId",
-            [target(res, "mainTarget")],
-        );
+        out.each("RiftMainStart", "targetId", target);
     } else if game.is_object() && previous_game.is_object() {
-        let main_done = progress_done(&game["mainProgress"]) && !flag(&game["mainFail"]);
-        let old_done =
-            progress_done(&previous_game["mainProgress"]) && !flag(&previous_game["mainFail"]);
-        if main_done && !old_done {
-            each(
-                &mut out,
-                "sandboxV2RiftMainFinish",
-                topic,
-                "targetId",
-                [target(res, "mainTarget")],
-            );
+        if main_done(game) && !main_done(previous_game) {
+            out.each("RiftMainFinish", "targetId", target);
         }
-        if !main_done
-            && !old_done
-            && number(&previous_game["status"]) == 0
-            && !flag(&previous_game["mainFail"])
-            && (flag(&game["mainFail"]) || number(&game["status"]) > 0)
-        {
-            each(
-                &mut out,
-                "sandboxV2RiftMainFail",
-                topic,
-                "targetId",
-                [target(res, "mainTarget")],
-            );
+        if !main_done(game) && pending && (flag(&game["mainFail"]) || number(&game["status"]) > 0) {
+            out.each("RiftMainFail", "targetId", target);
         }
         if progress_done(&game["subProgress"]) && !progress_done(&previous_game["subProgress"]) {
-            each(
-                &mut out,
-                "sandboxV2RiftSubFinish",
-                topic,
-                "targetId",
-                [target(res, "subTarget")],
-            );
+            out.each("RiftSubFinish", "targetId", [res["subTarget"].str_or_empty()]);
         }
-    } else if closing_rift
-        && previous_game.is_object()
-        && !game.is_object()
-        && number(&previous_game["status"]) == 0
-        && !flag(&previous_game["mainFail"])
-        && !progress_done(&previous_game["mainProgress"])
-    {
-        each(
-            &mut out,
-            "sandboxV2RiftMainFail",
-            topic,
-            "targetId",
-            [target(previous_res, "mainTarget")],
-        );
+    } else if closing_rift && previous_game.is_object() && !game.is_object() && pending {
+        out.each("RiftMainFail", "targetId", [previous_res["mainTarget"].str_or_empty()]);
     }
 
     let challenge = |save: &Value| {
@@ -280,63 +202,39 @@ pub(super) fn v2(
             && progress_done(&conditions["challenge_unlock_2"])
     };
     if flag(&data["basicConst"]["isChallengeOpen"]) && challenge(after) && !challenge(before) {
-        out.push(message(
-            "sandboxV2UnlockChallengeMode",
-            json!({"topicId":topic}),
-        ));
+        out.push("UnlockChallengeMode", json!({"topicId": topic}));
     }
 
-    let track2 = |out: &mut Vec<Value>, code, extra: &[&str]| {
-        track(out, "sandboxV2Track", topic, code, extra)
-    };
-    if members(&new_rift["difficultyLvMax"])
+    if new_rift["difficultyLvMax"].object_entries()
         .any(|(id, v)| number(v) > number(&prev_rift["difficultyLvMax"][id]))
     {
-        track2(&mut out, 1, &[]);
+        out.track(1, &[]);
     }
-    for (path, code) in [("/shop/unlock", 2), ("/supply/unlock", 4)] {
-        if flag(array_at(after, path)) && !flag(array_at(before, path)) {
-            track2(&mut out, code, &[]);
+    for (key, code) in [("shop", 2), ("supply", 4)] {
+        if flag(&after[key]["unlock"]) && !flag(&before[key]["unlock"]) {
+            out.track(code, &[]);
         }
     }
-    if ctx.mode.shop_refreshed && rows(&after["shop"]["slots"]).any(|row| row["price"].is_number()) {
-        track2(&mut out, 3, &[]);
+    if ctx.mode.shop_refreshed && after["shop"]["slots"].array_items().any(|row| row["price"].is_number()) {
+        out.track(3, &[]);
     }
     if flag(&before["supply"]["unlock"])
         && number(&after["supply"]["slotCnt"]) > number(&before["supply"]["slotCnt"])
     {
-        track2(&mut out, 5, &[]);
+        out.track(5, &[]);
     }
     for id in newly(&before["bank"]["book"], &after["bank"]["book"]) {
-        track2(&mut out, 7, &[id]);
+        out.track(7, &[id]);
     }
     if number(&after["base"]["baseLv"]) > number(&before["base"]["baseLv"]) {
-        track2(&mut out, 9, &[]);
+        out.track(9, &[]);
     }
-    for (key, code) in [("quest", 10), ("music", 11)] {
-        for id in newly(
-            &before["collect"]["complete"][key],
-            &after["collect"]["complete"][key],
-        ) {
-            track2(&mut out, code, &[id]);
-        }
-    }
-    out
+    out.track_collections(before, after, 10);
+    out.messages
 }
 
 pub(super) fn v3_achievements(topic: &str, before: &Value, after: &Value) -> Vec<Value> {
-    let mut out = Vec::new();
-    each(
-        &mut out,
-        "sandboxV3Achievement",
-        topic,
-        "achievementId",
-        newly(
-            &before["collect"]["complete"]["achievement"],
-            &after["collect"]["complete"]["achievement"],
-        ),
-    );
-    out
+    Notices::new(3, topic, before, after).messages
 }
 
 pub(super) fn v3(
@@ -346,88 +244,21 @@ pub(super) fn v3(
     after: &Value,
     completed_quests: &[String],
 ) -> Vec<Value> {
-    let mut out = v3_achievements(topic, before, after);
-    each(
-        &mut out,
-        "sandboxV3HomeShopGoodUnlock",
-        topic,
-        "goodId",
-        changed(
-            &before["base"]["shop"]["good"],
-            &after["base"]["shop"]["good"],
-            Value::is_object,
-        ),
-    );
-    each(
-        &mut out,
-        "sandboxV3UnlockBand",
-        topic,
-        "bandId",
-        changed(&before["band"], &after["band"], |row| {
-            number(&row["level"]) > 0
-        }),
-    );
-    each(
-        &mut out,
-        "sandboxV3ZoneUnlock",
-        topic,
-        "zoneId",
-        changed(
-            &before["map"]["zone"],
-            &after["map"]["zone"],
-            Value::is_object,
-        ),
-    );
+    let mut out = Notices::new(3, topic, before, after);
+    let goods = changed(&before["base"]["shop"]["good"], &after["base"]["shop"]["good"], Value::is_object);
+    out.each("HomeShopGoodUnlock", "goodId", goods);
+    let bands = changed(&before["band"], &after["band"], |row| number(&row["level"]) > 0);
+    out.each("UnlockBand", "bandId", bands);
+    let zones = changed(&before["map"]["zone"], &after["map"]["zone"], Value::is_object);
+    out.each("ZoneUnlock", "zoneId", zones);
 
     let old = by_quest(before);
     let new = by_quest(after);
-    each(
-        &mut out,
-        "sandboxV3QuestLineStart",
-        topic,
-        "questLineId",
-        started_lines(data, &old, &new, &before["quest"]["complete"]),
-    );
-    let finished_lines = newly(&before["quest"]["complete"], &after["quest"]["complete"]);
-    // The parallel base story removes its steps as soon as the whole line completes.
-    let removed_base_steps = old.iter().filter_map(|(&id, &state)| {
-        (state == 0
-            && !new.contains_key(id)
-            && finished_lines.contains(&"basenpcline")
-            && quest_line(data, id) == Some("basenpcline"))
-        .then_some(id)
-    });
-    let finish: BTreeSet<_> = completed_quests
-        .iter()
-        .map(String::as_str)
-        .chain(removed_base_steps)
-        .chain(new.iter().filter_map(|(id, state)| {
-            (*state > 0 && old.get(id).copied().unwrap_or(0) == 0).then_some(*id)
-        }))
-        .collect();
-    each(&mut out, "sandboxV3QuestFinish", topic, "questId", finish);
-    each(
-        &mut out,
-        "sandboxV3QuestLineFinish",
-        topic,
-        "questLineId",
-        finished_lines,
-    );
-
-    let track3 = |out: &mut Vec<Value>, code, extra: &[&str]| {
-        track(out, "sandboxV3Track", topic, code, extra)
-    };
-    for (key, code) in [("quest", 1), ("music", 2)] {
-        for id in newly(
-            &before["collect"]["complete"][key],
-            &after["collect"]["complete"][key],
-        ) {
-            track3(&mut out, code, &[id]);
-        }
-    }
+    out.quests(data, &old, &new, &before["quest"]["complete"], &after["quest"]["complete"], completed_quests);
+    out.track_collections(before, after, 1);
     for (&id, &state) in &new {
         if state == 0 && !old.contains_key(id) {
-            track3(&mut out, 3, &[id]);
+            out.track(3, &[id]);
         }
     }
     for id in changed(
@@ -435,7 +266,7 @@ pub(super) fn v3(
         &after["dungeon"]["difficulty"],
         |row| flag(&row["state"]),
     ) {
-        track3(&mut out, 4, &[id]);
+        out.track(4, &[id]);
     }
-    out
+    out.messages
 }

@@ -202,9 +202,7 @@ pub(crate) fn refund_tickets(
     entry: &BattleEntry,
     refund: i64,
 ) -> RuleResult<Option<GrantedItem>> {
-    let Some(activity_id) = entry.edition.activity_id() else {
-        return Ok(None);
-    };
+    let activity_id = some_or!(entry.edition.activity_id(), return Ok(None));
     let refund = refund.clamp(0, entry.ticket_cost);
     if refund == 0 {
         return Ok(None);
@@ -227,9 +225,7 @@ pub(crate) fn add_drops(
     first: &mut Vec<RewardBundle>,
     special: &mut Vec<RewardBundle>,
 ) {
-    let Some(items) = edition.items() else {
-        return;
-    };
+    let items = some_or!(edition.items(), return);
     if victory_state != 3 {
         return;
     }

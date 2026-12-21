@@ -148,9 +148,7 @@ fn sync_automatic_equips(
     char_id: &str,
     inst: &str,
 ) -> RuleResult {
-    let Some(rows) = detail.list("UniEquipNodeData") else {
-        return Ok(());
-    };
+    let rows = some_or!(detail.list("UniEquipNodeData"), return Ok(()));
     let character = state.get(&["troop", "chars", inst]).unwrap_or_default();
     let nodes = state
         .get(&["troop", "spOperator", char_id])
@@ -159,9 +157,7 @@ fn sync_automatic_equips(
         let (Some(id), Some(equip)) = (row.str("NodeId"), row.str("UniEquipId")) else {
             continue;
         };
-        let Some(node) = detail.dict_record("NodeUnlockData", id) else {
-            continue;
-        };
+        let node = some_or!(detail.dict_record("NodeUnlockData", id), continue);
         if node.bool("IfAutoUnlock") != Some(true)
             || !reaches(&character, &node)
             || !front_satisfied(pkg, detail, &nodes, &character, &node)
@@ -188,9 +184,7 @@ fn phase_limit(pkg: &Package, char_id: &str, phase: i64) -> Option<i64> {
 }
 
 pub(crate) fn can_gain_exp(state: &mut PlayerState, pkg: &Package, char_id: &str) -> bool {
-    let Some(inst) = owned_instance(state, char_id) else {
-        return false;
-    };
+    let inst = some_or!(owned_instance(state, char_id), return false);
     if !is_special_operator(pkg, char_id) {
         return false;
     }
@@ -211,21 +205,15 @@ pub(crate) fn gain_exp(
     if amount <= 0 {
         return Ok(0);
     }
-    let Some(detail) = detail(pkg, char_id) else {
-        return Ok(0);
-    };
-    let Some(inst) = owned_instance(state, char_id) else {
-        return Ok(0);
-    };
+    let detail = some_or!(detail(pkg, char_id), return Ok(0));
+    let inst = some_or!(owned_instance(state, char_id), return Ok(0));
     let phase = state.get_i64_or_zero(&["troop", "chars", &inst, "evolvePhase"]);
     let mut level = state
         .get_i64(&["troop", "chars", &inst, "level"])
         .unwrap_or(1)
         .max(1);
     let level_before = level;
-    let Some(cap) = phase_limit(pkg, char_id, phase) else {
-        return Ok(0);
-    };
+    let cap = some_or!(phase_limit(pkg, char_id, phase), return Ok(0));
     if level >= cap {
         return Ok(0);
     }
@@ -279,9 +267,7 @@ pub(crate) fn settle_exp(
         {
             continue;
         }
-        let Some(inst) = owned_instance(state, &id) else {
-            continue;
-        };
+        let inst = some_or!(owned_instance(state, &id), continue);
         let mut before = [0, 0];
         for (i, key) in ["level", "exp"].into_iter().enumerate() {
             before[i] = state
@@ -323,9 +309,7 @@ pub(crate) fn pinned_recipient(state: &mut PlayerState, pkg: &Package) -> Option
 }
 
 pub fn pin(state: &mut PlayerState, pkg: &Package, inst: &str) -> RuleResult<bool> {
-    let Some(char_id) = state.get_str(&["troop", "chars", inst, "charId"]) else {
-        return Ok(false);
-    };
+    let char_id = some_or!(state.get_str(&["troop", "chars", inst, "charId"]), return Ok(false));
     if !is_special_operator(pkg, &char_id) {
         return Ok(false);
     }

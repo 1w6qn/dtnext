@@ -55,9 +55,7 @@ pub fn refresh(
     now: i64,
     cleared_stage: Option<&str>,
 ) -> RuleResult<Vec<Value>> {
-    let Some(id) = content::edition(package, now, true) else {
-        return Ok(Vec::new());
-    };
+    let id = some_or!(content::edition(package, now, true), return Ok(Vec::new()));
     if !passed(state, MAIN_ENTRY) {
         return Ok(Vec::new());
     }
@@ -370,9 +368,7 @@ pub fn claim(
     let claimed = milestone::claimed(state, &path)
         .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?;
     let milestones = content::milestones(package, id)?;
-    if !milestone::request_reachable(&milestones, milestone_id, points) {
-        return Err(RuleError::bad_request("营业奖励档位不存在或消费券不足"));
-    }
+    RuleError::reject_if(!milestone::request_reachable(&milestones, milestone_id, points), "营业奖励档位不存在或消费券不足")?;
     milestone::grant_reached(
         state,
         package,

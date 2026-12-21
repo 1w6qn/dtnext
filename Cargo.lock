@@ -387,6 +387,7 @@ dependencies = [
  "dtnext-log",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -625,6 +626,7 @@ dependencies = [
 name = "dtnext-contract"
 version = "0.1.0"
 dependencies = [
+ "contract-gen",
  "dtnext-json",
  "serde_json",
 ]

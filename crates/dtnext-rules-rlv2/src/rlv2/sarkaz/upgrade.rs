@@ -11,7 +11,7 @@ const TYPES: [(&str, i64); 3] = [
 ];
 
 fn types(pkg: &Package) -> Option<dtnext_data::List<'_>> {
-    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
+    pkg.rogue_module(THEME)?
         .table("NodeUpgrade")?
         .list("NodeUpgradeDataMap")
 }
@@ -79,17 +79,13 @@ pub(in crate::rlv2) fn initialise(
     current: &mut Value,
     now: i64,
 ) -> RuleResult {
-    let Some(rows) = types(pkg) else {
-        return Ok(());
-    };
+    let rows = some_or!(types(pkg), return Ok(()));
     let mut outer = state
         .get(&["rlv2", "outer", THEME, "collect", "nodeUpgrade"])
         .unwrap_or_else(|| json!({}));
     let mut info = Map::new();
     for (ty, _) in TYPES {
-        let Some(row) = sarkaz_mechanics::dict_entry(rows, ty) else {
-            continue;
-        };
+        let row = some_or!(sarkaz_mechanics::dict_entry(rows, ty), continue);
         let upgrades = permanent(&outer, ty);
         let index = upgrades.len() as i64 - 1;
         let temp = if upgrades.len() == PERMANENT_LEVELS {
@@ -126,14 +122,10 @@ fn deepened<'a>(current: &'a Value, ty: &str) -> Option<&'a str> {
 }
 
 fn next_node_has_type(current: &Value, ty: &str) -> bool {
-    let Some((_, wanted)) = TYPES.into_iter().find(|(name, _)| *name == ty) else {
-        return false;
-    };
+    let (_, wanted) = some_or!(TYPES.into_iter().find(|(name, _)| *name == ty), return false);
     let cursor = &current["player"]["cursor"];
     let zone = cursor["zone"].i64_or_zero().to_string();
-    let Some(nodes) = current["map"]["zones"][&zone]["nodes"].as_object() else {
-        return false;
-    };
+    let nodes = some_or!(current["map"]["zones"][&zone]["nodes"].as_object(), return false);
     let origin = nodes
         .values()
         .find(|node| node["pos"] == cursor["position"]);
@@ -200,9 +192,7 @@ pub fn upgrade_node(
             }
         }).or_bad_request("没有可用的印象重建配置")?;
     let id = option.str("UpgradeId").or_bad_request("未知印象重建效果")?;
-    if active.iter().any(|value| value.as_str() == Some(id)) {
-        return Err(RuleError::bad_request("本次探索已完成该节点印象加深"));
-    }
+    RuleError::reject_if(active.iter().any(|value| value.as_str() == Some(id)), "本次探索已完成该节点印象加深")?;
     sarkaz_mechanics::consume_item(
         &mut current,
         option.str("CostItemId").unwrap_or(sarkaz_mechanics::IDEA),
@@ -248,9 +238,7 @@ pub(in crate::rlv2) fn on_enter(
     node_type: i64,
     now: i64,
 ) -> RuleResult {
-    let Some((ty, _)) = TYPES.into_iter().find(|(_, node)| *node == node_type) else {
-        return Ok(());
-    };
+    let (ty, _) = some_or!(TYPES.into_iter().find(|(_, node)| *node == node_type), return Ok(()));
     match deepened(current, ty) {
         Some("temp_update_1") => add_property_i64(&mut current["player"], "shield", 3),
         Some("temp_update_6") => {
@@ -275,9 +263,7 @@ pub(in crate::rlv2) fn on_enter(
 
 // 刷出安全的角落时开通双向边，之后刷新为其他节点也不收回。
 pub(super) fn open_rest_routes(zone: &mut Value) {
-    let Some(nodes) = zone["nodes"].as_object_mut() else {
-        return;
-    };
+    let nodes = some_or!(zone["nodes"].as_object_mut(), return);
     let positions: std::collections::BTreeMap<_, _> = nodes.values().filter_map(|node| {
         let pos = &node["pos"];
         Some(((pos["x"].as_i64()?, pos["y"].as_i64()?), node["type"] == EV_REST))
@@ -361,13 +347,13 @@ mod template_upgrade_tests {
         seed_template_sarkaz_node_upgrades(&mut ordinary, &package, now)?;
         assert_eq!(ordinary.storage_bytes(), before, "an unopened topic stays untouched");
 
-        let unlock = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        let unlock = package.rogue_root()
             .and_then(|table| table.table("Constant")?.str("RogueSystemUnlockStage"))
             .expect("native topic unlock stage");
         let mut stage = ordinary.dungeon_stage_entry_with_defaults(unlock)?;
         stage.set(dtnext_state::DungeonStageField::State, 3);
         ordinary.put_dungeon_stage_entry(stage)?;
-        let detail = package.record(RLV2_TABLE, RLV2_DETAILS, THEME).expect("Sarkaz detail");
+        let detail = package.rogue_detail(THEME).expect("Sarkaz detail");
         sarkaz_progress::initialise_outer(&mut ordinary, &package, &detail, now)?;
         let mut full = ordinary.fork();
 

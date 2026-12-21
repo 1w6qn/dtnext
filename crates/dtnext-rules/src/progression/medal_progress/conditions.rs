@@ -17,6 +17,9 @@ pub(super) fn evaluate(
     now: i64,
 ) -> Option<Derived> {
     let template = def.template.as_str();
+    let counter = |state: &mut PlayerState, index| {
+        counter_progress(&ctx.baselines, state, template, param, param_num(param, index, 0))
+    };
     match template {
         "PassStageSome" => {
             let need = param_num(param, 0, 1);
@@ -40,10 +43,7 @@ pub(super) fn evaluate(
             if list.activity_owned && !ctx.editions.shares_stage_progress(raw) {
                 return None;
             }
-            let target = match param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok()) {
-                Some(value) if value > 0 => value,
-                _ => wanted.len() as i64,
-            };
+            let target = positive_param(param, 2).unwrap_or(wanted.len() as i64);
             let stages = ctx.stages.get_or_insert_with(|| load_stages(state));
             let progress = wanted
                 .iter()
@@ -70,19 +70,13 @@ pub(super) fn evaluate(
             Some(Derived::Progress { progress, target })
         }
         "CampaignsComplete" => {
-            let camp_id = param.first()?.as_str();
-            if camp_id.is_empty() {
-                return None;
-            }
+            let camp_id = required_param(param, 0)?;
             let kills = ctx.campaign_kills.get_or_insert_with(|| load_campaign_kills(state));
             Some(Derived::Flag(kills.get(camp_id).is_some_and(|&count| count >= CAMPAIGN_FULL_KILLS)))
         }
         "CharStoryUnlock" => {
-            let char_id = param.first()?.as_str();
-            let story_id = param.get(1)?.as_str();
-            if char_id.is_empty() || story_id.is_empty() {
-                return None;
-            }
+            let char_id = required_param(param, 0)?;
+            let story_id = required_param(param, 1)?;
             let stories = ctx.char_stories.get_or_insert_with(|| load_char_stories(state));
             Some(Derived::Flag(
                 stories.get(char_id).is_some_and(|ids| ids.contains(story_id)),
@@ -90,10 +84,7 @@ pub(super) fn evaluate(
         }
         "UnlockStoryGroup" => {
             // 目标取 InfoUnlockDatas 指定的剧情清单，新档尚无 medal.val。
-            let group = param.first()?.as_str();
-            if group.is_empty() {
-                return None;
-            }
+            let group = required_param(param, 0)?;
             let override_stories;
             let wanted = if def.params.first() == param.first() {
                 def.story_ids.as_deref()?
@@ -121,10 +112,7 @@ pub(super) fn evaluate(
         }
         "PassTower" => {
             // 类别 1 是无失误隐藏章，类别 0 才按困难标记区分。
-            let tower_id = param.first()?.as_str();
-            if tower_id.is_empty() {
-                return None;
-            }
+            let tower_id = required_param(param, 0)?;
             let hidden = param.get(1).map(String::as_str) == Some("1");
             let hard = param.get(2).map(String::as_str) == Some("1");
             if hidden {
@@ -188,12 +176,9 @@ pub(super) fn evaluate(
             })
         }
         "CrisisStageScoreSome" => {
-            let season_id = param.first()?.as_str();
-            let stages = param.get(1)?.as_str();
+            let season_id = required_param(param, 0)?;
+            let stages = required_param(param, 1)?;
             let threshold = param.get(3)?.trim().parse::<i64>().ok()?;
-            if season_id.is_empty() || stages.is_empty() {
-                return None;
-            }
             let &(permanent, temporary) = ctx.crisis_points
                 .get_or_insert_with(|| load_crisis_points(state))
                 .get(season_id)?;
@@ -210,40 +195,37 @@ pub(super) fn evaluate(
                 target: 1,
             })
         }
-        "RecruitCount" | "FullPotentialOverflow"
-        | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount" => {
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
+        "RecruitCount" | "FullPotentialOverflow" | "BuildingWorkshopSynthesisGroupByID"
+        | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount" => counter(state, 0),
+        "Rlv2KillWeather" | "Rlv2CopperDraw" | "Rlv2MoveByScrap" | "Rlv2TotemResonance"
+        | "Rlv2GainCapsule" | "Rlv2SpecialZoneEnter" | "CrisisUseAssist" | "CrisisV2UseAssist"
+        | "Sbv2PassRiftCount" => counter(state, 1),
+        "TotalSimpleTokenCount" | "Sbv2BattleFinishWithChar" => counter(state, 2),
+        "PassStageKilledTotal" => counter(state, 3),
+        "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar"
+            if param.first().is_some_and(|theme| theme == "rogue_4") =>
+        {
+            counter(state, match template {
+                "Rlv2PassZone" => 2,
+                "Rlv2FinishBattleWithSpecChar" => 3,
+                _ => 1,
+            })
         }
         "TotalCheckinCount" => {
             // showCount 仅用于兼容导入档，缺失时只计已记录的签到事件。
-            let target = param_num(param, 0, 0);
-            let Some(Derived::Progress { progress, .. }) =
-                counter_progress(&ctx.baselines, state, template, param, target)
-            else {
-                return None;
-            };
-            let shown = state
-                .get(&["checkIn", "showCount"])
-                .and_then(|value| value.as_i64())
-                .unwrap_or(0);
+            let Derived::Progress { progress, target } = counter(state, 0)? else { return None };
+            let shown = state.get_i64_or_zero(&["checkIn", "showCount"]);
             Some(Derived::Progress {
                 progress: progress.max(shown),
                 target,
             })
         }
         "BuildingGotFurnitureThemeCount" => {
-            let target = param_num(param, 0, 0);
-            if target <= 0 {
-                return None;
-            }
+            let target = positive_param(param, 0)?;
             let progress = *ctx
                 .completed_furniture_themes
                 .get_or_insert_with(|| furniture_theme_count(state, pkg));
             Some(Derived::Progress { progress, target })
-        }
-        "BuildingWorkshopSynthesisGroupByID" => {
-            // param = [不同配方种数目标, 配方族]；旧次数 counter 不能当作去重配方数。
-            counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
         }
         _ => evaluate_progress(pkg, ctx, state, template, param, now),
     }

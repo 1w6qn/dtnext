@@ -151,11 +151,7 @@ impl ShardWorker {
     pub(super) fn attach_reward_notices(
         &self, uid: &str, staged: &mut PlayerState, now: i64, reply: &mut ShardReply,
     ) -> Result<(), ShardError> {
-        let messages = self.reward_notices(uid, staged, now)?;
-        if !messages.is_empty() {
-            reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
-        }
-        Ok(())
+        reply.attach_pushes(self.reward_notices(uid, staged, now)?, true)
     }
 
     pub(super) fn commit_reward_request(
@@ -217,10 +213,7 @@ impl ShardWorker {
         move |player, package| {
             let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
             let mut reply = action(player, package)?;
-            let messages = notices.take(&mut player.player)?;
-            if !messages.is_empty() {
-                reply.bytes = crate::response_push::attach(&reply.bytes, messages, true)?.into();
-            }
+            reply.attach_pushes(notices.take(&mut player.player)?, true)?;
             Ok(reply)
         }
     }

@@ -81,9 +81,7 @@ pub(super) fn start(
     traps: &[String],
     battle_id: &str,
 ) -> RuleResult<Value> {
-    if content.stage(stage).is_none() || !stage_open(state, package, stage, now) {
-        return Err(RuleError::bad_request("前哨支点未开放"));
-    }
+    RuleError::reject_if(content.stage(stage).is_none() || !stage_open(state, package, stage, now), "前哨支点未开放")?;
     let tutorial = content.constants.str("TutorialStageId") == Some(stage);
     let mut operators = BTreeMap::new();
     let mut forms = BTreeSet::new();
@@ -364,9 +362,7 @@ fn actions(
     let mut skills = BTreeMap::<String, i64>::new();
     if let Some(rows) = stats["skillTrigStats"].as_array() {
         for row in rows {
-            let Some(class) = row["Key"]["charId"].as_str().and_then(profession) else {
-                continue;
-            };
+            let class = some_or!(row["Key"]["charId"].as_str().and_then(profession), continue);
             let count = row["Value"].i64_or_zero().max(0);
             let value = skills.entry(class).or_default();
             *value = value.saturating_add(count);
@@ -375,9 +371,7 @@ fn actions(
     let mut damage = BTreeMap::<String, i64>::new();
     if let Some(entries) = stats["charAdvancedStats"].as_object() {
         for (character, row) in entries {
-            let Some(class) = profession(character) else {
-                continue;
-            };
+            let class = some_or!(profession(character), continue);
             let count = row["outputDamageTotal"]
                 .as_f64()
                 .or_else(|| row["outputDamageTotal"].as_str()?.parse().ok())

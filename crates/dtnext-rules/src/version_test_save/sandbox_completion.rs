@@ -8,12 +8,8 @@ const V2: &str = "SANDBOX_V2";
 const V3: &str = "SANDBOX_V3";
 
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(root) = package.root_record(SANDBOX_TABLE, "clz_Torappu_SandboxPermTable") else {
-        return Ok(());
-    };
-    let Some(detail) = root.table("Detail") else {
-        return Ok(());
-    };
+    let root = some_or!(package.root_record(SANDBOX_TABLE, "clz_Torappu_SandboxPermTable"), return Ok(()));
+    let detail = some_or!(root.table("Detail"), return Ok(()));
     let is_open = |id: &str| {
         root.dict_record("BasicInfo", id)
             .and_then(|row| row.i64("TopicStartTime"))

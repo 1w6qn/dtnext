@@ -70,20 +70,11 @@ fn built_in_skin_owned(
     skin: Record<'_>,
     id: &str,
 ) -> bool {
-    let Some(base) = skin.str("CharId") else {
-        return false;
-    };
+    let base = some_or!(skin.str("CharId"), return false);
     let target = skin.nonempty_str("TmplId")
         .unwrap_or(base);
-    let Some(characters) = state
-        .get(&["troop", "chars"])
-        .and_then(|v| v.as_object().cloned())
-    else {
-        return false;
-    };
-    let Some(root) = package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable") else {
-        return false;
-    };
+    let characters = some_or!(state.get(&["troop", "chars"]).and_then(|v| v.as_object().cloned()), return false);
+    let root = some_or!(package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable"), return false);
     characters.values().any(|character| {
         if character.field_str("charId") != Some(base) {
             return false;
@@ -116,9 +107,7 @@ fn built_in_skin_owned(
 }
 
 fn owns_item(state: &mut PlayerState, package: &Package, ty: &str, id: &str, now: i64) -> bool {
-    let Some(record) = item_definition(package, ty, id) else {
-        return false;
-    };
+    let record = some_or!(item_definition(package, ty, id), return false);
     if !released(record, ty, now) {
         return false;
     }

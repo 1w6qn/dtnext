@@ -1,7 +1,8 @@
+use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use dtnext_data::List;
-use super::{buff_unlocked, current_theme, RLV2_TABLE};
+use super::{buff_unlocked, current_theme};
 
 const THEME: &str = "rogue_6";
 
@@ -29,7 +30,7 @@ pub(super) fn theme_data<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>
         THEME => "Rl06",
         _ => return None,
     };
-    let data = pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+    let data = pkg.rogue_root()?
         .table("CustomizeData")?.table(key)?;
     match theme {
         "rogue_1" | "rogue_2" | "rogue_3" => Some(data),
@@ -54,10 +55,8 @@ pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Ve
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
-    let Some(enroll) = node.nonempty_str("EnrollId") else {
-        return true;
-    };
-    pkg.record(RLV2_TABLE, "Details", theme)
+    let enroll = some_or!(node.nonempty_str("EnrollId"), return true);
+    pkg.rogue_detail(theme)
         .and_then(|detail| detail.dict_record("Enrolls", enroll))
         .and_then(|row| row.i64("EnrollTime"))
         .is_some_and(|start| now >= start)
@@ -79,9 +78,7 @@ fn front_reached(
     root_allowed: bool,
     require_all: bool,
 ) -> bool {
-    let Some(front) = node.list("FrontNodeId").filter(|front| !front.is_empty()) else {
-        return root_allowed;
-    };
+    let front = some_or!(node.list("FrontNodeId").filter(|front| !front.is_empty()), return root_allowed);
     let reached = |i| {
         front
             .str(i)
@@ -454,16 +451,10 @@ pub fn unlock_buff(
         return Ok(false);
     }
     let list = theme_developments(pkg, theme).or_internal("集成战略局外成长内容缺失")?;
-    let Some((id, node)) = nodes(list).find(|(id, _)| *id == buff_id) else {
-        return Ok(false);
-    };
-    let Some(cost) = growth_cost(theme, id, &node).filter(|_| open(pkg, theme, &node, now)) else {
-        return Ok(false);
-    };
+    let (id, node) = some_or!(nodes(list).find(|(id, _)| *id == buff_id), return Ok(false));
+    let cost = some_or!(growth_cost(theme, id, &node).filter(|_| open(pkg, theme, &node, now)), return Ok(false));
     let path = ["rlv2", "outer", theme, "buff"];
-    let Some(mut buff) = state.get(&path).filter(Value::is_object) else {
-        return Ok(false);
-    };
+    let mut buff = some_or!(state.get(&path).filter(Value::is_object), return Ok(false));
     let mut unlocked = buff
         .get("unlocked")
         .filter(|unlocked| unlocked.is_object())
@@ -474,8 +465,7 @@ pub fn unlock_buff(
         return Ok(false);
     }
     unlock_difficulty_links(list, &mut unlocked);
-    let require_all = pkg
-        .record(RLV2_TABLE, super::RLV2_DETAILS, theme)
+    let require_all = pkg.rogue_detail(theme)
         .and_then(|detail| detail.table("DetailConst"))
         .and_then(|constants| constants.bool("NeedAllFrontNode"))
         .unwrap_or(false);
@@ -492,7 +482,7 @@ pub fn unlock_buff(
     state.set_value(&path, buff)?;
     if theme == "rogue_2" {
         super::caerula_progress::sync_upgraded_bands(state, &unlocked)?;
-        if let Some(detail) = pkg.record(RLV2_TABLE, super::RLV2_DETAILS, theme) {
+        if let Some(detail) = pkg.rogue_detail(theme) {
             let path = &["rlv2", "outer", theme];
             let mut outer = state.get(path).unwrap_or_default();
             super::caerula_archive::project(state, &detail, &mut outer, now);

@@ -4,14 +4,20 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:dtnext-log"]
+
 [[bin]]
 name = "contract-gen"
 path = "src/main.rs"
+required-features = ["cli"]
 
 [dependencies]
-dtnext-log = { workspace = true, features = ["runtime"] }
+dtnext-log = { workspace = true, features = ["runtime"], optional = true }
 dtnext-json = { workspace = true }
 anyhow = { workspace = true }
-clap = { workspace = true }
+clap = { workspace = true, optional = true }
+sha2.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }

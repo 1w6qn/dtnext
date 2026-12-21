@@ -1,7 +1,8 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage) && playing(package, now) && sidestory::stage_valid(package, stage, now)
@@ -31,12 +32,8 @@ fn detail(package: &Package) -> Option<Record<'_>> {
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
     if !stage_belongs(&stage.stage_id) {
         return;
@@ -100,9 +97,7 @@ pub(crate) fn record_campaign(
     if !stage_open(package, stage, started_at) {
         return Ok(());
     }
-    let Some(constants) = detail(package).and_then(|row| row.table("ConstData")) else {
-        return Ok(());
-    };
+    let constants = some_or!(detail(package).and_then(|row| row.table("ConstData")), return Ok(()));
     if constants.str("CampaignStageId") != Some(stage)
         || !constants
             .i64("CampaignEnemyCnt")

@@ -13,6 +13,10 @@ struct Pending {
     assist: Option<Value>,
 }
 
+fn six_array(value: &Value) -> [i64; 6] {
+    std::array::from_fn(|index| value[index].i64_or_zero())
+}
+
 pub(in crate::game_modes::crisis) fn pending_current(tables: &CrisisTables, now: i64, value: &Value) -> bool {
     Pending::deserialize(value).is_ok_and(|pending| valid_pending(tables, now, &pending))
 }
@@ -54,40 +58,40 @@ pub fn v2_battle_start_live(
     let schedule = &tables.v2_schedule;
     RuleError::reject_if(!schedule.map_open(&info["mapStageDataMap"][map_id], now), "危机合约 V2 地图未开放")?;
 
-    let mut draft = state.fork();
-    v2_refresh(&mut draft, tables, now)?;
-    if draft.get_str(&["crisisV2", "current"]).as_deref() != Some(json_str(info, "seasonId")) {
-        return Err(RuleError::bad_request("危机合约 V2 需要先通关主线 2-10"));
-    }
-    discard_obsolete_pending(&mut draft, tables, now)?;
-    RuleError::reject_if(ext_get(&mut draft, &["crisis", "v1Pending"]).is_some(), "已有未结束的经典危机合约战斗")?;
-    let login_time = dtnext_rules_core::report::login_time_of(&mut draft);
-    if let Some(active) = ext_get(&mut draft, &["crisis", "v2Pending"]) {
-        RuleError::reject_if(json_i64(&active, "loginTime") == login_time, "已有未结束的危机合约 V2 战斗")?;
-    }
+    state.try_update(|draft| {
+        v2_refresh(draft, tables, now)?;
+        if draft.get_str(&["crisisV2", "current"]).as_deref() != Some(json_str(info, "seasonId")) {
+            return Err(RuleError::bad_request("危机合约 V2 需要先通关主线 2-10"));
+        }
+        discard_obsolete_pending(draft, tables, now)?;
+        RuleError::reject_if(ext_get(draft, &["crisis", "v1Pending"]).is_some(), "已有未结束的经典危机合约战斗")?;
+        let login_time = dtnext_rules_core::report::login_time_of(draft);
+        if let Some(active) = ext_get(draft, &["crisis", "v2Pending"]) {
+            RuleError::reject_if(json_i64(&active, "loginTime") == login_time, "已有未结束的危机合约 V2 战斗")?;
+        }
 
-    let season_id = json_str(info, "seasonId");
-    let mut root = read_crisis_v2(&mut draft);
-    let record = stage_record(ensure_v2_season(&mut root, season_id), map_id, permanent);
-    let detail = &info["mapDetailDataMap"][map_id];
-    let rune_slots = graph::selection(detail, record, rune_slots)?;
-    let squad = squad::capture(&mut draft, squad, assist)?;
-    squad::check_restrictions(detail, &rune_slots, &squad, assist, &tables.v2_professions)?;
-    let pending = Pending {
-        battle_id: battle_id.to_owned(),
-        season_id: season_id.to_owned(),
-        map_id: map_id.to_owned(),
-        ts: now,
-        login_time,
-        rune_slots,
-        squad,
-        assist: (!assist.is_null()).then(|| assist.clone()),
-    };
-    let pending = serde_json::to_value(pending)?;
-    ext_set(&mut draft, &["crisis", "v2Pending"], pending)?;
-    store_crisis_v2(&mut draft, &root)?;
-    *state = draft;
-    Ok(())
+        let season_id = json_str(info, "seasonId");
+        let mut root = read_crisis_v2(draft);
+        let record = stage_record(ensure_v2_season(&mut root, season_id), map_id, permanent);
+        let detail = &info["mapDetailDataMap"][map_id];
+        let rune_slots = graph::selection(detail, record, rune_slots)?;
+        let squad = squad::capture(draft, squad, assist)?;
+        squad::check_restrictions(detail, &rune_slots, &squad, assist, &tables.v2_professions)?;
+        let pending = Pending {
+            battle_id: battle_id.to_owned(),
+            season_id: season_id.to_owned(),
+            map_id: map_id.to_owned(),
+            ts: now,
+            login_time,
+            rune_slots,
+            squad,
+            assist: (!assist.is_null()).then(|| assist.clone()),
+        };
+        let pending = serde_json::to_value(pending)?;
+        ext_set(draft, &["crisis", "v2Pending"], pending)?;
+        store_crisis_v2(draft, &root)?;
+        Ok(())
+    })
 }
 
 fn report(data: &str, battle_id: &str, login_time: i64) -> RuleResult<Value> {
@@ -129,18 +133,18 @@ pub fn v2_battle_finish(
     let mut report = report(data, &pending.battle_id, pending.login_time)?;
     dtnext_rules_core::report::merge_activity_battle_stats(&mut report, battle_data);
     let stats = report.pointer("/battleData/stats");
-    let mut draft = state.fork();
-    let out = settle(&mut draft, package, tables, now, &pending, &report, stats)?;
-    ext_remove(&mut draft, &["crisis", "v2Pending"])?;
-    ext_set(
-        &mut draft,
-        &["crisis", "v2LastFinish"],
-        json!({
-            "battleId": pending.battle_id, "loginTime": pending.login_time, "outcome": out,
-        }),
-    )?;
-    *state = draft;
-    Ok(out)
+    state.try_update(|draft| {
+        let out = settle(draft, package, tables, now, &pending, &report, stats)?;
+        ext_remove(draft, &["crisis", "v2Pending"])?;
+        ext_set(
+            draft,
+            &["crisis", "v2LastFinish"],
+            json!({
+                "battleId": pending.battle_id, "loginTime": pending.login_time, "outcome": out,
+            }),
+        )?;
+        Ok(out)
+    })
 }
 
 fn settle(
@@ -175,7 +179,7 @@ fn settle(
     let mut out = CrisisV2Finish {
         map_id: map_id.clone(),
         rune_ids: scored.rune_ids.clone(),
-        score_record: six_array(record.get("scoreTotal")),
+        score_record: six_array(&record["scoreTotal"]),
         rune_count: [old_count, old_count],
         ts: now,
         ..Default::default()
@@ -191,14 +195,14 @@ fn settle(
     let total: i64 = scored.current.iter().sum();
     out.is_new_record = total > out.score_record.iter().sum::<i64>();
     if out.is_new_record {
-        record["scoreTotal"] = six_json(&scored.current);
+        record["scoreTotal"] = json!(scored.current);
     }
     if permanent {
-        let mut peaks = six_array(record.get("scoreSingle"));
+        let mut peaks = six_array(&record["scoreSingle"]);
         for (peak, score) in peaks.iter_mut().zip(scored.current) {
             *peak = (*peak).max(score);
         }
-        record["scoreSingle"] = six_json(&peaks);
+        record["scoreSingle"] = json!(peaks);
     }
 
     for slot in &pending.rune_slots {

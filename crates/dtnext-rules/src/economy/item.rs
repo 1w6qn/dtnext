@@ -44,13 +44,13 @@ pub fn use_items(
     now: i64,
     requests: &[UseItemRequest],
 ) -> RuleResult<UseItemOutcome> {
-    let mut next = state.fork();
-    let mut outcome = UseItemOutcome::default();
-    for req in requests {
-        apply_use_item(pkg, &mut next, now, req, &mut outcome)?;
-    }
-    *state = next;
-    Ok(outcome)
+    state.try_update(|next| {
+        let mut outcome = UseItemOutcome::default();
+        for req in requests {
+            apply_use_item(pkg, next, now, req, &mut outcome)?;
+        }
+        Ok(outcome)
+    })
 }
 
 fn apply_use_item(

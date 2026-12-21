@@ -492,11 +492,8 @@ impl ShardWorker {
         messages.extend(newly_unlocked.map(|id| serde_json::json!({
             "path": "unlockMailCollection", "payload": { "collectionId": id },
         })));
-        let bytes = if messages.is_empty() {
-            encoded
-        } else {
-            crate::response_push::attach(&encoded, messages, true)?
-        };
+        let mut reply = ShardReply::plain(encoded);
+        reply.attach_pushes(messages, true)?;
         let rows = if matches!(kind, MailReplyKind::Remove) {
             inbox_rows(uid, inbox)?
         } else if let Some(mut receipts) = self.mail_claim_receipts(uid)? {
@@ -522,7 +519,7 @@ impl ShardWorker {
             items = outcome.items.len(),
             "mail transaction committed"
         );
-        Ok(ShardReply::plain(bytes))
+        Ok(reply)
     }
 
     pub(super) fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {

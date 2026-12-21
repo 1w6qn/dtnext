@@ -401,28 +401,28 @@ pub fn buy_v2(
     count: i64,
     perm: Option<i64>,
 ) -> RuleResult<Vec<Value>> {
-    let mut next = state.fork();
-    refresh_v2_progress(&mut next, tables, now)?;
-    let catalog = &tables.shop.v2_permanent;
-    let items = if let Some(group) = catalog
-        .progress
-        .iter()
-        .find(|group| group.progress_id == good_id || group.good_id == good_id)
-    {
-        RuleError::reject_if(count != 1 || perm.is_some_and(|flag| flag != 0 && flag != 1), "危机合约V2阶梯商品每次只能兑换一档")?;
-        let package = package
-            .filter(|package| catalog.progress_open(tables, now) && group.supported(package))
-            .or_bad_request("危机合约V2阶梯商品未开放或缺少内容包")?;
-        buy_progress(&mut next, package, now, group)?
-    } else {
-        buy(&mut next, package, tables, now, true, good_id, count, perm)?
-            .items
+    state.try_update(|next| {
+        refresh_v2_progress(next, tables, now)?;
+        let catalog = &tables.shop.v2_permanent;
+        let items = if let Some(group) = catalog
+            .progress
             .iter()
-            .map(|item| json!({"id": item.id, "count": item.count, "type": item.ty}))
-            .collect()
-    };
-    *state = next;
-    Ok(items)
+            .find(|group| group.progress_id == good_id || group.good_id == good_id)
+        {
+            RuleError::reject_if(count != 1 || perm.is_some_and(|flag| flag != 0 && flag != 1), "危机合约V2阶梯商品每次只能兑换一档")?;
+            let package = package
+                .filter(|package| catalog.progress_open(tables, now) && group.supported(package))
+                .or_bad_request("危机合约V2阶梯商品未开放或缺少内容包")?;
+            buy_progress(next, package, now, group)?
+        } else {
+            buy(next, package, tables, now, true, good_id, count, perm)?
+                .items
+                .iter()
+                .map(|item| json!({"id": item.id, "count": item.count, "type": item.ty}))
+                .collect()
+        };
+        Ok(items)
+    })
 }
 
 fn buy_progress(

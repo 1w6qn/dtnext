@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];
@@ -115,9 +116,7 @@ pub(in crate::rlv2) fn prepare_nodes(
         if effect.text("id").as_deref() != Some(CACHE) {
             continue;
         }
-        let Some(types) = effect.text("node") else {
-            continue;
-        };
+        let types = some_or!(effect.text("node"), continue);
         let candidates: Vec<_> = nodes
             .iter()
             .filter_map(|(id, node)| {
@@ -150,7 +149,7 @@ pub(in crate::rlv2) fn enter_floor(
     zone_id: &str,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     let mut pushes = Vec::new();
     for (slot, id, effect) in active_entries(pkg, current, "zone_into_reward") {
         let reward = effect.text("id").unwrap_or_default();
@@ -285,9 +284,7 @@ pub(in crate::rlv2) fn finish_cache(
 ) -> RuleResult<bool> {
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let position = &player["cursor"]["position"];
-    let Some((x, y)) = position["x"].as_i64().zip(position["y"].as_i64()) else {
-        return Ok(false);
-    };
+    let (x, y) = some_or!(position["x"].as_i64().zip(position["y"].as_i64()), return Ok(false));
     let id = (x * 100 + y).to_string();
     let path = ["rlv2", "run", "relicCache", &zone, &id];
     if crate::ext::ext_get_i64(state, &path).is_some() {
@@ -327,7 +324,7 @@ fn layer_reward(
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     for (index, effect) in relic_buffs(pkg, THEME, id)
         .unwrap_or_default()
         .into_iter()
@@ -339,9 +336,7 @@ fn layer_reward(
         {
             continue;
         }
-        let Some(reward) = effect.text("id") else {
-            continue;
-        };
+        let reward = some_or!(effect.text("id"), continue);
         let path = ["rlv2", "run", "relicLayerRewards", id, &index.to_string()];
         let count = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
         if count >= positive(&effect, "limit").max(1) {
@@ -533,9 +528,7 @@ pub(in crate::rlv2) fn battle_drops(
         _ if kind == 1 => Some(("node_battle_normal", 1, 0.30)),
         _ => None,
     };
-    let Some((code, base_count, probability)) = pool else {
-        return;
-    };
+    let (code, base_count, probability) = some_or!(pool, return);
     let salt = format!("battle-relic|{battle_id}");
     if SeededRng::new(seed(now, THEME, &format!("{salt}|chance"))).next_f64() >= probability {
         return;

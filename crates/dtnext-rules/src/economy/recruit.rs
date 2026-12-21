@@ -103,59 +103,30 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     let mut name2tag: BTreeMap<String, i64> = BTreeMap::new();
     let mut rarity_table = BTreeMap::new();
     let mut special_table = BTreeMap::new();
-    let mut recruitable = BTreeMap::new();
     let root = package.root_record(GACHA_TABLE, GACHA_CLASS).or_bad_request("内容包缺少公开招募配置")?;
-    if let Some(tags) = root.list(GACHA_TAGS) {
-        for tag in tags.records() {
-            let Some(id) = tag.i64("TagId") else {
-                continue;
-            };
-            // 内容包末尾两项是男性/女性干员标签，不参与公开招募。
-            if id == 1012 || id == 1013 {
-                continue;
-            }
-            let Some(name) = tag.str("TagName") else {
-                continue;
-            };
+    for tag in root.records(GACHA_TAGS) {
+        let id = some_or!(tag.i64("TagId"), continue);
+        // 男性和女性干员标签不参与公开招募。
+        if !matches!(id, 1012 | 1013) {
+            let name = some_or!(tag.str("TagName"), continue);
             tag_ids.insert(id);
-            name2tag.insert(name.to_string(), id);
+            name2tag.insert(name.to_owned(), id);
         }
     }
-    if let Some(entries) = root.list(GACHA_RARITY_TABLE) {
-        for entry in entries.records() {
-            let Some(minutes) = entry.i64("Key") else {
-                continue;
-            };
-            let Some(value) = entry.table("Value") else {
-                continue;
-            };
-            let start = value.i64_or_zero("RarityStart");
-            let end = value.i64_or_zero("RarityEnd");
-            rarity_table.insert(minutes, (start, end));
+    for entry in root.records(GACHA_RARITY_TABLE) {
+        let minutes = some_or!(entry.i64("Key"), continue);
+        let value = some_or!(entry.table("Value"), continue);
+        rarity_table.insert(minutes, (value.i64_or_zero("RarityStart"), value.i64_or_zero("RarityEnd")));
+    }
+    for entry in root.records(GACHA_SPECIAL_TABLE) {
+        let tag = some_or!(entry.i64("Key"), continue);
+        let list = some_or!(entry.list("Value"), continue);
+        let rarities: Vec<_> = (0..list.len()).filter_map(|index| list.i64(index)).collect();
+        if !rarities.is_empty() {
+            special_table.insert(tag, rarities);
         }
     }
-    if let Some(entries) = root.list(GACHA_SPECIAL_TABLE) {
-        for entry in entries.records() {
-            let Some(tag) = entry.i64("Key") else {
-                continue;
-            };
-            let mut rarities = Vec::new();
-            if let Some(list) = entry.list("Value") {
-                for item in 0..list.len() {
-                    if let Some(value) = list.i64(item) {
-                        rarities.push(value);
-                    }
-                }
-            }
-            if !rarities.is_empty() {
-                special_table.insert(tag, rarities);
-            }
-        }
-    }
-    if let Some(detail) = root.str(GACHA_DETAIL) {
-        recruitable = parse_recruitable(detail);
-    }
-
+    let recruitable = root.str(GACHA_DETAIL).map(parse_recruitable).unwrap_or_default();
     let mut chars = Vec::new();
     let mut by_rarity: Vec<Vec<usize>> = vec![Vec::new(); 6];
     let mut keys = package
@@ -167,9 +138,7 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
         if !char_id.starts_with("char_") {
             continue;
         }
-        let Some(record) = package.record(CHARACTER_TABLE, CHARACTERS, &char_id) else {
-            continue;
-        };
+        let record = some_or!(package.record(CHARACTER_TABLE, CHARACTERS, &char_id), continue);
         // 招募说明文本用的是客户端本地化名（中文），机器人/联动干员则是英文名；
         // 因此同时接受 Name 与 Appellation 两种键。
         if record.bool("IsNotObtainable") == Some(true) {
@@ -185,37 +154,27 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
         if !matched || !(0..=5).contains(&rarity) {
             continue;
         }
-        let mut tags: Vec<i64> = Vec::new();
+        let mut tags = Vec::new();
+        let mut add_tag = |tag| {
+            if !tags.contains(&tag) { tags.push(tag); }
+        };
         if let Some(list) = record.list("TagList") {
-            for index in 0..list.len() {
-                let Some(name) = list.str(index) else {
-                    continue;
-                };
-                if let Some(tag) = name2tag.get(name) {
-                    if !tags.contains(tag) {
-                        tags.push(*tag);
-                    }
-                }
+            for tag in (0..list.len()).filter_map(|i| name2tag.get(list.str(i)?)) {
+                add_tag(*tag);
             }
         }
-        if rarity == 5 && !tags.contains(&11) {
-            tags.push(11);
-        }
-        if rarity == 4 && !tags.contains(&14) {
-            tags.push(14);
-        }
-        match record.i64("Position") {
-            Some(1) if !tags.contains(&9) => tags.push(9),
-            Some(2) if !tags.contains(&10) => tags.push(10),
+        match rarity {
+            5 => add_tag(11),
+            4 => add_tag(14),
             _ => {}
         }
-        if let Some(profession) = record
-            .i64("Profession")
-            .and_then(profession_tag)
-        {
-            if !tags.contains(&profession) {
-                tags.push(profession);
-            }
+        match record.i64("Position") {
+            Some(1) => add_tag(9),
+            Some(2) => add_tag(10),
+            _ => {}
+        }
+        if let Some(tag) = record.i64("Profession").and_then(profession_tag) {
+            add_tag(tag);
         }
         let index = chars.len();
         chars.push(RecruitChar { char_id, tags });
@@ -408,59 +367,30 @@ fn generate_valid_tags(
     Ok((picked.char_id.clone(), dropped))
 }
 
-fn slot_field(slot_id: i64, field: &str) -> (String, String) {
-    (slot_id.to_string(), field.to_string())
-}
-
 fn read_slot_i64(state: &mut PlayerState, slot_id: i64, field: &str) -> Option<i64> {
-    let (key, field) = slot_field(slot_id, field);
-    state.get_i64(&["recruit", "normal", "slots", key.as_str(), field.as_str()])
+    state.get_i64(&["recruit", "normal", "slots", &slot_id.to_string(), field])
 }
 
 fn write_slot_i64(state: &mut PlayerState, slot_id: i64, field: &str, value: i64) -> RuleResult<bool> {
-    let (key, field) = slot_field(slot_id, field);
-    Ok(state.set_i64(
-        &["recruit", "normal", "slots", key.as_str(), field.as_str()],
-        value,
-    )?)
+    Ok(state.set_i64(&["recruit", "normal", "slots", &slot_id.to_string(), field], value)?)
 }
 
-fn write_slot_value(
-    state: &mut PlayerState,
-    slot_id: i64,
-    field: &str,
-    value: Value,
-) -> RuleResult<bool> {
-    let (key, field) = slot_field(slot_id, field);
-    Ok(state.set_value(
-        &["recruit", "normal", "slots", key.as_str(), field.as_str()],
-        value,
-    )?)
+fn write_slot_value(state: &mut PlayerState, slot_id: i64, field: &str, value: Value) -> RuleResult<bool> {
+    Ok(state.set_value(&["recruit", "normal", "slots", &slot_id.to_string(), field], value)?)
 }
 
 fn slot_exists(state: &mut PlayerState, slot_id: i64) -> bool {
-    let (key, _) = slot_field(slot_id, "");
-    state.contains(&["recruit", "normal", "slots", key.as_str()])
+    state.contains(&["recruit", "normal", "slots", &slot_id.to_string()])
 }
 
 fn read_slot_tags(state: &mut PlayerState, slot_id: i64) -> Vec<i64> {
-    let (key, field) = slot_field(slot_id, "tags");
-    state
-        .get(&["recruit", "normal", "slots", key.as_str(), field.as_str()])
-        .and_then(|value| value.as_array().cloned())
-        .map(|items| items.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default()
+    state.get(&["recruit", "normal", "slots", &slot_id.to_string(), "tags"])
+        .unwrap_or_default().array_items().filter_map(Value::as_i64).collect()
 }
 
 fn read_select_tags(state: &mut PlayerState, slot_id: i64) -> Vec<i64> {
-    let key = slot_id.to_string();
-    state
-        .get(&["recruit", "normal", "slots", &key, "selectTags"])
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|item| item.field_i64("tagId"))
-        .collect()
+    state.get(&["recruit", "normal", "slots", &slot_id.to_string(), "selectTags"])
+        .unwrap_or_default().array_items().filter_map(|item| item.field_i64("tagId")).collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -478,9 +408,7 @@ fn planned_selection(state: &mut PlayerState, slot_id: i64) -> RuleResult<Option
 }
 
 fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> RuleResult<bool> {
-    let Some(selection) = planned_selection(state, slot_id)? else {
-        return Ok(false);
-    };
+    let selection = some_or!(planned_selection(state, slot_id)?, return Ok(false));
     let tags: Vec<_> = read_select_tags(state, slot_id)
         .into_iter()
         .map(|tag| json!({ "tagId": tag, "pick": i64::from(!selection.filter_tags.contains(&tag)) }))
@@ -494,15 +422,28 @@ fn complete_normal_slot(state: &mut PlayerState, slot_id: i64) -> RuleResult<boo
 }
 
 fn write_empty_slot(state: &mut PlayerState, slot_id: i64, tags: &[i64]) -> RuleResult<bool> {
+    let cleared = crate::ext::ext_remove(state, &["recruit", "normalSelections", &slot_id.to_string()])?;
+    Ok(write_slot(state, slot_id, tags, Vec::new(), None)? | cleared)
+}
+
+fn write_slot(
+    state: &mut PlayerState, slot_id: i64, tags: &[i64], selected: Vec<Value>, timing: Option<(i64, i64)>,
+) -> RuleResult<bool> {
+    let (status, start, duration, finish) = match timing {
+        Some((start, duration)) => (2, start, duration, start.saturating_add(duration)),
+        None => (1, -1, -1, -1),
+    };
+    let key = slot_id.to_string();
+    let path = |field: &'static str| ["recruit", "normal", "slots", key.as_str(), field];
     let mut changed = false;
-    changed |= crate::ext::ext_remove(state, &["recruit", "normalSelections", &slot_id.to_string()])?;
-    changed |= write_slot_i64(state, slot_id, "state", 1)?;
-    changed |= write_slot_i64(state, slot_id, "startTs", -1)?;
-    changed |= write_slot_i64(state, slot_id, "maxFinishTs", -1)?;
-    changed |= write_slot_i64(state, slot_id, "realFinishTs", -1)?;
-    changed |= write_slot_i64(state, slot_id, "durationInSec", -1)?;
-    changed |= write_slot_value(state, slot_id, "selectTags", json!([]))?;
-    changed |= write_slot_value(state, slot_id, "tags", json!(tags))?;
+    for (field, value) in [
+        ("state", status), ("startTs", start), ("maxFinishTs", finish),
+        ("realFinishTs", finish), ("durationInSec", duration),
+    ] {
+        changed |= state.set_i64(&path(field), value)?;
+    }
+    changed |= state.set_value(&path("selectTags"), Value::Array(selected))?;
+    changed |= state.set_value(&path("tags"), json!(tags))?;
     Ok(changed)
 }
 
@@ -557,12 +498,9 @@ pub fn cancel_normal_gacha(
 ) -> RuleResult<Vec<i64>> {
     check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
-    if read_slot_i64(state, slot_id, "state") == Some(3) {
-        complete_normal_slot(state, slot_id)?;
-        return Ok(read_slot_tags(state, slot_id));
-    }
-    RuleError::reject_if(finish_at < 0 || now < 0, "招募槽位时间无效")?;
-    if finish_at <= now {
+    let complete = read_slot_i64(state, slot_id, "state") == Some(3);
+    RuleError::reject_if(!complete && (finish_at < 0 || now < 0), "招募槽位时间无效")?;
+    if complete || finish_at <= now {
         complete_normal_slot(state, slot_id)?;
         return Ok(read_slot_tags(state, slot_id));
     }
@@ -579,12 +517,8 @@ fn completed_hire_slot_level(slot: &Value) -> i64 {
 }
 
 fn hire_room_level(state: &mut PlayerState) -> i64 {
-    let Some(slots) = state.get(&["building", "roomSlots"]) else {
-        return 0;
-    };
-    let Some(map) = slots.as_object() else {
-        return 0;
-    };
+    let slots = some_or!(state.get(&["building", "roomSlots"]), return 0);
+    let map = some_or!(slots.as_object(), return 0);
     map.values().map(completed_hire_slot_level).max().unwrap_or(0)
 }
 
@@ -724,13 +658,7 @@ pub fn normal_gacha(
         .iter()
         .map(|tag| json!({ "tagId": tag, "pick": 0 }))
         .collect();
-    write_slot_i64(state, slot_id, "state", 2)?;
-    write_slot_i64(state, slot_id, "startTs", now)?;
-    write_slot_i64(state, slot_id, "maxFinishTs", now.saturating_add(duration))?;
-    write_slot_i64(state, slot_id, "realFinishTs", now.saturating_add(duration))?;
-    write_slot_i64(state, slot_id, "durationInSec", duration)?;
-    write_slot_value(state, slot_id, "selectTags", Value::Array(select))?;
-    write_slot_value(state, slot_id, "tags", json!(tags))?;
+    write_slot(state, slot_id, &tags, select, Some((now, duration)))?;
     crate::ext::ext_write(
         state,
         &["recruit", "normalSelections", &slot_id.to_string()],
@@ -784,9 +712,6 @@ pub fn finish_normal_gacha(
     seed: u64,
 ) -> RuleResult<FinishOutcome> {
     check_slot_state(state, slot_id, &[2, 3])?;
-    if !slot_exists(state, slot_id) {
-        return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
-    }
     let start_ts = read_slot_i64(state, slot_id, "startTs").unwrap_or(-1);
     let duration = read_slot_i64(state, slot_id, "durationInSec").unwrap_or(-1);
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
@@ -857,16 +782,12 @@ fn refresh_normal_tags_impl(
     seed: u64,
 ) -> RuleResult<RefreshOutcome> {
     let unchanged = RefreshOutcome { stock: None, recruit_only: None };
-    let Some(mut rooms) = state.object_keys(&["building", "rooms", "HIRE"]) else {
-        return Ok(unchanged);
-    };
+    let mut rooms = some_or!(state.object_keys(&["building", "rooms", "HIRE"]), return Ok(unchanged));
     rooms.sort();
     let mut staffed_room = None;
     let mut completed_room = None;
     for room in rooms {
-        let Some(slot) = state.get(&["building", "roomSlots", room.as_str()]) else {
-            continue;
-        };
+        let slot = some_or!(state.get(&["building", "roomSlots", room.as_str()]), continue);
         let staffed = slot["charInstIds"]
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item.as_i64().is_some_and(|id| id > 0)));
@@ -879,9 +800,7 @@ fn refresh_normal_tags_impl(
         }
     }
     // 旧导入可能有多间 HIRE：原驻员房仍优先，空房只提供已赚库存的后备入口。
-    let Some(room) = staffed_room.or(completed_room) else {
-        return Ok(unchanged);
-    };
+    let room = some_or!(staffed_room.or(completed_room), return Ok(unchanged));
     let stock_path = ["building", "rooms", "HIRE", room.as_str(), "refreshCount"];
     let current = state.get_i64_or_zero(&stock_path);
     if current <= 0 {

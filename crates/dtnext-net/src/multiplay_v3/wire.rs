@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncRead;
 
 use super::room::{Card, Member, Room, Scene};
-use crate::autochess::codec::{self, Frame, Reader, SceneInfo, Writer};
+use crate::autochess::codec::{self, wire_requests, Frame, Reader, SceneInfo, Writer};
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_MOVES: usize = 64;
@@ -14,44 +14,42 @@ pub(super) fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid MultiplayV3 message")
 }
 
-#[derive(Debug)]
-pub(super) enum Message {
-    Heartbeat(Vec<u8>),
-    Join {
-        uid: String,
-        target: String,
-        token: String,
-        battle: bool,
-    },
-    Leave,
-    ShowReady(bool),
-    Chat(String, String),
-    Verify2Chat(u8, String),
-    Kick(String),
-    Pick(i32, bool),
-    Confirm(Vec<Choice>, bool),
-    SquadReady(bool),
-    ChooseStage(i8, String),
-    ChoosePos(i8),
-    RoomReady(bool),
-    NameCard(String),
-    Slot(i32, bool),
-    Reverse(bool),
-    Like(String),
-    Continue,
-    Ready,
-    Quit,
-    Settle(Settlement),
-    End,
-    Action(Vec<Vec<u8>>),
-    Step,
-    Check(i32, u32, i32),
-    History(u32),
-    Mark(Vec<u8>),
-    Verify2Mark(u8, i32, i32),
-    Pause(i8),
-    Status,
-    Unknown,
+wire_requests! {
+    #[derive(Debug)]
+    pub(super) enum Message {
+        103 => Ready,
+        105 => Quit,
+        109 => End,
+        113 => Step,
+        115 => Check(i32, u32, i32),
+        117 => History(u32),
+        211 => Pause(i8),
+        215 => Status,
+        603 => Leave,
+        605 => ShowReady(bool),
+        615 => Chat(String, String),
+        617 => Kick(String),
+        619 => Pick(i32, bool),
+        623 => SquadReady(bool),
+        625 => ChooseStage(i8, String),
+        627 => ChoosePos(i8),
+        629 => RoomReady(bool),
+        631 => NameCard(String),
+        635 => Slot(i32, bool),
+        637 => Reverse(bool),
+        639 => Like(String),
+        641 => Continue,
+        ;
+        Heartbeat(Vec<u8>),
+        Join { uid: String, target: String, token: String, battle: bool },
+        Verify2Chat(u8, String),
+        Confirm(Vec<Choice>, bool),
+        Settle(Settlement),
+        Action(Vec<Vec<u8>>),
+        Mark(Vec<u8>),
+        Verify2Mark(u8, i32, i32),
+        Unknown,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -113,8 +111,6 @@ impl Message {
                 token: string(&mut input)?,
                 battle: frame.message_id == 101,
             },
-            103 => Self::Ready,
-            105 => Self::Quit,
             107 => Self::Settle(Settlement {
                 result: input.read_u8()?,
                 checksum: input.read_u32()?,
@@ -123,9 +119,7 @@ impl Message {
                 result_info: dtnext_json::from_str(input.read_string2()?).unwrap_or(Value::Null),
                 battle_stats: decode_stats(input.read_string2()?).unwrap_or(Value::Null),
             }),
-            109 => Self::End,
-            111 => Self::Action(bounded_list(&mut input, MAX_MOVES, |input| {
-                let before = input.remaining();
+            111 => Self::Action(input.read_actions(MAX_MOVES, invalid, |input| {
                 input.read_u8()?;
                 let kind = input.read_u8()?;
                 let parameters = input.read_u16()?;
@@ -144,23 +138,13 @@ impl Message {
                     (1..=5, 0) => {}
                     _ => return Err(invalid()),
                 }
-                Ok(before[..before.len() - input.remaining().len()].to_vec())
+                Ok(())
             })?),
-            113 => Self::Step,
-            115 => Self::Check(input.read_i32()?, input.read_u32()?, input.read_i32()?),
-            117 => Self::History(input.read_u32()?),
             119 if verify2 => Self::Verify2Mark(input.read_u8()?, input.read_i32()?, input.read_i32()?),
             119 => return Ok(Self::Mark(read_mark(frame.body)?)),
-            211 => Self::Pause(input.read_i8()?),
-            215 => Self::Status,
-            603 => Self::Leave,
-            605 => Self::ShowReady(input.read_bool()?),
             615 if verify2 => Self::Verify2Chat(input.read_u8()?, string(&mut input)?),
-            615 => Self::Chat(string(&mut input)?, string(&mut input)?),
-            617 => Self::Kick(string(&mut input)?),
-            619 => Self::Pick(input.read_i32()?, input.read_bool()?),
             621 => Self::Confirm(
-                bounded_list(&mut input, 24, |input| {
+                input.read_bounded_list2(24, invalid, |input| {
                     Ok(Choice {
                         id: input.read_i32()?,
                         skill: input.read_i32()?,
@@ -169,32 +153,12 @@ impl Message {
                 })?,
                 input.read_bool()?,
             ),
-            623 => Self::SquadReady(input.read_bool()?),
-            625 => Self::ChooseStage(input.read_i8()?, string(&mut input)?),
-            627 => Self::ChoosePos(input.read_i8()?),
-            629 => Self::RoomReady(input.read_bool()?),
-            631 => Self::NameCard(string(&mut input)?),
-            635 => Self::Slot(input.read_i32()?, input.read_bool()?),
-            637 if !verify2 => Self::Reverse(input.read_bool()?),
-            639 if !verify2 => Self::Like(string(&mut input)?),
-            641 if !verify2 => Self::Continue,
-            _ => return Ok(Self::Unknown),
+            637 | 639 | 641 if verify2 => return Ok(Self::Unknown),
+            id => return Ok(Self::parse(id, &frame.body, verify2)?.unwrap_or(Self::Unknown)),
         };
         input.finish()?;
         Ok(message)
     }
-}
-
-fn bounded_list<T>(
-    input: &mut Reader<'_>,
-    limit: usize,
-    mut read: impl FnMut(&mut Reader<'_>) -> io::Result<T>,
-) -> io::Result<Vec<T>> {
-    let count = usize::from(input.read_u16()?);
-    if count > limit {
-        return Err(invalid());
-    }
-    (0..count).map(|_| read(input)).collect()
 }
 
 fn read_mark(body: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -485,23 +449,8 @@ pub(super) fn settled(result: u8, start: i64, end: i64) -> Frame {
 
 pub(super) fn step(sequence: u32, ms: u32, movements: &[Vec<u8>]) -> io::Result<Frame> {
     let mut out = Writer::new();
-    out.write_u32(sequence)
-        .write_u32(ms)
-        .write_list2(movements, |out, movement| {
-            out.write_bytes(movement);
-            Ok(())
-        })?
-        .write_i32(-1);
+    out.write_step(sequence, ms, movements, -1)?;
     Ok(out.into_frame(114))
-}
-
-pub(super) fn history(steps: &[&Frame]) -> io::Result<Frame> {
-    let mut out = Writer::new();
-    out.write_list2(steps, |out, step| {
-        out.write_bytes(&step.body);
-        Ok(())
-    })?;
-    Ok(out.into_frame(118))
 }
 
 pub(super) fn string<'a>(value: &'a Value, key: &str) -> &'a str {

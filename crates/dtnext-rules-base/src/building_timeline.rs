@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -5,6 +6,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::{next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormula, TradingConstants};
+use crate::manufacture::path as slot_field;
+use crate::trading::{tr_next_path, tr_path};
 
 mod activation;
 pub use activation::{ActivationFlag, CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, BUILDING_ELAPSED_SKILL_DATA_FIXES};
@@ -83,115 +86,55 @@ pub fn refresh_events(
     ts: i64,
     package: Option<&Package>,
 ) -> Result<()> {
-    let Some(room_types) = player.object_keys(&["building", "rooms"]) else {
-        return Ok(());
-    };
-    let mut updates: Vec<(Vec<String>, i64)> = Vec::new();
-    let mut future_cwts: Vec<i64> = Vec::new();
+    let room_types = some_or!(player.object_keys(&["building", "rooms"]), return Ok(()));
+    let mut updates = Vec::new();
+    let mut target = next_daily_boundary(ts);
     for rtype in room_types {
-        let Some(slot_keys) = player.object_keys(&["building", "rooms", rtype.as_str()]) else {
-            continue;
-        };
-        for slot_id in slot_keys {
-            if rtype == "RECYCLE" && crate::recycle::enabled(player) {
-                if let Some(next) = player
-                    .get_i64(&["building", "rooms", "RECYCLE", &slot_id, "completeWorkTime"])
-                    .filter(|next| *next > ts)
-                {
-                    future_cwts.push(next);
-                }
-                continue;
-            }
-            if rtype == "MANUFACTURE" {
-                if let Some((next, _)) = tick_manufacture(player, formulas, &slot_id, ts)?
-                {
-                    if player.get_i64(&slot_field(&slot_id, "completeWorkTime")) != Some(next) {
-                        updates.push((cwt_path(&rtype, &slot_id), next));
-                    }
-                    if next > ts {
-                        future_cwts.push(next);
+        for slot in player.object_keys(&["building", "rooms", &rtype]).unwrap_or_default() {
+            let path = ["building", "rooms", &rtype, &slot, "completeWorkTime"];
+            let projected = match rtype.as_str() {
+                "RECYCLE" if crate::recycle::enabled(player) => {
+                    if let Some(next) = player.get_i64(&path).filter(|next| *next > ts) {
+                        target = target.min(next);
                     }
                     continue;
                 }
-            }
-            if rtype == "TRADING"
-                && player.get_i64(&["building", "rooms", "TRADING", &slot_id, "state"]) == Some(1)
-            {
-                let level = player
-                    .get_i64(&["building", "roomSlots", &slot_id, "level"])
-                    .unwrap_or(1);
-                let limit = player
-                    .get_i64(&["building", "rooms", "TRADING", &slot_id, "stockLimit"])
-                    .unwrap_or_else(|| trading.order_limit(level))
-                    .max(1);
-                let full = player
-                    .array_len(&["building", "rooms", "TRADING", &slot_id, "stock"])
-                    .is_some_and(|len| len as i64 >= limit);
-                // 满单只停倒计时，腾出空位后仍从原有订单进度继续。
-                let timeline_exists = player
-                    .get_i64(&["building", "rooms", "TRADING", &slot_id, "next", "maxPoint"])
-                    .is_some_and(|max| max > 0);
-                if timeline_exists {
-                    let speed = 1.0
-                        + player
-                            .get_f64(&["building", "rooms", "TRADING", &slot_id, "buff", "speed"])
-                            .unwrap_or(0.0);
-                    let speed =
-                        crate::trading::current_order_rate(player, &slot_id, speed - 1.0);
-                    player.set_f64(
-                        &["building", "rooms", "TRADING", &slot_id, "next", "speed"],
-                        speed,
-                    )?;
+                "MANUFACTURE" => tick_manufacture(player, formulas, &slot, ts)?.map(|(next, _)| next),
+                "TRADING" if player.get_i64(&tr_path(&slot, "state")) == Some(1) => {
+                    let level = player.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(1);
+                    let limit = player.get_i64(&tr_path(&slot, "stockLimit"))
+                        .unwrap_or_else(|| trading.order_limit(level)).max(1);
+                    let full = player.array_len(&tr_path(&slot, "stock")).is_some_and(|len| len as i64 >= limit);
+                    if player.get_i64(&tr_next_path(&slot, "maxPoint")).is_some_and(|max| max > 0) {
+                        let speed = 1.0 + player.get_f64(&["building", "rooms", "TRADING", &slot, "buff", "speed"])
+                            .unwrap_or_default();
+                        let speed = crate::trading::current_order_rate(player, &slot, speed - 1.0);
+                        player.set_f64(&tr_next_path(&slot, "speed"), speed)?;
+                    }
+                    // 满单只停倒计时，腾出空位后仍从原有订单进度继续。
+                    Some(if full { NO_COUNTDOWN } else { refreshed_cwt(player, &rtype, &slot, ts) })
                 }
-                let next = if full {
-                    NO_COUNTDOWN
-                } else {
-                    refreshed_cwt(player, &rtype, &slot_id, ts)
-                };
-                if player.get_i64(&["building", "rooms", "TRADING", &slot_id, "completeWorkTime"])
-                    != Some(next)
-                {
-                    updates.push((cwt_path(&rtype, &slot_id), next));
-                }
-                if next > ts {
-                    future_cwts.push(next);
-                }
-                continue;
-            }
-            let cwt = player.get_i64(&[
-                "building",
-                "rooms",
-                rtype.as_str(),
-                slot_id.as_str(),
-                "completeWorkTime",
-            ]);
-            let Some(cwt) = cwt else {
-                continue;
+                _ => None,
             };
-            if cwt == NO_COUNTDOWN {
-                continue;
-            }
-            if cwt > ts {
-                future_cwts.push(cwt);
-                continue;
-            }
-            let next = refreshed_cwt(player, &rtype, &slot_id, ts);
-            updates.push((cwt_path(&rtype, &slot_id), next));
+            let current = player.get_i64(&path);
+            let next = match (projected, current) {
+                (Some(next), _) => next,
+                (None, None | Some(NO_COUNTDOWN)) => continue,
+                (None, Some(old)) if old > ts => old,
+                _ => refreshed_cwt(player, &rtype, &slot, ts),
+            };
             if next > ts {
-                future_cwts.push(next);
+                target = target.min(next);
+            }
+            if current != Some(next) {
+                updates.push((rtype.clone(), slot, next));
             }
         }
     }
-
-    for (path, value) in &updates {
-        let path_refs: Vec<&str> = path.iter().map(String::as_str).collect();
-        player.set_i64(&path_refs, *value)?;
+    for (room, slot, value) in updates {
+        player.set_i64(&["building", "rooms", &room, &slot, "completeWorkTime"], value)?;
     }
 
-    // 客户端在 event.building 时刻触发下一次 /building/sync。
-    let boundary = next_daily_boundary(ts);
-    let earliest = future_cwts.iter().copied().min().unwrap_or(boundary);
-    let mut target = boundary.min(earliest);
     if let Some(next) = crate::accrue::next_skill_boundary(player, ts, package) {
         target = target.min(next);
     }
@@ -226,9 +169,7 @@ pub fn tick_manufacture(
     if player.get_i64(&slot_field(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(None);
     }
-    let Some(formula) = crate::manufacture::formula_for(player, formulas, slot_id)? else {
-        return Ok(None);
-    };
+    let formula = some_or!(crate::manufacture::formula_for(player, formulas, slot_id)?, return Ok(None));
     let last_update = player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
     let accrual = crate::manufacture::accrue_manufacture_with(player, &formula, slot_id, ts)?;
     let changed = last_update != player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
@@ -241,12 +182,7 @@ pub fn tick_manufacture(
         let process_point = player
             .get_f64(&slot_field(slot_id, "processPoint"))
             .unwrap_or(accrual.process_point);
-        // buff 由技能投影按标量写回，但存档初始可能是嵌套对象：整体读小子对象更稳。
-        let speed_bonus = player
-            .get(&["building", "rooms", "MANUFACTURE", slot_id, "buff"])
-            .and_then(|buff| buff.get("speed").and_then(serde_json::Value::as_f64))
-            .unwrap_or(0.0);
-        let speed = (1.0 + speed_bonus).max(f64::EPSILON);
+        let speed = crate::manufacture::production_speed(player, slot_id).max(f64::EPSILON);
         let points = formula.cost_point as f64;
         let left = crate::room_speed::stable_points(points - process_point, points).max(0.0);
         let seconds = crate::room_speed::work_ratio(left, speed).ceil().max(1.0) as i64;
@@ -255,20 +191,6 @@ pub fn tick_manufacture(
         NO_COUNTDOWN
     };
     Ok(Some((next, changed || staffing_changed)))
-}
-
-fn slot_field<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
-    ["building", "rooms", "MANUFACTURE", slot_id, field]
-}
-
-fn cwt_path(rtype: &str, slot_id: &str) -> Vec<String> {
-    vec![
-        "building".to_owned(),
-        "rooms".to_owned(),
-        rtype.to_owned(),
-        slot_id.to_owned(),
-        "completeWorkTime".to_owned(),
-    ]
 }
 
 fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) -> i64 {
@@ -289,23 +211,11 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
             ts.saturating_add(remaining.clamp(1, MAX_REFRESH_SECONDS))
         }
         "TRADING" => {
-            // 贸易站整体写回 next 后，其内部字段不能再按路径读取。
-            let next = player
-                .get(&["building", "rooms", rtype, slot_id, "next"])
-                .and_then(|value| value.as_object().cloned());
-            if let Some(next) = next {
-                let max_point = next.get("maxPoint").and_then(serde_json::Value::as_i64);
-                // processPoint 是浮点（如 775.46），按整数读会永远落到兜底分支。
-                let process_point = next.get("processPoint").and_then(serde_json::Value::as_f64);
-                if let (Some(_), Some(process_point)) = (max_point, process_point) {
-                    let speed = next
-                        .get("speed")
-                        .and_then(serde_json::Value::as_f64)
-                        .filter(|speed| *speed > 0.0)
-                        .unwrap_or(1.0);
-                    // 贸易站 processPoint 与制造站不同：原生客户端以它作为剩余工作量。
-                    let left = process_point.max(0.0);
-                    let seconds = crate::room_speed::work_ratio(left, speed).ceil().max(1.0) as i64;
+            if let Some(next) = player.get(&["building", "rooms", rtype, slot_id, "next"]) {
+                // 贸易站 processPoint 为剩余工作量，可含小数。
+                if let (Some(_), Some(point)) = (next["maxPoint"].as_i64(), next["processPoint"].as_f64()) {
+                    let speed = next["speed"].as_f64().filter(|speed| *speed > 0.0).unwrap_or(1.0);
+                    let seconds = crate::room_speed::work_ratio(point.max(0.0), speed).ceil() as i64;
                     return ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS));
                 }
             }

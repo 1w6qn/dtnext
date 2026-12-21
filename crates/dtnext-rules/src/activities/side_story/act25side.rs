@@ -248,9 +248,7 @@ fn save(
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     content::seed_stage_entries(state, package, now)?;
     crate::activities::missions::refresh_lone_trail(state, package, now)?;
-    let Some(edition) = content::edition_at(package, now, true) else {
-        return Ok(());
-    };
+    let edition = some_or!(content::edition_at(package, now, true), return Ok(()));
     let data = &DATA[edition];
     let (progress, private, _) = sync(state, edition, data, now)?;
     save(state, edition, data, progress, private)
@@ -298,9 +296,7 @@ pub fn execute(
             )?;
         }
         Command::Investigate(id) => {
-            if now > data.end || progress.investigative_token < data.cost {
-                return Err(RuleError::bad_request("授权调查许可不足或作战已结束"));
-            }
+            RuleError::reject_if(now > data.end || progress.investigative_token < data.cost, "授权调查许可不足或作战已结束")?;
             let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
             let mission = data
                 .areas
@@ -378,9 +374,7 @@ pub(crate) fn prepare_battle(
     if !content::stage_belongs(stage) {
         return Ok(());
     }
-    let Some(edition) = content::edition_at(package, now, false) else {
-        return Ok(());
-    };
+    let edition = some_or!(content::edition_at(package, now, false), return Ok(()));
     let progress: Progress = load(state.get(&saved_path(edition)))?;
     let missions: BTreeMap<_, _> = progress
         .areas
@@ -414,9 +408,7 @@ pub(crate) fn on_stage_clear(
         return Ok(Vec::new());
     }
     content::seed_stage_entries(state, package, now)?;
-    let Some(edition) = content::edition_at(package, now, true) else {
-        return Ok(Vec::new());
-    };
+    let edition = some_or!(content::edition_at(package, now, true), return Ok(Vec::new()));
     let data = &DATA[edition];
     let (progress, private, push) = sync(state, edition, data, now)?;
     save(state, edition, data, progress, private)?;
@@ -431,9 +423,7 @@ pub(crate) fn settle_battle(
     rank: i64,
     stats: &Value,
 ) -> RuleResult {
-    let Some(active) = ext_get(state, &PENDING) else {
-        return Ok(());
-    };
+    let active = some_or!(ext_get(state, &PENDING), return Ok(()));
     let active: ActiveMissions = serde_json::from_value(active)
         .map_err(|error| RuleError::internal(format!("孤星开战记录无效：{error}")))?;
     if rank < 2 || content::edition_at(package, now, true) != Some(active.edition.as_str()) {
@@ -480,12 +470,8 @@ pub(crate) fn settle_battle(
 }
 
 pub(crate) fn completed_areas(state: &mut PlayerState, edition: &str) -> i64 {
-    let Some(data) = DATA.get(edition) else {
-        return 0;
-    };
-    let Some(progress) = state.get(&saved_path(edition)) else {
-        return 0;
-    };
+    let data = some_or!(DATA.get(edition), return 0);
+    let progress = some_or!(state.get(&saved_path(edition)), return 0);
     data.areas
         .iter()
         .filter(|(id, area)| {

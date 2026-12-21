@@ -127,9 +127,7 @@ pub(super) fn grant(
         if reward.item_type == RANDOM_MATERIAL_VOUCHER
             || native_type == Some(RANDOM_MATERIAL_VOUCHER)
         {
-            if native_type != Some(reward.item_type.as_str()) {
-                return Err(RuleError::internal("活动结算道具类型与内容包不一致"));
-            }
+            RuleError::internal_if(native_type != Some(reward.item_type.as_str()), "活动结算道具类型与内容包不一致")?;
             let expiry = instance_expiry(package, ACTIVITY_TYPE, reward, now)?;
             consumable::grant(
                 state,

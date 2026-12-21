@@ -5,7 +5,7 @@ use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap};
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
-use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
+use crate::building_skills::{Operator, buff_group_key, ActiveBuff};
 use dtnext_rules_core::prelude::*;
 use crate::room_speed::{stable_points, work_ratio};
 
@@ -86,9 +86,7 @@ impl TradingConstants {
 
 pub fn load_trading_constants(package: &Package) -> TradingConstants {
     let mut out = TradingConstants::default();
-    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
-        return out;
-    };
+    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return out);
     if let Some(unit) = root.i64("TradingReduceTimeUnit").filter(|value| *value > 0) {
         out.reduce_time_unit = unit;
     }
@@ -101,9 +99,7 @@ pub fn load_trading_constants(package: &Package) -> TradingConstants {
     if let Some(table) = root.table("TradingData") {
         if let Some(phases) = table.list("Phases") {
             for i in 0..phases.len().min(3) {
-                let Some(phase) = phases.table(i) else {
-                    continue;
-                };
+                let phase = some_or!(phases.table(i), continue);
                 if let Some(limit) = phase.i64("OrderLimit").filter(|value| *value > 0) {
                     out.order_limits[i] = limit;
                 }
@@ -167,7 +163,7 @@ pub fn tr_path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
     ["building", "rooms", "TRADING", slot_id, field]
 }
 
-fn tr_next_path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 6] {
+pub(crate) fn tr_next_path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 6] {
     ["building", "rooms", "TRADING", slot_id, "next", field]
 }
 
@@ -188,32 +184,18 @@ fn stored_trading_remaining(point: f64, max_point: i64) -> f64 {
 /// pending ID 与所有贸易站的成品/其它 pending 保持唯一；兼容旧版本把 next.order
 /// 写成最后一张成品 ID 的存档。只读扫描不分配订单，也不改变订单序号。
 fn trading_order_ids(state: &mut PlayerState, slot_id: &str) -> (i64, i64) {
-    let current = state
-        .get_i64(&["building", "rooms", "TRADING", slot_id, "next", "order"])
-        .unwrap_or(-1);
+    let current = state.get_i64(&tr_next_path(slot_id, "order")).unwrap_or(-1);
     let mut ceiling = current.max(0);
     let mut collision = current < 0;
-    for slot in state
-        .object_keys(&["building", "rooms", "TRADING"])
-        .unwrap_or_default()
-    {
-        if let Some(room) = state.get(&["building", "rooms", "TRADING", &slot]) {
-            if let Some(other) = room
-                .get("next")
-                .and_then(|next| next.get("order"))
-                .and_then(Value::as_i64)
-            {
-                ceiling = ceiling.max(other);
-                collision |= slot != slot_id && other == current;
-            }
-            if let Some(stock) = room.field_array("stock") {
-                for id in stock
-                    .iter()
-                    .filter_map(|order| order.field_i64("instId"))
-                {
-                    ceiling = ceiling.max(id);
-                    collision |= id == current;
-                }
+    for slot in state.object_keys(&["building", "rooms", "TRADING"]).unwrap_or_default() {
+        if let Some(other) = state.get_i64(&tr_next_path(&slot, "order")) {
+            ceiling = ceiling.max(other);
+            collision |= slot != slot_id && other == current;
+        }
+        if let Some(Value::Array(stock)) = state.get(&tr_path(&slot, "stock")) {
+            for id in stock.iter().filter_map(|order| order.field_i64("instId")) {
+                ceiling = ceiling.max(id);
+                collision |= id == current;
             }
         }
     }
@@ -233,34 +215,13 @@ pub fn refresh_trading_timeline(
 ) -> RuleResult {
     for slot in slot_ids {
         let slot = slot.as_ref();
-        let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else {
-            continue;
-        };
-        let level = state
-            .get_i64(&["building", "roomSlots", slot, "level"])
-            .unwrap_or(1);
-        let limit = room.field_i64("stockLimit")
-            .unwrap_or_else(|| constants.order_limit(level))
-            .max(1);
-        let stock_len = room.field_array("stock").map(Vec::len);
-        let next = room.get("next");
-        let max_point = next
-            .and_then(|next| next.get("maxPoint"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let working = room.field_i64("state") == Some(1)
-            && stock_len.is_some_and(|len| (len as i64) < limit)
-            && max_point > 0;
-        let complete = if working {
-            let point = next
-                .and_then(|next| next.get("processPoint"))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            let speed = next
-                .and_then(|next| next.get("speed"))
-                .and_then(Value::as_f64)
-                .filter(|speed| speed.is_finite() && *speed > 0.0)
-                .unwrap_or(1.0);
+        let room = some_or!(state.get(&["building", "rooms", "TRADING", slot]), continue);
+        let next = &room["next"];
+        let complete = if TradeWork::read(state, constants, slot).is_some_and(|work| !work.full())
+            && room["stock"].is_array()
+        {
+            let point = next["processPoint"].as_f64().unwrap_or_default();
+            let speed = next["speed"].as_f64().filter(|speed| *speed > 0.0).unwrap_or(1.0);
             let seconds = work_ratio(point.max(0.0), speed).ceil().max(1.0) as i64;
             now.saturating_add(seconds)
         } else {
@@ -372,47 +333,21 @@ fn trade_order_traits(
     package: Option<&Package>,
     slot_id: &str,
 ) -> TradeOrderTraits {
-    let Some(package) = package else {
-        return TradeOrderTraits::default();
-    };
+    let package = some_or!(package, return TradeOrderTraits::default());
     let mut traits = TradeOrderTraits {
         use_order_rarity: TRADE_ORDER_RARITY.enabled(state),
         duration_uses_final_count: TRADE_ORDER_DURATION_SCOPE.enabled(state),
         ..TradeOrderTraits::default()
     };
-    let Some(members) = state
-        .get(&["building", "roomSlots", slot_id, "charInstIds"])
-        .and_then(|value| value.as_array().cloned())
-    else {
-        return traits;
-    };
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut pepe = false;
     let mut closure = false;
-    for inst in members
-        .iter()
-        .filter_map(Value::as_i64)
-        .filter(|inst| *inst > 0)
-    {
+    for inst in crate::room::room_members(state, slot_id) {
         let key = inst.to_string();
-        let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
-            continue;
-        };
-        let level = state
-            .get_i64(&["troop", "chars", &key, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
+        let Some(operator) = Operator::read(state, &key) else { continue };
         let ap = crate::mood::read_building_ap(state, &key).unwrap_or(crate::mood::MAX_AP as f64);
         let warmup_sec = state.get_i64_or_zero(&["building", "chars", &key, "warmupSec"]);
-        let buffs = active_buffs_with_slot_selection(
-            package,
-            &char_id,
-            level,
-            phase,
-            "TRADING",
-            ap <= 0.0,
-            highest_per_slot,
-        );
+        let buffs = operator.buffs(package, "TRADING", ap <= 0.0, highest_per_slot);
         let mut warmup_alpha = false;
         let mut warmup_beta = false;
         for buff in buffs {
@@ -694,10 +629,7 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
     }
     let constants = load_trading_constants(package);
     let uid = state.get_i64_or_zero(&status_path("uid"));
-    let mut slots = state
-        .object_keys(&["building", "rooms", "TRADING"])
-        .unwrap_or_default();
-    slots.sort_unstable();
+    let slots = state.object_keys(&["building", "rooms", "TRADING"]).unwrap_or_default();
     let initialize = now > 0 && TRADE_INIT.enabled(state);
     let mut started = Vec::new();
     let staffing = PRODUCTION_IDLE.enabled(state);
@@ -735,46 +667,26 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
                 started.push(slot.clone());
             }
         }
-        let Some(room) = state.get(&["building", "rooms", "TRADING", &slot]) else {
+        let Some(work) = TradeWork::read(state, &constants, &slot) else { continue };
+        if !TradeWork::has_stock_array(state, &slot) {
             continue;
-        };
-        let limit = room["stockLimit"]
-            .as_i64()
-            .unwrap_or_else(|| constants.order_limit(level))
-            .max(1);
-        let Some(stock) = room["stock"].as_array() else {
-            continue;
-        };
-        let Some(max_point) = room["next"]["maxPoint"]
-            .as_i64()
-            .filter(|points| *points > 0)
-        else {
-            continue;
-        };
+        }
         let (pending, _) = trading_order_ids(state, &slot);
         let mut plan = fixed_order(state, &slot, pending);
-        let point = stored_trading_remaining(
-            room["next"]["processPoint"].as_f64().unwrap_or(0.0),
-            max_point,
-        );
-        if plan.is_none() && point == max_point as f64 && (stock.len() as i64) < limit {
-            let mut work = max_point;
+        if plan.is_none() && work.remaining() == work.max_point as f64 && !work.full() {
+            let mut points = work.max_point;
             let traits = trade_order_traits(state, Some(package), &slot);
-            let strategy = room["strategy"].as_str().unwrap_or("O_GOLD");
+            let strategy = state.get_str(&tr_path(&slot, "strategy"));
             let order = generate_order(
-                uid, pending, level, strategy, traits, &constants, &mut work, true,
+                uid, pending, level, strategy.as_deref().unwrap_or("O_GOLD"), traits, &constants, &mut points, true,
             );
             state.set_i64(&tr_next_path(&slot, "order"), pending)?;
-            state.set_i64(&tr_next_path(&slot, "processPoint"), work)?;
-            state.set_i64(&tr_next_path(&slot, "maxPoint"), work)?;
+            state.set_i64(&tr_next_path(&slot, "processPoint"), points)?;
+            state.set_i64(&tr_next_path(&slot, "maxPoint"), points)?;
             crate::ext::ext_set(state, &pending_path(&slot), order.clone())?;
             plan = Some(order);
         }
-        let bonus = room["buff"]["speed"].as_f64().unwrap_or(0.0);
-        state.set_f64(
-            &tr_next_path(&slot, "speed"),
-            order_rate(plan.as_ref(), bonus),
-        )?;
+        state.set_f64(&tr_next_path(&slot, "speed"), order_rate(plan.as_ref(), work.bonus))?;
     }
     if !started.is_empty() {
         refresh_trading_timeline(state, &constants, &started, now)?;
@@ -838,14 +750,8 @@ pub fn order_envelope(
     let mut control = Vec::new();
     let mut gains = TradeOrderTraits::default();
     for inst in state.object_keys(&["troop", "chars"])? {
-        let id = state.get_str(&["troop", "chars", &inst, "charId"])?;
-        let lv = state
-            .get_i64(&["troop", "chars", &inst, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &inst, "evolvePhase"]);
-        let skills = |room| {
-            active_buffs_with_slot_selection(package, &id, lv, phase, room, false, true)
-        };
+        let operator = Operator::read(state, &inst)?;
+        let skills = |room| operator.buffs(package, room, false, true);
         // 放宽同站条件和同组互斥，动态降上限与负加成均不计。
         let mut bonus = 0_i64;
         for buff in skills("TRADING") {
@@ -855,7 +761,7 @@ pub fn order_envelope(
         control.extend(skills("CONTROL").into_iter().filter(|buff| {
             named_order_limit(buff).is_some() || crate::mood::control_trade_limit(buff) > 0
         }));
-        traders.push((id, bonus));
+        traders.push((operator.id, bonus));
     }
     // 假设所有正向中枢技能可同时启用。指定干员的全房最大值也可按匹配人数累加。
     for (id, bonus) in &mut traders {
@@ -992,6 +898,189 @@ pub(crate) fn apply_trade_limit_projection(
     Ok(written)
 }
 
+struct TradeWork {
+    level: i64,
+    limit: i64,
+    stock_len: usize,
+    max_point: i64,
+    point: Option<f64>,
+    bonus: f64,
+}
+
+impl TradeWork {
+    fn read(state: &mut PlayerState, constants: &TradingConstants, slot: &str) -> Option<Self> {
+        if state.get_i64(&tr_path(slot, "state")) != Some(1) {
+            return None;
+        }
+        // 存档中的 stockLimit 已含干员加成。缺少队列或时间模型时不补单。
+        let level = state.get_i64(&["building", "roomSlots", slot, "level"]).unwrap_or(1);
+        let limit = state.get_i64(&tr_path(slot, "stockLimit"))
+            .unwrap_or_else(|| constants.order_limit(level)).max(1);
+        Some(Self {
+            level,
+            limit,
+            stock_len: state.array_len(&tr_path(slot, "stock"))?,
+            max_point: state.get_i64(&tr_next_path(slot, "maxPoint")).filter(|n| *n > 0)?,
+            point: state.get_f64(&tr_next_path(slot, "processPoint")),
+            bonus: state.get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"]).unwrap_or_default(),
+        })
+    }
+
+    fn full(&self) -> bool {
+        self.stock_len as i64 >= self.limit
+    }
+
+    fn has_stock_array(state: &mut PlayerState, slot: &str) -> bool {
+        state.object_row(&["building", "rooms", "TRADING", slot])
+            .is_some_and(|row| row.array_json("stock").is_some())
+    }
+
+    fn remaining(&self) -> f64 {
+        stored_trading_remaining(self.point.unwrap_or_default(), self.max_point)
+    }
+
+    fn advance(
+        self,
+        state: &mut PlayerState,
+        constants: &TradingConstants,
+        package: Option<&Package>,
+        slot: &str,
+        now: i64,
+        drones: Option<f64>,
+    ) -> RuleResult<TradingAccrual> {
+        let mut out = TradingAccrual::default();
+        let (mut pending, mut ceiling) = trading_order_ids(state, slot);
+        let fixed = fixed_orders_enabled(state);
+        let mut plan = fixed_order(state, slot, pending);
+        let mut speed = order_rate(plan.as_ref(), self.bonus);
+        let mut remaining = self.remaining();
+        let mut max = self.max_point;
+        let last = state.get_i64(&tr_path(slot, "lastUpdateTime")).unwrap_or(now);
+        let elapsed = now.saturating_sub(last).max(0) as f64;
+        let point_path = tr_next_path(slot, "processPoint");
+        let speed_path = tr_next_path(slot, "speed");
+
+        // 未跨订单边界的自然推进只写标量，不能把整个订单队列放进 delta。
+        if drones.is_none() {
+            let mut changed = false;
+            if self.point.unwrap_or_default() != remaining {
+                changed |= state.set_f64(&point_path, remaining)?;
+            }
+            changed |= state.set_i64(&tr_next_path(slot, "order"), pending)?;
+            if self.full() {
+                if remaining <= 0.0 {
+                    changed |= state.set_f64(&point_path, max as f64)?;
+                }
+                changed |= state.set_i64(&tr_path(slot, "lastUpdateTime"), now.max(last))?;
+                changed |= state.set_i64(&tr_path(slot, "completeWorkTime"), -1)?;
+                changed |= state.set_f64(&speed_path, speed)?;
+                out.rooms_advanced = usize::from(changed);
+                return Ok(out);
+            }
+            let progressed = stable_points(remaining - elapsed * speed, max as f64);
+            let needs_plan = fixed && remaining == max as f64 && plan.is_none();
+            if (elapsed == 0.0 && remaining > 0.0) || (progressed > 0.0 && !needs_plan) {
+                if elapsed > 0.0 {
+                    state.set_f64(&point_path, progressed)?;
+                    state.set_i64(&tr_path(slot, "lastUpdateTime"), now)?;
+                    changed = true;
+                }
+                if state.get_f64(&speed_path) != Some(speed) {
+                    changed |= state.set_f64(&speed_path, speed)?;
+                }
+                out.rooms_advanced = usize::from(changed);
+                return Ok(out);
+            }
+        }
+
+        let Some(Value::Array(mut stock)) = state.get(&tr_path(slot, "stock")) else { return Ok(out) };
+        let Some(Value::Object(mut next)) = state.get(&tr_path(slot, "next")) else { return Ok(out) };
+        let uid = state.get_i64_or_zero(&status_path("uid"));
+        let strategy = state.get_str(&tr_path(slot, "strategy"));
+        let traits = trade_order_traits(state, package, slot);
+        let generate = |id, points: &mut i64, lock| generate_order(
+            uid, id, self.level, strategy.as_deref().unwrap_or("O_GOLD"), traits, constants, points, lock,
+        );
+        let mut seconds = elapsed;
+        let mut extra = drones.unwrap_or_default();
+        if !fixed {
+            remaining -= seconds * speed + extra;
+        }
+        while (stock.len() as i64) < self.limit {
+            if fixed {
+                if plan.is_none() && remaining == max as f64 {
+                    plan = Some(generate(pending, &mut max, true));
+                    remaining = max as f64;
+                    speed = order_rate(plan.as_ref(), self.bonus);
+                }
+                remaining -= extra;
+                extra = 0.0;
+                let left = stable_points(remaining - seconds * speed, max as f64);
+                if left > 0.0 {
+                    remaining = left;
+                    break;
+                }
+                seconds -= work_ratio(remaining, speed).max(0.0).ceil();
+            } else if remaining > 0.0 {
+                break;
+            }
+            // 导入时已在计时且未锁定的订单沿用旧生成规则。
+            stock.push(plan.take().unwrap_or_else(|| generate(pending, &mut max, false)));
+            out.orders_generated += 1;
+            ceiling = ceiling.saturating_add(1);
+            pending = ceiling;
+            if fixed {
+                remaining = max as f64;
+                // 恰好完工时先重算心情和暖机，下一段再锁定新单。
+                if seconds <= 0.0 {
+                    break;
+                }
+            } else {
+                remaining += max as f64;
+            }
+        }
+        if stock.len() as i64 >= self.limit {
+            remaining = max as f64;
+        }
+        state.set_i64(&tr_path(slot, "lastUpdateTime"), now.max(last))?;
+        out.rooms_advanced = 1;
+        if fixed {
+            if let Some(plan) = plan {
+                crate::ext::ext_set(state, &pending_path(slot), plan)?;
+            } else {
+                crate::ext::ext_remove(state, &pending_path(slot))?;
+            }
+        }
+        if fixed || next.get("speed").and_then(Value::as_f64) != Some(speed) {
+            next.insert("speed".to_owned(), json!(speed));
+        }
+        next.insert("order".to_owned(), json!(pending));
+        next.insert("processPoint".to_owned(), json!(remaining));
+        next.insert("maxPoint".to_owned(), json!(max));
+        state.set_value(&tr_path(slot, "next"), Value::Object(next))?;
+        state.set_value(&tr_path(slot, "stock"), Value::Array(stock))?;
+        Ok(out)
+    }
+}
+
+pub(crate) fn next_order_completion(
+    state: &mut PlayerState, constants: &TradingConstants, cursor: i64,
+) -> Option<i64> {
+    let mut next = None;
+    for slot in state.object_keys(&["building", "rooms", "TRADING"])? {
+        let Some(work) = TradeWork::read(state, constants, &slot) else { continue };
+        if work.full() || !TradeWork::has_stock_array(state, &slot) {
+            continue;
+        }
+        let point = work.point.map_or(work.max_point as f64, |_| work.remaining());
+        let speed = current_order_rate(state, &slot, work.bonus);
+        let last = state.get_i64(&tr_path(&slot, "lastUpdateTime")).unwrap_or(cursor);
+        let at = last.saturating_add(work_ratio(point, speed).ceil() as i64).max(cursor.saturating_add(1));
+        next = Some(next.map_or(at, |prev: i64| prev.min(at)));
+    }
+    next
+}
+
 pub fn accrue_trading_with_package(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -999,309 +1088,21 @@ pub fn accrue_trading_with_package(
     now: i64,
 ) -> RuleResult<TradingAccrual> {
     let mut out = TradingAccrual::default();
-    let Some(mut slots) = state.object_keys(&["building", "rooms", "TRADING"]) else {
-        return Ok(out);
-    };
-    let fixed = fixed_orders_enabled(state);
-    if fixed {
-        slots.sort_unstable();
-    }
-    let uid = state.get_i64_or_zero(&status_path("uid"));
     let staffing = PRODUCTION_IDLE.enabled(state);
-    for slot_id in slots {
-        let slot = slot_id.as_str();
-        if staffing && refresh_staffing(state, slot, now)? {
+    for slot in state.object_keys(&["building", "rooms", "TRADING"]).unwrap_or_default() {
+        if staffing && refresh_staffing(state, &slot, now)? {
             out.rooms_advanced += 1;
         }
-        if state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() != Some("TRADING") {
+        if state.get_str(&["building", "roomSlots", &slot, "roomId"]).as_deref() != Some("TRADING") {
             continue;
         }
-        if state.get_i64(&["building", "rooms", "TRADING", slot, "state"]) != Some(1) {
-            continue;
-        }
-        let level = state
-            .get_i64(&["building", "roomSlots", slot, "level"])
-            .unwrap_or(1);
-        let buff_speed = state
-            .get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"])
-            .unwrap_or(0.0);
-        let stored_limit = state
-            .get_i64(&["building", "rooms", "TRADING", slot, "stockLimit"])
-            .unwrap_or_else(|| constants.order_limit(level))
-            .max(1);
-        // stockLimit 是站级有效上限（基础 + 干员订单上限加成），不能逐 tick 钳回基础值，
-        // 否则订单上限技能和官服导入档会在下一次 tick 被抹掉。
-        let limit = stored_limit;
-        // 订单队列是时间模型的必要组成：缺 stock（旧存档/半成品）时不补单，保持原样。
-        let Some(stock_len) = state.array_len(&["building", "rooms", "TRADING", slot, "stock"])
-        else {
-            continue;
-        };
-        let Some(max_point) =
-            state.get_i64(&["building", "rooms", "TRADING", slot, "next", "maxPoint"])
-        else {
-            // 旧存档没有时间模型：不做静态补单（官方存档都带 next）。
-            continue;
-        };
-        if max_point <= 0 {
-            continue;
-        }
-        let stored_point = state
-            .get_f64(&["building", "rooms", "TRADING", slot, "next", "processPoint"])
-            .unwrap_or(0.0);
-        let process_point = stored_trading_remaining(stored_point, max_point);
-        let mut normalized = false;
-        if stored_point != process_point {
-            normalized |= state.set_f64(
-                &["building", "rooms", "TRADING", slot, "next", "processPoint"],
-                process_point,
-            )?;
-        }
-        let (pending, _) = trading_order_ids(state, slot);
-        normalized |= state.set_i64(
-            &["building", "rooms", "TRADING", slot, "next", "order"],
-            pending,
-        )?;
-        let last_update = state
-            .get_i64(&["building", "rooms", "TRADING", slot, "lastUpdateTime"])
-            .unwrap_or(now);
-        let eff_speed = current_order_rate(state, slot, buff_speed);
-        let elapsed = now.saturating_sub(last_update);
-        if stock_len as i64 >= limit {
-            // 满队列时停工；更新时间基线，交付后不能兑现满仓期间的时间。
-            if process_point <= 0.0 {
-                normalized |= state.set_f64(
-                    &["building", "rooms", "TRADING", slot, "next", "processPoint"],
-                    max_point as f64,
-                )?;
-            }
-            normalized |= state.set_i64(&tr_path(slot, "lastUpdateTime"), now.max(last_update))?;
-            normalized |= state.set_i64(&tr_path(slot, "completeWorkTime"), -1)?;
-            normalized |= state.set_f64(
-                &["building", "rooms", "TRADING", slot, "next", "speed"],
-                eff_speed,
-            )?;
-            if normalized {
-                out.rooms_advanced += 1;
-            }
-            continue;
-        }
-        if elapsed > 0 || process_point <= 0.0 {
-            let progressed = stable_points(process_point - elapsed.max(0) as f64 * eff_speed, max_point as f64);
-            if progressed <= 0.0
-                || (fixed
-                    && process_point == max_point as f64
-                    && fixed_order(state, slot, pending).is_none())
-            {
-                accrue_trading_slot_objects(
-                    state, constants, package, now, uid, slot, 0.0, &mut out,
-                )?;
-                continue;
-            }
-            state.set_f64(
-                &["building", "rooms", "TRADING", slot, "next", "processPoint"],
-                progressed,
-            )?;
-            state.set_i64(
-                &["building", "rooms", "TRADING", slot, "lastUpdateTime"],
-                now,
-            )?;
-            if state
-                .get_i64(&["building", "rooms", "TRADING", slot, "next", "order"])
-                .is_none()
-            {
-                state.set_i64(&["building", "rooms", "TRADING", slot, "next", "order"], -1)?;
-            }
-            out.rooms_advanced += 1;
-        }
-        let speed_now = state.get_f64(&["building", "rooms", "TRADING", slot, "next", "speed"]);
-        if speed_now != Some(eff_speed) {
-            normalized |= state.set_f64(
-                &["building", "rooms", "TRADING", slot, "next", "speed"],
-                eff_speed,
-            )?;
-        }
-        if normalized && elapsed <= 0 {
-            out.rooms_advanced += 1;
+        if let Some(work) = TradeWork::read(state, constants, &slot) {
+            let accrued = work.advance(state, constants, package, &slot, now, None)?;
+            out.rooms_advanced += accrued.rooms_advanced;
+            out.orders_generated += accrued.orders_generated;
         }
     }
     Ok(out)
-}
-
-fn accrue_trading_slot_objects(
-    state: &mut PlayerState,
-    constants: &TradingConstants,
-    package: Option<&Package>,
-    now: i64,
-    uid: i64,
-    slot_id: &str,
-    additional_point: f64,
-    out: &mut TradingAccrual,
-) -> RuleResult {
-    let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
-        return Ok(());
-    };
-    let Some(obj) = room.as_object() else {
-        return Ok(());
-    };
-    if obj.field_i64("state") != Some(1) {
-        return Ok(());
-    }
-    let level = state
-        .get_i64(&["building", "roomSlots", slot_id, "level"])
-        .unwrap_or(1);
-    let buff_speed = obj
-        .get("buff")
-        .and_then(|buff| buff.get("speed"))
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let stored_limit = obj.field_i64("stockLimit")
-        .unwrap_or_else(|| constants.order_limit(level))
-        .max(1);
-    let limit = stored_limit;
-    let Some(stock_value) = obj.field_array("stock") else {
-        return Ok(());
-    };
-    let mut stock: Vec<Value> = stock_value.clone();
-    let Some(mut next) = obj.field_object("next").cloned() else {
-        return Ok(());
-    };
-    let mut max_point = next.field_i64("maxPoint").unwrap_or(0);
-    if max_point <= 0 {
-        return Ok(());
-    }
-    let stored_point = next
-        .get("processPoint")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let mut process_point = stored_trading_remaining(stored_point, max_point);
-    let last_update = obj.field_i64("lastUpdateTime")
-        .unwrap_or(now);
-    let strategy = obj.field_str("strategy")
-        .unwrap_or("O_GOLD")
-        .to_string();
-    let (mut pending, mut id_ceiling) = trading_order_ids(state, slot_id);
-    let fixed = fixed_orders_enabled(state);
-    let mut plan = fixed_order(state, slot_id, pending);
-    let mut eff_speed = order_rate(plan.as_ref(), buff_speed);
-    let mut changed =
-        stored_point != process_point || next.field_i64("order") != Some(pending);
-    if next.get("speed").and_then(Value::as_f64) != Some(eff_speed) {
-        next.insert("speed".to_string(), json!(eff_speed));
-        changed = true;
-    }
-    let elapsed = now.saturating_sub(last_update);
-    if elapsed > 0 || additional_point > 0.0 || process_point <= 0.0 {
-        changed = true;
-        if (stock.len() as i64) < limit && !fixed {
-            process_point -= elapsed.max(0) as f64 * eff_speed + additional_point;
-            let traits = trade_order_traits(state, package, slot_id);
-            while process_point <= 0.0 && (stock.len() as i64) < limit {
-                stock.push(generate_order(
-                    uid,
-                    pending,
-                    level,
-                    &strategy,
-                    traits,
-                    constants,
-                    &mut max_point,
-                    false,
-                ));
-                out.orders_generated += 1;
-                process_point += max_point as f64;
-                id_ceiling = id_ceiling.saturating_add(1);
-                pending = id_ceiling;
-            }
-            if stock.len() as i64 >= limit {
-                process_point = max_point as f64;
-            }
-        } else if (stock.len() as i64) < limit {
-            let traits = trade_order_traits(state, package, slot_id);
-            if plan.is_none() && process_point == max_point as f64 {
-                plan = Some(generate_order(
-                    uid,
-                    pending,
-                    level,
-                    &strategy,
-                    traits,
-                    constants,
-                    &mut max_point,
-                    true,
-                ));
-                process_point = max_point as f64;
-                eff_speed = order_rate(plan.as_ref(), buff_speed);
-            }
-            let mut seconds_left = elapsed.max(0) as f64;
-            process_point -= additional_point;
-            while (stock.len() as i64) < limit {
-                let left = stable_points(process_point - seconds_left * eff_speed, max_point as f64);
-                if left > 0.0 {
-                    process_point = left;
-                    break;
-                }
-                seconds_left -= work_ratio(process_point, eff_speed).max(0.0).ceil();
-                stock.push(plan.take().unwrap_or_else(|| {
-                    // 导入时已在计时的旧单没有锁定内容，仍沿用旧生成规则。
-                    generate_order(
-                        uid,
-                        pending,
-                        level,
-                        &strategy,
-                        traits,
-                        constants,
-                        &mut max_point,
-                        false,
-                    )
-                }));
-                out.orders_generated += 1;
-                id_ceiling = id_ceiling.saturating_add(1);
-                pending = id_ceiling;
-                process_point = max_point as f64;
-                if seconds_left > 0.0 && (stock.len() as i64) < limit {
-                    plan = Some(generate_order(
-                        uid,
-                        pending,
-                        level,
-                        &strategy,
-                        traits,
-                        constants,
-                        &mut max_point,
-                        true,
-                    ));
-                    eff_speed = order_rate(plan.as_ref(), buff_speed);
-                    process_point = max_point as f64;
-                } else {
-                    // 下一段先重算心情和暖机，再锁定下一单。
-                    break;
-                }
-            }
-            if stock.len() as i64 >= limit {
-                // 达到订单上限后停工，不能保留此后离线/无人机时间作为隐形订单。
-                process_point = max_point as f64;
-            }
-        }
-        state.set_value(
-            &tr_path(slot_id, "lastUpdateTime"),
-            json!(now.max(last_update)),
-        )?;
-        out.rooms_advanced += 1;
-    }
-    if changed {
-        if fixed {
-            if let Some(plan) = plan {
-                crate::ext::ext_set(state, &pending_path(slot_id), plan)?;
-            } else {
-                crate::ext::ext_remove(state, &pending_path(slot_id))?;
-            }
-            next.insert("speed".to_string(), json!(eff_speed));
-        }
-        next.insert("order".to_string(), json!(pending));
-        next.insert("processPoint".to_string(), json!(process_point));
-        next.insert("maxPoint".to_string(), json!(max_point));
-        state.set_value(&tr_path(slot_id, "next"), Value::Object(next))?;
-        state.set_value(&tr_path(slot_id, "stock"), Value::Array(stock))?;
-    }
-    Ok(())
 }
 
 /// 调用方须先推进自然生产。加速仅作用于当前订单，成品仍须正常交付。
@@ -1314,49 +1115,20 @@ pub fn accelerate_production(
     now: i64,
     package: Option<&dtnext_data::Package>,
 ) -> RuleResult<AccelerateOutcome> {
-    let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
+    let Some(work) = TradeWork::read(state, constants, slot_id) else {
         return Ok(AccelerateOutcome::default());
     };
-    let Some(stock) = room.field_array("stock") else {
-        return Ok(AccelerateOutcome::default());
-    };
-    let level = state
-        .get_i64(&["building", "roomSlots", slot_id, "level"])
-        .unwrap_or(1);
-    let limit = room.field_i64("stockLimit")
-        .unwrap_or_else(|| constants.order_limit(level))
-        .max(1);
-    if room.field_i64("state") != Some(1) || stock.len() as i64 >= limit {
-        return Ok(AccelerateOutcome::default());
-    }
-    let Some(next) = room.field_object("next") else {
-        return Ok(AccelerateOutcome::default());
-    };
-    if next.field_i64("order") != Some(order_id) {
-        return Ok(AccelerateOutcome::default());
-    }
-    let max_point = next.field_i64("maxPoint").unwrap_or(0);
-    if max_point <= 0 {
-        return Ok(AccelerateOutcome::default());
-    }
     let Some(requested) = cost.filter(|value| *value > 0) else {
         return Ok(AccelerateOutcome::default());
     };
-    let speed = 1.0
-        + room
-            .get("buff")
-            .and_then(|buff| buff.get("speed"))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-    if !speed.is_finite() || speed <= 0.0 {
+    let speed = 1.0 + work.bonus;
+    if work.full() || !TradeWork::has_stock_array(state, slot_id)
+        || state.get_i64(&tr_next_path(slot_id, "order")) != Some(order_id)
+        || !speed.is_finite() || speed <= 0.0
+    {
         return Ok(AccelerateOutcome::default());
     }
-    let remaining = stored_trading_remaining(
-        next.get("processPoint")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0),
-        max_point,
-    );
+    let remaining = work.remaining();
     // 原生无人机页按基础工作量除以 TradingReduceTimeUnit 计算需求；
     // 干员效率只影响自然流逝，不能再次乘到无人机贡献上。
     let per_drone = constants.drone_unit() as f64;
@@ -1370,27 +1142,9 @@ pub fn accelerate_production(
             gains: Vec::new(),
         });
     }
-    let uid = state.get_i64_or_zero(&status_path("uid"));
-    let extra = if drone_cost == needed {
-        remaining
-    } else {
-        drone_cost as f64 * per_drone
-    };
-    let mut accrual = TradingAccrual::default();
-    accrue_trading_slot_objects(
-        state,
-        constants,
-        package,
-        now,
-        uid,
-        slot_id,
-        extra,
-        &mut accrual,
-    )?;
-    state.set_i64(
-        &["building", "status", "labor", "value"],
-        labor - drone_cost,
-    )?;
+    let extra = if drone_cost == needed { remaining } else { drone_cost as f64 * per_drone };
+    work.advance(state, constants, package, slot_id, now, Some(extra))?;
+    state.set_i64(&["building", "status", "labor", "value"], labor - drone_cost)?;
     Ok(AccelerateOutcome {
         applied: true,
         drone_cost,

@@ -3,10 +3,10 @@ use super::{
 };
 use crate::clue::ClueConstants;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
-use crate::building_skills::active_buffs_with_slot_selection;
+use crate::building_skills::Operator;
 use crate::manufacture::ManufactFormula;
 use crate::mood::{MAX_AP, MOOD_AP_PER_POINT};
-use crate::trading::TradingConstants;
+use crate::trading::{next_order_completion, TradingConstants};
 use dtnext_rules_core::prelude::*;
 use std::collections::HashMap;
 use super::{building_clock, CLOCK};
@@ -86,11 +86,7 @@ fn advance_interval(
             });
         }
         // 区间内先消费旧速率；到边界后更新心情、暖机以及所有相关技能投影。
-        let mut slots = state
-            .object_keys(&["building", "rooms", "MANUFACTURE"])
-            .unwrap_or_default();
-        slots.sort_unstable();
-        for slot in slots {
+        for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
             crate::accrue_manufacture(state, formulas, &slot, next)?;
         }
         crate::accrue_trading_with_package(state, trading, package, next)?;
@@ -294,42 +290,19 @@ pub fn next_skill_boundary(
                 }
             }
         }
-        let ids = state.get(&["building", "roomSlots", &slot, "charInstIds"]);
-        for inst in ids
-            .as_ref()
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_i64)
-            .filter(|id| *id > 0)
-        {
+        for inst in crate::room::room_members(state, &slot) {
             let key = inst.to_string();
             let path = ["building", "chars", key.as_str()];
             let ap = mood(state, &key);
             let scale = state
                 .get_f64(&[path[0], path[1], path[2], "changeScale"])
                 .unwrap_or(0.0);
-            let Some(last) = state.get_f64(&[path[0], path[1], path[2], "lastApAddTime"]) else {
-                continue;
-            };
+            let last = some_or!(state.get_f64(&[path[0], path[1], path[2], "lastApAddTime"]), continue);
             // 固定边界处理失活、常见心情档位与满心情；额外阈值从当前激活技能描述读取。
             let mut thresholds = vec![0, 12, 18, 20, MAX_AP / MOOD_AP_PER_POINT];
-            if let (Some(package), Some(char_id)) =
-                (package, state.get_str(&["troop", "chars", &key, "charId"]))
-            {
-                let level = state
-                    .get_i64(&["troop", "chars", &key, "level"])
-                    .unwrap_or(1);
-                let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
-                let buffs = active_buffs_with_slot_selection(
-                    package,
-                    &char_id,
-                    level,
-                    phase,
-                    &room,
-                    ap <= 0.0 && room != "DORMITORY",
-                    crate::accrue::building_clock(state).is_some(),
-                );
+            if let (Some(package), Some(operator)) = (package, Operator::read(state, &key)) {
+                let dispersed = ap <= 0.0 && room != "DORMITORY";
+                let buffs = operator.buffs(package, &room, dispersed, building_clock(state).is_some());
                 for buff in buffs {
                     let desc = buff.description.as_str();
                     if buff.buff_id.starts_with("manu_prod_spd_reduce") {
@@ -405,74 +378,13 @@ pub fn next_skill_boundary(
     next
 }
 
-fn next_order_completion(
-    state: &mut PlayerState,
-    constants: &TradingConstants,
-    cursor: i64,
-) -> Option<i64> {
-    let mut next = None;
-    for slot in state
-        .object_keys(&["building", "rooms", "TRADING"])
-        .unwrap_or_default()
-    {
-        let path = ["building", "rooms", "TRADING", slot.as_str()];
-        let Some(room) = state.get(&path) else {
-            continue;
-        };
-        if room["state"].as_i64() != Some(1) {
-            continue;
-        }
-        let Some(stock) = room["stock"].as_array() else {
-            continue;
-        };
-        let level = state
-            .get_i64(&["building", "roomSlots", &slot, "level"])
-            .unwrap_or(1);
-        let limit = room["stockLimit"]
-            .as_i64()
-            .unwrap_or_else(|| constants.order_limit(level))
-            .max(1);
-        let pending = &room["next"];
-        let max = pending["maxPoint"].i64_or_zero();
-        if stock.len() as i64 >= limit || max <= 0 {
-            continue;
-        }
-        let point = pending["processPoint"]
-            .as_f64()
-            .filter(|p| (0.0..=max as f64).contains(p))
-            .unwrap_or(max as f64);
-        let speed = crate::trading::current_order_rate(
-            state,
-            &slot,
-            room["buff"]["speed"].as_f64().unwrap_or(0.0),
-        );
-        let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
-        let at = last
-            .saturating_add(crate::room_speed::work_ratio(point, speed).ceil() as i64)
-            .max(cursor.saturating_add(1));
-        next = Some(next.map_or(at, |prev: i64| prev.min(at)));
-    }
-    next
-}
-
 pub(crate) fn project_labor_speed(state: &mut PlayerState) -> RuleResult {
     if !state.contains(&["building", "status", "labor"]) {
         return Ok(());
     }
-    let mut slots = state
-        .object_keys(&["building", "rooms", "POWER"])
-        .unwrap_or_default();
-    slots.sort_unstable();
     let mut speed = 0.0;
-    for slot in slots {
-        let staffed = state
-            .get(&["building", "roomSlots", &slot, "charInstIds"])
-            .and_then(|ids| {
-                ids.as_array()
-                    .map(|ids| ids.iter().any(|id| id.as_i64().is_some_and(|id| id > 0)))
-            })
-            .unwrap_or(false);
-        if staffed {
+    for slot in state.object_keys(&["building", "rooms", "POWER"]).unwrap_or_default() {
+        if crate::room::room_members(state, &slot).next().is_some() {
             speed += state
                 .get_f64(&["building", "rooms", "POWER", &slot, "buff", "laborSpeed"])
                 .unwrap_or(0.0);
@@ -487,9 +399,7 @@ pub(crate) fn project_labor_speed(state: &mut PlayerState) -> RuleResult {
 
 fn advance_labor(state: &mut PlayerState, constants: &BuildingConstants, now: i64) -> RuleResult {
     let base = ["building", "status", "labor"];
-    let Some(labor) = state.get(&base).filter(Value::is_object) else {
-        return Ok(());
-    };
+    let labor = some_or!(state.get(&base).filter(Value::is_object), return Ok(()));
     let last = labor["lastUpdateTime"].as_f64().unwrap_or(now as f64);
     let elapsed = now as f64 - last;
     if elapsed <= 0.0 {

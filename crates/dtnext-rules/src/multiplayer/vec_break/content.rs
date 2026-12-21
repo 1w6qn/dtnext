@@ -271,9 +271,7 @@ impl<'a> Season<'a> {
             }
             SeasonData::V2 { battle, .. } => battle,
         };
-        let Some(row) = entry(battle, "StageRewardDict", stage) else {
-            return (0, 0);
-        };
+        let row = some_or!(entry(battle, "StageRewardDict", stage), return (0, 0));
         let normal = row.i64_or_zero("NormalRewardCnt").max(0);
         let complete = row.i64_or_zero("CompleteRewardCnt").max(0);
         let limited = row

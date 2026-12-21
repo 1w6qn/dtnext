@@ -233,15 +233,9 @@ pub(super) fn finish_multi<'a>(
         ] {
             progression::add_stat(state, id, metric, baseline, increase)?;
         }
-        increment(
-            state,
-            &["activity", FAMILY, id, "collection", "info", "finishCnt"],
-        )?;
+        increment(state, &season.collection_path("info", "finishCnt"))?;
         if mentor {
-            increment(
-                state,
-                &["activity", FAMILY, id, "collection", "info", "mentorCnt"],
-            )?;
+            increment(state, &season.collection_path("info", "mentorCnt"))?;
         }
     }
     if !early_quit {
@@ -331,6 +325,7 @@ fn first_clear(
     }
 }
 
+#[derive(Default)]
 struct ResultData {
     stars: i64,
     score: i64,
@@ -380,14 +375,7 @@ fn read_result(
     give_up: bool,
 ) -> RuleResult<ResultData> {
     RuleError::reject_if(!data.is_object() && !give_up, "促融共竞战报缺少项目结果")?;
-    let mut result = ResultData {
-        stars: 0,
-        score: 0,
-        wave: 0,
-        damage: 0,
-        goals: 0,
-        mode_data: Value::Null,
-    };
+    let mut result = ResultData::default();
     let attained = |value, targets: [i64; 3]| -> i64 {
         targets
             .into_iter()
@@ -396,19 +384,14 @@ fn read_result(
     };
     match mode {
         "NORMAL" => {
-            let targets = data["targets"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let targets = data["targets"].array_items().take(3);
             let fail = number(data, "fail");
-            result.stars = (targets
-                .iter()
-                .take(3)
+            result.stars = (targets.clone()
                 .filter(|target| target["complete"] == true)
                 .count() as i64
                 - i64::from(fail >= 2))
             .max(0);
-            let targets: Vec<_> = targets.iter().take(3).map(|target| {
+            let targets: Vec<_> = targets.map(|target| {
                 let show = target["progress"].as_array().cloned().unwrap_or_default();
                 let numeric = |index| show.get(index).and_then(|value: &Value| {
                     let text = value.as_str()?.trim();

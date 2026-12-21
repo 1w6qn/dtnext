@@ -261,9 +261,7 @@ fn open_commission(
         }
     }
     let activity = current.or_bad_request("烟花筹委会尚未开放")?;
-    if !entry_unlocked(state) || !passed(state, ENTRY_STAGE) {
-        return Err(RuleError::bad_request("通关 PV-TR-1 后解锁烟花筹委会"));
-    }
+    RuleError::reject_if(!entry_unlocked(state) || !passed(state, ENTRY_STAGE), "通关 PV-TR-1 后解锁烟花筹委会")?;
     FireworkProgress::new(state, activity_id).initialize(&activity.puzzles, now, true)?;
     Ok((activity, Plates::load(package)?))
 }
@@ -335,9 +333,7 @@ pub fn use_hint(
     let mut progress = FireworkProgress::new(state, &activity.id);
     let complete = progress.is_complete(puzzle);
     let shown = progress.hints(puzzle);
-    if complete || shown.slots.len() >= board.hints || covered == board.target.0 {
-        return Err(RuleError::bad_request("此委托已完成或暂无可用提示"));
-    }
+    RuleError::reject_if(complete || shown.slots.len() >= board.hints || covered == board.target.0, "此委托已完成或暂无可用提示")?;
     let slot = board.hint(&submitted, &shown.slots).or_bad_request("此设计暂无可用提示")?;
     progress.reveal(puzzle, shown, &slot)?;
     Ok(slot)

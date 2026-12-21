@@ -26,12 +26,8 @@ fn milestone_group<'a>(
     stage_id: &str,
 ) -> Option<(String, dtnext_data::Record<'a>)> {
     for key in package.keys(STAGE_TABLE, MILESTONE_CONTAINER)? {
-        let Some(record) = package.record(STAGE_TABLE, MILESTONE_CONTAINER, &key) else {
-            continue;
-        };
-        let Some(stages) = record.list("StageIdList") else {
-            continue;
-        };
+        let record = some_or!(package.record(STAGE_TABLE, MILESTONE_CONTAINER, &key), continue);
+        let stages = some_or!(record.list("StageIdList"), continue);
         if (0..stages.len()).any(|index| stages.str(index) == Some(stage_id)) {
             return Some((key, record));
         }
@@ -56,9 +52,7 @@ fn selected_level(record: dtnext_data::Record<'_>, selected: &[String]) -> i64 {
 
 /// 推演动作必须属于同一关，且各级假设由低到高连续选择。
 pub(crate) fn valid_simulation_selection(package: &Package, stage: &str, tags: &[String]) -> bool {
-    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage) else {
-        return false;
-    };
+    let record = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage), return false);
     if package.enum_name(DIFFICULTY_ENUM, record.i64_or_zero("Difficulty")) != Some("SIX_STAR")
         || milestone_group(package, stage).is_none()
     {
@@ -122,19 +116,19 @@ pub fn edit_stage_six_star_tag(
         }
     }
 
-    let mut prepared = state.fork();
-    if prepared
-        .get(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
-        .is_none()
-    {
-        prepared.set_i64(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"], 0)?;
-    }
-    prepared.set_value(
-        &["dungeon", "sixStar", "stages", stage_id, "tagSelected"],
-        Value::Array(selected.iter().cloned().map(Value::String).collect()),
-    )?;
-    *state = prepared;
-    Ok(())
+    state.try_update(|prepared| {
+        if prepared
+            .get(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
+            .is_none()
+        {
+            prepared.set_i64(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"], 0)?;
+        }
+        prepared.set_value(
+            &["dungeon", "sixStar", "stages", stage_id, "tagSelected"],
+            Value::Array(selected.iter().cloned().map(Value::String).collect()),
+        )?;
+        Ok(())
+    })
 }
 
 pub fn accrue_six_star_point(
@@ -148,12 +142,8 @@ pub fn accrue_six_star_point(
     if is_practice || complete_state < 3 {
         return Ok(0);
     }
-    let Some((group_id, group)) = milestone_group(package, stage_id) else {
-        return Ok(0);
-    };
-    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
-        return Ok(0);
-    };
+    let (group_id, group) = some_or!(milestone_group(package, stage_id), return Ok(0));
+    let record = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id), return Ok(0));
     let target = selected_level(record, selected);
     let old = state.get_i64_or_zero(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
         .clamp(0, 2);
@@ -171,9 +161,7 @@ pub fn accrue_six_star_point(
     prepared.set_i64(&point_path, point)?;
     if let Some(milestones) = group.list("MilestoneDataList") {
         for milestone in milestones.records() {
-            let Some(id) = milestone.nonempty_str("Id") else {
-                continue;
-            };
+            let id = some_or!(milestone.nonempty_str("Id"), continue);
             if milestone.i64_or_zero("NodePoint") > point {
                 continue;
             }
@@ -204,12 +192,8 @@ pub fn confirm_six_star_reward(
 ) -> RuleResult<Vec<GrantedItem>> {
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少六星里程碑组")?;
-    let Some(group) = package.record(STAGE_TABLE, MILESTONE_CONTAINER, group_id) else {
-        return Ok(Vec::new());
-    };
-    let Some(milestones) = group.list("MilestoneDataList") else {
-        return Ok(Vec::new());
-    };
+    let group = some_or!(package.record(STAGE_TABLE, MILESTONE_CONTAINER, group_id), return Ok(Vec::new()));
+    let milestones = some_or!(group.list("MilestoneDataList"), return Ok(Vec::new()));
     let point = state.get_i64_or_zero(&["dungeon", "sixStar", "groups", group_id, "point"]);
     let mut prepared = state.fork();
     let mut items = Vec::new();
@@ -226,9 +210,7 @@ pub fn confirm_six_star_reward(
                 break;
             }
         }
-        let Some(milestone) = found else {
-            continue;
-        };
+        let milestone = some_or!(found, continue);
         let invalid = || RuleError::internal(format!("六星里程碑奖励定义无效: {reward_id}"));
         let needed = milestone.i64_or_zero("NodePoint");
         if needed < 0 {

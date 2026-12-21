@@ -18,9 +18,7 @@ fn operator(theme: &str) -> Option<&'static str> {
 }
 
 pub(super) fn snapshot(state: &mut PlayerState, pkg: &Package, theme: &str) -> RuleResult {
-    let Some(id) = operator(theme) else {
-        return Ok(());
-    };
+    let id = some_or!(operator(theme), return Ok(()));
     let levels = dtnext_rules_core::special_operator::mastery_levels(state, pkg, id);
     let character = dtnext_rules_core::special_operator::owned_instance(state, id)
         .and_then(|inst| state.get(&["troop", "chars", &inst]));
@@ -150,12 +148,8 @@ pub(super) fn after_recruit(
     now: i64,
     pushes: &mut Vec<Value>,
 ) -> RuleResult {
-    let Some(theme) = current["game"]["theme"].as_str().map(str::to_owned) else {
-        return Ok(());
-    };
-    let Some(char_id) = result["charId"].as_str() else {
-        return Ok(());
-    };
+    let theme = some_or!(current["game"]["theme"].as_str().map(str::to_owned), return Ok(()));
+    let char_id = some_or!(result["charId"].as_str(), return Ok(()));
     if operator(&theme) != Some(char_id) {
         return Ok(());
     }
@@ -178,13 +172,11 @@ pub(super) fn after_recruit(
     for effect in
         relic_buffs(pkg, &theme, &format!("{theme}_somaster_{}", level + 3)).unwrap_or_default()
     {
-        let Some(item) = effect.text("id") else {
-            continue;
-        };
+        let item = some_or!(effect.text("id"), continue);
         let count = effect.num("count").unwrap_or(0.) as i64;
         if theme == "rogue_5" && !advancing && effect.key == "immediate_reward" {
             if item.ends_with("_stash_recruit_limit") {
-                if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
+                if let Some(detail) = pkg.rogue_detail(&theme) {
                     adjust_stash(&detail, &mut current["inventory"], count);
                 }
             } else if item.ends_with("_shield") {
@@ -210,9 +202,7 @@ pub(super) fn after_recruit(
 }
 
 fn project_emergency_machinist(pkg: &Package, source: &Value, character: &mut Value) {
-    let Some(template) = super::mercenary::character(pkg, MCNIST, 0) else {
-        return;
-    };
+    let template = some_or!(super::mercenary::character(pkg, MCNIST, 0), return);
     if source["evolvePhase"] == template["evolvePhase"] {
         super::recruit::project_direct_upgrade(source, character);
     } else {
@@ -227,9 +217,7 @@ pub(super) fn repair_emergency_machinist(state: &mut PlayerState, pkg: &Package,
     if current["game"]["theme"] != "rogue_6" {
         return;
     }
-    let Some(chars) = current.pointer_mut("/troop/chars").and_then(Value::as_object_mut) else {
-        return;
-    };
+    let chars = some_or!(current.pointer_mut("/troop/chars").and_then(Value::as_object_mut), return);
     if let Some(character) = chars.values_mut().find(|character| {
         character["charId"] == MCNIST
             && character["type"] == super::mercenary::STATE
@@ -249,9 +237,7 @@ fn recruit_free(
     id: &str,
     temporary_aid: bool,
 ) -> RuleResult {
-    let Some(chars) = troop["chars"].as_object_mut() else {
-        return Ok(());
-    };
+    let chars = some_or!(troop["chars"].as_object_mut(), return Ok(()));
     if chars.values().any(|row| row["charId"].as_str() == Some(id)) {
         return Ok(());
     }
@@ -279,9 +265,7 @@ fn recruit_free(
         }
         character
     } else {
-        let Some(mut character) = super::mercenary::character(pkg, id, inst) else {
-            return Ok(());
-        };
+        let mut character = some_or!(super::mercenary::character(pkg, id, inst), return Ok(()));
         character["upgradePhase"] = json!(0);
         character
     };
@@ -314,9 +298,7 @@ pub(super) fn apply_band(
         if buff.key != "immediate_recruit" {
             continue;
         }
-        let Some(ids) = buff.text("char_list") else {
-            continue;
-        };
+        let ids = some_or!(buff.text("char_list"), continue);
         for id in ids.split(',').filter(|id| !id.is_empty()) {
             recruit_free(state, pkg, theme, troop, id, false)?;
         }
@@ -357,9 +339,7 @@ pub(super) fn battle_runes(
     let mut runes = Vec::new();
     if let Some(relics) = current["inventory"]["relic"].as_object() {
         for slot in relics.values() {
-            let Some(band) = slot["id"].as_str() else {
-                continue;
-            };
+            let band = some_or!(slot["id"].as_str(), continue);
             if matches!(
                 band,
                 "rogue_5_band_3" | "rogue_5_band_4" | "rogue_5_feature_rest_levelcharlimit"

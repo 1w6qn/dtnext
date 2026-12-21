@@ -550,13 +550,9 @@ impl ShardWorker {
                     player.take_delta_part()
                 };
                 let bytes = command_body(action, legacy, &value, delta.as_bytes())?;
-                let messages = notices.take(&mut player.player)?;
-                let bytes = if messages.is_empty() {
-                    bytes
-                } else {
-                    crate::response_push::attach(&bytes, messages, true)?
-                };
-                Ok(ShardReply::plain(bytes))
+                let mut reply = ShardReply::plain(bytes);
+                reply.attach_pushes(notices.take(&mut player.player)?, true)?;
+                Ok(reply)
             }, |worker, staged, mut reply| {
                 if matches!(action, "buyGood" | "recvAccumulativePrize" | "settleGame"
                     | "multiBattleFinish" | "finishGuideBattle")

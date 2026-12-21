@@ -140,12 +140,8 @@ fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
 }
 
 fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) -> bool {
-    let Some(ty) = item_type_name(package, item_id) else {
-        return false;
-    };
-    let Some(rest) = ty.strip_prefix(family) else {
-        return false;
-    };
+    let ty = some_or!(item_type_name(package, item_id), return false);
+    let rest = some_or!(ty.strip_prefix(family), return false);
     rest.chars()
         .last()
         .and_then(|ch| ch.to_digit(10)).is_some_and(|digit| digit as i64 - 1 == rarity)
@@ -157,9 +153,7 @@ pub(crate) fn reconcile_skills(
     char_inst_id: i64,
     char_id: &str,
 ) -> RuleResult<bool> {
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(false);
-    };
+    let char = some_or!(char_object(state, char_inst_id), return Ok(false));
     let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
     let official = official_skills(package, char_id);
     let existing: Vec<Map<String, Value>> = char.field_array("skills")
@@ -321,16 +315,12 @@ pub(crate) fn reconcile_equips(
     char_id: &str,
     infos: &[EquipInfo<'_>],
 ) -> RuleResult<bool> {
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(false);
-    };
+    let char = some_or!(char_object(state, char_inst_id), return Ok(false));
     let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
     if char_id == AMIYA_CASTER {
         if let Some(mut templates) = char.field_object("tmpl").cloned() {
             if let Some(base) = templates.get_mut(AMIYA_CASTER) {
-                let Some(profile) = base.as_object_mut() else {
-                    return Ok(false);
-                };
+                let profile = some_or!(base.as_object_mut(), return Ok(false));
                 let previous_selection = profile.get("currentEquip").cloned();
                 if !reconcile_amiya_caster_profile(
                     profile,
@@ -430,9 +420,7 @@ impl UpgradeGoldQuote {
     }
 
     fn charge(&self) -> i64 {
-        let Some(initial) = self.initial_paid else {
-            return 0;
-        };
+        let initial = some_or!(self.initial_paid, return 0);
         // 与 PC 2.8.01 的 CharacterLvlupViewModel._CalcTargetLevel 保持相同的运算顺序和舍入误差。
         let quoted = (self.final_partial - initial) + self.complete as f64;
         (quoted + f64::from(0.000_01_f32) + 0.5).max(0.0) as i64

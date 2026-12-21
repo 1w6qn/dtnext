@@ -305,9 +305,7 @@ pub fn refresh(
     if !rewarding(package, now) {
         return Ok(Update::default());
     }
-    let Some(activity) = compile(package) else {
-        return Ok(Update::default());
-    };
+    let activity = some_or!(compile(package), return Ok(Update::default()));
     refresh_compiled(state, package, now, cleared_stage, &activity)
 }
 
@@ -378,9 +376,7 @@ pub(crate) fn battle_clear(
     if !rewarding(package, now) {
         return Ok(Update::default());
     }
-    let Some(activity) = compile(package) else {
-        return Ok(Update::default());
-    };
+    let activity = some_or!(compile(package), return Ok(Update::default()));
     if stage.zone_id != activity.drop_zone || stage.ap_cost <= 0 {
         return Ok(Update::default());
     }
@@ -468,9 +464,7 @@ pub fn apply(
 ) -> RuleResult<Outcome> {
     RuleError::reject_if(activity_id != ID, "未知的今日答案活动")?;
     let activity = compile(package).or_internal("今日答案内容不可用")?;
-    if !(activity.start..=activity.reward_end).contains(&now) {
-        return Err(RuleError::bad_request("今日答案活动尚未开放或已结束"));
-    }
+    RuleError::reject_if(!(activity.start..=activity.reward_end).contains(&now), "今日答案活动尚未开放或已结束")?;
     let previous = state.get(&SAVE);
     let mut progress = load(previous.as_ref())?;
     let mut events = Vec::new();

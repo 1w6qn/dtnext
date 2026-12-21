@@ -3,6 +3,18 @@ pub use dtnext_data::{Package, Record};
 pub use dtnext_state::PlayerState;
 pub use serde_json::{json, Map, Value};
 
+#[macro_export]
+macro_rules! some_or {
+    ($value:expr, $fallback:expr $(,)?) => {
+        match $value {
+            Some(value) => value,
+            None => $fallback,
+        }
+    };
+}
+
+pub use crate::some_or;
+
 pub trait JsonFields {
     fn field(&self, key: &str) -> Option<&Value>;
 

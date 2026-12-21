@@ -28,6 +28,11 @@ pub fn pixel_publish_period(now: i64) -> &'static str {
         "2"
     }
 }
+
+fn publish_path(now: i64) -> [&'static str; 4] {
+    ["dnExt", "arkhub", "pixelPublishPeriod", pixel_publish_period(now)]
+}
+
 const PRIVATE: &[&str] = &["dnExt", "arkhub"];
 const MISSIONS: &[&str] = &["mission", "missions", "ACTIVITY"];
 
@@ -245,13 +250,7 @@ pub fn execute(
         }
         "pixelSettings" => {
             let mut display = pixel_display(state);
-            let used = state
-                .get_i64_or_zero(&[
-                    "dnExt",
-                    "arkhub",
-                    "pixelPublishPeriod",
-                    pixel_publish_period(now),
-                ]);
+            let used = state.get_i64_or_zero(&publish_path(now));
             display["remainingPublishCount"] =
                 json!(PIXEL_PUBLISH_LIMIT.saturating_sub(used.max(0) as u64));
             display
@@ -319,9 +318,7 @@ fn pixel_state(state: &mut PlayerState, now: i64, action: &str, args: &Value) ->
                 .get(&album)
                 .unwrap_or_else(|| json!({"created": now, "published": false}));
             RuleError::reject_if(image["published"].as_bool() == Some(true), "不能覆盖已发布的画像")?;
-            let count = state
-                .object_keys(&private("album"))
-                .map_or(0, |keys| keys.len());
+            let count = state.object_len(&private("album")).unwrap_or_default();
             RuleError::reject_if(image["md5"].is_null() && count >= 30, "画像册已满")?;
             let md5 = text(args, "md5")?;
             if md5.len() != 32 || !md5.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -345,12 +342,7 @@ fn pixel_state(state: &mut PlayerState, now: i64, action: &str, args: &Value) ->
             }
             if image["published"].as_bool() != Some(true) {
                 let count = state.get_i64_or_zero(&private("pixelPublished"));
-                let path = [
-                    "dnExt",
-                    "arkhub",
-                    "pixelPublishPeriod",
-                    pixel_publish_period(now),
-                ];
+                let path = publish_path(now);
                 let used = state.get_i64_or_zero(&path);
                 RuleError::reject_if(used >= PIXEL_PUBLISH_LIMIT as i64, "画像发布次数已用完")?;
                 image["published"] = json!(true);
@@ -364,13 +356,7 @@ fn pixel_state(state: &mut PlayerState, now: i64, action: &str, args: &Value) ->
                 )?;
                 write(state, &path, json!(used + 1))?;
             }
-            let used = state
-                .get_i64_or_zero(&[
-                    "dnExt",
-                    "arkhub",
-                    "pixelPublishPeriod",
-                    pixel_publish_period(now),
-                ]);
+            let used = state.get_i64_or_zero(&publish_path(now));
             image["remainingPublishCount"] =
                 json!((PIXEL_PUBLISH_LIMIT as i64).saturating_sub(used));
             Ok(image)
@@ -386,9 +372,7 @@ fn pixel_state(state: &mut PlayerState, now: i64, action: &str, args: &Value) ->
         "collectPixelArt" => {
             if state.get(&collection).is_none() {
                 let uid = text(args, "uid")?;
-                let count = state
-                    .object_keys(&private("pixelCollection"))
-                    .map_or(0, |keys| keys.len());
+                let count = state.object_len(&private("pixelCollection")).unwrap_or_default();
                 RuleError::reject_if(uid.is_empty() || count >= 30, "画像收藏无效或已满")?;
                 let mut item = json!({"uid": uid, "collectedAt": now, "anonymous": true});
                 if args["showNickname"] == true {
@@ -522,23 +506,14 @@ fn pixel_display(state: &mut PlayerState) -> Value {
 }
 
 fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(list) = package
-        .root_record(TABLE, ROOT)
-        .and_then(|root| root.list("MissionData"))
-    else {
-        return Ok(());
-    };
+    let list = some_or!(package.root_record(TABLE, ROOT).and_then(|root| root.list("MissionData")), return Ok(()));
     let mut aggregate = Vec::new();
     for mission in list.records() {
         if mission.str("MissionGroup") != Some(ACTIVITY_ID) {
             continue;
         }
-        let Some(id) = mission.str("Id") else {
-            continue;
-        };
-        let Some(params) = mission.list("Param") else {
-            continue;
-        };
+        let id = some_or!(mission.str("Id"), continue);
+        let params = some_or!(mission.list("Param"), continue);
         let template = mission.str("Template").unwrap_or_default();
         let parameter = if template == "ArkhubDailyMissionCompleted" {
             4
@@ -551,13 +526,7 @@ fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> Rule
             }
             continue;
         }
-        let Some(target) = params
-            .str(parameter)
-            .and_then(|n| n.parse::<i64>().ok())
-            .filter(|n| *n > 0)
-        else {
-            continue;
-        };
+        let target = some_or!(params.str(parameter).and_then(|n| n.parse::<i64>().ok()).filter(|n| *n > 0), continue);
         let counter = match template {
             "ArkhubCreatureCollection" if params.str(3) == Some("arkhubMissionCollection2") => {
                 "activeCreatureCollected"
@@ -655,9 +624,7 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleRe
             0
         };
         if counter == "pixelCollected" {
-            let npc_pixels = state
-                .object_keys(&private("npcPixelArts"))
-                .map_or(0, |keys| keys.len());
+            let npc_pixels = state.object_len(&private("npcPixelArts")).unwrap_or_default();
             current = current.saturating_add(npc_pixels as i64);
         }
         let value = prior.max(current).min(target);

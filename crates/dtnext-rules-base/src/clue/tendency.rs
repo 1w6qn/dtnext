@@ -3,7 +3,8 @@
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
-use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
+use crate::building_skills::{ActiveBuff, Operator};
+use crate::room::seats;
 use crate::ext::{ext_get_i64, ext_get_str, ext_read, ext_remove, ext_set, ext_set_i64, ext_write};
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -177,26 +178,13 @@ fn tendency_skill_rule(room: &str, buff: &ActiveBuff) -> Option<&'static Tendenc
         .find(|rule| rule.room == room && rule.family == family)
 }
 
-fn seats(state: &mut PlayerState, slot: &str) -> Vec<(usize, i64)> {
-    state
-        .get(&["building", "roomSlots", slot, "charInstIds"])
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(seat, member)| Some((seat, member.as_i64().filter(|id| *id > 0)?)))
-        .collect()
-}
-
 pub(crate) fn reconcile(
     state: &mut PlayerState,
     rooms: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     now: i64,
 ) -> RuleResult {
-    let Some(since) = ext_get_i64(state, ENABLED).filter(|since| *since <= now) else {
-        return Ok(());
-    };
+    let since = some_or!(ext_get_i64(state, ENABLED).filter(|since| *since <= now), return Ok(()));
     let mut existing = read_runs(state)?;
     let mut current = Runs::new();
     for (slot, room, _, members) in rooms {
@@ -232,7 +220,6 @@ struct Worker {
 
 fn workers(state: &mut PlayerState, package: &Package, room: &str, slot: &str) -> Vec<Worker> {
     seats(state, slot)
-        .into_iter()
         .filter_map(|(seat, inst)| {
             let key = inst.to_string();
             if state
@@ -242,19 +229,13 @@ fn workers(state: &mut PlayerState, package: &Package, room: &str, slot: &str) -
             {
                 return None;
             }
-            let char_id = state.get_str(&["troop", "chars", &key, "charId"])?;
-            let level = state
-                .get_i64(&["troop", "chars", &key, "level"])
-                .unwrap_or(1);
-            let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
-            let buffs = active_buffs_with_slot_selection(
-                package, &char_id, level, phase, room, false, true,
-            );
+            let operator = Operator::read(state, &key)?;
+            let buffs = operator.buffs(package, room, false, true);
             Some(Worker {
                 slot: slot.to_owned(),
                 seat,
                 inst,
-                char_id,
+                char_id: operator.id,
                 buffs,
             })
         })
@@ -262,21 +243,9 @@ fn workers(state: &mut PlayerState, package: &Package, room: &str, slot: &str) -
 }
 
 fn all_workers(state: &mut PlayerState, package: &Package, room: &str) -> Vec<Worker> {
-    let mut slots = state
-        .object_keys(&["building", "roomSlots"])
-        .unwrap_or_default();
-    slots.sort_unstable();
-    let mut out = Vec::new();
-    for slot in slots {
-        if state
-            .get_str(&["building", "roomSlots", &slot, "roomId"])
-            .as_deref()
-            == Some(room)
-        {
-            out.extend(workers(state, package, room, &slot));
-        }
-    }
-    out
+    crate::room::slot_ids(state, room).into_iter()
+        .flat_map(|slot| workers(state, package, room, &slot))
+        .collect()
 }
 
 fn contact_runs(state: &mut PlayerState, slot: &str) -> RuleResult<Option<Runs>> {
@@ -301,9 +270,7 @@ pub(crate) fn record_contacts(
     slot: &str,
     gained: i64,
 ) -> RuleResult {
-    let Some(mut runs) = contact_runs(state, slot)? else {
-        return Ok(());
-    };
+    let mut runs = some_or!(contact_runs(state, slot)?, return Ok(()));
     for worker in workers(state, package, "HIRE", slot) {
         for buff in worker.buffs.iter().filter(|buff| uses_run("HIRE", buff)) {
             if let Some(run) = runs.get_mut(&run_key(slot, worker.seat, worker.inst, buff)) {
@@ -377,9 +344,7 @@ fn choose(
     let mut misses = Vec::new();
     for worker in &meeting {
         for buff in &worker.buffs {
-            let Some(rule) = tendency_skill_rule("MEETING", buff) else {
-                continue;
-            };
+            let rule = some_or!(tendency_skill_rule("MEETING", buff), continue);
             match rule.effect {
                 TendencyEffect::NamedFaction { misses: track_misses } => {
                     let Some(index) = named_faction(package, &buff.description)
@@ -439,9 +404,7 @@ fn choose(
     let mut control_meeting_boost = 0.0;
     for worker in &control {
         for buff in &worker.buffs {
-            let Some(rule) = tendency_skill_rule("CONTROL", buff) else {
-                continue;
-            };
+            let rule = some_or!(tendency_skill_rule("CONTROL", buff), continue);
             match rule.effect {
                 TendencyEffect::Board { owned, .. } => {
                     board_weights(constants, room, &mut weights, owned);

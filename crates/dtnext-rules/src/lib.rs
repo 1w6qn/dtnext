@@ -1,4 +1,3 @@
-use dtnext_rules_core::RuleOptionExt;
 pub use dtnext_rules_core::{
     calendar,
     character::{

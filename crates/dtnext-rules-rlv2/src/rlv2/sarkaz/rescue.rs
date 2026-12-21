@@ -135,9 +135,7 @@ pub(in crate::rlv2) fn enter_after_node(
     node: &str,
     now: i64,
 ) -> RuleResult<Option<Vec<Value>>> {
-    let Some(destination) = crate::ext::ext_get(state, DESTINATION) else {
-        return Ok(None);
-    };
+    let destination = some_or!(crate::ext::ext_get(state, DESTINATION), return Ok(None));
     if destination["zone"] != zone || destination["node"] != node {
         return Ok(None);
     }

@@ -106,9 +106,7 @@ fn sync_missions(
         if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
             continue;
         }
-        let Some(objective) = Objective::from_mission(meta) else {
-            continue;
-        };
+        let objective = some_or!(Objective::from_mission(meta), continue);
         let prior = saved_value(state, meta).max(0);
         let value = objective.progress(state, prior, progress(&objective));
         write_node(state, meta, MISSION_STATE_ACTIVE, objective.target(), value)?;

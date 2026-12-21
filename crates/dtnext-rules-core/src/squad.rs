@@ -115,9 +115,7 @@ pub fn slot_json(slot: &SquadSlot) -> Value {
 
 /// 旧档可能有重复槽位，同一实例只累计一次信赖。
 pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
-    let Some(slots) = squad.field_array("slots") else {
-        return Vec::new();
-    };
+    let slots = some_or!(squad.field_array("slots"), return Vec::new());
     slots
         .iter()
         .filter_map(|slot| slot.field_i64("charInstId"))
@@ -128,21 +126,13 @@ pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
 }
 
 pub fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
-    let Some(slots) = squad.field_array("slots") else {
-        return Vec::new();
-    };
+    let slots = some_or!(squad.field_array("slots"), return Vec::new());
     let mut out = Vec::new();
     for slot in slots {
-        let Some(inst) = slot.field_i64("charInstId") else {
-            continue;
-        };
+        let inst = some_or!(slot.field_i64("charInstId"), continue);
         let key = inst.to_string();
-        let Some(entry) = state.get(&["troop", "chars", key.as_str()]) else {
-            continue;
-        };
-        let Some(char_id) = entry.field_str("charId") else {
-            continue;
-        };
+        let entry = some_or!(state.get(&["troop", "chars", key.as_str()]), continue);
+        let char_id = some_or!(entry.field_str("charId"), continue);
         let phase = entry.field_i64("evolvePhase")
             .unwrap_or(0);
         let level = entry.field_i64("level").unwrap_or(0);

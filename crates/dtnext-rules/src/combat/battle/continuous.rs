@@ -147,9 +147,7 @@ fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
 }
 
 pub(super) fn eligible_stage(package: &Package, stage_id: &str, now: i64) -> bool {
-    let Some(row) = stage_record_at(package, stage_id, now) else {
-        return false;
-    };
+    let row = some_or!(stage_record_at(package, stage_id, now), return false);
     let zone = row.str("ZoneId").unwrap_or("");
     let kind = package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"));
     row.bool("CanMultipleBattle") == Some(true)
@@ -182,9 +180,7 @@ pub fn start(
     let count = match mode {
         AutoDeploy::Continuous(count) | AutoDeploy::Multiple(count) => count,
     };
-    let Some(package) = package else {
-        return Ok(StandardBattleStartOutcome::rejected());
-    };
+    let package = some_or!(package, return Ok(StandardBattleStartOutcome::rejected()));
     if !batch_policy(package).bounds().is_some_and(|range| range.contains(&count))
         || !options.is_replay
         || options.is_retro
@@ -251,9 +247,7 @@ pub(super) fn outstanding_notices(state: &mut PlayerState) -> RuleResult<Vec<Val
         return Ok(Vec::new());
     }
     let path = &["battle", PENDING_BATTLE, "continuous", "notices"];
-    let Some(notices) = ext_read::<Vec<Value>>(state, path)? else {
-        return Ok(Vec::new());
-    };
+    let notices = some_or!(ext_read::<Vec<Value>>(state, path)?, return Ok(Vec::new()));
     ext_remove(state, path)?;
     Ok(notices)
 }

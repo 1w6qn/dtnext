@@ -385,7 +385,7 @@ pub(super) fn record_regulation_bands(
     let catalogue = season["bandDataListDict"].as_object().or_internal("missing AutoChess band catalogue")?;
     let mut lineup = BTreeMap::new();
     if cleared {
-        for unit in economy.characters.values().filter(|u| economy.is_deployed(u.inst_id)) {
+        for unit in economy.deployed() {
             for bond in economy.character_bond_ids(season, unit) {
                 *lineup.entry(bond).or_insert(0_i64) += 1;
             }

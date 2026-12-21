@@ -33,7 +33,7 @@ pub fn seed_template_mode_access(
     themes.sort_unstable();
     for theme in themes {
         if !common::topic_open(state, pkg, &theme, now) { continue; }
-        let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else { continue; };
+        let Some(detail) = pkg.rogue_detail(&theme) else { continue; };
         let any_normal = detail.records("Difficulties").any(|row| {
             row.i64("ModeDifficulty") == Some(mode_id("NORMAL")) && common::enrollment_open(&detail, row.str("EnrollId"), now)
         });

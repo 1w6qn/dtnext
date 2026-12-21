@@ -78,9 +78,7 @@ pub(super) fn pool_pick_indices(
     let mut picked = Vec::new();
     for _ in 0..count.min(ids.len()) {
         let candidates: Vec<String> = remaining.iter().map(|&index| ids[index].clone()).collect();
-        let Some(position) = pool_index(rng, &candidates, config, kind) else {
-            break;
-        };
+        let position = some_or!(pool_index(rng, &candidates, config, kind), break);
         picked.push(remaining.remove(position));
     }
     picked.sort_unstable();

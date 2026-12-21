@@ -196,13 +196,9 @@ fn build_pool(
             .org_id
             .as_deref()
             .filter(|wanted| orgs.contains(wanted));
-        let Some(org_id) = org_matches.or_else(|| orgs.choose(&mut rng).copied()) else {
-            continue;
-        };
+        let org_id = some_or!(org_matches.or_else(|| orgs.choose(&mut rng).copied()), continue);
         let org = &activity.orgs[org_id];
-        let Some(principal) = org.principals.choose(&mut rng) else {
-            continue;
-        };
+        let principal = some_or!(org.principals.choose(&mut rng), continue);
         let Some(&description_count) = activity
             .principal_descriptions
             .get(principal)
@@ -237,12 +233,7 @@ fn build_pool(
             })
             .collect();
         let reward_matches = !matching.is_empty();
-        let Some((group_id, _)) = matching
-            .choose(&mut rng)
-            .or_else(|| groups.choose(&mut rng))
-        else {
-            continue;
-        };
+        let (group_id, _) = some_or!(matching.choose(&mut rng).or_else(|| groups.choose(&mut rng)), continue);
         pool.push((
             (org_matches.is_some() as i8 + reward_matches as i8),
             DailyMission {
@@ -333,9 +324,7 @@ pub(super) fn commit(
     let mut desk = Desk::read(state, id)?;
     let idx = index(board_idx, desk.board.len())?;
     let entry = &desk.board[idx];
-    if entry.progress.target <= 0 || entry.progress.value < entry.progress.target {
-        return Err(RuleError::bad_request("每日事务尚未完成"));
-    }
+    RuleError::reject_if(entry.progress.target <= 0 || entry.progress.value < entry.progress.target, "每日事务尚未完成")?;
     let daily = activity
         .daily
         .get(&entry.mission.mission_id).or_internal("每日事务配置缺失")?;

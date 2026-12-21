@@ -1,10 +1,11 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub(crate) const ID: &str = "act45side";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -56,9 +57,7 @@ pub(crate) fn favor_bonus(package: &Package, now: i64, char_id: &str) -> bool {
     if !active(package, now, false) {
         return false;
     }
-    let Some(chars) = detail(package).and_then(|row| row.list("CharData")) else {
-        return false;
-    };
+    let chars = some_or!(detail(package).and_then(|row| row.list("CharData")), return false);
     (0..chars.len()).any(|index| {
         chars
             .table(index)
@@ -158,9 +157,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     if !active(package, now, true) || !entered(state) {
         return Ok(Vec::new());
     }
-    let Some(data) = detail(package) else {
-        return Ok(Vec::new());
-    };
+    let data = some_or!(detail(package), return Ok(Vec::new()));
     let balance = balance(state)?;
     write_currency(state, balance)?;
     if !state.contains(&["activity", TYPE, ID, "favorList"]) {
@@ -194,9 +191,7 @@ pub fn apply(
     id: &str,
     action: Action,
 ) -> RuleResult<Vec<GrantedItem>> {
-    if id != ID || !active(package, now, false) || !entered(state) {
-        return Err(RuleError::bad_request("无忧梦呓演出大厅当前未开放"));
-    }
+    RuleError::reject_if(id != ID || !active(package, now, false) || !entered(state), "无忧梦呓演出大厅当前未开放")?;
     let invalid = || RuleError::internal("无忧梦呓演出大厅内容缺失");
     let data = detail(package).ok_or_else(invalid)?;
     let initialized = state.contains(&PLATFORM_PATH);
@@ -246,26 +241,15 @@ pub fn apply(
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    regular: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal: regular, .. }: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix("act45side_") else {
-        return;
-    };
+    let suffix = some_or!(stage.stage_id.strip_prefix("act45side_"), return);
     side_battle::clear_currency(first, regular, |id| id == COIN);
     if !stage_open(package, &stage.stage_id, started_at) {
         return;
     }
-    let first_count = match suffix {
-        "01" | "02" | "ex01" | "ex02" => 40,
-        "03" | "04" | "05" | "ex03" | "ex04" | "ex05" | "ex06" => 60,
-        "06" | "07" | "08" | "ex07" | "ex08" => 80,
-        _ => return,
-    };
+    let Some(first_count) = side_battle::first_clear_8(suffix) else { return };
     if rank == COMPLETE_STATE {
         first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
     }

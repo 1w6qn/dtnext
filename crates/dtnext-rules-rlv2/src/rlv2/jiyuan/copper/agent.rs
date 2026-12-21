@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 const BAND: &str = "rogue_5_band_24";
@@ -24,9 +25,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
     } else {
         ("node", "NOBAT")
     };
-    let Some(buffs) = relic_buffs(pkg, THEME, BAND) else {
-        return Ok(());
-    };
+    let buffs = some_or!(relic_buffs(pkg, THEME, BAND), return Ok(()));
 
     let mut rng = SeededRng::new(seed(now, THEME, &format!("agent-node|{event}")));
     let mut player = current["player"].take();
@@ -94,12 +93,7 @@ fn add_option(scene: &mut Value, choice: &str, enabled: bool) {
 }
 
 pub(in crate::rlv2) fn add_entry(pkg: &Package, current: &Value, scene: &mut Value) {
-    let Some(choice) = scene["id"]
-        .as_str()
-        .and_then(|scene| entry_choice(pkg, current, scene))
-    else {
-        return;
-    };
+    let choice = some_or!(scene["id"].as_str().and_then(|scene| entry_choice(pkg, current, scene)), return);
     add_option(scene, &choice, true);
 }
 
@@ -153,9 +147,7 @@ pub(super) fn draw_choice(choice: &str) -> bool {
 
 pub(super) fn record_draw(state: &mut PlayerState, choice: &str) -> RuleResult {
     if draw_choice(choice) {
-        if crate::ext::ext_get_i64(state, USED_DRAW).is_some() {
-            return Err(RuleError::bad_request("本局已进行过代理人的投钱检定"));
-        }
+        RuleError::reject_if(crate::ext::ext_get_i64(state, USED_DRAW).is_some(), "本局已进行过代理人的投钱检定")?;
         crate::ext::ext_set_i64(state, USED_DRAW, 1)?;
     }
     Ok(())
@@ -226,9 +218,7 @@ pub(in crate::rlv2) fn jump(
         _ => return Ok(false),
     };
     let origin = player["pending"][position]["content"]["scene"]["id"].str_or_empty();
-    if entry_choice(pkg, current, origin).as_deref() != Some(choice) {
-        return Err(RuleError::bad_request("当前没有代理人的额外选项"));
-    }
+    RuleError::reject_if(entry_choice(pkg, current, origin).as_deref() != Some(choice), "当前没有代理人的额外选项")?;
     let mut rng = SeededRng::new(seed(now, THEME, &format!("agent|{event}")));
     let extra = usize::from(pool[rng_below(&mut rng, pool.len())]);
     let mut scene = json!({

@@ -59,9 +59,7 @@ pub(crate) fn on_battle_clear(
     if !stage_belongs(stage) || state_before >= 2 {
         return Ok(None);
     }
-    let Some(activity) = content::active(package, now)? else {
-        return Ok(None);
-    };
+    let activity = some_or!(content::active(package, now)?, return Ok(None));
     if stage != activity.unlock_stage || !unlocked(state, &activity) {
         return Ok(None);
     }
@@ -110,9 +108,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
 
 fn ready(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Activity> {
     let activity = content::load(package, id)?;
-    if !(activity.start..=activity.end).contains(&now) || !unlocked(state, &activity) {
-        return Err(RuleError::bad_request("循心觅迹尚未开放"));
-    }
+    RuleError::reject_if(!(activity.start..=activity.end).contains(&now) || !unlocked(state, &activity), "循心觅迹尚未开放")?;
     refresh_board(state, package, &activity, now)?;
     Ok(activity)
 }

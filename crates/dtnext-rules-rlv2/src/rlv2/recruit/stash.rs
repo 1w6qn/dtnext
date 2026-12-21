@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 fn stash_recruit_pool(detail: &Record<'_>, theme: &str, pool_id: &str) -> Vec<String> {
@@ -21,9 +22,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
     zone: i64,
     now: i64,
 ) -> RuleResult<bool> {
-    let Some(theme) = current["game"]["theme"].as_str() else {
-        return Ok(false);
-    };
+    let theme = some_or!(current["game"]["theme"].as_str(), return Ok(false));
     if theme != "rogue_5" {
         return Ok(false);
     }
@@ -45,9 +44,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
             if buff.key != "zone_into_reward_stash_recruit" {
                 continue;
             }
-            let Some(pool_id) = buff.text("id") else {
-                continue;
-            };
+            let pool_id = some_or!(buff.text("id"), continue);
             let pool = stash_recruit_pool(detail, theme, &pool_id);
             let count = buff
                 .num("count")
@@ -78,9 +75,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
                 .next() else {
                     break;
                 };
-                let Some(stashed_id) = stashed_ticket_id(detail, &ticket_id)? else {
-                    continue;
-                };
+                let stashed_id = some_or!(stashed_ticket_id(detail, &ticket_id)?, continue);
                 stash.push(json!(stashed_id));
                 changed = true;
             }
@@ -118,17 +113,13 @@ pub fn stash_recruit_ticket(
         let theme = ticket_theme(current)?;
         let detail = common::theme_detail(pkg, theme)?;
         let inventory = &current["inventory"];
-        let Some(ticket) = inventory["recruit"].get(ticket_index) else {
-            return Ok(false);
-        };
+        let ticket = some_or!(inventory["recruit"].get(ticket_index), return Ok(false));
         let status = ticket["state"].as_i64().or_internal("招募券状态缺失或无效")?;
         if status >= 2 || matches!(ticket["from"].as_str(), Some("initial" | "stash")) {
             return Ok(false);
         }
         let id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
-        let Some(stashed_id) = stashed_ticket_id(&detail, id)? else {
-            return Ok(false);
-        };
+        let stashed_id = some_or!(stashed_ticket_id(&detail, id)?, return Ok(false));
         let limit = if matches!(theme, "rogue_5" | "rogue_6") {
             crate::rlv2::training_effects::stash_limit(&detail, theme, inventory, 0)
         } else {
@@ -160,9 +151,7 @@ pub fn use_stashed_ticket(
         let needs_event = matches!(theme, "rogue_5" | "rogue_6");
         let mut player = current["player"].take();
         let pending = if needs_event {
-            let Some(events) = player["pending"].as_array_mut() else {
-                return Ok(false);
-            };
+            let events = some_or!(player["pending"].as_array_mut(), return Ok(false));
             if events.first().is_none_or(|event| event["type"] != "USE_STASHED_TICKET") {
                 return Ok(false);
             }

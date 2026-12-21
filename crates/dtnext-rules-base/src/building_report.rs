@@ -207,9 +207,7 @@ fn assist_report_closed_favor(
     bucket: &Value,
     max_favor: i64,
 ) -> Vec<Value> {
-    let Some(favor) = bucket["favor"].as_object() else {
-        return Vec::new();
-    };
+    let favor = some_or!(bucket["favor"].as_object(), return Vec::new());
     match bucket.get("favorRoster") {
         Some(Value::Array(roster)) => {
             let mut seen = std::collections::BTreeSet::new();

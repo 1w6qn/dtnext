@@ -65,9 +65,7 @@ fn gain_ladders(
     let data = campaign(package, stage_id)?;
     let gains = data.list("DropGains").or_bad_request("剿灭收益配置缺失")?;
     for index in 0..gains.len() {
-        let Some(entry) = gains.table(index) else {
-            continue;
-        };
+        let entry = some_or!(gains.table(index), continue);
         if entry.i64_or_zero("Key") != kind.as_i64() {
             continue;
         }
@@ -272,9 +270,7 @@ fn refresh_return_training(
     now: i64,
     window: Option<ReturnTrainingWindow>,
 ) -> RuleResult<bool> {
-    let Some(window) = window.filter(|_| !crate::backflow::owns_period(state)) else {
-        return Ok(false);
-    };
+    let window = some_or!(window.filter(|_| !crate::backflow::owns_period(state)), return Ok(false));
     let mut changed = crate::ext::ext_set(
         state,
         RETURN_WINDOW,
@@ -536,9 +532,7 @@ fn mission_cfg(package: &Package, mission_id: &str, small_scale: bool) -> Option
 }
 
 fn refresh_missions_for(root: &mut Value, package: &Package, stage_id: &str) {
-    let Some(data) = package.record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id) else {
-        return;
-    };
+    let data = some_or!(package.record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id), return);
     let small_scale = data.i64_or_zero("IsSmallScale") != 0;
     let max_kills = instance_max_kills(root, stage_id);
     let mut ids = package
@@ -546,9 +540,7 @@ fn refresh_missions_for(root: &mut Value, package: &Package, stage_id: &str) {
         .unwrap_or_default();
     ids.sort();
     for id in ids {
-        let Some((target, _)) = mission_cfg(package, &id, small_scale) else {
-            continue;
-        };
+        let (target, _) = some_or!(mission_cfg(package, &id, small_scale), continue);
         let status = root
             .get("missions")
             .and_then(|missions| missions.get(&id))
@@ -686,9 +678,7 @@ pub fn ex_mission_reward(
     now: i64,
     mission_id: &str,
 ) -> RuleResult<i64> {
-    let Some((_, fee)) = mission_cfg(package, mission_id, false) else {
-        return Ok(0);
-    };
+    let (_, fee) = some_or!(mission_cfg(package, mission_id, false), return Ok(0));
     let mut root = root_value(state);
     refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     refresh_missions(&mut root, package, now);
@@ -834,12 +824,8 @@ fn sweep_plan(
     if dtnext_rules_core::item::item_type_name(package, item_id).as_deref() != Some("EXTERMINATION_AGENT") {
         return Ok(Err("缺少可用的剿灭代理卡"));
     }
-    let Some(inst) = agent_instance(state, item_id, inst_id, now) else {
-        return Ok(Err("没有可用的代理卡，或代理卡已过期"));
-    };
-    let Some(stage) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
-        return Ok(Err("内容包缺少此委托"));
-    };
+    let inst = some_or!(agent_instance(state, item_id, inst_id, now), return Ok(Err("没有可用的代理卡，或代理卡已过期")));
+    let stage = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id), return Ok(Err("内容包缺少此委托")));
     let ap_cost = stage.i64_or_zero("ApCost").max(0);
     if dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_cost {
         return Ok(Err("理智不足，需先达到本关开战消耗"));
@@ -963,9 +949,7 @@ fn bundle_of(package: &Package, bundle: Record<'_>) -> RewardBundle {
 }
 
 fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Vec<RewardBundle> {
-    let Some(list) = list else {
-        return Vec::new();
-    };
+    let list = some_or!(list, return Vec::new());
     let mut out = Vec::with_capacity(list.len());
     for index in 0..list.len() {
         if let Some(bundle) = list.table(index) {
@@ -985,9 +969,7 @@ fn ladders(package: &Package, stage_id: &str) -> RuleResult<Vec<Ladder>> {
     let record = package
         .record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知剿灭委托：{stage_id}")))?;
-    let Some(list) = record.list("BreakLadders") else {
-        return Ok(Vec::new());
-    };
+    let list = some_or!(record.list("BreakLadders"), return Ok(Vec::new()));
     let mut out = Vec::with_capacity(list.len());
     for entry in list.records() {
         out.push(Ladder {

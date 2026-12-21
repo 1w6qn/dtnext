@@ -244,9 +244,7 @@ pub(super) fn check_mode(state: &mut PlayerState, mode: &str) -> RuleResult {
 }
 
 pub(super) fn check_band(state: &mut PlayerState, band: &str) -> RuleResult {
-    if state.get_i64(&[PATH[0], PATH[1], PATH[2], "band", band, "state"]) != Some(1) {
-        return Err(RuleError::bad_request("卫戍协议开局策略未解锁"));
-    }
+    RuleError::reject_if(state.get_i64(&[PATH[0], PATH[1], PATH[2], "band", band, "state"]) != Some(1), "卫戍协议开局策略未解锁")?;
     Ok(())
 }
 

@@ -23,18 +23,12 @@ impl TemplateShopTables {
     ) -> RuleResult<Grants> {
         let mut totals = Grants::new();
         for (shop_id, shop) in &self.shops {
-            let Some(edition) = self.local_act9d0_shop(Some(package), shop_id, now) else {
-                continue;
-            };
+            let edition = some_or!(self.local_act9d0_shop(Some(package), shop_id, now), continue);
             if !crate::act9d0::entered(state, package, edition) {
                 continue;
             }
-            let Some(token) = crate::act9d0::token(package, edition) else {
-                continue;
-            };
-            let Some(groups) = shop["shopGroup"].as_object() else {
-                continue;
-            };
+            let token = some_or!(crate::act9d0::token(package, edition), continue);
+            let groups = some_or!(shop["shopGroup"].as_object(), continue);
             for _ in 0..=groups.len() {
                 let mut changed = false;
                 for (group_id, group) in groups {
@@ -58,11 +52,7 @@ impl TemplateShopTables {
                             if !group_unlocked(&entry, shop, group_id, now) {
                                 break;
                             }
-                            let Some((count, price)) =
-                                remaining_exchange(&entry, group, good_id, good)?
-                            else {
-                                break;
-                            };
+                            let (count, price) = some_or!(remaining_exchange(&entry, group, good_id, good)?, break);
                             let mut purchase = state.fork();
                             let available = entry.field_i64("coin")
                                 .unwrap_or(0)
@@ -132,9 +122,7 @@ fn remaining_exchange(
             .checked_mul(count).or_internal("Authored activity exchange cost overflow")?;
         return Ok(Some((count, price)));
     }
-    let Some(id) = good["progressGoodId"].as_str() else {
-        return Ok(None);
-    };
+    let id = some_or!(good["progressGoodId"].as_str(), return Ok(None));
     let (current, complete) = progress_state(entry, id);
     if complete != 0 {
         return Ok(None);

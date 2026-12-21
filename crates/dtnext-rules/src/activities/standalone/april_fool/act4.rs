@@ -182,9 +182,7 @@ fn materials_from_report(
     report: &Value,
 ) -> RuleResult<Vec<Value>> {
     let extra = report.pointer("/battleData/stats/extraBattleInfo");
-    let Some(extra) = extra.filter(|value| !value.is_null()) else {
-        return Ok(Vec::new());
-    };
+    let extra = some_or!(extra.filter(|value| !value.is_null()), return Ok(Vec::new()));
     let extra = extra.as_object().or_bad_request("extraBattleInfo 必须为对象")?;
     let specials = entries(data, "SpMatDict");
     let mut logs = extra
@@ -195,9 +193,7 @@ fn materials_from_report(
     let mut materials = Vec::new();
     for (key, count) in logs {
         let fields = key.split(',').collect::<Vec<_>>();
-        if fields.len() != 3 || fields[0].is_empty() || fields[1].is_empty() {
-            return Err(RuleError::bad_request("未知的直播素材日志格式"));
-        }
+        RuleError::reject_if(fields.len() != 3 || fields[0].is_empty() || fields[1].is_empty(), "未知的直播素材日志格式")?;
         let count = count
             .as_u64().filter(|count| *count <= MAX_MATERIALS as u64).or_bad_request("非法直播素材计数")?
             as usize;

@@ -26,9 +26,7 @@ impl RequestNotices {
     }
 
     pub fn take(self, state: &mut PlayerState) -> RuleResult<Vec<Value>> {
-        let Some(mut queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
-            return Ok(Vec::new());
-        };
+        let mut queue = some_or!(ext::ext_read::<Vec<Value>>(state, PENDING)?, return Ok(Vec::new()));
         if queue.len() <= self.0 {
             return Ok(Vec::new());
         }
@@ -47,9 +45,7 @@ impl RequestNotices {
         background: bool, response: &mut Value,
     ) -> RuleResult {
         if background {
-            let Some(mut queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
-                return Ok(());
-            };
+            let mut queue = some_or!(ext::ext_read::<Vec<Value>>(state, PENDING)?, return Ok(()));
             if queue.len() > self.0 {
                 mark_scene(&mut queue[self.0..], activity, scene);
                 ext::ext_set(state, PENDING, Value::Array(queue))?;
@@ -91,9 +87,7 @@ fn wire_messages(mut messages: Vec<Value>) -> Vec<Value> {
 pub(crate) fn attach_scene(
     state: &mut PlayerState, activity: &str, scene: &str, response: &mut Value,
 ) -> RuleResult {
-    let Some(queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
-        return Ok(());
-    };
+    let queue = some_or!(ext::ext_read::<Vec<Value>>(state, PENDING)?, return Ok(()));
     let key = json!([activity, scene]);
     let (messages, remaining): (Vec<_>, Vec<_>) =
         queue.into_iter().partition(|event| event[SCENE] == key);

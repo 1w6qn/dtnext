@@ -19,6 +19,19 @@ pub(super) struct Context<'a, Mode = ()> {
 }
 
 impl<Mode> Context<'_, Mode> {
+    pub fn battle_id(&self, sequence: u64, stage_id: &str) -> String {
+        let hi = crate::tower::tower_seed(self.uid, sequence, self.now, stage_id);
+        let lo = crate::tower::tower_seed(self.uid, sequence, self.now, self.topic);
+        format!(
+            "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
+            hi >> 32,
+            (hi >> 16) & 0xffff,
+            hi & 0xfff,
+            ((lo >> 48) & 0x3fff) | 0x8000,
+            lo & 0xffffffffffff,
+        )
+    }
+
     pub fn finish_private(self, extension: &str, previous: Value) -> Result<()> {
         if self.private != previous {
             self.player.set_value(&["dnExt", extension, self.topic], self.private)?;

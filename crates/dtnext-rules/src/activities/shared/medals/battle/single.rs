@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 use crate::activities::missions::activity_battle_event_count;
 
@@ -365,15 +366,11 @@ fn act19side_battle_medal_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> 
             })
         }
         "PassStageWithSimpleCountMore" => {
-            let Some((unit, event)) = param.get(2).zip(param.get(3)) else {
-                return false;
-            };
+            let (unit, event) = some_or!(param.get(2).zip(param.get(3)), return false);
             event_count(unit, event) >= param_num(param, 4, 1).max(1)
         }
         "PassStageWithSimpleTokenCountLess" => {
-            let Some((events, token)) = stats.extra_info.as_object().zip(param.get(2)) else {
-                return false;
-            };
+            let (events, token) = some_or!(stats.extra_info.as_object().zip(param.get(2)), return false);
             let count = events
                 .iter()
                 .filter(|(key, _)| key.rsplit(',').next() == Some(token.as_str()))

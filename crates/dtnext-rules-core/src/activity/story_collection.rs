@@ -99,12 +99,8 @@ pub fn prepare_shop<'a>(
     shop: &'a str,
     now: i64,
 ) -> RuleResult<ShopAccess<'a>> {
-    let Some(id) = shop.strip_prefix("shop_") else {
-        return Ok(ShopAccess::Unrelated);
-    };
-    let Some(basic) = modern_basic(package, id) else {
-        return Ok(ShopAccess::Unrelated);
-    };
+    let id = some_or!(shop.strip_prefix("shop_"), return Ok(ShopAccess::Unrelated));
+    let basic = some_or!(modern_basic(package, id), return Ok(ShopAccess::Unrelated));
     if basic.str("TemplateShopId") != Some(shop) {
         return Ok(ShopAccess::Unrelated);
     }

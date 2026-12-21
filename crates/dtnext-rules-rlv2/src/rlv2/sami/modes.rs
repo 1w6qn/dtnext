@@ -34,7 +34,7 @@ fn monthly_character<'a>(
     id: &str,
     now: i64,
 ) -> Option<&'a str> {
-    let topic = pkg.record(RLV2_TABLE, "Topics", THEME)?;
+    let topic = pkg.rogue_topic(THEME)?;
     let row = detail.dict_record("MonthSquad", id)?;
     let archived = topic
         .i64("FullStoredTime")
@@ -148,9 +148,7 @@ pub(in crate::rlv2) fn check_entry(
     id: &str,
     now: i64,
 ) -> RuleResult {
-    if mode == INTERVIEW && monthly_character(pkg, detail, id, now).is_none() {
-        return Err(RuleError::bad_request("该探索者档案尚未开放"));
-    }
+    RuleError::reject_if(mode == INTERVIEW && monthly_character(pkg, detail, id, now).is_none(), "该探索者档案尚未开放")?;
     if mode == INVESTIGATION {
         let mut outer = state
             .get(&["rlv2", "outer", THEME])
@@ -284,24 +282,24 @@ pub(in crate::rlv2) fn finish_opening(
     mut current: Value,
     event: Value,
 ) -> RuleResult<Vec<Value>> {
-    let mut candidate = state.fork();
-    let pushes = if event["type"] == "GAME_INIT_TEAM" {
-        let character = crate::ext::ext_get(&mut candidate, INTERVIEW_CHAR)
-            .or_internal("缺少待加入的访谈对象")?;
-        current["troop"]["chars"]["1"] = character;
-        ext_remove(&mut candidate, INTERVIEW_CHAR)?;
-        Vec::new()
-    } else {
-        let mut player = current["player"].take();
-        let pushes = super::super::opening::grant_mode_relics(
-            &mut candidate, pkg, now, THEME, &mut current, &mut player, &event,
-        )?;
-        current["player"] = player;
-        pushes
-    };
-    candidate.set_value(&["rlv2", "current"], current)?;
-    *state = candidate;
-    Ok(pushes)
+    state.try_update(|candidate| {
+        let pushes = if event["type"] == "GAME_INIT_TEAM" {
+            let character = crate::ext::ext_get(candidate, INTERVIEW_CHAR)
+                .or_internal("缺少待加入的访谈对象")?;
+            current["troop"]["chars"]["1"] = character;
+            ext_remove(candidate, INTERVIEW_CHAR)?;
+            Vec::new()
+        } else {
+            let mut player = current["player"].take();
+            let pushes = super::super::opening::grant_mode_relics(
+                candidate, pkg, now, THEME, &mut current, &mut player, &event,
+            )?;
+            current["player"] = player;
+            pushes
+        };
+        candidate.set_value(&["rlv2", "current"], current)?;
+        Ok(pushes)
+    })
 }
 
 pub(in crate::rlv2) fn boss_stage(current: &Value, entropy: u64) -> Option<&'static str> {
@@ -323,7 +321,7 @@ pub(in crate::rlv2) fn battle_exp(
     stage: &str,
 ) -> Option<i64> {
     let challenge = investigation(current)?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+    let detail = pkg.rogue_detail(THEME)?;
     let config = detail.table("GameConst")?.str("ExploreExpOnKill")?;
     let scores: Vec<i64> = config
         .split(',')
@@ -388,9 +386,7 @@ pub(in crate::rlv2) fn retreat(
     zone: i64,
     node_index: &str,
 ) -> RuleResult<bool> {
-    let Some(cost) = retreat_cost(pkg, current, node_type) else {
-        return Ok(false);
-    };
+    let cost = some_or!(retreat_cost(pkg, current, node_type), return Ok(false));
     let hp = player["property"]["hp"]["max"]
         .as_i64()
         .unwrap_or(1)
@@ -593,7 +589,7 @@ pub(in crate::rlv2) fn refresh_investigation_tasks(
         return Ok(());
     }
     let Some(current) = state.get(&["rlv2", "current"]) else { return Ok(()) };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else { return Ok(()) };
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(()) };
     record_vision(state, &current)?;
     let tasks = json!(challenge_tasks(state, pkg, &current, &detail));
     if tasks != current["player"]["innerMission"] {
@@ -608,12 +604,8 @@ fn challenge_tasks(
     current: &Value,
     detail: &Record<'_>,
 ) -> Vec<Value> {
-    let Some(id) = current["game"]["predefined"].as_str() else {
-        return Vec::new();
-    };
-    let Some(row) = detail.dict_record("Challenges", id) else {
-        return Vec::new();
-    };
+    let id = some_or!(current["game"]["predefined"].as_str(), return Vec::new());
+    let row = some_or!(detail.dict_record("Challenges", id), return Vec::new());
     let mut list: Vec<_> = key_values(row.list("ChallengeTasks")).collect();
     list.sort_by_key(|(id, _)| *id);
     list.into_iter()
@@ -689,15 +681,9 @@ pub(crate) fn settle_challenge(
     current: &Value,
     now: i64,
 ) -> RuleResult<Option<Value>> {
-    let Some(id) = current["game"]["predefined"].as_str() else {
-        return Ok(None);
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(None);
-    };
-    let Some(row) = detail.dict_record("Challenges", id) else {
-        return Ok(None);
-    };
+    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
+    let row = some_or!(detail.dict_record("Challenges", id), return Ok(None));
     let before = common::challenge_completed(outer, id);
     let tasks = if before {
         Vec::new()
@@ -756,15 +742,9 @@ pub(crate) fn settle_month_team(
     cap: i64,
     now: i64,
 ) -> RuleResult<Option<Value>> {
-    let Some(id) = current["game"]["predefined"].as_str() else {
-        return Ok(None);
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(None);
-    };
-    let Some(row) = detail.dict_record("MonthSquad", id) else {
-        return Ok(None);
-    };
+    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
+    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
     let start = current["game"]["start"].as_i64().unwrap_or(now);
     if monthly_character(pkg, &detail, id, start).is_none() {
         return Ok(None);
@@ -791,8 +771,7 @@ pub(crate) fn settle_month_team(
         items = grant(state, pkg, &row, "Items", now)?;
         outer["monthTeam"]["reward"][id] = json!(1);
         let period = row.i64("EndTime").is_some_and(|end| now < end);
-        let stored = pkg
-            .record(RLV2_TABLE, "Topics", THEME)
+        let stored = pkg.rogue_topic(THEME)
             .and_then(|topic| topic.i64("FullStoredTime"));
         if period && stored.is_some_and(|end| now < end) {
             to = points

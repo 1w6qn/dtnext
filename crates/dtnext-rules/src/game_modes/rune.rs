@@ -438,17 +438,11 @@ pub fn battle_finish(
 }
 
 fn record_best(root: &Map<String, Value>, stage_id: &str, period: &str) -> RuleResult<Option<i64>> {
-    let Some(records) = root.get("records") else {
-        return Ok(None);
-    };
+    let records = some_or!(root.get("records"), return Ok(None));
     let records = records.as_object().or_internal("初代危机合约归档纪录形状非法")?;
-    let Some(stage) = records.get(stage_id) else {
-        return Ok(None);
-    };
+    let stage = some_or!(records.get(stage_id), return Ok(None));
     let stage = stage.as_object().or_internal("初代危机合约归档关卡纪录形状非法")?;
-    let Some(record) = stage.get(period) else {
-        return Ok(None);
-    };
+    let record = some_or!(stage.get(period), return Ok(None));
     record.field_i64("scores")
         .filter(|score| *score >= 0).map(Some).or_internal("初代危机合约归档最高分非法")
 }

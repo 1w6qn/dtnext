@@ -44,15 +44,11 @@ pub(super) fn try_grant(
     let id = reward.id.as_str();
     let ty = reward.item_type.as_str();
     if matches!(ty, "ACTIVITY_ITEM" | "ACT1VHALFIDLE_ITEM") && id.starts_with("act1vhalfidle_") {
-        let Some(package) = package else {
-            return Ok(Some(false));
-        };
+        let package = some_or!(package, return Ok(Some(false)));
         return crate::halfidle::grant_activity_item(state, package, now, reward).map(Some);
     }
     if ty == "ITEM_PACK" && id == crate::halfidle::ELITE_PACK {
-        let Some(package) = package else {
-            return Ok(Some(false));
-        };
+        let package = some_or!(package, return Ok(Some(false)));
         for item in crate::halfidle::elite_pack_contents(package, reward)? {
             if !crate::halfidle::grant_activity_item(state, package, now, &item)? {
                 return Err(RuleError::internal("次生预案精英进阶信物内容无法发放"));

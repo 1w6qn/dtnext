@@ -246,9 +246,7 @@ impl AutoChessData {
     }
 
     pub fn reward_version(&self, now: i64) -> Option<(&str, &str)> {
-        let Some(reward_ends) = &self.legacy_reward_ends else {
-            return self.active_version(now);
-        };
+        let reward_ends = some_or!(&self.legacy_reward_ends, return self.active_version(now));
         self.select_version(now, |activity_id, _| {
             reward_ends.get(activity_id).is_some_and(|end| now <= *end)
         })
@@ -480,9 +478,7 @@ fn field_value(
             }
         }
         Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 | Kind::VecF64 => {
-            let Some(list) = record.list(name) else {
-                return (!record.has(name)).then_some(Value::Null);
-            };
+            let list = some_or!(record.list(name), return (!record.has(name)).then_some(Value::Null));
             let values = (0..list.len())
                 .map(|index| match field.kind {
                     Kind::VecStr => list.str(index).map(Value::from),
@@ -507,8 +503,6 @@ fn field_value(
 
 fn camel_case(name: &str) -> String {
     let mut characters = name.chars();
-    let Some(first) = characters.next() else {
-        return String::new();
-    };
+    let first = some_or!(characters.next(), return String::new());
     first.to_lowercase().chain(characters).collect()
 }

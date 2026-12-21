@@ -2,7 +2,7 @@
 //! 官服存档的 rate 为倍率，activeBonus 只提供配置。PC 未使用 fFix，保留其中性形状。
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
-use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key};
+use crate::building_skills::{buff_group_key, Operator};
 use crate::workshop_synth::{
     crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
     fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, iron_group_workshop_skill,
@@ -149,9 +149,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         if crystal_workshop_skill(&buff.buff_id) {
             return;
         }
-        let Some(rule) = parse_cost_rule(description, &buff.buff_id, true) else {
-            return;
-        };
+        let rule = some_or!(parse_cost_rule(description, &buff.buff_id, true), return);
         match rule.kind {
             CostRuleKind::Absolute => {
                 out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(rule.amount))});
@@ -230,26 +228,22 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
     }
 }
 
+pub(crate) fn workshop_operator(state: &mut PlayerState, slot: &str) -> Option<(i64, Operator, f64)> {
+    let inst = crate::room::room_members(state, slot).next()?;
+    let key = inst.to_string();
+    let operator = Operator::read(state, &key)?;
+    let ap = crate::mood::read_building_ap(state, &key).unwrap_or(0.0);
+    Some((inst, operator, ap))
+}
+
 fn workshop_buff_for(
     package: &Package,
-    char_id: &str,
-    level: i64,
-    phase: i64,
-    highest_per_slot: bool,
+    buffs: Vec<ActiveBuff>,
     fixed_ap_cost: bool,
     formula_wire: bool,
     active_bonus: Value,
 ) -> Value {
     let mut out = neutral_workshop_buff();
-    let buffs = active_buffs_with_slot_selection(
-        package,
-        char_id,
-        level,
-        phase,
-        WORKSHOP_ROOM,
-        false,
-        highest_per_slot,
-    );
     let mut scoped = Vec::new();
     for buff in buffs {
         if formula_wire && (crystal_workshop_skill(&buff.buff_id) || iron_group_workshop_skill(&buff.buff_id)) {
@@ -297,9 +291,7 @@ fn project_formula_buffs(out: &mut Value, package: &Package, buffs: &[ActiveBuff
 fn active_bonus_projection(
     package: &Package,
     char_id: &str,
-    level: i64,
-    phase: i64,
-    highest_per_slot: bool,
+    buffs: &[ActiveBuff],
     decode_bonus: bool,
 ) -> Value {
     let mut bonuses = if decode_bonus {
@@ -310,15 +302,6 @@ fn active_bonus_projection(
     let Some(bonus_ids) = bonuses.remove(char_id) else {
         return json!({});
     };
-    let buffs = active_buffs_with_slot_selection(
-        package,
-        char_id,
-        level,
-        phase,
-        WORKSHOP_ROOM,
-        false,
-        highest_per_slot,
-    );
     let mut projected = serde_json::Map::new();
     for bonus_id in bonus_ids {
         let (skill, ap_cond) = match bonus_id.as_str() {
@@ -368,71 +351,27 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
     let mut any_charge_skill = false;
     let mut changed = 0_usize;
     for slot_id in slot_keys {
-        let stationed = state
-            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .map(|ids| ids.iter().filter_map(|id| id.as_i64()).find(|id| *id > 0))
-            .flatten();
-        let projection = match stationed {
-            Some(inst) => {
-                let key = inst.to_string();
-                match state.get_str(&["troop", "chars", key.as_str(), "charId"]) {
-                    Some(char_id) => {
-                        let level = state
-                            .get_i64(&["troop", "chars", key.as_str(), "level"])
-                            .unwrap_or(1);
-                        let phase = state
-                            .get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
-                        let working = crate::mood::read_building_ap(state, &key).unwrap_or(0.0) > 0.0;
-                        let active_bonus = if charge_projection && (!decode_bonus || working) {
-                            active_bonus_projection(
-                                package,
-                                &char_id,
-                                level,
-                                phase,
-                                highest_per_slot,
-                                decode_bonus,
-                            )
-                        } else {
-                            json!({})
-                        };
-                        any_charge_skill |= active_bonus
-                            .as_object()
-                            .is_some_and(|value| !value.is_empty());
-                        workshop_buff_for(
-                            package,
-                            &char_id,
-                            level,
-                            phase,
-                            highest_per_slot,
-                            fixed_ap_cost,
-                            formula_wire,
-                            active_bonus,
-                        )
-                    }
-                    None => neutral_workshop_buff(),
-                }
-            }
-            None => neutral_workshop_buff(),
+        let projection = if let Some((_, operator, ap)) = workshop_operator(state, &slot_id) {
+            let buffs = operator.buffs(package, WORKSHOP_ROOM, false, highest_per_slot);
+            let active_bonus = if charge_projection && (!decode_bonus || ap > 0.0) {
+                active_bonus_projection(package, &operator.id, &buffs, decode_bonus)
+            } else {
+                json!({})
+            };
+            any_charge_skill |= active_bonus.as_object().is_some_and(|value| !value.is_empty());
+            workshop_buff_for(package, buffs, fixed_ap_cost, formula_wire, active_bonus)
+        } else {
+            neutral_workshop_buff()
         };
         let path = ["building", "rooms", WORKSHOP_ROOM, slot_id.as_str(), "buff"];
-        if state.get(&path) == Some(projection.clone()) {
-            continue;
+        if state.get(&path).as_ref() != Some(&projection) {
+            state.set_value(&path, projection)?;
+            changed += 1;
         }
-        state
-            .set_value(&path, projection)
-            .map_err(|err| RuleError::internal(err.to_string()))?;
-        changed += 1;
     }
     if charge_projection {
         let path = ["building", "status", "workshop", "bonusActive"];
-        let active = i64::from(any_charge_skill);
-        if state.get_i64(&path) != Some(active) {
-            state
-                .set_i64(&path, active)
-                .map_err(|err| RuleError::internal(err.to_string()))?;
-            changed += 1;
-        }
+        changed += usize::from(state.set_i64(&path, i64::from(any_charge_skill))?);
     }
     Ok(changed)
 }

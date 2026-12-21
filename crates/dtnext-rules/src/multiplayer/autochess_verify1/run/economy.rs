@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use std::collections::BTreeSet;
 use super::*;
 use crate::autochess::chess_pool::definition;
@@ -537,11 +538,7 @@ impl Run {
             return 0;
         }
         let effect = &catalog.activity.effect_buff_info_data_dict["aceffect_band_4"];
-        let Some(rule) = effect.array_items()
-            .find(|rule| rule["key"] == "acbuff_record_killenemy")
-        else {
-            return 0;
-        };
+        let rule = some_or!(effect.array_items().find(|rule| rule["key"] == "acbuff_record_killenemy"), return 0);
         let threshold = (bb(rule, "count")["value"].as_f64().unwrap_or(0.0) as i64).max(1);
         let min = bb(rule, "min")["value"].as_f64().unwrap_or(0.0) as i64;
         let max = (bb(rule, "max")["value"].as_f64().unwrap_or(0.0) as i64).max(min);
@@ -607,11 +604,11 @@ impl Run {
         let items = self.table["trap"].as_array().expect("equipment table");
         let item_index = items
             .iter().position(|row| row["instId"] == item_id).or_bad_request("卫戍装备不存在")?;
-        if catalog.activity.trap_chess_data_dict[text(&items[item_index], "chessId")]["itemType"]
-            != "EQUIP"
-        {
-            return Err(RuleError::bad_request("该卫戍道具不可装备"));
-        }
+        RuleError::reject_if(
+            catalog.activity.trap_chess_data_dict[text(&items[item_index], "chessId")]["itemType"]
+                != "EQUIP",
+            "该卫戍道具不可装备",
+        )?;
         let unload = unload.to_string();
         match mode {
             0 if equips.len() < cap => {}
@@ -780,9 +777,7 @@ impl Run {
     }
 
     pub(super) fn update_board(&mut self, info: Option<&Value>) -> RuleResult {
-        let Some(info) = info.filter(|info| !info.is_null()) else {
-            return Ok(());
-        };
+        let info = some_or!(info.filter(|info| !info.is_null()), return Ok(()));
         let board = info["chessInstMap"].as_object().or_bad_request("卫戍阵型格式无效")?;
         let mut instances = BTreeSet::new();
         for row in board.values().filter(|row| row["isToken"] == false) {

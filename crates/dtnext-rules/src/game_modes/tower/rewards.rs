@@ -243,24 +243,15 @@ fn update_records(
     let (best_field, no_assist_field, _) = mode_fields(hard);
     let record = &mut root["outer"]["towers"][tower];
     record[best_field] = json!(at_i64(record, best_field).max(cleared));
-    let best = cycle_best(state, tower, best_field).max(cleared);
-    ext_set(
-        state,
-        &["tower", CYCLE_RECORDS, tower, best_field],
-        json!(best),
-    )?;
+    let update = |state: &mut PlayerState, group: &str, field: &str| {
+        let path = ["tower", group, tower, field];
+        let previous = ext_get(state, &path).and_then(|value| value.as_i64()).unwrap_or(0);
+        ext_set(state, &path, json!(previous.max(cleared)))
+    };
+    update(state, CYCLE_RECORDS, best_field)?;
     if ext_get(state, &["tower", ASSIST_USED]).and_then(|value| value.as_bool()) == Some(false) {
-        let path = ["tower", NO_ASSIST_RECORDS, tower, best_field];
-        let previous = ext_get(state, &path)
-            .and_then(|value| value.as_i64())
-            .unwrap_or(0);
-        ext_set(state, &path, json!(previous.max(cleared)))?;
-        let best = cycle_best(state, tower, no_assist_field).max(cleared);
-        ext_set(
-            state,
-            &["tower", CYCLE_RECORDS, tower, no_assist_field],
-            json!(best),
-        )?;
+        update(state, NO_ASSIST_RECORDS, best_field)?;
+        update(state, CYCLE_RECORDS, no_assist_field)?;
     }
     refresh_sweep_flags(state, package, season, tower, record, now, &detail_const(package));
     Ok(())
@@ -294,12 +285,9 @@ fn remember_squad(
 }
 
 fn cleared_layers(root: &Value) -> i64 {
-    root["current"]["layer"].as_array().map_or(0, |layers| {
-        layers
-            .iter()
-            .take_while(|layer| layer_passed(layer))
-            .count() as i64
-    })
+    root["current"]["layer"].array_items()
+        .take_while(|layer| layer_passed(layer))
+        .count() as i64
 }
 
 pub(crate) fn seed_template_milestones(
@@ -369,30 +357,23 @@ pub fn layer_reward(
     }
     let levels = tower_levels(package, &tower, false);
     best = best.min(levels.len() as i64);
-    let requested = layers
-        .and_then(Value::as_array)
-        .filter(|list| !list.is_empty());
-    let mut wanted = Vec::new();
-    if let Some(requested) = requested {
-        for value in requested {
-            let layer = value.as_i64().or_else(|| {
+    let requested = layers.and_then(Value::as_array).filter(|list| !list.is_empty());
+    let wanted = if let Some(requested) = requested {
+        let layer_number = |value: &Value| {
+            value.as_i64().or_else(|| {
                 let id = value.as_str()?;
-                id.parse().ok().or_else(|| {
-                    levels
-                        .iter()
-                        .position(|level| level == id)
-                        .map(|i| i as i64 + 1)
-                })
-            });
-            if let Some(layer) = layer.filter(|layer| (1..=best).contains(layer)) {
-                wanted.push(layer);
-            }
-        }
-        wanted.sort_unstable();
-        wanted.dedup();
+                id.parse().ok().or_else(|| levels.iter().position(|level| level == id).map(|i| i as i64 + 1))
+            })
+        };
+        let mut layers: Vec<_> = requested.iter().filter_map(layer_number)
+            .filter(|layer| (1..=best).contains(layer))
+            .collect();
+        layers.sort_unstable();
+        layers.dedup();
+        layers
     } else {
-        wanted.extend(1..=best);
-    }
+        (1..=best).collect()
+    };
     let new_record = root["outer"]["towers"].get(&tower).is_none();
     let granted = claim_layer_rewards(package, &mut root, &tower, wanted)?;
     if new_record {
@@ -426,9 +407,7 @@ fn claim_layer_rewards(
         if claimed.contains(&layer) {
             continue;
         }
-        let Some(row) = rows.records().find(|row| row.i64("LevelNum") == Some(layer)) else {
-            continue;
-        };
+        let row = some_or!(rows.records().find(|row| row.i64("LevelNum") == Some(layer)), continue);
         let rewards = tower_rewards(package, row)
             .map_err(|err| RuleError::internal(format!("保全派驻 {tower} 第 {layer} 层奖励无效：{err:?}")))?;
         for reward in rewards {
@@ -629,6 +608,15 @@ fn ensure_season_missions(
     }
 }
 
+fn mission_target(mission: &MissionDef) -> i64 {
+    let index = match mission.template.as_str() {
+        "TowerRecruit" => 1,
+        "TowerSettleLayer" => 3,
+        _ => return 1,
+    };
+    param(mission, index).parse::<i64>().unwrap_or(1).max(1)
+}
+
 fn param(def: &MissionDef, index: usize) -> &str {
     def.param.get(index).map(String::as_str).unwrap_or("")
 }
@@ -657,9 +645,7 @@ pub(super) fn advance_battle_missions(
 ) {
     let status = &root["current"]["status"];
     let tower = at_str(status, "tower");
-    let Some(info) = info.filter(|info| info.towers.iter().any(|id| id == tower)) else {
-        return;
-    };
+    let info = some_or!(info.filter(|info| info.towers.iter().any(|id| id == tower)), return);
     let hard = at_bool(status, "isHard");
     let god_card = at_str(&root["current"]["godCard"], "id").to_string();
     let cleared = cleared_layers(root);
@@ -762,7 +748,7 @@ pub(super) fn advance_recruit_mission(
     });
 }
 
-fn push_unique(target: &mut Value, value: &str) {
+pub(super) fn push_unique(target: &mut Value, value: &str) {
     if let Some(values) = target.as_array_mut() {
         if !values.iter().any(|existing| existing == value) {
             values.push(json!(value));

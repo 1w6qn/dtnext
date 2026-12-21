@@ -28,15 +28,8 @@ pub fn reaches(character: &Value, row: &Record<'_>) -> bool {
 }
 
 pub fn confirmed(pkg: &Package, nodes: &Value, row: &Record<'_>) -> bool {
-    let Some(ty) = row
-        .i64("NodeType")
-        .and_then(|n| pkg.enum_name(NODE_TYPE, n))
-    else {
-        return false;
-    };
-    let Some(id) = row.str("NodeId") else {
-        return false;
-    };
+    let ty = some_or!(row.i64("NodeType").and_then(|n| pkg.enum_name(NODE_TYPE, n)), return false);
+    let id = some_or!(row.str("NodeId"), return false);
     let state = &nodes[ty][id]["state"];
     state.as_i64() == Some(1) || state.as_str() == Some("CONFIRMED")
 }
@@ -51,12 +44,8 @@ pub fn front_satisfied(
     let mut next = *node;
     // 纯条件节点由阶段实时推出，不要求玩家先点击；限制步数以拒绝坏表环。
     for _ in 0..128 {
-        let Some(id) = next.nonempty_str("FrontNodeId") else {
-            return true;
-        };
-        let Some(previous) = detail.dict_record("NodeUnlockData", id) else {
-            return false;
-        };
+        let id = some_or!(next.nonempty_str("FrontNodeId"), return true);
+        let previous = some_or!(detail.dict_record("NodeUnlockData", id), return false);
         if confirmed(pkg, nodes, &previous) {
             return true;
         }
@@ -75,28 +64,16 @@ pub fn mastery_levels(
     char_id: &str,
 ) -> std::collections::BTreeMap<String, i64> {
     let mut levels = std::collections::BTreeMap::new();
-    let Some(inst) = owned_instance(state, char_id) else {
-        return levels;
-    };
-    let Some(character) = state.get(&["troop", "chars", &inst]) else {
-        return levels;
-    };
-    let Some(detail) = detail(pkg, char_id) else {
-        return levels;
-    };
-    let Some(rows) = detail.list("MasterNodeData") else {
-        return levels;
-    };
+    let inst = some_or!(owned_instance(state, char_id), return levels);
+    let character = some_or!(state.get(&["troop", "chars", &inst]), return levels);
+    let detail = some_or!(detail(pkg, char_id), return levels);
+    let rows = some_or!(detail.list("MasterNodeData"), return levels);
     let nodes = state
         .get(&["troop", "spOperator", char_id])
         .unwrap_or(Value::Null);
     for row in rows.records().filter_map(|row| row.table("Value")) {
-        let Some(id) = row.str("NodeId") else {
-            continue;
-        };
-        let Some(node) = detail.dict_record("NodeUnlockData", id) else {
-            continue;
-        };
+        let id = some_or!(row.str("NodeId"), continue);
+        let node = some_or!(detail.dict_record("NodeUnlockData", id), continue);
         let active = confirmed(pkg, &nodes, &node)
             || (node.bool("IfAutoUnlock") == Some(true)
                 && reaches(&character, &node)

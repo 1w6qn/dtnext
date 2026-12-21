@@ -258,9 +258,7 @@ pub fn set_current(
     preset_id: &str,
 ) -> RuleResult<bool> {
     let mut rotation = rotation_value(state)?;
-    let Some(value) = rotation.get("preset").and_then(|map| map.get(preset_id)) else {
-        return Ok(false);
-    };
+    let value = some_or!(rotation.get("preset").and_then(|map| map.get(preset_id)), return Ok(false));
     let preset = value.as_object().or_bad_request("界面配置预设必须是对象")?;
     let package = appearance_package(package)?;
     let background = string_field(preset, "background")?.to_string();

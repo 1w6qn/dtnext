@@ -1,31 +1,6 @@
 use super::*;
-use crate::act11d0::{edition_at, RERUN};
-use crate::activities::missions::act11d0::{inherited_diary, refresh_wolumonde, unlocked};
-
-pub(super) fn confirm_wolumonde_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-    claim_request: ActivityClaim<'_>,
-) -> RuleResult<MissionOutcome> {
-    let mut out = MissionOutcome::default();
-    if edition_at(pkg, now, true) != Some(activity_id) || !unlocked(state) {
-        return Ok(out);
-    }
-    let Some((group, missions)) = activity_missions(pkg, activity_id) else {
-        return Ok(out);
-    };
-    let mut requested = requested_missions(activity_id, claim_request, &group, &missions, DuplicateIds::Skip).peekable();
-    if requested.peek().is_none() {
-        return Ok(out);
-    }
-    refresh_wolumonde(state, pkg, now)?;
-    for meta in requested {
-        claim(state, pkg, now, meta, &group, &mut out)?;
-    }
-    Ok(out)
-}
+use crate::act11d0::RERUN;
+use crate::activities::missions::act11d0::{inherited_diary, unlocked};
 
 pub(super) fn claim(
     state: &mut PlayerState,

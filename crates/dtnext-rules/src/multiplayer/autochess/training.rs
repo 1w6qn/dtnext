@@ -65,11 +65,11 @@ pub fn finish(
     }
     RuleError::reject_if(now < pending.field_i64("startTs").unwrap_or(now), "教程业务时间非法")?;
     let version = pending.field_str("versionId").or_internal("missing training version")?;
-    if pending.field_str("contentHash") != Some(data.content_hash.as_str())
-        || data.season(activity_id, version).is_none()
-    {
-        return Err(RuleError::bad_request("教程所需内容版本不可用"));
-    }
+    RuleError::reject_if(
+        pending.field_str("contentHash") != Some(data.content_hash.as_str())
+            || data.season(activity_id, version).is_none(),
+        "教程所需内容版本不可用",
+    )?;
     if complete >= 2 {
         let mode = pending.field_str("modeId").or_internal("missing training mode")?;
         let root = if data.is_legacy() { "autochessSeason" } else { "autochessPerm" };

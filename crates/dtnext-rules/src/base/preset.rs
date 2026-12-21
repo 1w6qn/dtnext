@@ -1,5 +1,6 @@
 // 原生 presetQueue 只存干员组，扩展名称和锁定标记另存于 presetQueues。
 
+use dtnext_rules_core::some_or;
 use std::collections::HashSet;
 
 use anyhow::Result;
@@ -22,9 +23,7 @@ pub fn change_preset_name(
     name: Option<&str>,
 ) -> Result<PresetNameOutcome> {
     let mut out = PresetNameOutcome::default();
-    let Some(slot_id) = slot_id.filter(|value| !value.is_empty()) else {
-        return Ok(out);
-    };
+    let slot_id = some_or!(slot_id.filter(|value| !value.is_empty()), return Ok(out));
     let name = name.unwrap_or_default().to_string();
     if slot_id.parse::<u64>().is_ok() {
         let path = ["building", "diyPresetSolutions", slot_id];
@@ -68,9 +67,7 @@ pub fn edit_lock_queue(
             if dorm_slot.is_empty() {
                 continue;
             }
-            let Some(queue) = queue.as_array() else {
-                continue;
-            };
+            let queue = some_or!(queue.as_array(), continue);
             if state
                 .get(&["building", "rooms", "DORMITORY", dorm_slot])
                 .is_none()
@@ -115,9 +112,7 @@ pub fn edit_lock_queue(
         out.applied = out.updated > 0;
         return Ok(out);
     }
-    let Some(slot_id) = slot_id.filter(|value| !value.is_empty()) else {
-        return Ok(out);
-    };
+    let slot_id = some_or!(slot_id.filter(|value| !value.is_empty()), return Ok(out));
     if state
         .get(&["building", "rooms", "DORMITORY", slot_id])
         .is_none()
@@ -146,9 +141,7 @@ fn clear_locked_workers_from_presets(
         return Ok(());
     };
     for (slot_id, slot) in slots {
-        let Some(room_type) = slot["roomId"].as_str() else {
-            continue;
-        };
+        let room_type = some_or!(slot["roomId"].as_str(), continue);
         // V080 slotPrequeDatas 中的工作区；宿舍、训练室、加工站及活动室不在其内。
         if !matches!(
             room_type,

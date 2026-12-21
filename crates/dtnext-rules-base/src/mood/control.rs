@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
 use super::*;
@@ -5,7 +6,7 @@ use super::*;
 pub(super) fn control_aegir_personal_rate(
     state: &mut PlayerState,
     package: &Package,
-    rooms: &[(String, Vec<i64>)],
+    rooms: &[(String, SlotInfo)],
     char_ids: &HashMap<i64, String>,
     inst: i64,
     active: &HashMap<i64, Vec<ActiveBuff>>,
@@ -16,8 +17,8 @@ pub(super) fn control_aegir_personal_rate(
         .find(|buff| buff.buff_id.starts_with("control_mp_aegir1"))?;
     let outside_dorm = rooms
         .iter()
-        .filter(|(room, _)| room != "DORMITORY" && room != "PRIVATE")
-        .flat_map(|(_, members)| members.iter())
+        .filter(|(_, info)| !matches!(info.room_type.as_str(), "DORMITORY" | "PRIVATE"))
+        .flat_map(|(_, info)| info.members.iter())
         .filter(|other| {
             char_ids
                 .get(other)
@@ -32,8 +33,8 @@ pub(super) fn control_aegir_personal_rate(
     } else {
         let dorm_full = rooms
             .iter()
-            .filter(|(room, _)| room == "DORMITORY")
-            .flat_map(|(_, members)| members.iter())
+            .filter(|(_, info)| info.room_type == "DORMITORY")
+            .flat_map(|(_, info)| info.members.iter())
             .any(|other| {
                 char_ids
                     .get(other)
@@ -59,9 +60,7 @@ pub(super) fn control_room_mood_penalty(
 ) -> i64 {
     let mut rates: HashMap<&str, f64> = HashMap::new();
     for (holder, _) in members {
-        let Some(buffs) = active.get(holder) else {
-            continue;
-        };
+        let buffs = some_or!(active.get(holder), continue);
         for buff in buffs {
             let id = buff_group_key(&buff.buff_id);
             let global = id == "control_clue_cost";
@@ -211,9 +210,7 @@ pub(super) fn control_room_products(
             }
             let desc = &buff.description;
             let percents = parse_percent_values(desc);
-            let Some(speed) = percents.first() else {
-                continue;
-            };
+            let speed = some_or!(percents.first(), continue);
             if buff_group_key(&buff.buff_id) == "control_tra_limit&spd3" {
                 let need = parse_vup_values(desc).first().copied().unwrap_or(0.0);
                 if need > 0.0 && count as f64 >= need {
@@ -622,9 +619,7 @@ pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str
     ];
     let mut best: Option<(usize, FactionKind, &str)> = None;
     for (prefix, kind) in candidates {
-        let Some(start) = description.find(prefix) else {
-            continue;
-        };
+        let start = some_or!(description.find(prefix), continue);
         let rest = &description[start + prefix.len()..];
         let Some(end) = rest.find('>') else { continue };
         if best.map(|(pos, _, _)| start < pos).unwrap_or(true) {
@@ -635,9 +630,7 @@ pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str
 }
 
 pub(super) fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
-    let Some(rec) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
-        return false;
-    };
+    let rec = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return false);
     match kind {
         FactionKind::Group => {
             if term.eq_ignore_ascii_case("sp") {
@@ -711,18 +704,14 @@ pub(super) fn control_projection_from_active(
         Vec::new()
     };
     for (inst, _char_id) in members {
-        let Some(buffs) = active.get(inst) else {
-            continue;
-        };
+        let buffs = some_or!(active.get(inst), continue);
         let mut best: HashMap<String, f64> = HashMap::new();
         let mut expandable_best: HashMap<&str, f64> = HashMap::new();
         for buff in buffs {
             let id = buff.buff_id.as_str();
             let desc = buff.description.as_str();
             let values = parse_vup_values(desc);
-            let Some(base) = values.first().copied() else {
-                continue;
-            };
+            let base = some_or!(values.first().copied(), continue);
             let global_recovery = id.starts_with(CONTROL_MOOD_COST_PREFIX)
                 || (current_control_scope
                     && (id.starts_with("control_mp_aegir2")
@@ -833,9 +822,7 @@ pub(super) fn control_projection_from_active(
     let mut extra_power_facilities = 0_i64;
     let mut abyssal_manufacture: Option<(f64, f64)> = None;
     for (inst, _char_id) in members {
-        let Some(buffs) = active.get(inst) else {
-            continue;
-        };
+        let buffs = some_or!(active.get(inst), continue);
         for buff in buffs {
             if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
                 continue;
@@ -945,30 +932,18 @@ pub(super) fn write_control_projection(
     slot_id: &str,
     projection: &ControlProjection,
 ) -> RuleResult<usize> {
-    let slot_key = slot_id.to_string();
-    let base = ["building", "rooms", "CONTROL", slot_key.as_str(), "buff"];
-    let mut written = 0_usize;
-    let global_path: Vec<&str> = base.iter().copied().chain(["global", "apCost"]).collect();
-    written += write_i64_count(state, &global_path, projection.global_ap_cost)?;
+    let mut written = 0;
+    let mut write_cost = |room: &str, field: &str, value: i64| {
+        write_i64_count(state, &["building", "rooms", "CONTROL", slot_id, "buff", room, field], value)
+    };
+    written += write_cost("global", "apCost", projection.global_ap_cost)?;
     for (inst, value) in &projection.per_inst_ap_cost {
-        let inst_key = inst.to_string();
-        let path: Vec<&str> = base
-            .iter()
-            .copied()
-            .chain(["apCost", inst_key.as_str()])
-            .collect();
-        written += write_i64_count(state, &path, *value)?;
+        written += write_cost("apCost", &inst.to_string(), *value)?;
     }
     for (room, value) in &projection.room_ap_costs {
-        let path: Vec<&str> = base.iter().copied().chain([*room, "apCost"]).collect();
-        written += write_i64_count(state, &path, *value)?;
+        written += write_cost(room, "apCost", *value)?;
     }
-    let dorm_path: Vec<&str> = base
-        .iter()
-        .copied()
-        .chain(["dormitory", "recover"])
-        .collect();
-    written += write_i64_count(state, &dorm_path, projection.dorm_recover)?;
+    written += write_cost("dormitory", "recover", projection.dorm_recover)?;
     let speed_fields: [(&str, &str, f64); 4] = [
         (
             "manufacture",
@@ -980,7 +955,7 @@ pub(super) fn write_control_projection(
         ("training", "speed", projection.training_speed),
     ];
     for (room, field, value) in speed_fields {
-        let path: Vec<&str> = base.iter().copied().chain([room, field]).collect();
+        let path = ["building", "rooms", "CONTROL", slot_id, "buff", room, field];
         written += write_f64_count(state, &path, value)?;
     }
     Ok(written)

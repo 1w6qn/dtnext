@@ -12,7 +12,7 @@ pub fn create_game(
     map_config: Option<&crate::rlv2::map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
-    common::transaction(state, |state| create_game_inner(state, pkg, now, args, map_config, pool_config))
+    state.try_update(|state| create_game_inner(state, pkg, now, args, map_config, pool_config))
 }
 
 fn create_game_inner(
@@ -24,7 +24,7 @@ fn create_game_inner(
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
     let theme = args.theme.as_str();
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
+    let Some(detail) = pkg.rogue_detail(theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     RuleError::reject_if(!common::topic_open(state, pkg, theme, now), "集成战略尚未解锁或该主题尚未开放")?;
@@ -463,7 +463,7 @@ pub fn choose_initial_relic(
                         continue;
                     };
                     if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
-                        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
+                        if let Some(detail) = pkg.rogue_detail(&theme) {
                             super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64);
                         }
                     } else if id.ends_with("_vision") {
@@ -520,7 +520,7 @@ pub fn choose_initial_relic(
         obj.insert("pending".into(), Value::Array(rest));
     }
     if theme == super::sarkaz_mechanics::THEME {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("缺少萨卡兹主题数据")?;
+        let detail = pkg.rogue_detail(&theme).or_internal("缺少萨卡兹主题数据")?;
         let mut current = super::sarkaz_mechanics::current(state)?;
         current["inventory"] = inventory;
         current["module"] = module;
@@ -546,12 +546,8 @@ pub fn choose_initial_explore_tool(
     now: i64,
     select: &str,
 ) -> RuleResult<bool> {
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(false);
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Ok(false);
-    };
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
+    let mut player = some_or!(current.get("player").cloned(), return Ok(false));
     let mut pending = common::pending_events(&player);
     let Some(position) = pending.iter().position(|event| {
         event.field_str("type") == Some("GAME_INIT_EXPLORE_TOOL")
@@ -591,9 +587,7 @@ pub fn choose_initial_explore_tool(
 }
 
 pub fn give_up_game(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<GiveUpOutcome> {
-    let Some(theme) = current_theme(state) else {
-        return Ok(GiveUpOutcome::NoRun);
-    };
+    let theme = some_or!(current_theme(state), return Ok(GiveUpOutcome::NoRun));
     // 请求可能在上一场战斗结算已入队后重发；不能把待领取的胜利改成放弃。
     if state
         .get(&["rlv2", "current", "player", "pending"])
@@ -635,7 +629,7 @@ pub fn set_pinned(state: &mut PlayerState, pkg: &Package, id: Option<&str>) -> R
     let target = match id {
         None | Some("") => Value::Null,
         Some(theme) => {
-            if pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).is_none() {
+            if pkg.rogue_detail(theme).is_none() {
                 return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
             }
             json!(theme)

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::prelude::*;
-use super::super::economy::{Character, Economy, ShopGood};
+use super::super::economy::{normal_id, Character, Economy, ShopGood};
 use super::effect_shop::character_tier;
 use super::{
     add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
@@ -280,16 +280,24 @@ impl EffectState {
             let Some((progress, Some(target))) = progress else {
                 break;
             };
-            let Some(unlocked) = skill["unlockEffectId"].as_str().filter(|id| !id.is_empty())
-            else {
-                break;
-            };
+            let unlocked = some_or!(skill["unlockEffectId"].as_str().filter(|id| !id.is_empty()), break);
             if progress < target {
                 return (effect, progress, target);
             }
             effect = unlocked;
         }
         (effect, 0, 0)
+    }
+
+    fn available_skill<'a>(
+        &self, context: &EffectContext<'a>, economy: &Economy,
+    ) -> RuleResult<(PlayerSkillStatus<'a>, Buff<'a>)> {
+        let status = self.skill_status(context.season, context.band_id, context.mode_id, context.round, economy);
+        if !status.active || economy.coin < i32::from(status.cost) {
+            return Err(unavailable());
+        }
+        let effect = active_skill(context.season, status.id).ok_or_else(unavailable)?;
+        Ok((status, effect))
     }
 
     pub(crate) fn use_skill_with_context(
@@ -299,16 +307,8 @@ impl EffectState {
         target_type: u8,
         params: &[i32],
     ) -> RuleResult {
-        let status = self.skill_status(
-            context.season,
-            context.band_id,
-            context.mode_id,
-            context.round,
-            economy,
-        );
+        let (status, effect) = self.available_skill(context, economy)?;
         let skill = &context.season["skillInfoDataDict"][status.id];
-        check_available(economy, &status)?;
-        let effect = active_skill(context.season, status.id).ok_or_else(unavailable)?;
         let mut next = economy.clone();
         let mut effects = self.clone();
         let mut rng = effects.skill_rng(context.round, status.id);
@@ -369,18 +369,10 @@ impl EffectState {
         params: &[i32],
         hp_lost: i64,
     ) -> RuleResult {
-        let status = self.skill_status(
-            context.season,
-            context.band_id,
-            context.mode_id,
-            context.round,
-            economy,
-        );
-        check_available(economy, &status)?;
-        let effect = active_skill(context.season, status.id)
-            .filter(|effect| effect.key == "skill_drop_hp_to_low_gain_coin")
-            .ok_or_else(unavailable)?;
-        if target_type != NO_TARGET || !params.is_empty() || hp_lost <= 0 {
+        let (status, effect) = self.available_skill(context, economy)?;
+        if effect.key != "skill_drop_hp_to_low_gain_coin" || target_type != NO_TARGET
+            || !params.is_empty() || hp_lost <= 0
+        {
             return Err(unavailable());
         }
         let cap = effect.number("max_count")?;
@@ -401,22 +393,12 @@ impl EffectState {
         target_type: u8,
         params: &[i32],
     ) -> RuleResult<(String, i32, u8)> {
-        let status = self.skill_status(
-            context.season,
-            context.band_id,
-            context.mode_id,
-            context.round,
-            economy,
-        );
+        let (status, effect) = self.available_skill(context, economy)?;
         let skill = &context.season["skillInfoDataDict"][status.id];
-        check_available(economy, &status)?;
-        let effect = active_skill(context.season, status.id)
-            .filter(|effect| effect.key == "skill_add_pos_effect_enemy")
-            .ok_or_else(unavailable)?;
-        let [position] = params else {
-            return Err(unavailable());
-        };
-        if target_type != MAP_TILE || !economy.board_cells.battlefield.contains(position) {
+        let [position] = params else { return Err(unavailable()) };
+        if effect.key != "skill_add_pos_effect_enemy" || target_type != MAP_TILE
+            || !economy.board_cells.battlefield.contains(position)
+        {
             return Err(unavailable());
         }
         let id = effect.text("enemy_id")?;
@@ -601,7 +583,7 @@ impl EffectState {
                 let mut candidates = economy.reward_candidates(context, tier)?;
                 candidates.retain(|good| {
                     character_tier(context.season, &good.chess_id).ok() == Some(tier)
-                        && good.chess_id != normal_character(context.season, &character.chess_id)
+                        && good.chess_id != normal_id(context.season, &character.chess_id)
                 });
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
                 economy.transform_character_for_skill(context, character.inst_id, &candidate.chess_id)?;
@@ -814,11 +796,8 @@ fn preferred_refresh(
             candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
         }
         "skill_refresh_shop_board_char" => {
-            let deployed: BTreeSet<_> = economy
-                .characters
-                .values()
-                .filter(|unit| economy.is_deployed(unit.inst_id))
-                .map(|unit| normal_character(context.season, &unit.chess_id))
+            let deployed: BTreeSet<_> = economy.deployed()
+                .map(|unit| normal_id(context.season, &unit.chess_id))
                 .collect();
             candidates.retain(|good| deployed.contains(good.chess_id.as_str()));
         }
@@ -904,19 +883,6 @@ fn active_skill<'a>(season: &'a Value, id: &str) -> Option<Buff<'a>> {
                 | "skill_remove_gain_bond_char"
         )
     })
-}
-
-fn check_available(economy: &Economy, status: &PlayerSkillStatus<'_>) -> RuleResult {
-    if !status.active || economy.coin < i32::from(status.cost) {
-        return Err(unavailable());
-    }
-    Ok(())
-}
-
-fn normal_character<'a>(season: &'a Value, chess_id: &'a str) -> &'a str {
-    season["chessNormalIdLookupDict"][chess_id]
-        .as_str()
-        .unwrap_or(chess_id)
 }
 
 fn unavailable() -> RuleError {

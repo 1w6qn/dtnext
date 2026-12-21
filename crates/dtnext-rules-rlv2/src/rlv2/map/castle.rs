@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 const CONFUSION: &str = "variation_1";
@@ -313,9 +314,7 @@ fn roll_variations(
 }
 
 fn record_keys(detail: &Record<'_>, field: &str) -> Vec<String> {
-    let Some(rows) = detail.list(field) else {
-        return Vec::new();
-    };
+    let rows = some_or!(detail.list(field), return Vec::new());
     (0..rows.len())
         .filter_map(|index| rows.table(index)?.str("Key").map(str::to_owned))
         .collect()
@@ -352,12 +351,8 @@ pub(crate) fn refresh_castle_fog(
     current_pos: Option<&Value>,
 ) -> bool {
     let current_pos = current_pos.filter(|position| position.is_object());
-    let Some(truth) = truth["nodes"].as_object() else {
-        return false;
-    };
-    let Some(nodes) = zone["nodes"].as_object_mut() else {
-        return false;
-    };
+    let truth = some_or!(truth["nodes"].as_object(), return false);
+    let nodes = some_or!(zone["nodes"].as_object_mut(), return false);
     let entry = nodes
         .values()
         .filter_map(|node| node["pos"]["x"].as_i64())
@@ -373,9 +368,7 @@ pub(crate) fn refresh_castle_fog(
         .unwrap_or_default();
     let mut changed = false;
     for (index, node) in nodes {
-        let Some(real) = truth.get(index) else {
-            continue;
-        };
+        let real = some_or!(truth.get(index), continue);
         let visited = node["fts"].as_i64().is_some_and(|ts| ts > 0);
         let visible = visited
             || if let Some(position) = current_pos {

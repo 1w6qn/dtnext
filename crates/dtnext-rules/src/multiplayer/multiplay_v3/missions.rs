@@ -31,9 +31,7 @@ pub(super) fn refresh(
     now: i64,
     activity_id: &str,
 ) -> RuleResult {
-    let Some((group, missions)) = activity_missions(pkg, activity_id) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, activity_id), return Ok(()));
     if group_unlocked(state, &group) && mission_reward_open(pkg, activity_id, now) {
         for meta in &missions {
             update_mission(state, pkg, meta)?;
@@ -206,9 +204,7 @@ fn update_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
         return Ok(false);
     }
-    let Some((value, target)) = mission_progress(state, meta) else {
-        return Ok(false);
-    };
+    let (value, target) = some_or!(mission_progress(state, meta), return Ok(false));
     let previous = saved_value(state, meta);
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value.max(previous))
 }

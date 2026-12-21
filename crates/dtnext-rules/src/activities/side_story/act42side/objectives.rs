@@ -23,9 +23,7 @@ pub(super) fn matches(package: &Package, task: &str, stats: &Value, own: &[Strin
 fn deployed(package: &Package, stats: &Value, own: &[String], profession: &str) -> bool {
     stats.array_items().any(|row| {
         let key = &row["Key"];
-        let Some(id) = key["charId"].as_str() else {
-            return false;
-        };
+        let id = some_or!(key["charId"].as_str(), return false);
         key["counterType"] == "SPAWN"
             && stat_number(row.get("Value")) > 0
             && own.iter().any(|char_id| char_id == id)

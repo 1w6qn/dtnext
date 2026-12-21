@@ -84,6 +84,36 @@ impl Frame {
         Self { message_id, body: Vec::new() }
     }
 
+    // 空历史也要发送长度为零的列表，客户端据此结束追帧。
+    pub(crate) fn send_history(
+        id: u32,
+        history: &[Frame],
+        start: usize,
+        limit: usize,
+        mut send: impl FnMut(Frame) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut emit = |batch: &[Frame]| {
+            let mut writer = Writer::new();
+            writer.write_list2(batch, |writer, frame| {
+                writer.write_bytes(&frame.body);
+                Ok(())
+            })?;
+            send(writer.into_frame(id))
+        };
+        let frames = history.get(start..).unwrap_or_default();
+        let mut bytes = 2;
+        let mut first = 0;
+        for (index, frame) in frames.iter().enumerate() {
+            if bytes + frame.body.len() > limit && index > first {
+                emit(&frames[first..index])?;
+                first = index;
+                bytes = 2;
+            }
+            bytes += frame.body.len();
+        }
+        emit(&frames[first..])
+    }
+
     /// Flush remains the caller's responsibility. Cancellation requires closing the stream.
     pub async fn write_to<W: AsyncWrite + Unpin + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
         let length = u32::try_from(self.body.len())
@@ -140,6 +170,32 @@ impl<'a> Reader<'a> {
         let length = usize::from(self.read_u16()?);
         std::str::from_utf8(self.read_bytes(length)?)
             .map_err(|_| invalid_data("invalid UTF-8 in AutoChess string"))
+    }
+
+    pub(crate) fn read_actions(
+        &mut self,
+        limit: usize,
+        excess: fn() -> io::Error,
+        validate: impl Fn(&mut Self) -> io::Result<()>,
+    ) -> io::Result<Vec<Vec<u8>>> {
+        self.read_bounded_list2(limit, excess, |reader| {
+            let before = reader.remaining();
+            validate(reader)?;
+            Ok(before[..before.len() - reader.remaining().len()].to_vec())
+        })
+    }
+
+    pub(crate) fn read_bounded_list2<T>(
+        &mut self,
+        limit: usize,
+        excess: fn() -> io::Error,
+        mut read_item: impl FnMut(&mut Self) -> io::Result<T>,
+    ) -> io::Result<Vec<T>> {
+        let count = usize::from(self.read_u16()?);
+        if count > limit {
+            return Err(excess());
+        }
+        (0..count).map(|_| read_item(self)).collect()
     }
 
     pub fn read_list2<T>(
@@ -213,6 +269,20 @@ impl Writer {
             write_item(self, item)?;
         }
         Ok(self)
+    }
+
+    pub(crate) fn write_step(
+        &mut self,
+        sequence: u32,
+        duration: u32,
+        actions: &[Vec<u8>],
+        check: i32,
+    ) -> io::Result<&mut Self> {
+        self.write_u32(sequence).write_u32(duration).write_list2(actions, |out, action| {
+            out.write_bytes(action);
+            Ok(())
+        })?;
+        Ok(self.write_i32(check))
     }
 
     pub fn write_nullable<T>(
@@ -353,14 +423,41 @@ impl<T: WriteField> WriteField for Option<T> {
     }
 }
 
-// 字段按声明顺序写入。字符串、列表、可空值均沿用原生协议的 u16 前缀。
+// 字段按声明顺序写入，read 同时生成解码，=> 指定分片 JSON 键名。
 macro_rules! wire_records {
+    (read $input:lifetime; $($(#[$meta:meta])* struct $name:ident $(<$lt:lifetime>)? {
+        $($(#[$flag:ident])* $field:ident: $ty:ty $(=> $key:literal)?,)+
+    })+) => {$(
+        wire_records! {
+            $(#[$meta])*
+            struct $name $(<$lt>)? {
+                $($(#[$flag])* $field: $ty $(=> $key)?,)+
+            }
+        }
+
+        impl<$input> ReadField<$input> for $name $(<$lt>)? {
+            fn read(reader: &mut Reader<$input>, legacy: bool) -> io::Result<Self> {
+                Ok(Self {
+                    $($field: wire_records!(@read reader, legacy $(, $flag)*),)+
+                })
+            }
+        }
+    )+};
+    (@read $reader:ident, $legacy:ident, current) => {
+        if $legacy { Default::default() } else { ReadField::read($reader, $legacy)? }
+    };
+    (@read $reader:ident, $legacy:ident, byte) => {
+        $reader.read_u8()?.try_into()?
+    };
+    (@read $reader:ident, $legacy:ident) => {
+        ReadField::read($reader, $legacy)?
+    };
     ($($(#[$meta:meta])* struct $name:ident $(<$lt:lifetime>)? {
-        $($(#[$flag:ident])* $field:ident: $ty:ty,)+
+        $($(#[$flag:ident])* $field:ident: $ty:ty $(=> $key:literal)?,)+
     })+) => {$(
         $(#[$meta])*
         pub struct $name $(<$lt>)? {
-            $(pub $field: $ty,)+
+            $($(#[serde(rename = $key)])? pub $field: $ty,)+
         }
 
         impl $(<$lt>)? WriteField for $name $(<$lt>)? {
@@ -390,23 +487,25 @@ macro_rules! wire_records {
 }
 pub(crate) use wire_records;
 
-// 未知消息交给各频道处理，已知消息必须恰好读完整个正文。
+// 分号后的变体由频道按版本、长度等特殊规则解码。其余消息必须读完整个正文。
 macro_rules! wire_requests {
-    ($(#[$meta:meta])* enum $name:ident $(<$lt:lifetime>)? {
-        $($id:pat => $variant:ident $({ $($field:ident: $ty:ty),+ $(,)? })?,)+
-        $(; $fallback:ident)?
+    ($(#[$meta:meta])* $vis:vis enum $name:ident $(<$lt:lifetime>)? {
+        $($id:pat => $variant:ident $(($($arg:ty),+))? $({ $($field:ident: $ty:ty),+ $(,)? })?,)+
+        $(; $($custom:tt)*)?
     }) => {
         $(#[$meta])*
-        pub enum $name $(<$lt>)? {
-            $($variant $({ $($field: $ty),+ })?,)+
-            $($fallback,)?
+        $vis enum $name $(<$lt>)? {
+            $($variant $(($($arg),+))? $({ $($field: $ty),+ })?,)+
+            $($($custom)*)?
         }
 
         impl $(<$lt>)? $name $(<$lt>)? {
             fn parse(id: u32, body: & $( $lt )? [u8], legacy: bool) -> io::Result<Option<Self>> {
                 let mut reader = Reader::new(body);
                 let request = match id {
-                    $($id => Self::$variant $({
+                    $($id => Self::$variant $((
+                        $(<$arg as $crate::autochess::codec::ReadField<'_>>::read(&mut reader, legacy)?),+
+                    ))? $({
                         $($field: $crate::autochess::codec::ReadField::read(&mut reader, legacy)?),+
                     })?,)+
                     _ => return Ok(None),
@@ -505,8 +604,9 @@ impl SceneInfo<'_> {
     }
 }
 
-wire_records! {
-    #[derive(Debug, Clone, PartialEq, Eq)]
+wire_records! { read 'a;
+    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct RoundEnemyInfo<'a> {
         enemy_type: u8,
         enemy_key: &'a str,
@@ -515,15 +615,17 @@ wire_records! {
         round: u8,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct ChessPosition {
-        instance_id: i32,
+        instance_id: i32 => "instId",
         position: i32,
         direction: u8,
         chess_type: u8,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct CharacterBattleStatus {
         instance_id: i32,
         hp_ratio: u8,
@@ -531,61 +633,44 @@ wire_records! {
         #[current] respawn_ratio: u8,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct BattleStepAction {
         #[byte] operation: BattleStepOperation,
         params: Vec<i32>,
     }
-}
 
-impl<'a> ReadField<'a> for RoundEnemyInfo<'a> {
-    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
-        Ok(Self {
-            enemy_type: reader.read_u8()?,
-            enemy_key: reader.read_string2()?,
-            action_index: reader.read_u8()?,
-            count: reader.read_u8()?,
-            round: reader.read_u8()?,
-        })
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct BattleKill {
+        enemy_instance_id: i32,
+        attacker_instance_id: i32,
+        damage_source: u8,
     }
-}
 
-impl<'a> ReadField<'a> for ChessPosition {
-    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
-        Ok(Self {
-            instance_id: reader.read_i32()?,
-            position: reader.read_i32()?,
-            direction: reader.read_u8()?,
-            chess_type: reader.read_u8()?,
-        })
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BattleBondChange {
+        temporary: bool,
+        bond_identifier: u8,
+        add_count: i16,
+        total_count: i16,
     }
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BattleKill {
-    pub enemy_instance_id: i32,
-    pub attacker_instance_id: i32,
-    pub damage_source: u8,
-}
-
-impl<'a> ReadField<'a> for BattleKill {
-    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
-        Ok(Self {
-            enemy_instance_id: reader.read_i32()?,
-            attacker_instance_id: reader.read_i32()?,
-            damage_source: reader.read_u8()?,
-        })
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct HelpBattleEnemy<'a> {
+        owner_index: u8,
+        enemy_id: &'a str,
+        instance_id: i32,
+        token: bool,
+        #[current] special: bool,
     }
-}
 
-impl<'a> ReadField<'a> for CharacterBattleStatus {
-    fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
-        Ok(Self {
-            instance_id: reader.read_i32()?,
-            hp_ratio: reader.read_u8()?,
-            sp_ratio: reader.read_u8()?,
-            respawn_ratio: if legacy_season { 0 } else { reader.read_u8()? },
-        })
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct HelpBattleKill<'a> {
+        killer_index: u8,
+        enemy: HelpBattleEnemy<'a>,
+        attacker_instance_id: i32,
+        damage_source: u8,
     }
 }
 
@@ -630,77 +715,15 @@ impl TryFrom<u8> for BattleStepOperation {
     }
 }
 
-impl<'a> ReadField<'a> for BattleStepAction {
-    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
-        Ok(Self {
-            operation: BattleStepOperation::try_from(reader.read_u8()?)?,
-            params: reader.read_list2(Reader::read_i32)?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BattleBondChange {
-    pub temporary: bool,
-    pub bond_identifier: u8,
-    pub add_count: i16,
-    pub total_count: i16,
-}
-
-impl<'a> ReadField<'a> for BattleBondChange {
-    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
-        Ok(Self {
-            temporary: reader.read_bool()?,
-            bond_identifier: reader.read_u8()?,
-            add_count: reader.read_i16()?,
-            total_count: reader.read_i16()?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HelpBattleEnemy<'a> {
-    pub owner_index: u8,
-    pub enemy_id: &'a str,
-    pub instance_id: i32,
-    pub token: bool,
-    pub special: bool,
-}
-
-impl<'a> ReadField<'a> for HelpBattleEnemy<'a> {
-    fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
-        Ok(Self {
-            owner_index: reader.read_u8()?,
-            enemy_id: reader.read_string2()?,
-            instance_id: reader.read_i32()?,
-            token: reader.read_bool()?,
-            special: !legacy_season && reader.read_bool()?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HelpBattleKill<'a> {
-    pub killer_index: u8,
-    pub enemy: HelpBattleEnemy<'a>,
-    pub attacker_instance_id: i32,
-    pub damage_source: u8,
-}
-
-impl<'a> ReadField<'a> for HelpBattleKill<'a> {
-    fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
-        Ok(Self {
-            killer_index: reader.read_u8()?,
-            enemy: HelpBattleEnemy::read(reader, legacy_season)?,
-            attacker_instance_id: reader.read_i32()?,
-            damage_source: reader.read_u8()?,
-        })
+impl serde::Serialize for BattleStepOperation {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(*self as u8)
     }
 }
 
 wire_requests! {
     #[derive(Debug, Clone, PartialEq, Eq)]
-    enum BattleRequest<'a> {
+    pub enum BattleRequest<'a> {
         message_id::BATTLE_LOADING_READY_UP => LoadingReady { round_enemies: Vec<RoundEnemyInfo<'a>> },
         message_id::BATTLE_PREPARATION_READY_UP => PreparationReady { ready_type: u8 },
         message_id::BATTLE_SELF_FINISH_UP => SelfBattleFinish {

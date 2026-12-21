@@ -179,11 +179,13 @@ fn join_game_days(register_ts: i64, now: i64) -> i64 {
     (calendar_day(now) - calendar_day(register_ts) + 1).max(0)
 }
 
-fn progress_pair(derived: Derived) -> Option<(i64, i64)> {
-    match derived {
-        Derived::Progress { progress, target } => Some((progress, target)),
-        Derived::Flag(_) => None,
-    }
+fn required_param(param: &[String], index: usize) -> Option<&str> {
+    param.get(index).map(String::as_str).filter(|id| !id.is_empty())
+}
+
+fn positive_param(param: &[String], index: usize) -> Option<i64> {
+    let n = param_num(param, index, 0);
+    (n > 0).then_some(n)
 }
 
 pub fn refresh_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<MedalRefresh> {
@@ -347,9 +349,7 @@ fn refresh_with_defs(
             continue;
         }
         let derived = ctx.evaluate_definition(pkg, state, def, now, roster, &consumption);
-        let Some(derived) = derived else {
-            continue;
-        };
+        let derived = some_or!(derived, continue);
         apply_derived(state, now, def, entry, derived, &mut newly_finished, &mut out)?;
     }
 
@@ -368,9 +368,7 @@ pub(crate) fn record_car_accessory(
     let defs = medal_defs(package, now);
     let mut finished = HashSet::new();
     for def in defs.iter() {
-        let Some(target) = activity_medals::car_accessory_target(def, accessory) else {
-            continue;
-        };
+        let target = some_or!(activity_medals::car_accessory_target(def, accessory), continue);
         let id = &def.id;
         if state
             .get_i64(&["medal", "medals", id, "fts"])

@@ -19,13 +19,24 @@ pub(in super::super) struct Rewards<'a> {
     pub(super) mainline_bp: crate::mainline_bp::BattleBonus,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct DropRound<'a> {
+    pub package: &'a Package,
+    pub stage: &'a super::StandardBattleStage,
+    pub started_at: i64,
+    pub now: i64,
+    pub battle_id: &'a str,
+    pub rank: i64,
+    pub ap_charged: i64,
+}
+
 #[derive(Default)]
-struct Drops {
-    first: Vec<RewardBundle>,
-    normal: Vec<RewardBundle>,
-    unusual: Vec<RewardBundle>,
-    additional: Vec<RewardBundle>,
-    furniture: Vec<RewardBundle>,
+pub(crate) struct Drops {
+    pub first: Vec<RewardBundle>,
+    pub normal: Vec<RewardBundle>,
+    pub unusual: Vec<RewardBundle>,
+    pub additional: Vec<RewardBundle>,
+    pub furniture: Vec<RewardBundle>,
 }
 
 impl<'a> Battle<'a> {
@@ -175,93 +186,59 @@ impl<'a> Battle<'a> {
         let stage = self.stage;
         let victory_state = self.rank;
         let ap_charged = rewards.charged;
-        let mut first_reward_bundles = std::mem::take(&mut rewards.first);
-        let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
-            if outcome.campaign {
-                Default::default()
-            } else if let Some((normal, furniture)) =
-                crate::act19side::drops::roll(package, started_at, &stage.stage_id, battle_id, victory_state)
-            {
-                (normal, Vec::new(), Vec::new(), furniture)
-            } else if let Some((normal, furniture)) =
-                crate::arkodc::roll_drops(package, &stage.stage_id, battle_id, victory_state)
-            {
-                (normal, Vec::new(), Vec::new(), furniture)
+        let round = DropRound { package, stage, started_at, now, battle_id, ap_charged, rank: victory_state };
+        let (normal, unusual, additional, furniture) = if outcome.campaign {
+            Default::default()
+        } else if let Some((normal, furniture)) =
+            crate::act19side::drops::roll(package, started_at, &stage.stage_id, battle_id, victory_state)
+                .or_else(|| crate::arkodc::roll_drops(package, &stage.stage_id, battle_id, victory_state))
+        {
+            (normal, Vec::new(), Vec::new(), furniture)
+        } else {
+            let observed = if victory_state == COMPLETE_STATE {
+                drop_patterns::DropPatterns::roll(
+                    drop_patterns,
+                    stage,
+                    battle_id,
+                    started_at,
+                    &mut outcome.drop_coverage,
+                )
             } else {
-                let observed = if victory_state == COMPLETE_STATE {
-                    drop_patterns::DropPatterns::roll(
-                        drop_patterns,
-                        stage,
-                        battle_id,
-                        started_at,
-                        &mut outcome.drop_coverage,
-                    )
-                } else {
-                    None
-                };
-                observed.unwrap_or_else(|| {
-                    let crystal_arrow_stage =
-                        victory_state == COMPLETE_STATE && crate::act32side::stage_belongs(&stage.stage_id);
-                    roll_stage_drops(stage, battle_id, |item_id, roll| {
-                        if crystal_arrow_stage {
-                            crystal_arrow::material_count(&stage.stage_id, item_id, roll)
-                        } else {
-                            None
-                        }
-                    })
-                })
+                None
             };
+            observed.unwrap_or_else(|| {
+                let crystal_arrow_stage =
+                    victory_state == COMPLETE_STATE && crate::act32side::stage_belongs(&stage.stage_id);
+                roll_stage_drops(stage, battle_id, |item_id, roll| {
+                    if crystal_arrow_stage {
+                        crystal_arrow::material_count(&stage.stage_id, item_id, roll)
+                    } else {
+                        None
+                    }
+                })
+            })
+        };
+        let mut drops = Drops { first: std::mem::take(&mut rewards.first), normal, unusual, additional, furniture };
         if let Some(drop_info) = rewards.year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
             let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);
             if first > 0 {
-                first_reward_bundles.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
+                drops.first.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
             }
             if regular > 0 {
-                unusual_bundles.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
+                drops.unusual.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
             }
         }
         if !outcome.campaign {
             if activities.kind == BattleStage::Act5d0 {
-                crate::act5d0::adjust_drops(
-                    package,
-                    started_at,
-                    &stage.stage_id,
-                    battle_id,
-                    victory_state,
-                    &mut drop_bundles,
-                );
+                crate::act5d0::adjust_drops(round, &mut drops);
             }
             if victory_state == COMPLETE_STATE {
                 outcome.mainss |= crate::mainss::repeat_rewards(
-                    state,
-                    package,
-                    stage,
-                    started_at,
-                    ap_charged,
-                    &mut unusual_bundles,
+                    state, package, stage, started_at, ap_charged, &mut drops.unusual,
                 );
             }
             if crate::story_collection::entered(state) {
-                outcome.story_collection |= crate::story_collection::adjust_drops(
-                    package,
-                    started_at,
-                    stage,
-                    victory_state,
-                    ap_charged,
-                    &mut first_reward_bundles,
-                    &mut unusual_bundles,
-                    &mut additional_bundles,
-                );
-                outcome.story_collection |= crate::story_collection::legacy::adjust_drops(
-                    package,
-                    started_at,
-                    stage,
-                    victory_state,
-                    ap_charged,
-                    &mut first_reward_bundles,
-                    &mut unusual_bundles,
-                    &mut additional_bundles,
-                );
+                outcome.story_collection |= crate::story_collection::adjust_drops(round, &mut drops);
             }
             if stage.stage_id == crate::story_collection::MAIN_ENTRY
                 && crate::story_collection::has_open_rewards(package, now)
@@ -269,106 +246,39 @@ impl<'a> Battle<'a> {
                 crate::story_collection::refresh(state, package, now)?;
                 outcome.story_collection = true;
             }
-            for adjust in [
-                crate::act38side::adjust_drops,
-                crate::act44side::adjust_drops,
-                snow_mountain::adjust_drops,
-                crate::act13d5::adjust_drops,
-            ] {
-                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
+            crate::act38side::adjust_drops(round, &mut drops);
+            crate::act44side::adjust_drops(round, &mut drops);
+            snow_mountain::adjust_drops(round, &mut drops);
+            crate::act13d5::adjust_drops(round, &mut drops);
+            match activities.shared {
+                SharedStage::Retro => {}
+                SharedStage::DefaultActivity => crate::default_activity::adjust_drops(round, &mut drops),
+                _ => crate::act9d0::adjust_drops(round, &mut drops),
             }
-            if activities.shared != SharedStage::Retro {
-                let adjust = if activities.shared == SharedStage::DefaultActivity {
-                    crate::default_activity::adjust_drops
-                } else {
-                    crate::act9d0::adjust_drops
-                };
-                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
-            }
-            crate::act29side::adjust_stage_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                battle_id,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-                &mut additional_bundles,
-            );
-            for adjust in [crystal_arrow::adjust_drops, crate::act11d0::adjust_drops] {
-                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
-            }
+            crate::act29side::adjust_stage_drops(round, &mut drops);
+            crystal_arrow::adjust_drops(round, &mut drops);
+            crate::act11d0::adjust_drops(round, &mut drops);
             if activities.kind == BattleStage::Act19Side {
-                crate::act19side::adjust_drops(
-                    package,
-                    started_at,
-                    stage,
-                    victory_state,
-                    &mut first_reward_bundles,
-                    &mut drop_bundles,
-                );
+                crate::act19side::adjust_drops(round, &mut drops);
             }
-            crate::act12side::adjust_drops(
-                package,
-                self.dossoles_id,
-                stage,
-                victory_state,
-                battle_id,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act13side::battle::adjust_stage_drops(
-                package, now, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-            );
-            for adjust in [
-                cart::adjust_drops,
-                crate::act21side::economy::adjust_drops,
-                crate::act25side::content::adjust_drops,
-                crate::act45side::adjust_drops,
-                volcano::adjust_drops,
-            ] {
-                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
-            }
+            crate::act12side::adjust_drops(round, &mut drops, self.dossoles_id);
+            crate::act13side::battle::adjust_stage_drops(round, &mut drops);
+            cart::adjust_drops(round, &mut drops);
+            crate::act21side::economy::adjust_drops(round, &mut drops);
+            crate::act25side::content::adjust_drops(round, &mut drops);
+            crate::act45side::adjust_drops(round, &mut drops);
+            volcano::adjust_drops(round, &mut drops);
             if activities.kind == BattleStage::Act36Side {
-                crate::act36side::adjust_drops(
-                    stage,
-                    victory_state,
-                    battle_id,
-                    &mut first_reward_bundles,
-                    &mut drop_bundles,
-                );
+                crate::act36side::adjust_drops(round, &mut drops);
             }
             if let Some(gunsmith) = &activities.gunsmith {
-                gunsmith.adjust_drops(stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
+                gunsmith.adjust_drops(round, &mut drops);
             }
-            crate::act54side::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                battle_id,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
+            crate::act54side::adjust_drops(round, &mut drops);
             if activities.kind == BattleStage::ArkOdc {
-                crate::arkodc::adjust_drops(
-                    package,
-                    stage,
-                    victory_state,
-                    &mut first_reward_bundles,
-                    &mut drop_bundles,
-                );
+                crate::arkodc::adjust_drops(round, &mut drops);
             }
-            crate::act55side::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                battle_id,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-                &mut furniture_bundles,
-            );
+            crate::act55side::adjust_drops(round, &mut drops);
         }
         if let Some(entry) = activities.obsidian_entry {
             obsidian::add_drops(
@@ -377,19 +287,13 @@ impl<'a> Battle<'a> {
                 victory_state,
                 started_at,
                 (seeded_stage_drop(battle_id, &stage.stage_id, 0) % 3) as i64 - 1,
-                &mut first_reward_bundles,
-                &mut unusual_bundles,
+                &mut drops.first,
+                &mut drops.unusual,
             );
         }
         if let Some(deep_sea) = &activities.deep_sea {
-            deep_sea.adjust_drops(stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
+            deep_sea.adjust_drops(round, &mut drops);
         }
-        Ok(Drops {
-            first: first_reward_bundles,
-            normal: drop_bundles,
-            unusual: unusual_bundles,
-            additional: additional_bundles,
-            furniture: furniture_bundles,
-        })
+        Ok(drops)
     }
 }

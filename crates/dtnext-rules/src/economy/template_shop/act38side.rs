@@ -39,12 +39,8 @@ fn owned_order(state: &mut PlayerState) -> i64 {
 }
 
 fn recorded_order(state: &mut PlayerState, path: &[&str], id: &str) -> i64 {
-    let Some(progress) = state.get(path) else {
-        return 1;
-    };
-    let Some(entry) = progress.get(id) else {
-        return 1;
-    };
+    let progress = some_or!(state.get(path), return 1);
+    let entry = some_or!(progress.get(id), return 1);
     if entry.field_i64("count").unwrap_or(0) > 0 {
         return LAST_ORDER + 1;
     }

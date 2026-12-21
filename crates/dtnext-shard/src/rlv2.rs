@@ -15,6 +15,19 @@ impl ShardWorker {
         })
     }
 
+    fn commit_rogue_transition(
+        &mut self, uid: &str, now: i64, op: u16,
+        missing_package: impl FnOnce() -> ShardError,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, op, |player, package| {
+            let package = package.ok_or_else(missing_package)?;
+            let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
+            let reply = action(player, package)?;
+            attach_transition_pushes(reply, snapshot, &mut player.player, package)
+        })
+    }
+
     pub(super) fn commit_observed_exploration(
         &mut self, uid: &str, now: i64, op: u16, kind: Action, selected: Option<&str>,
         action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>,
@@ -49,13 +62,8 @@ impl ShardWorker {
     ) -> ShardResult {
         use dtnext_rules::rlv2::CopperCommand;
 
-        self.commit_user_request_checked(
-            uid,
-            now,
-            crate::persist::OP_RLV2_COPPER,
-            |player, package| {
-                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理通宝"))?;
-                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
+        self.commit_rogue_transition(uid, now, OP_RLV2_COPPER,
+            || ShardError::internal("内容包未加载，无法处理通宝"), |player, package| {
                 let draw = dtnext_rules::rlv2::copper_command(&mut player.player, &rogue_context(package), now, &command)?;
                 let part = player.take_delta_part();
                 let delta = part.as_bytes();
@@ -71,9 +79,8 @@ impl ShardWorker {
                     CopperCommand::Change { .. } => response::rlv2_copper_change_body(None, delta),
                     CopperCommand::Gild { .. } => response::rlv2_copper_gild_body(None, delta),
                 };
-                attach_transition_pushes(ShardReply::plain(bytes), snapshot, &mut player.player, package)
-            },
-        )
+                Ok(ShardReply::plain(bytes))
+            })
     }
 
     pub(super) fn rlv2_create_game(
@@ -138,11 +145,8 @@ impl ShardWorker {
                     &mut player.player, &rogue_context(package), now, to, squad,
                 )?;
                 tracing::info!(battle_id = %battle_id, "rlv2 moveAndBattleStart");
-                let part = player.take_delta_part();
-                let battle_id_bytes = serde_json::to_vec(&battle_id)?;
-                Ok((true, ShardReply::plain(response::rlv2_move_and_battle_start_body(None,
-                    &battle_id_bytes, part.as_bytes(),
-                ))))
+                Ok((true, player.json_delta_reply(&battle_id, |id, delta|
+                    response::rlv2_move_and_battle_start_body(None, id, delta))?))
             },
         )
     }
@@ -154,35 +158,16 @@ impl ShardWorker {
         stage_id: &str,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            OP_RLV2_MOVE_AND_BATTLE_START,
-            move |worker, _| {
-                let package = worker
-                    .package
-                    .clone()
-                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                let before = Observation::capture(&mut worker.player);
-                let battle_id = {
-                    dtnext_rules::rlv2::start_queued_battle(
-                        &mut worker.player,
-                        &package,
-                        now,
-                        stage_id,
-                        squad,
-                    )?
-                };
-                before.record(&mut worker.player, &package.content_hash, now, Action::EnterBattle, Some(stage_id))?;
-                let part = worker.take_delta_part();
-                let battle_id_bytes =
-                    serde_json::to_vec(&battle_id)?;
-                Ok(ShardReply::plain(response::rlv2_move_and_battle_start_body(None,
-                    &battle_id_bytes,
-                    part.as_bytes(),
-                )))
-            },
-        )
+        self.commit_user_request_checked(uid, now, OP_RLV2_MOVE_AND_BATTLE_START, |worker, _| {
+            let package = worker.package.as_deref()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+            let before = Observation::capture(&mut worker.player);
+            let battle_id = dtnext_rules::rlv2::start_queued_battle(
+                &mut worker.player, package, now, stage_id, squad,
+            )?;
+            before.record(&mut worker.player, &package.content_hash, now, Action::EnterBattle, Some(stage_id))?;
+            worker.json_delta_reply(&battle_id, |id, delta| response::rlv2_move_and_battle_start_body(None, id, delta))
+        })
     }
 
     pub(super) fn rlv2_battle_finish(
@@ -192,12 +177,8 @@ impl ShardWorker {
         data: &str,
         sky_snapshot: Option<&str>,
     ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_BATTLE_FINISH,
-            |player, package| {
-                let package = package
-                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
+        self.commit_rogue_transition(uid, now, OP_RLV2_BATTLE_FINISH,
+            || ShardError::internal("内容包未加载，无法处理集成战略请求"), |player, package| {
                 let before = Observation::capture(&mut player.player);
                 let (report, finish) = dtnext_rules::rlv2::battle_finish_with_data(
                     &mut player.player, &rogue_context(package), now, data, sky_snapshot,
@@ -208,13 +189,8 @@ impl ShardWorker {
                     complete_state = report.complete_state, victory = finish.victory,
                     final_battle = finish.final_battle, "rlv2 battleFinish"
                 );
-                let part = player.take_delta_part();
-                let reply = ShardReply::plain(response::rlv2_battle_finish_body(
-                    &serde_json::to_vec(&finish.push_messages)?, part.as_bytes(),
-                ));
-                attach_transition_pushes(reply, snapshot, &mut player.player, package)
-            },
-        )
+                player.json_delta_reply(&finish.push_messages, response::rlv2_battle_finish_body)
+            })
     }
 
     /// 委托报酬必须与清理当前局一起提交。
@@ -252,24 +228,20 @@ impl ShardWorker {
     }
 
     pub(super) fn rlv2_expedition_choice(&mut self, uid: &str, now: i64, choice: Option<&str>, leave: bool) -> ShardResult {
-        self.commit_user_request_checked(uid, now, crate::persist::OP_RLV2_EXPEDITION_CHOICE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理先行一步"))?;
-            let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
-            let pushes = dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave)?;
-            let pushes = rlv2_optional_push_bytes(&pushes)?;
-            let part = player.take_delta_part();
-            attach_transition_pushes(ShardReply::plain(response::rlv2_expedition_choice_body(1, part.as_bytes(), pushes.as_deref())), snapshot, &mut player.player, package)
-        })
+        self.commit_rogue_transition(uid, now, OP_RLV2_EXPEDITION_CHOICE,
+            || ShardError::internal("内容包未加载，无法处理先行一步"), |player, package| {
+                let pushes = dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave)?;
+                let pushes = rlv2_optional_push_bytes(&pushes)?;
+                Ok(player.delta_reply(|delta| response::rlv2_expedition_choice_body(1, delta, pushes.as_deref())))
+            })
     }
 
     pub(super) fn rlv2_confirm_expedition_return(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, crate::persist::OP_RLV2_CONFIRM_EXPEDITION_RETURN, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
-            let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
-            dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, &rogue_context(package), now)?;
-            let part = player.take_delta_part();
-            attach_transition_pushes(ShardReply::plain(response::rlv2_confirm_expedition_return_body(None, part.as_bytes())), snapshot, &mut player.player, package)
-        })
+        self.commit_rogue_transition(uid, now, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
+            || ShardError::unavailable("内容包未加载"), |player, package| {
+                dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, &rogue_context(package), now)?;
+                Ok(player.delta_reply(|delta| response::rlv2_confirm_expedition_return_body(None, delta)))
+            })
     }
 
     pub(super) fn rlv2_sarkaz_request(
@@ -280,59 +252,50 @@ impl ShardWorker {
     ) -> ShardResult {
         use dtnext_rules::rlv2;
 
-        self.commit_user_request_checked(uid, now, OP_RLV2_SARKAZ, |staged, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
-            let state = &mut staged.player;
-            let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(state);
-            let (result, encode): (_, fn(Option<&[u8]>, &[u8]) -> Vec<u8>) = match command {
-                Rlv2SarkazCommand::LoseFragment { fragment_index } => (
-                    rlv2::lose_fragment(state, package, now, &fragment_index),
-                    response::rlv2_lose_fragment_body,
-                ),
-                Rlv2SarkazCommand::UseInspiration { fragment_index } => (
-                    rlv2::use_inspiration(state, package, now, &fragment_index),
-                    response::rlv2_use_inspiration_body,
-                ),
-                Rlv2SarkazCommand::SetTroopCarry { troop_carry } => (
-                    rlv2::set_troop_carry(state, package, now, &troop_carry),
-                    response::rlv2_set_troop_carry_body,
-                ),
-                Rlv2SarkazCommand::Alchemy {
-                    leave,
-                    fragment_index,
-                } => (
-                    rlv2::alchemy(state, &rogue_context(package), now, leave, &fragment_index),
-                    response::rlv2_alchemy_body,
-                ),
-                Rlv2SarkazCommand::AlchemyReward { index } => (
-                    rlv2::alchemy_reward(state, &rogue_context(package), now, index),
-                    response::rlv2_alchemy_reward_body,
-                ),
-                Rlv2SarkazCommand::UpgradeNode { node_type } => (
-                    rlv2::upgrade_node(state, package, now, &node_type),
-                    response::rlv2_upgrade_node_body,
-                ),
-            };
-            let pushes = result?;
-            let pushes = rlv2_optional_push_bytes(&pushes)?;
-            let delta = staged.take_delta_part();
-            attach_transition_pushes(ShardReply::plain(encode(pushes.as_deref(), delta.as_bytes())), snapshot, &mut staged.player, package)
-        })
+        self.commit_rogue_transition(uid, now, OP_RLV2_SARKAZ,
+            || ShardError::unavailable("内容包未加载"), |staged, package| {
+                let state = &mut staged.player;
+                let (result, encode): (_, fn(Option<&[u8]>, &[u8]) -> Vec<u8>) = match command {
+                    Rlv2SarkazCommand::LoseFragment { fragment_index } => (
+                        rlv2::lose_fragment(state, package, now, &fragment_index),
+                        response::rlv2_lose_fragment_body,
+                    ),
+                    Rlv2SarkazCommand::UseInspiration { fragment_index } => (
+                        rlv2::use_inspiration(state, package, now, &fragment_index),
+                        response::rlv2_use_inspiration_body,
+                    ),
+                    Rlv2SarkazCommand::SetTroopCarry { troop_carry } => (
+                        rlv2::set_troop_carry(state, package, now, &troop_carry),
+                        response::rlv2_set_troop_carry_body,
+                    ),
+                    Rlv2SarkazCommand::Alchemy {
+                        leave,
+                        fragment_index,
+                    } => (
+                        rlv2::alchemy(state, &rogue_context(package), now, leave, &fragment_index),
+                        response::rlv2_alchemy_body,
+                    ),
+                    Rlv2SarkazCommand::AlchemyReward { index } => (
+                        rlv2::alchemy_reward(state, &rogue_context(package), now, index),
+                        response::rlv2_alchemy_reward_body,
+                    ),
+                    Rlv2SarkazCommand::UpgradeNode { node_type } => (
+                        rlv2::upgrade_node(state, package, now, &node_type),
+                        response::rlv2_upgrade_node_body,
+                    ),
+                };
+                let pushes = result?;
+                let pushes = rlv2_optional_push_bytes(&pushes)?;
+                Ok(staged.delta_reply(|delta| encode(pushes.as_deref(), delta)))
+            })
     }
 
     pub(super) fn rlv2_leave_special_zone(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            OP_RLV2_SPECIAL_ZONE_LEAVE,
-            |player, package| {
-                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法离开特殊区域"))?;
-                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
+        self.commit_rogue_transition(uid, now, OP_RLV2_SPECIAL_ZONE_LEAVE,
+            || ShardError::internal("内容包未加载，无法离开特殊区域"), |player, package| {
                 dtnext_rules::rlv2::leave_special_zone(&mut player.player, &rogue_context(package), now)?;
-                let part = player.take_delta_part();
-                attach_transition_pushes(ShardReply::plain(response::rlv2_special_zone_leave_body(None, part.as_bytes())), snapshot, &mut player.player, package)
-            },
-        )
+                Ok(player.delta_reply(|delta| response::rlv2_special_zone_leave_body(None, delta)))
+            })
     }
 
     pub(super) fn rlv2_grid_zone_move_and_battle_start(
@@ -404,8 +367,7 @@ pub(super) fn attach_transition_pushes(
         }
         serde_json::from_slice::<Envelope>(&reply.bytes).map(|body| body.pushes.unwrap_or_default())
     })?;
-    if additions.is_empty() { return Ok(reply) }
-    reply.bytes = crate::response_push::attach(&reply.bytes, additions, true)?.into();
+    reply.attach_pushes(additions, true)?;
     Ok(reply)
 }
 

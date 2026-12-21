@@ -69,9 +69,7 @@ pub(super) fn earned(
     let mut earned = Vec::new();
 
     for target in targets.records() {
-        let Some(id) = target.str("AchievementId") else {
-            continue;
-        };
+        let id = some_or!(target.str("AchievementId"), continue);
         let first_collect = target.i64("SortId") == Some(1)
             && coin.is_some_and(|coin| threshold.is_some_and(|threshold| coin >= threshold));
         let objective = match id {

@@ -148,12 +148,8 @@ fn apply_equipment(
     action: EquipAction,
 ) -> RuleResult<EquipOutcome> {
     let package = package.or_internal("内容包缺失，无法校验模组表")?;
-    let Some((info, record)) = catalog::lookup(package, equip_id) else {
-        return Ok(EquipOutcome::empty(char_inst_id));
-    };
-    let Some(operator) = char_object(state, char_inst_id) else {
-        return Ok(EquipOutcome::empty(char_inst_id));
-    };
+    let (info, record) = some_or!(catalog::lookup(package, equip_id), return Ok(EquipOutcome::empty(char_inst_id)));
+    let operator = some_or!(char_object(state, char_inst_id), return Ok(EquipOutcome::empty(char_inst_id)));
     let Some((profile, template)) = resolve_target(state, package, &info, &operator, template_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
@@ -266,14 +262,10 @@ pub(crate) fn upgrade_targets(
     operator: &Map<String, Value>,
     active: &str,
 ) -> Vec<(String, i64, Vec<CharCostItem>, Vec<String>)> {
-    let Some(base) = operator.field_str("charId") else {
-        return vec![];
-    };
+    let base = some_or!(operator.field_str("charId"), return vec![]);
     let mut out = Vec::new();
     for info in catalog::char_equips(package, base).into_iter().filter(|i| i.template_id == active) {
-        let Some((profile, _)) = resolve_target(state, package, &info, operator, Some(active)) else {
-            continue;
-        };
+        let (profile, _) = some_or!(resolve_target(state, package, &info, operator, Some(active)), continue);
         let Some((_, record)) = catalog::lookup(package, &info.id) else { continue };
         let entry = equip_entry(profile, &info.id);
         let locked = entry.and_then(|entry| char_i64(entry, "locked")) != Some(0);

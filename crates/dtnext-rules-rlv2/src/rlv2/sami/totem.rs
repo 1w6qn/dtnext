@@ -231,9 +231,8 @@ pub fn use_totem(
     RuleError::reject_if(first == second, "同一块密文板不能重复宣告")?;
     let mut current = common::require_current(state)?;
     RuleError::reject_if(current["player"]["state"].as_str() != Some("WAIT_MOVE"), "当前无法在地图宣告密文板")?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("萨米内容包缺少主题数据")?;
-    let data = pkg
-        .record(RLV2_TABLE, RLV2_MODULES, THEME)
+    let detail = pkg.rogue_detail(THEME).or_internal("萨米内容包缺少主题数据")?;
+    let data = pkg.rogue_module(THEME)
         .and_then(|m| m.table("TotemBuff")).or_internal("萨米内容包缺少密文板数据")?;
     let boards = data.list("TotemBuffDatas").or_internal("萨米内容包缺少密文板配置")?;
     let inventory = current["module"]["totem"]["totemPiece"].as_array().or_bad_request("当前没有可宣告的密文板")?;
@@ -255,9 +254,7 @@ pub fn use_totem(
     if layout.3.i64_or_zero("Pos") == 1 {
         std::mem::swap(&mut layout, &mut cause);
     }
-    if layout.3.i64_or_zero("Pos") != 0 || cause.3.i64("Pos") != Some(1) {
-        return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因"));
-    }
+    RuleError::reject_if(layout.3.i64_or_zero("Pos") != 0 || cause.3.i64("Pos") != Some(1), "密文宣告需要一块布局和一块本因")?;
     let boss = layout.1 == "boss2_a" && cause.1 == "boss2_b";
     RuleError::reject_if(!boss && (layout.1 == "boss2_a" || cause.1 == "boss2_b"), "伤痕只能与空无组合")?;
     let layout_color = layout.3.i64_or_zero("Color");
@@ -503,7 +500,7 @@ pub(in crate::rlv2) fn node_effect_rewards(pkg: &Package, node: &Value, now: i64
         .filter_map(|buff| {
             let id = match buff.text("id")?.as_str() {
                 "pool_battle_only" => {
-                    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+                    let detail = pkg.rogue_detail(THEME)?;
                     let candidates = item_pool(&detail, THEME, "relic")
                         .into_iter()
                         .filter(|id| {

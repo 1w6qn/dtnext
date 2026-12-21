@@ -223,9 +223,7 @@ pub fn imported_stats(state: &mut PlayerState, content: &Content) -> ([i64; 9], 
     }
     let mut stats: [i64; 9] = [0; 9];
     let mut share = [0; 6];
-    let Some(activity) = state.get(&root(&content.id)) else {
-        return (stats, share);
-    };
+    let activity = some_or!(state.get(&root(&content.id)), return (stats, share));
     let team = members(&activity["team"]);
     if team.len() != 1 || !team[0].is_string() {
         return (stats, share);
@@ -347,9 +345,7 @@ pub fn claim(
     milestone_id: Option<&str>,
     now: i64,
 ) -> RuleResult<Claim> {
-    if !(content.start..=content.reward_end).contains(&now) || !eligible(state, content) {
-        return Err(RuleError::bad_request("共竞目标里程碑未开放"));
-    }
+    RuleError::reject_if(!(content.start..=content.reward_end).contains(&now) || !eligible(state, content), "共竞目标里程碑未开放")?;
     let path = ["activity", FAMILY, &content.id, "milestone"];
     let mut value = state.get(&path).unwrap_or(Value::Null);
     let milestone = object(&mut value)?;

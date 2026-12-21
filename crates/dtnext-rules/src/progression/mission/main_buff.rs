@@ -34,23 +34,13 @@ fn in_window(row: Record<'_>, end_field: &str, now: i64) -> bool {
         .is_some_and(|(start, end)| (start..=end).contains(&now))
 }
 
-fn records<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    row.list(field)
-        .into_iter()
-        .flat_map(|list| list.records())
-}
-
 fn content(package: &Package) -> Option<Record<'_>> {
-    let activity = package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
-        .table("Activity")?;
-    records(activity, "MainlineBuffData")
-        .find(|row| row.str("Key") == Some(ID))?
-        .table("Value")
+    package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?.table("Activity")?
+        .dict_record("MainlineBuffData", ID)
 }
 
 fn period(detail: Record<'_>, now: i64) -> Option<Record<'_>> {
-    records(detail, "PeriodDataList").find(|&row| in_window(row, "EndTime", now))
+    detail.records("PeriodDataList").find(|&row| in_window(row, "EndTime", now))
 }
 
 fn ep12(period: Record<'_>) -> bool {
@@ -150,23 +140,8 @@ fn refresh_mission(
     write_node(state, mission, MISSION_STATE_ACTIVE, 1, value)
 }
 
-pub(super) fn claim(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    claim: ActivityClaim<'_>,
-) -> RuleResult<MissionOutcome> {
-    let mut out = MissionOutcome::default();
-    if matches!(claim, ActivityClaim::Group(_))
-        || !basic(package).is_some_and(|row| in_window(row, "RewardEndTime", now))
-    {
-        return Ok(out);
-    }
-    let (group, missions) = activity_missions(package, ID).or_internal("第十二章战备支援缺少任务组")?;
-    for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Keep) {
-        claim_one(state, package, now, meta, &group, &mut out)?;
-    }
-    Ok(out)
+pub(super) fn claim_open(package: &Package, now: i64) -> bool {
+    basic(package).is_some_and(|row| in_window(row, "RewardEndTime", now))
 }
 
 pub(super) fn claim_one(
@@ -177,7 +152,7 @@ pub(super) fn claim_one(
     group: &GroupDef,
     out: &mut MissionOutcome,
 ) -> RuleResult {
-    if !basic(package).is_some_and(|row| in_window(row, "RewardEndTime", now))
+    if !claim_open(package, now)
         || !activity_reward_window_open(state, package, now, mission, group)
     {
         return Ok(());
@@ -191,7 +166,7 @@ pub(super) fn claim_one(
     }
 
     let expiries = Value::Object(
-        records(detail, "ApSupplyOutOfDateDict")
+        detail.records("ApSupplyOutOfDateDict")
             .filter_map(|row| Some((row.str("Key")?.to_owned(), Value::from(row.i64("Value")?))))
             .collect(),
     );
@@ -259,7 +234,7 @@ pub(crate) fn battle_bonus(
         return None;
     }
     let period = period(content(package)?, started_at)?;
-    let all = records(period, "StepDataList")
+    let all = period.records("StepDataList")
         .filter(|step| !step.bool("IsBlock").unwrap_or(false))
         .filter_map(|step| {
             stage_cleared(state, step.str("BindStageId")?).then_some(())?;

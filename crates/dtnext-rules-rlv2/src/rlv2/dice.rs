@@ -250,21 +250,15 @@ fn apply_dice_mutation(
         .get("troop")
         .cloned()
         .unwrap_or_else(|| json!({ "chars": {} }));
-    let Some(mut troop_chars) = troop.field_object("chars").cloned() else {
-        return Ok(false);
-    };
+    let mut troop_chars = some_or!(troop.field_object("chars").cloned(), return Ok(false));
     let mut gained = Vec::new();
     for char_key in chars.iter().filter_map(Value::as_str) {
-        let Some(character) = troop_chars.get_mut(char_key).and_then(Value::as_object_mut) else {
-            continue;
-        };
+        let character = some_or!(troop_chars.get_mut(char_key).and_then(Value::as_object_mut), continue);
         let buff = character.entry("charBuff").or_insert_with(|| json!([]));
         if !buff.is_array() {
             *buff = json!([]);
         }
-        let Some(buff_list) = buff.as_array_mut() else {
-            continue;
-        };
+        let buff_list = some_or!(buff.as_array_mut(), continue);
         if !buff_list.is_empty() {
             continue;
         }
@@ -286,7 +280,7 @@ pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 
     if dice_id.is_empty() {
         return 6;
     }
-    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+    if let Some(module) = pkg.rogue_module(theme) {
         if let Some(dice) = module.table("Dice") {
             if let Some(rows) = dice.list("Dice") {
                 for row in rows.records() {
@@ -317,13 +311,11 @@ const DICE_REROLL_BUFF: &str = "rogue_2_outbuff_36";
 
 /// 灯火档：SanRanges 里最小 SanMax >= 当前 san（抓包 san=100→g1、65→g2、0→g4）。
 pub(super) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<String> {
-    let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
+    let module = pkg.rogue_module(theme)?;
     let ranges = module.table("SanCheck")?.list("SanRanges")?;
     let mut best: Option<(i64, String)> = None;
     for row in ranges.records() {
-        let Some(group) = row.str("DiceGroupId") else {
-            continue;
-        };
+        let group = some_or!(row.str("DiceGroupId"), continue);
         // 内容包把 SanMax=0 这一档编码成 null（enum 默认值不落盘），按 0 处理。
         let max_san = row.i64_or_zero("SanMax");
         if max_san < san {
@@ -353,7 +345,7 @@ pub(super) fn challenge_group(current: &Value, group: &str) -> Option<String> {
 }
 
 pub(super) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Option<String> {
-    let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
+    let module = pkg.rogue_module(theme)?;
     let choices = module.table("Dice")?.list("DiceChoices")?;
     for row in choices.records() {
         if row.str("Key") == Some(choice) {
@@ -401,9 +393,7 @@ fn mutation_candidates(current: &Value) -> Vec<String> {
 }
 
 fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
-    let Some(rows) = detail.list("CharBuffData") else {
-        return Vec::new();
-    };
+    let rows = some_or!(detail.list("CharBuffData"), return Vec::new());
     let mut out = Vec::new();
     for row in rows.records() {
         let (Some(key), Some(value)) = (row.str("Key"), row.table("Value")) else {
@@ -417,9 +407,7 @@ fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
 }
 
 fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String> {
-    let Some(rows) = detail.list("SquadBuffData") else {
-        return Vec::new();
-    };
+    let rows = some_or!(detail.list("SquadBuffData"), return Vec::new());
     let prefix = format!("{theme}_virtue_");
     let enhanced = matches!(super::caerula_modes::investigation(current), Some(5..=8));
     let mut out = Vec::new();
@@ -480,19 +468,15 @@ pub(super) fn roll_dice_result(
     let roll = 1 + rng_below(&mut rng, face.max(1) as usize) as i64;
     let mut best: Option<(i64, String, i64, i64)> = None;
     let mut fallback: Option<(i64, String, i64, i64)> = None;
-    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+    if let Some(module) = pkg.rogue_module(theme) {
         if let Some(dice) = module.table("Dice") {
             if let Some(rows) = dice.list("DiceEvents") {
                 for row in rows.records() {
-                    let Some(value) = row.table("Value") else {
-                        continue;
-                    };
+                    let value = some_or!(row.table("Value"), continue);
                     if value.str("DiceGroupId") != Some(group) {
                         continue;
                     }
-                    let Some(event_id) = value.str("DiceEventId") else {
-                        continue;
-                    };
+                    let event_id = some_or!(value.str("DiceEventId"), continue);
                     let point_max = value.i64_or_zero("DicePointMax");
                     let class = value.i64("DiceResultClass").unwrap_or(2);
                     let show = value.i64_or_zero("ShowType");
@@ -588,15 +572,13 @@ fn dice_reroll_result(
         .unwrap_or_default()
         .to_string();
     if group.is_empty() {
-        if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+        if let Some(module) = pkg.rogue_module(theme) {
             if let Some(rows) = module
                 .table("Dice")
                 .and_then(|dice| dice.list("DiceEvents"))
             {
                 for row in rows.records() {
-                    let Some(value) = row.table("Value") else {
-                        continue;
-                    };
+                    let value = some_or!(row.table("Value"), continue);
                     if value.str("DiceEventId") != Some(old_event.as_str()) {
                         continue;
                     }

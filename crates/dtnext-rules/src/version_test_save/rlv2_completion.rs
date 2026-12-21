@@ -16,16 +16,10 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         {
             continue;
         }
-        let Some(detail) = package.record(RLV2_TABLE, "Details", &theme) else {
-            continue;
-        };
-        let Some(init) = detail.records("Init").find(|row| row.i64("ModeId") == Some(2)) else {
-            continue;
-        };
+        let detail = some_or!(package.record(RLV2_TABLE, "Details", &theme), continue);
+        let init = some_or!(detail.records("Init").find(|row| row.i64("ModeId") == Some(2)), continue);
         rlv2::ensure_outer_theme(&mut draft, package, &theme, &detail, &init)?;
-        let Some(cap) = rlv2::sample_cap(package, &theme, now).filter(|&cap| cap > 0) else {
-            continue;
-        };
+        let cap = some_or!(rlv2::sample_cap(package, &theme, now).filter(|&cap| cap > 0), continue);
         let bp = ["rlv2", "outer", &theme, "bp"];
         if !draft.get(&bp).is_some_and(|value| value.is_object()) {
             continue;

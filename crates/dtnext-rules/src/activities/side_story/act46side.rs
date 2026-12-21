@@ -74,9 +74,7 @@ pub fn refresh(
         battle::seed_stage_entries(state, package, now)?;
         battle::refresh_traps(state, package, now)?;
     }
-    let Some(id) = edition_at(package, now, true) else {
-        return Ok(None);
-    };
+    let id = some_or!(edition_at(package, now, true), return Ok(None));
     let activity = content::load(package, id)?;
     if cleared_stage.is_some_and(|stage| stage != activity.entry_requirement && stage != MAIN_ENTRY)
     {
@@ -185,9 +183,7 @@ pub fn apply(
     let saved = state.get(&game_path).filter(|value| !value.is_null());
     if let Action::Start(stage_id) = action {
         let stage = activity.stage(stage_id).or_bad_request("未知的重建场地")?;
-        if stage.start_ts > now || !stage_available(state, &activity, stage) {
-            return Err(RuleError::bad_request("重建场地尚未解锁"));
-        }
+        RuleError::reject_if(stage.start_ts > now || !stage_available(state, &activity, stage), "重建场地尚未解锁")?;
         if let Some(game) = saved {
             if game.field_str("stageId") == Some(stage_id) {
                 return Ok(Outcome::Started);

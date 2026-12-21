@@ -15,27 +15,13 @@ pub(crate) fn update_act13d5_missions(
     now: i64,
     battle: Option<&BattleMissionCtx>,
 ) -> RuleResult<usize> {
-    let Some(edition) = crate::act13d5::edition_at(pkg, now, battle.is_none()) else {
-        return Ok(0);
-    };
+    let edition = some_or!(crate::act13d5::edition_at(pkg, now, battle.is_none()), return Ok(0));
     if !crate::act13d5::unlocked(state) {
         return Ok(0);
     }
-    let Some(group) = activity_group(pkg, edition) else {
-        return Ok(0);
-    };
-    if !group_unlocked(state, &group) {
-        return Ok(0);
-    }
     let mut touched = 0;
-    for row in group_mission_rows(pkg, edition) {
-        let Some(id) = row.str("Id") else {
-            continue;
-        };
-        if group.mission_ids.iter().any(|mission_id| mission_id == id) {
-            let meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
-            touched += usize::from(update_act13d5_mission(state, pkg, &meta, battle)?);
-        }
+    for meta in &unlocked_missions(state, pkg, edition) {
+        touched += usize::from(update_act13d5_mission(state, pkg, meta, battle)?);
     }
     Ok(touched)
 }

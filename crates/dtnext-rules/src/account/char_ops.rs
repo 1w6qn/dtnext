@@ -94,12 +94,8 @@ pub fn set_default_skill(
     char_inst_id: i64,
     default_skill_index: i64,
 ) -> RuleResult<CharOutcome> {
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
-    let Some((_, template, profile)) = active_profile_ref(&char) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
+    let char = some_or!(char_object(state, char_inst_id), return Ok(CharOutcome::empty(char_inst_id)));
+    let (_, template, profile) = some_or!(active_profile_ref(&char), return Ok(CharOutcome::empty(char_inst_id)));
     if default_skill_index != -1
         && profile.field_array("skills")
             .and_then(|skills| skills.get(default_skill_index as usize))
@@ -167,15 +163,9 @@ pub fn change_char_skin(
     skin_id: &str,
 ) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法校验皮肤表")?;
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
-    let Some(char_id) = char_id_of(&char) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
-    let Some((target_id, template, _)) = active_profile_ref(&char) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
+    let char = some_or!(char_object(state, char_inst_id), return Ok(CharOutcome::empty(char_inst_id)));
+    let char_id = some_or!(char_id_of(&char), return Ok(CharOutcome::empty(char_inst_id)));
+    let (target_id, template, _) = some_or!(active_profile_ref(&char), return Ok(CharOutcome::empty(char_inst_id)));
     let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -230,12 +220,8 @@ pub fn change_char_template(
     char_inst_id: i64,
     template_id: &str,
 ) -> RuleResult<CharOutcome> {
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
-    let Some(char_id) = char_id_of(&char) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
+    let char = some_or!(char_object(state, char_inst_id), return Ok(CharOutcome::empty(char_inst_id)));
+    let char_id = some_or!(char_id_of(&char), return Ok(CharOutcome::empty(char_inst_id)));
     let target = if template_id.is_empty() { char_id.as_str() } else { template_id };
     let current = char.field_str("currentTmpl")
         .filter(|id| !id.is_empty()).unwrap_or(&char_id);
@@ -319,9 +305,7 @@ pub fn change_skin_sp_state(
     is_special: bool,
 ) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法校验皮肤表")?;
-    let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
-        return Ok(CharOutcome::empty(-1));
-    };
+    let skin = some_or!(package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id), return Ok(CharOutcome::empty(-1)));
     if !["DynIllustId", "SpDynIllustId"]
         .iter()
         .any(|field| skin.str(field).is_some_and(|asset| !asset.is_empty()))
@@ -329,14 +313,10 @@ pub fn change_skin_sp_state(
         return Ok(CharOutcome::empty(-1));
     }
     if state.get_i64_or_zero(&["skin", "characterSkins", skin_id]) <= 0 {
-        let Some(char_id) = skin.nonempty_str("CharId") else {
-            return Ok(CharOutcome::empty(-1));
-        };
+        let char_id = some_or!(skin.nonempty_str("CharId"), return Ok(CharOutcome::empty(-1)));
         let target = skin.nonempty_str("TmplId").unwrap_or(char_id);
         let owned_builtin = state.object_keys(&["troop", "chars"]).unwrap_or_default().iter().any(|inst| {
-            let Some(character) = inst.parse().ok().and_then(|inst| char_object(state, inst)) else {
-                return false;
-            };
+            let character = some_or!(inst.parse().ok().and_then(|inst| char_object(state, inst)), return false);
             let phase = char_i64(&character, "evolvePhase").unwrap_or(0);
             char_id_of(&character).as_deref() == Some(char_id)
                 && built_in_skin_allowed(package, char_id, target, phase, skin_id)
@@ -389,12 +369,8 @@ pub fn boost_potential(
     target_rank: i64,
 ) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法读取潜能配置")?;
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
-    let Some(char_id) = char_id_of(&char) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
+    let char = some_or!(char_object(state, char_inst_id), return Ok(CharOutcome::empty(char_inst_id)));
+    let char_id = some_or!(char_id_of(&char), return Ok(CharOutcome::empty(char_inst_id)));
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -535,9 +511,7 @@ pub fn batch_set_char_voice_lan(
     let mut keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
     keys.sort();
     for key in keys {
-        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-            continue;
-        };
+        let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), continue);
         if !crate::home::npc_voice_available(package, &char_id, voice_lan) {
             continue;
         }
@@ -574,12 +548,8 @@ pub fn change_mark_star(
     let mut changed = false;
     let keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
     for key in keys {
-        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-            continue;
-        };
-        let Some(mark) = marks.get(&char_id).and_then(Value::as_i64) else {
-            continue;
-        };
+        let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), continue);
+        let mark = some_or!(marks.get(&char_id).and_then(Value::as_i64), continue);
         changed |= state.set_value(
             &["troop", "chars", key.as_str(), "starMark"],
             Value::from(mark),

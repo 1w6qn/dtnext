@@ -1,5 +1,6 @@
 //! 别传共用活动外壳。关卡进度跨期继承，活动任务、钱包和活动进度按期保存。
 
+use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
@@ -12,7 +13,7 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, stage_conditions_satisfied};
+use dtnext_rules_core::stage::{COMPLETE_STATE, stage_conditions_satisfied};
 use crate::activities::shared::stages::{common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
@@ -276,9 +277,7 @@ pub(crate) fn record_participation(
     stage: &str,
     now: i64,
 ) -> RuleResult {
-    let Some(retro_id) = linked_retro(package, stage) else {
-        return Ok(());
-    };
+    let retro_id = some_or!(linked_retro(package, stage), return Ok(()));
     let path = ["dnExt", "act9d0", "participated", retro_id];
     if state.get(&path) == Some(Value::Bool(true)) {
         return Ok(());
@@ -324,9 +323,7 @@ pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     if crate::default_activity::stage_open(package, stage, now).is_some() {
         return false;
     }
-    let Some(family) = native_zone(package, stage).and_then(|(_, _, row)| token_family(row)) else {
-        return false;
-    };
+    let family = some_or!(native_zone(package, stage).and_then(|(_, _, row)| token_family(row)), return false);
     !editions(package)
         .any(|(id, row)| token_family(row) == Some(family) && playing(package, id, now))
         && retro_id(package, stage, now).is_some()
@@ -367,9 +364,7 @@ pub(crate) fn player_stage_open(
     if let Some(open) = crate::default_activity::stage_open(package, stage, now) {
         return open && crate::default_activity::entered(state);
     }
-    let Some((native, _, _)) = native_zone(package, stage) else {
-        return true;
-    };
+    let (native, _, _) = some_or!(native_zone(package, stage), return true);
     if custom_edition(native) {
         return true;
     }
@@ -458,9 +453,7 @@ pub(crate) fn grant_currency(
     }) else {
         return Ok(false);
     };
-    let Some(shop) = basic(package, id).and_then(|row| row.str("TemplateShopId")) else {
-        return Ok(false);
-    };
+    let shop = some_or!(basic(package, id).and_then(|row| row.str("TemplateShopId")), return Ok(false));
     write_wallet(
         state,
         id,
@@ -621,13 +614,8 @@ pub(crate) fn record_campaign(
     stage: &str,
     kills: i64,
 ) -> RuleResult {
-    let Some(id) = edition_for_stage(package, stage, started_at).filter(|id| !custom_edition(id))
-    else {
-        return Ok(());
-    };
-    let Some(config) = detail(package, id).and_then(|row| row.table("ConstData")) else {
-        return Ok(());
-    };
+    let id = some_or!(edition_for_stage(package, stage, started_at).filter(|id| !custom_edition(id)), return Ok(()));
+    let config = some_or!(detail(package, id).and_then(|row| row.table("ConstData")), return Ok(()));
     if config.str("CampaignStageId") == Some(stage)
         && config
             .i64("CampaignEnemyCnt")
@@ -647,33 +635,21 @@ pub(crate) fn record_campaign(
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    now: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at: now, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
-    let Some((native, _, config)) = native_zone(package, &stage.stage_id) else {
-        return;
-    };
+    let (native, _, config) = some_or!(native_zone(package, &stage.stage_id), return);
     if custom_edition(native) {
         return;
     }
-    let Some(native_coin) = config.str("TokenItemId") else {
-        return;
-    };
+    let native_coin = some_or!(config.str("TokenItemId"), return);
     let normal_coin = stage
         .drop_entries
         .iter()
         .any(|item| item.item_id == native_coin);
     sidestory::battle::clear_currency(first, normal, |item| item == native_coin);
-    let Some(id) = edition_for_stage(package, &stage.stage_id, now) else {
-        return;
-    };
-    let Some(coin) = token(package, id) else {
-        return;
-    };
+    let id = some_or!(edition_for_stage(package, &stage.stage_id, now), return);
+    let coin = some_or!(token(package, id), return);
     if let Some(count) = first_coin_count(id, &stage.stage_id) {
         first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
     }

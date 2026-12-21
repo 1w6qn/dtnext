@@ -28,9 +28,7 @@ pub fn percent_counts(package: &Package, points: impl Iterator<Item = i64>) -> V
 }
 
 fn percent(package: &Package, points: i64) -> i64 {
-    let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
-        return 0;
-    };
+    let root = some_or!(package.root_record(FAVOR_TABLE, FAVOR_CLASS), return 0);
     if points >= max_favor(Some(root)) {
         return 200;
     }
@@ -61,9 +59,7 @@ struct FavorFamilies(std::collections::HashMap<String, std::sync::Arc<[String]>>
 pub fn family(package: &Package, id: &str) -> Option<std::sync::Arc<[String]>> {
     let families = package.cached_projection(|| {
         let mut out = FavorFamilies::default();
-        let Some(keys) = package.keys("char_meta_table", "SpCharGroups") else {
-            return out;
-        };
+        let keys = some_or!(package.keys("char_meta_table", "SpCharGroups"), return out);
         for key in keys {
             let Some(members) = package.record_string_list("char_meta_table", "SpCharGroups", &key) else { continue };
             let mut ids = (0..members.len()).filter_map(|i| members.str(i))

@@ -7,26 +7,14 @@ pub const STORY_VARIANT_FIELD: &str = "StoryVariantData";
 pub const PERFORMANCE_TEMPLATE_PREFIX: &str = "PerformanceStory";
 
 pub fn performance_story_ids(package: Option<&Package>) -> Vec<String> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
-    let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) else {
-        return Vec::new();
-    };
-    let Some(list) = root.list(STORY_VARIANT_FIELD) else {
-        return Vec::new();
-    };
+    let package = some_or!(package, return Vec::new());
+    let root = some_or!(package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS), return Vec::new());
+    let list = some_or!(root.list(STORY_VARIANT_FIELD), return Vec::new());
     let mut out = Vec::new();
     for entry in list.records() {
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
-        let Some(template) = value.str("Template") else {
-            continue;
-        };
+        let key = some_or!(entry.str("Key"), continue);
+        let value = some_or!(entry.table("Value"), continue);
+        let template = some_or!(value.str("Template"), continue);
         if !template.starts_with(PERFORMANCE_TEMPLATE_PREFIX) {
             continue;
         }

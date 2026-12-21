@@ -108,9 +108,7 @@ impl SpecialPreparation {
             return Ok(None);
         };
         let round_key = round.to_string();
-        let Some(entries) = season["battleDataDict"][mode_id][&round_key].as_array() else {
-            return Ok(None);
-        };
+        let entries = some_or!(season["battleDataDict"][mode_id][&round_key].as_array(), return Ok(None));
         if !entries.iter().any(|entry| entry["isSpPrepare"] == true) {
             return Ok(None);
         }
@@ -301,12 +299,8 @@ fn bounty_candidates<'a>(
             let Some(round) = regulation_round else {
                 return id.starts_with(legacy_prefix) && bounty_effect(season, id).is_some();
             };
-            let Some((family, _)) = id.strip_prefix("enemyeffect_").and_then(|s| s.split_once('_')) else {
-                return false;
-            };
-            let Some(effect) = bounty_effect(season, id) else {
-                return false;
-            };
+            let (family, _) = some_or!(id.strip_prefix("enemyeffect_").and_then(|s| s.split_once('_')), return false);
+            let effect = some_or!(bounty_effect(season, id), return false);
             if effect.reward_on_victory || effect.coin == 0 {
                 return false;
             }
@@ -427,9 +421,7 @@ pub(super) fn apply_tactic(
             let mut pool = tactic_equipment(season, tactic).or_internal("未知的卫戍协议列装装备池")?;
             pool.sort_unstable();
             for _ in 0..count {
-                let Some(index) = economy.sample_equipment(season, pool.iter().copied(), false) else {
-                    break;
-                };
+                let index = some_or!(economy.sample_equipment(season, pool.iter().copied(), false), break);
                 effects.grant_selected_equipment(season, economy, pool[index])?;
             }
             economy.refresh_item_bonds(context)

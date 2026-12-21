@@ -25,9 +25,7 @@ pub(crate) fn initialize_starter_appearance(
     package: &Package,
     now: i64,
 ) -> RuleResult {
-    let Some((bg, theme)) = starter_appearance(package) else {
-        return Ok(());
-    };
+    let (bg, theme) = some_or!(starter_appearance(package), return Ok(()));
     for (partition, list, placeholder, id) in [
         ("background", "bgs", "bg_black", bg),
         ("homeTheme", "themes", "default", theme),
@@ -52,9 +50,7 @@ pub(crate) fn initialize_backgrounds(
     if now <= 0 || state.object_len(&["background", "bgs"]).is_none() {
         return Ok(());
     }
-    let Some(data) = home_background_data(package) else {
-        return Ok(());
-    };
+    let data = some_or!(home_background_data(package), return Ok(()));
     let (Some(rows), Some(limits)) = (data.list("HomeBgDataList"), data.list("BackgroundLimitData"))
     else {
         return Ok(());
@@ -66,9 +62,7 @@ pub(crate) fn initialize_backgrounds(
         return Ok(());
     };
     for row in rows.records() {
-        let Some(id) = row.nonempty_str("BgId") else {
-            continue;
-        };
+        let id = some_or!(row.nonempty_str("BgId"), continue);
         if row.str("BgType") == Some("BASE")
             && row.i64("BgStartTime") == Some(-1)
             && !row.bool("IsSecret").unwrap_or_default()

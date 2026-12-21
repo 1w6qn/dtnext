@@ -33,9 +33,7 @@ pub fn valid_hash(id: &str) -> bool {
 }
 
 pub(super) fn origin(package: Option<&Package>) -> Value {
-    let Some(pkg) = package.filter(|p| valid_hash(&p.content_hash)) else {
-        return Value::Null;
-    };
+    let pkg = some_or!(package.filter(|p| valid_hash(&p.content_hash)), return Value::Null);
     json!({
         "contentHash": pkg.content_hash,
         "customContentHash": pkg.custom_content_summary().map(|(hash, _)| hash),

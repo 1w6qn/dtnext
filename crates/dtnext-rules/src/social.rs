@@ -229,9 +229,7 @@ impl SocialState {
     }
 
     pub fn sent_request_targets(&self, uid: &str) -> Vec<String> {
-        let Some(player) = self.players.get(uid) else {
-            return Vec::new();
-        };
+        let player = some_or!(self.players.get(uid), return Vec::new());
         let mut logs: Vec<&RequestLog> = player
             .request_log
             .iter()

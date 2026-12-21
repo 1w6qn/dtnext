@@ -149,9 +149,7 @@ pub fn get_message_board_content(
     package: Option<&Package>,
     now: i64,
 ) -> RuleResult<BoardContent> {
-    let Some(slot_id) = meeting_slot(state) else {
-        return Ok(empty_board(now));
-    };
+    let slot_id = some_or!(meeting_slot(state), return Ok(empty_board(now)));
     let original = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
     let mut leave = original.clone();
     // 本次未读使用旧时间；上周弹窗仅展示本次实际到账的现代奖励。
@@ -195,9 +193,7 @@ pub fn confirm_message_board_reward(
     package: Option<&Package>,
     now: i64,
 ) -> RuleResult<BoardRewardOutcome> {
-    let Some(slot_id) = meeting_slot(state) else {
-        return Ok(BoardRewardOutcome::default());
-    };
+    let slot_id = some_or!(meeting_slot(state), return Ok(BoardRewardOutcome::default()));
     let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
     let current = history::claim(state, package, crate::reset::game_week_key(now))?;
     let reward = if current > 0 {
@@ -244,9 +240,7 @@ fn update_info_share(state: &mut PlayerState, slot: &str, now: i64, reward: &Val
 
 pub fn start_info_share(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
     crate::accrue::accrue_char_ap(state, now)?;
-    let Some(slot) = meeting_slot(state) else {
-        return Ok(());
-    };
+    let slot = some_or!(meeting_slot(state), return Ok(()));
     let reward = social_reward(state, &slot);
     update_info_share(state, &slot, now, &reward)?;
     if let Some(package) = package {
@@ -277,9 +271,7 @@ pub fn accrue_info_share(
     _package: Option<&Package>,
     now: i64,
 ) -> RuleResult<bool> {
-    let Some(slot) = meeting_slot(state) else {
-        return Ok(false);
-    };
+    let slot = some_or!(meeting_slot(state), return Ok(false));
     let path = ["building", "rooms", "MEETING", slot.as_str(), "infoShare", "ts"];
     let deadline = state.get_i64_or_zero(&path);
     if deadline <= 0
@@ -438,9 +430,7 @@ fn friend_slot_inc(package: &Package, level: i64) -> Option<i64> {
 
 pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize {
     const BASE: usize = 115;
-    let Some(package) = package else {
-        return BASE;
-    };
+    let package = some_or!(package, return BASE);
     let base = package
         .root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS)
         .and_then(|row| row.i64("BaseMaxFriendNum"))
@@ -532,19 +522,13 @@ pub fn credit_active_share_visit(
 
     // 任务计真实好友访问，不依赖信用入账。
     crate::mission::on_visit_building(state, package)?;
-    let Some(clue) = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS) else {
-        return Ok(0);
-    };
-    let Some(duration) = clue.i64("CommunicationDuration").filter(|value| *value > 0) else {
-        return Ok(0);
-    };
+    let clue = some_or!(package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS), return Ok(0));
+    let duration = some_or!(clue.i64("CommunicationDuration").filter(|value| *value > 0), return Ok(0));
     let start = deadline.saturating_sub(duration);
     if deadline <= 0 || now < start || now >= deadline {
         return Ok(0);
     }
-    let Some(bonus) = clue.i64("ParticipantsBonus").filter(|value| *value > 0) else {
-        return Ok(0);
-    };
+    let bonus = some_or!(clue.i64("ParticipantsBonus").filter(|value| *value > 0), return Ok(0));
 
     let daily_limit = super::historical::share_visit_daily_limit(package);
     let day = crate::reset::game_day_key(now);

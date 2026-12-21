@@ -34,9 +34,7 @@ impl Default for BuildingConstants {
 
 pub fn load_building_constants(package: &Package) -> BuildingConstants {
     let defaults = BuildingConstants::default();
-    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
-        return defaults;
-    };
+    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return defaults);
     BuildingConstants {
         labor_recover_time: root
             .i64("LaborRecoverTime")
@@ -57,34 +55,13 @@ pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize
 const ASSIST_FAVOR_CHANGED_AT: &[&str] = &["building", "assistFavorChangedAt"];
 
 fn favor_targets(player: &mut PlayerState) -> Vec<i64> {
-    let mut targets: Vec<i64> = Vec::new();
-    let mut seen: HashSet<i64> = HashSet::new();
-    if let Some(slot_keys) = player.object_keys(&["building", "roomSlots"]) {
-        for slot_id in slot_keys {
-            let ids = player
-                .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-                .and_then(|value| value.as_array().cloned());
-            let Some(ids) = ids else { continue };
-            for id in ids {
-                let Some(id) = id.as_i64() else { continue };
-                if id > 0 && seen.insert(id) {
-                    targets.push(id);
-                }
-            }
-        }
-    }
-    if let Some(assist) = player
-        .get(&["building", "assist"])
-        .and_then(|value| value.as_array().cloned())
-    {
-        for id in assist {
-            let Some(id) = id.as_i64() else { continue };
-            if id > 0 && seen.insert(id) {
-                targets.push(id);
-            }
-        }
-    }
-    targets
+    let mut seen = HashSet::new();
+    let assist = player.get(&["building", "assist"]).unwrap_or_default();
+    player.object_keys(&["building", "roomSlots"]).unwrap_or_default().into_iter()
+        .flat_map(|slot| crate::room::room_members(player, &slot))
+        .chain(assist.array_items().filter_map(Value::as_i64).filter(|id| *id > 0))
+        .filter(|id| seen.insert(*id))
+        .collect()
 }
 
 /// 先按旧名单结算；新成员此前既不在岗也不是副手时才重设起算点。
@@ -188,43 +165,26 @@ fn accrue_training_with_package(
     ts: i64,
 ) -> Result<TrainingAccrual> {
     let mut out = TrainingAccrual::default();
-    let Some(rooms) = player
-        .get(&["building", "rooms", "TRAINING"])
-        .and_then(|value| value.as_object().cloned())
-    else {
+    let Some(Value::Object(rooms)) = player.get(&["building", "rooms", "TRAINING"]) else {
         return Ok(out);
     };
     let ts_f = ts as f64;
     let mut keys: Vec<String> = rooms.keys().cloned().collect();
     keys.sort();
     for slot_id in keys {
-        let Some(room) = rooms.get(&slot_id) else {
-            continue;
-        };
-        let Some(trainee) = room.field_object("trainee") else {
-            continue;
-        };
+        let room = some_or!(rooms.get(&slot_id), continue);
+        let trainee = some_or!(room.field_object("trainee"), continue);
         if trainee.field_i64("state") != Some(1) {
             crate::specialization::clear_stale_completed_training(player, &slot_id, room, ts)?;
             continue;
         }
-        let last = room
-            .get("lastUpdateTime")
-            .and_then(number_f64)
-            .unwrap_or(ts_f);
+        let last = room["lastUpdateTime"].as_f64().unwrap_or(ts_f);
         let elapsed = ts_f - last;
         if elapsed <= 0.0 {
             continue;
         }
-        let speed = trainee
-            .get("speed")
-            .and_then(number_f64)
-            .unwrap_or(1.0)
-            .max(0.0);
-        let before = trainee
-            .get("processPoint")
-            .and_then(number_f64)
-            .unwrap_or(0.0);
+        let speed = trainee.get("speed").and_then(Value::as_f64).unwrap_or(1.0).max(0.0);
+        let before = trainee.get("processPoint").and_then(Value::as_f64).unwrap_or_default();
         let after = before + elapsed * speed;
         // 客户端 trainee 不含 maxPoint，训练上限保存在 dnExt。
         let max_point =
@@ -268,41 +228,12 @@ fn accrue_training_with_package(
         } else {
             after
         };
-        player.set_f64(
-            &[
-                "building",
-                "rooms",
-                "TRAINING",
-                slot_id.as_str(),
-                "trainee",
-                "processPoint",
-            ],
-            progress,
-        )?;
+        player.set_f64(&crate::specialization::seat_path(&slot_id, "trainee", "processPoint"), progress)?;
         if completed {
-            player.set_i64(
-                &[
-                    "building",
-                    "rooms",
-                    "TRAINING",
-                    slot_id.as_str(),
-                    "trainee",
-                    "state",
-                ],
-                2,
-            )?;
+            player.set_i64(&crate::specialization::seat_path(&slot_id, "trainee", "state"), 2)?;
             out.rooms_completed += 1;
         }
-        player.set_i64(
-            &[
-                "building",
-                "rooms",
-                "TRAINING",
-                slot_id.as_str(),
-                "lastUpdateTime",
-            ],
-            ts,
-        )?;
+        player.set_i64(&["building", "rooms", "TRAINING", &slot_id, "lastUpdateTime"], ts)?;
         out.rooms_advanced += 1;
     }
     Ok(out)
@@ -310,24 +241,15 @@ fn accrue_training_with_package(
 
 pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> RuleResult<bool> {
     let elapsed_clock = building_clock(state).is_some();
-    let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
-        return Ok(false);
-    };
+    let slot_ids = some_or!(state.object_keys(&["building", "roomSlots"]), return Ok(false));
     let mut work_slot_of: HashMap<i64, (String, i64)> = HashMap::new();
     for slot_id in slot_ids {
         let room_type = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
         if matches!(room_type.as_deref(), Some("DORMITORY" | "CONTROL")) {
             continue;
         }
-        let Some(Value::Array(members)) = state
-            .get(&["building", "roomSlots", &slot_id, "charInstIds"])
-        else {
-            continue;
-        };
-        for (seat, member) in members.iter().enumerate() {
-            if let Some(inst) = member.as_i64().filter(|inst| *inst > 0) {
-                work_slot_of.insert(inst, (slot_id.clone(), seat as i64));
-            }
+        for (seat, inst) in crate::room::seats(state, &slot_id) {
+            work_slot_of.insert(inst, (slot_id.clone(), seat as i64));
         }
     }
     let seats = if elapsed_clock {
@@ -335,9 +257,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> RuleResult<bool> {
     } else {
         Vec::new()
     };
-    let Some(rows) = state.object_rows(&["building", "chars"]) else {
-        return Ok(false);
-    };
+    let rows = some_or!(state.object_rows(&["building", "chars"]), return Ok(false));
     // 离岗后仍需清掉旧工时、房间或座位。其余闲置干员不构造写路径。
     let mut pending = Vec::new();
     for (key, row) in rows {
@@ -468,11 +388,7 @@ pub fn accrue_building_outputs_to(
     accrue_warmup(state, ts)?;
     if let Some(package) = package {
         let formulas = crate::manufacture::load_manufact_formulas(package);
-        let mut slots = state
-            .object_keys(&["building", "rooms", "MANUFACTURE"])
-            .unwrap_or_default();
-        slots.sort();
-        for slot_id in slots {
+        for slot_id in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
             crate::manufacture::accrue_manufacture(state, &formulas, &slot_id, ts)?;
         }
         let trading = crate::trading::load_trading_constants(package);
@@ -480,11 +396,4 @@ pub fn accrue_building_outputs_to(
     }
     accrue_training(state, ts).map_err(|err| crate::RuleError::internal(err.to_string()))?;
     Ok(())
-}
-
-fn number_f64(value: &Value) -> Option<f64> {
-    match value {
-        Value::Number(number) => number.as_f64(),
-        _ => None,
-    }
 }

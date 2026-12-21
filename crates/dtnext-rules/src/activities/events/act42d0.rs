@@ -48,9 +48,7 @@ impl<'a> Activity<'a> {
 }
 
 pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
-    let Some((activity_id, _)) = stage_id.split_once('_') else {
-        return false;
-    };
+    let (activity_id, _) = some_or!(stage_id.split_once('_'), return false);
     activity_id.starts_with("act")
         && package
             .record(TABLE, "BasicInfo", activity_id)
@@ -258,9 +256,7 @@ pub fn finish(
             .filter(|receipt| battle_report(&receipt.battle, challenge, data).is_some())
             .map(|receipt| receipt.outcome).or_bad_request("纷争演绎战报与开战记录不匹配");
     };
-    if !activity.schedule.accepts_result(battle.started_at, now) {
-        return Err(RuleError::bad_request("纷争演绎战斗已过期"));
-    }
+    RuleError::reject_if(!activity.schedule.accepts_result(battle.started_at, now), "纷争演绎战斗已过期")?;
     merge_activity_battle_stats(&mut report, Some(battle_data));
     let (_, rank, kills) = report_fields(&report);
     let mut outcome = Finish {

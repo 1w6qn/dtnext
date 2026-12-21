@@ -75,9 +75,7 @@ pub fn add_favor(
         return Ok(None);
     }
     let key = char_inst_id.to_string();
-    let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-        return Ok(None);
-    };
+    let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), return Ok(None));
     let path = ["troop", "chars", &key, "favorPoint"];
     let next = state.get_f64(&path).unwrap_or(0.0) + gain as f64;
     state.set_value(&path, number_value(next))?;
@@ -183,9 +181,7 @@ pub fn confirm_private_dorm_intimacy(
         return Ok(out);
     }
     let key = char_inst_id.to_string();
-    let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-        return Ok(out);
-    };
+    let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), return Ok(out));
     state.set_i64(&["troop", "chars", key.as_str(), "favorPoint"], max_favor)?;
     if !char_id.is_empty() && state.contains(&["troop", "charGroup", &char_id]) {
         state.set_i64(
@@ -312,12 +308,8 @@ pub fn accrue_favor_bubbles(
     package: Option<&Package>,
     now: i64,
 ) -> Result<usize> {
-    let Some(cursor) = ext_get_i64(state, BUBBLES) else {
-        return Ok(0);
-    };
-    let Some(package) = package else {
-        return Ok(0);
-    };
+    let cursor = some_or!(ext_get_i64(state, BUBBLES), return Ok(0));
+    let package = some_or!(package, return Ok(0));
     if now <= cursor {
         return Ok(0);
     }
@@ -467,9 +459,7 @@ pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
     else {
         return HashMap::new();
     };
-    let Some(layout) = package.record(BUILDING_TABLE, "Layouts", &layout_id) else {
-        return HashMap::new();
-    };
+    let layout = some_or!(package.record(BUILDING_TABLE, "Layouts", &layout_id), return HashMap::new());
     let mut storeys = layout.records("Storeys")
         .filter_map(|entry| {
             let storey = entry.table("Value")?;
@@ -517,9 +507,7 @@ fn consume_bubble(
     }
     let key = char_inst_id.to_string();
     let add_path = ["building", "chars", &key, "bubble", kind, "add"];
-    let Some(add) = state.get_i64(&add_path).filter(|add| *add >= 0) else {
-        return Ok(empty);
-    };
+    let add = some_or!(state.get_i64(&add_path).filter(|add| *add >= 0), return Ok(empty));
     let Some(char_id) = state
         .get_str(&["troop", "chars", key.as_str(), "charId"])
         .filter(|char_id| !char_id.is_empty())

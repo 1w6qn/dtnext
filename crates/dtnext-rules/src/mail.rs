@@ -595,9 +595,7 @@ pub fn normalize_type(raw: &str) -> String {
 
 /// 请求里的 type 可能是枚举名或序号（不同客户端版本序列化不同），两者都接受。
 fn type_matches(stored: &str, requested: Option<&str>) -> bool {
-    let Some(requested) = requested else {
-        return true;
-    };
+    let requested = some_or!(requested, return true);
     stored == normalize_type(requested)
 }
 

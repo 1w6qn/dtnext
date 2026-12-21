@@ -30,15 +30,11 @@ pub(crate) fn refresh_act29side_missions(
     pkg: &Package,
     now: i64,
 ) -> RuleResult {
-    let Some(id) = act29side_reward_edition(pkg, now) else {
-        return Ok(());
-    };
+    let id = some_or!(act29side_reward_edition(pkg, now), return Ok(()));
     if !unlocked(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, id), return Ok(()));
     for meta in &missions {
         refresh_claim(state, pkg, now, meta, &group)?;
     }
@@ -100,9 +96,7 @@ pub(crate) fn record_act29side_battle(
     if rank < 2 || !unlocked(state) {
         return Ok(());
     }
-    let Some(id) = active_id(pkg, started_at) else {
-        return Ok(());
-    };
+    let id = some_or!(active_id(pkg, started_at), return Ok(()));
     for meta in &unlocked_missions(state, pkg, id) {
         if meta.count_end_ts < 0 || started_at <= meta.count_end_ts {
             update(state, pkg, meta, Some((stage, rank, extra_info)))?;
@@ -122,27 +116,23 @@ fn update(
     }
     let param = |index| param_at(meta, index);
     let saved = saved_value(state, meta).max(0);
-    let passes = |stage, rank| {
-        battle.is_some_and(|(id, result, _)| {
-            param(stage).split('^').any(|s| s == id)
-                && param(rank).parse::<i64>().is_ok_and(|gate| result >= gate)
-        })
-    };
     let (target, value) = match (meta.template.as_str(), param(0)) {
         (DAILY, "0") => (
             int_or(param(1), 0),
             saved.max(daily_completed(state, &meta.mission_group)),
         ),
-        ("CompleteAnyStage", "0") => (1, saved.max(stage_progress(state, meta))),
-        ("CompleteStageAct", "0") => {
-            let cleared =
-                battle.is_some_and(|(stage, _, _)| param(1).split('^').any(|s| s == stage));
-            (target_of(meta), saved.saturating_add(i64::from(cleared)))
+        ("CompleteAnyStage" | "CompleteStageAct", _) => {
+            let clear = battle.map(|(stage, rank, _)| (stage, rank));
+            let value = some_or!(stage_records::edition_progress(state, meta, saved, clear), return Ok(false));
+            let target = if meta.template == "CompleteAnyStage" { 1 } else { target_of(meta) };
+            (target, value)
         }
-        ("CompleteStageAct", "1") => (target_of(meta), saved.max(i64::from(passes(1, 3)))),
         ("CompleteStageCondition", "8" | "10" | "11") => {
-            let reached = battle
-                .is_some_and(|(_, _, info)| passes(2, 1) && activity_stage_condition(meta, info));
+            let reached = battle.is_some_and(|(stage, rank, info)| {
+                param(2).split('^').any(|id| id == stage)
+                    && param(1).parse::<i64>().is_ok_and(|gate| rank >= gate)
+                    && activity_stage_condition(meta, info)
+            });
             (1, saved.max(i64::from(reached)))
         }
         _ => return Ok(false),

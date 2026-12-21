@@ -1,4 +1,6 @@
-use dtnext_rules::grant::RewardBundle;
+use crate::{anyhow_to_shard, business_error, persist};
+use dtnext_contract::{errors, response};
+use dtnext_rules::{building_report, grant::RewardBundle, room};
 
 /// 解码 RECYCLE 加速的 ItemBundle 列表；任一条目畸形时拒绝整批。
 pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardBundle>> {
@@ -34,4 +36,162 @@ pub enum ClueOp {
     ConfirmBoardReward,
     StartInfoShare,
     InfoShareReward { friend_count: i64 },
+}
+
+fn log_preset(slot: &str, outcome: room::PresetQueueOutcome, message: &'static str) {
+    operation_info!("player::building::staffing",
+        slot, applied = outcome.applied, changed = outcome.changed,
+        queue_len = outcome.queue_len, "{}", message);
+}
+
+player_operation! { |uid, now|
+    AssignChar { room_slot_id: String, char_inst_ids: Vec<i64> } [Ordinary] =>
+        commit_building_scope_request(persist::OP_ASSIGN_CHAR, None, |player, package| {
+            let outcome = dtnext_rules::assign_char(
+                &mut player.player, package, now, &room_slot_id, &char_inst_ids,
+            )?;
+            if let Some(reject) = outcome.reject {
+                tracing::warn!(target: "dtnext_shard::player::building::staffing",
+                    slot = room_slot_id.as_str(), reject = ?reject, "assignChar rejected; returning empty delta");
+            }
+            Ok(player.delta_reply(response::assign_char_body))
+        });
+    BatchChangeWorkChar { room_slot_id: Option<String>, char_inst_ids: Option<Vec<i64>> } [Ordinary] =>
+        commit_building_scope_request(persist::OP_BATCH_CHANGE_WORK_CHAR, None, |player, package| {
+            let outcome = dtnext_rules::batch_change_work_char(
+                &mut player.player, package, now, room_slot_id.as_deref(), char_inst_ids.as_deref(),
+            )?;
+            operation_info!("player::building::staffing", auto = outcome.auto,
+                changed = outcome.changed_count, slots = ?outcome.changed_slots, "batchChangeWorkChar applied");
+            let push = crate::building::batch_push("buildingBatchChangeWorkChar", outcome.changed_count);
+            Ok(player.delta_reply(|delta| response::batch_change_work_char_body(delta, push.as_deref())))
+        });
+    BatchRestChar { char_inst_ids: Option<Vec<i64>> } [Ordinary] =>
+        commit_building_scope_request(persist::OP_BATCH_REST_CHAR, None, |player, package| {
+            let outcome = dtnext_rules::batch_rest_char(&mut player.player, package, now, char_inst_ids.as_deref())?;
+            operation_info!("player::building::staffing", removed = outcome.removed,
+                filled = outcome.filled, changed = outcome.changed, "batchRestChar applied");
+            let push = crate::building::batch_push("buildingBatchRestChar", outcome.removed + outcome.filled);
+            Ok(player.delta_reply(|delta| response::batch_rest_char_body(delta, push.as_deref())))
+        });
+    UseOnePresetQueue { room_slot_id: String, index: Option<i64> } [Ordinary] =>
+        commit_building_scope_request(persist::OP_USE_ONE_PRESET_QUEUE, None, |player, package| {
+            let outcome = room::use_one_preset_queue_at(&mut player.player, package, now, &room_slot_id, index)?;
+            operation_info!("player::building::staffing", slot = room_slot_id.as_str(),
+                applied = outcome.applied, chars = ?outcome.char_inst_ids, "useOnePresetQueue applied");
+            Ok(player.delta_reply(response::use_one_preset_queue_body))
+        });
+    AddPresetQueue { room_slot_id: String, char_inst_ids: Option<Vec<i64>> } [Ordinary] =>
+        commit_user_request_checked(persist::OP_ADD_PRESET_QUEUE, |player, _| {
+            let outcome = room::add_preset_queue(
+                &mut player.player, player.package.as_deref(), &room_slot_id, char_inst_ids.as_deref(),
+            )?;
+            log_preset(&room_slot_id, outcome, "addPresetQueue applied");
+            Ok(player.delta_reply(response::add_preset_queue_body))
+        });
+    DeletePresetQueue { room_slot_id: String, index: Option<i64> } [Ordinary] =>
+        commit_user_request_checked(persist::OP_DELETE_PRESET_QUEUE, |player, _| {
+            let outcome = room::delete_preset_queue(&mut player.player, &room_slot_id, index)?;
+            log_preset(&room_slot_id, outcome, "deletePresetQueue applied");
+            Ok(player.delta_reply(response::delete_preset_queue_body))
+        });
+    EditPresetQueue { room_slot_id: String, index: Option<i64>, queue: Option<Vec<i64>> } [Ordinary] =>
+        commit_user_request_checked(persist::OP_EDIT_PRESET_QUEUE, |player, _| {
+            let outcome = room::edit_preset_queue(
+                &mut player.player, player.package.as_deref(), &room_slot_id, index, queue.as_deref(),
+            )?;
+            log_preset(&room_slot_id, outcome, "editPresetQueue applied");
+            Ok(player.delta_reply(response::edit_preset_queue_body))
+        });
+    ChangePresetName { slot_id: Option<String>, name: Option<String> } [Ordinary] =>
+        commit_user_request_checked(persist::OP_CHANGE_PRESET_NAME, |player, _| {
+            let outcome = dtnext_rules::change_preset_name(&mut player.player, slot_id.as_deref(), name.as_deref())
+                .map_err(anyhow_to_shard)?;
+            operation_info!("player::building::staffing", slot = outcome.slot_id, name = outcome.name,
+                applied = outcome.applied, "changePresetName");
+            Ok(player.delta_reply(response::change_preset_name_body))
+        });
+    EditLockQueue {
+        lock_pos: Option<serde_json::Value>,
+        slot_id: Option<String>,
+        locked: Option<bool>,
+    } [Ordinary] =>
+        commit_user_request_checked(persist::OP_EDIT_LOCK_QUEUE, |player, _| {
+            let outcome = dtnext_rules::edit_lock_queue(
+                &mut player.player, lock_pos.as_ref(), slot_id.as_deref(), locked,
+            ).map_err(anyhow_to_shard)?;
+            operation_info!("player::building::staffing", applied = outcome.applied,
+                updated = outcome.updated, "editLockQueue");
+            Ok(player.delta_reply(response::edit_lock_queue_body))
+        });
+    SetBuildingAssist { slot_type: i64, char_inst_id: i64 } [Ordinary] =>
+        commit_building_request(persist::OP_SET_BUILDING_ASSIST, |player, resources| {
+            let before = building_report::assist_report_favor_snapshot(&mut player.player);
+            let outcome = dtnext_rules::settings::set_building_assist_at(
+                &mut player.player, resources.package.as_deref(), &resources.building_constants,
+                now, slot_type, char_inst_id,
+            )?;
+            if let Some(reject) = outcome.reject {
+                tracing::warn!(target: "dtnext_shard::player::building::staffing",
+                    slot = slot_type, inst = char_inst_id, reject = ?reject, "setBuildingAssist rejected");
+                return Err(business_error(errors::CHAR_INST_NOT_FOUND));
+            }
+            if let Some(at) = outcome.settled_at {
+                building_report::assist_report_record_assist_change(&mut player.player, at, &before)?;
+            }
+            operation_info!("player::building::staffing", slot = slot_type, inst = char_inst_id,
+                changed = outcome.changed, "setBuildingAssist applied");
+            Ok(player.delta_reply(response::set_building_assist_body))
+        });
+}
+
+player_operation! { |worker, uid, now|
+    UpgradeSpecialization {
+        char_inst_id: Option<i64>,
+        skill_index: Option<i64>,
+        target_level: Option<i64>,
+    } [Ordinary] => {
+        let instant = worker.specialization_time_zero;
+        worker.commit_user_request_checked(uid, now, persist::OP_UPGRADE_SPECIALIZATION, |player, package| {
+            let outcome = match package {
+                Some(package) => {
+                    let request = dtnext_rules::UpgradeRequest { char_inst_id, skill_index, target_level };
+                    dtnext_rules::upgrade_specialization(&mut player.player, package, now, &request, instant)?
+                }
+                None => dtnext_rules::SpecUpgradeOutcome {
+                    reject: Some(dtnext_rules::SpecReject::NoCondition),
+                    ..Default::default()
+                },
+            };
+            operation_info!("player::building::training", applied = outcome.applied, reject = ?outcome.reject,
+                char_inst_id = outcome.char_inst_id, target_skill = outcome.target_skill,
+                target_level = outcome.target_level, instant = outcome.instant, complete_time = outcome.complete_time,
+                "upgradeSpecialization");
+            if outcome.reject == Some(dtnext_rules::SpecReject::TargetLevelMismatch) {
+                return Err(dtnext_rules::RuleError::bad_request("专精目标已变化，请刷新训练报价").into());
+            }
+            Ok(player.delta_reply(response::upgrade_specialization_body))
+        })
+    }
+    CompleteUpgradeSpecialization { char_inst_id: Option<i64>, target_skill: Option<i64> } [Ordinary] => {
+        worker.commit_user_request_checked(uid, now, persist::OP_COMPLETE_UPGRADE_SPECIALIZATION, |player, package| {
+            let outcome = match package {
+                Some(package) => dtnext_rules::complete_upgrade_specialization(
+                    &mut player.player, package, now, char_inst_id, target_skill,
+                )?,
+                None => dtnext_rules::SpecCompleteOutcome {
+                    reject: Some(dtnext_rules::SpecReject::NoCondition),
+                    ..Default::default()
+                },
+            };
+            operation_info!("player::building::training", applied = outcome.applied, reject = ?outcome.reject,
+                char_inst_id = outcome.char_inst_id, target_skill = outcome.target_skill,
+                settled_level = outcome.settled_level, wisdom_points = outcome.wisdom_points,
+                "completeUpgradeSpecialization");
+            if !outcome.applied {
+                return Err(dtnext_rules::RuleError::bad_request("没有可领取的专精训练，请刷新训练室").into());
+            }
+            Ok(player.delta_reply(response::complete_upgrade_specialization_body))
+        })
+    }
 }

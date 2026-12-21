@@ -1,37 +1,28 @@
 use dtnext_rules_core::tables::RLV2_TABLE;
 use super::*;
 
+fn entries(state: &mut PlayerState, path: &[&str]) -> Map<String, Value> {
+    match state.get(path) {
+        Some(Value::Object(rows)) => rows,
+        _ => Map::new(),
+    }
+}
+
 pub(super) fn load_stages(state: &mut PlayerState) -> HashMap<Arc<str>, i64> {
-    let Some(rows) = state.object_rows(&["dungeon", "stages"]) else {
-        return HashMap::new();
-    };
-    rows.map(|(id, row)| (Arc::clone(id), row.get_i64("state").unwrap_or(0))).collect()
+    state.object_rows(&["dungeon", "stages"]).into_iter().flatten()
+        .map(|(id, row)| (Arc::clone(id), row.get_i64("state").unwrap_or(0))).collect()
 }
 
 pub(super) fn load_campaign_kills(state: &mut PlayerState) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    let Some(Value::Object(map)) = state.get(&["campaignsV2", "instances"]) else {
-        return out;
-    };
-    for (camp_id, entry) in map {
-        out.insert(
-            camp_id,
-            entry.field_i64("maxKills").unwrap_or(0),
-        );
-    }
-    out
+    entries(state, &["campaignsV2", "instances"]).into_iter()
+        .map(|(id, entry)| (id, entry["maxKills"].i64_or_zero())).collect()
 }
 
 pub(super) fn load_char_stories(state: &mut PlayerState) -> HashMap<String, HashSet<Arc<str>>> {
     let mut out = HashMap::new();
-    let Some(char_ids) = state.object_keys(&["troop", "addon"]) else {
-        return out;
-    };
-    for char_id in char_ids {
-        let Some(rows) = state.object_rows(&["troop", "addon", &char_id, "story"]) else {
-            continue;
-        };
-        let unlocked: HashSet<_> = rows
+    for char_id in state.object_keys(&["troop", "addon"]).unwrap_or_default() {
+        let unlocked: HashSet<_> = state.object_rows(&["troop", "addon", &char_id, "story"])
+            .into_iter().flatten()
             .filter(|(_, row)| row.get_i64("fts").unwrap_or(-1) > 0)
             .map(|(id, _)| Arc::clone(id))
             .collect();
@@ -43,82 +34,35 @@ pub(super) fn load_char_stories(state: &mut PlayerState) -> HashMap<String, Hash
 }
 
 pub(super) fn load_story_groups(state: &mut PlayerState) -> HashMap<String, HashSet<String>> {
-    let mut out = HashMap::new();
-    let Some(groups) = state.object_keys(&["storyreview", "groups"]) else {
-        return out;
-    };
-    for group in groups {
-        let ids = match state.get(&["storyreview", "groups", group.as_str(), "stories"]) {
-            Some(Value::Array(stories)) => stories
-                .into_iter()
-                .filter_map(|story| story.field_str("id").map(str::to_string))
-                .collect(),
-            _ => HashSet::new(),
-        };
-        out.insert(group, ids);
-    }
-    out
+    state.object_rows(&["storyreview", "groups"]).into_iter().flatten().map(|(group, row)| {
+        let stories = row.get_value("stories").unwrap_or_default();
+        let ids = stories.array_items().filter_map(|story| story.field_str("id").map(str::to_owned)).collect();
+        (group.to_string(), ids)
+    }).collect()
 }
 
 pub(super) fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
     let mut out = HashMap::new();
-    if let Some(Value::Object(map)) = state.get(&["skin", "skinTs"]) {
-        for (id, value) in map {
-            if let Some(ts) = value.as_i64() {
+    let mut load = |path: &[&str], field: Option<&str>| {
+        for (id, row) in entries(state, path) {
+            if let Some(ts) = field.map_or(&row, |key| &row[key]).as_i64() {
                 out.insert(id, ts);
             }
         }
-    }
-    if let Some(Value::Object(map)) = state.get(&["background", "bgs"]) {
-        for (id, entry) in map {
-            if let Some(ts) = entry.field_i64("unlock") {
-                out.insert(id, ts);
-            }
-        }
-    }
-    if let Some(Value::Object(map)) = state.get(&["homeTheme", "themes"]) {
-        for (id, entry) in map {
-            if let Some(ts) = entry.field_i64("unlock") {
-                out.insert(id, ts);
-            }
-        }
-    }
-    if let Some(Value::Object(map)) = state.get(&["avatar", "avatar_icon"]) {
-        for (id, entry) in map {
-            if let Some(ts) = entry.field_i64("ts") {
-                out.insert(id, ts);
-            }
-        }
-    }
-    if let Some(Value::Object(map)) = state.get(&["building", "solution", "furnitureTs"]) {
-        for (id, value) in map {
-            if let Some(ts) = value.as_i64() {
-                out.insert(id, ts);
-            }
-        }
-    }
+    };
+    load(&["skin", "skinTs"], None);
+    load(&["background", "bgs"], Some("unlock"));
+    load(&["homeTheme", "themes"], Some("unlock"));
+    load(&["avatar", "avatar_icon"], Some("ts"));
+    load(&["building", "solution", "furnitureTs"], None);
     out
 }
 
 pub(super) fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
-    let mut out = HashMap::new();
-    let Some(Value::Object(map)) = state.get(&["crisis", "season"]) else {
-        return out;
-    };
-    for (season_id, entry) in map {
-        let permanent = entry
-            .get("permanent")
-            .and_then(|value| value.get("point"))
-            .and_then(Value::as_i64)
-            .unwrap_or(-1);
-        let temporary = entry
-            .get("temporary")
-            .and_then(|value| value.get("point"))
-            .and_then(Value::as_i64)
-            .unwrap_or(-1);
-        out.insert(season_id, (permanent, temporary));
-    }
-    out
+    entries(state, &["crisis", "season"]).into_iter().map(|(id, row)| {
+        let points = |key: &str| row[key]["point"].as_i64().unwrap_or(-1);
+        (id, (points("permanent"), points("temporary")))
+    }).collect()
 }
 
 #[derive(Default)]
@@ -186,21 +130,11 @@ pub(super) fn rlv2_bp_level(pkg: &Package, theme: &str, point: i64) -> i64 {
     if point <= 0 {
         return 0;
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, "Details", theme) else {
-        return 0;
-    };
-    let Some(milestones) = detail.list("Milestones") else {
-        return 0;
-    };
-    let mut level = 0;
-    for item in milestones.records() {
-        let threshold = item.i64("TokenNum").unwrap_or(-1);
-        let candidate = item.i64("Level").unwrap_or(-1);
-        if threshold >= 0 && threshold <= point && candidate > level {
-            level = candidate;
-        }
-    }
-    level
+    pkg.record(RLV2_TABLE, "Details", theme).into_iter()
+        .flat_map(|detail| detail.records("Milestones"))
+        .filter(|item| item.i64("TokenNum").is_some_and(|n| (0..=point).contains(&n)))
+        .filter_map(|item| item.i64("Level"))
+        .fold(0, i64::max)
 }
 
 #[derive(Default, Clone)]
@@ -222,138 +156,68 @@ pub(super) struct CrisisV1Season {
     pub(super) rune_levels: HashMap<String, i64>,
 }
 
-fn json_dims(value: Option<&Value>) -> Vec<i64> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| item.i64_or_zero())
-                .collect()
-        })
-        .unwrap_or_default()
+fn json_dims(value: &Value) -> Vec<i64> {
+    value.array_items().map(JsonValueExt::i64_or_zero).collect()
 }
 
-fn collect_state_keys(entries: Option<&Value>) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let Some(Value::Object(entries)) = entries else {
-        return out;
-    };
-    for (key, value) in entries {
-        let state = value.field_i64("state")
-            .or_else(|| value.as_i64())
-            .unwrap_or(0);
-        if state >= 1 {
-            out.insert(key.clone());
-        }
-    }
-    out
+fn collect_state_keys(entries: &Value) -> HashSet<String> {
+    entries.object_entries()
+        .filter(|(_, row)| row.field_i64("state").or_else(|| row.as_i64()).is_some_and(|n| n >= 1))
+        .map(|(id, _)| id.clone()).collect()
 }
 
 pub(super) fn load_crisis_v2(state: &mut PlayerState) -> HashMap<String, CrisisV2Season> {
-    let mut out = HashMap::new();
-    let Some(Value::Object(seasons)) = state.get(&["crisisV2", "seasons"]) else {
-        return out;
-    };
-    for (season_id, entry) in seasons {
-        let permanent = entry.get("permanent");
+    entries(state, &["crisisV2", "seasons"]).into_iter().map(|(id, entry)| {
+        let permanent = &entry["permanent"];
         let mut season = CrisisV2Season {
-            score_single: json_dims(permanent.and_then(|p| p.get("scoreSingle"))),
-            score_total: json_dims(permanent.and_then(|p| p.get("scoreTotal"))),
-            permanent_challenge: collect_state_keys(permanent.and_then(|p| p.get("challenge"))),
-            rune_pack: collect_state_keys(permanent.and_then(|p| p.get("runePack"))),
-            reward_done: collect_state_keys(permanent.and_then(|p| p.get("reward"))),
+            score_single: json_dims(&permanent["scoreSingle"]),
+            score_total: json_dims(&permanent["scoreTotal"]),
+            permanent_challenge: collect_state_keys(&permanent["challenge"]),
+            rune_pack: collect_state_keys(&permanent["runePack"]),
+            reward_done: collect_state_keys(&permanent["reward"]),
             ..Default::default()
         };
         // 只有最佳总分那一局时，它的任一维也可证明该维曾达成；反向不能把分维最高拼成单局。
         if season.score_single.is_empty() {
-            season.score_single = json_dims(permanent.and_then(|p| p.get("scoreTotal")));
+            season.score_single = season.score_total.clone();
         }
-        if let Some(Value::Object(temp)) = entry.get("temporary") {
-            for (map_id, map) in temp {
-                season
-                    .temp_scores
-                    .insert(map_id.clone(), json_dims(map.get("scoreTotal")));
-                season
-                    .temp_challenge
-                    .insert(map_id.clone(), collect_state_keys(map.get("challenge")));
-            }
+        for (map_id, map) in entry["temporary"].object_entries() {
+            season.temp_scores.insert(map_id.clone(), json_dims(&map["scoreTotal"]));
+            season.temp_challenge.insert(map_id.clone(), collect_state_keys(&map["challenge"]));
         }
-        out.insert(season_id, season);
-    }
-    out
+        (id, season)
+    }).collect()
 }
 
 pub(super) fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV1Season> {
-    let mut out = HashMap::new();
-    let Some(Value::Object(seasons)) = state.get(&["crisis", "season"]) else {
-        return out;
-    };
-    for (season_id, entry) in seasons {
-        let permanent = entry.get("permanent");
-        let mut season = CrisisV1Season::default();
-        if let Some(Value::Object(tasks)) = permanent
-            .and_then(|p| p.get("challenge"))
-            .and_then(|c| c.get("taskList"))
-        {
-            for (task_id, task) in tasks {
-                if task.field_i64("rts").unwrap_or(-1) >= 0 {
-                    season.tasks_done.insert(task_id.clone());
-                }
-            }
-        }
-        if let Some(Value::Object(runes)) = permanent.and_then(|p| p.get("rune")) {
-            for (rune_id, level) in runes {
-                season
-                    .rune_levels
-                    .insert(rune_id.clone(), level.i64_or_zero());
-            }
-        }
-        out.insert(season_id, season);
-    }
-    out
+    entries(state, &["crisis", "season"]).into_iter().map(|(id, entry)| {
+        let permanent = &entry["permanent"];
+        let tasks_done = permanent["challenge"]["taskList"].object_entries()
+            .filter(|(_, task)| task.field_i64("rts").is_some_and(|ts| ts >= 0))
+            .map(|(id, _)| id.clone()).collect();
+        let rune_levels = permanent["rune"].object_entries()
+            .map(|(id, level)| (id.clone(), level.i64_or_zero())).collect();
+        (id, CrisisV1Season { tasks_done, rune_levels })
+    }).collect()
 }
 
 pub(super) fn load_tower_best(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
-    let mut out = HashMap::new();
-    let Some(Value::Object(map)) = state.get(&["tower", "outer", "towers"]) else {
-        return out;
-    };
-    for (tower_id, entry) in map {
-        let best = entry.field_i64("best").unwrap_or(0);
-        let hard_best = entry.field_i64("hardBest").unwrap_or(0);
-        out.insert(tower_id, (best, hard_best));
-    }
-    out
+    entries(state, &["tower", "outer", "towers"]).into_iter()
+        .map(|(id, row)| (id, (row["best"].i64_or_zero(), row["hardBest"].i64_or_zero()))).collect()
 }
 
 pub(super) fn load_no_mistake(state: &mut PlayerState) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let Some(Value::Object(map)) = ext::ext_get(state, &["tower", "noMistake"]) else {
-        return out;
-    };
-    for (tower_id, value) in map {
-        if value.i64_or_zero() == 1 {
-            out.insert(tower_id);
-        }
-    }
-    out
+    entries(state, &[ext::EXT, "tower", "noMistake"]).into_iter()
+        .filter_map(|(id, value)| (value.as_i64() == Some(1)).then_some(id)).collect()
 }
 
-pub(super) fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
-    let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
-        return out;
-    };
-    for bucket in buckets {
-        let Some(rows) = state.object_rows(&["mission", "missions", bucket.as_str()]) else {
-            continue;
-        };
-        for (id, row) in rows {
-            if row.get_i64("state") == Some(3) {
-                out.insert(id.to_string());
-            }
-        }
+pub(super) fn claimed_missions(state: &mut PlayerState) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for bucket in state.object_keys(&["mission", "missions"]).unwrap_or_default() {
+        let rows = state.object_rows(&["mission", "missions", &bucket]);
+        out.extend(rows.into_iter().flatten()
+            .filter(|(_, row)| row.get_i64("state") == Some(3))
+            .map(|(id, _)| id.to_string()));
     }
     out
 }

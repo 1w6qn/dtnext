@@ -19,25 +19,22 @@ pub fn expedition_choice(
         return super::super::caerula_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
     }
     if current["game"]["theme"].as_str() == Some(super::super::sami_story::THEME) {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sami_story::THEME)
-            .or_internal("萨米主题缺失")?;
+        let detail = pkg.rogue_detail(super::super::sami_story::THEME).or_internal("萨米主题缺失")?;
         return super::super::sami_story::expedition_choice(state, &detail, current, choice, leave).map(|()| Vec::new());
     }
     if current["game"]["theme"].as_str() == Some("rogue_5") {
-        let mut candidate = state.fork();
-        super::super::jiyuan_mechanics::expedition_choice(&mut candidate, pkg, current, choice, leave)?;
-        *state = candidate;
-        return Ok(Vec::new());
+        return state.try_update(|candidate| {
+            super::super::jiyuan_mechanics::expedition_choice(candidate, pkg, current, choice, leave)?;
+            Ok(Vec::new())
+        });
     }
     if current["game"]["theme"].as_str() == Some(SARKAZ) {
-        let mut candidate = state.fork();
-        sarkaz_dispatch(&mut candidate, pkg, &mut current, choice, leave)?;
-        *state = candidate;
-        return Ok(Vec::new());
+        return state.try_update(|candidate| {
+            sarkaz_dispatch(candidate, pkg, &mut current, choice, leave)?;
+            Ok(Vec::new())
+        });
     }
-    if current["game"]["theme"].as_str() != Some(THEME) {
-        return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
-    }
+    RuleError::reject_if(current["game"]["theme"].as_str() != Some(THEME), "当前主题尚不支持先行一步")?;
     let mut player = current["player"].clone();
     let pending = player
         .get_mut("pending").and_then(Value::as_array_mut).or_bad_request("没有待处理的先行一步")?;
@@ -73,7 +70,7 @@ pub fn expedition_choice(
         .filter(|event| event["content"]["scene"]["id"].as_str() == Some("scene_ro6_scout_enter"))
     {
         if !leave {
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+            let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
             let scene = if order == ENDING {
                 "scene_ro6_scout_3"
             } else {
@@ -118,12 +115,10 @@ fn sarkaz_dispatch(
         RuleError::reject_if(current["troop"]["chars"].get(inst).is_none(), "请选择本局已招募干员")?;
         let troop = &mut current["troop"];
         let expedition = troop["expedition"].as_array_mut().or_internal("先行一步队列无效")?;
-        if expedition.iter().any(|operator| operator.as_str() == Some(inst)) {
-            return Err(RuleError::bad_request("该干员已经派遣"));
-        }
+        RuleError::reject_if(expedition.iter().any(|operator| operator.as_str() == Some(inst)), "该干员已经派遣")?;
         expedition.push(json!(inst));
         troop["expeditionDetails"][inst] = json!(NORMAL);
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, SARKAZ).or_internal("萨卡兹内容包缺失")?;
+        let detail = pkg.rogue_detail(SARKAZ).or_internal("萨卡兹内容包缺失")?;
         pending[origin_position]["content"]["scene"] = super::super::choice::pinned_scene_content(
             &detail, current, &current["player"], "scene_ro4_scout_2",
         );
@@ -224,7 +219,7 @@ pub(in crate::rlv2) fn on_new_floor(
     run_counter_add(state, &["hopeGained"], 2);
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
     if ending && !has_relic(current, BEACON) {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
         pushes.extend(super::super::blackstream_relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
         rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
         if !has_relic(current, PACT) {
@@ -270,10 +265,10 @@ pub(in crate::rlv2) fn on_new_floor(
 
 pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     if current_theme(state).as_deref() == Some(SARKAZ) {
-        let mut candidate = state.fork();
-        confirm_sarkaz_return(&mut candidate, pkg, now)?;
-        *state = candidate;
-        return Ok(());
+        return state.try_update(|candidate| {
+            confirm_sarkaz_return(candidate, pkg, now)?;
+            Ok(())
+        });
     }
     if current_theme(state).as_deref() == Some("rogue_2") {
         return super::super::caerula_events::confirm_return(state, pkg, now);
@@ -281,9 +276,7 @@ pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &crate::Context<'
     if current_theme(state).as_deref() == Some(super::super::sami_story::THEME) {
         return super::super::sami_story::confirm_expedition_return(state, pkg);
     }
-    if !matches!(current_theme(state).as_deref(), Some("rogue_5" | THEME)) {
-        return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
-    }
+    RuleError::reject_if(!matches!(current_theme(state).as_deref(), Some("rogue_5" | THEME)), "当前主题尚不支持先行一步")?;
     if state
         .get(&["rlv2", "current", "troop", "hasExpeditionReturn"])
         .and_then(|v| v.as_bool())

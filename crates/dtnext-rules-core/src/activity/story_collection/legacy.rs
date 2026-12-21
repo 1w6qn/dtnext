@@ -41,9 +41,7 @@ pub fn currency_activity(item_id: &str) -> Option<&'static str> {
 }
 
 pub(super) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let Some(id) = currency_activity(&reward.id) else {
-        return Ok(false);
-    };
+    let id = some_or!(currency_activity(&reward.id), return Ok(false));
     init(state, id)?;
     let total = point_total(state, id)
         .saturating_add(reward.count)

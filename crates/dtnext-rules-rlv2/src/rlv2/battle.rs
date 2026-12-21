@@ -106,16 +106,16 @@ pub fn move_and_battle_start(
         Some("rogue_5") => super::jiyuan_mechanics::validate_squad(state, squad)?,
         _ => {}
     }
-    let mut candidate = state.fork();
-    let id = start_battle_at_node(&mut candidate, pkg, now, to)?;
-    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-    super::caerula_modes::record_squad(&mut candidate, squad)?;
-    super::caerula_progress::record_squad(&mut candidate, squad)?;
-    record_battle_squad(&mut candidate, squad)?;
-    super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
-    super::caerula_commission::record_lineup(&mut candidate, pkg, squad)?;
-    *state = candidate;
-    Ok(id)
+    state.try_update(|candidate| {
+        let id = start_battle_at_node(candidate, pkg, now, to)?;
+        super::sami_modes::refresh_investigation_tasks(candidate, pkg)?;
+        super::caerula_modes::record_squad(candidate, squad)?;
+        super::caerula_progress::record_squad(candidate, squad)?;
+        record_battle_squad(candidate, squad)?;
+        super::jiyuan_progress::update_challenge(candidate, pkg)?;
+        super::caerula_commission::record_lineup(candidate, pkg, squad)?;
+        Ok(id)
+    })
 }
 
 pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
@@ -227,9 +227,7 @@ pub(super) fn start_battle_at_node(
     )?;
     if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_mechanics::check_move(&current)?;
-        if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
-            return Err(RuleError::bad_request("请先确认派遣干员归队"));
-        }
+        RuleError::reject_if(current["troop"]["hasExpeditionReturn"].as_bool() == Some(true), "请先确认派遣干员归队")?;
     }
     let key_spend = if key_edge {
         spend_route_key(pkg, &theme, &detail, &mut current)?
@@ -426,19 +424,19 @@ pub fn start_queued_battle(
     stage_id: &str,
     squad: &Value,
 ) -> RuleResult<String> {
-    let mut candidate = state.fork();
-    match current_theme(&mut candidate).as_deref() {
-        Some("rogue_2") => super::caerula_events::validate_squad(&mut candidate, squad)?,
-        Some("rogue_5") => super::jiyuan_mechanics::validate_squad(&mut candidate, squad)?,
-        _ => {}
-    }
-    let id = start_queued_battle_inner(&mut candidate, pkg, now, stage_id, squad)?;
-    super::caerula_commission::record_lineup(&mut candidate, pkg, squad)?;
-    super::caerula_modes::record_squad(&mut candidate, squad)?;
-    super::caerula_progress::record_squad(&mut candidate, squad)?;
-    record_battle_squad(&mut candidate, squad)?;
-    *state = candidate;
-    Ok(id)
+    state.try_update(|candidate| {
+        match current_theme(candidate).as_deref() {
+            Some("rogue_2") => super::caerula_events::validate_squad(candidate, squad)?,
+            Some("rogue_5") => super::jiyuan_mechanics::validate_squad(candidate, squad)?,
+            _ => {}
+        }
+        let id = start_queued_battle_inner(candidate, pkg, now, stage_id, squad)?;
+        super::caerula_commission::record_lineup(candidate, pkg, squad)?;
+        super::caerula_modes::record_squad(candidate, squad)?;
+        super::caerula_progress::record_squad(candidate, squad)?;
+        record_battle_squad(candidate, squad)?;
+        Ok(id)
+    })
 }
 
 fn start_queued_battle_inner(
@@ -525,8 +523,7 @@ fn start_queued_battle_inner(
         (None, false) => stage_id.to_string(),
         (None, true) => return Err(RuleError::bad_request("当前遭遇节点缺少关卡信息")),
     };
-    let detail = pkg
-        .record(super::RLV2_TABLE, super::RLV2_DETAILS, &theme)
+    let detail = pkg.rogue_detail(&theme)
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
     let stage_exists = detail.list("Stages").is_some_and(|stages| {
         (0..stages.len()).any(|index| {
@@ -558,7 +555,7 @@ fn start_queued_battle_inner(
         if super::caerula_combat::update_battle_layers(pkg, &mut current, None) {
             state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
         }
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("水月主题配置缺失")?;
+        let detail = pkg.rogue_detail(&theme).or_internal("水月主题配置缺失")?;
         let (dice, boxes) = super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage, zone, now, 0);
         let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
         super::caerula_commission::runes(&player, &mut runes);
@@ -716,12 +713,8 @@ pub fn battle_finish_with_data(
             {
                 continue;
             }
-            let Some(id) = key[id].as_str().filter(|id| !id.is_empty()) else {
-                continue;
-            };
-            let Some(n) = row["Value"].as_i64().filter(|&n| n > 0) else {
-                continue;
-            };
+            let id = some_or!(key[id].as_str().filter(|id| !id.is_empty()), continue);
+            let n = some_or!(row["Value"].as_i64().filter(|&n| n > 0), continue);
             let total = result.entry(id.to_owned()).or_insert(0_i64);
             *total = total.saturating_add(n);
         }
@@ -810,11 +803,11 @@ pub fn battle_finish(
     now: i64,
     outcome: &BattleOutcome,
 ) -> RuleResult<BattleFinishOutcome> {
-    let mut candidate = state.fork();
-    let result = battle_finish_inner(&mut candidate, pkg, now, outcome)?;
-    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-    *state = candidate;
-    Ok(result)
+    state.try_update(|candidate| {
+        let result = battle_finish_inner(candidate, pkg, now, outcome)?;
+        super::sami_modes::refresh_investigation_tasks(candidate, pkg)?;
+        Ok(result)
+    })
 }
 
 fn battle_finish_inner(
@@ -1072,7 +1065,7 @@ fn battle_finish_inner(
         }
         // 撤退和终局都不进入常规胜利奖励，但调查熟练度仍按本场击杀结算。
         if (!victory || final_battle) && super::sami_modes::investigation(&current).is_some() {
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("缺少萨米主题内容")?;
+            let detail = pkg.rogue_detail(&theme).or_internal("缺少萨米主题内容")?;
             let rows = super::sami_modes::level_table(&detail, &current).or_internal("缺少调查等级表")?;
             let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome, victory, stage)
                 .or_internal("缺少调查击杀熟练度配置")?;
@@ -1265,7 +1258,7 @@ fn battle_finish_inner(
         )?;
     }
     if theme == "rogue_5" && !outcome.give_up && !outcome.interrupt {
-        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
+        if let Some(detail) = pkg.rogue_detail(&theme) {
             super::jiyuan_mechanics::settle_stele(
                 state,
                 pkg,
@@ -1343,7 +1336,7 @@ fn battle_finish_inner(
     if theme == super::sarkaz_mechanics::THEME && !victory && !final_battle
         && !outcome.give_up && !outcome.interrupt
     {
-        if let (Some(node), Some(detail)) = (node.as_ref(), pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)) {
+        if let (Some(node), Some(detail)) = (node.as_ref(), pkg.rogue_detail(&theme)) {
             let current = super::sarkaz_mechanics::current(state)?;
             if let Some(protection) = super::sarkaz_rescue::protection(pkg, &detail, &current, zone, node, stage) {
                 recovered = protection.consume(state, &mut player, zone, &node_index)?;
@@ -1394,7 +1387,7 @@ fn battle_finish_inner(
         discard_shop_loot(&mut player, node_type);
     }
     let event = if has_reward {
-        let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        let Some(detail) = pkg.rogue_detail(&theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
         let rows = if theme == "rogue_3" {
@@ -1994,9 +1987,7 @@ fn apply_battle_exp(
     let mut squad_capacity_up = 0i64;
     let mut max_hp_up = 0i64;
     while level < max_level {
-        let Some(row) = rows.iter().find(|row| row.level == level + 1) else {
-            break;
-        };
+        let row = some_or!(rows.iter().find(|row| row.level == level + 1), break);
         if row.exp <= 0 || exp < row.exp {
             break;
         }
@@ -2043,12 +2034,8 @@ fn apply_battle_exp(
 }
 
 pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
-    let Some(consts) = detail.table("DetailConst") else {
-        return Vec::new();
-    };
-    let Some(rows) = consts.list("PlayerLevelTable") else {
-        return Vec::new();
-    };
+    let consts = some_or!(detail.table("DetailConst"), return Vec::new());
+    let rows = some_or!(consts.list("PlayerLevelTable"), return Vec::new());
     let mut out = Vec::new();
     for i in 0..rows.len() {
         let Some(entry) = rows.table(i) else { continue };

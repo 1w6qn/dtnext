@@ -1,4 +1,5 @@
 use crate::RewardBundle;
+use crate::battle::activity::Drops;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub fn favor_bonus(
@@ -29,15 +30,39 @@ pub fn clear_currency(
     }
 }
 
-pub fn edition_currency<'a>(
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
-    editions: [(&str, &'static str); 2],
-    active_at_start: impl FnOnce() -> Option<&'a str>,
-) -> Option<&'static str> {
-    clear_currency(first, normal, |id| editions.iter().any(|&(_, coin)| coin == id));
-    let edition = active_at_start()?;
-    editions.into_iter().find(|&(id, _)| edition == id).map(|(_, coin)| coin)
+impl Drops {
+    pub(crate) fn edition_currency<'a, 'b>(
+        &mut self,
+        stage: &'a str,
+        prefix: &str,
+        editions: [(&str, &'static str); 2],
+        active: impl FnOnce() -> Option<&'b str>,
+    ) -> Option<(&'a str, &'static str)> {
+        let suffix = stage.strip_prefix(prefix)?;
+        clear_currency(&mut self.first, &mut self.normal, |id| editions.iter().any(|&(_, coin)| coin == id));
+        let edition = active()?;
+        let (_, coin) = editions.into_iter().find(|&(id, _)| edition == id)?;
+        Some((suffix, coin))
+    }
+}
+
+pub fn first_clear_8(suffix: &str) -> Option<i64> {
+    Some(match suffix {
+        "01" | "02" | "ex01" | "ex02" => 40,
+        "03" | "04" | "05" | "ex03" | "ex04" | "ex05" | "ex06" => 60,
+        "06" | "07" | "08" | "ex07" | "ex08" => 80,
+        _ => return None,
+    })
+}
+
+pub fn first_clear_10(suffix: &str) -> Option<i64> {
+    Some(match suffix {
+        "01" | "02" | "03" => 30,
+        "04" | "05" | "ex01" | "ex02" => 40,
+        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
+        "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
+        _ => return None,
+    })
 }
 
 /// 关卡范围和最低评级由活动决定，只有恰好满星才发放全额。
@@ -46,17 +71,18 @@ pub fn ap_currency(coin: &str, ap_cost: i64, rank: i64) -> RewardBundle {
     RewardBundle::new(coin, count, "ACTIVITY_ITEM")
 }
 
-pub fn award_currency(
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
-    coin: &str,
-    first_count: i64,
-    normal_base: Option<i64>,
-    rank: i64,
-) -> Option<i64> {
-    first.push(RewardBundle::new(coin, first_count, "ACTIVITY_ITEM"));
-    let base = normal_base.filter(|_| rank >= 2)?;
-    let count = if rank >= COMPLETE_STATE { base } else { base / 2 };
-    normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-    Some(count)
+impl Drops {
+    pub(crate) fn award_currency(
+        &mut self,
+        coin: &str,
+        first_count: i64,
+        normal_base: Option<i64>,
+        rank: i64,
+    ) -> Option<i64> {
+        self.first.push(RewardBundle::new(coin, first_count, "ACTIVITY_ITEM"));
+        let base = normal_base.filter(|_| rank >= 2)?;
+        let count = if rank >= COMPLETE_STATE { base } else { base / 2 };
+        self.normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+        Some(count)
+    }
 }

@@ -1,7 +1,8 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 fn explorer_constants(pkg: &Package) -> Option<Record<'_>> {
-    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
+    pkg.rogue_module(THEME)?
         .table("GridZone")?
         .table("ModuleConsts")
 }
@@ -12,9 +13,7 @@ fn event_units<'a>(constants: &Record<'a>, key: &str) -> Vec<&'a str> {
 
 pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> ExplorerBattleFacts {
     let mut facts = ExplorerBattleFacts::default();
-    let Some(constants) = explorer_constants(pkg) else {
-        return facts;
-    };
+    let constants = some_or!(explorer_constants(pkg), return facts);
     let first = event_units(&constants, "ShadvrFirstDieTrapIds");
     let excavation = event_units(&constants, "ShadvrTrapIds");
     let died = constants.str("ShadvrDieEventId").unwrap_or("killed");
@@ -28,10 +27,7 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> ExplorerBa
         if !value.as_i64().is_some_and(|count| count > 0) {
             continue;
         }
-        let Some((unit, event)) = key.strip_prefix("SIMPLE,").and_then(|s| s.split_once(','))
-        else {
-            continue;
-        };
+        let (unit, event) = some_or!(key.strip_prefix("SIMPLE,").and_then(|s| s.split_once(',')), continue);
         if event == exited && excavation.contains(&unit) {
             facts.excavated = true;
         } else if event == died && first.contains(&unit) {
@@ -93,9 +89,7 @@ pub(in crate::rlv2) fn after_battle(
     {
         return Ok(Vec::new());
     }
-    let Some(constants) = explorer_constants(pkg) else {
-        return Ok(Vec::new());
-    };
+    let constants = some_or!(explorer_constants(pkg), return Ok(Vec::new()));
     let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
     if !has_relic(&current, PILGRIMAGE) || has_relic(&current, PACT) {
         return Ok(Vec::new());
@@ -118,7 +112,7 @@ pub(in crate::rlv2) fn after_battle(
         && explorer_available(state, &current)
     {
         let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
         pushes.extend(crate::rlv2::blackstream_relics::gain(state, pkg, &detail, &mut current, player, id, now)?);
         state.save_part("inventory", current["inventory"].take())?;
         pushes.extend(notify_ending(player, "ro6_ending_4"));
@@ -136,9 +130,7 @@ pub(in crate::rlv2) fn extra_battle_reward(
     battle_id: &str,
     rewards: &mut Vec<Value>,
 ) {
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return;
-    };
+    let current = some_or!(state.get(&["rlv2", "current"]), return);
     let reward = if stage == AUTOPSY
         && has_relic(&current, BEACON)
         && !has_relic(&current, "rogue_6_relic_final_5")

@@ -1,4 +1,3 @@
-use dtnext_rules_core::prelude::*;
 use super::*;
 use super::super::titles;
 use std::collections::VecDeque;
@@ -344,23 +343,13 @@ impl Seat {
             .filter_map(|id| economy.equipment.get(id))
             .filter(|item| season["trapChessDataDict"][&item.chess_id]["isGolden"] == true)
             .count();
-        let elite_lineup: BTreeSet<_> = economy
-            .characters
-            .values()
-            .filter(|unit| {
-                season["charChessDataDict"][&unit.chess_id]["isGolden"] == true
-                    && economy
-                        .positions
-                        .get(&unit.inst_id)
-                        .is_some_and(|position| {
-                            economy.board_cells.battlefield.contains(&position.position)
-                        })
-            })
+        let elite_lineup: BTreeSet<_> = economy.deployed()
+            .filter(|unit| season["charChessDataDict"][&unit.chess_id]["isGolden"] == true)
             .map(|unit| unit.chess_id.as_str())
             .collect();
         let elite_lineup = elite_lineup.len() >= 3
             && elite_lineup.iter().any(|&id| {
-                let normal = season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id);
+                let normal = normal_id(season, id);
                 int(&season["charShopChessDatas"][normal], "chessLevel") == 1
             });
         Some(titles::RegulationCandidate {
@@ -428,11 +417,11 @@ fn admit(
     if !season::mode_open(data, config, &entry, now) || (!invited && entry["unlock"] != true) {
         return Err(RuleError::bad_request("当前卫戍协议模式不可进入"));
     }
-    if state.get_i64_or_zero(&season::state_path(active, &["match", "bannedUntilTs"]))
-        > args["phaseNow"].as_i64().unwrap_or(now)
-    {
-        return Err(RuleError::bad_request("当前处于卫戍协议匹配限制"));
-    }
+    RuleError::reject_if(
+        state.get_i64_or_zero(&season::state_path(active, &["match", "bannedUntilTs"]))
+            > args["phaseNow"].as_i64().unwrap_or(now),
+        "当前处于卫戍协议匹配限制",
+    )?;
     let trophy = state.get_i64_or_zero(&season::state_path(active, &["trophyNum"]));
     let run = compose_run(
         state,
@@ -1264,7 +1253,7 @@ impl Room {
             .and_then(|id| i32::try_from(id).ok())
             .and_then(|id| from.economy.characters.get(&id)).or_bad_request("卫戍协议干员实例不存在")?;
         let chess_id = carrier.chess_id.as_str();
-        let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
+        let normal = normal_id(season, chess_id);
         let a = &from.squad[normal];
         const NATIVE_FIELDS: &[&str] = &[
             "chessId", "charId", "tmplId", "skillIndex", "currentEquip",
@@ -2205,18 +2194,10 @@ impl Room {
                 let mut reported = BTreeSet::new();
                 let economy = &seat.run.economy;
                 let characters: Vec<_> = args["characters"].array_items()
-                    .filter(|status| {
-                        let Some(id) = status["instanceId"]
-                            .as_i64()
-                            .and_then(|id| i32::try_from(id).ok())
-                        else {
-                            return false;
-                        };
-                        economy.characters.contains_key(&id)
-                            && economy.positions.get(&id).is_some_and(|position| {
-                                economy.board_cells.battlefield.contains(&position.position)
-                            })
-                            && reported.insert(id)
+                    .filter_map(|status| {
+                        let id = i32::try_from(status["instanceId"].as_i64()?).ok()?;
+                        (economy.characters.contains_key(&id) && economy.is_deployed(id) && reported.insert(id))
+                            .then_some(status)
                     })
                     .cloned()
                     .collect();
@@ -2356,20 +2337,12 @@ impl Room {
         let season = self.template().season(data)?;
         let config = &season["modeDataDict"][mode];
         let entry = state.get(&super::season::state_path(activity, &["mode", mode])).unwrap_or_default();
-        if !super::season::mode_open(data, config, &entry, now) || entry["unlock"] != true {
-            return Err(RuleError::bad_request("该卫戍协议模式未解锁"));
-        }
+        RuleError::reject_if(!super::season::mode_open(data, config, &entry, now) || entry["unlock"] != true, "该卫戍协议模式未解锁")?;
         let mut rng = StdRng::seed_from_u64(self.seed);
-        let stage = random_row(
-            rows(season, "stageDatasDict")?
-                .values()
-                .filter(|row| list_has(&row["mode"], mode)),
-            &mut rng,
-        )?;
-        let (boss, rounds) = schedule(data, season, mode, &mut rng)?;
+        let (stage, boss, rounds) = schedule(data, season, mode, &mut rng)?;
         for seat in &mut self.seats {
             seat.run.mode_id = mode.to_owned();
-            seat.run.stage_id = text(stage, "stageId").to_owned();
+            seat.run.stage_id.clone_from(&stage);
             seat.run.boss_id = boss.clone();
             seat.run.rounds = rounds.clone();
             seat.run.settlement =
@@ -2990,20 +2963,20 @@ fn match_time(data: &AutoChessData) -> i64 {
 }
 
 #[cfg(test)]
-#[test]
-#[ignore = "requires the installed regulation package"]
-fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
-    let package = Package::open(std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap()).unwrap();
-    let data = AutoChessData::load(&package).unwrap();
-    let now = 1_797_616_273;
+fn fixture_room(package: &Package, data: &AutoChessData, now: i64, phase: RoomPhase) -> Room {
     let (activity, version) = data.active_version(now).unwrap();
     let season = data.season(activity, version).unwrap();
     let mode_id = "mode_multi_normal";
     let make_seat = |uid: &str| {
         let mut state = PlayerState::default_minimal();
-        state.set_value(&season::state_path(activity, &["chessSquad"]), json!({})).unwrap();
+        let battle = phase == RoomPhase::Battle;
+        if battle {
+            state.set_value(&season::state_path(activity, &["chessSquad"]), json!({})).unwrap();
+        } else {
+            super::super::chess_pool::sync(&mut state, package, data, activity, version).unwrap();
+        }
         let mut run = compose_run(
-            &mut state, &package, &data, uid, now, activity, version, season,
+            &mut state, package, data, uid, now, activity, version, season,
             &season["modeDataDict"][mode_id],
             &json!({"modeId": mode_id, "serverAddress": "127.0.0.1:1"}),
             RunIdentity {
@@ -3011,45 +2984,56 @@ fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
                 team_id: "test-team".into(),
                 team_token: "test-team-unused".into(),
                 scene_id: format!("test-scene-{uid}"),
-                scene_token: "test-scene-unused".into(),
+                scene_token: if battle { "test-scene-unused".into() } else { format!("test-scene-token-{uid}") },
                 battle_id: format!("test-battle-{uid}"),
             },
             true,
         ).unwrap();
-        run.phase = Phase::Battle;
-        load_enemies(&mut run, &json!({"roundEnemies": [
-            {"round": 2, "enemyType": 0, "enemyKey": "excluded", "actionIndex": 0, "count": 1},
-            {"round": 1, "enemyType": 0, "enemyKey": "repeated", "actionIndex": 0, "count": 2},
-            {"round": 1, "enemyType": 0, "enemyKey": "next", "actionIndex": 1, "count": 1}
-        ]})).unwrap();
+        if battle {
+            run.phase = Phase::Battle;
+            load_enemies(&mut run, &json!({"roundEnemies": [
+                {"round": 2, "enemyType": 0, "enemyKey": "excluded", "actionIndex": 0, "count": 1},
+                {"round": 1, "enemyType": 0, "enemyKey": "repeated", "actionIndex": 0, "count": 2},
+                {"round": 1, "enemyType": 0, "enemyKey": "next", "actionIndex": 1, "count": 1}
+            ]})).unwrap();
+        }
         Seat::new(run, false, 0)
     };
+    Room {
+        seed: 13,
+        owner_uid: "fixture-human".into(),
+        phase,
+        deadline: now + 45,
+        auto_match: false,
+        match_range: 0,
+        match_open: false,
+        revision: 0,
+        strategy_cursor: 0,
+        seats: vec![make_seat("fixture-human"), make_seat("fixture-npc")],
+        boss: None,
+        help: None,
+        pending_protection: BTreeMap::new(),
+        pending_beacon_gifts: Vec::new(),
+        delivered_beacon_gifts: Vec::new(),
+        special_queue: None,
+        disbanded: false,
+        chats: VecDeque::new(),
+        first_leave: None,
+        matched: false,
+        combat_limits: BTreeMap::from([(1, 45)]),
+        boss_started_at: 0,
+    }
+}
 
+#[cfg(test)]
+#[test]
+#[ignore = "requires the installed regulation package"]
+fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
+    let package = Package::open(std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap()).unwrap();
+    let data = AutoChessData::load(&package).unwrap();
+    let now = 1_797_616_273;
     for (leaker, defender, room_instance) in [(1, 0, 2050), (0, 1, 2)] {
-        let mut room = Room {
-            seed: 13,
-            owner_uid: "fixture-human".into(),
-            phase: RoomPhase::Battle,
-            deadline: now + 45,
-            auto_match: false,
-            match_range: 0,
-            match_open: false,
-            revision: 0,
-            strategy_cursor: 0,
-            seats: vec![make_seat("fixture-human"), make_seat("fixture-npc")],
-            boss: None,
-            help: None,
-            pending_protection: BTreeMap::new(),
-            pending_beacon_gifts: Vec::new(),
-            delivered_beacon_gifts: Vec::new(),
-            special_queue: None,
-            disbanded: false,
-            chats: VecDeque::new(),
-            first_leave: None,
-            matched: false,
-            combat_limits: BTreeMap::from([(1, 45)]),
-            boss_started_at: 0,
-        };
+        let mut room = fixture_room(&package, &data, now, RoomPhase::Battle);
         room.seats[leaker].report = Some(RoundReport {
             escaped: vec![2],
             ..RoundReport::default()
@@ -3264,50 +3248,7 @@ fn independent_opening_piece_uses_room_rules() {
     let now = 1_797_616_273;
     let (activity, version) = data.active_version(now).unwrap();
     let season = data.season(activity, version).unwrap();
-    let mode_id = "mode_multi_normal";
-    let make_seat = |uid: &str| {
-        let mut state = PlayerState::default_minimal();
-        super::super::chess_pool::sync(&mut state, &package, &data, activity, version).unwrap();
-        let run = compose_run(
-            &mut state, &package, &data, uid, now, activity, version, season,
-            &season["modeDataDict"][mode_id],
-            &json!({"modeId": mode_id, "serverAddress": "127.0.0.1:1"}),
-            RunIdentity {
-                seed: 13,
-                team_id: "test-team".into(),
-                team_token: "test-team-unused".into(),
-                scene_id: format!("test-scene-{uid}"),
-                scene_token: format!("test-scene-token-{uid}"),
-                battle_id: format!("test-battle-{uid}"),
-            },
-            true,
-        ).unwrap();
-        Seat::new(run, false, 0)
-    };
-    let mut room = Room {
-        seed: 13,
-        owner_uid: "fixture-human".into(),
-        phase: RoomPhase::Loading,
-        deadline: now + 45,
-        auto_match: false,
-        match_range: 0,
-        match_open: false,
-        revision: 0,
-        strategy_cursor: 0,
-        seats: vec![make_seat("fixture-human"), make_seat("fixture-npc")],
-        boss: None,
-        help: None,
-        pending_protection: BTreeMap::new(),
-        pending_beacon_gifts: Vec::new(),
-        delivered_beacon_gifts: Vec::new(),
-        special_queue: None,
-        disbanded: false,
-        chats: VecDeque::new(),
-        first_leave: None,
-        matched: false,
-        combat_limits: BTreeMap::from([(1, 45)]),
-        boss_started_at: 0,
-    };
+    let mut room = fixture_room(&package, &data, now, RoomPhase::Loading);
     room.prepare_round(&data, now).unwrap();
     assert!(room.phase == RoomPhase::Preparation);
     let mut state = PlayerState::default_minimal();

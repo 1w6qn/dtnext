@@ -59,9 +59,7 @@ pub(super) fn start(
         }
         let inst = inst.to_string();
         let operator = &run.current["chars"][&inst];
-        if !operator.is_object() || !selected.insert(inst) {
-            return Err(RuleError::bad_request("灰蕈迷境编队含未招募或重复的干员"));
-        }
+        RuleError::reject_if(!operator.is_object() || !selected.insert(inst), "灰蕈迷境编队含未招募或重复的干员")?;
         let profession = operator["charId"]
             .as_str()
             .and_then(|id| char_profession(package, id)).or_internal("灰蕈迷境编队干员缺少职业数据")?;
@@ -113,9 +111,7 @@ pub(super) fn end(
     battle_data: &Value,
     _battle_log: Option<&str>,
 ) -> RuleResult<Value> {
-    if !battle_data.is_object() || data.is_empty() || data.len() > 1_048_576 {
-        return Err(RuleError::bad_request("灰蕈迷境战报无效"));
-    }
+    RuleError::reject_if(!battle_data.is_object() || data.is_empty() || data.len() > 1_048_576, "灰蕈迷境战报无效")?;
     if let Some(receipt) = &run.meta.last_battle {
         if dtnext_rules_core::report::decrypt_battle_data(data, receipt.login_time)
             .is_ok_and(|report| report["battleId"] == receipt.id)

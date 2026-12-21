@@ -109,7 +109,7 @@ pub(in crate::rlv2) fn after_action(
     {
         return Ok(returned || map_changed);
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     let (stage, boss) = hunt_stage(&detail, current, zone, now).or_internal("当前区域缺少追猎关卡")?;
     let position = &player["cursor"]["position"];
     let x = position.field_i64("x").or_internal("追猎缺少当前位置")?;
@@ -223,7 +223,7 @@ pub(in crate::rlv2) fn finish_hunt(
         run_counter_add(state, &["huntWins"], 1);
         let mut current = state.get(&["rlv2", "current"]).or_internal("追猎对局缺失")?;
         if !has_relic(&current, HUNT_MEDAL) {
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+            let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
             pushes.extend(super::super::blackstream_relics::gain(state, pkg, &detail, &mut current, player, HUNT_MEDAL, now)?);
             state.set_value(
                 &["rlv2", "current", "inventory", "relic"],
@@ -358,7 +358,7 @@ pub(in crate::rlv2) fn enter_floor(
             scout_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_9"),
         },
     )?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     if let Some(config) = active_pool_config(state, THEME)? {
         layout.apply_stage_pool_config(&detail, map_seed, &config);
     }
@@ -492,9 +492,7 @@ pub(in crate::rlv2) fn take_recall(state: &mut PlayerState, current: &mut Value)
             })
         })
         .map(|(slot, _)| slot.clone());
-    let Some(slot) = slot else {
-        return Ok(false);
-    };
+    let slot = some_or!(slot, return Ok(false));
     current["inventory"]["relic"]
         .as_object_mut()
         .expect("validated relic inventory")
@@ -589,12 +587,8 @@ pub(in crate::rlv2) fn mark_fate(
     current: &mut Value,
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
-    let Some(fate) = fate(state)? else {
-        return Ok(false);
-    };
-    let Some((id, buoy)) = fate.marker(false, true) else {
-        return Ok(false);
-    };
+    let fate = some_or!(fate(state)?, return Ok(false));
+    let (id, buoy) = some_or!(fate.marker(false, true), return Ok(false));
     let node = current.pointer_mut(&format!("/map/zones/1004/nodes/{id}")).or_internal("目标命运节点缺失")?;
     if node["attach"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag.as_str() == Some(buoy))) {
         return Ok(false);
@@ -653,18 +647,14 @@ pub(in crate::rlv2) fn clear_weather(
     node: &str,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(Vec::new());
-    };
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
     let mut weather = active_weather(&current, zone);
     let covered: Vec<_> = weather.covered_nodes().map(str::to_owned).collect();
-    let Some(clear) = weather.clear_on_source_destroyed(node) else {
-        return Ok(Vec::new());
-    };
+    let clear = some_or!(weather.clear_on_source_destroyed(node), return Ok(Vec::new()));
     for id in &covered {
         state.remove_value_with_delta(&["rlv2", "current", "module", "weather", "effectArea", id])?;
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     let buffs = relics(&current)
         .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
         .filter(|buff| buff.key == "immediate_reward_on_weather_clear")

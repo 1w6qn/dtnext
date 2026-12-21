@@ -15,9 +15,7 @@ pub(crate) fn refresh_gunsmith_missions(
     pkg: &Package,
     now: i64,
 ) -> RuleResult {
-    let Some(edition) = content::edition_at(pkg, now, true) else {
-        return Ok(());
-    };
+    let edition = some_or!(content::edition_at(pkg, now, true), return Ok(()));
     if !unlocked(state) {
         return Ok(());
     }

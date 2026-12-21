@@ -80,9 +80,7 @@ pub(super) fn player_squad(
         let char_id =
             text(&char, "charId").or_bad_request("编队干员无效")?;
         let identity = base_identity(char_id);
-        if excluded.contains(identity) || !identities.insert(identity.to_owned()) {
-            return Err(RuleError::bad_request("编队包含重复或已驻防的干员"));
-        }
+        RuleError::reject_if(excluded.contains(identity) || !identities.insert(identity.to_owned()), "编队包含重复或已驻防的干员")?;
         let template = slot.current_tmpl.as_deref();
         let profile = char_profile(&char, char_id, template).or_bad_request("编队干员职业未拥有")?;
         let options = template.and_then(|id| slot.tmpl.as_ref()?.get(id));
@@ -156,9 +154,7 @@ fn skill_record(profile: &Value, index: i64) -> RuleResult<Value> {
 }
 
 fn equip_record(profile: &Value, id: Option<&str>) -> RuleResult<Value> {
-    let Some(id) = id else {
-        return Ok(Value::Null);
-    };
+    let id = some_or!(id, return Ok(Value::Null));
     let data = profile
         .get("equip")
         .or_else(|| profile.get("equips"))

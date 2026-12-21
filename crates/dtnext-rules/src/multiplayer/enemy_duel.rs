@@ -46,9 +46,7 @@ pub fn is_activity(package: &Package, activity_id: &str) -> bool {
 }
 
 pub fn refresh(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
-    let Some(package) = package.filter(|_| entry_unlocked(state)) else {
-        return Ok(());
-    };
+    let package = some_or!(package.filter(|_| entry_unlocked(state)), return Ok(()));
     let mut ids: Vec<_> = content::details(package).map(|(id, _)| id).collect();
     ids.sort_unstable();
     for id in ids {

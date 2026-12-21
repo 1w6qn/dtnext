@@ -51,9 +51,7 @@ pub(super) struct Group<'a> {
 impl<'a> Group<'a> {
     pub fn load(package: &'a Package, id: &str) -> RuleResult<Option<Self>> {
         let invalid = || RuleError::internal(format!("愚人号内容配置无效：{id}"));
-        let Some((id, detail, retro)) = details(package).find(|(key, _, _)| *key == id) else {
-            return Ok(None);
-        };
+        let (id, detail, retro) = some_or!(details(package).find(|(key, _, _)| *key == id), return Ok(None));
         let (source, mission_group_id) = if retro {
             let row = package
                 .record(RETRO_TABLE, "RetroActList", id)
@@ -114,9 +112,7 @@ impl<'a> Group<'a> {
             .stage_node(stage_id)
             .and_then(|node| self.nodes.get(node)?.str("PlaceId"))
             .and_then(|place| self.places.get(place)?.str("ZoneId"));
-        let Some(zone_id) = zone_id else {
-            return false;
-        };
+        let zone_id = some_or!(zone_id, return false);
         if !self.zone_open(package, zone_id, now) {
             return false;
         }

@@ -18,36 +18,11 @@ pub struct MedalRewardOutcome {
     pub finished: bool,
 }
 
-fn item_bundle(package: &Package, bundle: dtnext_data::Record<'_>) -> RewardBundle {
-    let ty = bundle.i64_or_zero("Type");
-    RewardBundle {
-        id: bundle.str("Id").unwrap_or("").to_string(),
-        count: bundle.i64_or_zero("Count"),
-        item_type: package
-            .enum_name(ITEM_TYPE_ENUM, ty)
-            .unwrap_or("MATERIAL")
-            .to_string(),
-    }
-}
-
-fn medal_completed(entry: &Map<String, Value>) -> bool {
-    let fts = entry.field_i64("fts").unwrap_or(-1);
-    if fts > 0 {
-        return true;
-    }
-    let Some(Value::Array(val)) = entry.get("val") else {
-        return false;
-    };
-    let Some(Value::Array(first)) = val.first() else {
-        return false;
-    };
-    match (
-        first.first().and_then(Value::as_i64),
-        first.get(1).and_then(Value::as_i64),
-    ) {
-        (Some(progress), Some(target)) => target > 0 && progress >= target,
-        _ => false,
-    }
+fn medal_completed(entry: &Value) -> bool {
+    let pair = &entry["val"][0];
+    entry["fts"].i64_or_zero() > 0 || pair[1].as_i64().is_some_and(|target| {
+        target > 0 && pair[0].as_i64().is_some_and(|progress| progress >= target)
+    })
 }
 
 /// 选择券使用客户端可读取的数字实例键。
@@ -59,61 +34,24 @@ pub fn reward_medal_v2(
     group: &str,
 ) -> RuleResult<MedalRewardOutcome> {
     let mut staged = state.fork();
-    let outcome = reward_medal_inner(&mut staged, package, now, medal_id, group)?;
-    if outcome.finished {
-        *state = staged;
-    }
-    Ok(outcome)
-}
-
-fn reward_medal_inner(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    medal_id: &str,
-    group: &str,
-) -> RuleResult<MedalRewardOutcome> {
-    let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
-        return Ok(MedalRewardOutcome::default());
-    };
-    if entry.field_i64("rts").unwrap_or(-1) != -1 {
+    let entry = some_or!(staged.get(&["medal", "medals", medal_id]), return Ok(MedalRewardOutcome::default()));
+    if entry.field_i64("rts").unwrap_or(-1) != -1 || !medal_completed(&entry) {
         return Ok(MedalRewardOutcome::default());
     }
-    if !medal_completed(&entry) {
-        return Ok(MedalRewardOutcome::default());
-    }
-    let Some(record) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id) else {
-        return Ok(MedalRewardOutcome::default());
-    };
-    let Some(groups) = record.list("MedalRewardGroup") else {
-        return Ok(MedalRewardOutcome::default());
-    };
-    let mut rewards: Vec<RewardBundle> = Vec::new();
-    for group_record in groups.records() {
-        if group_record.str("GroupId") != Some(group) {
-            continue;
-        }
-        let Some(items) = group_record.list("ItemList") else {
-            continue;
-        };
-        for item_index in 0..items.len() {
-            if let Some(bundle) = items.table(item_index) {
-                rewards.push(item_bundle(package, bundle));
-            }
-        }
-        break;
-    }
+    let rewards = package.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id).into_iter()
+        .flat_map(|record| record.records("MedalRewardGroup"))
+        .filter(|row| row.str("GroupId") == Some(group))
+        .find_map(|row| row.list("ItemList"))
+        .map(|list| RewardBundle::from_list(package, list)).unwrap_or_default();
     if rewards.is_empty() {
         return Ok(MedalRewardOutcome::default());
     }
-    let items = grant_medal_rewards(state, package, now, &rewards)?;
-    state.set_i64(&["medal", "medals", medal_id, "rts"], now)?;
+    let items = grant_medal_rewards(&mut staged, package, now, &rewards)?;
+    staged.set_i64(&["medal", "medals", medal_id, "rts"], now)?;
     // PlayerPerMedal.reward 记录已选择的奖励组；官服已领奖的公招章同时保留 rts 与 reward。
-    state.set_value(&["medal", "medals", medal_id, "reward"], json!(group))?;
-    Ok(MedalRewardOutcome {
-        items,
-        finished: true,
-    })
+    staged.set_value(&["medal", "medals", medal_id, "reward"], json!(group))?;
+    *state = staged;
+    Ok(MedalRewardOutcome { items, finished: true })
 }
 
 fn grant_medal_rewards(
@@ -126,14 +64,7 @@ fn grant_medal_rewards(
     for reward in rewards {
         if reward.item_type == "VOUCHER_PICK" {
             grant_permanent_voucher(state, package, reward)?;
-            dtnext_rules_core::reward::merge_item(
-                &mut items,
-                GrantedItem {
-                    id: reward.id.clone(),
-                    count: reward.count,
-                    ty: reward.item_type.clone(),
-                },
-            );
+            dtnext_rules_core::reward::merge_item(&mut items, crate::grant::granted_item(reward));
         } else if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             // 当前勋章表只有永久选择券；其它消耗品未核验期限时不能退回空实例键。
             return Err(RuleError::internal("勋章奖励消耗品缺少已核验的实例期限"));
@@ -172,55 +103,27 @@ fn grant_permanent_voucher(
 }
 
 fn normalize_custom_layout(raw: &Value) -> Value {
-    if let Some(layout) = shaped_layout(raw) {
-        return layout;
-    }
-    if let Value::String(text) = raw {
-        if let Ok(parsed) = dtnext_json::from_str::<Value>(text) {
-            if let Some(layout) = shaped_layout(&parsed) {
-                return layout;
-            }
-        }
-    }
-    json!({ "layout": [] })
+    let parsed = raw.as_str().and_then(|text| dtnext_json::from_str::<Value>(text).ok());
+    shaped_layout(parsed.as_ref().unwrap_or(raw)).unwrap_or_else(|| json!({ "layout": [] }))
 }
 
 fn shaped_layout(value: &Value) -> Option<Value> {
-    let object = value.as_object()?;
-    let layout = object.get("layout")?.as_array()?;
+    let layout = value.field_array("layout")?;
     if layout.len() > MAX_CUSTOM_MEDALS {
         return None;
     }
-    // 客户端的布局模型是 Dictionary<string, HexPoint>，一枚章只占一个位置。
+    // 客户端的 Dictionary<string, HexPoint> 要求勋章唯一，两个坐标均为 Int32。
     let mut ids = HashSet::new();
-    let valid = layout.iter().all(|item| {
-        let Some(entry) = item.as_object() else {
-            return false;
-        };
-        let Some(id) = entry.field_str("id") else {
-            return false;
-        };
+    for item in layout {
+        let id = item.field_str("id")?;
         if id.is_empty() || !ids.insert(id) {
-            return false;
+            return None;
         }
-        match entry.get("pos") {
-            // 请求/存档虽声明 int[]，LoadDIYInfo 会直接读取 HexPoint 的双轴坐标。
-            // 缺坐标会使客户端越界，浮点数和超出 Int32 的值也不可透传。
-            Some(Value::Array(pos)) => {
-                pos.len() == 2
-                    && pos.iter().all(|coordinate| {
-                        coordinate
-                            .as_i64()
-                            .is_some_and(|value| i32::try_from(value).is_ok())
-                    })
-            }
-            _ => false,
-        }
-    });
-    if !valid {
-        return None;
+        let [x, y] = item.field_array("pos")?.as_slice() else { return None };
+        i32::try_from(x.as_i64()?).ok()?;
+        i32::try_from(y.as_i64()?).ok()?;
     }
-    Some(json!({ "layout": layout.clone() }))
+    Some(json!({ "layout": layout }))
 }
 
 pub fn set_custom_data_v2(

@@ -1,9 +1,9 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
-use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
@@ -119,24 +119,13 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
-        return;
-    };
-    let Some(currency) = side_battle::edition_currency(
-        first,
-        normal,
-        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, currency)) = drops.edition_currency(
+        &stage.stage_id, STAGE_PREFIX, [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
         || edition_at(package, started_at, false),
-    ) else {
-        return;
-    };
+    ) else { return };
     // StageDropInfo 只保留掉落类别，首通数量采用两期相同的关卡报酬。
     let first_clear = match suffix {
         "01" | "02" | "03" => 30,
@@ -145,14 +134,7 @@ pub(crate) fn adjust_drops(
         "08" | "09" | "10" | "ex07" | "ex08" | "s03_a" | "s03_b" | "s04" => 80,
         _ => return,
     };
-    side_battle::award_currency(
-        first,
-        normal,
-        currency,
-        first_clear,
-        (suffix.len() == 2).then_some(stage.ap_cost),
-        rank,
-    );
+    drops.award_currency(currency, first_clear, (suffix.len() == 2).then_some(stage.ap_cost), rank);
 }
 
 pub(crate) fn favor_bonus(package: &Package, started_at: i64, char_id: &str) -> bool {

@@ -30,7 +30,7 @@ pub(in crate::rlv2) fn level_rewards(
         let threshold = buff.num("level").unwrap_or(0.) as i64;
         if previous_level < threshold && threshold <= level {
             let Some(id) = buff.text("id") else { continue };
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+            let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
             let count = buff.num("count").unwrap_or(1.) as i64;
             grant_reward_item(state, pkg, THEME, &detail, player, current, &json!({"id": id, "count": count}), now)?;
         }
@@ -233,20 +233,11 @@ fn change_layers(
     effect: &str,
     change: impl Fn(&RelicBuff, i64) -> i64,
 ) -> bool {
-    let Some(items) = current["inventory"]["relic"].as_object_mut() else {
-        return false;
-    };
+    let items = some_or!(current["inventory"]["relic"].as_object_mut(), return false);
     let mut changed = false;
     for item in items.values_mut() {
-        let Some(buffs) = item["id"]
-            .as_str()
-            .and_then(|id| relic_buffs(pkg, THEME, id))
-        else {
-            continue;
-        };
-        let Some(buff) = buffs.iter().find(|buff| buff.key == effect) else {
-            continue;
-        };
+        let buffs = some_or!(item["id"].as_str().and_then(|id| relic_buffs(pkg, THEME, id)), continue);
+        let buff = some_or!(buffs.iter().find(|buff| buff.key == effect), continue);
         let prev = item["layer"].as_i64().unwrap_or(-1);
         let next = change(buff, prev.max(0)).clamp(0, buff.num("max").unwrap_or(0.0) as i64);
         if prev != next {
@@ -275,9 +266,7 @@ pub(in crate::rlv2) fn advance_battle_layers(
     if !sky_victory && gained_candles <= 0 {
         return Ok(());
     }
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(());
-    };
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     let mut changed = false;
     if sky_victory {
         changed |= change_layers(pkg, &mut current, "layer_pass_sky_battle", |_, layer| {
@@ -305,9 +294,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
     draw: &Value,
     now: i64,
 ) -> RuleResult {
-    let Some(slots) = draw["copper"].as_array() else {
-        return Ok(());
-    };
+    let slots = some_or!(draw["copper"].as_array(), return Ok(()));
     let lucky = super::super::jiyuan_copper::lucky_counts(pkg, current, Some(slots), false);
     change_layers(pkg, current, "layer_copper_draw", |buff, layer| {
         let matched = buff.text("rule_lucky_level_all").is_some_and(|kind| {
@@ -321,7 +308,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
                 0
             }
     });
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let buffs = held_buffs(pkg, current);
     let mut player = current["player"].take();
     for buff in buffs
@@ -401,9 +388,7 @@ fn global(prefab: &str, amounts: &[(&str, f64)], selectors: &[(&str, &str)]) -> 
 }
 
 pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str, zone: i64) -> Vec<Value> {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Vec::new();
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Vec::new());
     let grade = current["game"]["equivalentGrade"]
         .as_i64()
         .or_else(|| current["game"]["modeGrade"].as_i64())
@@ -625,9 +610,7 @@ fn wrath_runes(current: &Value) -> Vec<Value> {
     for id in current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|id| id.as_str()?.strip_prefix("rogue_5_wrath_"))
     {
-        let Some((group, variant)) = id.split_once('_') else {
-            continue;
-        };
+        let (group, variant) = some_or!(id.split_once('_'), continue);
         let level = match variant.as_bytes().first() {
             Some(b'a') => 0,
             Some(b'b') => 1,
@@ -892,9 +875,7 @@ pub(in crate::rlv2) fn duel_rewards(
     won: bool,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Ok(Vec::new());
-    };
+    let current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
     let stage = snapshot["stage"].str_or_empty();
     let battle_id = snapshot["battleId"].str_or_empty();
     let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");

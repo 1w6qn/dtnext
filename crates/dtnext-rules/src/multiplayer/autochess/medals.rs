@@ -53,9 +53,7 @@ pub(super) fn record_perm(
     if !facts.cleared_mode.is_empty() {
         if let Some(Value::Object(records)) = state.get(&["autochessPerm", "seasons", activity, "band"]) {
             for (id, row) in records {
-                let Some(band) = season["bandDataListDict"].get(&id) else {
-                    continue;
-                };
+                let band = some_or!(season["bandDataListDict"].get(&id), continue);
                 let passes = row["passCnt"].i64_or_zero();
                 if passes > 0 {
                     bands += 1;
@@ -210,9 +208,7 @@ pub(in crate::multiplayer) fn settle(
         if entry_done(state, id) {
             continue;
         }
-        let Some((current, target)) = progress(state, def) else {
-            continue;
-        };
+        let (current, target) = some_or!(progress(state, def), continue);
         if target <= 0 {
             continue;
         }

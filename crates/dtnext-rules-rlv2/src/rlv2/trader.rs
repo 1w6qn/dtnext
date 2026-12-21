@@ -127,9 +127,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let current = common::require_current(state)?;
-    let Some((mut player, mut shop)) = bank_shop(&theme, &current, "canPut")? else {
-        return Ok(false);
-    };
+    let (mut player, mut shop) = some_or!(bank_shop(&theme, &current, "canPut")?, return Ok(false));
     let gold = player["property"]["gold"].i64_or_zero();
     if gold < 1 {
         return Ok(false);
@@ -278,9 +276,7 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
-    let Some((mut player, mut shop)) = bank_shop(&theme, &current, "canWithdraw")? else {
-        return Ok(false);
-    };
+    let (mut player, mut shop) = some_or!(bank_shop(&theme, &current, "canWithdraw")?, return Ok(false));
     let mut bank = load_bank(state, &theme);
     let current_bank = bank["current"].i64_or_zero();
     let requested = count.unwrap_or(1);
@@ -301,9 +297,7 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
         let Some(key) = constants.and_then(|row| row.str("BankCostId")).filter(|id| !id.is_empty()) else {
             return Ok(false);
         };
-        let Some(count) = current["inventory"]["consumable"][key].as_i64().filter(|&n| n > 0) else {
-            return Ok(false);
-        };
+        let count = some_or!(current["inventory"]["consumable"][key].as_i64().filter(|&n| n > 0), return Ok(false));
         Some((key, count - 1))
     } else {
         None

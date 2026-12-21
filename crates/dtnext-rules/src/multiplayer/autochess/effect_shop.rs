@@ -1,6 +1,6 @@
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use dtnext_rules_core::prelude::*;
-use super::super::economy::{sample_special_offers, CharacterMerge, Economy, ShopGood};
+use super::super::economy::{normal_id, price_by_tier, sample_special_offers, CharacterMerge, Economy, ShopGood};
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
@@ -145,10 +145,10 @@ impl EffectState {
             if id == "visiShip" && !context.data.is_legacy() {
                 let effect = bond_effect(season, band_id, id);
                 for buff in buffs(season, effect).filter(|row| row.key == "bond_layer_gain_coin") {
-                    let interval = positive(&buff, "layer")?;
+                    let interval = buff.positive("layer")?;
                     let crossed = layers / interval - *peak / interval;
                     if crossed > 0 {
-                        let reward = crossed.saturating_mul(positive(&buff, "count")?);
+                        let reward = crossed.saturating_mul(buff.positive("count")?);
                         economy.coin = add_coin(economy.coin, reward)?;
                     }
                 }
@@ -235,15 +235,11 @@ impl EffectState {
         else {
             return Ok(false);
         };
-        let Some(id) = argument(args, "instId") else {
-            return Ok(false);
-        };
+        let id = some_or!(argument(args, "instId"), return Ok(false));
         if self.strategy_sale_swaps >= buff.number("count")? {
             return Ok(false);
         }
-        let Some(chess) = economy.swap_sold_character(context, id)? else {
-            return Ok(false);
-        };
+        let chess = some_or!(economy.swap_sold_character(context, id)?, return Ok(false));
         self.grant_or_defer_character(context, economy, &chess)?;
         self.strategy_sale_swaps += 1;
         Ok(true)
@@ -258,7 +254,7 @@ impl EffectState {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "gain_bond_cnt_shop_up_discount")
         {
-            let threshold = positive(&buff, "count")?;
+            let threshold = buff.positive("count")?;
             if self.strategy_upgrade_progress < threshold
                 && economy.intrinsic.has_bond(context.season, chess, buff.text("bond")?)
             {
@@ -266,7 +262,7 @@ impl EffectState {
                 if self.strategy_upgrade_progress == threshold {
                     economy.upgrade_price = economy
                         .upgrade_price
-                        .saturating_sub(positive(&buff, "value")?)
+                        .saturating_sub(buff.positive("value")?)
                         .max(0);
                 }
             }
@@ -311,14 +307,12 @@ impl EffectState {
             {
                 continue;
             }
-            let threshold = positive(&buff, "count")?;
+            let threshold = buff.positive("count")?;
             self.strategy_equipment_progress += 1;
             if self.strategy_equipment_progress >= threshold {
                 self.strategy_equipment_progress -= threshold;
-                for _ in 0..positive(&buff, "count2")? {
-                    let Some(id) = economy.draw_equipment_up_to(context.season, economy.shop_level)? else {
-                        break;
-                    };
+                for _ in 0..buff.positive("count2")? {
+                    let id = some_or!(economy.draw_equipment_up_to(context.season, economy.shop_level)?, break);
                     self.grant_selected_equipment(context.season, economy, &id)?;
                 }
             }
@@ -334,10 +328,10 @@ impl EffectState {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "refresh_shop_count_gain_coin_bond_char_chess")
         {
-            let interval = positive(&buff, "refresh_count")?;
+            let interval = buff.positive("refresh_count")?;
             self.strategy_manual_refreshes = self.strategy_manual_refreshes.saturating_add(1);
             let count = self.strategy_manual_refreshes;
-            if count % interval == 0 && count / interval <= positive(&buff, "max_count")? {
+            if count % interval == 0 && count / interval <= buff.positive("max_count")? {
                 if buff.parameter("coin").is_some() {
                     economy.grant_coin(buff.number("coin")?)?;
                 }
@@ -355,13 +349,13 @@ impl EffectState {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "gain_bond_char_per_round")
         {
-            let elapsed = i32::from(context.round) - positive(&buff, "round")?;
-            if elapsed >= 0 && elapsed % positive(&buff, "preround")? == 0 {
+            let elapsed = i32::from(context.round) - buff.positive("round")?;
+            if elapsed >= 0 && elapsed % buff.positive("preround")? == 0 {
                 self.grant_faction_recruits(
                     context,
                     economy,
                     buff.text("bond")?,
-                    positive(&buff, "count")?,
+                    buff.positive("count")?,
                 )?;
             }
         }
@@ -405,9 +399,7 @@ impl EffectState {
         count: i32,
     ) -> RuleResult {
         for _ in 0..count {
-            let Some(id) = economy.draw_reward_character(context, pool)? else {
-                break;
-            };
+            let id = some_or!(economy.draw_reward_character(context, pool)?, break);
             self.grant_or_defer_character(context, economy, &id)?;
         }
         Ok(())
@@ -461,9 +453,7 @@ impl EffectState {
             let selected = pools.into_iter().filter(|pool| !pool.is_empty()).find_map(|pool| {
                 economy.sample_equipment(season, pool.iter().copied(), false).map(|index| pool[index])
             });
-            let Some(chess_id) = selected else {
-                break;
-            };
+            let chess_id = some_or!(selected, break);
             self.grant_selected_equipment(season, economy, chess_id)?;
         }
         Ok(())
@@ -510,11 +500,7 @@ impl EffectState {
         // The season describes the maximum only. Use identifier order for ties.
         factions.sort_by_key(|(_, bond)| bond.bond_identifier);
         let pool = economy.reward_candidates(context, economy.shop_level)?;
-        let omitted = excluded.map(|id| {
-            context.season["chessNormalIdLookupDict"][id]
-                .as_str()
-                .unwrap_or(id)
-        });
+        let omitted = excluded.map(|id| normal_id(context.season, id));
         for (id, _) in factions {
             let available: Vec<_> = pool
                 .iter()
@@ -642,12 +628,8 @@ impl EffectState {
         args: &Value,
         team_beacon: bool,
     ) -> RuleResult<bool> {
-        let Some(inst_id) = argument(args, "equipChessInstId") else {
-            return Ok(false);
-        };
-        let Some(item) = economy.equipment.get(&inst_id) else {
-            return Ok(false);
-        };
+        let inst_id = some_or!(argument(args, "equipChessInstId"), return Ok(false));
+        let item = some_or!(economy.equipment.get(&inst_id), return Ok(false));
         let item_effect = context.season["trapChessDataDict"][&item.chess_id]["effectId"].str_or_empty();
         let regulation = !context.data.is_legacy();
         let Some(effect) = buffs(context.season, item_effect).find(|row| {
@@ -723,7 +705,7 @@ impl EffectState {
                 let mut slots: Vec<_> = economy.goods.iter()
                     .filter_map(|(&slot, good)| (good.chess_type == 0).then_some(slot))
                     .collect();
-                let count = consumable_count(&effect)?;
+                let count = usize::from(special_count(&effect, "count")?);
                 RuleError::reject_if(slots.len() < count, "卫戍协议调度中心的干员不足")?;
                 for _ in 0..count {
                     let pick = economy.sample(slots.len()).expect("validated shop count");
@@ -733,8 +715,7 @@ impl EffectState {
                 }
             }
             "equip_destory_first_bond_char" | "use_equip_reward_same_tier" => {
-                let normal = context.season["chessNormalIdLookupDict"][&target_chess]
-                    .as_str().unwrap_or(&target_chess);
+                let normal = normal_id(context.season, &target_chess);
                 let same_tier = effect.key == "use_equip_reward_same_tier";
                 let owned = economy.characters.values().filter(|u| u.chess_id == normal).count();
                 let choices = if same_tier && owned >= 2 {
@@ -749,7 +730,7 @@ impl EffectState {
                         let bond = first_bond.or_bad_request("卫戍协议目标干员没有第一盟约")?;
                         candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
                     }
-                    let count = if same_tier { 1 } else { consumable_count(&effect)? };
+                    let count = if same_tier { 1 } else { usize::from(special_count(&effect, "count")?) };
                     RuleError::reject_if(candidates.len() < count, "卫戍协议道具的可用招募候选不足")?;
                     let mut choices = Vec::with_capacity(count);
                     for _ in 0..count {
@@ -769,11 +750,10 @@ impl EffectState {
                     return Err(effect.invalid_parameter("select_count"));
                 }
                 let bond = target_bonds.next().or_bad_request("卫戍协议目标干员没有第一盟约")?;
-                let normalize = |id: &str| context.season["chessNormalIdLookupDict"][id].as_str();
-                let target_normal = normalize(target_chess.as_str()).unwrap_or(&target_chess);
+                let target_normal = normal_id(context.season, &target_chess);
                 let mut pool = economy.reward_candidates(context, economy.shop_level)?;
                 pool.retain(|good| {
-                    normalize(good.chess_id.as_str()).unwrap_or(&good.chess_id) != target_normal
+                    normal_id(context.season, &good.chess_id) != target_normal
                         && economy.intrinsic.has_bond(context.season, &good.chess_id, bond)
                 });
                 RuleError::reject_if(pool.is_empty(), "卫戍协议没有符合条件的寻呼干员")?;
@@ -794,9 +774,7 @@ impl EffectState {
                 economy.refresh_for_equipment_bond(context, bond)?;
             }
             "equip_use_deploy" => {
-                let count = u8::try_from(effect.number("count")?).ok()
-                    .filter(|count| *count > 0).ok_or_else(|| effect.invalid_parameter("count"))?;
-                economy.increase_deployment(context.season, count)?;
+                economy.increase_deployment(context.season, effect.positive_byte("count")?)?;
             }
             "equip_destory_skill_pool" => {
                 self.open_die_choice(context, economy, effect.text("choice_event")?, inst_id)?;
@@ -805,8 +783,7 @@ impl EffectState {
                 // Only the room may authorize a verified multiplayer recipient.
                 let mode = &context.season["modeDataDict"][context.mode_id]["modeType"];
                 RuleError::reject_if((*mode == "MULTI" || *mode == 2) && !team_beacon, "同盟模拟的信标需要可接收此干员的队友")?;
-                let normal = context.season["chessNormalIdLookupDict"][&target_chess]
-                    .as_str().unwrap_or(&target_chess);
+                let normal = normal_id(context.season, &target_chess);
                 RuleError::reject_if(!context.season["diyChessDict"][normal].is_null(), "信标不能用于自编干员")?;
                 let tier = character_tier(context.season, normal)?;
                 let count = special_count(&effect, "refresh_cnt")?;
@@ -838,29 +815,12 @@ fn special_count(effect: &super::Buff<'_>, key: &str) -> RuleResult<u8> {
         .ok_or_else(|| effect.invalid_parameter(key))
 }
 
-fn consumable_count(effect: &super::Buff<'_>) -> RuleResult<usize> {
-    usize::try_from(effect.number("count")?)
-        .ok()
-        .filter(|count| (1..=16).contains(count))
-        .ok_or_else(|| effect.invalid_parameter("count"))
-}
-
 pub(super) fn character_prices<'a>(season: &'a Value, chess_id: &str) -> RuleResult<&'a Value> {
-    let tier = character_tier(season, chess_id)?;
-    let golden = season["charChessDataDict"][chess_id]["isGolden"].as_bool();
-    season["shopCharChessInfoData"][tier.to_string()]
-        .as_array()
-        .and_then(|prices| {
-            prices
-                .iter()
-                .find(|row| row["isGolden"].as_bool() == golden)
-        }).or_internal("缺少卫戍协议干员商品价格")
+    price_by_tier(season, chess_id, character_tier(season, chess_id)?)
 }
 
 pub(super) fn character_tier(season: &Value, chess_id: &str) -> RuleResult<i32> {
-    let normal = season["chessNormalIdLookupDict"][chess_id]
-        .as_str()
-        .unwrap_or(chess_id);
+    let normal = normal_id(season, chess_id);
     integer(&season["charShopChessDatas"][normal]["chessLevel"])
 }
 
@@ -869,14 +829,6 @@ pub(super) fn reward_tier(pool: &str) -> Option<i32> {
         .and_then(|name| name.strip_suffix("_reward"))
         .and_then(|number| number.parse::<i32>().ok())
         .filter(|tier| (1..=6).contains(tier))
-}
-
-fn positive(buff: &super::Buff<'_>, key: &str) -> RuleResult<i32> {
-    let value = buff.number(key)?;
-    if value <= 0 {
-        return Err(buff.invalid_parameter(key));
-    }
-    Ok(value)
 }
 
 fn integer(value: &Value) -> RuleResult<i32> {

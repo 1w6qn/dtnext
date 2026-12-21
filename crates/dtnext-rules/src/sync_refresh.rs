@@ -168,9 +168,7 @@ pub fn refresh_sync(
 }
 
 fn gate_allows_skip(state: &mut PlayerState, now: i64) -> bool {
-    let Some(gate) = ext_get(state, GATE_PATH) else {
-        return false;
-    };
+    let gate = some_or!(ext_get(state, GATE_PATH), return false);
     let stored_version = gate
         .get("v")
         .and_then(serde_json::Value::as_i64)

@@ -126,12 +126,8 @@ pub(super) fn scene_choice_available(
     }
     if condition.contains("持有") || (condition.contains("至少") && !condition.contains("至少保留"))
     {
-        let Some((_, rest)) = condition.split_once("get>") else {
-            return false;
-        };
-        let Some((name, _)) = rest.split_once("</>") else {
-            return false;
-        };
+        let (_, rest) = some_or!(condition.split_once("get>"), return false);
+        let (name, _) = some_or!(rest.split_once("</>"), return false);
         let Some((id, _)) = dtnext_data::record::key_values(detail.list("Items"))
             .find(|(_, item)| item.str("Name") == Some(name))
         else {
@@ -168,9 +164,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("lose>") {
         let start = offset + relative + "lose>".len();
-        let Some(relative_end) = description[start..].find("</>") else {
-            return false;
-        };
+        let relative_end = some_or!(description[start..].find("</>"), return false);
         let end = start + relative_end;
         let token = description[start..end].trim();
         let context_end = description[end + 3..]
@@ -343,13 +337,9 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     let mut all = Vec::new();
     let mut themed = Vec::new();
     let short = format!("scene_ro{}_", theme_number(theme));
-    let Some(list) = detail.list("ChoiceScenes") else {
-        return all;
-    };
+    let list = some_or!(detail.list("ChoiceScenes"), return all);
     for entry in list.records() {
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
+        let key = some_or!(entry.str("Key"), continue);
         if !key.ends_with("_enter") {
             continue;
         }
@@ -670,9 +660,7 @@ pub(super) fn build_scene_content(
 
 /// 专属条件还会修改可选状态，必须在主题投影完成后检查。
 pub(super) fn ensure_exit(scene: &mut Value) {
-    let Some(choices) = scene["choices"].as_object_mut() else {
-        return;
-    };
+    let choices = some_or!(scene["choices"].as_object_mut(), return);
     if !choices.values().any(|enabled| enabled == 1) {
         choices.insert("choice_leave".into(), json!(1));
         scene["choiceAdditional"]["choice_leave"] = json!({"rewards":[]});

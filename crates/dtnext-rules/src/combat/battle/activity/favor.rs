@@ -4,10 +4,25 @@ use super::SharedStage;
 use super::{crystal_arrow, obsidian, volcano, Battle, StandardBattleFinishOutcome};
 use crate::act20side::{self, battle as cart};
 use crate::act32side;
+use crate::multiplayer::interlock;
 use crate::act46side::battle as snow_mountain;
 use crate::activities::shared::sidestory::SideStory;
 use crate::activity_checkin::year5;
 use dtnext_rules_core::squad::squad_inst_ids;
+
+type FavorBonus = fn(&Package, &str, i64, &str) -> bool;
+
+const STAGE_BONUSES: &[(fn(&str) -> bool, FavorBonus)] = &[
+    (act20side::stage_belongs, cart::favor_bonus),
+    (crate::act29side::stage_belongs, crate::act29side::favor_bonus),
+    (crate::act19side::stage_belongs, crate::act19side::favor_bonus),
+    (interlock::stage_belongs, interlock::favor_bonus),
+    (act32side::stage_belongs, crystal_arrow::favor_bonus),
+    (crate::act36side::is_stage, crate::act36side::favor_bonus),
+    (crate::act38side::stage_belongs, crate::act38side::favor_bonus),
+    (crate::act44side::stage_belongs, crate::act44side::favor_bonus),
+    (snow_mountain::stage_belongs, snow_mountain::favor_bonus),
+];
 
 impl Battle<'_> {
     pub(in super::super) fn apply_favor(
@@ -47,25 +62,12 @@ impl Battle<'_> {
         } else {
             casimir_boost.as_slice()
         };
-        let stage_activity_boost = if activities.shared == SharedStage::DefaultActivity {
-            crate::default_activity::battle_favor(package, &stage.stage_id, started_at)
-        } else if activities.shared == SharedStage::Act9d0 {
-            crate::act9d0::battle_favor(package, &stage.stage_id, started_at)
-        } else {
-            Vec::new()
+        let stage_activity_boost = match activities.shared {
+            SharedStage::DefaultActivity => crate::default_activity::battle_favor(package, &stage.stage_id, started_at),
+            SharedStage::Act9d0 => crate::act9d0::battle_favor(package, &stage.stage_id, started_at),
+            _ => Vec::new(),
         };
-        let combined_boost;
-        let boosted_chars = if collection_boost.is_empty() && stage_activity_boost.is_empty() {
-            boosted_chars
-        } else {
-            combined_boost = boosted_chars
-                .iter()
-                .copied()
-                .chain(collection_boost)
-                .chain(stage_activity_boost)
-                .collect::<Vec<_>>();
-            combined_boost.as_slice()
-        };
+        let boosts = [boosted_chars, &collection_boost, &stage_activity_boost];
         if let Some(deep_sea) = &activities.deep_sea {
             return deep_sea.apply_favor(state, package, &outcome.squad, outcome.favor_gain);
         }
@@ -80,24 +82,25 @@ impl Battle<'_> {
         let stage = stage.stage_id.as_str();
         let cap = Some(dtnext_rules_core::character::load_max_favor(package));
         let story = SideStory::for_stage(stage);
-        let has_event_bonus = crate::act11d0::stage_belongs(stage)
-            || crate::act19side::stage_belongs(stage)
-            || act20side::stage_belongs(stage)
-            || crate::act21side::stage_belongs(stage)
-            || crate::multiplayer::interlock::stage_belongs(stage)
-            || crate::act25side::content::stage_belongs(stage)
-            || crate::act29side::stage_belongs(stage)
-            || act32side::stage_belongs(stage)
-            || crate::act36side::is_stage(stage)
-            || crate::act38side::stage_belongs(stage)
-            || activities.gunsmith.is_some()
-            || crate::act44side::stage_belongs(stage)
-            || crate::act45side::stage_belongs(stage)
-            || snow_mountain::stage_belongs(stage)
-            || story.is_some();
+        let gain_override: Option<fn(&Package, &str, i64, &str, i64) -> f64> =
+            if crate::act11d0::stage_belongs(stage) {
+                Some(crate::act11d0::favor_gain)
+            } else if crate::act21side::stage_belongs(stage) {
+                Some(crate::act21side::economy::favor_gain)
+            } else {
+                None
+            };
+        let event_bonus: Option<fn(&Package, i64, &str) -> bool> = if crate::act45side::stage_belongs(stage) {
+            Some(crate::act45side::favor_bonus)
+        } else {
+            crate::act25side::content::stage_belongs(stage).then_some(crate::act25side::content::favor_bonus)
+        };
+        let has_event_bonus = gain_override.is_some() || event_bonus.is_some()
+            || activities.gunsmith.is_some() || story.is_some()
+            || STAGE_BONUSES.iter().any(|(belongs, _)| belongs(stage));
         let needs_char = has_event_bonus
             || activities.obsidian_entry.is_some()
-            || !boosted_chars.is_empty()
+            || boosts.iter().any(|group| !group.is_empty())
             || !mainss_favored.is_empty()
             || mainline_bp.is_some()
             || main_buff.is_some();
@@ -114,43 +117,23 @@ impl Battle<'_> {
                 {
                     points *= 1.5;
                 }
-                if has_event_bonus {
-                    if crate::act11d0::stage_belongs(stage) {
-                        points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
-                    } else if crate::act21side::stage_belongs(stage) {
-                        points =
-                            crate::act21side::economy::favor_gain(package, stage, started_at, &char_id, gain);
-                    } else if crate::act25side::content::stage_belongs(stage)
-                        || crate::act45side::stage_belongs(stage)
-                    {
-                        let bonus = if crate::act45side::stage_belongs(stage) {
-                            crate::act45side::favor_bonus(package, started_at, &char_id)
-                        } else {
-                            crate::act25side::content::favor_bonus(package, started_at, &char_id)
-                        };
-                        if bonus {
-                            points *= 1.5;
-                        }
+                if let Some(calculate) = gain_override {
+                    points = calculate(package, stage, started_at, &char_id, gain);
+                } else if has_event_bonus {
+                    let bonus = if let Some(check) = event_bonus {
+                        check(package, started_at, &char_id)
                     } else if let Some(gunsmith) = &activities.gunsmith {
-                        if gunsmith.favor_bonus(&char_id) {
-                            points *= 1.5;
-                        }
-                    } else if cart::favor_bonus(package, stage, started_at, &char_id)
-                        || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
-                        || crate::act19side::favor_bonus(package, stage, started_at, &char_id)
-                        || crate::multiplayer::interlock::favor_bonus(package, stage, started_at, &char_id)
-                        || crystal_arrow::favor_bonus(package, stage, started_at, &char_id)
-                        || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
-                        || crate::act38side::favor_bonus(package, stage, started_at, &char_id)
-                        || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
-                        || snow_mountain::favor_bonus(package, stage, started_at, &char_id)
-                        || story
-                            .is_some_and(|story| (story.favor_bonus)(package, stage, started_at, &char_id))
-                    {
+                        gunsmith.favor_bonus(&char_id)
+                    } else {
+                        let applies = |check: FavorBonus| check(package, stage, started_at, &char_id);
+                        STAGE_BONUSES.iter().any(|&(_, check)| applies(check))
+                            || story.is_some_and(|story| applies(story.favor_bonus))
+                    };
+                    if bonus {
                         points *= 1.5;
                     }
                 }
-                if boosted_chars.contains(&char_id.as_str()) {
+                if boosts.iter().any(|group| group.contains(&char_id.as_str())) {
                     points *= 1.5;
                 }
                 if mainss_favored.contains(&char_id.as_str()) {
@@ -180,11 +163,7 @@ impl Battle<'_> {
                 self.activities.started_at,
                 &self.stage.stage_id,
                 ap_spent,
-                self.activities
-                    .pending
-                    .get("isRetro")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true),
+                self.activities.pending.field_bool("isRetro") == Some(true),
             )?;
         }
         Ok(())

@@ -19,9 +19,7 @@ pub(super) struct Season {
 
 impl Season {
     pub(super) fn mode_open(&self, mode_id: &str, now: i64) -> bool {
-        let Some(mode) = self.data["MapTypeDataDict"][mode_id]["Mode"].as_str() else {
-            return false;
-        };
+        let mode = some_or!(self.data["MapTypeDataDict"][mode_id]["Mode"].as_str(), return false);
         (self.start..=self.end).contains(&now)
             && self.data["MapModeDataDict"][mode]["UnlockTs"]
                 .as_i64()
@@ -138,9 +136,7 @@ fn record_value(package: &Package, record: Record<'_>, depth: usize) -> Value {
     if record.class_name() == "clz_Torappu_ItemBundle" {
         return json!(RewardBundle::from_record(package, record));
     }
-    let Some(class) = package.class(record.class_name()) else {
-        return Value::Null;
-    };
+    let class = some_or!(package.class(record.class_name()), return Value::Null);
     Value::Object(
         class
             .fields
@@ -178,12 +174,8 @@ fn field_value(package: &Package, record: Record<'_>, field: &SchemaField, depth
             if let Some(list) = record.list(name) {
                 for row in list.records() {
                     let Some(key) = row.str("Key") else { continue };
-                    let Some(class) = package.class(row.class_name()) else {
-                        continue;
-                    };
-                    let Some(value) = class.field("Value") else {
-                        continue;
-                    };
+                    let class = some_or!(package.class(row.class_name()), continue);
+                    let value = some_or!(class.field("Value"), continue);
                     if depth <= 32 {
                         entries.insert(key.to_owned(), field_value(package, row, value, depth + 1));
                     }

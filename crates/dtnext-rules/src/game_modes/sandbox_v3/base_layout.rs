@@ -414,9 +414,7 @@ fn placement_score(data: &Value, board: &Board<'_>) -> i64 {
     let railway = active_rail(board);
     let mut score = 0;
     for rule in list(&data["buildRuleData"]) {
-        let Some(kind) = Kind::read(&rule["buildType1"]) else {
-            continue;
-        };
+        let kind = some_or!(Kind::read(&rule["buildType1"]), continue);
         let neighbors: Vec<_> = list(&rule["buildType2"])
             .iter()
             .filter_map(Kind::read)

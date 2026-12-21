@@ -156,7 +156,7 @@ impl BannedUnit<'_> {
 }
 
 wire_requests! {
-    enum TeamRequest<'a> {
+    pub enum TeamRequest<'a> {
         message_id::LEAVE_UP => Leave,
         message_id::CHAT_UP => Chat { emoji_group: &'a str, emoji_id: &'a str },
         message_id::KICK_UP => Kick { uid: &'a str },

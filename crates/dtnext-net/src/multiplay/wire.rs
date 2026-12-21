@@ -11,61 +11,40 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::io::AsyncRead;
 
-use crate::autochess::codec::{self, Reader, Writer};
+use crate::autochess::codec::{self, wire_requests, Reader, Writer};
 
 pub(super) use crate::autochess::codec::{Frame, SceneInfo};
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_ACTIONS: usize = 64;
 
-#[derive(Debug)]
-pub(super) enum Message {
-    Heartbeat(Vec<u8>),
-    TeamJoin {
-        uid: String,
-        team_id: String,
-        token: String,
-        squad: String,
-    },
-    TeamLeave,
-    TeamReady(bool),
-    TeamSetting(String),
-    TeamSceneStart,
-    TeamStatus,
-    TeamSquadChange {
-        operation: i8,
-        index: i8,
-        squad: String,
-    },
-    TeamChat {
-        operation: i8,
-        param: i32,
-    },
-    TeamKick(String),
-    SceneJoin {
-        uid: String,
-        scene_id: String,
-        token: String,
-    },
-    SceneReady,
-    SceneEnd,
-    Action(Vec<Vec<u8>>),
-    Step,
-    Check {
-        sequence: i32,
-        checksum: u32,
-        hp: i32,
-    },
-    Settle(Settlement),
-    History(u32),
-    Pause(i8),
-    Mark {
-        operation: i8,
-        row: i32,
-        col: i32,
-    },
-    PlayerStatus,
-    Unknown,
+wire_requests! {
+    #[derive(Debug)]
+    pub(super) enum Message {
+        101 => SceneJoin { uid: String, scene_id: String, token: String },
+        103 => SceneReady,
+        105 => SceneEnd,
+        203 => Step,
+        205 => Check { sequence: i32, checksum: u32, hp: i32 },
+        209 => History(u32),
+        211 => Pause(i8),
+        213 => Mark { operation: i8, row: i32, col: i32 },
+        215 => PlayerStatus,
+        601 => TeamJoin { uid: String, team_id: String, token: String, squad: String },
+        603 => TeamLeave,
+        605 => TeamReady(bool),
+        607 => TeamSetting(String),
+        609 => TeamSceneStart,
+        611 => TeamStatus,
+        613 => TeamSquadChange { operation: i8, index: i8, squad: String },
+        615 => TeamChat { operation: i8, param: i32 },
+        617 => TeamKick(String),
+        ;
+        Heartbeat(Vec<u8>),
+        Action(Vec<Vec<u8>>),
+        Settle(Settlement),
+        Unknown,
+    }
 }
 
 pub(super) use dtnext_match::Settlement;
@@ -73,38 +52,16 @@ pub(super) use dtnext_match::Settlement;
 impl Message {
     fn decode(frame: Frame) -> io::Result<Self> {
         let mut input = Reader::new(&frame.body);
-        let string = |input: &mut Reader<'_>| input.read_string2().map(str::to_owned);
         let message = match frame.message_id {
             1 => {
                 codec::Heartbeat::decode(&frame.body)?;
                 return Ok(Self::Heartbeat(frame.body));
             }
-            101 => Self::SceneJoin {
-                uid: string(&mut input)?,
-                scene_id: string(&mut input)?,
-                token: string(&mut input)?,
-            },
-            103 => Self::SceneReady,
-            105 => Self::SceneEnd,
-            201 => {
-                let count = usize::from(input.read_u16()?);
-                if count > MAX_ACTIONS {
-                    return Err(invalid_data("too many Multiplay actions in one frame"));
-                }
-                let mut actions = Vec::with_capacity(count);
-                for _ in 0..count {
-                    let before = input.remaining();
-                    read_action(&mut input)?;
-                    actions.push(before[..before.len() - input.remaining().len()].to_vec());
-                }
-                Self::Action(actions)
-            }
-            203 => Self::Step,
-            205 => Self::Check {
-                sequence: input.read_i32()?,
-                checksum: input.read_u32()?,
-                hp: input.read_i32()?,
-            },
+            201 => Self::Action(input.read_actions(
+                MAX_ACTIONS,
+                || invalid_data("too many Multiplay actions in one frame"),
+                read_action,
+            )?),
             // GameSettle.OnWrite 0x1a13c10 uses i32 oprt and only one string.
             207 => Self::Settle(Settlement {
                 result: input.read_i32()?,
@@ -113,36 +70,7 @@ impl Message {
                 kills: input.read_i32()?,
                 battle_stats: decode_stats(input.read_string2()?).unwrap_or(Value::Null),
             }),
-            209 => Self::History(input.read_u32()?),
-            211 => Self::Pause(input.read_i8()?),
-            213 => Self::Mark {
-                operation: input.read_i8()?,
-                row: input.read_i32()?,
-                col: input.read_i32()?,
-            },
-            215 => Self::PlayerStatus,
-            601 => Self::TeamJoin {
-                uid: string(&mut input)?,
-                team_id: string(&mut input)?,
-                token: string(&mut input)?,
-                squad: string(&mut input)?,
-            },
-            603 => Self::TeamLeave,
-            605 => Self::TeamReady(input.read_i8()? != 0),
-            607 => Self::TeamSetting(string(&mut input)?),
-            609 => Self::TeamSceneStart,
-            611 => Self::TeamStatus,
-            613 => Self::TeamSquadChange {
-                operation: input.read_i8()?,
-                index: input.read_i8()?,
-                squad: string(&mut input)?,
-            },
-            615 => Self::TeamChat {
-                operation: input.read_i8()?,
-                param: input.read_i32()?,
-            },
-            617 => Self::TeamKick(string(&mut input)?),
-            _ => return Ok(Self::Unknown),
+            id => return Ok(Self::parse(id, &frame.body, false)?.unwrap_or(Self::Unknown)),
         };
         input.finish()?;
         Ok(message)
@@ -362,25 +290,8 @@ pub(super) fn step(
     actions: &[Vec<u8>],
 ) -> io::Result<Frame> {
     let mut output = Writer::new();
-    output
-        .write_u32(index)
-        .write_u32(duration)
-        .write_list2(actions, |output, action| {
-            output.write_bytes(action);
-            Ok(())
-        })?
-        .write_i32(check_seq)
-        .write_u8(pause);
+    output.write_step(index, duration, actions, check_seq)?.write_u8(pause);
     Ok(output.into_frame(204))
-}
-
-pub(super) fn history(steps: &[Frame]) -> io::Result<Frame> {
-    let mut output = Writer::new();
-    output.write_list2(steps, |output, step| {
-        output.write_bytes(&step.body);
-        Ok(())
-    })?;
-    Ok(output.into_frame(210))
 }
 
 pub(super) fn check(fail_sequence: i32) -> Frame {

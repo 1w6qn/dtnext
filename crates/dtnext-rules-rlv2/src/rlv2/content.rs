@@ -1,5 +1,30 @@
 use dtnext_rules_core::prelude::*;
-use super::{RLV2_DETAILS, RLV2_TABLE};
+use dtnext_rules_core::tables::RLV2_TABLE;
+
+pub(super) trait RogueTables {
+    fn rogue_root(&self) -> Option<Record<'_>>;
+    fn rogue_topic(&self, theme: &str) -> Option<Record<'_>>;
+    fn rogue_detail(&self, theme: &str) -> Option<Record<'_>>;
+    fn rogue_module(&self, theme: &str) -> Option<Record<'_>>;
+}
+
+impl RogueTables for Package {
+    fn rogue_root(&self) -> Option<Record<'_>> {
+        self.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    }
+
+    fn rogue_topic(&self, theme: &str) -> Option<Record<'_>> {
+        self.record(RLV2_TABLE, "Topics", theme)
+    }
+
+    fn rogue_detail(&self, theme: &str) -> Option<Record<'_>> {
+        self.record(RLV2_TABLE, "Details", theme)
+    }
+
+    fn rogue_module(&self, theme: &str) -> Option<Record<'_>> {
+        self.record(RLV2_TABLE, "Modules", theme)
+    }
+}
 
 // 内容包顺序决定随机抽取时的下标。
 pub(super) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
@@ -61,7 +86,7 @@ pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str 
 }
 
 pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> Option<Record<'a>> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
+    let detail = pkg.rogue_detail(theme)?;
     let relics = detail.list("Relics")?;
     for i in 0..relics.len() {
         let entry = relics.table(i)?;

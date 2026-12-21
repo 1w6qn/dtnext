@@ -103,9 +103,7 @@ pub fn visit(
     uid: &str,
     card: &Value,
 ) -> RuleResult {
-    let Some(slot) = meeting_slot(state) else {
-        return Ok(());
-    };
+    let slot = some_or!(meeting_slot(state), return Ok(()));
     let week = game_week_key(now);
     let day = game_day_key(ts);
     let mut history = load(state)?;
@@ -269,9 +267,7 @@ pub(crate) fn claim(
     which_week: i64,
 ) -> RuleResult<i64> {
     let mut history = load(state)?;
-    let Some(row) = history.get_mut(&which_week) else {
-        return Ok(0);
-    };
+    let row = some_or!(history.get_mut(&which_week), return Ok(0));
     let cfg = pkg.map(load_meeting_board_constants).unwrap_or_default();
     let (remaining, _) = row.credit_amounts(&cfg);
     if remaining > 0 {

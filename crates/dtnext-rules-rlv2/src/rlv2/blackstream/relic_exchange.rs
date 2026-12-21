@@ -126,7 +126,7 @@ pub(in crate::rlv2) fn resolve(
             .pointer("/inventory/relic")
             .and_then(|relics| relics.get(instance))
             .and_then(|row| row["id"].as_str()).or_bad_request("待交换收藏品实例不存在")?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
         let (pool, rarity) = match input_rarity(&detail, held) {
             Some(2) => ("node_sacrifice_normal_relic_output", 0),
             Some(3) => ("node_sacrifice_rare_relic_output", 1),

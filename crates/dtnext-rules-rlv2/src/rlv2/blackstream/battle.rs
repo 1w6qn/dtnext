@@ -36,9 +36,7 @@ pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutc
             return false;
         }
         // 战报尚未确认保险柜拾取与货位的对应关系。击倒暂开放首件余货，保留原货位编号。
-        let Some(goods) = event["content"]["battleShop"]["goods"].as_array_mut() else {
-            return false;
-        };
+        let goods = some_or!(event["content"]["battleShop"]["goods"].as_array_mut(), return false);
         let mut kept = false;
         for good in goods {
             if good["count"].i64_or_zero() > 0 {
@@ -148,9 +146,7 @@ fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
         )),
         _ => {}
     }
-    let Some((family, suffix)) = main.and_then(|id| id.rsplit_once('_')) else {
-        return runes;
-    };
+    let (family, suffix) = some_or!(main.and_then(|id| id.rsplit_once('_')), return runes);
     let index = match suffix {
         "a" => 0,
         "b" => 1,
@@ -222,7 +218,7 @@ fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
 }
 
 fn disable_marker(pkg: &Package) -> Option<&str> {
-    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
+    pkg.rogue_module(THEME)?
         .table("GridZone")?
         .table("ModuleConsts")?.nonempty_str("SecretZoneDisableBuff")
 }
@@ -239,9 +235,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
     if let Some(away) = current["troop"]["expedition"].as_array() {
         let selected = squad_instances(squad);
-        if away.iter().filter_map(Value::as_str).any(|id| selected.contains(id)) {
-            return Err(RuleError::bad_request("先行探索中的干员不能出战"));
-        }
+        RuleError::reject_if(away.iter().filter_map(Value::as_str).any(|id| selected.contains(id)), "先行探索中的干员不能出战")?;
     }
     snapshot["relicSquad"] = json!(squad_instances(squad));
     let before = current["inventory"]["relic"].clone();
@@ -318,14 +312,10 @@ pub(in crate::rlv2) fn lock_deployed(
     snapshot: &Value,
     deployed: &BTreeSet<String>,
 ) -> RuleResult {
-    let Some(squad) = snapshot["duelSquad"].as_array() else {
-        return Ok(());
-    };
+    let squad = some_or!(snapshot["duelSquad"].as_array(), return Ok(()));
     let marker = disable_marker(pkg).or_internal("缺少乌托邦禁出战标识")?;
     for inst in squad.iter().filter_map(Value::as_str) {
-        let Some(ch) = state.get(&["rlv2", "current", "troop", "chars", inst]) else {
-            continue;
-        };
+        let ch = some_or!(state.get(&["rlv2", "current", "troop", "chars", inst]), continue);
         if !ch["charId"]
             .as_str()
             .is_some_and(|id| deployed.contains(id))
@@ -346,9 +336,7 @@ pub(in crate::rlv2) fn lock_deployed(
 
 pub(in crate::rlv2) fn clear_duel_locks(state: &mut PlayerState, current: &mut Value) -> RuleResult {
     let path = ["rlv2", "run", "duelDisableMarker"];
-    let Some(marker) = state.get_str(&[crate::ext::EXT, "rlv2", "run", "duelDisableMarker"]) else {
-        return Ok(());
-    };
+    let marker = some_or!(state.get_str(&[crate::ext::EXT, "rlv2", "run", "duelDisableMarker"]), return Ok(()));
     if let Some(chars) = current
         .pointer_mut("/troop/chars")
         .and_then(Value::as_object_mut)

@@ -80,9 +80,7 @@ pub(crate) fn refresh_act20side(
     if !is_edition(activity_id) {
         return Ok(());
     }
-    let Some(group) = activity_group(pkg, activity_id) else {
-        return Ok(());
-    };
+    let group = some_or!(activity_group(pkg, activity_id), return Ok(()));
     for meta in activity_definitions(pkg, activity_id, false) {
         refresh_claim(state, pkg, now, &meta, &group)?;
     }
@@ -165,9 +163,7 @@ pub(crate) fn record_act20side(
     if !is_edition(activity_id) || (!is_pack_claim && active_id(pkg, now) != Some(activity_id)) {
         return Ok(());
     }
-    let Some(group) = activity_group(pkg, activity_id) else {
-        return Ok(());
-    };
+    let group = some_or!(activity_group(pkg, activity_id), return Ok(()));
     for meta in activity_definitions(pkg, activity_id, false) {
         if let Some(advance) = car_advance(&meta, &event) {
             if !is_pack_claim || activity_reward_window_open(state, pkg, now, &meta, &group) {
@@ -251,16 +247,10 @@ pub(crate) fn record_act20side_battle(
     if !stage_belongs(battle.stage_id) {
         return Ok(());
     }
-    let Some(id) = active_id(pkg, started_at) else {
-        return Ok(());
-    };
-    let Some(group) = activity_group(pkg, id) else {
-        return Ok(());
-    };
+    let id = some_or!(active_id(pkg, started_at), return Ok(()));
+    let group = some_or!(activity_group(pkg, id), return Ok(()));
     for meta in activity_definitions(pkg, id, false) {
-        let Some(advance) = battle_advance(&meta, battle) else {
-            continue;
-        };
+        let advance = some_or!(battle_advance(&meta, battle), continue);
         update_on_event(state, pkg, &group, &meta, advance)?;
     }
     Ok(())

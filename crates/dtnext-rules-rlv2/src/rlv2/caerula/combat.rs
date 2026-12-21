@@ -66,9 +66,7 @@ pub(in crate::rlv2) fn floor_variations(
     } else {
         0
     };
-    let Some(variations) = detail.list("VariationData") else {
-        return Vec::new();
-    };
+    let variations = some_or!(detail.list("VariationData"), return Vec::new());
     let mut ids = (0..variations.len())
         .filter_map(|i| variations.table(i)?.str("Key").map(str::to_owned))
         .collect::<Vec<_>>();
@@ -339,18 +337,14 @@ pub(in crate::rlv2) fn update_battle_layers(
     outcome: Option<&BattleOutcome>,
 ) -> bool {
     let gold = current["player"]["property"]["gold"].i64_or_zero();
-    let Some(relics) = current["inventory"]["relic"].as_object_mut() else {
-        return false;
-    };
+    let relics = some_or!(current["inventory"]["relic"].as_object_mut(), return false);
     let mut by_subtype = BTreeMap::<&str, i64>::new();
-    if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) {
+    if let Some(detail) = pkg.rogue_detail(THEME) {
         for id in relics.values()
             .filter(|relic| relic["used"].as_bool() != Some(true))
             .filter_map(|relic| relic["id"].as_str())
         {
-            let Some(item) = detail.dict_record("Items", id).filter(|item| item.i64("Type") == Some(9)) else {
-                continue;
-            };
+            let item = some_or!(detail.dict_record("Items", id).filter(|item| item.i64("Type") == Some(9)), continue);
             if let Some(subtype) = item.i64("SubType")
                 .and_then(|id| pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", id))
             {
@@ -448,9 +442,7 @@ pub(in crate::rlv2) fn finish_treasure_roll(
     pending: &mut [Value],
 ) -> RuleResult {
     let path = ["rlv2", "run", "treasure", event];
-    let Some(relic) = crate::ext::ext_get(state, &path) else {
-        return Ok(());
-    };
+    let relic = some_or!(crate::ext::ext_get(state, &path), return Ok(()));
     let rewards = pending
         .iter_mut()
         .find(|event| event["type"].as_str() == Some("BATTLE_REWARD"))
@@ -640,9 +632,7 @@ fn mutation(buff: &Value) -> Option<&str> {
 }
 
 pub(in crate::rlv2) fn purify(operator: &mut Value) -> bool {
-    let Some(id) = mutation(&operator["charBuff"]).map(str::to_owned) else {
-        return false;
-    };
+    let id = some_or!(mutation(&operator["charBuff"]).map(str::to_owned), return false);
     if let Some(buffs) = operator["charBuff"].as_array_mut() {
         buffs.retain(|buff| buff.as_str() != Some(&id));
     }
@@ -666,9 +656,7 @@ pub(in crate::rlv2) fn purify_candidates(current: &Value) -> Vec<Value> {
 }
 
 pub(in crate::rlv2) fn evolve(current: &mut Value, together: bool, now: i64) {
-    let Some(chars) = current["troop"]["chars"].as_object_mut() else {
-        return;
-    };
+    let chars = some_or!(current["troop"]["chars"].as_object_mut(), return);
     let mut candidates = chars
         .iter()
         .filter(|(_, character)| mutation(&character["charBuff"]).is_some())
@@ -694,12 +682,7 @@ pub(in crate::rlv2) fn evolve(current: &mut Value, together: bool, now: i64) {
 
 pub(in crate::rlv2) fn upgrade_dice(pkg: &Package, current: &mut Value) {
     let id = current["module"]["dice"]["id"].str_or_empty();
-    let Some(config) = pkg
-        .record(RLV2_TABLE, "Modules", THEME)
-        .and_then(|row| row.table("Dice"))
-    else {
-        return;
-    };
+    let config = some_or!(pkg.rogue_module(THEME).and_then(|row| row.table("Dice")), return);
     let next = config.dict_record("Dice", id)
         .and_then(|row| row.str("UpgradeDiceId"));
     if let Some(next) = next.filter(|next| !next.is_empty()) {

@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 const THEME: &str = "rogue_6";
@@ -194,9 +195,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     let camps_pool = stage_pool(detail, CAMP_STAGES);
     let mut camps = Vec::new();
     for (id, node) in nodes.iter_mut() {
-        let Some(grid_node) = grid.get_mut(id) else {
-            continue;
-        };
+        let grid_node = some_or!(grid.get_mut(id), continue);
         match node_kind(node, grid_node) {
             Some(TUNNEL) => {
                 node["visibility"] = json!(0);
@@ -279,9 +278,7 @@ pub(super) fn step_bandits(
         if from == player_id {
             continue;
         }
-        let Some(node) = nodes.get(from) else {
-            continue;
-        };
+        let node = some_or!(nodes.get(from), continue);
         let candidates: BTreeSet<_> = neighbours(node)
             .filter(|id| {
                 id != player_id

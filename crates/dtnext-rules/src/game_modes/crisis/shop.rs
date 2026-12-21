@@ -96,9 +96,7 @@ impl ShopCandidate<'_> {
         if !self.good.open(now) || !self.good.item.supported(package) {
             return false;
         }
-        let Some(reference_now) = reference_now else {
-            return true;
-        };
+        let reference_now = some_or!(reference_now, return true);
         // V2 展示按目录原始上架时间，常设购买采用映射时间，特设购买只受商品与赛季窗口限制。
         match action {
             ShopAction::List => self.good.item_supply_time <= reference_now,
@@ -454,9 +452,7 @@ fn balance(value: Option<&Value>) -> RuleResult<i64> {
 /// 不迁移未知 id，也不合并既有重复条目以掩盖损坏的购买记录。
 fn purchase_counts(shop: &Value) -> RuleResult<BTreeMap<String, i64>> {
     let mut counts = BTreeMap::new();
-    let Some(info) = shop.get("info") else {
-        return Ok(counts);
-    };
+    let info = some_or!(shop.get("info"), return Ok(counts));
     let info = info.as_array().or_internal("危机合约购买记录无效")?;
     for entry in info {
         let id = entry
@@ -479,9 +475,7 @@ pub fn list(
         super::v1::check_entry(state)?;
     }
     let mut result = json!({"permanent": [], "season": [], "progressGoodList": {}});
-    let Some(package) = package else {
-        return Ok(result);
-    };
+    let package = some_or!(package, return Ok(result));
     let catalog = &tables.shop;
     let permanent_catalog = &catalog.v2_permanent;
     let (season, season_id) = catalog.season(tables, v2).unzip();

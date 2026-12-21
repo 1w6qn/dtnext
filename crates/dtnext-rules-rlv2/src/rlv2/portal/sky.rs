@@ -1,3 +1,4 @@
+use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -433,12 +434,7 @@ fn make_zones(
 }
 
 fn stored_ap(current: &mut Value, item_id: &str) -> i64 {
-    let Some(consumables) = current
-        .pointer_mut("/inventory/consumable")
-        .and_then(Value::as_object_mut)
-    else {
-        return 0;
-    };
+    let consumables = some_or!(current.pointer_mut("/inventory/consumable").and_then(Value::as_object_mut), return 0);
     let amount = consumables
         .get(item_id)
         .and_then(Value::as_i64)
@@ -580,9 +576,7 @@ pub(in crate::rlv2) fn choice_condition(
 }
 
 pub(in crate::rlv2) fn trade_available(state: &mut PlayerState, choice: &str) -> bool {
-    let Some(suffix) = choice.strip_prefix("choice_ro5_marketsp_") else {
-        return true;
-    };
+    let suffix = some_or!(choice.strip_prefix("choice_ro5_marketsp_"), return true);
     if suffix == "20" {
         return crate::ext::ext_get(state, &["rlv2", "run", "sky", "marketTrades", "2"]).is_some();
     }
@@ -611,9 +605,7 @@ fn reveal_nodes(
     count: usize,
     rng: &mut SeededRng,
 ) {
-    let Some(nodes) = zone["nodes"].as_object_mut() else {
-        return;
-    };
+    let nodes = some_or!(zone["nodes"].as_object_mut(), return);
     let mut hidden: Vec<_> = nodes.iter_mut()
         .filter(|(_, node)| node["state"].as_i64() == Some(0)
             && kind.is_none_or(|kind| node["type"].as_i64() == Some(kind)))
@@ -717,9 +709,7 @@ pub(in crate::rlv2) fn enter(
     choice: &str,
     now: i64,
 ) -> RuleResult {
-    if current["game"]["theme"].as_str() != Some("rogue_5") {
-        return Err(RuleError::bad_request("岁兽残识仅适用于岁的界园志异"));
-    }
+    RuleError::reject_if(current["game"]["theme"].as_str() != Some("rogue_5"), "岁兽残识仅适用于岁的界园志异")?;
     let (zone_id, layout) = if choice == jiyuan_mechanics::WHISTLE {
         let destination = relic_buffs(pkg, "rogue_5", choice).into_iter().flatten()
             .find(|buff| buff.key == "portal_teleport")
@@ -737,8 +727,7 @@ pub(in crate::rlv2) fn enter(
     let sky = current.pointer("/module/sky").or_bad_request("当前对局没有岁兽残识模块")?;
     let zone_key = next_zone_key(current, sky, zone_id)?;
     let key = zone_key.to_string();
-    let module = pkg
-        .record(RLV2_TABLE, RLV2_MODULES, "rogue_5")
+    let module = pkg.rogue_module("rogue_5")
         .and_then(|record| record.table("Sky")).or_internal("岁兽残识模块数据缺失")?;
     let constants = module.table("ModuleConsts");
     let ap_item = constants.and_then(|record| record.str("SkyApItemId")).unwrap_or(AP_ITEM);
@@ -790,11 +779,7 @@ fn ap(current: &Value, zone: i64) -> i64 {
 }
 
 pub(in crate::rlv2) fn change_ap(current: &mut Value, player: &Value, amount: i64) -> RuleResult<bool> {
-    let Some(zone) = player["cursor"]["zone"].as_i64()
-        .filter(|zone| is_zone(current, *zone))
-    else {
-        return Ok(false);
-    };
+    let zone = some_or!(player["cursor"]["zone"].as_i64().filter(|zone| is_zone(current, *zone)), return Ok(false));
     let amount = ap(current, zone).saturating_add(amount);
     RuleError::reject_if(amount < 0, "岁兽残识烛火不足")?;
     current["module"]["sky"]["zones"][zone.to_string()]["ap"] = json!(amount);
@@ -814,9 +799,7 @@ pub(in crate::rlv2) fn visit(
     let path = format!("{}/nodes/{index}", zone_path(zone));
     let node = current.pointer(&path).or_bad_request("岁兽残识节点不存在")?;
     let kind = node["type"].i64_or_zero();
-    if node["state"].as_i64() != Some(SKY_UNLOCK) || kind == ORIGIN.value {
-        return Err(RuleError::bad_request("岁兽残识节点当前不可进入"));
-    }
+    RuleError::reject_if(node["state"].as_i64() != Some(SKY_UNLOCK) || kind == ORIGIN.value, "岁兽残识节点当前不可进入")?;
     let player = current["player"].clone();
     let position = &player["cursor"]["position"];
     let same = matches!((position["x"].as_i64(), position["y"].as_i64()), (Some(x), Some(y)) if node_key(x, y) == index);
@@ -836,9 +819,7 @@ pub(in crate::rlv2) fn visit(
 
 pub(in crate::rlv2) fn leave_trial(state: &mut PlayerState, player: &mut Value) -> RuleResult<bool> {
     let path = ["rlv2", "run", "sky", "trialFrom"];
-    let Some(position) = crate::ext::ext_get(state, &path) else {
-        return Ok(false);
-    };
+    let position = some_or!(crate::ext::ext_get(state, &path), return Ok(false));
     player["cursor"]["position"] = position;
     if let Some(trace) = player["trace"].as_array_mut() {
         trace.pop();
@@ -889,9 +870,7 @@ pub(in crate::rlv2) fn finish(
     if !newly_completed {
         return Ok(Vec::new());
     }
-    let Some(kind) = KINDS.into_iter().find(|entry| entry.value == kind) else {
-        return Ok(Vec::new());
-    };
+    let kind = some_or!(KINDS.into_iter().find(|entry| entry.value == kind), return Ok(Vec::new()));
     node_completion_rewards(state, pkg, detail, current, player, &path, kind, now)
 }
 

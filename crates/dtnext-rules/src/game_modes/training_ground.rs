@@ -34,42 +34,26 @@ pub struct TrainingGroundTables {
 impl TrainingGroundTables {
     pub fn load(package: &Package) -> Self {
         let mut tables = Self::default();
-        let Some(root) = package.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS)
-        else {
-            return tables;
-        };
-        let Some(camp) = root.table(TRAINING_CAMP_DATA) else {
-            return tables;
-        };
+        let root = some_or!(
+            package.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS),
+            return tables,
+        );
+        let camp = some_or!(root.table(TRAINING_CAMP_DATA), return tables);
         if let Some(consts) = camp.table(CONSTS) {
             tables.unlock_stage_id = consts.str("UnlockStageId").unwrap_or("").to_string();
-            if let Some(bundle) = consts.table(REWARD_ITEM) {
-                let reward = RewardBundle::from_record(package, bundle);
-                if !reward.id.is_empty() && reward.count > 0 {
-                    tables.reward = Some(reward);
-                }
-            }
+            tables.reward = consts.table(REWARD_ITEM)
+                .map(|bundle| RewardBundle::from_record(package, bundle))
+                .filter(|reward| !reward.id.is_empty() && reward.count > 0);
         }
-        if let Some(list) = camp.list(STAGE_DATA) {
-            for entry in list.records() {
-                let Some(value) = entry.table("Value") else {
-                    continue;
-                };
-                let stage_id = value
-                    .str("StageId")
-                    .or_else(|| entry.str("Key"))
-                    .unwrap_or("")
-                    .to_string();
-                if stage_id.is_empty() {
-                    continue;
-                }
-                let stage = TrainingCampStage {
-                    stage_id: stage_id.clone(),
-                    code: value.str("Code").unwrap_or("").to_string(),
-                    name: value.str("Name").unwrap_or("").to_string(),
-                };
-                tables.stages.insert(stage_id, stage);
-            }
+        for entry in camp.records(STAGE_DATA) {
+            let value = some_or!(entry.table("Value"), continue);
+            let id = value.str("StageId").or_else(|| entry.str("Key"));
+            let id = some_or!(id.filter(|id| !id.is_empty()), continue);
+            tables.stages.insert(id.to_owned(), TrainingCampStage {
+                stage_id: id.to_owned(),
+                code: value.str("Code").unwrap_or_default().to_owned(),
+                name: value.str("Name").unwrap_or_default().to_owned(),
+            });
         }
         tables
     }
@@ -125,23 +109,11 @@ impl Default for TrainingGroundFinish {
 }
 
 fn partition(state: &mut PlayerState) -> Value {
-    match state.get(&[PARTITION]) {
-        Some(value) if value.is_object() => value,
-        _ => json!({}),
-    }
+    state.get(&[PARTITION]).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
 fn store(state: &mut PlayerState, value: Value) -> RuleResult<bool> {
     Ok(state.set_value(&[PARTITION], value)?)
-}
-
-fn ensure_object_child<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
-    if !value.get(key).map(Value::is_object).unwrap_or(false) {
-        if let Some(map) = value.as_object_mut() {
-            map.insert(key.to_string(), json!({}));
-        }
-    }
-    value.get_mut(key).expect("child just ensured")
 }
 
 // 仅新建满档模板可直接生成训练进度，首通仍须实际发奖。
@@ -154,21 +126,18 @@ pub(crate) fn seed_template_completion(
     if tables.stages.is_empty() || !entry_unlocked(state, &tables) {
         return Ok(());
     }
-    let Some(reward) = tables.reward() else {
-        return Ok(());
-    };
-    let mut draft = state.fork();
-    let mut root = partition(&mut draft);
-    for id in tables.stages.keys() {
-        if stage_cleared(&root, id) {
-            continue;
+    let reward = some_or!(tables.reward(), return Ok(()));
+    state.try_update(|draft| {
+        let mut root = partition(draft);
+        for id in tables.stages.keys() {
+            if !stage_cleared(&root, id) {
+                let items = grant_first_clear(draft, &mut root, id, now, reward)?;
+                RuleError::internal_if(items.is_empty(), "训练场模板的首通奖励未实际发放")?;
+            }
         }
-        RuleError::internal_if(grant_first_clear_reward(&mut draft, now, reward)?.is_empty(), "训练场模板的首通奖励未实际发放")?;
-        record_first_clear(&mut root, id, now);
-    }
-    store(&mut draft, root)?;
-    *state = draft;
-    Ok(())
+        store(draft, root)?;
+        Ok(())
+    })
 }
 
 fn entry_unlocked(state: &mut PlayerState, tables: &TrainingGroundTables) -> bool {
@@ -178,25 +147,13 @@ fn entry_unlocked(state: &mut PlayerState, tables: &TrainingGroundTables) -> boo
 }
 
 fn stage_cleared(root: &Value, stage_id: &str) -> bool {
-    root.get("stages")
-        .and_then(|value| value.get(stage_id))
-        .and_then(|value| value.get("state"))
-        .and_then(Value::as_i64)
-        == Some(CLEARED_STATE)
+    root["stages"][stage_id]["state"].as_i64() == Some(CLEARED_STATE)
 }
 
-fn record_first_clear(root: &mut Value, stage_id: &str, now: i64) {
-    let stages = ensure_object_child(root, "stages");
-    if let Some(map) = stages.as_object_mut() {
-        map.insert(
-            stage_id.to_string(),
-            json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
-        );
-    }
-}
-
-fn grant_first_clear_reward(
+fn grant_first_clear(
     draft: &mut PlayerState,
+    root: &mut Value,
+    stage_id: &str,
     now: i64,
     reward: &RewardBundle,
 ) -> RuleResult<Vec<GrantedItem>> {
@@ -205,7 +162,15 @@ fn grant_first_clear_reward(
         let held = draft.get_i64(&["status", field]).unwrap_or(0);
         RuleError::reject_if(held.checked_add(reward.count).is_none(), "训练场奖励超过余额上限")?;
     }
-    grant_rewards(draft, None, now, std::slice::from_ref(reward))
+    let items = grant_rewards(draft, None, now, std::slice::from_ref(reward))?;
+    // 缺少发奖所需上下文时，保留首通资格。
+    if !items.is_empty() {
+        if !root["stages"].is_object() {
+            root["stages"] = json!({});
+        }
+        root["stages"][stage_id] = json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now });
+    }
+    Ok(items)
 }
 
 pub fn battle_start(
@@ -230,7 +195,7 @@ pub fn battle_start(
     let login_time = dtnext_rules_core::report::login_time_of(state);
     ext_set(
         state,
-        &["trainingGround", PENDING_BATTLE],
+        &[PARTITION, PENDING_BATTLE],
         json!({ "stageId": requested, "battleId": battle_id, "loginTime": login_time, "ts": now }),
     )?;
     Ok(TrainingGroundStart {
@@ -247,68 +212,48 @@ pub fn battle_finish(
     is_cheat: Option<&str>,
     now: i64,
 ) -> RuleResult<TrainingGroundFinish> {
-    let pending = ext_get(state, &["trainingGround", PENDING_BATTLE]);
-    let stage_id = pending
-        .as_ref()
-        .and_then(|value| value.get("stageId"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let pending_battle = pending
-        .as_ref()
-        .and_then(|value| value.get("battleId"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let Some(stage_id) = stage_id else {
-        return Ok(TrainingGroundFinish::default());
-    };
-    if pending_battle.is_empty() || !tables.has_stage(&stage_id) {
-        return Ok(TrainingGroundFinish::default());
+    let rejected = || Ok(TrainingGroundFinish::default());
+    let pending = some_or!(ext_get(state, &[PARTITION, PENDING_BATTLE]), return rejected());
+    let stage_id = some_or!(pending.field_str("stageId"), return rejected());
+    let pending_battle = pending["battleId"].str_or_empty();
+    if pending_battle.is_empty() || !tables.has_stage(stage_id) {
+        return rejected();
     }
     if is_cheat.is_some_and(|value| decrypt_is_cheat(value).as_deref() != Some(pending_battle)) {
-        return Ok(TrainingGroundFinish::default());
+        return rejected();
     }
-    let Some(data) = data.filter(|value| !value.is_empty()) else {
-        return Ok(TrainingGroundFinish::default());
-    };
-    let login_time = pending
-        .as_ref()
-        .and_then(|value| value.get("loginTime"))
-        .and_then(Value::as_i64)
+    let data = some_or!(data.filter(|value| !value.is_empty()), return rejected());
+    let login_time = pending.field_i64("loginTime")
         .unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
     let Ok(report) = dtnext_rules_core::report::decrypt_battle_data(data, login_time) else {
-        return Ok(TrainingGroundFinish::default());
+        return rejected();
     };
     let complete_state = report.field_i64("completeState");
     if report.field_str("battleId") != Some(pending_battle)
         || !complete_state.is_some_and(|value| (1..=CLEARED_STATE).contains(&value))
     {
-        return Ok(TrainingGroundFinish::default());
+        return rejected();
     }
     let mut root = partition(state);
-    let first = complete_state.is_some_and(|value| value >= 2) && !stage_cleared(&root, &stage_id);
+    let first = complete_state.is_some_and(|value| value >= 2) && !stage_cleared(&root, stage_id);
     let mut draft = state.fork();
     let items = if first {
-        let Some(reward) = tables.reward() else {
-            return Ok(TrainingGroundFinish::default());
-        };
-        grant_first_clear_reward(&mut draft, now, reward)?
+        let reward = some_or!(tables.reward(), return rejected());
+        let items = grant_first_clear(&mut draft, &mut root, stage_id, now, reward)?;
+        if items.is_empty() {
+            return rejected();
+        }
+        store(&mut draft, root)?;
+        items
     } else {
         Vec::new()
     };
-    // 管道未实际发货时不吞首通；例如内容包改为需要额外上下文的奖励类型。
-    if first && items.is_empty() {
-        return Ok(TrainingGroundFinish::default());
-    }
-    if first {
-        record_first_clear(&mut root, &stage_id, now);
-        store(&mut draft, root)?;
-    }
-    ext_remove(&mut draft, &["trainingGround", PENDING_BATTLE])?;
+    ext_remove(&mut draft, &[PARTITION, PENDING_BATTLE])?;
     *state = draft;
     Ok(TrainingGroundFinish {
         result: 0,
         applied: true,
-        stage_id: Some(stage_id),
+        stage_id: Some(stage_id.to_owned()),
         first,
         items,
     })
@@ -356,8 +301,7 @@ mod template_tests {
 
         let mut partial = full.fork();
         let mut partial_root = partition(&mut partial);
-        ensure_object_child(&mut partial_root, "stages")
-            .as_object_mut().unwrap().remove("ch_6");
+        partial_root["stages"].as_object_mut().unwrap().remove("ch_6");
         store(&mut partial, partial_root)?;
         seed_template_completion(&mut partial, &package, now + 2)?;
         assert_eq!(partial.get_i64(&["status", field]), Some(old_balance + reward.count));

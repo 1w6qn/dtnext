@@ -151,9 +151,7 @@ pub fn buy_rune(
 }
 
 pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
-    let Some(day) = tables.day().filter(|_| gate_passed(state)) else {
-        return Ok(());
-    };
+    let day = some_or!(tables.day().filter(|_| gate_passed(state)), return Ok(()));
     let root = archive_root(state)?;
     for currency in ["coin", "pt"] {
         let [activity, kind, id] = ACTIVITY_PATH;

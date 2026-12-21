@@ -3,9 +3,7 @@ use super::*;
 use crate::act5d0::{accessible, edition_at};
 
 pub fn refresh_act5d0(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(id) = edition_at(pkg, now, true) else {
-        return Ok(());
-    };
+    let id = some_or!(edition_at(pkg, now, true), return Ok(()));
     if !accessible(state) {
         return Ok(());
     }
@@ -30,9 +28,7 @@ pub(crate) fn record_act5d0_battle(
     if !matches!(rank, 2 | 3) || !crate::act5d0::stage_belongs(stage_id) {
         return Ok(());
     }
-    let Some(id) = edition_at(pkg, started_at, false) else {
-        return Ok(());
-    };
+    let id = some_or!(edition_at(pkg, started_at, false), return Ok(()));
     if !accessible(state) {
         return Ok(());
     }

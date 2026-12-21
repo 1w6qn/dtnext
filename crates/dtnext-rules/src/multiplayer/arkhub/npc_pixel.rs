@@ -6,9 +6,7 @@ pub fn grant_npc_duel_pixel(
     package: &Package,
     npc_battle_id: i64,
 ) -> RuleResult<Option<String>> {
-    let Some(pixel) = npc_duel_pixel(package, npc_battle_id) else {
-        return Ok(None);
-    };
+    let pixel = some_or!(npc_duel_pixel(package, npc_battle_id), return Ok(None));
     let path = ["dnExt", "arkhub", "npcPixelArts", pixel];
     if state.get(&path).is_some() {
         return Ok(None);

@@ -60,9 +60,7 @@ pub(in crate::rlv2) fn check_entry(
     let row = difficulty(detail, mode, args.mode_grade)
         .filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now))
         .or_bad_request("该界园行动模式或难度尚未开放")?;
-    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
-        return Err(RuleError::bad_request("岁的界园志异仍在打扫园林冷却中"));
-    }
+    RuleError::reject_if(authored_reopen_cooldown_active(state, pkg, THEME, mode, now), "岁的界园志异仍在打扫园林冷却中")?;
     let outer = state.get(OUTER).unwrap_or(Value::Null);
     let grade = row.i64_or_zero("Grade");
     let predefined = args.predefined_id.as_deref().unwrap_or_default();
@@ -91,9 +89,7 @@ pub(in crate::rlv2) fn check_entry(
             }
             let challenge = detail.dict_record("Challenges", predefined)
                 .or_bad_request("未知界园探索条目")?;
-            if challenge_status(detail, &outer, predefined, &challenge) == 0 {
-                return Err(RuleError::bad_request("请先完成上一类的一个探索条目"));
-            }
+            RuleError::reject_if(challenge_status(detail, &outer, predefined, &challenge) == 0, "请先完成上一类的一个探索条目")?;
         }
         _ => return Err(RuleError::bad_request("未知界园行动模式")),
     }
@@ -138,7 +134,7 @@ pub(in crate::rlv2) fn record_month_floor(
         return Ok(());
     }
     let id = current["game"]["predefined"].str_or_empty();
-    let Some(chat) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+    let Some(chat) = pkg.rogue_detail(THEME)
         .and_then(|detail| detail.dict_record("MonthSquad", id))
         .and_then(|row| row.str("ChatId"))
     else { return Ok(()) };
@@ -160,7 +156,7 @@ pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package
         return None;
     }
     let id = game["predefined"].as_str()?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+    let detail = pkg.rogue_detail(THEME)?;
     let challenge = detail.dict_record("Challenges", id)?;
     let missions: Vec<_> = challenge_tasks(&challenge).filter_map(|(id, task)| {
         let [value, target] = progress(state, &task)?;
@@ -170,9 +166,7 @@ pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package
 }
 
 pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> RuleResult {
-    let Some(missions) = challenge_missions(state, pkg) else {
-        return Ok(());
-    };
+    let missions = some_or!(challenge_missions(state, pkg), return Ok(()));
     let path = ["rlv2", "current", "player", "innerMission"];
     if state.get(&path).as_ref() != Some(&missions) {
         state.set_value(&path, missions)?;
@@ -213,12 +207,8 @@ pub(crate) fn settle_challenge(
     now: i64,
 ) -> RuleResult<Option<Value>> {
     let id = current["game"]["predefined"].str_or_empty();
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(None);
-    };
-    let Some(challenge) = detail.dict_record("Challenges", id) else {
-        return Ok(None);
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
+    let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
     let tasks: Vec<_> = challenge_tasks(&challenge)
         .filter_map(|(id, task)| Some((id, progress(state, &task)?)))
         .collect();
@@ -311,7 +301,7 @@ pub(crate) fn settle_normal(
 }
 
 pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else { return Ok(()) };
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(()) };
     let Some(mut outer) = state.get(OUTER).filter(Value::is_object) else { return Ok(()) };
     if !played_normal(&outer) {
         return Ok(());

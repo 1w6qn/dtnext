@@ -105,14 +105,10 @@ fn settle_archive(
     if let Some(active_tool) = current["inventory"]["trap"]["id"].as_str() {
         items.insert(active_tool.to_owned());
     }
-    let Some(archive) = detail.table("ArchiveComp") else {
-        return 0;
-    };
+    let archive = some_or!(detail.table("ArchiveComp"), return 0);
     let mut collected = 0;
     for (container, field) in [("Relic", "relic"), ("Trap", "activeTool")] {
-        let Some(section) = archive.table(container) else {
-            continue;
-        };
+        let section = some_or!(archive.table(container), continue);
         for id in &items {
             if section.dict_record(container, id).is_none() {
                 continue;
@@ -343,9 +339,7 @@ pub(crate) fn settle(
     success: bool,
     now: i64,
 ) -> RuleResult<i64> {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(0);
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(0));
     let mode = current["game"]["mode"].str_or_empty();
     let grade = current["game"]["modeGrade"].i64_or_zero();
     let zone = current["player"]["cursor"]["zone"].i64_or_zero();

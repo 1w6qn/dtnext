@@ -11,9 +11,7 @@ pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
 }
 
 pub fn refresh_informant(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(edition) = crate::act44side::edition_at(pkg, now, true) else {
-        return Ok(());
-    };
+    let edition = some_or!(crate::act44side::edition_at(pkg, now, true), return Ok(()));
     if !entry_unlocked(state) {
         return Ok(());
     }
@@ -35,12 +33,8 @@ pub(crate) fn record_informant_battle(
     if rank < 2 || !crate::act44side::stage_belongs(stage_id) || !entry_unlocked(state) {
         return Ok(());
     }
-    let Some(edition) = crate::act44side::edition_at(pkg, started_at, false) else {
-        return Ok(());
-    };
-    let Some((_, missions)) = activity_missions(pkg, edition) else {
-        return Ok(());
-    };
+    let edition = some_or!(crate::act44side::edition_at(pkg, started_at, false), return Ok(()));
+    let (_, missions) = some_or!(activity_missions(pkg, edition), return Ok(()));
     for meta in missions {
         if !param_at(&meta, 1).split('^').any(|id| id == stage_id)
             || !mission_active(state, pkg, &meta)

@@ -68,21 +68,10 @@ fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Con
     let room = state.get(&["building", "rooms", ROOM, slot])?;
     let tired_work = HIRE_TIRED_WORK.enabled(state);
     let staffed = room["state"].as_i64() == Some(1)
-        && state
-            .get(&["building", "roomSlots", slot, "charInstIds"])
-            .as_ref()
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_i64)
-            .any(|inst| {
-                // 涣散只影响本人的效率加成，不会让已进驻工位停工。
-                inst > 0
-                    && (tired_work
-                        || state.get_f64(&["building", "chars", &inst.to_string(), "ap"])
-                            .unwrap_or(1.0)
-                            > 0.0)
-            });
+        && crate::room::room_members(state, slot).any(|inst| {
+            // 涣散只影响本人的效率加成，不会让已进驻工位停工。
+            tired_work || state.get_f64(&["building", "chars", &inst.to_string(), "ap"]).unwrap_or(1.0) > 0.0
+        });
     let bonus = room["buff"]["speed"].as_f64().unwrap_or(0.0);
     let speed = if staffed {
         (base_speed as f64 * (1.0 + bonus)).round().max(1.0) as i64
@@ -112,9 +101,7 @@ pub(crate) fn advance_hire(state: &mut PlayerState, package: &Package, now: i64)
         .object_keys(&["building", "rooms", ROOM])
         .unwrap_or_default()
     {
-        let Some(contact) = contact(state, package, &slot) else {
-            continue;
-        };
+        let contact = some_or!(contact(state, package, &slot), continue);
         let last_path = ["building", "rooms", ROOM, &slot, "lastUpdateTime"];
         let last = state
             .get_i64(&last_path)
@@ -161,9 +148,7 @@ pub fn refresh_hire_timeline(state: &mut PlayerState, package: &Package, now: i6
         .object_keys(&["building", "rooms", ROOM])
         .unwrap_or_default()
     {
-        let Some(contact) = contact(state, package, &slot) else {
-            continue;
-        };
+        let contact = some_or!(contact(state, package, &slot), continue);
         let next = if contact.staffed && contact.stock < contact.cap {
             let seconds = (contact.remaining - 1) / contact.speed + 1;
             now.saturating_add(seconds)

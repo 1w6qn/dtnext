@@ -147,9 +147,7 @@ fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> RuleResult<Value> {
 }
 
 fn unlocks_relic(run: &Run<'_>, stats: &Value, item: &Value) -> bool {
-    let Some(condition) = item["unlockCond"].as_str() else {
-        return false;
-    };
+    let condition = some_or!(item["unlockCond"].as_str(), return false);
     if let Some(&(_, stable_field)) = STABLE_STATS.iter().find(|(name, _)| *name == condition) {
         let stable_unlock = &item["stableUnlockCond"];
         let count = match stable_unlock["unlockCondDetail"].as_str() {

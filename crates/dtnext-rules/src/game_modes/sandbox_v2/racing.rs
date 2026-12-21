@@ -67,12 +67,8 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
 
 fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
     let game = &ctx.data["gameConst"];
-    let Some(map_id) = game["mainMapId"].as_str().filter(|id| !id.is_empty()) else {
-        return false;
-    };
-    let Some(door_id) = game["doorTrapId"].as_str().filter(|id| !id.is_empty()) else {
-        return false;
-    };
+    let map_id = some_or!(game["mainMapId"].as_str().filter(|id| !id.is_empty()), return false);
+    let door_id = some_or!(game["doorTrapId"].as_str().filter(|id| !id.is_empty()), return false);
     if !ctx.ordinary_main(ctx.active_dungeon())
         || ctx.save["status"]["state"] != 1
         || ctx.save["main"]["game"]["mapId"] != map_id

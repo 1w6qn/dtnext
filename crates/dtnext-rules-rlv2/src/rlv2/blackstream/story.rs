@@ -513,9 +513,7 @@ pub(in crate::rlv2) fn resolve(
         _ => None,
     };
     if let Some(stage) = stage {
-        if stage == ASH_PIT && !explorer_available(state, current) {
-            return Err(RuleError::bad_request("探险者不在，不能进入灰坑"));
-        }
+        RuleError::reject_if(stage == ASH_PIT && !explorer_available(state, current), "探险者不在，不能进入灰坑")?;
         RuleError::reject_if(choice == "choice_ro6_end2_6" && !has_relic(current, PACT), "缺少祭日之契")?;
         let seq = next_event_index(state)?;
         out.events

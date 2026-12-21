@@ -3,9 +3,7 @@ use super::*;
 use crate::act25side::content::{self, ENTRY_STAGE, ORIGINAL, RERUN};
 
 pub fn refresh_lone_trail(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(edition) = content::edition_at(pkg, now, true) else {
-        return Ok(());
-    };
+    let edition = some_or!(content::edition_at(pkg, now, true), return Ok(()));
     if !content::stage_clear(state, ENTRY_STAGE) {
         return Ok(());
     }
@@ -31,9 +29,7 @@ pub(crate) fn record_lone_trail_battle(
     if !content::stage_belongs(stage) || rank < 2 {
         return Ok(());
     }
-    let Some(edition) = content::edition_at(pkg, started_at, false) else {
-        return Ok(());
-    };
+    let edition = some_or!(content::edition_at(pkg, started_at, false), return Ok(()));
     stage_clear::record_clear(state, pkg, edition, stage, rank)
 }
 

@@ -143,9 +143,7 @@ pub(in crate::rlv2) fn check_entry(
     now: i64,
 ) -> RuleResult<Option<Value>> {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
-    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
-        return Err(RuleError::bad_request("黑流树海尚在重新开局冷却中"));
-    }
+    RuleError::reject_if(authored_reopen_cooldown_active(state, pkg, THEME, mode, now), "黑流树海尚在重新开局冷却中")?;
     match mode {
         "NORMAL" if args.predefined_id.as_deref().is_none_or(str::is_empty) => {
             blackstream_progress::check_entry(state, detail, args.mode_grade, now)?;
@@ -163,13 +161,13 @@ pub(in crate::rlv2) fn check_entry(
 }
 
 pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> RuleResult {
-    let mut candidate = state.fork();
-    if let Some(legacy) = crate::ext::ext_get(&mut candidate, OPENING_LEGACY) {
-        candidate.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
-    }
-    crate::rlv2::settle::clear_current(&mut candidate)?;
-    *state = candidate;
-    Ok(())
+    state.try_update(|candidate| {
+        if let Some(legacy) = crate::ext::ext_get(candidate, OPENING_LEGACY) {
+            candidate.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
+        }
+        crate::rlv2::settle::clear_current(candidate)?;
+        Ok(())
+    })
 }
 
 pub(in crate::rlv2) use practitioner_character as monthly_character;
@@ -434,12 +432,7 @@ pub(in crate::rlv2) fn choose_band(
     let mut current = state.get(&["rlv2", "current"]).ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
-    let Some(index) = pending
-        .iter()
-        .position(|event| event["type"] == "GAME_INIT_RELIC")
-    else {
-        return Ok(Vec::new());
-    };
+    let index = some_or!(pending.iter().position(|event| event["type"] == "GAME_INIT_RELIC"), return Ok(Vec::new()));
     if index != 0 {
         return Err(out_of_order());
     }
@@ -456,7 +449,7 @@ pub(in crate::rlv2) fn choose_band(
     add_inventory_relic(&mut current, &id, now);
     training_effects::apply_band(&mut candidate, pkg, THEME, &id, &mut current["troop"])?;
     let mut pushes = scrap::apply_band(&mut candidate, pkg, &mut current, &id, now)?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     for buff in relic_buffs(pkg, THEME, &id).unwrap_or_default() {
         match buff.key.as_str() {
             "level_limitation_up" => {
@@ -539,7 +532,7 @@ pub(in crate::rlv2) fn finish_event(
                     .cloned()
                     .ok_or_else(out_of_order)?
             };
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+            let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
             player["pending"]
                 .as_array_mut()
                 .expect("validated opening pending")

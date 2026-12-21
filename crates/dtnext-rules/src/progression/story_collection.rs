@@ -1,3 +1,5 @@
+use crate::battle::activity::{DropRound, Drops};
+use dtnext_data::record::{strings, List};
 use dtnext_rules_core::prelude::*;
 pub(crate) use dtnext_rules_core::activity::story_collection::entered;
 pub use dtnext_rules_core::activity::story_collection::{stage_belongs, MAIN_ENTRY};
@@ -6,7 +8,7 @@ use dtnext_rules_core::activity::story_collection::{
 };
 use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::stage::{
-    resolve_stage, stage_conditions_satisfied, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE,
+    resolve_stage, stage_conditions_satisfied, COMPLETE_STATE, STAGE_TABLE,
 };
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
@@ -73,9 +75,7 @@ fn favor_fallback(id: &str) -> &'static [&'static str] {
 }
 
 fn favor_chars<'a>(id: &str, data: &Record<'a>, now: i64) -> Vec<&'a str> {
-    let Some(list) = data.list("FavorUpList").filter(|list| list.len() > 0) else {
-        return favor_fallback(id).to_vec();
-    };
+    let list = some_or!(data.list("FavorUpList").filter(|list| list.len() > 0), return favor_fallback(id).to_vec());
     list.records()
         .filter_map(|row| {
             let value = row.table("Value")?;
@@ -94,9 +94,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     }
     for row in detail_rows(package) {
         let Some(id) = row.str("Key") else { continue };
-        let Some(basic) = modern_basic(package, id) else {
-            continue;
-        };
+        let basic = some_or!(modern_basic(package, id), continue);
         if !ActivityPeriod::Claim.contains_with_positive_start(basic, now) {
             continue;
         }
@@ -161,12 +159,8 @@ fn first_coin(id: &str, stage: &str) -> Option<i64> {
 }
 
 pub(crate) fn adjust_first_rewards(package: &Package, stage: &str, rewards: &mut [RewardBundle]) {
-    let Some(id) = stage_activity(stage).filter(|id| modern_basic(package, id).is_some()) else {
-        return;
-    };
-    let Some(token) = modern_token(package, id) else {
-        return;
-    };
+    let id = some_or!(stage_activity(stage).filter(|id| modern_basic(package, id).is_some()), return);
+    let token = some_or!(modern_token(package, id), return);
     if let Some(count) = first_coin(id, stage) {
         for reward in rewards.iter_mut().filter(|reward| reward.id == token) {
             reward.count = count;
@@ -174,61 +168,48 @@ pub(crate) fn adjust_first_rewards(package: &Package, stage: &str, rewards: &mut
     }
 }
 
-pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    ap_charged: i64,
-    first: &mut [RewardBundle],
-    unusual: &mut Vec<RewardBundle>,
-    additional: &mut Vec<RewardBundle>,
+fn grant_token(
+    round: DropRound<'_>,
+    drops: &mut Drops,
+    token: &str,
+    own_stage: bool,
+    extra_zones: Option<List<'_>>,
 ) -> bool {
-    adjust_first_rewards(package, &stage.stage_id, first);
+    let DropRound { stage, rank, ap_charged, .. } = round;
+    let eligible = if own_stage {
+        stage.drop_entries.iter().any(|entry| entry.item_id == token && entry.drop_type == 3)
+    } else {
+        strings(extra_zones).any(|zone| zone == stage.zone_id)
+    };
+    let count = if rank == COMPLETE_STATE { ap_charged } else { ap_charged / 2 };
+    if !eligible || count <= 0 {
+        return false;
+    }
+    let rewards = if own_stage { &mut drops.unusual } else { &mut drops.additional };
+    rewards.push(RewardBundle::new(token, count, "ACTIVITY_ITEM"));
+    true
+}
+
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) -> bool {
+    let DropRound { package, stage, started_at, .. } = round;
+    adjust_first_rewards(package, &stage.stage_id, &mut drops.first);
     let mut changed = false;
     let stage_activity = stage_activity(&stage.stage_id);
     for row in detail_rows(package) {
         let Some(id) = row.str("Key") else { continue };
-        let Some(basic) = modern_basic(package, id) else {
-            continue;
-        };
+        let basic = some_or!(modern_basic(package, id), continue);
         if !ActivityPeriod::Play.contains_with_positive_start(basic, started_at) {
             continue;
         }
-        let Some(data) = row.table("Value") else {
-            continue;
-        };
-        let Some(token) = data.str("TokenItemId") else {
-            continue;
-        };
-        unusual.retain(|reward| reward.id != token);
+        let data = some_or!(row.table("Value"), continue);
+        let token = some_or!(data.str("TokenItemId"), continue);
+        drops.unusual.retain(|reward| reward.id != token);
         let own_stage = stage_activity == Some(id);
-        let eligible = if own_stage {
-            stage
-                .drop_entries
-                .iter()
-                .any(|entry| entry.item_id == token && entry.drop_type == 3)
-        } else {
-            !stage.stage_id.starts_with("hard_")
-                && data.list("ExtraDropZoneList").is_some_and(|zones| {
-                    (0..zones.len()).any(|index| zones.str(index) == Some(stage.zone_id.as_str()))
-                })
-        };
-        let count = if rank == COMPLETE_STATE {
-            ap_charged
-        } else {
-            ap_charged / 2
-        };
-        if eligible && count > 0 {
-            let drops = if own_stage {
-                &mut *unusual
-            } else {
-                &mut *additional
-            };
-            drops.push(RewardBundle::new(token, count, "ACTIVITY_ITEM"));
-            changed = true;
+        if own_stage || !stage.stage_id.starts_with("hard_") {
+            changed |= grant_token(round, drops, token, own_stage, data.list("ExtraDropZoneList"));
         }
     }
+    changed |= legacy::adjust_drops(round, drops);
     changed
 }
 
@@ -237,22 +218,14 @@ pub(crate) fn battle_favor<'a>(
     now: i64,
     stage: &str,
 ) -> Vec<&'a str> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
-    let Some(record) = package.record(STAGE_TABLE, "Stages", stage) else {
-        return Vec::new();
-    };
+    let package = some_or!(package, return Vec::new());
+    let record = some_or!(package.record(STAGE_TABLE, "Stages", stage), return Vec::new());
     let zone = record.str("ZoneId");
     let mut boosted = Vec::new();
     for row in detail_rows(package) {
         let Some(id) = row.str("Key") else { continue };
-        let Some(basic) = modern_basic(package, id) else {
-            continue;
-        };
-        let Some(data) = row.table("Value") else {
-            continue;
-        };
+        let basic = some_or!(modern_basic(package, id), continue);
+        let data = some_or!(row.table("Value"), continue);
         if ActivityPeriod::Play.contains_with_positive_start(basic, now)
             && (stage_activity(stage) == Some(id)
                 || (!stage.starts_with("hard_")

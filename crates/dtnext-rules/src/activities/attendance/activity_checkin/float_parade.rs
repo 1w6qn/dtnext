@@ -1,7 +1,7 @@
+use super::Event;
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::tables::verified_basic;
-use crate::grant::grant_activity_rewards;
 use super::{
     activity_state, detail, detail_entries, game_day_key, granted_json, reward_from_record, write_activity,
 };
@@ -152,12 +152,11 @@ fn sponsorship(
 
 pub(super) fn raffle(
     state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    now: i64,
+    event: Event<'_>,
     strategy: i64,
     seed: u64,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     let basic = verified_basic(package, id, KIND).or_bad_request("未知产业合作洽谈会")?;
     let day = today(basic, now).or_bad_request("产业合作洽谈会当前未开放")?;
     let content = detail(package, "FloatParadeData", id)
@@ -186,8 +185,8 @@ pub(super) fn raffle(
     let group = daily.str("EventGroupId").or_internal("洽谈会当日日程缺少行业")?;
     let (event_id, reward) = draw_reward(package, content, group, tactic, seed)?;
     let extra = sponsorship(state, package, id, day, content, daily, group)?;
-    let awards = grant_activity_rewards(state, package, now, id, &[reward], None)?;
-    let zone_awards = grant_activity_rewards(state, package, now, id, &extra, None)?;
+    let awards = event.grant(state, &[reward], None)?;
+    let zone_awards = event.grant(state, &extra, None)?;
     let receipt = Map::from_iter([
         ("awards".into(), granted_json(&awards)),
         ("zoneAwards".into(), granted_json(&zone_awards)),

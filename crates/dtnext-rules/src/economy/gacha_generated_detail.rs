@@ -276,12 +276,8 @@ pub(super) fn describe_verified_single(
     } else {
         "本池普通候选名单和普通出率使用私服生成数据，不代表官服。".to_owned()
     };
-    let Some(objects) = detail.get_mut("gachaObjList").and_then(Value::as_array_mut) else {
-        return;
-    };
-    let Some(notice) = objects.iter_mut().find(|row| row["gachaObject"] == "TEXT" && row["type"] == 4) else {
-        return;
-    };
+    let objects = some_or!(detail.get_mut("gachaObjList").and_then(Value::as_array_mut), return);
+    let notice = some_or!(objects.iter_mut().find(|row| row["gachaObject"] == "TEXT" && row["type"] == 4), return);
     notice["param"] = json!(if standard {
         format!("{ordinary}本池与标准寻访共享六星保底。按公告，连续{threshold}抽未获{target_name}后，下次获得的六星为{target_name}（仅一次；未核实的旧计数不会补发）。")
     } else {

@@ -78,9 +78,7 @@ impl Entry {
         } else {
             resolve_player_stage_at(state, package, requested, now)
         };
-        let Some((stage, obsidian_entry)) = resolved else {
-            return Ok(None);
-        };
+        let (stage, obsidian_entry) = some_or!(resolved, return Ok(None));
         if requested.starts_with("act20side_sp") {
             return Ok(None);
         }
@@ -88,9 +86,7 @@ impl Entry {
             if options.use_practice_ticket || options.is_replay {
                 return Ok(None);
             }
-            let Some(task) = crate::act21side::escort_task(state, package, requested, now)? else {
-                return Ok(None);
-            };
+            let task = some_or!(crate::act21side::escort_task(state, package, requested, now)?, return Ok(None));
             Some(task)
         } else {
             None
@@ -117,9 +113,7 @@ impl Entry {
     }
 
     pub(super) fn prepare_tickets(&mut self, state: &mut PlayerState, practice: bool) -> bool {
-        let Some(entry) = &mut self.obsidian_entry else {
-            return true;
-        };
+        let entry = some_or!(&mut self.obsidian_entry, return true);
         if practice {
             entry.ticket_cost = 0;
             entry.ticket_fail_return = 0;

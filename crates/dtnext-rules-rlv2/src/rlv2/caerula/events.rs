@@ -164,7 +164,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         context["origin"].clone()
     } else {
         let inst = choice.unwrap_or_default();
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
         let offered = current["inventory"]["relic"][inst]["id"].str_or_empty();
         let rarity = exchange_rarity(&detail, offered).or_bad_request("该收藏品不可交换")?;
         let pool_config = active_pool_config(&mut candidate, THEME)?;
@@ -221,43 +221,43 @@ pub(in crate::rlv2) fn dispatch(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult {
-    let mut candidate = state.fork();
-    let mut player = current["player"].clone();
-    let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
-    let pending = player["pending"]
-        .as_array_mut().filter(|rows| rows.len() >= 2).or_bad_request("没有待处理的紧急运输")?;
-    if pending[0]["type"] != "EXPEDITION"
-        || pending[0]["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
-        || pending[0]["content"]["expedition"]["_originEventIndex"] != pending[1]["index"]
-        || pending[1]["content"]["scene"]["id"] != "scene_ro2_expedition_enter"
-    {
-        return Err(RuleError::bad_request("没有待处理的紧急运输"));
-    }
-    if let Some(id) = choice.filter(|id| !leave && !id.is_empty()) {
-        if current["troop"]["chars"].get(id).is_none()
-            || current["troop"]["expedition"]
-                .as_array()
-                .is_some_and(|rows| !rows.is_empty())
+    state.try_update(|candidate| {
+        let mut player = current["player"].clone();
+        let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
+        let pending = player["pending"]
+            .as_array_mut().filter(|rows| rows.len() >= 2).or_bad_request("没有待处理的紧急运输")?;
+        if pending[0]["type"] != "EXPEDITION"
+            || pending[0]["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
+            || pending[0]["content"]["expedition"]["_originEventIndex"] != pending[1]["index"]
+            || pending[1]["content"]["scene"]["id"] != "scene_ro2_expedition_enter"
         {
-            return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
+            return Err(RuleError::bad_request("没有待处理的紧急运输"));
         }
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
-        pending[1]["content"]["scene"] = choice::pinned_scene_content(
-            &detail,
-            &current,
-            &current["player"],
-            "scene_ro2_expedition_1",
-        );
-        ext_set_i64(&mut candidate, DISPATCH, zone)?;
-        current["troop"]["expedition"] = json!([id]);
-        current["troop"]["expeditionDetails"][id] = json!(0);
-        candidate.save_part("troop", current["troop"].take())?;
-        run_counter_add(&mut candidate, &["expeditions"], 1);
-    }
-    pending.remove(0);
-    candidate.save_part("player", player)?;
-    *state = candidate;
-    Ok(())
+        if let Some(id) = choice.filter(|id| !leave && !id.is_empty()) {
+            if current["troop"]["chars"].get(id).is_none()
+                || current["troop"]["expedition"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty())
+            {
+                return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
+            }
+            let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
+            pending[1]["content"]["scene"] = choice::pinned_scene_content(
+                &detail,
+                &current,
+                &current["player"],
+                "scene_ro2_expedition_1",
+            );
+            ext_set_i64(candidate, DISPATCH, zone)?;
+            current["troop"]["expedition"] = json!([id]);
+            current["troop"]["expeditionDetails"][id] = json!(0);
+            candidate.save_part("troop", current["troop"].take())?;
+            run_counter_add(candidate, &["expeditions"], 1);
+        }
+        pending.remove(0);
+        candidate.save_part("player", player)?;
+        Ok(())
+    })
 }
 
 fn mutation(id: &str) -> bool {
@@ -267,23 +267,14 @@ fn mutation(id: &str) -> bool {
 }
 
 pub(in crate::rlv2) fn prepare_return(state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value) -> bool {
-    let Some(source) = ext_get_i64(state, DISPATCH) else {
-        return false;
-    };
-    let Some(zone) = player["cursor"]["zone"].as_i64() else {
-        return false;
-    };
+    let source = some_or!(ext_get_i64(state, DISPATCH), return false);
+    let zone = some_or!(player["cursor"]["zone"].as_i64(), return false);
     if !(source < zone && zone <= 6 && player["cursor"]["position"].is_null())
         || current["troop"]["hasExpeditionReturn"] == true
     {
         return false;
     }
-    let Some(id) = current
-        .pointer("/troop/expedition/0")
-        .and_then(Value::as_str)
-    else {
-        return false;
-    };
+    let id = some_or!(current.pointer("/troop/expedition/0").and_then(Value::as_str), return false);
     let operator = &current["troop"]["chars"][id];
     let is_upgrade = operator["upgradeLimited"] == true
         && recruit::upgrade_source(state, pkg, operator).is_some_and(|value| value["evolvePhase"] == 2);
@@ -308,7 +299,7 @@ pub(in crate::rlv2) fn confirm_return(
     if current["troop"]["hasExpeditionReturn"] != true {
         return Ok(());
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
     let returns = current["troop"]["expeditionReturn"].clone();
     let row = &returns["char"][0];
     let id = row["instId"]

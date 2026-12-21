@@ -1,6 +1,7 @@
 pub(crate) mod drops;
 pub(crate) mod hidden;
 
+use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
@@ -10,7 +11,6 @@ use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
-use dtnext_rules_core::stage::StandardBattleStage;
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -33,9 +33,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     [RERUN, ORIGINAL].into_iter().find(|id| {
-        let Some(basic) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id) else {
-            return false;
-        };
+        let basic = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id), return false);
         let start = basic.i64_or_zero("StartTime");
         let start = if *id == ORIGINAL && start == 1_656_993_600 {
             ORIGINAL_OPEN
@@ -111,9 +109,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     {
         hidden::refresh(state, package)?;
     }
-    let Some(id) = edition_at(package, now, true) else {
-        return Ok(());
-    };
+    let id = some_or!(edition_at(package, now, true), return Ok(()));
     let shop = format!("shop_{id}");
     let coin = ShopCoin::new(&shop, ["activity", TYPE, id, "coin"]).balance(state);
     write_coin(state, id, &shop, coin)?;
@@ -161,22 +157,14 @@ fn write_coin(state: &mut PlayerState, activity: &str, shop: &str, count: i64) -
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix("act19side_") else {
-        return;
-    };
+    let suffix = some_or!(stage.stage_id.strip_prefix("act19side_"), return);
     side_battle::clear_currency(first, normal, |id| {
         matches!(id, ORIGINAL_COIN | RERUN_COIN)
     });
-    let Some(edition) = edition_at(package, started_at, false) else {
-        return;
-    };
+    let edition = some_or!(edition_at(package, started_at, false), return);
     let coin = if edition == ORIGINAL {
         ORIGINAL_COIN
     } else {

@@ -1,5 +1,4 @@
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -69,6 +68,7 @@ mod random;
 mod scene;
 
 use content::{
+    RogueTables,
     RelicBuff,
     active_relic_buffs, band_ref_rows,
     find_relic,
@@ -227,9 +227,6 @@ use shop::{
 pub use shop::{buy_goods, leave_shop, refresh_shop, shop_action, shop_battle_start};
 pub use trader::{bank_put, bank_withdraw, confirm_trader_return};
 
-const RLV2_DETAILS: &str = "Details";
-const RLV2_MODULES: &str = "Modules";
-
 fn authored_reopen_cooldown_active(
     state: &mut PlayerState,
     pkg: &Package,
@@ -244,8 +241,7 @@ fn authored_reopen_cooldown_active(
     };
     let last = state.get_i64_or_zero(&["rlv2", "outer", theme, "record", "last"]);
     last > 0
-        && pkg
-            .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        && pkg.rogue_root()
             .and_then(|root| root.table("Constant")?.i64(field))
             .is_some_and(|seconds| seconds > 0 && now < last.saturating_add(seconds))
 }

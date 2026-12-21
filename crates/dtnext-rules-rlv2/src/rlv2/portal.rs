@@ -34,7 +34,7 @@ fn leave_special(
 }
 
 pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
-    common::transaction(state, |state| leave_special_zone_inner(state, pkg, now))
+    state.try_update(|state| leave_special_zone_inner(state, pkg, now))
 }
 
 fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
@@ -54,7 +54,7 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
     RuleError::reject_if(!leave_special(state, pkg, &mut current, &mut player)?, "当前不在可离开的特殊区域")?;
     current["player"] = player.clone();
     if current["game"]["theme"].as_str() == Some("rogue_5") {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5").or_internal("界园内容包缺失")?;
+        let detail = pkg.rogue_detail("rogue_5").or_internal("界园内容包缺失")?;
         let advance = super::choice::advance_after_sky_return(
             state, pkg, now, &detail, &mut current, &mut player, "sky-return",
         )?;
@@ -97,20 +97,20 @@ pub fn grid_move_and_battle_start(
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
         RuleError::reject_if(!same_node, "待战斗事件不能移动至其它节点")?;
-        let mut candidate = state.fork();
-        if hunt {
-            super::blackstream_mechanics::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;
-            super::mercenary::record_squad(&mut candidate, squad)?;
-            super::blackstream_battle::prepare(&mut candidate, pkg, squad)?;
-        } else {
-            super::battle::start_queued_battle(&mut candidate, pkg, now, stage_id, squad)?;
-            let mut battle = crate::ext::ext_get(&mut candidate, &["rlv2", "battle"])
-                .or_internal("待战斗事件缺少战斗状态")?;
-            battle["battleId"] = json!(battle_id);
-            crate::ext::ext_set(&mut candidate, &["rlv2", "battle"], battle)?;
-        }
-        *state = candidate;
-        return Ok(Vec::new());
+        return state.try_update(|candidate| {
+            if hunt {
+                super::blackstream_mechanics::start_hunt(candidate, now, stage_id, Some(battle_id))?;
+                super::mercenary::record_squad(candidate, squad)?;
+                super::blackstream_battle::prepare(candidate, pkg, squad)?;
+            } else {
+                super::battle::start_queued_battle(candidate, pkg, now, stage_id, squad)?;
+                let mut battle = crate::ext::ext_get(candidate, &["rlv2", "battle"])
+                    .or_internal("待战斗事件缺少战斗状态")?;
+                battle["battleId"] = json!(battle_id);
+                crate::ext::ext_set(candidate, &["rlv2", "battle"], battle)?;
+            }
+            Ok(Vec::new())
+        });
     }
     grid::move_and_battle_start(state, pkg, now, route, stage_id, squad, battle_id)
 }

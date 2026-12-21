@@ -32,9 +32,7 @@ pub(crate) fn stage_available(
     if !is_stage(&stage.stage_id) {
         return true;
     }
-    let Some(id) = content::active(package, &stage.stage_id, now) else {
-        return false;
-    };
+    let id = some_or!(content::active(package, &stage.stage_id, now), return false);
     entered(state)
         && state
             .get(&["activity", TYPE, id, "globalBan"])
@@ -64,9 +62,7 @@ pub fn check_battle_start(
     }
     let activity = unlocked_activity(state, package, id, now, false)?;
     if let Some(item) = activity.stage_unlock_items.get(stage) {
-        if !state.contains(&["activity", TYPE, id, "unlockItemMap", item]) {
-            return Err(RuleError::bad_request("尚未获得关卡解锁道具"));
-        }
+        RuleError::reject_if(!state.contains(&["activity", TYPE, id, "unlockItemMap", item]), "尚未获得关卡解锁道具")?;
     }
     if replay {
         let stored = state.get_str(&["dnExt", EXT, "replay", stage, "activityId"]);

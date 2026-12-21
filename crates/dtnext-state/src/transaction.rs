@@ -60,6 +60,14 @@ impl PlayerState {
         Some(ObjectStamp(Arc::downgrade(obj)))
     }
 
+    /// 仅用于所有 Ok 结果都应提交的规则。返回 Ok 也可能表示业务拒绝时由调用方决定是否采用候选态。
+    pub fn try_update<T, E>(&mut self, apply: impl FnOnce(&mut Self) -> Result<T, E>) -> Result<T, E> {
+        let mut candidate = self.fork();
+        let result = apply(&mut candidate)?;
+        *self = candidate;
+        Ok(result)
+    }
+
     /// 调用方必须先完成校验/持久化，再用准备好的状态替换原状态。
     pub fn fork(&self) -> Self {
         Self {

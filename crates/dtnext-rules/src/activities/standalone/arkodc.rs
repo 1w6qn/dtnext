@@ -55,9 +55,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     if !rewarding(package, now) || !entered(state) {
         return Ok(());
     }
-    let Some(activity) = Activity::load(package, ACTIVITY_ID) else {
-        return Ok(());
-    };
+    let activity = some_or!(Activity::load(package, ACTIVITY_ID), return Ok(()));
     activity::initialize(state, package)?;
     if stage_cleared(state, &activity.entry_stage_id) {
         initialize_topic(state, &activity)?;

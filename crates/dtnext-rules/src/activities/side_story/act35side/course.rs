@@ -174,12 +174,8 @@ impl Course {
     }
 
     fn advance_mission(&mut self, activity: &Activity, products: &BTreeMap<String, i64>) -> i64 {
-        let Some(mission) = &mut self.mission else {
-            return 0;
-        };
-        let Some(task) = activity.tasks.get(&mission.id) else {
-            return 0;
-        };
+        let mission = some_or!(&mut self.mission, return 0);
+        let task = some_or!(activity.tasks.get(&mission.id), return 0);
         let [current, target] = mission.progress;
         if current >= target {
             return 0;

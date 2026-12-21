@@ -37,17 +37,13 @@ fn advance_main_stage_progress(
         Some(Value::String(current)) => current,
         _ => return Ok(false),
     };
-    let Some((next_stage, mut conditions)) = index.next_main_stage(stage_id, &current) else {
-        return Ok(false);
-    };
+    let (next_stage, mut conditions) = some_or!(index.next_main_stage(stage_id, &current), return Ok(false));
     let chapter_stage;
     if year5::chapter_stage(package, next_stage) {
         if !year5::chapter_ready(state, package, now) {
             return Ok(false);
         }
-        let Some(stage) = resolve_stage_at(package, next_stage, now) else {
-            return Ok(false);
-        };
+        let stage = some_or!(resolve_stage_at(package, next_stage, now), return Ok(false));
         chapter_stage = stage;
         conditions = &chapter_stage.unlock_conditions;
     }

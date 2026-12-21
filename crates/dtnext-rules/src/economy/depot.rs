@@ -152,9 +152,7 @@ impl VoucherTable {
         };
         let mut map = HashMap::new();
         for (item_id, entry) in &root {
-            let Some(obj) = entry.as_object() else {
-                continue;
-            };
+            let obj = some_or!(entry.as_object(), continue);
             let voucher_type = obj.field_str("voucherType")
                 .unwrap_or("CHAR_VOUCHER")
                 .to_string();
@@ -170,12 +168,8 @@ impl VoucherTable {
             let mut items = Vec::new();
             if let Some(list) = obj.field_array("itemList") {
                 for raw in list {
-                    let Some(item) = raw.as_object() else {
-                        continue;
-                    };
-                    let Some(id) = item.field_str("id") else {
-                        continue;
-                    };
+                    let item = some_or!(raw.as_object(), continue);
+                    let id = some_or!(item.field_str("id"), continue);
                     items.push(VoucherItem {
                         id: id.to_string(),
                         count: item.field_i64("count").unwrap_or(1),
@@ -297,14 +291,12 @@ fn redeem_voucher<T>(
     count: i64,
     grant: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<Option<T>> {
-    let Some(inst) = stock_instance(state, id, inst, now, count) else {
-        return Ok(None);
-    };
-    let mut next = state.fork();
-    Resource::Consumable(id, &inst).debit(&mut next, None, id, count)?;
-    let out = grant(&mut next)?;
-    *state = next;
-    Ok(Some(out))
+    let inst = some_or!(stock_instance(state, id, inst, now, count), return Ok(None));
+    state.try_update(|next| {
+        Resource::Consumable(id, &inst).debit(next, None, id, count)?;
+        let out = grant(next)?;
+        Ok(Some(out))
+    })
 }
 
 fn material_pool(package: &Package, voucher_id: &str) -> Vec<VoucherItem> {
@@ -578,19 +570,11 @@ pub fn voucher_gacha_with_items(
     if item_type_name(package, item_id).as_deref() != Some("VOUCHER_PICK") {
         return Ok(None);
     }
-    let Some(info) = pick_info(package, table, item_id, "VOUCHER_PICK") else {
-        return Ok(None);
-    };
+    let info = some_or!(pick_info(package, table, item_id, "VOUCHER_PICK"), return Ok(None));
     if info.pick_num != 1 || !in_time(info.start_ts, info.end_ts, now) {
         return Ok(None);
     }
-    let Some(pick) = info
-        .items
-        .iter()
-        .find(|item| item.id == char_id && item.ty == "CHAR")
-    else {
-        return Ok(None);
-    };
+    let pick = some_or!(info.items.iter().find(|item| item.id == char_id && item.ty == "CHAR"), return Ok(None));
     redeem_voucher(state, item_id, inst_id, now, 1, |next| {
         if pick.count == 1 && char_voucher_rules::duplicate_grants_token_only(package, item_id) {
             crate::grant::grant_rewards_with_char_granter(
@@ -701,9 +685,7 @@ pub fn use_material_voucher(
     count: i64,
     mut seed: u64,
 ) -> RuleResult<Option<GrantOutcome>> {
-    let Some(pool) = weighted_pool(package, table, id, GachaKind::Material, now) else {
-        return Ok(None);
-    };
+    let pool = some_or!(weighted_pool(package, table, id, GachaKind::Material, now), return Ok(None));
     redeem_voucher(state, id, inst, now, count, |next| {
         let picks = (0..count).map(|_| pool.draw(&mut seed));
         grant_voucher_rewards(next, package, now, picks)
@@ -719,9 +701,7 @@ pub fn use_char_voucher(
     inst: Option<&str>,
     mut seed: u64,
 ) -> RuleResult<Option<CharGetOutcome>> {
-    let Some(pool) = weighted_pool(package, table, id, GachaKind::Character, now) else {
-        return Ok(None);
-    };
+    let pool = some_or!(weighted_pool(package, table, id, GachaKind::Character, now), return Ok(None));
     redeem_voucher(state, id, inst, now, 1, |next| {
         grant_char(next, package, now, &pool.draw(&mut seed).id, "NORMAL")
     })
@@ -760,18 +740,12 @@ pub fn use_option_voucher_with_items(
     if !(1..=MAX_VOUCHER_BATCH).contains(&consume) {
         return Ok(None);
     }
-    let Some(choices) = parse_choices(choices) else {
-        return Ok(None);
-    };
-    let Some(ty) = item_type_name(package, id) else {
-        return Ok(None);
-    };
+    let choices = some_or!(parse_choices(choices), return Ok(None));
+    let ty = some_or!(item_type_name(package, id), return Ok(None));
     if !matches!(ty.as_str(), "OPTIONAL_VOUCHER_PICK" | "MATERIAL_ISSUE_VOUCHER") {
         return Ok(None);
     }
-    let Some(info) = pick_info(package, table, id, &ty) else {
-        return Ok(None);
-    };
+    let info = some_or!(pick_info(package, table, id, &ty), return Ok(None));
     if !in_time(info.start_ts, info.end_ts, now) {
         return Ok(None);
     }
@@ -785,16 +759,12 @@ pub fn use_option_voucher_with_items(
     let mut actual = 0i64;
     let mut rewards = Vec::new();
     for (choice, count) in choices {
-        let Some(pool) = info.items.iter().find(|item| item.id == choice) else {
-            return Ok(None);
-        };
+        let pool = some_or!(info.items.iter().find(|item| item.id == choice), return Ok(None));
         if count % pool.count != 0 {
             return Ok(None);
         }
         let picks = count / pool.count;
-        let Some(total) = actual.checked_add(picks) else {
-            return Ok(None);
-        };
+        let total = some_or!(actual.checked_add(picks), return Ok(None));
         actual = total;
         // 客户端以当前选择次数直接比较 limitPick；不臆造随 voucherCount 倍增。
         if let Some(limit) = info
@@ -829,9 +799,7 @@ pub fn use_full_potential(
     item_id: &str,
     char_inst_id: Option<i64>,
 ) -> RuleResult<bool> {
-    let Some(inst) = full_potential_target(state, Some(package), item_id, char_inst_id) else {
-        return Ok(false);
-    };
+    let inst = some_or!(full_potential_target(state, Some(package), item_id, char_inst_id), return Ok(false));
     let key = inst.to_string();
     let Some(char_id) = state.get(&["troop", "chars", &key]).and_then(|row| {
         row.field_str("charId")

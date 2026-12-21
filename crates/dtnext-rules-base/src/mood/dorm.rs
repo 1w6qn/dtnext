@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::*;
@@ -570,33 +571,15 @@ pub(super) fn write_dorm_projection(
     dorm: &DormInfo,
     control_global: f64,
 ) -> RuleResult {
-    let slot_key = slot_id.to_string();
-    let base = [
-        "building",
-        "rooms",
-        "DORMITORY",
-        slot_key.as_str(),
-        "buff",
-        "apCost",
-    ];
-    let all_path: Vec<&str> = base.iter().copied().chain(["all"]).collect();
-    let all_value = points_to_scale(dorm.all_bonus + control_global);
-    write_i64_if_changed(state, &all_path, all_value)?;
+    let all = ["building", "rooms", "DORMITORY", slot_id, "buff", "apCost", "all"];
+    write_i64_count(state, &all, points_to_scale(dorm.all_bonus + control_global))?;
 
-    let target_path: Vec<&str> = base.iter().copied().chain(["single", "target"]).collect();
-    let target = match dorm.single_target {
-        Some(inst) => serde_json::Value::String(inst.to_string()),
-        None => serde_json::Value::Null,
-    };
-    let current = state.get(&target_path);
-    if current.as_ref() != Some(&target) {
-        state
-            .set_value(&target_path, target)
-            .map_err(|err| RuleError::internal(err.to_string()))?;
+    let single = |field| ["building", "rooms", "DORMITORY", slot_id, "buff", "apCost", "single", field];
+    let target = dorm.single_target.map_or(Value::Null, |inst| Value::String(inst.to_string()));
+    if state.get(&single("target")).as_ref() != Some(&target) {
+        state.set_value(&single("target"), target)?;
     }
-
-    let value_path: Vec<&str> = base.iter().copied().chain(["single", "value"]).collect();
-    write_i64_if_changed(state, &value_path, points_to_scale(dorm.single_bonus))?;
+    write_i64_count(state, &single("value"), points_to_scale(dorm.single_bonus))?;
     Ok(())
 }
 
@@ -606,14 +589,8 @@ pub fn apply_dorm_mood_exchange(
     package: Option<&Package>,
     room_slot_id: &str,
 ) -> RuleResult<usize> {
-    let Some(package) = package else {
-        return Ok(0);
-    };
-    let ids: Vec<i64> = state
-        .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
-        .and_then(|value| value.as_array().cloned())
-        .map(|ids| ids.iter().filter_map(|id| id.as_i64()).collect())
-        .unwrap_or_default();
+    let package = some_or!(package, return Ok(0));
+    let ids = crate::room::current_assignment(state, room_slot_id);
     if ids.len() < 2 {
         return Ok(0);
     }
@@ -642,14 +619,8 @@ pub fn exchange_dorm_pair(
     if my_ap < MAX_AP as f64 {
         return Ok(false);
     }
-    let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
-        return Ok(false);
-    };
-    let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-    let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
-    let active = active_buffs_with_slot_selection(
-        package, &char_id, level, phase, "DORMITORY", false, highest_per_slot,
-    );
+    let Some(operator) = Operator::read(state, &key) else { return Ok(false) };
+    let active = operator.buffs(package, "DORMITORY", false, highest_per_slot);
     if !active
         .iter()
         .any(|buff| buff.buff_id.starts_with("dorm_exchangeAp"))
@@ -821,9 +792,7 @@ pub(super) fn dorm_bonuses(
             let key = inst.to_string();
             let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             aps.push((inst, ap));
-            let Some(buffs) = active.get(&inst) else {
-                continue;
-            };
+            let buffs = some_or!(active.get(&inst), continue);
             let split = split_dorm_buffs(
                 buffs,
                 dorm_scope_fix.then_some(package),
@@ -929,9 +898,7 @@ pub(super) fn dorm_bonuses(
         }
         let mut point_extra = 0.0_f64;
         for inst in info.members.iter().copied() {
-            let Some(buffs) = active.get(&inst) else {
-                continue;
-            };
+            let buffs = some_or!(active.get(&inst), continue);
             for buff in buffs {
                 if let Some(rate) = dorm_resource_point_rate(&buff.description, resource_pool) {
                     point_extra = point_extra.max(rate);

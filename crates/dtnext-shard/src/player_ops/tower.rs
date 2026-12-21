@@ -179,9 +179,7 @@ impl ShardWorker {
             let before = dtnext_rules::tower::UnlockSnapshot::capture(&mut player.player);
             let mut reply = action(player, package)?;
             let messages = before.after(&mut player.player);
-            if !messages.is_empty() {
-                reply.bytes = crate::response_push::attach(&reply.bytes, messages, false)?.into();
-            }
+            reply.attach_pushes(messages, false)?;
             Ok(reply)
         })
     }

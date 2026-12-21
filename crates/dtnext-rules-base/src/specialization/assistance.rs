@@ -54,17 +54,13 @@ pub(crate) fn accrue_assistance(
     room: &Value,
     (from, through): (f64, f64),
 ) -> RuleResult {
-    let Some(enabled_at) = TRAINING_ASSIST.enabled_at(state) else {
-        return Ok(());
-    };
+    let enabled_at = some_or!(TRAINING_ASSIST.enabled_at(state), return Ok(()));
     let elapsed = through - from.max(enabled_at as f64);
     if elapsed <= 0.0 {
         return Ok(());
     }
     let previous = ext_read::<Assistance>(state, &path(slot))?;
-    let Some((trainer, trainee)) = pair(state, slot, room) else {
-        return clear(state, slot);
-    };
+    let (trainer, trainee) = some_or!(pair(state, slot, room), return clear(state, slot));
     let same = previous.filter(|saved| (saved.trainer, saved.trainee) == (trainer, trainee));
     if same.is_some_and(|saved| saved.seconds >= QUALIFY_SECONDS) {
         return Ok(());

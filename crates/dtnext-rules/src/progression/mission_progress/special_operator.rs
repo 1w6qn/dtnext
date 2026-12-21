@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::mission::stage_complete_times;
 use dtnext_rules_core::tables::{RLV2_TABLE, SPECIAL_OPERATOR_TABLE};
@@ -13,9 +14,7 @@ fn weekly_board_stage(pkg: &Package) -> Option<&str> {
 }
 
 pub(super) fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bool {
-    let Some(stage_id) = weekly_board_stage(pkg) else {
-        return true;
-    };
+    let stage_id = some_or!(weekly_board_stage(pkg), return true);
     stage_cleared(state, stage_id) || stage_complete_times(state, stage_id) > 0
 }
 
@@ -135,9 +134,7 @@ pub(super) fn seed_special_operator_weekly(
         if state.contains(&path) {
             continue;
         }
-        let Some(meta) = meta_of(pkg, &id) else {
-            continue;
-        };
+        let meta = some_or!(meta_of(pkg, &id), continue);
         state.set_value(&path, seed_node(&meta))?;
         touched += 1;
     }

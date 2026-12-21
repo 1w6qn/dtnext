@@ -15,15 +15,7 @@ pub(crate) fn refresh_act24side_missions(
     if !is_edition(id) || !crate::act24side::entered(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
-    for mission in &missions {
-        if activity_reward_window_open(state, pkg, now, mission, &group) {
-            update_mission(state, pkg, mission, None)?;
-        }
-    }
-    Ok(())
+    stage_records::refresh_rewarding(state, pkg, now, id, |state, meta| update_mission(state, pkg, meta, None))
 }
 
 pub(crate) fn record_act24side_battle(
@@ -64,30 +56,14 @@ pub(crate) fn update_mission(
             (target_of(meta), saved.saturating_add(i64::from(passed)))
         }
         ("ActivityCoinGain", "0") if param_at(meta, 1) == meta.mission_group => {
-            let material = param_at(meta, 3);
-            let gained = state
-                .get_i64_or_zero(&[
-                    "dnExt",
-                    "act24side",
-                    &meta.mission_group,
-                    "gained",
-                    material,
-                ]);
+            let gained = state.get_i64_or_zero(&[
+                "dnExt", "act24side", &meta.mission_group, "gained", param_at(meta, 3),
+            ]);
             (int_or(param_at(meta, 2), 0), saved.max(gained))
         }
         ("CompleteStageCondition", "8") => {
             let reached = battle.is_some_and(|battle| {
-                if battle.rank < int_or(param_at(meta, 1), 2) || battle.stage != param_at(meta, 2) {
-                    return false;
-                }
-                let threshold = int_or(param_at(meta, 5), 0);
-                threshold > 0
-                    && activity_battle_event_count(
-                        battle.extra_info,
-                        battle.enemy_stats,
-                        param_at(meta, 3),
-                        param_at(meta, 4),
-                    ) >= threshold
+                stage_records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
             });
             (1, saved.max(i64::from(reached)))
         }
@@ -112,11 +88,8 @@ pub(crate) fn update_mission(
             (int_or(param_at(meta, 4), 0), saved.saturating_add(count))
         }
         ("StageWithCondition", "4") => {
-            let count = battle
-                .filter(|battle| battle.rank >= 2 && stage_matches(param_at(meta, 1), battle.stage))
-                .map_or(0, |battle| {
-                    simple_count(battle.extra_info, param_at(meta, 2))
-                });
+            let count = qualifying_stage(meta, battle)
+                .map_or(0, |battle| simple_count(battle.extra_info, param_at(meta, 2)));
             (int_or(param_at(meta, 3), 0), saved.saturating_add(count))
         }
         _ => return Ok(false),

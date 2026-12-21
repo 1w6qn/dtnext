@@ -4,11 +4,10 @@ use dtnext_rules_core::activity::story_collection::legacy::{
 };
 use dtnext_rules_core::activity::story_collection::{legacy_detail as detail, LEGACY_IDS};
 use dtnext_rules_core::activity::window::ActivityPeriod;
-use dtnext_rules_core::stage::StandardBattleStage;
+use super::{DropRound, Drops, COMPLETE_STATE};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
 const CLEAR: i64 = 2;
-const COMPLETE: i64 = 3;
 const NEW_STORY: i64 = 1;
 const READ_STORY: i64 = 2;
 
@@ -149,21 +148,14 @@ pub fn finish_story(
     Ok(())
 }
 
-pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    victory: i64,
-    ap_charged: i64,
-    first: &mut Vec<RewardBundle>,
-    unusual: &mut Vec<RewardBundle>,
-    additional: &mut Vec<RewardBundle>,
-) -> bool {
-    let before = first.len() + unusual.len() + additional.len();
-    first.retain(|item| currency_activity(&item.id).is_none());
-    unusual.retain(|item| currency_activity(&item.id).is_none());
-    additional.retain(|item| currency_activity(&item.id).is_none());
-    let mut changed = first.len() + unusual.len() + additional.len() != before;
+pub(super) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) -> bool {
+    let DropRound { package, stage, started_at, rank: victory, ap_charged, .. } = round;
+    let mut changed = false;
+    for items in [&mut drops.first, &mut drops.unusual, &mut drops.additional] {
+        let before = items.len();
+        items.retain(|item| currency_activity(&item.id).is_none());
+        changed |= items.len() != before;
+    }
     if ap_charged <= 0 || victory < CLEAR || stage.is_campaign() {
         return changed;
     }
@@ -178,51 +170,25 @@ pub(crate) fn adjust_drops(
         if !ActivityPeriod::Play.is_open_with_positive_start(package, id, started_at) {
             continue;
         }
-        let Some(activity) = detail(package, id) else {
-            continue;
-        };
-        let Some(currency) = activity.table("TokenItem").and_then(|item| item.str("Id")) else {
-            continue;
-        };
+        let activity = some_or!(detail(package, id), continue);
+        let currency = some_or!(activity.table("TokenItem").and_then(|item| item.str("Id")), continue);
         let own_stage =
             activity.records("StageInfo").position(|row| row.str("StageId") == Some(normal));
-        let eligible = if let Some(index) = own_stage {
-            if victory == COMPLETE && stage.first_rewards.iter().any(|item| item.id == currency) {
+        if let Some(index) = own_stage {
+            if victory == COMPLETE_STATE && stage.first_rewards.iter().any(|item| item.id == currency) {
                 // 同时期首通只保留掉落类别。数量按最邻近的微型故事集同档关卡推定。
                 let amount = [20, 20, 30, 30, 40, 40, 50, 50]
                     .get(index)
                     .copied()
                     .unwrap_or(0);
                 if amount > 0 {
-                    first.push(RewardBundle::new(currency, amount, "ACTIVITY_ITEM"));
+                    drops.first.push(RewardBundle::new(currency, amount, "ACTIVITY_ITEM"));
                     changed = true;
                 }
             }
-            stage
-                .drop_entries
-                .iter()
-                .any(|entry| entry.drop_type == 3 && entry.item_id == currency)
-        } else {
-            activity.list("ExtraDropZones").is_some_and(|zones| {
-                (0..zones.len()).any(|index| zones.str(index) == Some(stage.zone_id.as_str()))
-            })
-        };
-        if hard || !eligible {
-            continue;
         }
-        let count = if victory == COMPLETE {
-            ap_charged
-        } else {
-            ap_charged / 2
-        };
-        if count > 0 {
-            let rewards = if own_stage.is_some() {
-                &mut *unusual
-            } else {
-                &mut *additional
-            };
-            rewards.push(RewardBundle::new(currency, count, "ACTIVITY_ITEM"));
-            changed = true;
+        if !hard {
+            changed |= super::grant_token(round, drops, currency, own_stage.is_some(), activity.list("ExtraDropZones"));
         }
     }
     changed
@@ -236,9 +202,7 @@ pub(crate) fn battle_favor(
     if stage_id.starts_with("camp_") {
         return Vec::new();
     }
-    let Some(package) = package else {
-        return Vec::new();
-    };
+    let package = some_or!(package, return Vec::new());
     let mut chars = Vec::new();
     if ActivityPeriod::Play.is_open_with_positive_start(package, "act4d0", started_at) {
         chars.extend([

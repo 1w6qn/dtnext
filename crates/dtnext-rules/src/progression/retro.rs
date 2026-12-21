@@ -115,9 +115,7 @@ fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> i6
     if progress < 2 {
         return 0;
     }
-    let Some(stage) = package.record(RETRO_TABLE, "StageList", stage_id) else {
-        return 0;
-    };
+    let stage = some_or!(package.record(RETRO_TABLE, "StageList", stage_id), return 0);
     if stage.bool("IsStoryOnly").unwrap_or(false)
         || stage.i64_or_zero("AppearanceStyle") == 3
     {
@@ -161,9 +159,7 @@ fn trail_reward(
 
 fn trail_stages(package: &Package, retro_id: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let Some(record) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id) else {
-        return out;
-    };
+    let record = some_or!(package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id), return out);
     if let Some(list) = record.list("StageList") {
         for i in 0..list.len() {
             if let Some(stage) = list.str(i) {
@@ -219,12 +215,8 @@ fn trail_reward_bundles(
             };
             let mut bundles = Vec::new();
             for index in 0..list.len() {
-                let Some(item) = list.table(index) else {
-                    return Vec::new();
-                };
-                let Some(id) = item.str("Id") else {
-                    return Vec::new();
-                };
+                let item = some_or!(list.table(index), return Vec::new());
+                let id = some_or!(item.str("Id"), return Vec::new());
                 let Some(ty) = item
                     .i64("Type")
                     .and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
@@ -282,9 +274,7 @@ pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, 
                     let Some(id) = item.nonempty_str("Id") else { return false; };
                     if item.i64("Type").and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
                         != Some("FURN") { return false; }
-                    let Some(count) = item.i64("Count").filter(|count| *count > 0) else {
-                        return false;
-                    };
+                    let count = some_or!(item.i64("Count").filter(|count| *count > 0), return false);
                     let target = count.saturating_mul(reward.count).min(9999);
                     let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
                     target > 0 && state.get_i64(&["building", "furniture", id, "count"])

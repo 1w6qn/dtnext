@@ -26,25 +26,6 @@ pub(super) fn task_rewards(pkg: &Package, meta: &MissionDef) -> RuleResult<Vec<R
     Ok(rewards)
 }
 
-pub(super) fn confirm(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    claim: ActivityClaim<'_>,
-) -> RuleResult<MissionOutcome> {
-    if let ActivityClaim::Group(group_id) = claim {
-        return if group_id == ID {
-            confirm_group(state, pkg, now)
-        } else {
-            Ok(MissionOutcome::default())
-        };
-    }
-    if !reward_open(pkg, now) {
-        return Ok(MissionOutcome::default());
-    }
-    confirm_activity_ids(state, pkg, now, ID, claim, DuplicateIds::Keep)
-}
-
 pub(super) fn confirm_group(
     state: &mut PlayerState,
     pkg: &Package,

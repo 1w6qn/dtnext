@@ -13,7 +13,7 @@ const FRAGMENT: &[&str] = &["rlv2", "current", "module", "fragment"];
 const TINMAN: &str = "char_4151_tinman";
 
 pub(in crate::rlv2) fn table(pkg: &Package) -> Option<Record<'_>> {
-    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
+    pkg.rogue_module(THEME)?
         .table("Fragment")
 }
 
@@ -298,9 +298,7 @@ pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) 
     let tinman_talent = current["game"]["theme"].as_str() == Some(THEME);
     if let Some(chars) = current["troop"]["chars"].as_object() {
         for (index, char) in chars {
-            let Some(id) = char["charId"].as_str() else {
-                continue;
-            };
+            let id = some_or!(char["charId"].as_str(), continue);
             let tier = pkg
                 .record(dtnext_rules_core::character::CHARACTER_TABLE, dtnext_rules_core::character::CHARS_CONTAINER, id)
                 .and_then(|row| row.i64("Rarity"))
@@ -488,7 +486,7 @@ pub(in crate::rlv2) fn resolve_exchange(
     let next = if let Some(instance) = choice.filter(|id| !leave && !id.is_empty()) {
         let id = current["inventory"]["relic"][instance]["id"].as_str()
             .or_bad_request("待交换收藏品不存在")?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题数据")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("缺少萨卡兹主题数据")?;
         let tier = detail.dict_record("Items", id)
             .filter(|row| row.bool("CanSacrifice") == Some(true) && row.i64("Type") == Some(9))
             .and_then(|row| row.i64("Rarity")).filter(|tier| (2..=4).contains(tier))
@@ -559,7 +557,7 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
     current: &Value,
     rarities: std::ops::RangeInclusive<i64>,
 ) -> RuleResult<Vec<&'a str>> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
+    let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let rows = detail.list("Items").or_bad_request("缺少主题物品表")?;
     Ok(dtnext_data::record::key_values(Some(rows))
         .filter_map(|(id, item)| {
@@ -587,9 +585,7 @@ fn alchemy_items(
     let ids = [first?, second?];
     if let Some(formulas) = table.list("AlchemyFormulaData") {
         for row in formulas.records().filter_map(|entry| entry.table("Value")) {
-            let Some(ingredients) = row.list("FragmentIds") else {
-                continue;
-            };
+            let ingredients = some_or!(row.list("FragmentIds"), continue);
             let pair = [ingredients.str(0), ingredients.str(1)];
             let actual = ids.map(Some);
             if pair == actual || pair == [actual[1], actual[0]] {
@@ -619,9 +615,7 @@ fn alchemy_items(
     let row = recipes.records()
         .filter_map(|entry| entry.table("Value"))
         .find(|row| {
-            let Some(kinds) = row.list("FragmentTypeList") else {
-                return false;
-            };
+            let kinds = some_or!(row.list("FragmentTypeList"), return false);
             let pair = [kinds.i64(0).unwrap_or(0), kinds.i64(1).unwrap_or(0)];
             row.i64_or_zero("FragmentSquareSum") == threshold
                 && (pair == types || pair == [types[1], types[0]])
@@ -699,12 +693,10 @@ pub fn alchemy(
     indices: &[String],
 ) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
-    if current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY") {
-        return Err(RuleError::bad_request("当前没有去伪存真事件"));
-    }
+    RuleError::reject_if(current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY"), "当前没有去伪存真事件")?;
     if leave {
         crate::ext::ext_remove(state, &["rlv2", "run", "sarkaz", "philosophyBlocked"])?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
+        let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
         let mut player = current["player"].clone();
         let event = player["pending"]
             .as_array_mut()
@@ -775,15 +767,13 @@ pub fn alchemy_reward(
     index: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
-    if current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY_REWARD") {
-        return Err(RuleError::bad_request("当前没有待领取的解读结果"));
-    }
+    RuleError::reject_if(current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY_REWARD"), "当前没有待领取的解读结果")?;
     let item = usize::try_from(index)
         .ok()
         .and_then(|index| {
             current["player"]["pending"][0]["content"]["alchemyReward"]["items"].get(index)
         }).cloned().or_bad_request("解读奖励序号无效")?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
+    let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let mut player = current["player"].take();
     let pending = player["pending"].as_array_mut().expect("validated pending");
     pending.remove(0);
@@ -914,7 +904,7 @@ pub(in crate::rlv2) fn on_floor(
     floor: i64,
     now: i64,
 ) -> RuleResult {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题数据")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("缺少萨卡兹主题数据")?;
     super::super::sarkaz_relics::floor_rewards(state, pkg, &detail, current, player, floor, now)
 }
 

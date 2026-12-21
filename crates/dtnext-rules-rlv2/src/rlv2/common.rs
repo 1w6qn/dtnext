@@ -1,3 +1,4 @@
+use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 
 pub(super) trait RunState {
@@ -34,16 +35,6 @@ impl RunState for PlayerState {
     }
 }
 
-pub(super) fn transaction<T>(
-    state: &mut PlayerState,
-    apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
-) -> RuleResult<T> {
-    let mut candidate = state.fork();
-    let outcome = apply(&mut candidate)?;
-    *state = candidate;
-    Ok(outcome)
-}
-
 pub(super) fn refresh_missions(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     super::sami_modes::refresh_investigation_tasks(state, pkg)?;
     super::jiyuan_progress::update_challenge(state, pkg)?;
@@ -55,7 +46,7 @@ pub(super) fn resolve_event<T>(
     pkg: &Package,
     apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<T> {
-    transaction(state, |candidate| {
+    state.try_update(|candidate| {
         let result = apply(candidate)?;
         refresh_missions(candidate, pkg)?;
         Ok(result)
@@ -92,11 +83,9 @@ pub(super) fn current_theme(state: &mut PlayerState) -> Option<String> {
 }
 
 pub(super) fn topic_open(state: &mut PlayerState, pkg: &Package, theme: &str, now: i64) -> bool {
-    let stage = pkg
-        .root_record(super::RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    let stage = pkg.rogue_root()
         .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"));
-    stage.is_some_and(|stage| dtnext_rules_core::activity::stage_cleared(state, stage)) && pkg
-        .record(super::RLV2_TABLE, "Topics", theme)
+    stage.is_some_and(|stage| dtnext_rules_core::activity::stage_cleared(state, stage)) && pkg.rogue_topic(theme)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| now >= start)
 }
@@ -168,7 +157,7 @@ pub(super) fn require_theme(state: &mut PlayerState) -> RuleResult<String> {
 }
 
 pub(super) fn theme_detail<'a>(pkg: &'a Package, theme: &str) -> RuleResult<Record<'a>> {
-    pkg.record(super::RLV2_TABLE, super::RLV2_DETAILS, theme)
+    pkg.rogue_detail(theme)
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))
 }
 

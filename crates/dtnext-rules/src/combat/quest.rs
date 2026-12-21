@@ -56,13 +56,13 @@ fn apply_squad_formation(
             .map(|slot| slot.as_ref().map(slot_json).unwrap_or(Value::Null))
             .collect(),
     );
-    let mut draft = state.fork();
-    draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
-    if let Some(package) = package {
-        dtnext_rules_core::mission::on_squad_formation(&mut draft, package, slots)?;
-    }
-    *state = draft;
-    Ok(true)
+    state.try_update(|draft| {
+        draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
+        if let Some(package) = package {
+            dtnext_rules_core::mission::on_squad_formation(draft, package, slots)?;
+        }
+        Ok(true)
+    })
 }
 
 pub fn change_squad_name(
@@ -85,16 +85,16 @@ fn apply_squad_name(
     if state.get(&["troop", "squads", key.as_str()]).is_none() {
         return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
     }
-    let mut draft = state.fork();
-    let changed = draft.set_value(
-        &["troop", "squads", key.as_str(), "name"],
-        Value::String(name.to_string()),
-    )?;
-    if let Some(package) = package {
-        dtnext_rules_core::mission::on_change_squad_name(&mut draft, package)?;
-    }
-    *state = draft;
-    Ok(changed)
+    state.try_update(|draft| {
+        let changed = draft.set_value(
+            &["troop", "squads", key.as_str(), "name"],
+            Value::String(name.to_string()),
+        )?;
+        if let Some(package) = package {
+            dtnext_rules_core::mission::on_change_squad_name(draft, package)?;
+        }
+        Ok(changed)
+    })
 }
 
 fn stage_record<'a>(package: &'a Package, stage_id: &str) -> Option<Record<'a>> {
@@ -146,13 +146,13 @@ pub fn unlock_hide_stage(
             })
         });
     RuleError::reject_if(!complete, "隐藏关任务尚未全部完成")?;
-    let mut draft = state.fork();
-    draft.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?;
-    if crate::act19side::stage_belongs(stage_id) {
-        crate::act19side::seed_stage_entries(&mut draft, package, now)?;
-    }
-    *state = draft;
-    Ok(true)
+    state.try_update(|draft| {
+        draft.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?;
+        if crate::act19side::stage_belongs(stage_id) {
+            crate::act19side::seed_stage_entries(draft, package, now)?;
+        }
+        Ok(true)
+    })
 }
 
 fn item_table_type(package: &Package, item_id: &str) -> Option<String> {
@@ -178,9 +178,7 @@ fn bundle_from_record(package: &Package, record: &Record) -> Option<RewardBundle
 
 /// 主线记录奖励须完整解析；空展示档位不发奖，坏奖励不允许部分领取后写标记。
 fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Option<Vec<RewardBundle>> {
-    let Some(list) = list else {
-        return Some(Vec::new());
-    };
+    let list = some_or!(list, return Some(Vec::new()));
     let mut out = Vec::new();
     for index in 0..list.len() {
         let record = list.table(index)?;
@@ -197,9 +195,7 @@ const STORY_FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 
 // spst_* 特殊关的奖励由 getCowLevelReward 发放，缺少 DisplayDetailRewards 时不得补发源石。
 fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundle> {
-    let Some(record) = crate::battle::stage_record_at(package, stage_id, now) else {
-        return Vec::new();
-    };
+    let record = some_or!(crate::battle::stage_record_at(package, stage_id, now), return Vec::new());
     let Some(detail) = record
         .table("StageDropInfo")
         .and_then(|info| info.list("DisplayDetailRewards"))
@@ -371,9 +367,7 @@ pub fn cow_level_reward(
     now: i64,
     stage_id: &str,
 ) -> RuleResult<Vec<GrantedItem>> {
-    let Some(package) = package else {
-        return Ok(Vec::new());
-    };
+    let package = some_or!(package, return Ok(Vec::new()));
     if crate::mainss::is_special_story(package, stage_id)
         && (crate::mainss::stage_open(package, stage_id, now) != Some(true)
             || !crate::mainss::player_stage_open(state, package, stage_id, now))
@@ -389,23 +383,13 @@ pub fn cow_level_reward(
     if unlocked <= 0 || rewarded > 0 {
         return Ok(Vec::new());
     }
-    let Some(record) = stage_record(package, stage_id) else {
-        return Ok(Vec::new());
-    };
-    let Some(extra_info) = record.list("S_extraInfo") else {
-        return Ok(Vec::new());
-    };
-    let Some(first) = extra_info.table(0) else {
-        return Ok(Vec::new());
-    };
-    let Some(reward_list) = first.list("Rewards") else {
-        return Ok(Vec::new());
-    };
+    let record = some_or!(stage_record(package, stage_id), return Ok(Vec::new()));
+    let extra_info = some_or!(record.list("S_extraInfo"), return Ok(Vec::new()));
+    let first = some_or!(extra_info.table(0), return Ok(Vec::new()));
+    let reward_list = some_or!(first.list("Rewards"), return Ok(Vec::new()));
     let mut rewards = Vec::with_capacity(reward_list.len());
     for index in 0..reward_list.len() {
-        let Some(bundle) = reward_list.table(index) else {
-            return Ok(Vec::new());
-        };
+        let bundle = some_or!(reward_list.table(index), return Ok(Vec::new()));
         let id = bundle.str("Id").unwrap_or("").to_string();
         if id.is_empty() {
             return Ok(Vec::new());
@@ -481,23 +465,17 @@ fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_i
         return false;
     };
     for index in 0..meta.len() {
-        let Some(entry) = meta.table(index) else {
-            return false;
-        };
+        let entry = some_or!(meta.table(index), return false);
         if entry.str("Key") != Some(stage_id) {
             continue;
         }
-        let Some(def) = entry.table("Value") else {
-            return false;
-        };
+        let def = some_or!(entry.table("Value"), return false);
         if def.str("RecordStageId") != Some(stage_id)
             || def.str("MissionId").unwrap_or("").is_empty()
         {
             return false;
         }
-        let Some(mission) = state.get(&["mainline", "additionalMission", stage_id]) else {
-            return false;
-        };
+        let mission = some_or!(state.get(&["mainline", "additionalMission", stage_id]), return false);
         let target = mission
             .get("process")
             .and_then(|process| process.get("target"))
@@ -521,9 +499,7 @@ pub fn mainline_record_rewards(
     now: i64,
     stage_ids: &[String],
 ) -> RuleResult<GrantOutcome> {
-    let Some(package) = package else {
-        return Ok(GrantOutcome::default());
-    };
+    let package = some_or!(package, return Ok(GrantOutcome::default()));
     let mut requested = HashSet::new();
     let mut granted = GrantOutcome::default();
     let mut draft = state.fork();
@@ -532,27 +508,17 @@ pub fn mainline_record_rewards(
         {
             continue;
         }
-        let Some(record) = stage_record(package, stage_id) else {
-            continue;
-        };
-        let Some(zone_id) = record.str("ZoneId") else {
-            continue;
-        };
+        let record = some_or!(stage_record(package, stage_id), continue);
+        let zone_id = some_or!(record.str("ZoneId"), continue);
         if zone_id.is_empty() || !mainline_record_available(state, package, stage_id) {
             continue;
         }
-        let Some(grouped) = package.record(ZONE_TABLE, ZONE_RECORD_CONTAINER, zone_id) else {
-            continue;
-        };
-        let Some(records) = grouped.list("Records") else {
-            continue;
-        };
+        let grouped = some_or!(package.record(ZONE_TABLE, ZONE_RECORD_CONTAINER, zone_id), continue);
+        let records = some_or!(grouped.list("Records"), continue);
         let mut rewards = Vec::new();
         let mut resolvable = true;
         for node in records.records() {
-            let Some(entries) = node.list("Rewards") else {
-                continue;
-            };
+            let entries = some_or!(node.list("Rewards"), continue);
             for entry in entries.records() {
                 if entry.str("BindStageId") != Some(stage_id.as_str()) {
                     continue;
@@ -615,9 +581,7 @@ pub fn mainline_cache(
 }
 
 pub fn squad_operator_ids(state: &mut PlayerState, squad_id: Option<&str>) -> RuleResult<Vec<String>> {
-    let Some(id) = squad_id.filter(|id| !id.is_empty() && *id != "-1") else {
-        return Ok(Vec::new());
-    };
+    let id = some_or!(squad_id.filter(|id| !id.is_empty() && *id != "-1"), return Ok(Vec::new()));
     let id = id.parse::<u32>().map_err(|_| RuleError::bad_request("编队编号无效"))?;
     // 模式编队可能由客户端提供额外过滤；本接口只排除普通编队中已知的干员。
     let id = id.to_string();
@@ -626,9 +590,7 @@ pub fn squad_operator_ids(state: &mut PlayerState, squad_id: Option<&str>) -> Ru
     };
     let mut excluded = Vec::new();
     for slot in slots {
-        let Some(instance) = slot.field_i64("charInstId") else {
-            continue;
-        };
+        let instance = some_or!(slot.field_i64("charInstId"), continue);
         let instance = instance.to_string();
         if let Some(Value::String(id)) = state.get(&["troop", "chars", &instance, "charId"]) {
             excluded.push(id);

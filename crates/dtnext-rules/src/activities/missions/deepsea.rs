@@ -47,12 +47,8 @@ pub(crate) fn deepsea_mission_ready(
     activity_id: &str,
     mission_id: &str,
 ) -> bool {
-    let Some(group_id) = deepsea_mission_group(activity_id) else {
-        return false;
-    };
-    let Some(meta) = activity_mission(pkg, mission_id) else {
-        return false;
-    };
+    let group_id = some_or!(deepsea_mission_group(activity_id), return false);
+    let meta = some_or!(activity_mission(pkg, mission_id), return false);
     if meta.mission_group != group_id || !conditions_met(state, pkg, &meta) {
         return false;
     }
@@ -68,9 +64,7 @@ fn update_deepsea_missions(
     activity_id: &str,
     mut advance: impl FnMut(&MissionDef) -> i64,
 ) -> RuleResult<usize> {
-    let Some(group_id) = deepsea_mission_group(activity_id) else {
-        return Ok(0);
-    };
+    let group_id = some_or!(deepsea_mission_group(activity_id), return Ok(0));
     let in_window = if activity_id == DEEPSEA_RETRO {
         pkg.record(RETRO_TABLE, RETRO_ACT_LIST, activity_id)
             .and_then(|act| act.i64("StartTime"))
@@ -85,17 +79,13 @@ fn update_deepsea_missions(
     if !in_window {
         return Ok(0);
     }
-    let Some(group) = activity_group(pkg, group_id) else {
-        return Ok(0);
-    };
+    let group = some_or!(activity_group(pkg, group_id), return Ok(0));
     if !group_unlocked(state, &group) {
         return Ok(0);
     }
     let mut touched = 0;
     for row in group_mission_rows(pkg, group_id) {
-        let Some(id) = row.str("Id") else {
-            continue;
-        };
+        let id = some_or!(row.str("Id"), continue);
         if !group.mission_ids.iter().any(|mission_id| mission_id == id)
             || state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED
         {
@@ -108,9 +98,7 @@ fn update_deepsea_missions(
         {
             continue;
         }
-        let Some(target) = deepsea_mission_target(&meta) else {
-            continue;
-        };
+        let target = some_or!(deepsea_mission_target(&meta), continue);
         let current = saved_value(state, &meta);
         let value = if meta.template == "CompleteAnyStage" {
             current.max(stage_progress(state, &meta))
@@ -159,9 +147,7 @@ pub(crate) fn on_deepsea_coin_gain(
 }
 
 pub(super) fn activity_stage_condition(meta: &MissionDef, extra_info: &Value) -> bool {
-    let Some(info) = extra_info.as_object() else {
-        return false;
-    };
+    let info = some_or!(extra_info.as_object(), return false);
     let param = |index| param_at(meta, index);
     let limit = |index| param(index).parse::<i64>().ok().filter(|value| *value >= 0);
     let sum_matching = |stat: &str| {

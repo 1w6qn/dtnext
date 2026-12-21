@@ -4,8 +4,8 @@ use super::super::*;
 const THEME: &str = "rogue_3";
 const PURIFY: &str = "rogue_3_chaos_purify";
 
-fn module(pkg: &Package) -> Option<Record<'_>> {
-    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)
+fn chaos_data(pkg: &Package) -> Option<Record<'_>> {
+    pkg.rogue_module(THEME)?.table("Chaos")
 }
 
 fn grade(current: &Value) -> i64 {
@@ -41,8 +41,7 @@ fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64, predefined: Option<&
 }
 
 pub(in crate::rlv2) fn initial_threshold(pkg: &Package, mode: &str, grade: i64, predefined: Option<&str>) -> i64 {
-    module(pkg)
-        .and_then(|module| module.table("Chaos"))
+    chaos_data(pkg)
         .and_then(|chaos| chaos_ranges(&chaos, mode, grade, predefined))
         .and_then(|rows| rows.first().map(|row| row.2))
         .unwrap_or(4)
@@ -55,9 +54,7 @@ struct Paradigm<'a> {
 }
 
 fn paradigms<'a>(chaos: &Record<'a>) -> Vec<Paradigm<'a>> {
-    let Some(rows) = chaos.list("ChaosDatas") else {
-        return Vec::new();
-    };
+    let rows = some_or!(chaos.list("ChaosDatas"), return Vec::new());
     (0..rows.len())
         .filter_map(|i| {
             let entry = rows.table(i)?;
@@ -116,25 +113,16 @@ fn next_paradigm<'a>(
 }
 
 pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
-    let Some(data) = module(pkg).and_then(|module| module.table("Chaos")) else {
-        return;
-    };
+    let data = some_or!(chaos_data(pkg), return);
     let mode = current["game"]["mode"].str_or_empty();
-    let Some(ranges) = chaos_ranges(&data, mode, grade(current), current["game"]["predefined"].as_str()) else {
-        return;
-    };
+    let ranges = some_or!(chaos_ranges(&data, mode, grade(current), current["game"]["predefined"].as_str()), return);
     let slots = data
         .table("ModuleConsts")
         .and_then(|c| c.i64("MaxChaosSlot"))
         .unwrap_or(4);
     let data = paradigms(&data);
     let mut rng = rng_for(current, &format!("chaos|{delta}"));
-    let Some(chaos) = current
-        .pointer_mut("/module/chaos")
-        .filter(|c| c.is_object())
-    else {
-        return;
-    };
+    let chaos = some_or!(current.pointer_mut("/module/chaos").filter(|c| c.is_object()), return);
     let before = chaos["value"].i64_or_zero().max(0);
     let value = before.saturating_add(delta).max(0);
     let previous_level = chaos["level"].i64_or_zero()
@@ -152,10 +140,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     let mut predict = chaos["predict"].str_or_empty().to_owned();
     let mut changed = Vec::new();
     for _ in previous_level..level {
-        let Some((index, id)) = next_paradigm(&data, &list, slots as usize, &predict, &mut rng)
-        else {
-            break;
-        };
+        let (index, id) = some_or!(next_paradigm(&data, &list, slots as usize, &predict, &mut rng), break);
         match index {
             Some(index) => list[index] = id.to_owned(),
             None => list.push(id.to_owned()),
@@ -224,13 +209,9 @@ pub(in crate::rlv2) fn growth_reward(
 }
 
 pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i64) {
-    let Some(chaos) = module(pkg).and_then(|module| module.table("Chaos")) else {
-        return;
-    };
+    let chaos = some_or!(chaos_data(pkg), return);
     let mode = current["game"]["mode"].str_or_empty();
-    let Some(ranges) = chaos_ranges(&chaos, mode, grade(current), current["game"]["predefined"].as_str()) else {
-        return;
-    };
+    let ranges = some_or!(chaos_ranges(&chaos, mode, grade(current), current["game"]["predefined"].as_str()), return);
     let chaos = &current["module"]["chaos"];
     let level = chaos["level"].i64_or_zero();
     let value = chaos["value"].i64_or_zero();
@@ -312,7 +293,7 @@ fn has_paradigm(current: &Value, id: &str) -> bool {
 }
 
 pub(in crate::rlv2) fn random_totem(current: &Value, pkg: &Package, salt: &str) -> Option<String> {
-    let data = module(pkg)?.table("TotemBuff")?.list("TotemBuffDatas")?;
+    let data = pkg.rogue_module(THEME)?.table("TotemBuff")?.list("TotemBuffDatas")?;
     let options: Vec<_> = (0..data.len())
         .filter_map(|i| {
             let entry = data.table(i)?;
@@ -334,7 +315,7 @@ pub(in crate::rlv2) fn totem_affix(current: &Value, pkg: &Package, index: &str) 
     if rng.next_f64() >= chance {
         return None;
     }
-    let data = module(pkg)?.table("TotemBuff")?.list("SubBuffs")?;
+    let data = pkg.rogue_module(THEME)?.table("TotemBuff")?.list("SubBuffs")?;
     let ids: Vec<_> = (0..data.len())
         .filter_map(|i| data.table(i)?.str("Key"))
         .collect();
@@ -384,7 +365,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         current["module"]["chaos"]["predict"] = json!("");
         current["module"]["totem"]["predictTotemId"] =
             json!(random_totem(current, pkg, &format!("predict|{zone}")).unwrap_or_default());
-    } else if let Some(data) = module(pkg).and_then(|module| module.table("Chaos")) {
+    } else if let Some(data) = chaos_data(pkg) {
         let slots = data
             .table("ModuleConsts")
             .and_then(|c| c.i64("MaxChaosSlot"))
@@ -473,8 +454,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
                 })
                 .unwrap_or(1)
         };
-        let scale = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        let scale = pkg.rogue_detail(THEME)
             .and_then(|detail| detail.list("Difficulties"))
             .and_then(|rows| {
                 rows.records()
@@ -858,12 +838,7 @@ pub(in crate::rlv2) fn battle_boxes(
 }
 
 pub(in crate::rlv2) fn box_gold(pkg: &Package, current: &Value, report: &Value) -> i64 {
-    let Some(consts) = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .and_then(|detail| detail.table("GameConst"))
-    else {
-        return 0;
-    };
+    let consts = some_or!(pkg.rogue_detail(THEME).and_then(|detail| detail.table("GameConst")), return 0);
     let bonuses = effects(pkg, current, &["extra_gold_from_chest"]);
     let events = &report["battleData"]["stats"]["extraBattleInfo"];
     [

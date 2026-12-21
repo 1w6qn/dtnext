@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 use crate::rlv2::battle_reward::grant_reward_item;
 
@@ -407,9 +408,7 @@ pub(in crate::rlv2) fn project_options(
     scene: &mut Value,
     config: Option<&RunPoolConfig>,
 ) {
-    let Some(options) = scene["choices"].as_object_mut() else {
-        return;
-    };
+    let options = some_or!(scene["choices"].as_object_mut(), return);
     if let Some(status) = options.get_mut("choice_ro5_lokk56_2") {
         *status = json!(i64::from(qualifies_for_yan_gate(pkg, current)));
     }
@@ -418,12 +417,8 @@ pub(in crate::rlv2) fn project_options(
     if !(options.contains_key(flower) || options.contains_key(hazard)) {
         return;
     }
-    let Some(module) = document(pkg, "Copper") else {
-        return;
-    };
-    let Some(bag) = current["module"]["copper"]["bag"].as_object() else {
-        return;
-    };
+    let module = some_or!(document(pkg, "Copper"), return);
+    let bag = some_or!(current["module"]["copper"]["bag"].as_object(), return);
     let coins = records(&module, "CopperData");
     let Ok(count) = coin_counts(pkg, &coins, bag, bag.keys()) else {
         return;
@@ -485,9 +480,7 @@ pub(in crate::rlv2) fn begin(
     next_scene: &str,
     now: i64,
 ) -> RuleResult<Option<Value>> {
-    let Some((family, id)) = selector(choice) else {
-        return Ok(None);
-    };
+    let (family, id) = some_or!(selector(choice), return Ok(None));
     let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     let bag = current["module"]["copper"]["bag"]
@@ -500,9 +493,7 @@ pub(in crate::rlv2) fn begin(
         .collect();
     if family == "chest" {
         let held = coin_counts(pkg, &coins, bag, bag.keys())?;
-        if (id == 4 && held.flower == 0) || (id == 5 && held.hazard == 0) {
-            return Err(RuleError::bad_request("钱盒里没有检定要求的币制"));
-        }
+        RuleError::reject_if((id == 4 && held.flower == 0) || (id == 5 && held.hazard == 0), "钱盒里没有检定要求的币制")?;
     }
     let copper = pick_n(random_seed, &indexes, draw_count(&module, current)?);
     let counts = coin_counts(pkg, &coins, bag, &copper)?;
@@ -512,9 +503,7 @@ pub(in crate::rlv2) fn begin(
     };
     let number = result(&counts, family, id, &mut outcome);
     let divine_event_id = format!("rogue_5_copperEve_{number}");
-    if module.dict_record("CopperDivineData", &divine_event_id).is_none() {
-        return Err(RuleError::internal("投钱检定的结果配置缺失"));
-    }
+    RuleError::internal_if(module.dict_record("CopperDivineData", &divine_event_id).is_none(), "投钱检定的结果配置缺失")?;
     if family == "chest" && id == 4 && counts.flower > 0 {
         let hinted: BTreeSet<_> = [1, 2, 11]
             .into_iter()
@@ -608,16 +597,12 @@ pub(super) fn confirm(
     event: &Value,
     now: i64,
 ) -> RuleResult<bool> {
-    let Some(index) = event["index"].as_str() else {
-        return Ok(false);
-    };
+    let index = some_or!(event["index"].as_str(), return Ok(false));
     let path = &[PATH, &[index]].concat();
-    let Some(outcome) = crate::ext::ext_get(state, path) else {
-        return Ok(false);
-    };
+    let outcome = some_or!(crate::ext::ext_get(state, path), return Ok(false));
     let outcome: Outcome =
         serde_json::from_value(outcome).map_err(|_| RuleError::internal("投钱检定状态无效"))?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园内容缺失")?;
     let mut player = current["player"].take();
     let existing = player["pending"].as_array().map_or(0, Vec::len);
     for (id, count) in outcome.items {
@@ -711,12 +696,7 @@ pub(in crate::rlv2) fn battle_stage(choice: &str, now: i64, event: &str) -> Opti
 }
 
 fn lk(choice: &str, option: u16) -> bool {
-    let Some((family, id)) = choice
-        .strip_prefix("choice_ro5_")
-        .and_then(|s| s.rsplit_once('_'))
-    else {
-        return false;
-    };
+    let (family, id) = some_or!(choice.strip_prefix("choice_ro5_").and_then(|s| s.rsplit_once('_')), return false);
     matches!(family, "lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56")
         && id.parse() == Ok(option)
 }
@@ -745,9 +725,7 @@ pub(in crate::rlv2) fn followup(
     event: &str,
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
-    if choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current) {
-        return Err(RuleError::bad_request("需要招募至少四名炎国阵营干员"));
-    }
+    RuleError::reject_if(choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current), "需要招募至少四名炎国阵营干员")?;
     let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-reward|{choice}|{event}")));
     let relics = match choice {
         "choice_ro5_spband_1" | "choice_ro5_spband1_1" | "choice_ro5_lokk56_20" => 1,

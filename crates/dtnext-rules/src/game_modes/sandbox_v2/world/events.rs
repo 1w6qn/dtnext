@@ -3,6 +3,7 @@ use super::{
     ensure_active, flag, list, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
     MAIN_LAYOUT,
 };
+pub(super) use crate::sandbox_v2::array_mut;
 use crate::sandbox_v2::battle;
 use crate::sandbox_v2::economy;
 use anyhow::{anyhow, ensure, Context as _, Result};
@@ -612,9 +613,7 @@ pub(in super::super) fn battle_story(
                 nodes.remove(node_id);
             }
         }
-        let Some(quest) = npc["src"]["id"].as_str().filter(|id| !id.is_empty()) else {
-            continue;
-        };
+        let quest = some_or!(npc["src"]["id"].as_str().filter(|id| !id.is_empty()), continue);
         complete_quest(ctx, quest);
         if quest == "mainline1_1" && ctx.topic == "sandbox_1" {
             for (node, npcs) in MAIN_LAYOUT["openingNpc"].object_entries() {
@@ -672,9 +671,7 @@ pub(super) fn complete_quest(ctx: &mut Context<'_>, id: &str) {
         row["progIdx"] = json!(0);
         row["progress"][0] = json!([goal, goal]);
     }
-    let Some(line) = ctx.data["questData"][id]["questLine"].as_str() else {
-        return;
-    };
+    let line = some_or!(ctx.data["questData"][id]["questLine"].as_str(), return);
     let all_done = ctx.data["questData"].object_entries()
         .filter(|(_, quest)| quest["questLine"].as_str() == Some(line))
         .all(|(id, _)| {
@@ -781,11 +778,4 @@ fn text<'a, I: serde_json::value::Index>(value: &'a Value, key: I) -> Result<&'a
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| anyhow!("missing sandbox event identifier"))
-}
-
-pub(super) fn array_mut(value: &mut Value) -> &mut Vec<Value> {
-    if !value.is_array() {
-        *value = json!([]);
-    }
-    value.as_array_mut().expect("sandbox list")
 }

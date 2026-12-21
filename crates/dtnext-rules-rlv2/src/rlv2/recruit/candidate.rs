@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use dtnext_data::enums::PROFESSION_ID;
 use dtnext_rules_core::character::record_profession;
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
@@ -36,9 +37,7 @@ pub(super) fn project_amiya_ticket_form(pkg: &Package, source: &Value, form: &st
 }
 
 pub(super) fn ticket_professions<'a>(pkg: &'a Package, info: &Record<'_>) -> Vec<&'a str> {
-    let Some(list) = info.list("ProfessionList") else {
-        return Vec::new();
-    };
+    let list = some_or!(info.list("ProfessionList"), return Vec::new());
     (0..list.len())
         .filter_map(|index| pkg.enum_name(PROFESSION_ID, list.i64(index)?))
         .collect()
@@ -50,12 +49,8 @@ pub(super) fn ticket_allows_rarity(info: &Record<'_>, rarity: i64) -> bool {
 }
 
 pub(in crate::rlv2) fn project_capped_skills(pkg: &Package, candidate: &mut Value) {
-    let Some(phase) = candidate["evolvePhase"].as_i64().filter(|phase| *phase < 2) else {
-        return;
-    };
-    let Some(char_id) = candidate["charId"].as_str().map(str::to_owned) else {
-        return;
-    };
+    let phase = some_or!(candidate["evolvePhase"].as_i64().filter(|phase| *phase < 2), return);
+    let char_id = some_or!(candidate["charId"].as_str().map(str::to_owned), return);
     let level = candidate["level"].as_i64().unwrap_or(1);
     let base = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id);
     if let Some(available) = base.as_ref().and_then(|row| row.list("Skills")) {
@@ -97,13 +92,9 @@ fn cap_skill_profile(
     let preferred = profile["defaultSkillIndex"]
         .as_i64()
         .and_then(|index| usize::try_from(index).ok());
-    let Some(skills) = profile.get_mut("skills").and_then(Value::as_array_mut) else {
-        return;
-    };
+    let skills = some_or!(profile.get_mut("skills").and_then(Value::as_array_mut), return);
     for (index, skill) in skills.iter_mut().enumerate() {
-        let Some(skill) = skill.as_object_mut() else {
-            continue;
-        };
+        let skill = some_or!(skill.as_object_mut(), continue);
         let skill_id = skill.field_str("skillId");
         let matches = |row: &Record<'_>| row.str("SkillId") == skill_id;
         let row = available.table(index).filter(matches).or_else(|| {
@@ -145,10 +136,7 @@ pub fn repair_recruit_skills(state: &mut PlayerState, pkg: &Package, current: &m
             project_capped_skills(pkg, operator);
         }
     }
-    let Some(tickets) = current.pointer_mut("/inventory/recruit").and_then(Value::as_object_mut)
-    else {
-        return;
-    };
+    let tickets = some_or!(current.pointer_mut("/inventory/recruit").and_then(Value::as_object_mut), return);
     for ticket in tickets.values_mut() {
         if let Some(candidates) = ticket.get_mut("list").and_then(Value::as_array_mut) {
             for candidate in candidates {
@@ -331,9 +319,7 @@ pub(super) fn list_contains_i64(list: &List<'_>, value: i64) -> bool {
 }
 
 pub(super) fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str, ticket: &str) -> bool {
-    let Some(buff) = crate::rlv2::training::candle_buff_for_ticket(pkg, theme, ticket) else {
-        return false;
-    };
+    let buff = some_or!(crate::rlv2::training::candle_buff_for_ticket(pkg, theme, ticket), return false);
     let mut buffs = result["charBuff"].as_array().cloned().unwrap_or_default();
     if !buffs.iter().any(|value| value.as_str() == Some(buff)) {
         buffs.push(json!(buff));
@@ -476,8 +462,7 @@ pub(super) fn temporary_pool(
     professions: &[&str],
     rarity: Option<i64>,
 ) -> Vec<String> {
-    let predefined = pkg
-        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    let predefined = pkg.rogue_root()
         .and_then(|root| root.table("Constant"))
         .and_then(|constant| constant.list("PredefinedChars"));
     let mut pool = dtnext_data::record::key_values(predefined)

@@ -25,12 +25,8 @@ fn complete_costumes(
     let mut keys = package.keys(SKIN_TABLE, SKINS_CONTAINER).unwrap_or_default();
     keys.sort();
     for id in keys {
-        let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, &id) else {
-            continue;
-        };
-        let Some(display) = skin.table("DisplaySkin") else {
-            continue;
-        };
+        let skin = some_or!(package.record(SKIN_TABLE, SKINS_CONTAINER, &id), continue);
+        let display = some_or!(skin.table("DisplaySkin"), continue);
         // 默认立绘和召唤物使用独立的原生所有权规则，只有可收藏的时装进入持有表。
         if skin.bool("IsBuySkin") != Some(true)
             || !skin
@@ -74,9 +70,7 @@ fn complete_furniture(state: &mut PlayerState, package: &Package) -> RuleResult 
 }
 
 fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) else {
-        return Ok(());
-    };
+    let root = some_or!(package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS), return Ok(()));
     // 先补齐默认名片再写皮肤，已有部分名片会导致默认初始化跳过。
     crate::home::initialize_starter_appearance(state, package, now)?;
     crate::business_card::initialize_default(state, package, now)?;
@@ -86,9 +80,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
             ("ThemeList", "Id", "StartTime", "homeTheme", "themes"),
         ] {
             for entry in entries(data.list(list)) {
-                let Some(id) = entry.str(id_field).filter(|id| !id.is_empty()) else {
-                    continue;
-                };
+                let id = some_or!(entry.str(id_field).filter(|id| !id.is_empty()), continue);
                 let path = [section, key, id, "unlock"];
                 if entry.i64(time_field).unwrap_or(0) <= now
                     && state.get_i64_or_zero(&path) <= 0
@@ -100,9 +92,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
     }
     if let Some(data) = root.table("PlayerAvatarData") {
         for entry in entries(data.list("AvatarList")) {
-            let Some(id) = entry.nonempty_str("AvatarId") else {
-                continue;
-            };
+            let id = some_or!(entry.nonempty_str("AvatarId"), continue);
             // 助理头像通过助理获得，不使用头像收藏的持有记录。
             if entry.i64("AvatarType") != Some(1)
                 && entry.i64_or_zero("AvatarStartTs") <= now
@@ -210,9 +200,7 @@ fn settle_gallery_rewards(
 ) -> RuleResult<usize> {
     use crate::progression::gallery::collection_rewards;
 
-    let Some(collect) = root.table("ArtGalleryCollectData") else {
-        return Ok(0);
-    };
+    let collect = some_or!(root.table("ArtGalleryCollectData"), return Ok(0));
     let mut count = 0;
     let mut pending: BTreeSet<_> = dict_entries(collect.list("CollectionSets"))
         .filter(|(_, set)| set.i64_or_zero("StartTime") <= now)
@@ -318,15 +306,15 @@ pub(crate) fn settle_earned_collection_rewards(
     package: &Package,
     now: i64,
 ) -> RuleResult<(usize, usize)> {
-    let mut draft = state.fork();
-    let gallery_count = if let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) {
-        settle_gallery_rewards(&mut draft, package, root, now)?
-    } else {
-        0
-    };
-    let team_count = settle_team_collection_rewards(&mut draft, package, now)?;
-    *state = draft;
-    Ok((gallery_count, team_count))
+    state.try_update(|draft| {
+        let gallery_count = if let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) {
+            settle_gallery_rewards(draft, package, root, now)?
+        } else {
+            0
+        };
+        let team_count = settle_team_collection_rewards(draft, package, now)?;
+        Ok((gallery_count, team_count))
+    })
 }
 
 pub(super) fn seed_standard_entitlements(

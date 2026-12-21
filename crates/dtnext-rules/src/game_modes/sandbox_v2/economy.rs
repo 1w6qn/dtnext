@@ -2,7 +2,7 @@ mod achievement;
 mod base;
 mod kitchen;
 
-use super::{number, Action, Context};
+use super::{array_mut, number, Action, Context};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
@@ -174,9 +174,7 @@ fn add_squad_tool(ctx: &mut Context<'_>, id: &str) -> bool {
     if !matches!(building, Some("BATTLE" | "TACTICAL")) || count <= 0 {
         return false;
     }
-    let Some(squads) = ctx.save["troop"]["squad"].as_array_mut() else {
-        return false;
-    };
+    let squads = some_or!(ctx.save["troop"]["squad"].as_array_mut(), return false);
     let mut added = false;
     for squad in squads {
         let tools = array_mut(&mut squad["tools"]);
@@ -280,13 +278,6 @@ fn spend_items(ctx: &mut Context<'_>, costs: &BTreeMap<&str, i64>) -> Result<()>
         }
     }
     Ok(())
-}
-
-fn array_mut(value: &mut Value) -> &mut Vec<Value> {
-    if !value.is_array() {
-        *value = json!([]);
-    }
-    value.as_array_mut().expect("initialized sandbox V2 array")
 }
 
 fn contains(value: &Value, needle: &str) -> bool {

@@ -1,6 +1,7 @@
 //! Difficulties 的附加条件累计生效，BossValue 只读所选档。
 
-use super::super::{RLV2_DETAILS, RLV2_TABLE, add_property_i64};
+use crate::rlv2::content::RogueTables;
+use super::super::add_property_i64;
 use dtnext_rules_core::prelude::*;
 
 const THEME: &str = "rogue_6";
@@ -63,9 +64,7 @@ impl DifficultyEffects {
         else {
             return Self::default();
         };
-        let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-            return Self::default();
-        };
+        let detail = some_or!(pkg.rogue_detail(THEME), return Self::default());
         Self::for_mode(pkg, detail, mode, grade)
     }
 
@@ -73,9 +72,7 @@ impl DifficultyEffects {
         let want_mode = super::super::mode_id(mode);
         let rows =
             || difficulty_rows(detail).filter(|row| row.i64("ModeDifficulty") == Some(want_mode));
-        let Some(selected) = rows().find(|row| row.i64_or_zero("Grade") == grade) else {
-            return Self::default();
-        };
+        let selected = some_or!(rows().find(|row| row.i64_or_zero("Grade") == grade), return Self::default());
         let mut effects = Self {
             floor_scale_pct: selected.i64_or_zero("BossValue").max(0),
             ..Self::default()
@@ -92,8 +89,7 @@ impl DifficultyEffects {
             return effects;
         }
         // RL06 CustomizeData 给的是所选档的实托邦阶段，概率仍由 PRTS 对应阶段提供。
-        effects.weather_grade = pkg
-            .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        effects.weather_grade = pkg.rogue_root()
             .and_then(|root| root.table("CustomizeData")?.table("Rl06"))
             .into_iter()
             .flat_map(difficulty_rows)
@@ -214,8 +210,7 @@ pub(in crate::rlv2) fn relic_variant<'a>(pkg: &'a Package, current: &Value, id: 
         .as_i64()
         .or_else(|| game["modeGrade"].as_i64())
         .unwrap_or(0);
-    let groups = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)?
+    let groups = pkg.rogue_detail(THEME)?
         .list("DifficultyUpgradeRelicGroups")?;
     for group in groups.records() {
         let Some(rows) = group

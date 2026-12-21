@@ -141,9 +141,7 @@ pub fn spec_cond(
 }
 
 fn has_max_main_skill(package: &Package, operator: &Map<String, Value>) -> bool {
-    let Some(char_id) = operator.field_str("charId") else {
-        return false;
-    };
+    let char_id = some_or!(operator.field_str("charId"), return false);
     // 主技能升级由基础干员记录控制、不随升变职业切换。第一等级没有升级条目。
     let Some(upgrades) = package
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
@@ -164,15 +162,11 @@ pub(crate) fn can_select_trainee(
     inst: i64,
     room_level: i64,
 ) -> bool {
-    let Some(operator) = crate::character::char_object(state, inst) else {
-        return false;
-    };
+    let operator = some_or!(crate::character::char_object(state, inst), return false);
     if !has_max_main_skill(package, &operator) {
         return false;
     }
-    let Some((char_id, _, profile)) = active_profile_ref(&operator) else {
-        return false;
-    };
+    let (char_id, _, profile) = some_or!(active_profile_ref(&operator), return false);
     if crate::special_operator::is_special_operator(package, char_id) {
         return false;
     }
@@ -200,7 +194,7 @@ fn is_special_trainee(state: &mut PlayerState, package: &Package, inst: i64) -> 
         .is_some_and(|char_id| crate::special_operator::is_special_operator(package, &char_id))
 }
 
-fn seat_path<'a>(slot: &'a str, seat: &'a str, field: &'a str) -> [&'a str; 6] {
+pub(crate) fn seat_path<'a>(slot: &'a str, seat: &'a str, field: &'a str) -> [&'a str; 6] {
     ["building", "rooms", TRAINING_ROOMS_FIELD, slot, seat, field]
 }
 
@@ -309,24 +303,10 @@ fn has_time_reduction(state: &mut PlayerState, package: &Package, trainer: i64) 
         return false;
     }
     let key = char_key(trainer);
-    let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-        return false;
-    };
-    let level = state
-        .get_i64(&["troop", "chars", key.as_str(), "level"])
-        .unwrap_or(1);
-    let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
-    active_buffs_with_slot_selection(
-        package,
-        &char_id,
-        level,
-        phase,
-        TRAINING_ROOM_TYPE,
-        false,
-        crate::accrue::building_clock(state).is_some(),
-    )
-    .iter()
-    .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"))
+    let Some(operator) = crate::building_skills::Operator::read(state, &key) else { return false };
+    operator.buffs(package, TRAINING_ROOM_TYPE, false, crate::accrue::building_clock(state).is_some())
+        .iter()
+        .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"))
 }
 
 fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
@@ -446,9 +426,7 @@ fn update_skill(
     let Some(char) = crate::character::char_object(state, inst) else { return Ok(false) };
     let Some((_, template, profile)) = active_profile_ref(&char) else { return Ok(false) };
     let Some(mut skills) = profile.get("skills").cloned() else { return Ok(false) };
-    let Some(skill) = skills.get_mut(index).and_then(Value::as_object_mut) else {
-        return Ok(false);
-    };
+    let skill = some_or!(skills.get_mut(index).and_then(Value::as_object_mut), return Ok(false));
     if !update(skill) {
         return Ok(false);
     }
@@ -460,21 +438,14 @@ pub(crate) fn translate_training_deadline(
     slot: &str,
     seconds: i64,
 ) -> RuleResult {
-    let Some(room) = state.get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot]) else {
-        return Ok(());
-    };
+    let room = some_or!(state.get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot]), return Ok(()));
     if !matches!(trainee_state(&room), SEAT_TRAINING | SEAT_COMPLETE) {
         return Ok(());
     }
     let inst = trainee_inst(&room);
-    let Some(index) = trainee_skill(&room).and_then(|v| usize::try_from(v).ok()) else {
-        return Ok(());
-    };
+    let index = some_or!(trainee_skill(&room).and_then(|v| usize::try_from(v).ok()), return Ok(()));
     update_skill(state, inst, index, |skill| {
-        let Some(ts) = skill.field_i64("completeUpgradeTime").filter(|&ts| ts > 0)
-        else {
-            return false;
-        };
+        let ts = some_or!(skill.field_i64("completeUpgradeTime").filter(|&ts| ts > 0), return false);
         skill.insert("completeUpgradeTime".into(), Value::from(ts.saturating_sub(seconds).max(1)));
         true
     })?;
@@ -526,9 +497,7 @@ fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -> f64 {
 }
 
 pub(crate) fn refresh_training_speeds(state: &mut PlayerState, now: i64) -> RuleResult<usize> {
-    let Some(rooms) = training_rooms(state) else {
-        return Ok(0);
-    };
+    let rooms = some_or!(training_rooms(state), return Ok(0));
     let mut changed = 0;
     for (slot_id, room) in rooms {
         if trainee_state(&room) != SEAT_TRAINING {

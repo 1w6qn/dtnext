@@ -1,8 +1,8 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
 use super::{ORIGINAL, RERUN, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
-use dtnext_rules_core::stage::StandardBattleStage;
 
 pub(crate) const ORIGINAL_COIN: &str = "act21side_token_permesso";
 pub(crate) const RERUN_COIN: &str = "act21side_token_permesso_rep_1";
@@ -48,24 +48,13 @@ pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> 
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix("act21side_") else {
-        return;
-    };
-    let Some(coin) = side_battle::edition_currency(
-        first,
-        normal,
-        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, coin)) = drops.edition_currency(
+        &stage.stage_id, "act21side_", [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
         || edition_at(package, started_at, false),
-    ) else {
-        return;
-    };
+    ) else { return };
     // StageDropInfo 只登记掉落档位。两期首通数量一致，见 PRTS 叙拉古人及复刻 r430607。
     let count = match suffix {
         "01" | "02" | "03" => 40,
@@ -75,14 +64,7 @@ pub(crate) fn adjust_drops(
         "ex01" | "ex02" | "s01" | "s02" => 60,
         _ => return,
     };
-    side_battle::award_currency(
-        first,
-        normal,
-        coin,
-        count,
-        (suffix.len() == 2).then_some(stage.ap_cost),
-        rank,
-    );
+    drops.award_currency(coin, count, (suffix.len() == 2).then_some(stage.ap_cost), rank);
 }
 
 pub(crate) fn favor_gain(

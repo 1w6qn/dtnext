@@ -95,7 +95,7 @@ pub(in crate::rlv2) fn resolve(
     let mut scene = exchange["origin"].take();
     if !leave {
         let family = exchange["family"].as_str().or_internal("交换场景缺失")?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("萨米主题缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("萨米主题缺失")?;
         let totem = family == TOTEM_FAMILY;
         let slot = choice.or_bad_request("请选择交换物品")?;
         let unavailable = || RuleError::bad_request("该物品无法交换");

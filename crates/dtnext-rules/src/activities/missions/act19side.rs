@@ -58,26 +58,8 @@ pub(crate) fn update_mission(
         return Ok(false);
     }
     let saved = saved_value(state, meta).max(0);
-    let stage_matches = |stage_id| param_at(meta, 1).split('^').any(|id| id == stage_id);
-    let target = target_of(meta);
-    let value = match (meta.template.as_str(), param_at(meta, 0)) {
-        ("CompleteAnyStage", "0") => saved.max(stage_progress(state, meta)),
-        ("CompleteStageAct", "0") => {
-            // 两期各自计数，关卡存档中的历次通关数跨期共享。
-            saved.saturating_add(i64::from(battle.is_some_and(|(id, _)| stage_matches(id))))
-        }
-        ("CompleteStageAct", "1") => {
-            let reached = battle.is_some_and(|(id, rank)| {
-                stage_matches(id)
-                    && param_at(meta, 3)
-                        .parse::<i64>()
-                        .is_ok_and(|min| rank >= min)
-            });
-            saved.max(i64::from(reached))
-        }
-        _ => return Ok(false),
-    };
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+    let value = some_or!(stage_records::edition_progress(state, meta, saved, battle), return Ok(false));
+    write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
 }
 
 pub(crate) fn claim_open(

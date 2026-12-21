@@ -77,9 +77,7 @@ fn complete_rewardless_group(
     pkg: &Package,
     group_id: &str,
 ) -> RuleResult<bool> {
-    let Some(group) = load_group(pkg, group_id) else {
-        return Ok(false);
-    };
+    let group = some_or!(load_group(pkg, group_id), return Ok(false));
     if !group.rewards.is_empty() || !group_tasks_claimed(state, pkg, &group) {
         return Ok(false);
     }
@@ -162,9 +160,7 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> RuleResu
     if state.get_i64(&["mission", "missionGroups", group]) == Some(1) {
         return Ok(0);
     }
-    let Some(def) = load_group(pkg, group) else {
-        return Ok(0);
-    };
+    let def = some_or!(load_group(pkg, group), return Ok(0));
     if !group_unlocked(state, &def) {
         return Ok(0);
     }
@@ -177,9 +173,7 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> RuleResu
         if state.contains(&["mission", "missions", "SUB", mission_id.as_str()]) {
             continue;
         }
-        let Some(meta) = index.definitions.get(mission_id) else {
-            continue;
-        };
+        let meta = some_or!(index.definitions.get(mission_id), continue);
         // 同组可有多条并行链，如 sub_7 与 sub_8 同时开放，不能根据数字后缀串联。
         created += seed_mission(state, pkg, meta)?;
     }
@@ -296,9 +290,7 @@ fn reseed_group_bucket(
     let mut rebuilt = Map::new();
     let mut groups = std::collections::BTreeSet::new();
     for id in mission_ids {
-        let Some(meta) = index.definition(id) else {
-            continue;
-        };
+        let meta = some_or!(index.definition(id), continue);
         if !meta.mission_group.is_empty() {
             groups.insert(meta.mission_group.clone());
         }
@@ -392,9 +384,7 @@ fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
 
 // 业务操作前只刷新周期，不能改变在线时间或战斗会话密钥。
 pub fn refresh_mission_period(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
-    let Some(reset) = begin_period_reset(state, now)? else {
-        return update_weekly_windows(state, pkg, now);
-    };
+    let reset = some_or!(begin_period_reset(state, now)?, return update_weekly_windows(state, pkg, now));
     let mut touched = reset.changed;
     // 购买理智也使用 lastRefreshTs，推进共享刷新锚前必须先重置旧内容包的额度。
     if let Some(limit) = dtnext_rules_core::item::buy_ap_daily_limit(pkg) {
@@ -435,9 +425,7 @@ fn reset_periodic(
 }
 
 fn repair_progress(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
-    let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
-        return Ok(0);
-    };
+    let buckets = some_or!(state.object_keys(&["mission", "missions"]), return Ok(0));
     let mut touched = 0;
     let index = mission_index(pkg);
     for bucket in buckets {
@@ -510,9 +498,7 @@ fn refresh_active(
     mut checked: Option<&mut CheckedMissions>,
     rules: &MissionRules,
 ) -> RuleResult<usize> {
-    let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
-        return Ok(0);
-    };
+    let buckets = some_or!(state.object_keys(&["mission", "missions"]), return Ok(0));
     let mut touched = 0;
     for bucket in buckets {
         for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
@@ -609,9 +595,7 @@ fn unlock_ready_missions(
     rules: &MissionRules,
 ) -> RuleResult<usize> {
     let mut touched = 0;
-    let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
-        return Ok(0);
-    };
+    let buckets = some_or!(state.object_keys(&["mission", "missions"]), return Ok(0));
     let index = mission_index(pkg);
     for bucket in buckets {
         for (id, meta) in index.unlock_candidates(state, pkg, &bucket) {

@@ -264,11 +264,11 @@ pub(super) fn execute(
                 );
             }
             let introduction = state.get_i64_or_zero(INTRO_GUIDE);
-            if state.get_i64_or_zero(CAPTURE_GUIDE) == 0
-                || (reward == "reward_guide_02" && introduction == 0)
-            {
-                return Err(RuleError::bad_request("奇象巡展引导尚未完成"));
-            }
+            RuleError::reject_if(
+                state.get_i64_or_zero(CAPTURE_GUIDE) == 0
+                    || (reward == "reward_guide_02" && introduction == 0),
+                "奇象巡展引导尚未完成",
+            )?;
             let (rewards, item_changes) = content()?.grant_configured_reward(&mut dex, reward)?;
             state.set_value(&claimed, json!(true))?;
             if reward == "reward_guide_01" {
@@ -647,9 +647,7 @@ struct Effect {
 }
 
 fn item_effect(content: &Content<'_>, id: i64) -> RuleResult<Option<Effect>> {
-    let Some(row) = int_value(content.module, "ItemEffectData", id) else {
-        return Ok(None);
-    };
+    let row = some_or!(int_value(content.module, "ItemEffectData", id), return Ok(None));
     let summon = match row.str("Buff") {
         Some("arkdex_change_creature") => false,
         Some("arkdex_summon_creature" | "arkdex_summon_trait") => true,
@@ -734,9 +732,7 @@ fn pheromone_info(dex: &Dex, content: &Content<'_>, now: i64, args: &Value) -> R
         return Ok(json!({"code": 201}));
     };
     let (_, stage) = capture_map(pheromone.map_id)?;
-    if int_value(content.module, "CreatureData", pheromone.template_id).is_none() {
-        return Err(RuleError::internal("信息素奇象生物缺少内容包定义"));
-    }
+    RuleError::internal_if(int_value(content.module, "CreatureData", pheromone.template_id).is_none(), "信息素奇象生物缺少内容包定义")?;
     Ok(json!({"code": OK, "battleInfo": {
         "stageId": stage, "captureType": CAPTURE_PHEROMONE, "creatures": [{
             "uniqueId": pheromone.id, "templateId": pheromone.template_id, "persona": pheromone.persona,
@@ -968,9 +964,7 @@ fn prepare_capture(
         .get("areaId")
         .map(|_| integer(args, "areaId"))
         .transpose()?;
-    if area_id.is_some_and(|id| int_value(content.module, "CaptureAreaData", id).is_none()) {
-        return Err(RuleError::bad_request("奇象生息区域未配置"));
-    }
+    RuleError::reject_if(area_id.is_some_and(|id| int_value(content.module, "CaptureAreaData", id).is_none()), "奇象生息区域未配置")?;
     if dex.creatures.len() >= content.limit("ArkdexCreatureBagMaxNum")? {
         return Ok(json!({"code": 203}));
     }

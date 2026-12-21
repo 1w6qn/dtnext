@@ -41,9 +41,7 @@ pub struct CreditRows {
 
 impl CreditRows {
     pub fn from_source(src: &ConfigBlobs) -> RuleResult<Self> {
-        let Some(bytes) = src.get(FILE_ROWS) else {
-            return Ok(Self::default());
-        };
+        let bytes = some_or!(src.get(FILE_ROWS), return Ok(Self::default()));
         let value: Value = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("解析信用交易所候选池失败: {err}")))?;
         Ok(Self::from_value(&value))
@@ -53,14 +51,10 @@ impl CreditRows {
         let mut rows = Vec::new();
         if let Some(list) = value.field_array("rows") {
             for row in list {
-                let Some(entries) = row.as_array() else {
-                    continue;
-                };
+                let entries = some_or!(row.as_array(), continue);
                 let mut out = Vec::new();
                 for entry in entries {
-                    let Some(id) = entry.field_str("id") else {
-                        continue;
-                    };
+                    let id = some_or!(entry.field_str("id"), continue);
                     out.push(CreditEntry {
                         id: id.to_string(),
                         count: entry.field_i64("count").unwrap_or(1),
@@ -148,9 +142,7 @@ fn snapshot_contract_spend(state: &mut PlayerState) -> RuleResult<bool> {
 }
 
 fn item_meta(package: Option<&Package>, item_id: &str) -> (String, String) {
-    let Some(package) = package else {
-        return (item_id.to_string(), "MATERIAL".to_string());
-    };
+    let package = some_or!(package, return (item_id.to_string(), "MATERIAL".to_string()));
     let Some(record) = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id) else {
         return (item_id.to_string(), "MATERIAL".to_string());
     };
@@ -215,28 +207,18 @@ struct ContractTier {
 }
 
 fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
+    let package = some_or!(package, return Vec::new());
     let mut rows = Vec::new();
     for group in package.keys(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD).unwrap_or_default() {
-        let Some(record) = package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group) else {
-            continue;
-        };
+        let record = some_or!(package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group), continue);
         let started = record.i64_or_zero("StartDateTime");
         if started > now {
             continue;
         }
-        let Some(entries) = record.list("CharDict") else {
-            continue;
-        };
+        let entries = some_or!(record.list("CharDict"), continue);
         for i in 0..entries.len() {
-            let Some(entry) = entries.table(i) else {
-                continue;
-            };
-            let Some(char_id) = entry.nonempty_str("CharId") else {
-                continue;
-            };
+            let entry = some_or!(entries.table(i), continue);
+            let char_id = some_or!(entry.nonempty_str("CharId"), continue);
             let unlock = entry.i64_or_zero("UnlockNum");
             rows.push((
                 started,
@@ -268,9 +250,7 @@ fn opening_purchases(state: &mut PlayerState, prefix: &str, purchases: &Map<Stri
         return counts;
     };
     for row in info {
-        let Some(id) = row["id"].as_str().and_then(|id| id.strip_prefix(&contract_prefix)) else {
-            continue;
-        };
+        let id = some_or!(row["id"].as_str().and_then(|id| id.strip_prefix(&contract_prefix)), continue);
         let bought = row["count"].i64_or_zero().max(0);
         let opening = count_owned(&counts, id).saturating_sub(bought).max(0);
         counts.insert(id.to_string(), json!(opening));

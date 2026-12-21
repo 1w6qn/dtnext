@@ -1,7 +1,8 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
+use crate::rlv2::content::RogueTables;
 use dtnext_data::record::key_values;
 use super::progress::{self, EndingClear};
-use super::super::{RLV2_DETAILS, RLV2_TABLE, common};
+use super::super::common;
 use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
 use dtnext_state::ObjectRow;
@@ -62,11 +63,11 @@ impl Relics<'_> {
 
 impl<'a> Archive<'a> {
     pub(super) fn load(pkg: &'a Package, now: i64) -> Option<Self> {
-        let start = pkg.record(RLV2_TABLE, "Topics", THEME)?.i64("StartTime")?;
+        let start = pkg.rogue_topic(THEME)?.i64("StartTime")?;
         if now < start {
             return None;
         }
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+        let detail = pkg.rogue_detail(THEME)?;
         let entries = detail.table("ArchiveComp")?.table("Relic")?;
         Some(Self { pkg, detail, entries })
     }
@@ -385,13 +386,9 @@ impl Totals {
 }
 
 pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(archive) = Archive::load(pkg, now) else {
-        return Ok(());
-    };
+    let archive = some_or!(Archive::load(pkg, now), return Ok(()));
     if state.object_len(OUTER).is_none() {
-        let Some(init) = super::super::find_init_row(&archive.detail, "NORMAL", 0, None) else {
-            return Ok(());
-        };
+        let init = some_or!(super::super::find_init_row(&archive.detail, "NORMAL", 0, None), return Ok(()));
         super::super::ensure_outer_theme(state, pkg, THEME, &archive.detail, &init)?;
     }
     let outer = progress::saved_records(state);
@@ -404,9 +401,7 @@ pub(in crate::rlv2) fn unlock_snapshot(
     pkg: &Package,
     now: i64,
 ) -> RuleResult<BTreeSet<String>> {
-    let Some(archive) = Archive::load(pkg, now) else {
-        return Ok(BTreeSet::new());
-    };
+    let archive = some_or!(Archive::load(pkg, now), return Ok(BTreeSet::new()));
     let outer = progress::saved_records(state);
     let totals = Totals::read(state)?;
     let endings = progress::ending_clears(state, &outer, "NORMAL");
@@ -430,9 +425,7 @@ pub(in crate::rlv2) fn mark_attained(
     id: &str,
     now: i64,
 ) -> RuleResult {
-    let Some(archive) = Archive::load(pkg, now) else {
-        return Ok(());
-    };
+    let archive = some_or!(Archive::load(pkg, now), return Ok(()));
     if !archive.can_record(&current["game"]) {
         return Ok(());
     }
@@ -440,9 +433,7 @@ pub(in crate::rlv2) fn mark_attained(
         .variants()
         .find(|(variant, _)| *variant == id)
         .map_or(id, |(_, base)| base);
-    let Some(entry) = archive.entries.dict_record("Relic", base) else {
-        return Ok(());
-    };
+    let entry = some_or!(archive.entries.dict_record("Relic", base), return Ok(()));
     if archive.start(entry).is_none_or(|start| now < start) {
         return Ok(());
     }
@@ -468,9 +459,7 @@ pub(crate) fn settle(
     success: bool,
     now: i64,
 ) -> RuleResult {
-    let Some(archive) = Archive::load(pkg, now) else {
-        return Ok(());
-    };
+    let archive = some_or!(Archive::load(pkg, now), return Ok(()));
     if !archive.can_record(&current["game"]) {
         return Ok(());
     }

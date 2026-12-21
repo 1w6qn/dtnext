@@ -9,6 +9,25 @@ pub const TRAINING_ROOM: &str = "TRAINING";
 pub const DORMITORY_ROOM: &str = "DORMITORY";
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
 
+pub(crate) fn slot_ids(state: &mut PlayerState, room: &str) -> Vec<String> {
+    state.object_keys(&["building", "roomSlots"]).unwrap_or_default().into_iter()
+        .filter(|slot| state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() == Some(room))
+        .collect()
+}
+
+pub(crate) fn seats(state: &mut PlayerState, slot: &str) -> impl Iterator<Item = (usize, i64)> {
+    let ids = match state.get(&["building", "roomSlots", slot, "charInstIds"]) {
+        Some(Value::Array(ids)) => ids,
+        _ => Vec::new(),
+    };
+    ids.into_iter().enumerate()
+        .filter_map(|(seat, value)| Some((seat, value.as_i64().filter(|id| *id > 0)?)))
+}
+
+pub(crate) fn room_members(state: &mut PlayerState, slot: &str) -> impl Iterator<Item = i64> {
+    seats(state, slot).map(|(_, inst)| inst)
+}
+
 pub fn room_capacity(package: &Package, room_id: &str, level: i64) -> Option<i64> {
     if level < 1 {
         return None;
@@ -147,22 +166,7 @@ pub fn assign_char(
 
     // 换班会改写房间 speed；先用旧速度推进到请求时刻，禁止把新速度追溯应用到历史区间。
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
-    let mut changed = false;
-
-    if !wanted.is_empty() {
-        for (slot_key, slot_value) in &slots {
-            if slot_key != room_slot_id {
-                changed |= clear_ids_from_slot(state, slot_key, slot_value, &wanted)?;
-            }
-        }
-    }
-
-    if state.set_value(
-        &["building", "roomSlots", room_slot_id, "charInstIds"],
-        Value::from(char_inst_ids),
-    )? {
-        changed = true;
-    }
+    let mut changed = replace_assignment(state, &slots, room_slot_id, char_inst_ids, &wanted)?;
 
     if !tracked && room_id == TRAINING_ROOM && char_inst_ids.len() >= 2 {
         changed |= sync_training_room(state, room_slot_id, char_inst_ids[0], char_inst_ids[1])?;
@@ -230,10 +234,6 @@ fn tracked_training_conflict(state: &mut PlayerState, slot: &str, ids: &[i64]) -
     })
 }
 
-fn as_path(segments: &[String]) -> Vec<&str> {
-    segments.iter().map(String::as_str).collect()
-}
-
 fn sync_training_room(
     state: &mut PlayerState,
     room_slot_id: &str,
@@ -241,47 +241,19 @@ fn sync_training_room(
     trainee: i64,
 ) -> RuleResult<bool> {
     let mut changed = false;
-    let path = |component: &str, field: &str| -> Vec<String> {
-        vec![
-            "building".to_string(),
-            "rooms".to_string(),
-            TRAINING_ROOMS_FIELD.to_string(),
-            room_slot_id.to_string(),
-            component.to_string(),
-            field.to_string(),
-        ]
-    };
-    let trainer_path = path("trainer", "charInstId");
-    changed |= state.set_value(&as_path(&trainer_path), Value::from(trainer))?;
-    let trainer_state_path = path("trainer", "state");
-    changed |= state.set_value(
-        &as_path(&trainer_state_path),
-        Value::from(if trainer > 0 { 3 } else { 0 }),
-    )?;
-
-    let existing = state.get(&[
-        "building",
-        "rooms",
-        TRAINING_ROOMS_FIELD,
-        room_slot_id,
-        "trainee",
-    ]);
-    let had_process_point = existing
-        .as_ref()
-        .and_then(|value| value.get("processPoint"))
-        .is_some();
-    for (field, value) in [
-        ("charInstId", Value::from(trainee)),
-        ("targetSkill", Value::from(-1)),
-        ("speed", Value::from(1)),
-        ("state", Value::from(if trainee > 0 { 3 } else { 0 })),
+    for (role, field, value) in [
+        ("trainer", "charInstId", trainer),
+        ("trainer", "state", if trainer > 0 { 3 } else { 0 }),
+        ("trainee", "charInstId", trainee),
+        ("trainee", "targetSkill", -1),
+        ("trainee", "speed", 1),
+        ("trainee", "state", if trainee > 0 { 3 } else { 0 }),
     ] {
-        let field_path = path("trainee", field);
-        changed |= state.set_value(&as_path(&field_path), value)?;
+        changed |= state.set_i64(&crate::specialization::seat_path(room_slot_id, role, field), value)?;
     }
-    if !had_process_point {
-        let process_path = path("trainee", "processPoint");
-        changed |= state.set_value(&as_path(&process_path), Value::from(0))?;
+    let progress = crate::specialization::seat_path(room_slot_id, "trainee", "processPoint");
+    if !state.contains(&progress) {
+        changed |= state.set_i64(&progress, 0)?;
     }
     Ok(changed)
 }
@@ -325,9 +297,7 @@ fn apply_dorm_entries(
     before: &[i64],
     after: &[i64],
 ) -> RuleResult<bool> {
-    let Some(package) = package else {
-        return Ok(false);
-    };
+    let package = some_or!(package, return Ok(false));
     if before == after {
         return Ok(false);
     }
@@ -481,24 +451,7 @@ fn apply_batch_change_work_char(
         if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
             continue;
         }
-        let wanted = working_members(&target);
-        let current_slots = room_slots(state);
-        for (other, slot) in &current_slots {
-            if other != &sid {
-                clear_ids_from_slot(state, other, slot, &wanted)?;
-            }
-        }
-        state.set_value(
-            &["building", "roomSlots", sid.as_str(), "charInstIds"],
-            Value::from(target.as_slice()),
-        )?;
-        if slots[&sid]["roomId"].as_str() == Some(DORMITORY_ROOM) {
-            let old = slot_members(current_slots.get(&sid));
-            count_dorm_entries(state, package, now, &old, &target)?;
-            if DORM_ENTRY_ORDER.enabled(state) {
-                apply_dorm_entries(state, package, &sid, &old, &target)?;
-            }
-        }
+        apply_preset(state, package, now, &sid, &target)?;
         applied_slots.push(sid);
     }
     let applied = !applied_slots.is_empty();
@@ -522,27 +475,61 @@ fn room_slots(state: &mut PlayerState) -> serde_json::Map<String, serde_json::Va
     }
 }
 
+fn apply_preset(
+    state: &mut PlayerState, package: Option<&Package>, now: i64, slot: &str, ids: &[i64],
+) -> RuleResult {
+    let slots = room_slots(state);
+    replace_assignment(state, &slots, slot, ids, &working_members(ids))?;
+    let original = slots.get(slot);
+    if original.and_then(|slot| slot.field_str("roomId")) == Some(DORMITORY_ROOM) {
+        let previous = slot_members(original);
+        count_dorm_entries(state, package, now, &previous, ids)?;
+        if DORM_ENTRY_ORDER.enabled(state) {
+            apply_dorm_entries(state, package, slot, &previous, ids)?;
+        }
+    }
+    Ok(())
+}
+
+fn replace_assignment(
+    state: &mut PlayerState,
+    slots: &Map<String, Value>,
+    slot: &str,
+    ids: &[i64],
+    wanted: &HashSet<i64>,
+) -> RuleResult<bool> {
+    let mut changed = false;
+    if !wanted.is_empty() {
+        for (other, row) in slots {
+            if other != slot {
+                changed |= clear_ids_from_slot(state, other, row, wanted, &[])? > 0;
+            }
+        }
+    }
+    changed |= state.set_value(&["building", "roomSlots", slot, "charInstIds"], Value::from(ids))?;
+    Ok(changed)
+}
+
 fn clear_ids_from_slot(
     state: &mut PlayerState,
     room_slot_id: &str,
     slot: &Value,
     wanted: &HashSet<i64>,
-) -> RuleResult<bool> {
-    let Some(ids) = slot["charInstIds"].as_array() else {
-        return Ok(false);
-    };
+    locks: &[bool],
+) -> RuleResult<usize> {
+    let Some(ids) = slot["charInstIds"].as_array() else { return Ok(0) };
     let mut next = None;
+    let mut removed = 0;
     for (index, id) in ids.iter().enumerate() {
-        if id.as_i64().is_some_and(|id| wanted.contains(&id)) {
+        if !locks.get(index).copied().unwrap_or(false) && id.as_i64().is_some_and(|id| wanted.contains(&id)) {
             next.get_or_insert_with(|| ids.clone())[index] = Value::from(-1);
+            removed += 1;
         }
     }
-    let Some(next) = next else { return Ok(false) };
-    state.set_value(
-        &["building", "roomSlots", room_slot_id, "charInstIds"],
-        Value::Array(next),
-    )?;
-    Ok(true)
+    if let Some(next) = next {
+        state.set_value(&["building", "roomSlots", room_slot_id, "charInstIds"], Value::Array(next))?;
+    }
+    Ok(removed)
 }
 
 fn positional_changes(before: &[serde_json::Value], after: &[i64]) -> usize {
@@ -707,55 +694,22 @@ pub fn batch_rest_char(
             .filter(|id| *id > 0 && !locked.contains(id))
             .collect();
         if !wanted.is_empty() {
-            let mut keys: Vec<String> = room_slots(state).keys().cloned().collect();
+            let slots = room_slots(state);
+            let mut keys: Vec<_> = slots.keys().collect();
             keys.sort();
             for sid in keys {
-                let Some(array) = state
-                    .get(&["building", "roomSlots", sid.as_str(), "charInstIds"])
-                    .and_then(|value| value.as_array().cloned())
-                else {
-                    continue;
-                };
-                let seat_locks = if modern {
-                    locked_rest_seats(state, &sid)
-                } else {
-                    Vec::new()
-                };
-                let mut changed = false;
-                let mut next: Vec<Value> = Vec::with_capacity(array.len());
-                for (index, entry) in array.iter().enumerate() {
-                    let id = entry.as_i64().unwrap_or(-1);
-                    if id > 0 && wanted.contains(&id) && !seat_locks.get(index).copied().unwrap_or(false) {
-                        outcome.removed += 1;
-                        changed = true;
-                        next.push(Value::from(-1));
-                    } else {
-                        next.push(entry.clone());
-                    }
-                }
-                if changed {
-                    state.set_value(
-                        &["building", "roomSlots", sid.as_str(), "charInstIds"],
-                        Value::Array(next),
-                    )?;
-                }
+                let locks = if modern { locked_rest_seats(state, sid) } else { Vec::new() };
+                outcome.removed += clear_ids_from_slot(state, sid, &slots[sid], &wanted, &locks)?;
             }
         }
     }
 
     let slots = room_slots(state);
-    let mut occupied: HashSet<i64> = HashSet::new();
-    for slot in slots.values() {
-        if let Some(array) = slot.field_array("charInstIds") {
-            for entry in array {
-                if let Some(id) = entry.as_i64() {
-                    if id > 0 {
-                        occupied.insert(id);
-                    }
-                }
-            }
-        }
-    }
+    let occupied: HashSet<_> = slots.values()
+        .flat_map(|slot| slot["charInstIds"].array_items())
+        .filter_map(Value::as_i64)
+        .filter(|id| *id > 0)
+        .collect();
     let mut candidates: Vec<(i64, f64)> = state
         .object_keys(&["building", "chars"])
         .unwrap_or_default()
@@ -779,17 +733,7 @@ pub fn batch_rest_char(
         let mut dorms: Vec<(String, Vec<i64>)> = slots
             .iter()
             .filter(|(_, slot)| slot.field_str("roomId") == Some("DORMITORY"))
-            .map(|(sid, slot)| {
-                let ids = slot.field_array("charInstIds")
-                    .map(|array| {
-                        array
-                            .iter()
-                            .map(|entry| entry.as_i64().unwrap_or(-1))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                (sid.clone(), ids)
-            })
+            .map(|(sid, slot)| (sid.clone(), slot_members(Some(slot))))
             .collect();
         if modern {
             let floor_ranks = package.map(crate::intimacy::layout_dorm_storey_rank).unwrap_or_default();
@@ -817,45 +761,26 @@ pub fn batch_rest_char(
                     slot["state"].i64_or_zero(),
                     slot["level"].i64_or_zero(),
                 );
-                let Some(capacity) = room_capacity(package, DORMITORY_ROOM, level) else {
-                    continue;
-                };
+                let capacity = some_or!(room_capacity(package, DORMITORY_ROOM, level), continue);
                 capacity.max(0) as usize
             } else {
                 ids.len()
             };
             next.resize(next.len().max(capacity), -1);
-            let mut changed = false;
-            for index in 0..capacity {
-                if cursor >= candidates.len() {
-                    break;
-                }
+            let start = cursor;
+            for (index, id) in next.iter_mut().take(capacity).enumerate() {
+                let Some(&(candidate, _)) = candidates.get(cursor) else { break };
                 if seat_locks.get(index).copied().unwrap_or(false) {
                     continue;
                 }
-                if next[index] <= 0 {
-                    next[index] = candidates[cursor].0;
+                if *id <= 0 || (!locked && read_building_ap(state, &id.to_string()).unwrap_or(0.0) >= FULL_AP as f64) {
+                    *id = candidate;
                     cursor += 1;
-                    outcome.filled += 1;
-                    changed = true;
-                    continue;
-                }
-                if locked {
-                    continue;
-                }
-                if read_building_ap(state, &next[index].to_string()).unwrap_or(0.0) >= FULL_AP as f64 {
-                    next[index] = candidates[cursor].0;
-                    cursor += 1;
-                    outcome.filled += 1;
-                    changed = true;
                 }
             }
-            if changed {
-                let list: Vec<Value> = next.iter().map(|id| Value::from(*id)).collect();
-                state.set_value(
-                    &["building", "roomSlots", sid.as_str(), "charInstIds"],
-                    Value::Array(list),
-                )?;
+            if cursor != start {
+                outcome.filled += cursor - start;
+                state.set_value(&["building", "roomSlots", &sid, "charInstIds"], Value::from(next.as_slice()))?;
                 count_dorm_entries(state, package, now, &ids, &next)?;
                 if DORM_ENTRY_ORDER.enabled(state) {
                     apply_dorm_entries(state, package, &sid, &ids, &next)?;
@@ -889,18 +814,12 @@ pub fn use_one_preset_queue_at(
     room_slot_id: &str,
     index: Option<i64>,
 ) -> RuleResult<UsePresetOutcome> {
-    let Some(index) = index else {
-        return use_one_preset_queue(state, package, now, room_slot_id);
-    };
+    let index = some_or!(index, return use_one_preset_queue(state, package, now, room_slot_id));
     let Ok(index) = usize::try_from(index) else {
         return Ok(UsePresetOutcome::default());
     };
-    let Some((room_type, queue)) = read_preset_queue(state, room_slot_id) else {
-        return Ok(UsePresetOutcome::default());
-    };
-    let Some(group) = queue.get(index).and_then(preset_members) else {
-        return Ok(UsePresetOutcome::default());
-    };
+    let (room_type, queue) = some_or!(read_preset_queue(state, room_slot_id), return Ok(UsePresetOutcome::default()));
+    let group = some_or!(queue.get(index).and_then(preset_members), return Ok(UsePresetOutcome::default()));
     if package.is_some_and(|pkg| preset_limit(pkg, &room_type).is_none_or(|n| index >= n)) {
         return Ok(UsePresetOutcome::default());
     }
@@ -956,29 +875,8 @@ fn apply_auto_preset_queue(
     {
         return Ok(UsePresetOutcome::default());
     }
-    let wanted = working_members(&group);
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
-    let slots = room_slots(state);
-    let mut slot_ids: Vec<String> = slots.keys().cloned().collect();
-    slot_ids.sort();
-    for slot_id in &slot_ids {
-        if slot_id == room_slot_id {
-            continue;
-        }
-        clear_ids_from_slot(state, slot_id, &slots[slot_id], &wanted)?;
-    }
-    state.set_value(
-        &["building", "roomSlots", room_slot_id, "charInstIds"],
-        Value::from(group.as_slice()),
-    )?;
-    let original = slots.get(room_slot_id);
-    if original.and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM) {
-        let previous = slot_members(original);
-        count_dorm_entries(state, package, now, &previous, &group)?;
-        if DORM_ENTRY_ORDER.enabled(state) {
-            apply_dorm_entries(state, package, room_slot_id, &previous, &group)?;
-        }
-    }
+    apply_preset(state, package, now, room_slot_id, &group)?;
     tracing::info!(
         slot = room_slot_id,
         chars = ?group,
@@ -1072,9 +970,7 @@ pub fn edit_preset_queue(
     index: Option<i64>,
     queue: Option<&[i64]>,
 ) -> RuleResult<PresetQueueOutcome> {
-    let Some(list) = queue else {
-        return Ok(PresetQueueOutcome::default());
-    };
+    let list = some_or!(queue, return Ok(PresetQueueOutcome::default()));
     let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
@@ -1126,7 +1022,7 @@ fn write_preset_queue(
     Ok(PresetQueueOutcome { applied: true, changed, queue_len })
 }
 
-fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
+pub(crate) fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
     match state.get(&["building", "roomSlots", room_slot_id, "charInstIds"]) {
         Some(Value::Array(ids)) => ids.iter().filter_map(Value::as_i64).collect(),
         _ => Vec::new(),

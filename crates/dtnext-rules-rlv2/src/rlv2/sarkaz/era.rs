@@ -241,8 +241,7 @@ fn roll(
         return Ok(Vec::new());
     }
     let level = 1 + i64::from(grade >= 6) + i64::from(grade >= 12);
-    let Some(rows) = pkg
-        .record(RLV2_TABLE, RLV2_MODULES, THEME)
+    let Some(rows) = pkg.rogue_module(THEME)
         .and_then(|module| module.table("Disaster"))
         .and_then(|disaster| disaster.list("DisasterData"))
     else {
@@ -271,9 +270,7 @@ fn roll(
 }
 
 pub(in crate::rlv2) fn battle_runes(current: &Value) -> Vec<Value> {
-    let Some((kind, phase)) = active(current) else {
-        return Vec::new();
-    };
+    let (kind, phase) = some_or!(active(current), return Vec::new());
     let rune = |key: &str, blackboard: Value| json!({"key":key,"blackboard":blackboard});
     // 2025-01-20 moveAndBattleStart 抓包给出 C 阶战斗符文；各档数值按内容包 DisasterData。
     match kind {

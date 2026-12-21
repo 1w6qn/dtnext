@@ -289,9 +289,7 @@ fn settle_points(
     rank: i64,
     previous: i64,
 ) -> RuleResult<i64> {
-    let Some(drop) = activity.detail.dict_record("StageDropDataMap", stage_id) else {
-        return Ok(0);
-    };
+    let drop = some_or!(activity.detail.dict_record("StageDropDataMap", stage_id), return Ok(0));
     let drop_count = |field| drop.i64(field).unwrap_or(0).max(0);
     let mut points = drop_count("RetryCount");
     if previous < 2 {

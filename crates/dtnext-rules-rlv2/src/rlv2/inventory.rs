@@ -1,8 +1,8 @@
+use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use super::content::roguelike_item_type;
 use super::{
-    caerula_archive, caerula_combat, caerula_progress, collection, run_counter_add, RLV2_DETAILS,
-    RLV2_TABLE,
+    caerula_archive, caerula_combat, caerula_progress, collection, run_counter_add,
 };
 
 pub(super) fn has_relic(current: &Value, id: &str) -> bool {
@@ -13,9 +13,7 @@ pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i
     if amount == 0 {
         return;
     }
-    let Some(obj) = property.as_object_mut() else {
-        return;
-    };
+    let obj = some_or!(property.as_object_mut(), return);
     let add = |map: &mut Map<String, Value>, key: &str| {
         let next = map.field_i64(key).unwrap_or(0) + amount;
         map.insert(key.to_owned(), json!(next));
@@ -124,7 +122,7 @@ pub(super) fn gain_exploration_relic(
         if theme == "rogue_2" && matches!(id, caerula_combat::SURVIVOR_CONTRACT | caerula_combat::BATTLE_KILL_RELIC) {
             caerula_combat::update_battle_layers(pkg, current, None);
         }
-        if pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).is_some_and(|detail| {
+        if pkg.rogue_detail(theme).is_some_and(|detail| {
             roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;

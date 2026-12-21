@@ -12,7 +12,7 @@ use super::skill_text::{
     term_member_names,
 };
 use crate::building_skills::{
-    active_buffs_with_slot_selection, buff_group_key, ActiveBuff,
+    Operator, buff_group_key, ActiveBuff,
 };
 use crate::mood::{
     parse_percent_values, read_building_ap, MAX_AP,
@@ -184,21 +184,12 @@ fn resource_scaled_bonus_all(description: &str, pool: &HashMap<String, i64>) -> 
         if step <= 0.0 {
             continue;
         }
-        let Some(tag_pos) = after_step.find("<$cc.bd_") else {
-            continue;
-        };
+        let tag_pos = some_or!(after_step.find("<$cc.bd_"), continue);
         let tag_start = tag_pos + "<$cc.".len();
-        let Some(tag_end) = after_step[tag_start..].find('>') else {
-            continue;
-        };
+        let tag_end = some_or!(after_step[tag_start..].find('>'), continue);
         let tag_close = tag_start + tag_end;
         let tag = &after_step[tag_start..tag_close];
-        let Some(percent) = parse_percent_values(&after_step[tag_close + 1..])
-            .into_iter()
-            .next()
-        else {
-            continue;
-        };
+        let percent = some_or!(parse_percent_values(&after_step[tag_close + 1..]).into_iter().next(), continue);
         matched = true;
         let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
         bonus += (points / step).floor() * percent;
@@ -242,28 +233,13 @@ fn count_scaled_value(
 }
 
 pub(crate) fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, i64, Vec<i64>)> {
-    let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
-        return Vec::new();
-    };
+    let slot_ids = some_or!(state.object_keys(&["building", "roomSlots"]), return Vec::new());
     let mut out = Vec::with_capacity(slot_ids.len());
     for slot in slot_ids {
-        let Some(room_type) = state.get_str(&["building", "roomSlots", &slot, "roomId"]) else {
-            continue;
-        };
-        let level = state
-            .get_i64(&["building", "roomSlots", &slot, "level"])
-            .unwrap_or(1);
-        let members = state
-            .get(&["building", "roomSlots", &slot, "charInstIds"])
-            .and_then(|value| {
-                value.as_array().map(|list| {
-                    list.iter()
-                        .filter_map(|item| item.as_i64())
-                        .filter(|inst| *inst > 0)
-                        .collect::<Vec<i64>>()
-                })
-            })
-            .unwrap_or_default();
+        let Some(row) = state.object_row(&["building", "roomSlots", &slot]) else { continue };
+        let Some(room_type) = row.get_str("roomId").map(|id| id.into_owned()) else { continue };
+        let level = row.get_i64("level").unwrap_or(1);
+        let members = crate::room::room_members(state, &slot).collect();
         out.push((slot, room_type, level, members));
     }
     out
@@ -314,9 +290,7 @@ fn training_room_speed_value(description: &str, level: i64) -> Option<f64> {
 
 /// 产线提供者不受自身新增产线加成。官服 slot_6 的效率 0.48 对应 4 条产线。
 fn gold_line_value(description: &str, gold_lines: i64) -> f64 {
-    let Some(anchor) = description.find("赤金生产线") else {
-        return 0.0;
-    };
+    let anchor = some_or!(description.find("赤金生产线"), return 0.0);
     let before = percent_before(description, anchor);
     if description.contains("额外提供") {
         return before;
@@ -354,11 +328,7 @@ fn gold_line_base(
         if room_type != "MANUFACTURE" {
             continue;
         }
-        let Some(formula_id) =
-            state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"])
-        else {
-            continue;
-        };
+        let formula_id = some_or!(state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"]), continue);
         if formula_buff_type(package, &formula_id).as_deref() == Some("M_GOLD") {
             lines += 1;
         }
@@ -502,9 +472,7 @@ pub(crate) fn training_mood_cost(
     {
         return 0.0;
     }
-    let Some(target) = training_target(state, package, slot, members) else {
-        return 1.0;
-    };
+    let target = some_or!(training_target(state, package, slot, members), return 1.0);
     1.0 + buffs
         .iter()
         .filter_map(|buff| {
@@ -920,9 +888,7 @@ fn power_links<'a>(
             let desc = &buff.description;
             match buff_group_key(&buff.buff_id) {
                 "power_count" => {
-                    let Some(term) = description_term_id(desc) else {
-                        continue;
-                    };
+                    let term = some_or!(description_term_id(desc), continue);
                     let others = stations
                         .iter()
                         .filter(|(other, _, _, _)| other != slot)
@@ -1392,17 +1358,13 @@ fn member_capacity_bonus(
         } else if let Some(context) = elapsed_skill_limit {
             manufacture_skill_capacity_value(desc, context)?
         } else if buff.buff_id.starts_with("manu_skill_limit") {
-            let Some(context) = context else {
-                continue;
-            };
+            let context = some_or!(context, continue);
             let count = room_skill_class_count(context, "cc.sk.manu2")?;
             number_after(desc, "自身")
                 .unwrap_or(0)
                 .saturating_mul(count)
         } else {
-            let Some(value) = capacity_points(desc) else {
-                continue;
-            };
+            let value = some_or!(capacity_points(desc), continue);
             value
         };
         let bottles = pool.get("bd_tachanka").copied().unwrap_or(0);
@@ -1519,19 +1481,15 @@ pub fn manufacture_capacity_bonus_bound(
     let mut workers = Vec::new();
     let mut sources = Vec::new();
     for key in state.object_keys(&["troop", "chars"])? {
-        let Some(id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
-            continue;
-        };
-        let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
+        let Some(operator) = Operator::read(state, &key) else { continue };
         for room in &rooms {
-            let buffs = active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
+            let buffs = operator.buffs(package, room, false, true);
             sources.extend(buffs.iter().filter(|b| b.description.contains("bd_tachanka")).cloned());
             if room == "MANUFACTURE" && !buffs.is_empty() {
                 workers.push(buffs);
             }
         }
-        roster.push(id);
+        roster.push(operator.id);
     }
     let bottles = sources.iter().try_fold(0_i64, |sum, buff| {
         sum.checked_add(bottle_bound(package, &roster, buff)?)
@@ -1575,9 +1533,7 @@ pub(crate) fn buff_targets_match(targets: &[String], formula_type: Option<&str>)
     if targets.is_empty() {
         return true;
     }
-    let Some(formula_type) = formula_type else {
-        return false;
-    };
+    let formula_type = some_or!(formula_type, return false);
     fn suffix(value: &str) -> &str {
         value.split_once('_').map(|(_, tail)| tail).unwrap_or(value)
     }
@@ -1611,9 +1567,7 @@ fn member_order_limit_delta(buffs: &[ActiveBuff], other_fixed: f64) -> i64 {
         .iter()
         .filter(|buff| buff.buff_id.starts_with("trade_ord_limit_count"))
     {
-        let Some(step) = parse_percent_values(&buff.description).first().copied() else {
-            continue;
-        };
+        let step = some_or!(parse_percent_values(&buff.description).first().copied(), continue);
         if step <= 0.0 {
             continue;
         }
@@ -1717,9 +1671,7 @@ struct FacilityCounts {
 
 /// 「每 N 个…」的步长：只在「每 / 每有 / 每个」之后紧邻处取数，避免把句末的百分比数值当成步长。
 fn count_step(description: &str) -> i64 {
-    let Some(start) = description.find('每') else {
-        return 1;
-    };
+    let start = some_or!(description.find('每'), return 1);
     let mut rest = &description[start + '每'.len_utf8()..];
     rest = rest.strip_prefix('有').unwrap_or(rest);
     rest = rest.strip_prefix('个').unwrap_or(rest);
@@ -2297,9 +2249,7 @@ pub(crate) fn write_from_active(
         .unwrap_or(0);
     let mut written = 0;
     for (room, field, families, default_base, per_member) in ROOM_SPEEDS {
-        let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
-            continue;
-        };
+        let room_slots = some_or!(state.object_keys(&["building", "rooms", room]), continue);
         for slot in room_slots {
             let members: &[i64] = slots
                 .iter()

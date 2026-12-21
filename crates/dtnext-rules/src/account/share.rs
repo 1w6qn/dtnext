@@ -35,17 +35,15 @@ pub fn confirm_share_mission(
         return Ok(Vec::new());
     }
     let rewards = reward_bundles(package, row)?;
-    let mut next = state.fork();
-    let items = grant_rewards_with_chars(&mut next, package, now, &rewards)?.reward_items;
-    next.set_i64(&count_path, count + 1)?;
-    *state = next;
-    Ok(items)
+    state.try_update(|next| {
+        let items = grant_rewards_with_chars(next, package, now, &rewards)?.reward_items;
+        next.set_i64(&count_path, count + 1)?;
+        Ok(items)
+    })
 }
 
 fn reward_bundles(package: &Package, mission: Record<'_>) -> RuleResult<Vec<RewardBundle>> {
-    let Some(list) = mission.list("RewardsList") else {
-        return Ok(Vec::new());
-    };
+    let list = some_or!(mission.list("RewardsList"), return Ok(Vec::new()));
     RewardBundle::try_from_list(package, list).map_err(|error| {
         RuleError::internal(match error {
             RewardDecodeError::InvalidRecord => "分享任务奖励格式无效",

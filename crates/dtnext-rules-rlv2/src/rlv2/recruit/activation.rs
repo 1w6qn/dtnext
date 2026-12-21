@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 pub fn active_recruit_ticket(
@@ -42,9 +43,7 @@ pub(super) fn activate_recruit_ticket_in_current(
 ) -> RuleResult<bool> {
     let theme = ticket_theme(current)?.to_owned();
     let detail = common::theme_detail(pkg, &theme)?;
-    let Some(ticket) = current["inventory"]["recruit"].get(id) else {
-        return Ok(false);
-    };
+    let ticket = some_or!(current["inventory"]["recruit"].get(id), return Ok(false));
     let ticket_state = ticket["state"].as_i64().or_internal("招募券状态缺失或无效")?;
     let initial = ticket["from"].as_str() == Some("initial");
     if matches!(theme.as_str(), "rogue_1" | "rogue_6") && initial && !blackstream_initial_ticket_ready(current, id) {
@@ -68,12 +67,8 @@ pub(super) fn activate_recruit_ticket_in_current(
         open_ticket(current, id, choices);
         return Ok(true);
     }
-    let Some((info, upgrade_only)) = ticket_definition(&detail, ticket_id) else {
-        return Ok(false);
-    };
-    let Some(rarities) = info.list("RarityList") else {
-        return Ok(false);
-    };
+    let (info, upgrade_only) = some_or!(ticket_definition(&detail, ticket_id), return Ok(false));
+    let rarities = some_or!(info.list("RarityList"), return Ok(false));
     let professions = ticket_professions(pkg, &info);
     if professions.is_empty() {
         return Ok(false);
@@ -195,15 +190,11 @@ pub(super) fn activate_recruit_ticket_in_current(
         entries.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let revision = crate::rlv2::recruit_effects::hope_pricing_revision(state);
         for (_, _, source) in entries {
-            let Some(char_id) = source.field_str("charId") else {
-                continue;
-            };
+            let char_id = some_or!(source.field_str("charId"), continue);
             if temporary_chars.iter().any(|(id, _, _)| id == char_id) {
                 continue;
             }
-            let Some(data) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
-                continue;
-            };
+            let data = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), continue);
             let rarity = data.i64("Rarity").unwrap_or(-1);
             if !list_contains_i64(&rarities, rarity) {
                 continue;
@@ -371,9 +362,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             else {
                 continue;
             };
-            let Some(source) = crate::rlv2::mercenary::character(pkg, char_id, 0) else {
-                continue;
-            };
+            let source = some_or!(crate::rlv2::mercenary::character(pkg, char_id, 0), continue);
             let mut candidate =
                 build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels);
             candidate["type"] = json!("THIRD_LOW");

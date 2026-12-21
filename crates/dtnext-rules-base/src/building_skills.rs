@@ -42,6 +42,27 @@ impl ActiveBuff {
     }
 }
 
+pub(crate) struct Operator {
+    pub id: String,
+    pub level: i64,
+    pub phase: i64,
+}
+
+impl Operator {
+    pub fn read(state: &mut PlayerState, key: &str) -> Option<Self> {
+        let row = state.object_row(&["troop", "chars", key])?;
+        Some(Self {
+            id: row.get_str("charId")?.into_owned(),
+            level: row.get_i64("level").unwrap_or(1),
+            phase: row.get_i64("evolvePhase").unwrap_or_default(),
+        })
+    }
+
+    pub fn buffs(&self, package: &Package, room: &str, dispersed: bool, highest: bool) -> Vec<ActiveBuff> {
+        active_buffs_with_slot_selection(package, &self.id, self.level, self.phase, room, dispersed, highest)
+    }
+}
+
 pub fn active_buffs(
     package: &Package,
     char_id: &str,
@@ -74,25 +95,13 @@ pub fn active_buffs_with_slot_selection(
     if dispersed {
         return out;
     }
-    let Some(operator) = package.record(BUILDING_TABLE, CHARS_CONTAINER, char_id) else {
-        return out;
-    };
-    let Some(slots) = operator.list("BuffChar") else {
-        return out;
-    };
+    let operator = some_or!(package.record(BUILDING_TABLE, CHARS_CONTAINER, char_id), return out);
+    let slots = some_or!(operator.list("BuffChar"), return out);
     let load_buff = |(buff_id, (cond_phase, cond_level)): (&str, (i64, i64))| {
         let buff = package.record(BUILDING_TABLE, BUFFS_CONTAINER, buff_id)?;
         let buff_room = buff_room_type(&buff);
         if buff_room.is_some_and(|flags| !room_type_matches(flags, room_type)) {
             return None;
-        }
-        let mut targets = Vec::new();
-        if let Some(list) = buff.list("Targets") {
-            for index in 0..list.len() {
-                if let Some(target) = list.str(index) {
-                    targets.push(target.to_owned());
-                }
-            }
         }
         Some(ActiveBuff {
             buff_id: buff_id.to_owned(),
@@ -100,17 +109,13 @@ pub fn active_buffs_with_slot_selection(
             room_type: buff_room,
             cond_level,
             cond_phase,
-            targets,
+            targets: dtnext_rules_core::str_list(&buff, "Targets"),
         })
     };
 
     for index in 0..slots.len() {
-        let Some(slot) = slots.table(index) else {
-            continue;
-        };
-        let Some(data) = slot.list("BuffData") else {
-            continue;
-        };
+        let slot = some_or!(slots.table(index), continue);
+        let data = some_or!(slot.list("BuffData"), continue);
         let rows = (0..data.len()).filter_map(|index| {
             let item = data.table(index)?;
             let buff_id = item.str("BuffId")?;
@@ -149,9 +154,7 @@ fn room_type_matches(flags: i64, room_type: &str) -> bool {
     if flags <= 0 {
         return true;
     }
-    let Some(flag) = crate::construction::room_type_flag(room_type) else {
-        return false;
-    };
+    let flag = some_or!(crate::construction::room_type_flag(room_type), return false);
     flags == flag || flags & flag != 0
 }
 

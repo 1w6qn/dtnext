@@ -265,9 +265,7 @@ impl Editions<'_> {
                 };
                 let mut progress = 0i64;
                 for card in cards.values() {
-                    let Some(rings) = card.field_object("taskRing") else {
-                        continue;
-                    };
+                    let rings = some_or!(card.field_object("taskRing"), continue);
                     if rings.is_empty() {
                         continue;
                     }

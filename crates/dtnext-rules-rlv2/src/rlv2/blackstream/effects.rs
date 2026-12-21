@@ -1,6 +1,6 @@
 //! 第五层真箱落点只写入 dnExt，不能随 current.module.weather 下发。
 
-use dtnext_rules_core::tables::RLV2_TABLE;
+use crate::rlv2::content::RogueTables;
 use crate::rlv2::push;
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
@@ -83,8 +83,7 @@ pub(crate) fn generate_practopia(
         6..=11 => 2,
         _ => 1,
     };
-    let catalog = pkg
-        .record(RLV2_TABLE, "Modules", "rogue_6")?
+    let catalog = pkg.rogue_module("rogue_6")?
         .table("Weather")?;
     let rare = forced.is_none() && crate::random::next_f64(&mut seed) < 0.01;
     let main = weather_ids(catalog, "MainWeatherData", |row| {
@@ -158,9 +157,7 @@ fn weather_ids<'a>(
     field: &str,
     filter: impl Fn(Record<'a>) -> bool,
 ) -> Vec<&'a str> {
-    let Some(rows) = catalog.list(field) else {
-        return Vec::new();
-    };
+    let rows = some_or!(catalog.list(field), return Vec::new());
     let mut ids: Vec<_> = (0..rows.len())
         .filter_map(|index| {
             let row = rows.table(index)?.table("Value")?;

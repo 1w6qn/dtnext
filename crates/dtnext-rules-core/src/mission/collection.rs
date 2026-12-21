@@ -1,3 +1,4 @@
+use crate::some_or;
 use std::collections::BTreeMap;
 use super::*;
 
@@ -272,12 +273,8 @@ pub fn training_template(meta: &MissionDef) -> bool {
 pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
     let mut has_operator = false;
     for key in state.object_keys(&["troop", "chars"]).unwrap_or_default() {
-        let Some(char) = state.get(&["troop", "chars", &key]) else {
-            return false;
-        };
-        let Some(id) = char.field_str("charId") else {
-            return false;
-        };
+        let char = some_or!(state.get(&["troop", "chars", &key]), return false);
+        let id = some_or!(char.field_str("charId"), return false);
         if crate::special_operator::is_special_operator(pkg, id) {
             continue;
         }
@@ -287,12 +284,8 @@ pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
         else {
             return false;
         };
-        let Some(last) = phases.len().checked_sub(1) else {
-            return false;
-        };
-        let Some(max) = phases.table(last).and_then(|phase| phase.i64("MaxLevel")) else {
-            return false;
-        };
+        let last = some_or!(phases.len().checked_sub(1), return false);
+        let max = some_or!(phases.table(last).and_then(|phase| phase.i64("MaxLevel")), return false);
         if char["evolvePhase"].i64_or_zero() != last as i64
             || char["level"].i64_or_zero() < max
         {
@@ -356,9 +349,7 @@ pub fn has_pending_refunds(state: &mut PlayerState) -> bool {
 
 pub fn take_refunds(state: &mut PlayerState) -> RuleResult<Vec<Refund>> {
     let path = ["dnExt", FAMILY, "refunds"];
-    let Some(pending) = state.get(&path) else {
-        return Ok(Vec::new());
-    };
+    let pending = some_or!(state.get(&path), return Ok(Vec::new()));
     let refunds: BTreeMap<String, Refund> = serde_json::from_value(pending)?;
     state.remove_value(&path)?;
     Ok(refunds.into_values().collect())
@@ -506,12 +497,8 @@ pub fn record_operator(
         return Ok(());
     }
     let instance = char_inst_id.to_string();
-    let Some(operator) = state.get(&["troop", "chars", &instance]) else {
-        return Ok(());
-    };
-    let Some(char_id) = operator.field_str("charId") else {
-        return Ok(());
-    };
+    let operator = some_or!(state.get(&["troop", "chars", &instance]), return Ok(()));
+    let char_id = some_or!(operator.field_str("charId"), return Ok(()));
     let Some(rarity) = pkg
         .record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)
         .and_then(|row| row.i64("Rarity"))

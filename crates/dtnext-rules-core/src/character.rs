@@ -59,26 +59,18 @@ pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
 }
 
 pub fn load_max_favor(package: &Package) -> i64 {
-    let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
-        return DEFAULT_MAX_FAVOR;
-    };
+    let root = some_or!(package.root_record(FAVOR_TABLE, FAVOR_CLASS), return DEFAULT_MAX_FAVOR);
     root.i64("MaxFavor")
         .filter(|value| *value > 0)
         .unwrap_or(DEFAULT_MAX_FAVOR)
 }
 
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
-    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
-        return Vec::new();
-    };
-    let Some(skills) = record.list("Skills") else {
-        return Vec::new();
-    };
+    let record = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return Vec::new());
+    let skills = some_or!(record.list("Skills"), return Vec::new());
     let mut out = Vec::new();
     for skill in skills.records() {
-        let Some(skill_id) = skill.str("SkillId") else {
-            continue;
-        };
+        let skill_id = some_or!(skill.str("SkillId"), continue);
         let phase = skill
             .table("InitialUnlockCond")
             .or_else(|| skill.table("UnlockCond"))
@@ -291,16 +283,10 @@ pub fn template_unlocked(
     package: &Package,
     template_id: &str,
 ) -> bool {
-    let Some(record) = package.record(CHAR_PATCH_TABLE, "UnlockConds", template_id) else {
-        return true;
-    };
-    let Some(list) = record.list("Conds") else {
-        return true;
-    };
+    let record = some_or!(package.record(CHAR_PATCH_TABLE, "UnlockConds", template_id), return true);
+    let list = some_or!(record.list("Conds"), return true);
     for cond in list.records() {
-        let Some(stage_id) = cond.nonempty_str("StageId") else {
-            continue;
-        };
+        let stage_id = some_or!(cond.nonempty_str("StageId"), continue);
         let raw = cond.i64_or_zero("CompleteState");
         if required_state(package, raw)
             .is_some_and(|need| need > 0 && stage_state(state, stage_id) < need)
@@ -354,15 +340,9 @@ pub fn set_profile_value(
     name: &str,
     value: Value,
 ) -> RuleResult<bool> {
-    let Some(template) = template else {
-        return set_char_value(state, char_inst_id, name, value);
-    };
-    let Some(mut templates) = char.field_object("tmpl").cloned() else {
-        return Ok(false);
-    };
-    let Some(profile) = templates.get_mut(template).and_then(Value::as_object_mut) else {
-        return Ok(false);
-    };
+    let template = some_or!(template, return set_char_value(state, char_inst_id, name, value));
+    let mut templates = some_or!(char.field_object("tmpl").cloned(), return Ok(false));
+    let profile = some_or!(templates.get_mut(template).and_then(Value::as_object_mut), return Ok(false));
     profile.insert(name.to_string(), value);
     set_char_value(state, char_inst_id, "tmpl", Value::Object(templates))
 }

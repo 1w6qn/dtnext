@@ -149,9 +149,7 @@ fn resolve_inst_id(state: &mut PlayerState, char_id: &str, dex_inst: i64) -> Rul
     if matched {
         return Ok(dex_inst);
     }
-    let Some(keys) = state.object_keys(&["troop", "chars"]) else {
-        return Ok(dex_inst);
-    };
+    let keys = some_or!(state.object_keys(&["troop", "chars"]), return Ok(dex_inst));
     for raw_key in keys {
         let Ok(inst) = raw_key.parse::<i64>() else {
             continue;

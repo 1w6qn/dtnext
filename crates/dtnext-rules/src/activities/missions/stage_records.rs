@@ -70,9 +70,7 @@ fn refresh_group(
     id: &str,
     update: impl Fn(&mut PlayerState, &Package, &MissionDef) -> RuleResult<bool>,
 ) -> RuleResult {
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, id), return Ok(()));
     if !group_unlocked(state, &group) {
         return Ok(());
     }
@@ -130,4 +128,51 @@ pub(crate) fn refresh_capped(
     };
     let value = saved_value(state, meta).max(recorded);
     set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
+}
+
+// 复刻与首开共用关卡存档，累计次数只取本期战报，星级任务记录是否达标。
+pub(super) fn edition_progress(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    saved: i64,
+    battle: Option<(&str, i64)>,
+) -> Option<i64> {
+    let battle = battle.filter(|(stage, _)| param_at(meta, 1).split('^').any(|id| id == *stage));
+    match (meta.template.as_str(), param_at(meta, 0)) {
+        ("CompleteAnyStage", "0") => Some(saved.max(stage_progress(state, meta))),
+        ("CompleteStageAct", "0") => Some(saved.saturating_add(i64::from(battle.is_some()))),
+        ("CompleteStageAct", "1") => {
+            let passed = battle.is_some_and(|(_, rank)| param_at(meta, 3).parse::<i64>().is_ok_and(|min| rank >= min));
+            Some(saved.max(i64::from(passed)))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn battle_threshold(
+    meta: &MissionDef,
+    stage: &str,
+    rank: i64,
+    extra: &Value,
+    enemies: &Value,
+) -> bool {
+    let need = int_or(param_at(meta, 5), 0);
+    stage == param_at(meta, 2) && rank >= int_or(param_at(meta, 1), 2) && need > 0
+        && activity_battle_event_count(extra, enemies, param_at(meta, 3), param_at(meta, 4)) >= need
+}
+
+pub(super) fn refresh_rewarding(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+    update: impl Fn(&mut PlayerState, &MissionDef) -> RuleResult<bool>,
+) -> RuleResult {
+    let (group, missions) = some_or!(activity_missions(pkg, id), return Ok(()));
+    for meta in &missions {
+        if activity_reward_window_open(state, pkg, now, meta, &group) {
+            update(state, meta)?;
+        }
+    }
+    Ok(())
 }

@@ -277,9 +277,7 @@ pub fn execute(
         Command::ClaimAll => return progress::claim(state, package, now, None),
         _ => {}
     }
-    if !progress::playing(package, now) || !progress::entered(state, now) {
-        return Err(RuleError::bad_request("灰蕈迷境冒险未开放或前置关卡未通关"));
-    }
+    RuleError::reject_if(!progress::playing(package, now) || !progress::entered(state, now), "灰蕈迷境冒险未开放或前置关卡未通关")?;
     let table = content(package)?;
     let prior = state.get(CURRENT).unwrap_or(Value::Null);
     let stable = state.get(STABLE).unwrap_or(Value::Null);

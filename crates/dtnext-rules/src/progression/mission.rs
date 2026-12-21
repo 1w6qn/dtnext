@@ -53,7 +53,7 @@ mod battle;
 mod claims;
 
 use activity_claims::{
-    confirm_activity_ids, confirm_data_only_mission, requested_missions, DuplicateIds,
+    confirm_data_only_mission, requested_missions, DuplicateIds,
 };
 pub use activity_claims::confirm_activity_missions;
 pub(crate) use battle::{on_act3d0_battle, on_act3d0_enemy_kills, on_collection_battle, CollectionBattle};

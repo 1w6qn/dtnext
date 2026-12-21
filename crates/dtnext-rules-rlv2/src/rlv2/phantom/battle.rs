@@ -17,8 +17,7 @@ pub struct PhantomBattleFacts {
 pub(in crate::rlv2) fn report(pkg: &Package, report: &Value) -> PhantomBattleFacts {
     let stats = &report["battleData"]["stats"];
     let info = &stats["extraBattleInfo"];
-    let boxes_taken = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+    let boxes_taken = pkg.rogue_detail(THEME)
         .and_then(|detail| detail.table("GameConst"))
         .and_then(|consts| consts.str("GoldChestTrapId"))
         .filter(|id| !id.is_empty())
@@ -592,9 +591,7 @@ fn roll_capsule(
     let mut reachable = std::collections::BTreeSet::new();
     let mut mask = 0;
     while let Some(index) = next.pop() {
-        let Some(node) = nodes.get(&index) else {
-            continue;
-        };
+        let node = some_or!(nodes.get(&index), continue);
         if let Some(edges) = node["next"].as_array() {
             for edge in edges {
                 let target = format!(
@@ -942,9 +939,7 @@ pub(in crate::rlv2) fn carnival_refund(player: &mut Value, before: &Value, now: 
         return;
     }
     for path in ["/gold", "/hp/current", "/population/cost"] {
-        let Some(previous) = before.pointer(path).and_then(Value::as_i64) else {
-            continue;
-        };
+        let previous = some_or!(before.pointer(path).and_then(Value::as_i64), continue);
         if let Some(value) = player["property"].pointer_mut(path) {
             let current = value.as_i64().unwrap_or(previous);
             let refund = if path == "/population/cost" {

@@ -62,15 +62,11 @@ fn row_matches(row: &Value, good_id: &str, pool_id: &str, coin_id: &str, now: i6
 }
 
 fn explicit_rows(static_list: &Value, pool_id: &str, coin_id: &str, now: i64) -> Vec<Value> {
-    let Some(rows) = static_list.field_array("goodList") else {
-        return Vec::new();
-    };
+    let rows = some_or!(static_list.field_array("goodList"), return Vec::new());
     let mut seen = HashSet::new();
     rows.iter()
         .filter(|row| {
-            let Some(id) = row.field_str("goodId") else {
-                return false;
-            };
+            let id = some_or!(row.field_str("goodId"), return false);
             row_matches(row, id, pool_id, coin_id, now) && seen.insert(id.to_owned())
         })
         .cloned()

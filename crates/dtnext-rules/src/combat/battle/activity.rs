@@ -17,6 +17,7 @@ use crate::ext::ext_set;
 use crate::{act17side, act42side};
 
 mod drops;
+pub(crate) use drops::{DropRound, Drops};
 mod favor;
 mod granted;
 mod progress;

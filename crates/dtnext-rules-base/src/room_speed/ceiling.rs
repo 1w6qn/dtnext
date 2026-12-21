@@ -447,22 +447,15 @@ pub fn manufacture_speed_ceiling(
         .ok_or("缺少干员清单")?
     {
         let inst = key.parse::<i64>().map_err(|_| "干员实例号无效")?;
-        let id = state
-            .get_str(&["troop", "chars", &key, "charId"])
-            .ok_or("缺少干员模板")?;
-        let level = state
-            .get_i64(&["troop", "chars", &key, "level"])
-            .unwrap_or(1);
-        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
-        let skills =
-            |room| active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
+        let operator = Operator::read(state, &key).ok_or("缺少干员模板")?;
+        let skills = |room| operator.buffs(package, room, false, true);
         if locked.contains(&inst) {
             fixed.insert(inst, skills("POWER"));
         } else {
             workers.push(skills("MANUFACTURE"));
             ids.push(inst);
         }
-        chars.insert(inst, id);
+        chars.insert(inst, operator.id);
     }
     if slots
         .iter()

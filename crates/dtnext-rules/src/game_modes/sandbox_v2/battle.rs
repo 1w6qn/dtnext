@@ -6,7 +6,7 @@ mod settlement;
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context as _, Result, bail, ensure};
 use dtnext_rules_core::prelude::*;
-use super::{Action, Context, economy, flag, list, number as num, world};
+use super::{Action, Context, array_mut, economy, flag, list, number as num, world};
 use crate::grant;
 
 pub(super) use challenge::refresh as refresh_challenge;
@@ -57,13 +57,6 @@ pub(super) fn ensure_can_advance(ctx: &Context<'_>, dungeon: &str) -> Result<()>
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
     list(value).iter().filter_map(Value::as_str)
-}
-
-fn array_mut(value: &mut Value) -> &mut Vec<Value> {
-    if !value.is_array() {
-        *value = json!([]);
-    }
-    value.as_array_mut().expect("array was initialized")
 }
 
 fn object_mut(value: &mut Value) -> &mut serde_json::Map<String, Value> {
@@ -156,16 +149,7 @@ fn month_data<'a>(data: &'a Value, id: &str) -> Option<&'a Value> {
 fn battle_uuid(ctx: &mut Context<'_>, node: &str) -> String {
     let seq = num(&ctx.private["battleSeq"]).max(0).saturating_add(1);
     ctx.private["battleSeq"] = json!(seq);
-    let hi = crate::tower::tower_seed(ctx.uid, seq as u64, ctx.now, node);
-    let lo = crate::tower::tower_seed(ctx.uid, seq as u64, ctx.now, ctx.topic);
-    format!(
-        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
-        hi >> 32,
-        (hi >> 16) & 0xffff,
-        hi & 0xfff,
-        ((lo >> 48) & 0x3fff) | 0x8000,
-        lo & 0xffffffffffff
-    )
+    ctx.battle_id(seq as u64, node)
 }
 
 fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {

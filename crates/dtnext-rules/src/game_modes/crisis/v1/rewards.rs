@@ -383,13 +383,13 @@ pub fn v1_get_all_items_live(
         let reward = RewardBundle::new(id, count, "VOUCHER_MGACHA");
         rewards.push(reward);
     }
-    let mut next = state.fork();
-    let mut items = Vec::new();
-    for reward in rewards {
-        grant_supply(&mut next, package, reward, &mut items)?;
-    }
-    root["box"] = json!([]);
-    store_crisis(&mut next, &root)?;
-    *state = next;
-    Ok((items, root["shop"].clone(), root["box"].clone()))
+    state.try_update(|next| {
+        let mut items = Vec::new();
+        for reward in rewards {
+            grant_supply(next, package, reward, &mut items)?;
+        }
+        root["box"] = json!([]);
+        store_crisis(next, &root)?;
+        Ok((items, root["shop"].clone(), root["box"].clone()))
+    })
 }

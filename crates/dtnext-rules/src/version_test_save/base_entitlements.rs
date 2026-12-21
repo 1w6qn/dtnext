@@ -24,9 +24,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         return Err(fail("invalid scenario start"));
     }
     let mut draft = state.fork();
-    let Some(rooms) = draft.get(&["building","roomSlots"]) else {
-        return Err(fail("missing rooms"));
-    };
+    let rooms = some_or!(draft.get(&["building","roomSlots"]), return Err(fail("missing rooms")));
     let dorms: Vec<_> = rooms.object_entries()
         .filter(|(_,room)| room["roomId"]=="DORMITORY").collect();
     if dorms.len()!=4 || dorms.iter().any(|(_,room)| room["state"]!=2

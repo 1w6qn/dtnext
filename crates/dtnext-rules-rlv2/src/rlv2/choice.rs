@@ -50,9 +50,7 @@ fn description_get_effects(description: &str) -> Vec<(String, String)> {
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("get>") {
         let start = offset + relative + 4;
-        let Some(relative_end) = description[start..].find("</>") else {
-            break;
-        };
+        let relative_end = some_or!(description[start..].find("</>"), break);
         let end = start + relative_end;
         let context_end = description[end + 3..]
             .find("<@")
@@ -214,9 +212,7 @@ fn choice_deterministic_items(
     } else {
         None
     };
-    let Some(kind) = random_kind else {
-        return Vec::new();
-    };
+    let kind = some_or!(random_kind, return Vec::new());
     let source = (theme == "rogue_6" && kind == "relic").then(|| {
         if choice_id.starts_with("choice_ro6_startbuff_") { choice_id }
         else { super::blackstream_relics::encounter_pool("", choice_id) }
@@ -623,7 +619,7 @@ pub(super) fn dice_event_content(
         result.insert("reward".into(), Value::Array(reward));
     }
     let reroll_count = if theme == "rogue_2" && is_sancheck && reroll_count > 0 {
-        let minimum = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)
+        let minimum = pkg.rogue_module(theme)
             .and_then(|module| module.table("Dice"))
             .and_then(|dice| dice.dict_record("DiceRuleGroups", group))
             .and_then(|row| row.i64("MinGoodNum")).unwrap_or(6);
@@ -653,9 +649,7 @@ pub(super) fn pinned_scene_content(
     let mut additional = Map::new();
     let rows = detail_choices(detail);
     for id in encounter::scene_choices(detail, scene_id, &rows) {
-        let Some(choice) = rows.iter().find(|choice| choice.id == id) else {
-            continue;
-        };
+        let choice = some_or!(rows.iter().find(|choice| choice.id == id), continue);
         let enabled = scene_choice_available(current, player, detail, choice);
         choices.insert(id.clone(), json!(i64::from(enabled)));
         additional.insert(id, json!({ "rewards": [] }));
@@ -674,12 +668,8 @@ pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
     if current["game"]["theme"] != "rogue_6" || recruit::stashed_ticket_count(current) != 0 {
         return;
     }
-    let Some(pending) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) else {
-        return;
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6") else {
-        return;
-    };
+    let pending = some_or!(current.pointer_mut("/player/pending").and_then(Value::as_array_mut), return);
+    let detail = some_or!(pkg.rogue_detail("rogue_6"), return);
     for choices in pending.iter_mut().filter_map(|event| {
         event.pointer_mut("/content/scene/choices").and_then(Value::as_object_mut)
     }) {
@@ -1453,9 +1443,7 @@ fn select_choice_inner(
     }
     let rogue2_teleport =
         data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
-    if rogue2_teleport && scene["id"].as_str() != Some("scene_ro2_teleport_1") {
-        return Err(RuleError::bad_request("请先消耗钥匙再进入绀碧摇篮"));
-    }
+    RuleError::reject_if(rogue2_teleport && scene["id"].as_str() != Some("scene_ro2_teleport_1"), "请先消耗钥匙再进入绀碧摇篮")?;
     let sky_entry = data.ty == CHOICE_TELEPORT
         && theme == "rogue_5"
         && super::portal::sky_entry_supported(choice);
@@ -1774,9 +1762,7 @@ fn select_choice_inner(
         CHOICE_USE_STASHED_TICKET if matches!(theme.as_str(), "rogue_5" | "rogue_6") => {
             if choice == "choice_ro6_rest_7" {
                 let unlocked = super::development::run_unlocked(state);
-                if !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {
-                    return Err(RuleError::bad_request("尚未解锁安全角落的留存券招募"));
-                }
+                RuleError::reject_if(!buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59"), "尚未解锁安全角落的留存券招募")?;
             }
             let count = recruit::stashed_ticket_count(&current);
             RuleError::reject_if(count == 0, "没有可用的留存招募券")?;

@@ -61,9 +61,7 @@ pub struct Content {
 impl Content {
     pub fn load(package: &Package) -> Result<Option<Self>> {
         use dtnext_rules_core::tables::SANDBOX_TABLE as TABLE;
-        let Some(table) = package.table(TABLE) else {
-            return Ok(None);
-        };
+        let table = some_or!(package.table(TABLE), return Ok(None));
         let mut root: Value = if let Some(bytes) = table.json() {
             dtnext_json::from_slice(bytes)?
         } else {
@@ -99,9 +97,7 @@ impl Content {
             let from = [
                 PARTITION, "template", TEMPLATE, topic, "current", "bag", "material", id,
             ];
-            let Some(count) = player.get_i64(&from).filter(|&n| n > 0) else {
-                continue;
-            };
+            let count = some_or!(player.get_i64(&from).filter(|&n| n > 0), continue);
             let to = [
                 PARTITION, "template", TEMPLATE, topic, "current", "bag", "trap", id,
             ];

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::prelude::*;
-use super::economy::{BondStatus, Character, Economy, ShopGood};
+use super::economy::{normal_id, BondStatus, Character, Economy, ShopGood};
 use super::special_preparation::BattleTactic;
 #[cfg(test)]
 use super::AutoChessData;
@@ -302,8 +302,7 @@ impl EffectState {
                 let checked_bond = buff.text("bond")?;
                 let board_count = if super::data::is_regulation_version(version_id) {
                     // 助力激活按干员去重，强化档则允许同名的初始与精锐各计一次。
-                    economy.characters.values()
-                        .filter(|unit| economy.is_deployed(unit.inst_id))
+                    economy.deployed()
                         .filter(|unit| economy.character_bond_ids(season, unit).contains(checked_bond))
                         .map(|unit| unit.chess_id.as_str())
                         .collect::<BTreeSet<_>>()
@@ -515,13 +514,8 @@ fn characters_by_tier<'a>(
     economy: &'a Economy,
 ) -> RuleResult<BTreeMap<i64, Vec<&'a Character>>> {
     let mut by_tier = BTreeMap::<i64, Vec<&Character>>::new();
-    for unit in economy.characters.values() {
-        if !economy.is_deployed(unit.inst_id) {
-            continue;
-        }
-        let normal_id = season["chessNormalIdLookupDict"][&unit.chess_id]
-            .as_str()
-            .unwrap_or(&unit.chess_id);
+    for unit in economy.deployed() {
+        let normal_id = normal_id(season, &unit.chess_id);
         let tier = season["charShopChessDatas"][normal_id]["chessLevel"]
             .as_i64().or_internal("缺少卫戍协议调度干员等阶")?;
         by_tier.entry(tier).or_default().push(unit);
@@ -575,14 +569,10 @@ pub(super) struct MiracleRefresh {
 pub(super) fn miracle_refresh(season: &Value, economy: &Economy) -> RuleResult<MiracleRefresh> {
     let mut refresh = MiracleRefresh::default();
     let id = "miraShip";
-    let Some(bond) = economy.bonds.get(id).filter(|bond| bond.is_active) else {
-        return Ok(refresh);
-    };
+    let bond = some_or!(economy.bonds.get(id).filter(|bond| bond.is_active), return Ok(refresh));
     let layers = bond.stack_persist_cnt.saturating_add(bond.stack_tmp_cnt).clamp(0, MAX_BOND_LAYERS);
     let peak = economy.bond_peaks.get(id).copied().unwrap_or(0).max(i64::from(layers));
-    let Some(effect) = season["bondInfoDict"][id]["effectId"].as_str() else {
-        return Ok(refresh);
-    };
+    let effect = some_or!(season["bondInfoDict"][id]["effectId"].as_str(), return Ok(refresh));
     for buff in buffs(season, effect) {
         match buff.key {
             "bond_refresh_shop_next_free" => {
@@ -601,9 +591,7 @@ pub(super) fn miracle_refresh(season: &Value, economy: &Economy) -> RuleResult<M
 }
 
 pub(super) fn is_round_projection(season: &Value, chess_id: &str) -> bool {
-    let Some(effect) = season["trapChessDataDict"][chess_id]["effectId"].as_str() else {
-        return false;
-    };
+    let effect = some_or!(season["trapChessDataDict"][chess_id]["effectId"].as_str(), return false);
     buffs(season, effect).any(|row| row.key == "equip_round_start_upgrade_char")
 }
 
@@ -617,12 +605,7 @@ pub(super) fn round_promotion_bonus(season: &Value, band_id: &str) -> RuleResult
     else {
         return Ok(None);
     };
-    let positive = |key| {
-        u8::try_from(effect.number(key)?).ok()
-            .filter(|value| *value > 0)
-            .ok_or_else(|| effect.invalid_parameter(key))
-    };
-    Ok(Some((positive("n")?, positive("count")?)))
+    Ok(Some((effect.positive_byte("n")?, effect.positive_byte("count")?)))
 }
 
 pub(super) fn round_equipment_bonus(season: &Value, band_id: &str) -> RuleResult<Option<(u8, u8)>> {
@@ -634,13 +617,7 @@ pub(super) fn round_equipment_bonus(season: &Value, band_id: &str) -> RuleResult
     if buff.number("select_count")? != 1 {
         return Err(buff.invalid_parameter("select_count"));
     }
-    let positive = |key| {
-        u8::try_from(buff.number(key)?)
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| buff.invalid_parameter(key))
-    };
-    Ok(Some((positive("n")?, positive("count")?)))
+    Ok(Some((buff.positive_byte("n")?, buff.positive_byte("count")?)))
 }
 
 #[derive(Clone, Copy)]
@@ -750,6 +727,15 @@ impl<'a> Buff<'a> {
             })
             .map(|value| value as i32)
             .ok_or_else(|| self.invalid_parameter(key))
+    }
+
+    fn positive(&self, key: &str) -> RuleResult<i32> {
+        let number = self.number(key)?;
+        (number > 0).then_some(number).ok_or_else(|| self.invalid_parameter(key))
+    }
+
+    fn positive_byte(&self, key: &str) -> RuleResult<u8> {
+        u8::try_from(self.positive(key)?).map_err(|_| self.invalid_parameter(key))
     }
 
     fn text(&self, key: &str) -> RuleResult<&'a str> {

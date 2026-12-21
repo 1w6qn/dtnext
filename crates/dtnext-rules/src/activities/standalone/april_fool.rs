@@ -76,12 +76,8 @@ fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> RuleR
     let prefix = format!("{family}_");
     let field = stage_field(family);
     for item in stages.records() {
-        let Some(id) = item.str("Key").filter(|id| id.starts_with(&prefix)) else {
-            continue;
-        };
-        let Some(stage) = item.table("Value") else {
-            continue;
-        };
+        let id = some_or!(item.str("Key").filter(|id| id.starts_with(&prefix)), continue);
+        let stage = some_or!(item.table("Value"), continue);
         let path = ["aprilFool", family, field, id];
         // 投资课的辑录界面用字典全部完成判断领奖状态，挑战关锁定时也需要占位。
         if family != "act5fun" && !unlocked(state, package, family, id, stage)? {
@@ -131,14 +127,10 @@ fn unlocked(
         "act7fun" => return act7_unlocked(state, package, stage_id),
         _ => {}
     }
-    let Some(conditions) = stage.list("UnlockCondition") else {
-        return Ok(true);
-    };
+    let conditions = some_or!(stage.list("UnlockCondition"), return Ok(true));
     Ok((0..conditions.len()).all(|i| {
         conditions.table(i).is_some_and(|condition| {
-            let Some(id) = condition.str("StageId") else {
-                return false;
-            };
+            let id = some_or!(condition.str("StageId"), return false);
             id.starts_with(&format!("{family}_"))
                 && condition
                     .i64("CompleteState")
@@ -201,9 +193,7 @@ pub fn execute(
     RuleError::reject_if(!FAMILIES.contains(&family) || !args.is_object(), "无效的愚人节请求")?;
     let package = package.or_internal("内容包未加载")?;
     let reward = matches!(action, "recvReward" | "recvMission");
-    if !family_open(package, family, now, ActivityPeriod::from_rewards(reward)) {
-        return Err(RuleError::bad_request("愚人节活动未开放或已结束"));
-    }
+    RuleError::reject_if(!family_open(package, family, now, ActivityPeriod::from_rewards(reward)), "愚人节活动未开放或已结束")?;
     initialize(state, package, family)?;
     match action {
         "battleStart" => start(state, package, family, args, battle_id),

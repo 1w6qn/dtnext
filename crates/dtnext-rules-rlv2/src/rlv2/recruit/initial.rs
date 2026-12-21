@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 const PROFESSIONS: [(&str, &str); 8] = [
@@ -28,15 +29,11 @@ pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>, theme: &str) -> V
 }
 
 fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
-    let Some(tickets) = detail.list("RecruitTickets") else {
-        return Vec::new();
-    };
+    let tickets = some_or!(detail.list("RecruitTickets"), return Vec::new());
     let prefix = format!("{theme}_recruit_ticket_");
     let mut out = Vec::new();
     for entry in tickets.records() {
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
+        let key = some_or!(entry.str("Key"), continue);
         if let Some(rest) = key.strip_prefix(&prefix) {
             if rest.chars().any(|c| c.is_ascii_alphabetic()) {
                 out.push(rest.to_string());
@@ -211,10 +208,7 @@ fn initial_recruit_bonus_tickets(
     group: &str,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
-    let Some(relics) = current["inventory"]["relic"].as_object()
-    else {
-        return Vec::new();
-    };
+    let relics = some_or!(current["inventory"]["relic"].as_object(), return Vec::new());
     let mut entries: Vec<_> = relics.iter().collect();
     entries.sort_by(|left, right| left.0.cmp(right.0));
     let mut out = Vec::new();
@@ -222,19 +216,13 @@ fn initial_recruit_bonus_tickets(
         if item["used"].as_bool() == Some(true) {
             continue;
         }
-        let Some(id) = item["id"].as_str() else {
-            continue;
-        };
-        let Some(buffs) = relic_buffs(pkg, theme, id) else {
-            continue;
-        };
+        let id = some_or!(item["id"].as_str(), continue);
+        let buffs = some_or!(relic_buffs(pkg, theme, id), continue);
         for buff in buffs
             .into_iter()
             .filter(|buff| buff.key == "initial_recruit_reward")
         {
-            let Some(reward) = buff.text("id") else {
-                continue;
-            };
+            let reward = some_or!(buff.text("id"), continue);
             let count = buff.num("count").unwrap_or(1.0).max(0.0).min(10.0) as usize;
             if count == 0 {
                 continue;
@@ -342,13 +330,8 @@ fn show_blackstream_practitioner(
     detail: &Record<'_>,
     init: &mut Map<String, Value>,
 ) {
-    let Some(team) = current["game"]["predefined"].as_str() else {
-        return;
-    };
-    let Some(chars) = detail.dict_record("MonthSquad", team).and_then(|row| row.list("TeamChars"))
-    else {
-        return;
-    };
+    let team = some_or!(current["game"]["predefined"].as_str(), return);
+    let chars = some_or!(detail.dict_record("MonthSquad", team).and_then(|row| row.list("TeamChars")), return);
     let show = (0..chars.len())
         .filter_map(|index| {
             let row = chars.table(index)?;
@@ -393,9 +376,7 @@ fn choose_initial_recruit_set_inner(
     let pending = common::pending_slice(&player);
     let is_blackstream = theme == "rogue_6";
     let is_monthly = game_mode == "MONTH_TEAM";
-    let Some(first) = pending.first() else {
-        return Ok(false);
-    };
+    let first = some_or!(pending.first(), return Ok(false));
     if player["state"].as_str() != Some("INIT")
         || first["type"].as_str() != Some("GAME_INIT_RECRUIT_SET")
         || !first["content"]["initRecruitSet"]["option"].as_array()
@@ -540,9 +521,7 @@ pub(super) fn blackstream_initial_ticket_ready(current: &Value, id: &str) -> boo
     if current["player"]["state"].as_str() != Some("INIT") {
         return false;
     }
-    let Some(events) = current["player"]["pending"].as_array() else {
-        return false;
-    };
+    let events = some_or!(current["player"]["pending"].as_array(), return false);
     let Some(tickets) = events.iter().find_map(|event| {
         (event["type"].as_str() == Some("GAME_INIT_RECRUIT"))
             .then(|| {

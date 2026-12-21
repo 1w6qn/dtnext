@@ -20,7 +20,7 @@ fn values(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_object().into_iter().flat_map(|rows| rows.values())
 }
 
-fn list(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn list(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 

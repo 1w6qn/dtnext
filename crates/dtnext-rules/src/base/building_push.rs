@@ -34,9 +34,7 @@ fn refresh_music(
     else {
         return Ok(());
     };
-    let Some(rows) = music.list("MusicDatas") else {
-        return Ok(());
-    };
+    let rows = some_or!(music.list("MusicDatas"), return Ok(()));
     let mut defaults = Vec::new();
     let mut backgrounds = Vec::new();
     let order = package.cached_projection(|| {
@@ -62,9 +60,7 @@ fn refresh_music(
         } else {
             false
         };
-        let Some(unlocked) = music_unlock_eligible(state, &row, now) else {
-            continue;
-        };
+        let unlocked = some_or!(music_unlock_eligible(state, &row, now), continue);
         if !unlocked {
             if !has_locked_defaults {
                 state.set_value(&path, json!({"progress":[0,1],"unlock":false}))?;

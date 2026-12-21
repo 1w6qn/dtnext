@@ -12,7 +12,7 @@ const MAX_PAYLOAD: usize = 1 << 20;
 
 wire_requests! {
     #[derive(Debug)]
-    enum ClientMessage {
+    pub enum ClientMessage {
         1 => Heartbeat { seq: u32, time: u64 },
         601 => TeamJoin {
             uid: String,

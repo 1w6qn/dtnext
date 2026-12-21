@@ -1,7 +1,8 @@
 // history 中的 1 表示已达成、未领取。客户端的连签 reward 是单个对象或 null，只有终奖 rewards 是数组。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::item_type_name;
+use dtnext_rules_core::reward::{item_type_name, merge_items, GrantOutcome};
+use crate::grant::{grant_activity_rewards, grant_rewards_with_chars, reward_item_without_char};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 pub mod v3;
@@ -19,21 +20,11 @@ pub const CHAIN_FINAL_INDEX: usize = 6;
 const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
 const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 
-fn active_schedule_id(package: &Package, now: i64) -> Option<String> {
-    let root = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
-    let schedule = root.list(SCHEDULE_FIELD)?;
-    for entry in schedule.records() {
-        let start = entry.i64_or_zero("StartTs");
-        let end = entry.i64_or_zero("EndTs");
-        if start <= now && now <= end {
-            return entry.str("Id").map(str::to_string);
-        }
-    }
-    None
-}
-
-fn data_record<'a>(package: &'a Package, schedule_id: &str) -> Option<Record<'a>> {
-    package.record(OPEN_SERVER_TABLE, DATA_MAP_FIELD, schedule_id)
+fn active_schedule_id(package: &Package, now: i64) -> Option<&str> {
+    package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?
+        .records(SCHEDULE_FIELD)
+        .find(|row| row.i64_or_zero("StartTs") <= now && now <= row.i64_or_zero("EndTs"))?
+        .str("Id")
 }
 
 fn reward_at(
@@ -42,20 +33,9 @@ fn reward_at(
     container: &str,
     index: usize,
 ) -> Option<GrantedItem> {
-    let list = record.list(container)?;
-    if index >= list.len() {
-        return None;
-    }
-    let entry = list.table(index)?;
-    let item = entry.table("Item")?;
-    let id = item.str("ItemId")?.to_string();
-    if id.is_empty() {
-        return None;
-    }
-    let count = item.i64_or_zero("Count");
-    if count <= 0 {
-        return None;
-    }
+    let item = record.list(container)?.table(index)?.table("Item")?;
+    let id = item.nonempty_str("ItemId")?.to_owned();
+    let count = item.i64("Count").filter(|&count| count > 0)?;
     Some(GrantedItem {
         id,
         count,
@@ -68,12 +48,6 @@ fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
         Some(Value::Object(map)) => map,
         _ => Map::new(),
     }
-}
-
-// openServer 包含数组，可能已存为 Raw 叶子，须整体读写。
-fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> RuleResult {
-    state.set_value(&["openServer"], Value::Object(map.clone()))?;
-    Ok(())
 }
 
 fn object_mut<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
@@ -152,34 +126,21 @@ fn update_availability(map: &mut Map<String, Value>, key: &str, days: usize, act
     activity.insert("isAvailable".to_string(), Value::Bool(active && !exhausted));
 }
 
-fn ensure_daily(
+fn ensure_daily<'a>(
     state: &mut PlayerState,
     map: &mut Map<String, Value>,
-    package: &Package,
+    package: &'a Package,
     now: i64,
-) -> RuleResult<bool> {
+) -> RuleResult<Option<&'a str>> {
     let schedule_id = active_schedule_id(package, now);
     let active = schedule_id.is_some();
 
-    {
-        let chain = object_mut(map, "chainLogin");
-        if !chain.contains_key("nowIndex") {
-            chain.insert("nowIndex".to_string(), Value::from(-1));
-        }
-    }
-    {
-        let full = object_mut(map, "fullOpen");
-        for (key, value) in [
-            ("isAvailable", Value::Bool(false)),
-            ("startTs", Value::from(-1)),
-            ("today", Value::Bool(false)),
-            ("remain", Value::from(0)),
-        ] {
-            if !full.contains_key(key) {
-                full.insert(key.to_string(), value);
-            }
-        }
-    }
+    object_mut(map, "chainLogin").entry("nowIndex").or_insert(Value::from(-1));
+    let full = object_mut(map, "fullOpen");
+    full.entry("isAvailable").or_insert(Value::Bool(false));
+    full.entry("startTs").or_insert(Value::from(-1));
+    full.entry("today").or_insert(Value::Bool(false));
+    full.entry("remain").or_insert(Value::from(0));
 
     let day = crate::reset::game_day_key(now);
     let stored = ext_get_i64(state, REFRESH_DAY);
@@ -192,72 +153,64 @@ fn ensure_daily(
         )?;
         advance_checkin(object_mut(map, "checkIn"));
     }
-    update_availability(map, "chainLogin", CHAIN_DAYS, active);
-    update_availability(map, "checkIn", CHECKIN_DAYS, active);
-    Ok(active && stored.is_none_or(|previous| day >= previous))
+    for track in [CHAIN, CHECK_IN] {
+        update_availability(map, track.key, track.days, active);
+    }
+    Ok(schedule_id.filter(|_| stored.is_none_or(|previous| day >= previous)))
+}
+
+// openServer 的历史数组可能仍在 Raw 叶子中，整分区写回，未命中奖励也要提交日刷新。
+fn update_daily<T>(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    apply: impl FnOnce(&mut PlayerState, &mut Map<String, Value>, &str) -> RuleResult<T>,
+) -> RuleResult<Option<T>> {
+    state.try_update(|prepared| {
+        let mut map = read_partition(prepared);
+        let schedule = ensure_daily(prepared, &mut map, package, now)?;
+        let result = schedule.map(|id| apply(prepared, &mut map, id)).transpose()?;
+        prepared.set_value(&["openServer"], Value::Object(map))?;
+        Ok(result)
+    })
 }
 
 pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
-    let mut prepared = state.fork();
-    let mut map = read_partition(&mut prepared);
-    let active = ensure_daily(&mut prepared, &mut map, package, now)?;
-    write_partition(&mut prepared, &map)?;
-    let changed = prepared.version() != state.version();
-    *state = prepared;
-    Ok(active && changed)
+    let before = state.version();
+    let active = update_daily(state, package, now, |_, _, _| Ok(()))?.is_some();
+    Ok(active && state.version() != before)
 }
 
-fn history_slot(map: &Map<String, Value>, key: &str, index: usize) -> Option<i64> {
-    let object = map.get(key)?.as_object()?;
-    object
-        .get("history")?
-        .as_array()?
-        .get(index)
-        .map(slot_value)
+struct LoginTrack {
+    key: &'static str,
+    container: &'static str,
+    days: usize,
 }
 
-fn clear_history_slot(map: &mut Map<String, Value>, key: &str, index: usize) {
-    let Some(object) = map.get_mut(key).and_then(Value::as_object_mut) else {
-        return;
-    };
-    let history = history_mut(object, "history");
-    if index < history.len() {
-        history[index] = Value::from(0);
-    }
-}
-
-fn reward_bundle(item: &GrantedItem) -> RewardBundle {
-    RewardBundle::new(item.id.clone(), item.count, item.ty.clone())
-}
+const CHAIN: LoginTrack = LoginTrack { key: "chainLogin", container: CHAIN_LOGIN_CONTAINER, days: CHAIN_DAYS };
+const CHECK_IN: LoginTrack = LoginTrack { key: "checkIn", container: CHECKIN_CONTAINER, days: CHECKIN_DAYS };
 
 fn claim_reward(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    container: &str,
-    activity: &str,
-    days: usize,
+    track: LoginTrack,
     index: usize,
 ) -> RuleResult<Option<GrantedItem>> {
-    let mut prepared = state.fork();
-    let mut map = read_partition(&mut prepared);
-    let active = ensure_daily(&mut prepared, &mut map, package, now)?;
-    let reward = if active && history_slot(&map, activity, index) == Some(1) {
-        active_schedule_id(package, now)
-            .and_then(|id| data_record(package, &id))
-            .and_then(|record| reward_at(package, &record, container, index))
-    } else {
-        None
-    };
-    if let Some(reward) = &reward {
-        let granted = crate::grant_rewards(&mut prepared, Some(package), now, &[reward_bundle(reward)])?;
-        RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
-        clear_history_slot(&mut map, activity, index);
-        update_availability(&mut map, activity, days, active);
-    }
-    write_partition(&mut prepared, &map)?;
-    *state = prepared;
-    Ok(reward)
+    update_daily(state, package, now, |prepared, map, schedule| {
+        let history = history_mut(object_mut(map, track.key), "history");
+        let slot = some_or!(history.get_mut(index).filter(|v| slot_value(v) == 1), return Ok(None));
+        let reward = package.record(OPEN_SERVER_TABLE, DATA_MAP_FIELD, schedule)
+            .and_then(|record| reward_at(package, &record, track.container, index));
+        if let Some(item) = &reward {
+            let bundle = RewardBundle::new(&item.id, item.count, &item.ty);
+            let granted = crate::grant_rewards(prepared, Some(package), now, &[bundle])?;
+            RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
+            *slot = Value::from(0);
+            update_availability(map, track.key, track.days, true);
+        }
+        Ok(reward)
+    }).map(Option::flatten)
 }
 
 pub fn chain_login_reward(
@@ -269,15 +222,7 @@ pub fn chain_login_reward(
     if index < 0 || index >= CHAIN_FINAL_INDEX as i64 {
         return Ok(None);
     }
-    claim_reward(
-        state,
-        package,
-        now,
-        CHAIN_LOGIN_CONTAINER,
-        "chainLogin",
-        CHAIN_DAYS,
-        index as usize,
-    )
+    claim_reward(state, package, now, CHAIN, index as usize)
 }
 
 pub fn chain_login_final_rewards(
@@ -285,15 +230,7 @@ pub fn chain_login_final_rewards(
     package: &Package,
     now: i64,
 ) -> RuleResult<Vec<GrantedItem>> {
-    let reward = claim_reward(
-        state,
-        package,
-        now,
-        CHAIN_LOGIN_CONTAINER,
-        "chainLogin",
-        CHAIN_DAYS,
-        CHAIN_FINAL_INDEX,
-    )?;
+    let reward = claim_reward(state, package, now, CHAIN, CHAIN_FINAL_INDEX)?;
     Ok(reward.into_iter().collect())
 }
 
@@ -306,13 +243,52 @@ pub fn open_server_checkin_reward(
     if index < 0 || index >= CHECKIN_DAYS as i64 {
         return Ok(None);
     }
-    claim_reward(
-        state,
-        package,
-        now,
-        CHECKIN_CONTAINER,
-        "checkIn",
-        CHECKIN_DAYS,
-        index as usize,
-    )
+    claim_reward(state, package, now, CHECK_IN, index as usize)
+}
+
+pub(super) enum Welcome<'a> {
+    New,
+    Returning(&'a mut Value),
+}
+
+impl Welcome<'_> {
+    pub(super) fn grant(
+        mut self,
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+        rewards: Vec<RewardBundle>,
+    ) -> RuleResult<GrantOutcome> {
+        use dtnext_rules_core::backflow::value_i64;
+        let mut result = GrantOutcome::default();
+        for reward in rewards {
+            let batch = std::slice::from_ref(&reward);
+            if let Self::Returning(cur) = &mut self {
+                if matches!(reward.id.as_str(), "return_credit_token" | "return_credit_token2") && reward.count > 0 {
+                    let point = &mut cur["mission"]["point"];
+                    *point = json!(value_i64(point).saturating_add(reward.count));
+                    result.reward_items.push(reward_item_without_char(&crate::grant::granted_item(&reward)));
+                    continue;
+                }
+            }
+            let items = if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
+                let (source, expiries) = match &self {
+                    Self::New => ("openServerV3", None),
+                    Self::Returning(cur) => ("backflow", (reward.item_type == "AP_SUPPLY").then(|| {
+                        json!({(&reward.id): value_i64(&cur["finishTs"]).max(crate::reset::next_daily_boundary(now))})
+                    })),
+                };
+                let items = grant_activity_rewards(state, package, now, source, batch, expiries.as_ref())?;
+                result.reward_items.extend(items.iter().map(reward_item_without_char));
+                items
+            } else {
+                let granted = grant_rewards_with_chars(state, package, now, batch)?;
+                RuleError::internal_if(matches!(self, Self::Returning(_)) && granted.reward_items.is_empty(), "回归奖励无法入账")?;
+                result.reward_items.extend(granted.reward_items);
+                granted.items
+            };
+            merge_items(&mut result.items, items);
+        }
+        Ok(result)
+    }
 }

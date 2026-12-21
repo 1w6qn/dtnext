@@ -140,31 +140,10 @@ pub(super) fn battle_rewards(
 }
 
 pub(super) fn buff_stars(state: &mut PlayerState, season: &Season, stars: i64) -> RuleResult {
-    let id = season.id.as_str();
-    let star_path = ["activity", FAMILY, id, "troop", "buff", "star"];
-    let coin_path = [
-        star_path[0],
-        star_path[1],
-        star_path[2],
-        star_path[3],
-        star_path[4],
-        "coin",
-    ];
-    let unlock_path = [
-        star_path[0],
-        star_path[1],
-        star_path[2],
-        star_path[3],
-        star_path[4],
-        "unlock",
-    ];
-    let effect_count = season.data["SquadEffectList"]
-        .as_array()
-        .map_or(0, Vec::len) as i64;
-    let unlocked = state
-        .get(&unlock_path)
-        .and_then(|value| value.as_array().map(Vec::len))
-        .unwrap_or(0) as i64;
+    let star_path = season.buff_path("star");
+    let coin_path = season.buff_path("coin");
+    let effect_count = season.data["SquadEffectList"].array_items().len() as i64;
+    let unlocked = state.get(&season.buff_path("unlock")).unwrap_or_default().array_items().len() as i64;
     let coin = state.get_i64_or_zero(&coin_path).max(0);
     let required = number(&season.data["ConstData"], "RequireStarsPerBuffKey");
     let capacity = (effect_count - unlocked - coin).max(0);
@@ -174,14 +153,8 @@ pub(super) fn buff_stars(state: &mut PlayerState, season: &Season, stars: i64) -
             .saturating_add(stars);
         let earned = (sum / required).min(capacity);
         state.set_i64(&coin_path, coin + earned)?;
-        state.set_i64(
-            &star_path,
-            if earned == capacity {
-                0
-            } else {
-                sum % required
-            },
-        )?;
+        let remaining = if earned == capacity { 0 } else { sum % required };
+        state.set_i64(&star_path, remaining)?;
     }
     Ok(())
 }

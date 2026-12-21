@@ -1269,15 +1269,10 @@ impl LongOrderBound {
         let mut traits = std::collections::BTreeMap::new();
         let mut warmup_roles = std::collections::BTreeMap::new();
         for key in state.object_keys(&["troop", "chars"])? {
-            let path = |field| ["troop", "chars", key.as_str(), field];
-            let id = state.get_str(&path("charId"))?;
-            let level = state.get_i64(&path("level")).unwrap_or(1);
-            let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
+            let operator = Operator::read(state, &key)?;
             let mut possible = TradeOrderTraits::default();
             let mut roles = 0_u8;
-            for buff in
-                active_buffs_with_slot_selection(package, &id, level, phase, "TRADING", false, true)
-            {
+            for buff in operator.buffs(package, "TRADING", false, true) {
                 possible.apply_gain_buff(&buff);
                 possible.law |= buff.buff_id.starts_with("trade_ord_law");
                 let b = buff.buff_id.as_str();

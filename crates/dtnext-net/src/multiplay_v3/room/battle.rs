@@ -347,21 +347,6 @@ impl Scene {
         Ok(())
     }
 
-    fn history(&self, player: &ScenePlayer, seq: usize) -> io::Result<()> {
-        let mut batch = Vec::new();
-        let mut len = 2;
-        for frame in self.history.iter().skip(seq) {
-            if len + frame.body.len() > HISTORY_BATCH_BYTES && !batch.is_empty() {
-                player.send(wire::history(&batch)?)?;
-                batch.clear();
-                len = 2;
-            }
-            len += frame.body.len();
-            batch.push(frame);
-        }
-        player.send(wire::history(&batch)?)
-    }
-
     pub fn handle(&mut self, uid: &str, id: u64, msg: Message, now: i64) -> io::Result<()> {
         let player = self.players.get(uid).ok_or_else(wire::invalid)?;
         if !player.seat.as_ref().is_some_and(|seat| seat.id == id) {
@@ -389,7 +374,9 @@ impl Scene {
             Message::Step if started => {
                 // Scene steps are produced once by the room clock and shared by both seats.
             }
-            Message::History(seq) if started => self.history(player, seq as usize)?,
+            Message::History(seq) if started => Frame::send_history(
+                118, &self.history, seq as usize, HISTORY_BATCH_BYTES, |frame| player.send(frame),
+            )?,
             Message::Action(movements)
                 if started
                     && player.ready

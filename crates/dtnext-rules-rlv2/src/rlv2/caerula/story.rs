@@ -143,9 +143,7 @@ fn deeper_ending(current: &Value) -> Option<&'static str> {
 }
 
 fn eligible_clear(state: &mut PlayerState, ending: &str) -> bool {
-    let Some(record) = state.get(&["rlv2", "outer", THEME, "record"]) else {
-        return false;
-    };
+    let record = some_or!(state.get(&["rlv2", "outer", THEME, "record"]), return false);
     record_has_clear(&record, ending)
 }
 
@@ -198,9 +196,7 @@ pub(in crate::rlv2) fn prepare_floor(
         5 if has_relic(current, RESEARCH) => vec![(HEART_SCENE, 3), (SONG_SCENE, 2)],
         _ => Vec::new(),
     };
-    let Some(nodes) = generated["zones"][&zone_key]["nodes"].as_object_mut() else {
-        return Ok(());
-    };
+    let nodes = some_or!(generated["zones"][&zone_key]["nodes"].as_object_mut(), return Ok(()));
     let last_column = nodes
         .values()
         .filter_map(exploration::node_pos_x)
@@ -243,13 +239,9 @@ pub(in crate::rlv2) fn take_scene(
     node: &str,
 ) -> RuleResult<Option<String>> {
     let path = ["rlv2", "run", "caerulaStory", zone, node];
-    let Some(scene) = crate::ext::ext_get(state, &path) else {
-        return Ok(None);
-    };
+    let scene = some_or!(crate::ext::ext_get(state, &path), return Ok(None));
     crate::ext::ext_remove(state, &path)?;
-    let Some(scene) = scene.as_str() else {
-        return Ok(None);
-    };
+    let scene = some_or!(scene.as_str(), return Ok(None));
     let eligible = match scene {
         HAS_KNIGHT_SCENE => knight_active(current),
         HEART_SCENE => {
@@ -330,9 +322,7 @@ pub(in crate::rlv2) fn after_battle(
     outcome: &BattleOutcome,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(Vec::new());
-    };
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
     if !(3..=4).contains(&zone) || !outcome.caerula_knight_lost || !knight_active(&current) {
         return Ok(Vec::new());
     }
@@ -379,9 +369,7 @@ pub(in crate::rlv2) fn endbook_battle_facts(report: &Value) -> u8 {
     if let Some(chars) = stats["charStats"].as_array() {
         let mut rubble_destroyed = 0_i64;
         for row in chars {
-            let Some(id) = row["Key"]["charId"].as_str() else {
-                continue;
-            };
+            let id = some_or!(row["Key"]["charId"].as_str(), continue);
             let count = row["Value"].i64_or_zero().max(0);
             let kind = &row["Key"]["counterType"];
             let died = kind == "DEAD" || kind == 1;
@@ -460,9 +448,7 @@ pub(crate) fn record_clear(
         .table("ArchiveComp")
         .and_then(|row| row.table("Endbook"))
         .and_then(|row| row.list("Endbook"));
-    let Some(books) = books else {
-        return Ok(());
-    };
+    let books = some_or!(books, return Ok(()));
     let Some(book) = (0..books.len())
         .filter_map(|i| books.table(i)?.table("Value"))
         .find(|book| book.str("EndingId") == Some(ending))
@@ -480,9 +466,7 @@ pub(crate) fn record_clear(
         .is_some_and(|value| value.as_str() == Some(ending));
     if let Some(items) = book.list("ClientEndbookItemDatas") {
         for item in items.records() {
-            let Some(id) = item.str("EndBookId") else {
-                continue;
-            };
+            let id = some_or!(item.str("EndBookId"), continue);
             let enroll = detail
                 .table("ArchiveUnlockCond")
                 .and_then(|config| config.dict_record("Enroll", id))

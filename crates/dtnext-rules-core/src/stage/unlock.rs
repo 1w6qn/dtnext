@@ -49,9 +49,7 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
         progress_by_stage: HashMap::new(),
         stages_by_progress: HashMap::new(),
     };
-    let Some(keys) = package.keys(STAGE_TABLE, STAGES_CONTAINER) else {
-        return index;
-    };
+    let keys = some_or!(package.keys(STAGE_TABLE, STAGES_CONTAINER), return index);
     for key in keys {
         let mut conditions = Vec::new();
         let mut progress = 0;

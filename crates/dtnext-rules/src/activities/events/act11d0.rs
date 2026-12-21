@@ -1,10 +1,11 @@
+use crate::battle::activity::{DropRound, Drops};
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub mod fog;
 
@@ -110,20 +111,12 @@ pub(crate) fn replicate_furniture(
 
 /// 旧版 StageDropInfo 仅保留物品和展示档位，数量来自首开与复刻的关卡记录。
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix("act11d0_") else {
-        return;
-    };
+    let suffix = some_or!(stage.stage_id.strip_prefix("act11d0_"), return);
     sidestory::battle::clear_currency(first, normal, |id| matches!(id, COIN | RERUN_COIN));
-    let Some(edition) = active_id(package, started_at) else {
-        return;
-    };
+    let edition = some_or!(active_id(package, started_at), return);
     let coin = if edition == ORIGINAL {
         COIN
     } else {

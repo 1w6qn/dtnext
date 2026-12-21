@@ -44,10 +44,13 @@ fn dict_int_entry<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Recor
     record.records(field).find(|row| row.i64_or_zero("Key") == key)
 }
 
+fn basic_info<'a>(package: &'a Package, id: &str) -> RuleResult<Record<'a>> {
+    package.record(TABLE, "BasicInfo", id)
+        .ok_or_else(|| RuleError::bad_request(format!("未知活动: {id}")))
+}
+
 fn activity_type<'a>(package: &'a Package, activity_id: &str) -> RuleResult<&'a str> {
-    let basic = package
-        .record(TABLE, "BasicInfo", activity_id)
-        .ok_or_else(|| RuleError::bad_request(format!("未知活动: {activity_id}")))?;
+    let basic = basic_info(package, activity_id)?;
     if basic.str("Id") != Some(activity_id) {
         return Err(RuleError::bad_request(format!("未知活动: {activity_id}")));
     }
@@ -74,9 +77,7 @@ fn reward_window(row: Record<'_>) -> Option<std::ops::RangeInclusive<i64>> {
 }
 
 fn activity_window(package: &Package, activity_id: &str, now: i64) -> RuleResult<(i64, Option<i64>)> {
-    let basic = package
-        .record(TABLE, "BasicInfo", activity_id)
-        .ok_or_else(|| RuleError::bad_request(format!("未知活动: {activity_id}")))?;
+    let basic = basic_info(package, activity_id)?;
     let window = reward_window(basic)
         .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 缺少有效领奖时间")))?;
     if !window.contains(&now) {
@@ -141,9 +142,45 @@ fn granted_json(items: &[GrantedItem]) -> Value {
 }
 
 fn response_field(name: &str, items: &[GrantedItem]) -> Map<String, Value> {
-    let mut fields = Map::new();
-    fields.insert(name.to_string(), granted_json(items));
-    fields
+    Map::from_iter([(name.to_owned(), granted_json(items))])
+}
+
+#[derive(Clone, Copy)]
+struct Event<'a> {
+    package: &'a Package,
+    now: i64,
+    id: &'a str,
+}
+
+impl Event<'_> {
+    fn grant(self, state: &mut PlayerState, rewards: &[RewardBundle], expiries: Option<&Value>) -> RuleResult<Vec<GrantedItem>> {
+        grant_activity_rewards(state, self.package, self.now, self.id, rewards, expiries)
+    }
+
+    fn grant_orundum(self, state: &mut PlayerState, count: i64) -> RuleResult<Vec<GrantedItem>> {
+        self.grant(state, &[RewardBundle::new("4003", count, "DIAMOND_SHD")], None)
+    }
+
+    // 登录和签到按配置顺序逐项回执，只有唯一登录的收藏品走图鉴发放。
+    fn grant_login(self, state: &mut PlayerState, rewards: &[RewardBundle], config: Option<Record<'_>>) -> RuleResult<Value> {
+        let expiries = config.map(flat_expiries);
+        let mut items = Vec::new();
+        for reward in rewards {
+            let batch = std::slice::from_ref(reward);
+            let granted = match reward.item_type.as_str() {
+                "CHAR" => {
+                    items.extend(grant_rewards_with_chars(state, self.package, self.now, batch)?.reward_items);
+                    continue;
+                }
+                "ITEM_PACK" | "MAGAZINE_LEAF" | "STICKER" if config.is_none() => {
+                    crate::grant::gallery::grant_bundles(state, self.package, self.now, batch)?
+                }
+                _ => self.grant(state, batch, expiries.as_ref())?,
+            };
+            items.extend(granted.iter().map(GrantedItem::to_json));
+        }
+        Ok(Value::Array(items))
+    }
 }
 
 fn orundum_receipt(count: i64) -> GrantedItem {
@@ -284,9 +321,7 @@ fn dynamic_option<'a>(
     day: i64,
     option: Option<&str>,
 ) -> RuleResult<Option<(Record<'a>, String)>> {
-    let Some(config) = config.table("DynCheckInData") else {
-        return Ok(None);
-    };
+    let config = some_or!(config.table("DynCheckInData"), return Ok(None));
     let options = activity.get_mut("dynOpt").and_then(Value::as_array_mut)
         .or_internal("动态签到缺少选项历史")?;
     let previous = options.last().and_then(Value::as_str).unwrap_or_default();
@@ -308,13 +343,12 @@ fn dynamic_option<'a>(
 
 fn checkin_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     family: &str,
     index: i64,
     option: Option<&str>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, family)?;
     let (_, end) = checkin_window(package, id, now)?;
     let (config, mut activity) = static_history(state, package, now, family, id, end)?;
@@ -342,36 +376,23 @@ fn checkin_claim(
     } else {
         rewards_from_record(package, daily, "ItemList")?
     };
-    let expiries = flat_expiries(config);
-    let mut items = Vec::new();
-    for reward in &rewards {
-        let batch = std::slice::from_ref(reward);
-        if reward.item_type == "CHAR" {
-            items.extend(
-                grant_rewards_with_chars(state, package, now, batch)?.reward_items,
-            );
-        } else {
-            let granted = grant_activity_rewards(state, package, now, id, batch, Some(&expiries))?;
-            items.extend(granted.iter().map(GrantedItem::to_json));
-        }
-    }
+    let items = event.grant_login(state, &rewards, Some(config))?;
     activity
         .get_mut("history")
         .and_then(Value::as_array_mut)
         .expect("history was refreshed")[index as usize] = Value::from(0);
     write_activity(state, family, id, activity)?;
     Ok(Map::from_iter([
-        ("items".into(), Value::Array(items)),
+        ("items".into(), items),
         ("result".into(), Value::from(0)),
     ]))
 }
 
 fn login_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, "LOGIN_ONLY")?;
     activity_window(package, id, now)?;
     if state.get_i64(&["activity", "LOGIN_ONLY", id, "reward"]) == Some(0) {
@@ -380,14 +401,7 @@ fn login_claim(
     let config = detail(package, "DefaultLoginData", id)
         .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有登录奖励配置")))?;
     let rewards = rewards_from_record(package, config, "ItemList")?;
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &rewards,
-        Some(&flat_expiries(config)),
-    )?;
+    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
     state.set_i64(&["activity", "LOGIN_ONLY", id, "reward"], 0)?;
     Ok(response_field("reward", &items))
 }
@@ -430,12 +444,11 @@ fn refresh_switch(
 
 fn switch_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     reward_id: &str,
     releases: Option<&BTreeMap<String, i64>>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, "SWITCH_ONLY")?;
     activity_window(package, id, now)?;
     let config = detail(package, "SwitchCheckinData", id)
@@ -451,14 +464,7 @@ fn switch_claim(
         _ => return Err(RuleError::bad_request("开关签到奖励尚未开放")),
     }
     let rewards = reward_list(package, list)?;
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &rewards,
-        Some(&flat_expiries(config)),
-    )?;
+    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
     state.set_i64(&path, 2)?;
     Ok(response_field("items", &items))
 }
@@ -485,10 +491,9 @@ fn access_state(
 
 fn checkin_access_claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, "CHECKIN_ACCESS")?;
     let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
@@ -498,14 +503,7 @@ fn checkin_access_claim(
         return Ok(response_field("items", &[]));
     };
     let rewards = json_rewards(package, required_field(&config, "rewardItemPerDay")?)?;
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        id,
-        &rewards,
-        config.get("apSupplyOutOfDateDict"),
-    )?;
+    let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
     activity.insert("rewardsCount".into(), Value::from(count + 1));
     activity.insert("currentStatus".into(), Value::from(0));
     activity.insert(
@@ -536,9 +534,7 @@ pub fn needs_status_refresh(
             let releases = switch_releases.get(id);
             config.list("Rewards").is_some_and(|list| {
                 (0..list.len()).any(|index| {
-                    let Some(reward_id) = list.table(index).and_then(|row| row.str("Key")) else {
-                        return false;
-                    };
+                    let reward_id = some_or!(list.table(index).and_then(|row| row.str("Key")), return false);
                     match flags.get(reward_id).and_then(Value::as_i64) {
                         Some(0) => switch_released(releases, reward_id, now),
                         Some(_) => false,
@@ -580,12 +576,8 @@ pub fn refresh(
     switch_releases: &SwitchReleases,
 ) -> RuleResult {
     refresh_status(state, package, now, switch_releases)?;
-    let Some(root) = package.root_record(TABLE, ROOT_CLASS) else {
-        return Ok(());
-    };
-    let Some(rows) = root.list("BasicInfo") else {
-        return Ok(());
-    };
+    let root = some_or!(package.root_record(TABLE, ROOT_CLASS), return Ok(()));
+    let rows = some_or!(root.list("BasicInfo"), return Ok(()));
     // 保留内容包顺序和重复行，时间判定仍使用本次请求的业务时间。
     let windows = package.cached_projection(|| {
         (0..rows.len()).filter_map(|index| {
@@ -600,9 +592,7 @@ pub fn refresh(
         if now < start || now > reward_end {
             continue;
         }
-        let Some(row) = rows.table(index).and_then(|row| row.table("Value")) else {
-            continue;
-        };
+        let row = some_or!(rows.table(index).and_then(|row| row.table("Value")), continue);
         let Some(id) = row.str("Id") else { continue };
         let result = match activity_row_type(package, row) {
             Some("LOGIN_ONLY") => {
@@ -617,7 +607,7 @@ pub fn refresh(
                     .and_then(|(_, activity)| write_activity(state, family, id, activity))
                     .and_then(|_| {
                         if family == "CHECKIN_ALL_PLAYER" {
-                            all_player::sync(state, package, now, id, totals(id).as_ref())?;
+                            all_player::sync(state, Event { package, now, id }, totals(id).as_ref(), all_player::Sync)?;
                         }
                         Ok(())
                     })
@@ -649,11 +639,11 @@ pub fn refresh(
     Ok(())
 }
 
-pub fn claim(
+pub fn claim<'a>(
     state: &mut PlayerState,
-    package: &Package,
+    package: &'a Package,
     now: i64,
-    action: &CheckinAction,
+    action: &'a CheckinAction,
     switch_releases: Option<&BTreeMap<String, i64>>,
     totals: Option<&BTreeMap<String, i64>>,
     seed: u64,
@@ -664,115 +654,78 @@ pub fn claim(
         require_string(activity_id.as_deref(), "activityId")
     }
 
-    let original_state = state;
-    let mut prepared = original_state.fork();
-    let state = &mut prepared;
-    let fields = match action {
-        CheckIn { activity_id, index, dyn_opt } => checkin_claim(
-            state,
-            package,
-            now,
-            id(activity_id)?,
-            "CHECKIN_ONLY",
-            checkin_index(*index)?,
-            dyn_opt.as_deref(),
-        )?,
-        LoginReward { activity_id } => login_claim(state, package, now, id(activity_id)?)?,
-        PrayReward { activity_id, pray_array } => {
-            login_variants::pray_claim(state, package, now, id(activity_id)?, pray_array.as_deref(), seed)?
-        }
-        GridGacha { activity_id } => {
-            grid_gacha::claim(state, package, now, id(activity_id)?, grid_gacha::Version::Original, seed)?
-        }
-        GridGachaV2 { activity_id } => {
-            grid_gacha::claim(state, package, now, id(activity_id)?, grid_gacha::Version::V2, seed)?
-        }
-        UniqueLoginReward { activity_id } => {
-            login_variants::unique_claim(state, package, now, id(activity_id)?)?
-        }
-        FlipRaffle { activity_id, position } => {
-            flip_only::raffle(state, package, now, id(activity_id)?, *position, seed)?
-        }
-        FlipGrandReward { activity_id } => flip_only::grand(state, package, now, id(activity_id)?)?,
-        FloatParade { activity_id, strategy } => {
-            float_parade::raffle(state, package, activity_id, now, *strategy, seed)?
-        }
-        SwitchReward { activity_id, reward } => switch_claim(
-            state,
-            package,
-            now,
-            id(activity_id)?,
-            require_string(reward.as_deref(), "reward")?,
-            switch_releases,
-        )?,
-        AllPlayerCheckIn { activity_id, index } => checkin_claim(
-            state,
-            package,
-            now,
-            id(activity_id)?,
-            "CHECKIN_ALL_PLAYER",
-            checkin_index(*index)?,
-            None,
-        )?,
-        AllPlayerSync { activity_id } => all_player::sync(state, package, now, id(activity_id)?, totals)?,
-        AllPlayerBehaviorReward { activity_id, all_behavior_id } => {
-            let id = id(activity_id)?;
-            all_player::sync(state, package, now, id, totals)?;
-            all_player::claim(
-                state,
-                package,
-                now,
-                id,
-                require_string(all_behavior_id.as_deref(), "allBehaviorId")?,
-            )?
-        }
-        VersusSign { act_id, taste_choice } => {
-            let id = require_string(act_id.as_deref(), "actId")?;
-            versus::sign(state, package, now, id, *taste_choice, totals)?
-        }
-        VideoReward { activity_id, index } => {
-            video_bless::video_claim(state, package, now, id(activity_id)?, checkin_index(*index)?)?
-        }
-        CheckInReward { activity_id, .. }
-            if activity_type(package, id(activity_id)?)? == "CHECKIN_ACCESS" =>
-        {
-            checkin_access_claim(state, package, now, id(activity_id)?)?
-        }
-        CheckInReward { activity_id, index, is_festival }
-        | BlessReward { activity_id, index, is_festival } => {
-            video_bless::bless_claim(state, package, now, id(activity_id)?, *index, *is_festival)?
-        }
-        ChangeFestivalChar { activity_id, index, new_char } => video_bless::change_festival_char(
-            state,
-            package,
-            now,
-            id(activity_id)?,
-            *index,
-            new_char.as_deref(),
-        )?,
-        AccessReward { activity_id } => checkin_access_claim(state, package, now, id(activity_id)?)?,
-        RewardOnlyClaim { activity_id, pool_id } => {
-            special::reward_only(state, package, now, id(activity_id)?, pool_id.as_deref(), true)?
-        }
-        RewardOnlyChoice { activity_id, pool_id } => {
-            special::reward_only(state, package, now, id(activity_id)?, pool_id.as_deref(), false)?
-        }
-        Year5Reward { activity_id, reward_count } => {
-            year5::claim(state, package, now, activity_id, *reward_count)?
-        }
-        OpenServerCheckIn { index } => {
-            let outcome =
-                crate::open_server::v3::check_in_reward(state, package, now, checkin_index(*index)?)?;
-            Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
-        }
-        OpenServerMilestone { levels } => {
-            let levels = levels.as_deref().or_bad_request("levels 必须是整数列表")?;
-            let outcome = crate::open_server::v3::milestone_reward(state, package, now, levels)?;
-            Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
-        }
+    let event = |activity_id: &'a Option<String>| -> RuleResult<Event<'a>> {
+        Ok(Event { package, now, id: id(activity_id)? })
     };
-    *original_state = prepared;
-    Ok(Value::Object(fields))
+    state.try_update(|state| {
+        let fields = match action {
+            CheckIn { activity_id, index, dyn_opt } => checkin_claim(
+                state, event(activity_id)?, "CHECKIN_ONLY", checkin_index(*index)?, dyn_opt.as_deref(),
+            )?,
+            LoginReward { activity_id } => login_claim(state, event(activity_id)?)?,
+            PrayReward { activity_id, pray_array } => {
+                login_variants::pray_claim(state, event(activity_id)?, pray_array.as_deref(), seed)?
+            }
+            GridGacha { activity_id } | GridGachaV2 { activity_id } => {
+                let version = if matches!(action, GridGacha { .. }) {
+                    grid_gacha::Version::Original
+                } else {
+                    grid_gacha::Version::V2
+                };
+                grid_gacha::claim(state, event(activity_id)?, version, seed)?
+            }
+            UniqueLoginReward { activity_id } => login_variants::unique_claim(state, event(activity_id)?)?,
+            FlipRaffle { activity_id, position } => flip_only::raffle(state, event(activity_id)?, *position, seed)?,
+            FlipGrandReward { activity_id } => flip_only::grand(state, event(activity_id)?)?,
+            FloatParade { activity_id, strategy } => {
+                float_parade::raffle(state, Event { package, now, id: activity_id }, *strategy, seed)?
+            }
+            SwitchReward { activity_id, reward } => switch_claim(
+                state, event(activity_id)?, require_string(reward.as_deref(), "reward")?, switch_releases,
+            )?,
+            AllPlayerCheckIn { activity_id, index } => checkin_claim(
+                state, event(activity_id)?, "CHECKIN_ALL_PLAYER", checkin_index(*index)?, None,
+            )?,
+            AllPlayerSync { activity_id } => all_player::sync(state, event(activity_id)?, totals, all_player::Sync)?,
+            AllPlayerBehaviorReward { activity_id, all_behavior_id } => {
+                all_player::sync(state, event(activity_id)?, totals, all_player::Claim(all_behavior_id.as_deref()))?
+            }
+            VersusSign { act_id, taste_choice } => {
+                let id = require_string(act_id.as_deref(), "actId")?;
+                versus::sign(state, Event { package, now, id }, *taste_choice, totals)?
+            }
+            VideoReward { activity_id, index } => {
+                video_bless::video_claim(state, event(activity_id)?, checkin_index(*index)?)?
+            }
+            CheckInReward { activity_id, .. } if activity_type(package, id(activity_id)?)? == "CHECKIN_ACCESS" => {
+                checkin_access_claim(state, event(activity_id)?)?
+            }
+            CheckInReward { activity_id, index, is_festival } | BlessReward { activity_id, index, is_festival } => {
+                video_bless::bless_claim(state, event(activity_id)?, *index, *is_festival)?
+            }
+            ChangeFestivalChar { activity_id, index, new_char } => {
+                video_bless::change_festival_char(state, event(activity_id)?, *index, new_char.as_deref())?
+            }
+            AccessReward { activity_id } => checkin_access_claim(state, event(activity_id)?)?,
+            RewardOnlyClaim { activity_id, pool_id } | RewardOnlyChoice { activity_id, pool_id } => {
+                let claim = matches!(action, RewardOnlyClaim { .. });
+                special::reward_only(state, event(activity_id)?, pool_id.as_deref(), claim)?
+            }
+            Year5Reward { activity_id, reward_count } => {
+                year5::claim(state, Event { package, now, id: activity_id }, *reward_count)?
+            }
+            OpenServerCheckIn { index } => {
+                let outcome = crate::open_server::v3::check_in_reward(state, package, now, checkin_index(*index)?)?;
+                Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
+            }
+            OpenServerMilestone { levels } => {
+                let levels = levels.as_deref().or_bad_request("levels 必须是整数列表")?;
+                let outcome = crate::open_server::v3::milestone_reward(state, package, now, levels)?;
+                Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
+            }
+        };
+        Ok(Value::Object(fields))
+    })
 }
 
 fn activity_seed(state: &mut PlayerState, activity_id: &str, salt: u64) -> u64 {

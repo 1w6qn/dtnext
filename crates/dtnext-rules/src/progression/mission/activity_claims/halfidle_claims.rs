@@ -1,29 +1,6 @@
 use super::*;
-use crate::activities::missions::halfidle::{refresh, refresh_group};
-use crate::halfidle::{missions::active, ID};
-
-pub(super) fn confirm(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    claim: ActivityClaim<'_>,
-) -> RuleResult<MissionOutcome> {
-    let mut out = MissionOutcome::default();
-    if !active(state, pkg, now) {
-        return Ok(out);
-    }
-    let Some((group, missions)) = activity_missions(pkg, ID) else {
-        return Ok(out);
-    };
-    refresh_group(state, pkg, &group, &missions)?;
-    for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Skip) {
-        claim_refreshed(state, pkg, now, meta, &group, &mut out)?;
-    }
-    if out.changed {
-        refresh_group(state, pkg, &group, &missions)?;
-    }
-    Ok(out)
-}
+use crate::activities::missions::halfidle::refresh;
+use crate::halfidle::missions::active;
 
 pub(super) fn claim_one(
     state: &mut PlayerState,
@@ -43,7 +20,7 @@ pub(super) fn claim_one(
     Ok(())
 }
 
-fn claim_refreshed(
+pub(super) fn claim_refreshed(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,

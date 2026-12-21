@@ -286,9 +286,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
                 retro_changed = true;
             }
         }
-        let Some((start, reward_ids)) = &activity.trail else {
-            continue;
-        };
+        let (start, reward_ids) = some_or!(&activity.trail, continue);
         if *start > now {
             remember_open(*start);
             continue;

@@ -18,45 +18,45 @@ pub(super) fn seed(
     shop: Option<&crate::ShopTables>,
     now: i64,
 ) -> RuleResult {
-    let mut draft = state.fork();
+    state.try_update(|draft| {
 
-    settle_welcome_check_in(&mut draft, package, now)?;
-    let settled_credit = super::base_entitlements::seed(&mut draft, package, now)?;
-    settle_ordinary_check_in(&mut draft, package, now)?;
-    crate::checkin::refresh_daily(&mut draft, package, now)?;
-    crate::open_server::refresh_daily(&mut draft, package, now)?;
-    crate::open_server::v3::refresh_daily(&mut draft, package, now)?;
+        settle_welcome_check_in(draft, package, now)?;
+        let settled_credit = super::base_entitlements::seed(draft, package, now)?;
+        settle_ordinary_check_in(draft, package, now)?;
+        crate::checkin::refresh_daily(draft, package, now)?;
+        crate::open_server::refresh_daily(draft, package, now)?;
+        crate::open_server::v3::refresh_daily(draft, package, now)?;
 
-    crate::campaign::refresh(&mut draft, package, now)?;
-    crate::mission::refresh_missions(&mut draft, package, now)?;
-    crate::equipment_mission::seed_owned_missions(&mut draft, package)?;
+        crate::campaign::refresh(draft, package, now)?;
+        crate::mission::refresh_missions(draft, package, now)?;
+        crate::equipment_mission::seed_owned_missions(draft, package)?;
 
-    // 通用任务刷新不包含常驻别传和主线支援进度。
-    crate::mainss::refresh(&mut draft, package, now)?;
-    // 常驻章节由 mainss 开放，记录修复须等它和普通回溯都完成初始化。
-    crate::retro::claim_earned_retro_trails(&mut draft, package, now)?;
-    crate::mainline_bp::refresh(&mut draft, package, now)?;
-    crate::mainline_clue::settle_authored_template(&mut draft, package, now)?;
+        // 通用任务刷新不包含常驻别传和主线支援进度。
+        crate::mainss::refresh(draft, package, now)?;
+        // 常驻章节由 mainss 开放，记录修复须等它和普通回溯都完成初始化。
+        crate::retro::claim_earned_retro_trails(draft, package, now)?;
+        crate::mainline_bp::refresh(draft, package, now)?;
+        crate::mainline_clue::settle_authored_template(draft, package, now)?;
 
-    missions::refresh_act9d0_missions(&mut draft, package, now)?;
-    missions::refresh_default_activity_missions(&mut draft, package, now)?;
-    StageMissionActivity::Firework.refresh(&mut draft, package, now)?;
-    StageMissionActivity::Rebuild.refresh(&mut draft, package, now)?;
+        missions::refresh_act9d0_missions(draft, package, now)?;
+        missions::refresh_default_activity_missions(draft, package, now)?;
+        StageMissionActivity::Firework.refresh(draft, package, now)?;
+        StageMissionActivity::Rebuild.refresh(draft, package, now)?;
 
-    settle_standard_missions(&mut draft, package, now, false, 0)?;
-    run_needed_public_recruitments(&mut draft, package, now)?;
-    settle_standard_missions(&mut draft, package, now, true, settled_credit)?;
-    if let Some(shop) = shop {
-        super::shop_operator_completion::seed(&mut draft, package, shop, now)?;
-        settle_level_gifts(&mut draft, package, shop, now)?;
-        settle_welcome_voucher_exchange(&mut draft, package, shop, now)?;
-        settle_standard_missions(&mut draft, package, now, true, settled_credit)?;
-    }
-    settle_welcome_milestones(&mut draft, package, now)?;
-    settle_open_activity_missions(&mut draft, package, now)?;
+        settle_standard_missions(draft, package, now, false, 0)?;
+        run_needed_public_recruitments(draft, package, now)?;
+        settle_standard_missions(draft, package, now, true, settled_credit)?;
+        if let Some(shop) = shop {
+            super::shop_operator_completion::seed(draft, package, shop, now)?;
+            settle_level_gifts(draft, package, shop, now)?;
+            settle_welcome_voucher_exchange(draft, package, shop, now)?;
+            settle_standard_missions(draft, package, now, true, settled_credit)?;
+        }
+        settle_welcome_milestones(draft, package, now)?;
+        settle_open_activity_missions(draft, package, now)?;
 
-    *state = draft;
-    Ok(())
+        Ok(())
+    })
 }
 
 fn settle_level_gifts(
@@ -93,12 +93,8 @@ fn settle_level_gifts(
 fn settle_welcome_check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut probe = state.fork();
     v3::refresh_daily(&mut probe, package, now)?;
-    let Some(data) = v3::available_data(&mut probe, package, now) else {
-        return Ok(());
-    };
-    let Some(group) = probe.get(&["openServerV3", "checkIn", "groupId"]) else {
-        return Ok(());
-    };
+    let data = some_or!(v3::available_data(&mut probe, package, now), return Ok(()));
+    let group = some_or!(probe.get(&["openServerV3", "checkIn", "groupId"]), return Ok(()));
     let size = group
         .as_str()
         .and_then(|id| v3::lookup(data, "CheckInData", id))
@@ -137,9 +133,7 @@ fn settle_welcome_check_in(state: &mut PlayerState, package: &Package, now: i64)
             continue;
         }
         v3::refresh_daily(state, package, time)?;
-        let Some(history) = state.get(&["openServerV3", "checkIn", "history"]) else {
-            continue;
-        };
+        let history = some_or!(state.get(&["openServerV3", "checkIn", "history"]), continue);
         if let Some((index, _)) = history.as_array().and_then(|rows| {
             rows.iter()
                 .enumerate()
@@ -174,9 +168,7 @@ fn settle_standard_missions(
         let mut changed = false;
         let mut groups = std::collections::BTreeSet::new();
         for &bucket in BUCKETS {
-            let Some(mut ids) = state.object_keys(&["mission", "missions", bucket]) else {
-                continue;
-            };
+            let mut ids = some_or!(state.object_keys(&["mission", "missions", bucket]), continue);
             ids.sort_unstable();
             for id in ids {
                 let scope = ["mission", "missions", bucket, &id];
@@ -252,9 +244,7 @@ fn settle_standard_missions(
 }
 
 fn settle_welcome_milestones(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(data) = v3::available_data(state, package, now) else {
-        return Ok(());
-    };
+    let data = some_or!(v3::available_data(state, package, now), return Ok(()));
     let group = state.get(&["openServerV3", "mission", "milestone", "groupId"]);
     let Some(items) = group
         .as_ref()
@@ -526,15 +516,11 @@ fn seed_private_counter(
     {
         return Ok(());
     }
-    let Some(progress) = state.get(&["mission", "missions", &meta.ty, &meta.id, "progress"]) else {
-        return Ok(());
-    };
+    let progress = some_or!(state.get(&["mission", "missions", &meta.ty, &meta.id, "progress"]), return Ok(()));
     let Some([row]) = progress.as_array().map(Vec::as_slice) else {
         return Ok(());
     };
-    let Some(target) = row.field_i64("target") else {
-        return Ok(());
-    };
+    let target = some_or!(row.field_i64("target"), return Ok(()));
     if target <= 0 || target != target_of(meta) {
         return Ok(());
     }
@@ -557,9 +543,7 @@ fn settle_welcome_voucher_exchange(
     use crate::{PlayerEdit, ShopInputs, ShopListKind, ShopPurchase, purchase_shop_good};
     use dtnext_rules_core::item::item_type_name;
 
-    let Some(data) = v3::available_data(state, package, now) else {
-        return Ok(());
-    };
+    let data = some_or!(v3::available_data(state, package, now), return Ok(()));
     let pending: Vec<_> = state
         .object_keys(&["mission", "missions", "GUIDE_V3"])
         .unwrap_or_default()

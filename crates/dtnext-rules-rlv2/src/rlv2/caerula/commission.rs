@@ -73,9 +73,7 @@ pub(in crate::rlv2) fn accept(player: &mut Value, scene: &Value, choice: &str) -
     if scene["id"].as_str() != Some(SCENE) || choice == "choice_ro2_task_4" {
         return Ok(());
     }
-    if matches!(player["nodeMission"]["state"].as_i64(), Some(0 | 1)) {
-        return Err(RuleError::bad_request("已有待完成的地区委托"));
-    }
+    RuleError::reject_if(matches!(player["nodeMission"]["state"].as_i64(), Some(0 | 1)), "已有待完成的地区委托")?;
     let id = scene["choiceAdditional"][choice]["rewards"][0]["id"]
         .as_str().or_internal("地区委托选项缺少任务")?;
     let number = task_number(id).or_internal("无效地区委托")?;
@@ -229,12 +227,8 @@ pub(in crate::rlv2) fn battle_dice(
     if outcome.interrupt || outcome.give_up {
         return;
     }
-    let Some(rolls) = event["content"]["battle"]["diceRoll"].as_array() else {
-        return;
-    };
-    let Some(card) = caerula_difficulty::battle_dice_card(pkg, current) else {
-        return;
-    };
+    let rolls = some_or!(event["content"]["battle"]["diceRoll"].as_array(), return);
+    let card = some_or!(caerula_difficulty::battle_dice_card(pkg, current), return);
     // 一次部署和对应的自动技能属于同一次掷骰。只认本场配发的卡和实际使用的预投前缀。
     let deployed = outcome.deployments.get(&card).copied().unwrap_or_default();
     let triggered = pkg
@@ -346,9 +340,7 @@ pub(in crate::rlv2) fn reward_items(
         ("3", "1" | "8") => {
             let mut pool = super::super::caerula_archive::pool(state, detail, current, "relic");
             pool.retain(|id| !has_relic(current, id));
-            let Some(relics) = detail.list("Items") else {
-                return;
-            };
+            let relics = some_or!(detail.list("Items"), return);
             let rare: std::collections::BTreeSet<_> = (0..relics.len())
                 .filter_map(|i| {
                     let row = relics.table(i)?.table("Value")?;
@@ -378,9 +370,7 @@ pub(in crate::rlv2) fn continue_reward(
         .and_then(|id| id.strip_prefix("e_"))
         .and_then(|n| n.parse().ok())
         .unwrap_or_default();
-    let Some(scene) = event.pointer_mut("/content/scene") else {
-        return;
-    };
+    let scene = some_or!(event.pointer_mut("/content/scene"), return);
     if !scene["id"]
         .as_str()
         .is_some_and(|id| id.starts_with("scene_ro2_taskreward"))
@@ -439,7 +429,7 @@ pub fn node_mission(
                 return Err(RuleError::bad_request("当前无法提交地区委托"));
             }
             let id = player["nodeMission"]["id"].str_or_empty();
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("地区委托配置缺失")?;
+            let detail = pkg.rogue_detail(THEME).or_internal("地区委托配置缺失")?;
             let row = tasks(&detail)
                 .find(|row| row.str("TaskId") == Some(id)).or_internal("地区委托配置缺失")?;
             let seq = next_event_index(state)?;

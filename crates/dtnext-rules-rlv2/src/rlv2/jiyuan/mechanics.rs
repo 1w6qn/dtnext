@@ -361,9 +361,7 @@ pub(in crate::rlv2) fn prepare_floor(current: &Value, map: &mut Value, zone: i64
 }
 
 pub(in crate::rlv2) fn replace_boss(map: &mut Value, zone: i64, stage: &str) -> bool {
-    let Some(nodes) = map["zones"][zone.to_string()]["nodes"].as_object_mut() else {
-        return false;
-    };
+    let nodes = some_or!(map["zones"][zone.to_string()]["nodes"].as_object_mut(), return false);
     let Some(node) = nodes.values_mut().find(|node| {
         node["zone_end"].as_bool() == Some(true) && node["type"].as_i64() == Some(4)
     }) else {
@@ -487,8 +485,7 @@ pub(in crate::rlv2) fn choice_stage(
         "choice_ro5_sala1_5" => Ok(Some("ro5_duel_3".into())),
         "choice_ro5_sala2_5" => Ok(Some("ro5_duel_4".into())),
         "choice_ro5_camp1_2" | "choice_ro5_camp2_2" => {
-            let id_list = pkg
-                .record(RLV2_TABLE, RLV2_MODULES, THEME)
+            let id_list = pkg.rogue_module(THEME)
                 .and_then(|row| row.table("Candle"))
                 .and_then(|row| row.list("CandleBattleStageIdList")).or_internal("明烛试炼关卡配置缺失")?;
             let double = current["player"]["cursor"]["zone"].as_i64()
@@ -545,18 +542,12 @@ pub(in crate::rlv2) fn settle_stele(
     if !fled_or_killed && hp.is_none() {
         return Ok(());
     }
-    let Some(constants) = detail.table("GameConst") else {
-        return Ok(());
-    };
+    let constants = some_or!(detail.table("GameConst"), return Ok(()));
     if constants.str("SpecialTrapId") != Some(SUI_BODY) {
         return Ok(());
     }
-    let Some(stele) = constants.str("TrapRewardRelicId") else {
-        return Ok(());
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(());
-    };
+    let stele = some_or!(constants.str("TrapRewardRelicId"), return Ok(()));
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     if has_relic(&current, stele) {
         return Ok(());
     }
@@ -944,7 +935,7 @@ pub(in crate::rlv2) fn expedition_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容包缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园内容包缺失")?;
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
     let id = pending
@@ -1148,9 +1139,7 @@ pub(in crate::rlv2) fn on_new_floor(
         if !matches!(ty.as_i64(), Some(0 | 2)) && !(zone == 8 && ty.as_i64() == Some(NON_GUIDED)) {
             continue;
         }
-        let Some(op) = current["troop"]["chars"].get_mut(&inst) else {
-            continue;
-        };
+        let op = some_or!(current["troop"]["chars"].get_mut(&inst), continue);
         let mut upgraded = false;
         if matches!(ty.as_i64(), Some(0 | 2)) {
             upgraded = promote_returning(state, pkg, op);
@@ -1195,7 +1184,7 @@ pub(in crate::rlv2) fn on_new_floor(
         );
     }
     if !rewards.is_empty() {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容包缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("界园内容包缺失")?;
         for reward in &mut rewards {
             let before = player["property"]["gold"].i64_or_zero();
             grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;
@@ -1353,9 +1342,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
     if survivors.is_empty() {
         return Ok(0);
     }
-    let Some(mut troop) = state.run_part("troop") else {
-        return Ok(0);
-    };
+    let mut troop = some_or!(state.run_part("troop"), return Ok(0));
     let normal = state
         .get(&["rlv2", "current", "game", "mode"])
         .and_then(|mode| mode.as_str().map(str::to_owned))
@@ -1365,9 +1352,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
     for inst in battle["candleSquad"].array_items()
         .filter_map(Value::as_str)
     {
-        let Some(ch) = troop["chars"].get_mut(inst) else {
-            continue;
-        };
+        let ch = some_or!(troop["chars"].get_mut(inst), continue);
         if !survivors.iter().any(|id| ch["charId"].as_str() == Some(id)) {
             continue;
         }

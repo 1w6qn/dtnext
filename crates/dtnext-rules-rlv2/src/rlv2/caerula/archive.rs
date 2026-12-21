@@ -255,9 +255,7 @@ pub(in crate::rlv2) fn pool(
     if kind != "relic" {
         return pool;
     }
-    let Some(rows) = relics(detail) else {
-        return pool;
-    };
+    let rows = some_or!(relics(detail), return pool);
     let now = current["game"]["start"].i64_or_zero();
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();

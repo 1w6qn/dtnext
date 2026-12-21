@@ -44,15 +44,7 @@ pub fn read(state: &mut PlayerState, target_id: &str) -> ([i64; 9], [i64; 6]) {
     });
     let photos = photo_count(state, target_id);
     let info = |state: &mut PlayerState, field| {
-        state
-            .get_i64_or_zero(&[
-                "activity",
-                "MULTIPLAY_V3",
-                target_id,
-                "collection",
-                "info",
-                field,
-            ])
+        state.get_i64_or_zero(&["activity", "MULTIPLAY_V3", target_id, "collection", "info", field])
     };
     let stamps = totals.stamps.max(stamps);
     let defended_waves = totals.defended_waves.max(0);
@@ -80,27 +72,16 @@ pub fn read(state: &mut PlayerState, target_id: &str) -> ([i64; 9], [i64; 6]) {
 }
 
 fn stage_records(state: &mut PlayerState, target_id: &str) -> (i64, i64) {
-    let stages = state.get(&["activity", "MULTIPLAY_V3", target_id, "stage"]);
+    let stages = state.get(&["activity", "MULTIPLAY_V3", target_id, "stage"]).unwrap_or_default();
     let mut wins = 0;
     let mut stamps = 0;
-    for (id, stage) in stages
-        .as_ref()
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        let Some(stage_id) = id
-            .strip_prefix(target_id)
-            .and_then(|id| id.strip_prefix('_'))
-        else {
-            continue;
-        };
-        if stage_id.starts_with("tr") {
+    let prefix = format!("{target_id}_");
+    for (id, stage) in stages.object_entries() {
+        if !id.strip_prefix(&prefix).is_some_and(|stage| !stage.starts_with("tr")) {
             continue;
         }
         // 每关只存最好成绩。finishTimes 的胜负口径未确认，不能据此补回重复通关。
-        let best = stage.field_i64("star")
-            .unwrap_or_default();
+        let best = stage["star"].i64_or_zero();
         if (1..=3).contains(&best) {
             wins += 1;
             stamps += best;
@@ -109,25 +90,11 @@ fn stage_records(state: &mut PlayerState, target_id: &str) -> (i64, i64) {
     (wins, stamps)
 }
 
-fn photo_count(state: &mut PlayerState, target_id: &str) -> i64 {
-    let base = [
-        "activity",
-        "MULTIPLAY_V3",
-        target_id,
-        "collection",
-        "photo",
-        "template",
-    ];
-    state
-        .object_keys(&base)
-        .unwrap_or_default()
-        .iter()
-        .map(|template| {
-            state
-                .object_keys(&[
-                    base[0], base[1], base[2], base[3], base[4], base[5], template,
-                ])
-                .map_or(0, |photos| photos.len() as i64)
-        })
+pub(in crate::multiplayer) fn photo_count(state: &mut PlayerState, target_id: &str) -> i64 {
+    let templates = ["activity", "MULTIPLAY_V3", target_id, "collection", "photo", "template"];
+    state.object_keys(&templates).unwrap_or_default().iter()
+        .map(|template| state.object_len(&[
+            "activity", "MULTIPLAY_V3", target_id, "collection", "photo", "template", template,
+        ]).unwrap_or_default() as i64)
         .sum()
 }

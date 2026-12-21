@@ -24,9 +24,7 @@ pub(super) fn is_currency(id: &str) -> bool {
 }
 
 pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
-    let Some((shop, _)) = shop_currency(edition) else {
-        return 0;
-    };
+    let (shop, _) = some_or!(shop_currency(edition), return 0);
     ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]).balance(state)
 }
 

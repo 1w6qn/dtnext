@@ -512,9 +512,7 @@ impl Quotes {
                 .collect(),
             known: BTreeSet::new(),
         };
-        let Some(forecasts) = sale.sells_tmp.get(&good.id).filter(|rows| !rows.is_empty()) else {
-            return quotes;
-        };
+        let forecasts = some_or!(sale.sells_tmp.get(&good.id).filter(|rows| !rows.is_empty()), return quotes);
 
         // 导入的官服存档没有服务器随机种子。已展示的报价范围仍能约束对手实际定价。
         let first = rivals[0];

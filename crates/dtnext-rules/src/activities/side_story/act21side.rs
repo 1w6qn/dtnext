@@ -271,9 +271,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     if stage_clear(state, ENTRY_STAGE) {
         economy::sync_activity(state, package, now)?;
     }
-    let Some(mode) = context(state, package, now) else {
-        return Ok(());
-    };
+    let mode = some_or!(context(state, package, now), return Ok(()));
     battle::seed_stage_entries(state, package, mode, now)?;
     let data = content::load(package)?;
     sync_map(state, package, &data, mode, now)?;
@@ -348,9 +346,7 @@ pub fn execute(
             } else {
                 let path = [MAP, "card", &card_id, "state"];
                 let status = state.get_i64_or_zero(&path);
-                if status == 0 || !data.cards.contains_key(card_id.as_str()) {
-                    return Err(RuleError::bad_request("该人物视角尚未解锁"));
-                }
+                RuleError::reject_if(status == 0 || !data.cards.contains_key(card_id.as_str()), "该人物视角尚未解锁")?;
                 if status == 1 {
                     state.set_i64(&path, 2)?;
                     crate::system_push::enqueue(state, "siracusaMapCardState",
@@ -451,9 +447,7 @@ pub fn execute(
                 .comments
                 .get(comment_id.as_str())
                 .filter(|row| row.opera == opera_id).or_bad_request("剧目没有这条评论")?;
-            if state.get_i64(&[MAP, "opera", "release", &opera_id]) != Some(1) {
-                return Err(RuleError::bad_request("该剧目尚未上映"));
-            }
+            RuleError::reject_if(state.get_i64(&[MAP, "opera", "release", &opera_id]) != Some(1), "该剧目尚未上映")?;
             let path = [MAP, "opera", "like", comment.card];
             if !state.contains(&path) {
                 let used = state

@@ -11,3 +11,6 @@ catalog = ["routes"]
 [dependencies]
 serde_json = { workspace = true }
 dtnext-json = { workspace = true }
+
+[build-dependencies]
+contract-gen = { path = "../../tools/contract-gen", default-features = false }

@@ -14,7 +14,7 @@ fn operator(theme: &str) -> Option<&'static str> {
 }
 
 pub(super) fn jiyuan_ending(pkg: &Package, stage: &str) -> Option<String> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5")?;
+    let detail = pkg.rogue_detail("rogue_5")?;
     let stages = detail.list("Stages")?;
     let boss = (0..stages.len()).find_map(|i| {
         let row = stages.table(i)?;
@@ -162,15 +162,11 @@ pub(super) fn recruit(
     result: &Value,
     candle: bool,
 ) -> RuleResult {
-    let Some(theme) = current["game"]["theme"].as_str() else {
-        return Ok(());
-    };
+    let theme = some_or!(current["game"]["theme"].as_str(), return Ok(()));
     if !relevant(current) {
         return Ok(());
     }
-    let Some(char_id) = result["charId"].as_str() else {
-        return Ok(());
-    };
+    let char_id = some_or!(result["charId"].as_str(), return Ok(()));
     if candle && normal(current) {
         candle_acquired(state, char_id)?;
     }
@@ -203,8 +199,7 @@ pub(super) fn candle_buff_for_ticket<'a>(
     if theme != "rogue_5" {
         return None;
     }
-    let row = pkg
-        .record(RLV2_TABLE, RLV2_MODULES, theme)?
+    let row = pkg.rogue_module(theme)?
         .table("Candle")?;
     let ids = row.list("CandleTicketIdList")?;
     (0..ids.len())
@@ -299,9 +294,7 @@ pub(crate) fn settle(state: &mut PlayerState, current: &Value, brief: &Value, wo
         return Ok(());
     }
     let theme = current["game"]["theme"].str_or_empty();
-    let Some(id) = operator(theme) else {
-        return Ok(());
-    };
+    let id = some_or!(operator(theme), return Ok(()));
     if !super::training_effects::owned_at_start(state, theme) {
         return Ok(());
     }

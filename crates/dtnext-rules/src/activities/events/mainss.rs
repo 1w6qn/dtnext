@@ -96,12 +96,8 @@ pub(crate) fn permanent_missions_open(
     id: &str,
     now: i64,
 ) -> bool {
-    let Some(chapter) = CHAPTERS.iter().find(|chapter| chapter.id == id) else {
-        return false;
-    };
-    let Some(record) = basic(package, id) else {
-        return false;
-    };
+    let chapter = some_or!(CHAPTERS.iter().find(|chapter| chapter.id == id), return false);
+    let record = some_or!(basic(package, id), return false);
     if !record.i64("StartTime").is_some_and(|start| now >= start) {
         return false;
     }
@@ -211,9 +207,7 @@ pub(crate) fn player_stage_open(
     stage: &str,
     now: i64,
 ) -> bool {
-    let Some(chapter) = chapter_for_stage(package, stage) else {
-        return true;
-    };
+    let chapter = some_or!(chapter_for_stage(package, stage), return true);
     let permanent = basic(package, chapter.id)
         .and_then(|row| row.i64("EndTime"))
         .is_some_and(|end| now > end);
@@ -263,9 +257,7 @@ fn special_story_requirements(
     stage: &str,
     now: i64,
 ) -> bool {
-    let Some(row) = crate::activities::shared::stages::stage_record_at(package, stage, now) else {
-        return false;
-    };
+    let row = some_or!(crate::activities::shared::stages::stage_record_at(package, stage, now), return false);
     let key = row
         .list("S_extraInfo")
         .and_then(|list| list.table(0))
@@ -276,9 +268,7 @@ fn special_story_requirements(
     row.list("S_extraCondition").is_some_and(|list| {
         !list.is_empty()
             && (0..list.len()).all(|index| {
-                let Some(condition) = list.table(index) else {
-                    return false;
-                };
+                let condition = some_or!(list.table(index), return false);
                 condition.str("Template") == Some("ReadStorySome")
                     && condition
                         .list("UnlockParam")
@@ -363,12 +353,7 @@ pub(crate) fn sync_shop(
     now: i64,
     shop_id: &str,
 ) -> RuleResult<bool> {
-    let Some(chapter) = CHAPTERS
-        .iter()
-        .find(|chapter| shop(package, chapter) == Some(shop_id))
-    else {
-        return Ok(false);
-    };
+    let chapter = some_or!(CHAPTERS.iter().find(|chapter| shop(package, chapter) == Some(shop_id)), return Ok(false));
     if !entered(state) || !rewarding(package, chapter.id, now) {
         return Ok(false);
     }
@@ -381,15 +366,9 @@ pub(crate) fn grant_currency(
     package: Option<&Package>,
     reward: &RewardBundle,
 ) -> RuleResult<bool> {
-    let Some(package) = package else {
-        return Ok(false);
-    };
-    let Some(chapter) = CHAPTERS.iter().find(|chapter| chapter.token == reward.id) else {
-        return Ok(false);
-    };
-    let Some(shop) = shop(package, chapter) else {
-        return Ok(false);
-    };
+    let package = some_or!(package, return Ok(false));
+    let chapter = some_or!(CHAPTERS.iter().find(|chapter| chapter.token == reward.id), return Ok(false));
+    let shop = some_or!(shop(package, chapter), return Ok(false));
     sync_wallet(state, chapter.id, shop, chapter.token, reward.count)?;
     Ok(true)
 }
@@ -500,9 +479,7 @@ pub(crate) fn first_rewards(
     started_at: i64,
     rewards: &mut [RewardBundle],
 ) {
-    let Some(chapter) = chapter_for_stage(package, stage) else {
-        return;
-    };
+    let chapter = some_or!(chapter_for_stage(package, stage), return);
     if playing(package, chapter.id, started_at) {
         for reward in rewards
             .iter_mut()
@@ -526,12 +503,8 @@ pub(crate) fn repeat_rewards(
     }
     let before = rewards.len();
     for chapter in &CHAPTERS {
-        let Some(timing) = timely(package, chapter, started_at) else {
-            continue;
-        };
-        let Some(group) = timing.str("TimelyGroupId") else {
-            continue;
-        };
+        let timing = some_or!(timely(package, chapter, started_at), continue);
+        let group = some_or!(timing.str("TimelyGroupId"), continue);
         let gate = timing.str("StageUnlock").unwrap_or(ENTRY);
         if stage_cleared(state, gate) && timely_stage(package, group, &stage.stage_id, chapter.token) {
             rewards.push(RewardBundle::new(chapter.token, ap, "ACTIVITY_ITEM"));
@@ -548,9 +521,7 @@ pub(crate) fn favored(
     if stage.ap_cost <= 0 {
         return &[];
     }
-    let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id) else {
-        return &[];
-    };
+    let row = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id), return &[]);
     let kind = package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"));
     if !matches!(kind, Some("MAIN" | "DAILY")) {
         return &[];

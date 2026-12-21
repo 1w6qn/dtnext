@@ -1,10 +1,9 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
-use crate::grant::grant_activity_rewards;
 use super::{
     TABLE, activity_state, activity_window, detail, flat_expiries,
     require_type, response_checkin, rewards_from_record, state_object,
-    write_activity,
+    write_activity, require_string, Event,
 };
 
 pub const ACTIVITY_ID: &str = "act1checkin";
@@ -56,18 +55,25 @@ fn progress(records: &Map<String, Value>, id: &str) -> RuleResult<i64> {
     })
 }
 
+pub(super) enum Action<'a> {
+    Sync,
+    Claim(Option<&'a str>),
+}
+pub(super) use Action::{Claim, Sync};
+
 pub(super) fn sync(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
+    event: Event<'_>,
     totals: Option<&BTreeMap<String, i64>>,
+    action: Action<'_>,
 ) -> RuleResult<Map<String, Value>> {
-    let behaviors = public_behaviors(config(package, activity_id, now)?)?;
+    let Event { package, now, id: activity_id } = event;
+    let config = config(package, activity_id, now)?;
+    let behaviors = public_behaviors(config)?;
     let mut activity = activity_state(state, BUCKET, activity_id)?;
-    let mut records = state_object(activity.get("allRecord").cloned(), "全服行为记录")?;
-    let mut statuses = state_object(activity.get("allRewardStatus").cloned(), "全服行为奖励")?;
-    for (id, row) in behaviors {
+    let mut records = state_object(activity.remove("allRecord"), "全服行为记录")?;
+    let mut statuses = state_object(activity.remove("allRewardStatus"), "全服行为奖励")?;
+    for (&id, &row) in &behaviors {
         let recorded = progress(&records, id)?;
         let total = totals
             .and_then(|totals| totals.get(id))
@@ -92,21 +98,11 @@ pub(super) fn sync(
         .entry("history")
         .or_insert_with(|| Value::Array(Vec::new()));
     write_activity(state, BUCKET, activity_id, activity)?;
-    Ok(Map::new())
-}
-
-pub(super) fn claim(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
-    all_behavior_id: &str,
-) -> RuleResult<Map<String, Value>> {
-    let config = config(package, activity_id, now)?;
-    let behaviors = public_behaviors(config)?;
+    let Claim(id) = action else { return Ok(Map::new()) };
+    let all_behavior_id = require_string(id, "allBehaviorId")?;
     let row = behaviors.get(all_behavior_id).copied().or_bad_request("未知全服签到行为")?;
     let mut activity = activity_state(state, BUCKET, activity_id)?;
-    let mut statuses = state_object(activity.get("allRewardStatus").cloned(), "全服行为奖励")?;
+    let mut statuses = state_object(activity.remove("allRewardStatus"), "全服行为奖励")?;
     match status(&statuses, all_behavior_id)? {
         RECEIVED => return Ok(response_checkin(&[])),
         AVAILABLE => {}
@@ -114,14 +110,7 @@ pub(super) fn claim(
     }
 
     let rewards = rewards_from_record(package, row, "Rewards")?;
-    let items = grant_activity_rewards(
-        state,
-        package,
-        now,
-        activity_id,
-        &rewards,
-        Some(&flat_expiries(config)),
-    )?;
+    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
     statuses.insert(all_behavior_id.to_string(), Value::from(RECEIVED));
     activity.insert("allRewardStatus".to_string(), Value::Object(statuses));
     write_activity(state, BUCKET, activity_id, activity)?;
@@ -141,9 +130,7 @@ pub fn record_stage_clear(
         "act25side_10" => ("act1checkin_all_2", "act1checkin_2"),
         _ => return Ok(None),
     };
-    let Some(basic) = package.record(TABLE, "BasicInfo", ACTIVITY_ID) else {
-        return Ok(None);
-    };
+    let basic = some_or!(package.record(TABLE, "BasicInfo", ACTIVITY_ID), return Ok(None));
     let (Some(start), Some(end)) = (basic.i64("StartTime"), basic.i64("EndTime")) else {
         return Ok(None);
     };
@@ -158,7 +145,7 @@ pub fn record_stage_clear(
         )));
     }
     let mut activity = activity_state(state, BUCKET, ACTIVITY_ID)?;
-    let mut personal = state_object(activity.get("personalRecord").cloned(), "个人行为记录")?;
+    let mut personal = state_object(activity.remove("personalRecord"), "个人行为记录")?;
     let current = progress(&personal, personal_id)?;
     if behaviors[public_id].bool("RequireRepeatCompletion") != Some(true) && current > 0 {
         return Ok(None);

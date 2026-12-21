@@ -149,22 +149,6 @@ impl Scene {
         }
     }
 
-    fn history(&self, uid: &str, index: u32) -> io::Result<()> {
-        let player = &self.players[uid];
-        let frames = self.history.get(index as usize..).unwrap_or(&[]);
-        let mut bytes = 2;
-        let mut start = 0;
-        for (index, frame) in frames.iter().enumerate() {
-            if bytes + frame.body.len() > HISTORY_BATCH && index > start {
-                player.send(wire::history(&frames[start..index])?)?;
-                start = index;
-                bytes = 2;
-            }
-            bytes += frame.body.len();
-        }
-        player.send(wire::history(&frames[start..])?)
-    }
-
     fn pause(&mut self, uid: &str, operation: i8) -> io::Result<()> {
         let requested_by = self.pause_request.as_ref().map(|(uid, _)| uid.as_str());
         let broadcast = match operation {
@@ -227,7 +211,9 @@ impl Scene {
                 self.paused = false;
                 self.broadcast(wire::player_status(uid, 1)?);
             }
-            Message::History(index) => self.history(uid, index)?,
+            Message::History(index) => Frame::send_history(
+                210, &self.history, index as usize, HISTORY_BATCH, |frame| self.players[uid].send(frame),
+            )?,
             Message::Action(actions) if battle.started() && !self.paused && !battle.settling() => {
                 let player = self.players.get_mut(uid).ok_or_else(wire::invalid)?;
                 if player.actions.len() + actions.len() > MAX_PENDING_ACTIONS {

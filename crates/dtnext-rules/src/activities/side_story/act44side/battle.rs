@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
@@ -58,25 +59,15 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix(PREFIX) else {
-        return;
-    };
-    side_battle::clear_currency(first, normal, |id| {
+    let suffix = some_or!(stage.stage_id.strip_prefix(PREFIX), return);
+    side_battle::clear_currency(&mut drops.first, &mut drops.normal, |id| {
         id.starts_with("act44side_token_ticket") || id.starts_with("act44side_token_information")
     });
-    let Some(edition) = edition_at(package, started_at, false) else {
-        return;
-    };
-    let Some((_, coin)) = shop_currency(edition) else {
-        return;
-    };
+    let edition = some_or!(edition_at(package, started_at, false), return);
+    let (_, coin) = some_or!(shop_currency(edition), return);
     // 掉落展示表仅标记物品类型，数量取两期关卡的公开奖励。
     let count = match suffix {
         "01" | "02" | "ex01" | "ex02" => 40,
@@ -89,11 +80,9 @@ pub(crate) fn adjust_drops(
         suffix,
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
     );
-    if let Some(count) = side_battle::award_currency(
-        first, normal, coin, count, main.then_some(stage.ap_cost), rank,
-    ) {
+    if let Some(count) = drops.award_currency(coin, count, main.then_some(stage.ap_cost), rank) {
         if let Some((rumor, item_type)) = content::token(package, edition) {
-            normal.push(RewardBundle::new(rumor, count, item_type));
+            drops.normal.push(RewardBundle::new(rumor, count, item_type));
         }
     }
 }

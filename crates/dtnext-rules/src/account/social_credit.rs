@@ -265,9 +265,7 @@ pub fn record_delivered_assist(
     {
         return Ok(out);
     }
-    let Some(mut previous) = today.field_object("previous").cloned() else {
-        return Ok(out);
-    };
+    let mut previous = some_or!(today.field_object("previous").cloned(), return Ok(out));
     if previous.field_i64("day") != Some(event_day) {
         return Ok(out);
     }

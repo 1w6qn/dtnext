@@ -13,9 +13,7 @@ pub(super) fn uni_collection_contents(
         .list("UniqueItem")?;
     let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
     for bundle in content.records() {
-        let Some(content_id) = bundle.str("Id") else {
-            continue;
-        };
+        let content_id = some_or!(bundle.str("Id"), continue);
         let count = bundle
             .i64("Count")
             .unwrap_or(1)

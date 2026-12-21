@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::reward::replicate_furniture;
@@ -98,9 +99,7 @@ pub fn claim_milestone(
     id: &str,
     reward_id: &str,
 ) -> RuleResult<Vec<Value>> {
-    if edition_at(package, now, true) != Some(id) || !accessible(state) {
-        return Err(RuleError::bad_request("喧闹法则尚未解锁或领奖已结束"));
-    }
+    RuleError::reject_if(edition_at(package, now, true) != Some(id) || !accessible(state), "喧闹法则尚未解锁或领奖已结束")?;
     let detail = detail(package, id).or_internal("缺少喧闹法则活动配置")?;
     let token = detail
         .str("MileStoneTokenId")
@@ -128,21 +127,18 @@ pub fn claim_milestone(
     } else {
         vec![reward]
     };
-    let mut draft = state.fork();
-    let outcome = grant_rewards_with_chars(&mut draft, package, now, &rewards)?;
-    draft.set_value(&mark, json!({"ts": now, "count": 1}))?;
-    *state = draft;
-    Ok(outcome.reward_items)
+    state.try_update(|draft| {
+        let outcome = grant_rewards_with_chars(draft, package, now, &rewards)?;
+        draft.set_value(&mark, json!({"ts": now, "count": 1}))?;
+        Ok(outcome.reward_items)
+    })
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage_id: &str,
-    battle_id: &str,
-    rank: i64,
-    drops: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, battle_id, rank, stage, .. }: DropRound<'_>,
+    Drops { normal: drops, .. }: &mut Drops,
 ) {
+    let stage_id = stage.stage_id.as_str();
     let roll = seeded_stage_drop(battle_id, stage_id, 0);
     let (gold, frontline, tactical) =
         match stage_id {

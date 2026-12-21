@@ -161,9 +161,7 @@ pub fn reproject_dorm_comfort(
     let (Some(package), Some(level)) = (package, completed_dorm_level(state, slot)) else {
         return Ok(());
     };
-    let Some(room) = state.get(&["building", "rooms", "DORMITORY", slot]) else {
-        return Ok(());
-    };
+    let room = some_or!(state.get(&["building", "rooms", "DORMITORY", slot]), return Ok(()));
     let raw = room.get("diySolution").and_then(|solution| {
         let object = solution.as_object()?;
         if !["wallPaper", "floor", "carpet", "other"].iter().all(|key| object.contains_key(*key)) {
@@ -305,9 +303,7 @@ pub fn save_diy_preset_solution(
         let list = value?.as_array()?;
         let mut clean = Vec::with_capacity(list.len());
         for item in list {
-            let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
+            let id = some_or!(item.get("id").and_then(serde_json::Value::as_str), continue);
             let coordinate = item
                 .get("coordinate")
                 .and_then(serde_json::Value::as_object)

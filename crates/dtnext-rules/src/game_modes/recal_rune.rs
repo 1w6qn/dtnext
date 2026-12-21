@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use super::crisis::{ensure_obj_child, ensure_season};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
 
@@ -187,40 +188,22 @@ pub struct RecalRuneTables {
 impl RecalRuneTables {
     pub fn load(package: &Package) -> Self {
         let mut tables = Self::default();
-        let Some(root) = package.root_record(CRISIS_V2_TABLE, CRISIS_V2_CLASS) else {
-            return tables;
-        };
-        let Some(shared) = root.table(RECAL_RUNE_FIELD) else {
-            return tables;
-        };
+        let root = some_or!(package.root_record(CRISIS_V2_TABLE, CRISIS_V2_CLASS), return tables);
+        let shared = some_or!(root.table(RECAL_RUNE_FIELD), return tables);
         if let Some(consts) = shared.table("ConstData") {
             tables.junior_reward_medals = consts.i64_or_zero("JuniorRewardMedalCount");
             tables.senior_reward_medals = consts.i64_or_zero("SeniorRewardMedalCount");
-            if let Some(levels) = consts.list("UnlockLevelIds") {
-                tables.unlock_level_ids = dtnext_data::record::strings(Some(levels))
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-            }
+            tables.unlock_level_ids = dtnext_data::record::strings(consts.list("UnlockLevelIds"))
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .collect();
         }
         let opening = PublicOpeningFloor::load(package);
-        for (_, season) in dict_entries(&shared, "Seasons") {
-            let season_id = season.str("SeasonId").unwrap_or("").to_string();
-            if season_id.is_empty() {
-                continue;
-            }
+        for (season_id, season) in definitions(shared, "Seasons", "SeasonId") {
             let mut stages = BTreeMap::new();
-            for (_, stage) in dict_entries(&season, "Stages") {
-                let stage_id = stage.str("StageId").unwrap_or("").to_string();
-                if stage_id.is_empty() {
-                    continue;
-                }
+            for (stage_id, stage) in definitions(season, "Stages", "StageId") {
                 let mut runes = BTreeMap::new();
-                for (_, rune) in dict_entries(&stage, "Runes") {
-                    let rune_id = rune.str("RuneId").unwrap_or("").to_string();
-                    if rune_id.is_empty() {
-                        continue;
-                    }
+                for (rune_id, rune) in definitions(stage, "Runes", "RuneId") {
                     runes.insert(
                         rune_id,
                         RecalRune {
@@ -320,8 +303,7 @@ impl RecalRuneTables {
             for stage_id in season.stages.keys() {
                 ensure_stage_entry(&mut root, &season.season_id, stage_id);
             }
-            let entries = ensure_obj_child(&mut root, "seasons");
-            let entry = ensure_obj_child(entries, &season.season_id);
+            let entry = ensure_season(&mut root, "seasons", &season.season_id);
             let reward = ensure_obj_child(entry, "reward")
                 .as_object_mut()
                 .expect("reward object");
@@ -334,26 +316,22 @@ impl RecalRuneTables {
     }
 }
 
-fn dict_entries<'a>(record: &Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
-    let Some(list) = record.list(field) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in list.records() {
-        let key = entry.str("Key").unwrap_or("").to_string();
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
-        out.push((key, value));
-    }
-    out
+fn definitions<'a>(
+    parent: Record<'a>,
+    field: &'static str,
+    id: &'static str,
+) -> impl Iterator<Item = (String, Record<'a>)> {
+    parent.records(field).filter_map(move |entry| {
+        let row = entry.table("Value")?;
+        Some((row.nonempty_str(id)?.to_owned(), row))
+    })
 }
 
 fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<RewardBundle> {
     let item = record.table(field)?;
-    let id = item.str("Id").unwrap_or("").to_string();
+    let id = item.nonempty_str("Id")?;
     let count = item.i64_or_zero("Count");
-    if id.is_empty() || count <= 0 {
+    if count <= 0 {
         return None;
     }
     let item_type = item
@@ -361,7 +339,7 @@ fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
         .unwrap_or("ITEM")
         .to_string();
-    Some(RewardBundle::new(id, count, item_type))
+    Some(RewardBundle::new(id.to_owned(), count, item_type))
 }
 
 fn read_root(state: &mut PlayerState) -> Value {
@@ -375,21 +353,8 @@ fn store_root(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
     Ok(state.set_value(&[ROOT], root)?)
 }
 
-fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
-    if !parent.is_object() {
-        *parent = json!({});
-    }
-    let map = parent.as_object_mut().expect("object");
-    let needs = !map.get(key).map(Value::is_object).unwrap_or(false);
-    if needs {
-        map.insert(key.to_string(), json!({}));
-    }
-    map.get_mut(key).expect("child")
-}
-
 fn ensure_stage_entry<'a>(root: &'a mut Value, season_id: &str, stage_id: &str) -> &'a mut Value {
-    let seasons = ensure_obj_child(root, "seasons");
-    let season = ensure_obj_child(seasons, season_id);
+    let season = ensure_season(root, "seasons", season_id);
     let stage_map = ensure_obj_child(season, "stage");
     let map = stage_map.as_object_mut().expect("stage map");
     map.entry(stage_id.to_string())
@@ -402,40 +367,17 @@ fn num_i64(value: Option<&Value>) -> i64 {
         .unwrap_or(0)
 }
 
-fn reward_claimed(root: &Value, season_id: &str, key: &str) -> bool {
-    root.get("seasons")
-        .and_then(|value| value.get(season_id))
-        .and_then(|value| value.get("reward"))
-        .and_then(|value| value.get(key))
-        .and_then(Value::as_i64)
-        == Some(1)
-}
-
 fn pending_context(state: &mut PlayerState) -> RuleResult<(String, String, Vec<String>)> {
     let missing = || RuleError::bad_request("重构符文战斗上下文缺失或赛季/关卡不在数据表中");
-    let Some(pending) =
-        ext_get(state, &["recalRune", PENDING_BATTLE]).filter(|value| value.is_object())
-    else {
-        return Err(missing());
-    };
-    let season_id = pending.field_str("seasonId")
-        .unwrap_or("")
-        .to_string();
-    let stage_id = pending.field_str("stageId")
-        .unwrap_or("")
-        .to_string();
-    if season_id.is_empty() || stage_id.is_empty() {
-        return Err(missing());
-    }
-    let runes = pending.field_array("runes")
-        .map(|list| {
-            list.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((season_id, stage_id, runes))
+    let pending = ext_get(state, &[ROOT, PENDING_BATTLE]).ok_or_else(missing)?;
+    let id = |key| pending.field_str(key)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(missing);
+    let season = id("seasonId")?;
+    let stage = id("stageId")?;
+    let runes = pending["runes"].array_items().filter_map(Value::as_str).map(str::to_owned).collect();
+    Ok((season, stage, runes))
 }
 
 #[derive(Debug, Clone)]
@@ -480,19 +422,9 @@ pub fn battle_start(
         .stage(stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知重构符文关卡：{}", label(stage_id))))?;
     let (runes, _) = stage.selection(runes)?;
-    write_pending(state, season_id, stage_id, &runes, now)
-}
-
-fn write_pending(
-    state: &mut PlayerState,
-    season_id: &str,
-    stage_id: &str,
-    runes: &[String],
-    now: i64,
-) -> RuleResult {
     ext_set(
         state,
-        &["recalRune", PENDING_BATTLE],
+        &[ROOT, PENDING_BATTLE],
         json!({
             "seasonId": season_id,
             "stageId": stage_id,
@@ -526,13 +458,8 @@ pub fn battle_finish(
     let value = dtnext_rules_core::report::decrypt_battle_data(payload, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let complete_state = num_i64(value.get("completeState"));
-    let hp = num_i64(
-        value
-            .get("battleData")
-            .and_then(|value| value.get("stats"))
-            .and_then(|value| value.get("leftHp")),
-    );
-    let (completed, hp) = (complete_state == COMPLETE_STATE_PASSED, hp);
+    let hp = num_i64(value["battleData"]["stats"].get("leftHp"));
+    let completed = complete_state == COMPLETE_STATE_PASSED;
     let outcome = apply_finish(
         state, now, &season_id, &stage_id, completed, score, &runes, hp,
     )?;
@@ -556,8 +483,7 @@ fn apply_finish(
     hp: i64,
 ) -> RuleResult<RecalBattleFinish> {
     let mut root = read_root(state);
-    ext_remove(state, &["recalRune", PENDING_BATTLE])?;
-    let state_value = if completed { 1 } else { 0 };
+    ext_remove(state, &[ROOT, PENDING_BATTLE])?;
     let mut new_record = false;
     let entry = ensure_stage_entry(&mut root, season_id, stage_id);
     if completed {
@@ -583,7 +509,7 @@ fn apply_finish(
     Ok(RecalBattleFinish {
         season_id: season_id.to_string(),
         stage_id: stage_id.to_string(),
-        state: state_value,
+        state: i64::from(completed),
         score,
         new_record,
         runes: runes.to_vec(),
@@ -616,26 +542,26 @@ pub(crate) fn settle_earned_season_rewards(
 ) -> RuleResult<usize> {
     let tables = RecalRuneTables::load(package);
     let root = read_root(state);
-    let mut staged = state.fork();
-    let mut claims = 0;
-    for season in tables.playable_seasons(&mut staged, now) {
-        for (tier, senior, need) in [
-            (0, false, tables.junior_reward_medals()),
-            (1, true, tables.senior_reward_medals()),
-        ] {
-            if need <= 0 || season.reward(senior).is_none()
-                || earned_season_medals(&root, season, senior) < need
-            {
-                continue;
+    state.try_update(|staged| {
+        let mut claims = 0;
+        for season in tables.playable_seasons(staged, now) {
+            for (tier, senior, need) in [
+                (0, false, tables.junior_reward_medals()),
+                (1, true, tables.senior_reward_medals()),
+            ] {
+                if need <= 0 || season.reward(senior).is_none()
+                    || earned_season_medals(&root, season, senior) < need
+                {
+                    continue;
+                }
+                let outcome = gain_season_reward(
+                    staged, &tables, Some(package), now, &season.season_id, tier,
+                )?;
+                claims += usize::from(outcome.changed);
             }
-            let outcome = gain_season_reward(
-                &mut staged, &tables, Some(package), now, &season.season_id, tier,
-            )?;
-            claims += usize::from(outcome.changed);
         }
-    }
-    *state = staged;
-    Ok(claims)
+        Ok(claims)
+    })
 }
 
 pub fn gain_season_reward(
@@ -664,12 +590,8 @@ pub fn gain_season_reward(
         tables.junior_reward_medals
     };
     let mut root = read_root(state);
-    if reward_claimed(&root, season_id, key) {
-        return Ok(RecalSeasonReward {
-            items: Vec::new(),
-            claimed: true,
-            changed: false,
-        });
+    if root["seasons"][season_id]["reward"][key].as_i64() == Some(1) {
+        return Ok(RecalSeasonReward { claimed: true, ..Default::default() });
     }
     let earned = earned_season_medals(&root, season, senior);
     if earned < need {
@@ -678,19 +600,13 @@ pub fn gain_season_reward(
         )));
     }
     let reward = season.reward(senior).cloned().or_internal("重构符文赛季奖励配置缺失")?;
-    let seasons = ensure_obj_child(&mut root, "seasons");
-    let season_value = ensure_obj_child(seasons, season_id);
-    let reward_value = ensure_obj_child(season_value, "reward");
-    reward_value[key] = json!(1);
-    let mut draft = state.fork();
-    let items = grant_confirmed_bundle(&mut draft, package, now, &reward)?
-        .or_internal("全息作战赛季奖励未能入库")?;
-    let changed = store_root(&mut draft, &root)?;
-    *state = draft;
-    Ok(RecalSeasonReward {
-        items,
-        claimed: true,
-        changed,
+    let entry = ensure_season(&mut root, "seasons", season_id);
+    ensure_obj_child(entry, "reward")[key] = json!(1);
+    state.try_update(|draft| {
+        let items = grant_confirmed_bundle(draft, package, now, &reward)?
+            .or_internal("全息作战赛季奖励未能入库")?;
+        let changed = store_root(draft, &root)?;
+        Ok(RecalSeasonReward { items, claimed: true, changed })
     })
 }
 

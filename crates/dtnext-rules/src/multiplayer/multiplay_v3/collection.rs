@@ -24,11 +24,11 @@ pub(super) fn set_squads(
     let prefer = list(args, "prefer")?;
     let backup = list(args, "backup")?;
     let constants = &season.data["ConstData"];
-    if prefer.len() as i64 > number(constants, "SquadMaxNum")
-        || backup.len() as i64 > number(constants, "MaxUnlockNum")
-    {
-        return Err(RuleError::bad_request("促融共竞编队人数超出上限"));
-    }
+    RuleError::reject_if(
+        prefer.len() as i64 > number(constants, "SquadMaxNum")
+            || backup.len() as i64 > number(constants, "MaxUnlockNum"),
+        "促融共竞编队人数超出上限",
+    )?;
     let id = season.id.as_str();
     let old = state.get(&["activity", FAMILY, id, "troop", "squads", mode]).unwrap_or_default();
     let previous: BTreeMap<_, _> = multiplay_squad::slots(&old)
@@ -66,7 +66,7 @@ pub(super) fn set_buff(state: &mut PlayerState, season: &Season, args: &Value) -
     let mode = string(args, "modeType")?;
     let buff = string(args, "buffId")?;
     let unlocked = state
-        .get(&["activity", FAMILY, &season.id, "troop", "buff", "unlock"])
+        .get(&season.buff_path("unlock"))
         .unwrap_or_default();
     RuleError::reject_if(
         !season.data["MapModeDataDict"][mode].is_object() || !unlocked.array_items().any(|id| id == buff),
@@ -83,14 +83,13 @@ pub(super) fn set_buff(state: &mut PlayerState, season: &Season, args: &Value) -
 
 pub(super) fn unlock_buff(state: &mut PlayerState, season: &Season, args: &Value) -> RuleResult<Value> {
     let buff = string(args, "buffId")?;
-    if !season.data["SquadEffectList"].array_items()
-        .any(|entry| entry["Id"] == buff)
-    {
-        return Err(RuleError::bad_request("未知的促融共竞编队效果"));
-    }
-    let root = ["activity", FAMILY, season.id.as_str(), "troop", "buff"];
-    let unlock = [root[0], root[1], root[2], root[3], root[4], "unlock"];
-    let coin = [root[0], root[1], root[2], root[3], root[4], "coin"];
+    RuleError::reject_if(
+        !season.data["SquadEffectList"].array_items()
+            .any(|entry| entry["Id"] == buff),
+        "未知的促融共竞编队效果",
+    )?;
+    let unlock = season.buff_path("unlock");
+    let coin = season.buff_path("coin");
     let mut ids = state
         .get(&unlock)
         .and_then(|value| value.as_array().cloned())
@@ -110,17 +109,8 @@ pub(super) fn change_title(
     season: &Season,
     args: &Value,
 ) -> RuleResult<Value> {
-    let root = [
-        "activity",
-        FAMILY,
-        season.id.as_str(),
-        "collection",
-        "title",
-    ];
     let selected = list(args, "select")?;
-    let unlocked = state
-        .get(&[root[0], root[1], root[2], root[3], root[4], "unlock"])
-        .unwrap_or_default();
+    let unlocked = state.get(&season.collection_path("title", "unlock")).unwrap_or_default();
     let mut placement = BTreeSet::new();
     for entry in selected {
         let id = entry.as_str().filter(|id| !id.is_empty()).or_bad_request("无效的促融共竞称号")?;
@@ -135,10 +125,7 @@ pub(super) fn change_title(
             return Err(RuleError::bad_request("促融共竞称号未解锁或位置重复"));
         }
     }
-    state.set_value(
-        &[root[0], root[1], root[2], root[3], root[4], "select"],
-        json!(selected),
-    )?;
+    state.set_value(&season.collection_path("title", "select"), json!(selected))?;
     Ok(json!({}))
 }
 
@@ -154,6 +141,13 @@ fn used_photo(albums: &Value, template: &str, photo: &str) -> bool {
     })
 }
 
+fn available_photo(
+    state: &mut PlayerState, id: &str, albums: &Value, template: &str, photo: &str,
+) -> bool {
+    !used_photo(albums, template, photo)
+        && state.contains(&["activity", FAMILY, id, "collection", "photo", "template", template, photo])
+}
+
 pub(super) fn change_photo(
     state: &mut PlayerState,
     season: &Season,
@@ -164,31 +158,14 @@ pub(super) fn change_photo(
     let template = string(args, "templateId")?;
     let photo = args["photoInstId"].as_str().or_bad_request("无效的促融共竞照片编号")?;
     week_reward(season, week, now)?;
-    let root = [
-        "activity",
-        FAMILY,
-        season.id.as_str(),
-        "collection",
-        "photo",
-    ];
-    let albums = state
-        .get(&[root[0], root[1], root[2], root[3], root[4], "album"])
-        .unwrap_or_default();
-    if !season.data["PhotoTypeDataDict"][template].is_object() || albums[week]["commit"] == true {
-        return Err(RuleError::bad_request("影集或照片样式不可修改"));
-    }
-    if !photo.is_empty()
-        && (used_photo(&albums, template, photo)
-            || !state.contains(&[
-                root[0], root[1], root[2], root[3], root[4], "template", template, photo,
-            ]))
-    {
-        return Err(RuleError::bad_request("照片不存在或已归档"));
-    }
+    let id = season.id.as_str();
+    let albums = state.get(&season.collection_path("photo", "album")).unwrap_or_default();
+    RuleError::reject_if(!season.data["PhotoTypeDataDict"][template].is_object()
+        || albums[week]["commit"] == true, "影集或照片样式不可修改")?;
+    RuleError::reject_if(!photo.is_empty() && !available_photo(state, id, &albums, template, photo),
+        "照片不存在或已归档")?;
     state.set_value(
-        &[
-            root[0], root[1], root[2], root[3], root[4], "album", week, "slot", template,
-        ],
+        &["activity", FAMILY, id, "collection", "photo", "album", week, "slot", template],
         json!(photo),
     )?;
     Ok(json!({}))
@@ -204,9 +181,7 @@ pub(super) fn commit_album(
     let week = string(args, "weekRewardId")?;
     let reward = week_reward(season, week, now)?;
     let id = season.id.as_str();
-    let albums = state
-        .get(&["activity", FAMILY, id, "collection", "photo", "album"])
-        .unwrap_or_default();
+    let albums = state.get(&season.collection_path("photo", "album")).unwrap_or_default();
     if albums[week]["commit"] == true {
         let items = ext_get(state, &[EXT, id, "albumReceipts", week]).unwrap_or_else(|| json!([]));
         return Ok(json!({"items":items}));
@@ -217,37 +192,14 @@ pub(super) fn commit_album(
         let photo = albums[week]["slot"][template]
             .as_str()
             .filter(|id| !id.is_empty());
-        if !photo.is_some_and(|photo| {
-            !used_photo(&albums, template, photo)
-                && state.contains(&[
-                    "activity",
-                    FAMILY,
-                    id,
-                    "collection",
-                    "photo",
-                    "template",
-                    template,
-                    photo,
-                ])
-        }) {
-            return Err(RuleError::bad_request("影集需要每种样式各一张未归档照片"));
-        }
+        RuleError::reject_if(
+            !photo.is_some_and(|photo| available_photo(state, id, &albums, template, photo)),
+            "影集需要每种样式各一张未归档照片",
+        )?;
     }
     let rewards = progression::rewards(&reward["Rewards"])?;
     grant_rewards_with_chars(state, package, now, &rewards)?;
-    state.set_value(
-        &[
-            "activity",
-            FAMILY,
-            id,
-            "collection",
-            "photo",
-            "album",
-            week,
-            "commit",
-        ],
-        json!(true),
-    )?;
+    state.set_value(&["activity", FAMILY, id, "collection", "photo", "album", week, "commit"], json!(true))?;
     let items = json!(rewards);
     ext_set(state, &[EXT, id, "albumReceipts", week], items.clone())?;
     let medals = progression::medals(state, package, season, now)?;
@@ -329,7 +281,7 @@ pub(super) fn receive_like(state: &mut PlayerState, season: &Season, args: &Valu
             Err(RuleError::internal("促融共竞点赞场景的发送方不一致"))
         };
     }
-    let count_path = ["activity", FAMILY, id, "collection", "info", "likeCnt"];
+    let count_path = season.collection_path("info", "likeCnt");
     let previous = state.get_i64_or_zero(&count_path);
     progression::add_stat(state, id, "likesReceived", previous, 1)?;
     state.set_i64(&count_path, previous.saturating_add(1))?;
@@ -350,18 +302,14 @@ pub(super) fn record_photo(
     if players["mine"]["uid"] != uid || players["mate"]["uid"] != partner {
         return Ok(None);
     }
-    let Some(templates) = season.data["PhotoTypeDataDict"].as_object() else {
-        return Ok(None);
-    };
+    let templates = some_or!(season.data["PhotoTypeDataDict"].as_object(), return Ok(None));
     let mut ids: Vec<_> = templates.keys().collect();
     ids.sort_unstable();
     let seed = scene.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
     let mut random = StdRng::seed_from_u64(seed);
-    let Some(template) = ids.choose(&mut random).map(|id| id.as_str()) else {
-        return Ok(None);
-    };
+    let template = some_or!(ids.choose(&mut random).map(|id| id.as_str()), return Ok(None));
     let mut slots: Vec<_> =
         (0..templates[template]["Slots"].as_array().map_or(0, Vec::len)).collect();
     if slots.len() < 4 {
@@ -377,14 +325,8 @@ pub(super) fn record_photo(
     };
     for roster in rosters {
         let mut options: Vec<_> = players[roster].array_items()
-            .filter(|character| {
-                character["charId"]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty())
-                    && character["skinId"]
-                        .as_str()
-                        .is_some_and(|id| !id.is_empty())
-            })
+            .filter(|character| ["charId", "skinId"].into_iter()
+                .all(|key| !character[key].str_or_empty().is_empty()))
             .collect();
         options
             .sort_unstable_by(|left, right| left["charId"].as_str().cmp(&right["charId"].as_str()));
@@ -402,10 +344,7 @@ pub(super) fn record_photo(
         return Ok(None);
     }
     let id = season.id.as_str();
-    let base = ["activity", FAMILY, id, "collection", "photo"];
-    let path = [
-        base[0], base[1], base[2], base[3], base[4], "template", template,
-    ];
+    let path = ["activity", FAMILY, id, "collection", "photo", "template", template];
     let mut stored = state
         .get(&path)
         .and_then(|value| value.as_object().cloned())
@@ -413,9 +352,7 @@ pub(super) fn record_photo(
     if stored.contains_key(scene) {
         return Ok(Some(scene.to_owned()));
     }
-    let albums = state
-        .get(&[base[0], base[1], base[2], base[3], base[4], "album"])
-        .unwrap_or_default();
+    let albums = state.get(&season.collection_path("photo", "album")).unwrap_or_default();
     while stored.len() as i64 >= cap {
         let Some(oldest) = stored
             .iter()
@@ -434,18 +371,7 @@ pub(super) fn record_photo(
         "secretary":mate["secretary"],"secretarySkinId":mate["secretarySkinId"],"secretarySkinSp":mate["secretarySkinSp"],
         "level":mate["level"],"nameCardSkinId":mate["skin"]["selected"].as_str().unwrap_or_default(),"nameCardSkinTmpl":0}},
         "chars":chars,"stageId":stage,"ts":now});
-    let photo_total = state
-        .get(&[base[0], base[1], base[2], base[3], base[4], "template"])
-        .and_then(|value| {
-            value.as_object().map(|types| {
-                types
-                    .values()
-                    .filter_map(Value::as_object)
-                    .map(|photos| photos.len() as i64)
-                    .sum()
-            })
-        })
-        .unwrap_or(0);
+    let photo_total = crate::team_quest::progress::photo_count(state, id);
     progression::add_stat(state, id, "photos", photo_total, 1)?;
     stored.insert(scene.to_owned(), record);
     state.set_value(&path, Value::Object(stored))?;

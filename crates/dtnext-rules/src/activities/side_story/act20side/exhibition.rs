@@ -136,9 +136,7 @@ pub(super) fn judge(
         let mut equipment: Vec<_> = content::equipment(package)
             .filter(|(_, row)| content::random_part(row))
             .collect();
-        if residents.len() < DAILY_VOTES * 2 || equipment.is_empty() {
-            return Err(RuleError::internal("自走车友会候选数据不足"));
-        }
+        RuleError::internal_if(residents.len() < DAILY_VOTES * 2 || equipment.is_empty(), "自走车友会候选数据不足")?;
         residents.shuffle(rng);
         equipment.shuffle(rng);
         let mut pairs = Vec::with_capacity(DAILY_VOTES);

@@ -48,12 +48,12 @@ pub(crate) fn charge_consumable(
     if remaining != 0 {
         return Ok(false);
     }
-    let mut next = state.fork();
-    for (key, count) in plan {
-        next.set_i64(&["consumable", item_id, &key, "count"], count)?;
-    }
-    *state = next;
-    Ok(true)
+    state.try_update(|next| {
+        for (key, count) in plan {
+            next.set_i64(&["consumable", item_id, &key, "count"], count)?;
+        }
+        Ok(true)
+    })
 }
 
 // 仅这些物品在导入存档中有 ts=-1 的实例。名称、同类物品或缺少 ItemTimeLimit 都不能证明永久有效。
@@ -130,9 +130,7 @@ pub(super) fn free_gift_days(
         ).map_err(|err| RuleError::internal(format!("本机免费礼包有效期配置无效：{err}")))
     });
     let values = policies.as_ref().as_ref().map_err(Clone::clone)?;
-    let Some(rule) = values.get(good_id).filter(|rule| rule.item_id == item_id) else {
-        return Ok(None);
-    };
+    let rule = some_or!(values.get(good_id).filter(|rule| rule.item_id == item_id), return Ok(None));
     match rule.basis {
         FreeGiftExpiryBasis::ClaimedAtPlusItemTableDays => {
             let rows = package.root_record(ITEM_TABLE, ITEM_CLASS)
@@ -336,37 +334,37 @@ fn issue_rewards(
             .checked_add(reward.count)
             .filter(|count| *count <= MAX_COUNT).or_internal("商店合并奖励数量超出 Int32")?;
     }
-    let mut next = state.fork();
-    let mut items = Vec::new();
-    for planned in plan {
-        let reward = planned.reward;
-        if let Some(expiry) = planned.expiry {
-            consumable::grant(&mut next, &reward.id, reward.count, expiry, GrantSource::Shop)?;
-            merge_item(
-                &mut items,
-                GrantedItem {
-                    id: reward.id,
-                    count: reward.count,
-                    ty: reward.item_type,
-                },
-            );
-        } else {
-            let granted = crate::grant::grant_rewards(
-                &mut next,
-                package,
-                now,
-                std::slice::from_ref(&reward),
-            )?;
-            if granted.len() != 1
-                || granted[0].id != reward.id
-                || granted[0].ty != reward.item_type
-                || granted[0].count != reward.count
-            {
-                return Err(RuleError::internal("商店奖励未完整发放"));
+    state.try_update(|next| {
+        let mut items = Vec::new();
+        for planned in plan {
+            let reward = planned.reward;
+            if let Some(expiry) = planned.expiry {
+                consumable::grant(next, &reward.id, reward.count, expiry, GrantSource::Shop)?;
+                merge_item(
+                    &mut items,
+                    GrantedItem {
+                        id: reward.id,
+                        count: reward.count,
+                        ty: reward.item_type,
+                    },
+                );
+            } else {
+                let granted = crate::grant::grant_rewards(
+                    next,
+                    package,
+                    now,
+                    std::slice::from_ref(&reward),
+                )?;
+                if granted.len() != 1
+                    || granted[0].id != reward.id
+                    || granted[0].ty != reward.item_type
+                    || granted[0].count != reward.count
+                {
+                    return Err(RuleError::internal("商店奖励未完整发放"));
+                }
+                merge_items(&mut items, granted);
             }
-            merge_items(&mut items, granted);
         }
-    }
-    *state = next;
-    Ok(items)
+        Ok(items)
+    })
 }

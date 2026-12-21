@@ -40,9 +40,7 @@ pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
 }
 
 pub fn refresh_wolumonde(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(id) = edition_at(pkg, now, true) else {
-        return Ok(());
-    };
+    let id = some_or!(edition_at(pkg, now, true), return Ok(()));
     if !unlocked(state) {
         return Ok(());
     }
@@ -149,9 +147,7 @@ pub(crate) fn record_wolumonde_battle(
     started_at: i64,
     battle: &WolumondeBattle<'_>,
 ) -> RuleResult {
-    let Some(id) = active_id(pkg, started_at) else {
-        return Ok(());
-    };
+    let id = some_or!(active_id(pkg, started_at), return Ok(()));
     if !unlocked(state) {
         return Ok(());
     }

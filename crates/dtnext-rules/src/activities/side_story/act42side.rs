@@ -227,9 +227,7 @@ pub fn apply(
     action: Action<'_>,
 ) -> RuleResult<Outcome> {
     let activity = content::load(package, id)?;
-    if !(activity.schedule.start..=activity.schedule.reward_end).contains(&now) {
-        return Err(RuleError::bad_request("制铳师之夜当前未开放"));
-    }
+    RuleError::reject_if(!(activity.schedule.start..=activity.schedule.reward_end).contains(&now), "制铳师之夜当前未开放")?;
     refresh_entry(state, id, &activity, now)?;
     if state.get(&["activity", TYPE, id, "outerPlayerOpen"]) != Some(Value::Bool(true)) {
         return Err(RuleError::bad_request("请先通关 MT-1"));

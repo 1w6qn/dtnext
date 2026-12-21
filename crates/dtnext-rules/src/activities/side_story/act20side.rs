@@ -399,9 +399,7 @@ pub(crate) fn grant_item(
 ) -> RuleResult<bool> {
     if reward.item_type == PART {
         let package = package.or_internal("缺少自走车装备表")?;
-        if !content::equipment(package).any(|(id, _)| id == reward.id) {
-            return Err(RuleError::internal("未知的自走车装备奖励"));
-        }
+        RuleError::internal_if(!content::equipment(package).any(|(id, _)| id == reward.id), "未知的自走车装备奖励")?;
         let before = owned(state, &reward.id);
         set_owned(state, &reward.id, before.saturating_add(reward.count))?;
         if before == 0 {

@@ -153,9 +153,7 @@ pub(crate) fn refresh_traps(
             continue;
         };
         for reward in rewards.records() {
-            let Some((id, count)) = reward.str("Id").zip(reward.i64("Count")) else {
-                continue;
-            };
+            let (id, count) = some_or!(reward.str("Id").zip(reward.i64("Count")), continue);
             if count <= 0 || trap_count(&next, id) > 0 {
                 continue;
             }

@@ -92,7 +92,7 @@ fn records<'a>(record: &Record<'a>, field: &str) -> BTreeMap<&'a str, Record<'a>
 }
 
 fn document<'a>(pkg: &'a Package, field: &str) -> Option<Record<'a>> {
-    pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?.table(field)
+    pkg.rogue_module(THEME)?.table(field)
 }
 
 pub(in crate::rlv2) fn projection() -> Value {
@@ -321,9 +321,7 @@ pub(in crate::rlv2) fn reroll_node(
     node: &str,
 ) -> RuleResult<bool> {
     let mut candidate = state.fork();
-    let Some(mut current) = candidate.get(&["rlv2", "current"]) else {
-        return Ok(false);
-    };
+    let mut current = some_or!(candidate.get(&["rlv2", "current"]), return Ok(false));
     let player = &current["player"];
     if player["state"].as_str() != Some("WAIT_MOVE")
         || !player["pending"].as_array().is_some_and(Vec::is_empty)
@@ -332,19 +330,13 @@ pub(in crate::rlv2) fn reroll_node(
     }
     let floor = player["cursor"]["zone"].i64_or_zero();
     let zone = floor.to_string();
-    let Some((slot, kind)) = reroll_coin(pkg, &current) else {
-        return Ok(false);
-    };
+    let (slot, kind) = some_or!(reroll_coin(pkg, &current), return Ok(false));
     let map = &current["map"]["zones"][&zone];
     if map["type"].as_str() == Some("SP") {
         return Ok(false);
     }
-    let Some(nodes) = map["nodes"].as_object() else {
-        return Ok(false);
-    };
-    let Some(target) = nodes.get(node).filter(|node| rerollable(node, kind)) else {
-        return Ok(false);
-    };
+    let nodes = some_or!(map["nodes"].as_object(), return Ok(false));
+    let target = some_or!(nodes.get(node).filter(|node| rerollable(node, kind)), return Ok(false));
     let from = &player["cursor"]["position"];
     let x = target["pos"]["x"].i64_or_zero();
     let y = target["pos"]["y"].i64_or_zero();
@@ -361,7 +353,7 @@ pub(in crate::rlv2) fn reroll_node(
     let coin = &current["module"]["copper"]["bag"][&slot];
     let mut rng = SeededRng::new(seed(coin["ts"].i64_or_zero(), THEME,
         &format!("refresh|{zone}|{node}|{slot}|{}", coin["countDown"])));
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let (kind, stage) = if kind == 0 {
         use super::super::event_kind::*;
         let groups = map["id"].as_str()
@@ -783,9 +775,7 @@ fn gain_floor_wrath(
     if !trigger {
         return Ok(());
     }
-    let Some(module) = document(pkg, "Wrath") else {
-        return Ok(());
-    };
+    let module = some_or!(document(pkg, "Wrath"), return Ok(()));
     let rows = records(&module, "WrathData");
     let hidden = module
         .table("ModuleConsts")
@@ -830,13 +820,9 @@ pub(in crate::rlv2) fn gain_wrath(
     current: &mut Value,
     id: &str,
 ) -> RuleResult {
-    let Some(module) = document(pkg, "Wrath") else {
-        return Ok(());
-    };
+    let module = some_or!(document(pkg, "Wrath"), return Ok(()));
     let rows = records(&module, "WrathData");
-    let Some(row) = rows.get(id) else {
-        return Ok(());
-    };
+    let row = some_or!(rows.get(id), return Ok(()));
     let active = current["module"]["wrath"]["wraths"].as_array_mut().or_internal("岁时状态缺失")?;
     if let Some(index) = active.iter().position(|value| {
         value
@@ -867,9 +853,7 @@ pub(in crate::rlv2) fn pacify(
     pkg: &Package,
     current: &mut Value,
 ) -> RuleResult {
-    let Some(module) = document(pkg, "Wrath") else {
-        return Ok(());
-    };
+    let module = some_or!(document(pkg, "Wrath"), return Ok(()));
     let rows = records(&module, "WrathData");
     let group = current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|v| rows.get(v.as_str()?))
@@ -891,13 +875,9 @@ pub(in crate::rlv2) fn offer_coin(
     id: &str,
     now: i64,
 ) -> RuleResult {
-    let Some(module) = document(pkg, "Copper") else {
-        return Ok(());
-    };
+    let module = some_or!(document(pkg, "Copper"), return Ok(()));
     let coins = records(&module, "CopperData");
-    let Some(row) = coins.get(id) else {
-        return Ok(());
-    };
+    let row = some_or!(coins.get(id), return Ok(()));
     let mut rng = SeededRng::new(seed(
         now,
         THEME,
@@ -918,7 +898,7 @@ pub(in crate::rlv2) fn offer_coin(
     if row.str("GildTypeId").is_none_or(str::is_empty)
         && (fixed.is_some() || rng_chance(&mut rng, rate))
     {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME);
+        let detail = pkg.rogue_detail(THEME);
         let enrolls = detail
             .as_ref()
             .map(|detail| records(detail, "Enrolls"))
@@ -1175,9 +1155,7 @@ pub fn copper_command(
             } else {
                 let gild = &event["content"]["gildCopper"];
                 let cost = gild["cost"].i64_or_zero().max(0);
-                if current["player"]["property"]["gold"].i64_or_zero() < cost {
-                    return Err(RuleError::bad_request("源石锭不足"));
-                }
+                RuleError::reject_if(current["player"]["property"]["gold"].i64_or_zero() < cost, "源石锭不足")?;
                 let id = gild["type"].as_str();
                 let mut rng = SeededRng::new(seed(now, THEME, &format!("gild|{index}")));
                 let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("通宝钱盒缺失")?;
@@ -1269,9 +1247,7 @@ pub fn copper_command(
 
 fn remove_event(current: &mut Value, kind: &str) -> RuleResult<Value> {
     let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
-    if pending.first().and_then(|event| event["type"].as_str()) != Some(kind) {
-        return Err(RuleError::bad_request("当前没有对应的通宝事件"));
-    }
+    RuleError::reject_if(pending.first().and_then(|event| event["type"].as_str()) != Some(kind), "当前没有对应的通宝事件")?;
     Ok(pending.remove(0))
 }
 
@@ -1307,7 +1283,7 @@ fn coin_gained(
     now: i64,
 ) -> RuleResult {
     record_coin(state, coin)?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let mut player = current["player"].take();
     let sky = player["cursor"]["zone"].as_i64().is_some_and(|zone| {
         current["map"]["zones"][zone.to_string()]["type"].as_str() == Some("SP")
@@ -1431,7 +1407,7 @@ fn apply_reward_buffs(
     layer: i64,
     now: i64,
 ) -> RuleResult {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let mut player = current["player"].take();
     for buff in buffs {
         let count = buff.num("count").unwrap_or(1.) as i64;
@@ -1500,9 +1476,7 @@ fn apply_reward_buffs(
 }
 
 pub(in crate::rlv2) fn active_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
-    let Some(module) = document(pkg, "Copper") else {
-        return Vec::new();
-    };
+    let module = some_or!(document(pkg, "Copper"), return Vec::new());
     let coins = records(&module, "CopperData");
     current["module"]["copper"]["bag"].as_object()
         .into_iter()

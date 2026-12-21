@@ -1,22 +1,6 @@
+use dtnext_rules_core::some_or;
 use super::*;
 use crate::multiplay::{claim_progress, mission_reward_activity, ID};
-
-pub(super) fn claim(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    request: ActivityClaim<'_>,
-) -> RuleResult<MissionOutcome> {
-    let mut out = MissionOutcome::default();
-    if mission_reward_activity(state, now).is_none() {
-        return Ok(out);
-    }
-    let (group, missions) = activity_missions(pkg, ID).or_internal("罗德岛防御协议缺少活动任务配置")?;
-    for meta in requested_missions(ID, request, &group, &missions, DuplicateIds::Keep) {
-        claim_one(state, pkg, now, meta, &group, &mut out)?;
-    }
-    Ok(out)
-}
 
 pub(super) fn claim_one(
     state: &mut PlayerState,
@@ -29,18 +13,14 @@ pub(super) fn claim_one(
     if meta.mission_group != ID {
         return Ok(());
     }
-    let Some(linked) = mission_reward_activity(state, now) else {
-        return Ok(());
-    };
+    let linked = some_or!(mission_reward_activity(state, now), return Ok(()));
     if !group.mission_ids.iter().any(|id| id == &meta.id)
         || !group_unlocked(state, group)
         || !conditions_met(state, pkg, meta)
     {
         return Ok(());
     }
-    let Some((target, value)) = claim_progress(state, meta) else {
-        return Ok(());
-    };
+    let (target, value) = some_or!(claim_progress(state, meta), return Ok(()));
     if value < target {
         return Ok(());
     }

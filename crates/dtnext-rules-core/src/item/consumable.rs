@@ -212,14 +212,14 @@ pub fn grant(
     let maximum = ids.last_key_value().map_or(0, |(&id, _)| id).max(0);
     let id = next_instance_id(state, item, source, maximum)?;
     let key = id.to_string();
-    let mut next = state.fork();
-    next.set_value(
-        &["consumable", item, &key],
-        json!({ "ts": expiry, "count": amount }),
-    )?;
-    crate::ext::ext_set_i64(&mut next, source.cursor(), i64::from(id))?;
-    *state = next;
-    Ok(())
+    state.try_update(|next| {
+        next.set_value(
+            &["consumable", item, &key],
+            json!({ "ts": expiry, "count": amount }),
+        )?;
+        crate::ext::ext_set_i64(next, source.cursor(), i64::from(id))?;
+        Ok(())
+    })
 }
 
 /// 正的 ts 是消耗品实例的有效期；缺失/非正值保留永久条目语义，边界 ts==now 仍有效。

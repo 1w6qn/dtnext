@@ -12,9 +12,7 @@ pub(super) fn refresh(
     package: &Package,
     cup: &Cup<'_>,
 ) -> RuleResult<Vec<TrapUnlock>> {
-    let Some(config) = config(package, cup.trap_domain) else {
-        return Ok(Vec::new());
-    };
+    let config = some_or!(config(package, cup.trap_domain), return Ok(Vec::new()));
     let path = ["templateTrap", "domains", cup.trap_domain];
     let current = state.get(&path);
     let mut next = current
@@ -31,9 +29,7 @@ pub(super) fn refresh(
     let mut unlocks = Vec::new();
 
     for (stage_id, stage) in cup.stages() {
-        let Some(id) = stage.nonempty_str("UnlockBuffId") else {
-            continue;
-        };
+        let id = some_or!(stage.nonempty_str("UnlockBuffId"), continue);
         if !stage_cleared(state, stage_id)
             || traps
                 .get(id)
@@ -84,12 +80,8 @@ pub(crate) fn valid_squad(
     {
         return false;
     }
-    let Some(config) = config(package, domain) else {
-        return false;
-    };
-    let Some(consts) = config.table("TrapConstData") else {
-        return false;
-    };
+    let config = some_or!(config(package, domain), return false);
+    let consts = some_or!(config.table("TrapConstData"), return false);
     let max = consts
         .i64("TrapMaximum")
         .and_then(|count| usize::try_from(count).ok());

@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use super::{
-    advance_recruit_mission, at_i64, at_str, detail_const, ensure_period,
-    read_tower, require_state, store_tower, tower_seed, Rng, TowerSlot, ASSIST_USED,
+    advance_recruit_mission, at_i64, at_str, detail_const, load_run,
+    store_tower, tower_seed, Rng, TowerSlot, ASSIST_USED,
     CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
 };
 use crate::ext::ext_set;
@@ -32,9 +32,7 @@ pub fn init_card(
     resolved_assists: &[Value],
     now: i64,
 ) -> RuleResult<bool> {
-    let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "INIT_CARD")?;
+    let (mut root, _) = load_run(state, package, now, "INIT_CARD")?;
     let assists = match assist {
         Value::Null => &[][..],
         Value::Array(list) => list.as_slice(),
@@ -216,9 +214,7 @@ fn char_card_from(char: &Value, inst_id: usize, kind: &str, relation: &str) -> V
 
 pub(super) fn refresh_owned_cards(state: &mut PlayerState, current: &mut Value) {
     let chars = state.get(&["troop", "chars"]).unwrap_or(Value::Null);
-    let Some(cards) = current["cards"].as_object_mut() else {
-        return;
-    };
+    let cards = some_or!(current["cards"].as_object_mut(), return);
     for (id, card) in cards {
         if at_str(card, "type") != "CHAR" {
             continue;
@@ -301,9 +297,7 @@ pub fn recruit(
     now: i64,
     seed: u64,
 ) -> RuleResult {
-    let mut root = read_tower(state);
-    let season = ensure_period(state, package, &mut root, now)?;
-    require_state(&root, "RECRUIT")?;
+    let (mut root, season) = load_run(state, package, now, "RECRUIT")?;
     let current = &mut root["current"];
     repair_halftime(state, package, current);
     let rounds = at_i64(&current["halftime"], "count");
@@ -390,26 +384,17 @@ fn build_recruit_candidate(
         })
         .collect();
     let optimize = at_str(&current["status"], "strategy") == "OPTIMIZE";
-    let reserves = RESERVE_OPERATORS
-        .iter()
-        .filter_map(|id| npc_card(package, id))
-        .filter_map(|card| candidate(package, card))
-        .collect::<Vec<_>>();
+    let npc = |id: &str| candidate(package, npc_card(package, id)?);
+    let mut reserves: Vec<_> = RESERVE_OPERATORS.into_iter().filter_map(npc).collect();
     let mut rng = Rng::new(seed);
     if !optimize && pool.len() >= 4 {
-        pool.extend(
-            ELITE_OPERATORS
-                .iter()
-                .filter_map(|id| npc_card(package, id))
-                .filter_map(|card| candidate(package, card)),
-        );
+        pool.extend(ELITE_OPERATORS.into_iter().filter_map(npc));
         pool.extend(reserves.iter().cloned());
     }
     shuffle(&mut pool, &mut rng);
     if optimize {
         pool.sort_by_key(|candidate| std::cmp::Reverse(at_i64(&candidate.card, "evolvePhase")));
     }
-    let mut reserves = reserves;
     shuffle(&mut reserves, &mut rng);
     let mut professions = BTreeSet::new();
     let mut families = BTreeSet::new();
@@ -464,15 +449,10 @@ fn npc_card(package: Option<&Package>, char_id: &str) -> Option<Value> {
     let phases = character.list("Phases")?;
     let phase = phases.len().checked_sub(1)?;
     let level = phases.table(phase)?.i64("MaxLevel")?;
-    let skills = character
-        .list("Skills")
-        .map(|skills| {
-            (0..skills.len())
-                .filter_map(|i| skills.table(i)?.str("SkillId"))
-                .map(|skill| json!({ "skillId": skill, "unlock": true, "specializeLevel": 0 }))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let skills: Vec<_> = character.records("Skills")
+        .filter_map(|skill| skill.str("SkillId"))
+        .map(|skill| json!({ "skillId": skill, "unlock": true, "specializeLevel": 0 }))
+        .collect();
     let skill_index = if skills.is_empty() { -1 } else { 0 };
     let char = json!({
         "charId": char_id,

@@ -76,9 +76,7 @@ pub(crate) fn stage_record_at<'a>(
 
 /// 只用于提前排除未解锁关卡。实际版本仍由 stage_record_at 按时间选取。
 pub(crate) fn common_stage_prerequisites(package: &Package, id: &str) -> Vec<(String, i64)> {
-    let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, id) else {
-        return Vec::new();
-    };
+    let row = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, id), return Vec::new());
     let retro = package.record(RETRO_TABLE, RETRO_STAGE_LIST, id);
     // 周年章节会限时解除部分前置，缺少回溯记录时还可能走无前置的悖论模拟。
     if row.str("ZoneId") == Some(year5::ZONE_ID)
@@ -233,9 +231,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if crate::default_activity::stage_belongs(stage_id) {
         return true;
     }
-    let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
-        return false;
-    };
+    let record = some_or!(package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id), return false);
     let start = record.i64_or_zero("StartTs");
     let end = record.i64_or_zero("EndTs");
     if start <= 0 || now >= start {

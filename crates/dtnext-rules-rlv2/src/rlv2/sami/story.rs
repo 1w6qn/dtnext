@@ -203,9 +203,7 @@ fn set_node(
     ty: i64,
     stage: Option<&str>,
 ) {
-    let Some(node) = nodes.get_mut(index) else {
-        return;
-    };
+    let node = some_or!(nodes.get_mut(index), return);
     truth["nodes"][index] = json!({"type":ty});
     if let Some(stage) = stage {
         truth["nodes"][index]["stage"] = json!(stage);
@@ -410,9 +408,7 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
             }
         }
     }
-    let Some(choices) = scene["choices"].as_object_mut() else {
-        return;
-    };
+    let choices = some_or!(scene["choices"].as_object_mut(), return);
     let investigation = sami_modes::investigation(current).is_some();
     if choices.contains_key("choice_ro3_scout_3")
         && (investigation || !super::super::sami_progress::has_clear(state, "ro3_ending_2")

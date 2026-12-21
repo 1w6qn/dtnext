@@ -141,9 +141,7 @@ pub fn saved_progress(state: &mut PlayerState, medal_id: &str) -> i64 {
 }
 
 pub fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
-    let Some(entry) = state.object_row(&["medal", "medals", medal_id]) else {
-        return false;
-    };
+    let entry = some_or!(state.object_row(&["medal", "medals", medal_id]), return false);
     if entry.get_i64("fts").is_some_and(|ts| ts > 0) {
         return true;
     }

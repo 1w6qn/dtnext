@@ -116,9 +116,7 @@ pub(crate) fn update_mission(
         ),
         _ => return Ok(false),
     };
-    let Some(target) = target.filter(|&target| target > 0) else {
-        return Ok(false);
-    };
+    let target = some_or!(target.filter(|&target| target > 0), return Ok(false));
     if target == 1 && known == Some(value) {
         return Ok(false);
     }

@@ -222,7 +222,7 @@ pub(crate) fn settle(
     if mode == "EASY" {
         return Ok(());
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("古堡主题内容缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("古堡主题内容缺失")?;
     let grade = if mode == "HARD" { 4 } else { brief["modeGrade"].i64_or_zero() };
     let ending = brief["ending"].as_str().filter(|id| ENDINGS.contains(id));
     if success {

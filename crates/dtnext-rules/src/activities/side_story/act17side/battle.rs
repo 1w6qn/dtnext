@@ -1,6 +1,7 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::*;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::ext::{LAST_BATTLE, PENDING_BATTLE};
 use crate::ext::{ext_get, EXT};
@@ -15,9 +16,7 @@ pub(crate) fn freeze(
     is_retro: bool,
     is_replay: bool,
 ) -> RuleResult<Option<Value>> {
-    let Some(group) = battle_group(state, package, now, stage, is_retro)? else {
-        return Ok(None);
-    };
+    let group = some_or!(battle_group(state, package, now, stage, is_retro)?, return Ok(None));
     let tech = if is_replay {
         ext_get(state, &["battle", "deepSeaReplayTech", stage])
     } else {
@@ -51,10 +50,8 @@ impl<'a> Setup<'a> {
 
     pub(crate) fn adjust_drops(
         &self,
-        stage: &StandardBattleStage,
-        rank: i64,
-        first: &mut [RewardBundle],
-        normal: &mut [RewardBundle],
+        DropRound { stage, rank, .. }: DropRound<'_>,
+        Drops { first, normal, .. }: &mut Drops,
     ) {
         let compass = if self.group == ORIGINAL {
             ORIGINAL_COMPASS
@@ -105,9 +102,7 @@ impl<'a> Setup<'a> {
         if battle.rank < 2 {
             return Ok(());
         }
-        let Some(group) = Group::load(package, self.group)? else {
-            return Ok(());
-        };
+        let group = some_or!(Group::load(package, self.group)?, return Ok(()));
         if let Some(node) = group.stage_node(battle.stage) {
             if let Some(place) = group.nodes[node].str("PlaceId") {
                 advance(state, "places", place, DONE)?;
@@ -167,18 +162,12 @@ fn battle_group(
     stage: &str,
     is_retro: bool,
 ) -> RuleResult<Option<String>> {
-    let Some(group) = current_group(state, package, now)? else {
-        return Ok(None);
-    };
+    let group = some_or!(current_group(state, package, now)?, return Ok(None));
     if is_retro && group.id != RETRO || !group.is_stage_open(package, stage, now) {
         return Ok(None);
     }
-    let Some(node) = group.stage_node(stage) else {
-        return Ok(None);
-    };
-    let Some(place) = group.nodes[node].str("PlaceId") else {
-        return Ok(None);
-    };
+    let node = some_or!(group.stage_node(stage), return Ok(None));
+    let place = some_or!(group.nodes[node].str("PlaceId"), return Ok(None));
     let zone = place_zone(&group, place)?;
     let ready = zone_ready(state, &group, package, now, zone)
         && (stage_cleared(state, stage)
@@ -188,9 +177,7 @@ fn battle_group(
 }
 
 fn equipped(state: &mut PlayerState, package: &Package, group_id: &str) -> RuleResult<Vec<String>> {
-    let Some(group) = Group::load(package, group_id)? else {
-        return Ok(Vec::new());
-    };
+    let group = some_or!(Group::load(package, group_id)?, return Ok(Vec::new()));
     Ok(group
         .tech_trees
         .keys()

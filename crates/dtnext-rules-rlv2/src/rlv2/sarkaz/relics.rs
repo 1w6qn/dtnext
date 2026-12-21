@@ -100,9 +100,7 @@ pub(in crate::rlv2) fn on_gain(
     id: &str,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let Some(slot) = newest_slot(current, id) else {
-        return Ok(Vec::new());
-    };
+    let slot = some_or!(newest_slot(current, id), return Ok(Vec::new()));
     let buffs = relic_buffs(pkg, THEME, id).unwrap_or_default();
     if current["game"]["mode"].as_str() == Some("NORMAL") {
         run_counter_add(state, &["sarkaz", "relics", id], 1);
@@ -130,9 +128,7 @@ pub(in crate::rlv2) fn on_gain(
             player["property"]["hp"][key] = json!(value.saturating_sub(transfer).max(1));
             continue;
         }
-        let Some((item, amount)) = configured(&buff) else {
-            continue;
-        };
+        let (item, amount) = some_or!(configured(&buff), continue);
         match buff.key.as_str() {
             "immediate_reward" => {
                 pushes.extend(grant_configured(
@@ -540,9 +536,7 @@ pub(in crate::rlv2) fn inspiration_used(pkg: &Package, current: &mut Value) {
 }
 
 fn consume_inspiration(current: &mut Value) -> bool {
-    let Some(fragments) = current["module"]["fragment"]["fragments"].as_object_mut() else {
-        return false;
-    };
+    let fragments = some_or!(current["module"]["fragment"]["fragments"].as_object_mut(), return false);
     let Some((_, selected)) = fragments
         .iter_mut()
         .filter(|(_, fragment)| {
@@ -706,9 +700,7 @@ pub(in crate::rlv2) fn battle_drops(
         {
             continue;
         }
-        let Some((id, count)) = configured(&buff) else {
-            continue;
-        };
+        let (id, count) = some_or!(configured(&buff), continue);
         if id == "pool_fragment_3" {
             for _ in 0..count.max(0) {
                 if let Some(id) =
@@ -738,7 +730,7 @@ pub(in crate::rlv2) fn battle_drops(
                 .first()
                 .and_then(|item| item["id"].as_str())
                 .and_then(|id| {
-                    pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+                    pkg.rogue_detail(THEME)
                         .and_then(|detail| detail.dict_record("Items", id))
                         .and_then(|row| row.i64("Rarity"))
                 })

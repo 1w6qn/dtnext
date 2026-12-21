@@ -109,9 +109,7 @@ pub(crate) fn refresh(
     now: i64,
     unlock: impl FnOnce(&mut PlayerState, &str, i64) -> RuleResult,
 ) -> RuleResult {
-    let Some(activity) = Activity::load(package) else {
-        return Ok(());
-    };
+    let activity = some_or!(Activity::load(package), return Ok(()));
     if can_receive(state, &activity, now) {
         ensure_save(state)?;
         if activity.playing(now) {
@@ -198,9 +196,7 @@ pub fn claim(
     let mut milestones: Vec<_> = activity.milestones().collect();
     milestones.sort_by_key(|row| row.i64_or_zero("OrderId"));
     for row in milestones {
-        let Some(id) = row.str("MileStoneId") else {
-            continue;
-        };
+        let id = some_or!(row.str("MileStoneId"), continue);
         if milestone_id.is_some_and(|requested| requested != id)
             || claimed.iter().any(|value| value.as_str() == Some(id))
             || row.i64("TokenNum").is_none_or(|need| balance < need)
@@ -330,9 +326,7 @@ pub fn set_squad(
             continue;
         };
         let inst = slot.char_inst_id;
-        if !owned(state, inst) || reserved.contains(&inst) || !seen.insert(inst) {
-            return Err(RuleError::bad_request("联锁竞赛编队包含不可用干员"));
-        }
+        RuleError::reject_if(!owned(state, inst) || reserved.contains(&inst) || !seen.insert(inst), "联锁竞赛编队包含不可用干员")?;
         squad.push(squad::slot_json(&slot));
     }
     ensure_save(state)?;
@@ -391,11 +385,11 @@ pub fn set_defend(
         };
         let use_special = candidate["useSpecial"].as_bool() == Some(true);
         let mut slots = candidate["slots"].clone();
-        if trim_slots(state, &activity, stage_id, &mut slots)
-            || (use_special && !special.is_empty() && special != stage_id)
-        {
-            return Err(RuleError::bad_request("出战干员已驻守其他据点"));
-        }
+        RuleError::reject_if(
+            trim_slots(state, &activity, stage_id, &mut slots)
+                || (use_special && !special.is_empty() && special != stage_id),
+            "出战干员已驻守其他据点",
+        )?;
         let members: Vec<_> = slots.array_items()
             .filter(|slot| !slot.is_null())
             .map(|slot| {
@@ -452,10 +446,7 @@ pub(crate) fn prepare_start(
     let revision = state.get_i64_or_zero(REVISION);
     let (mut slots, use_special) = if request.replay {
         let replay = ext_get(state, &["interlock", "replay", stage_id]);
-        let Some(replay) = replay.filter(|replay| replay["revision"].as_i64() == Some(revision))
-        else {
-            return Ok(None);
-        };
+        let replay = some_or!(replay.filter(|replay| replay["revision"].as_i64() == Some(revision)), return Ok(None));
         if request.practice || crate::battle::load_battle_replay(state, stage_id).is_empty() {
             return Ok(None);
         }
@@ -530,12 +521,8 @@ pub(crate) fn can_finish(
     activity_id: &str,
     final_trial: bool,
 ) -> bool {
-    let Some(activity) = Activity::load(package).filter(|activity| activity.rewarding(now)) else {
-        return false;
-    };
-    let Some(pending) = ext_get(state, &["battle", "pendingBattle"]) else {
-        return false;
-    };
+    let activity = some_or!(Activity::load(package).filter(|activity| activity.rewarding(now)), return false);
+    let pending = some_or!(ext_get(state, &["battle", "pendingBattle"]), return false);
     let kind = pending["stageId"]
         .as_str()
         .and_then(|id| activity.stage_kind(id));
@@ -587,9 +574,7 @@ impl<'a> Settlement<'a> {
         complete_state: i64,
         report: &Value,
     ) -> RuleResult {
-        let Some(setup) = self.setup.as_ref().filter(|_| self.kind == Kind::Final) else {
-            return Ok(());
-        };
+        let setup = some_or!(self.setup.as_ref().filter(|_| self.kind == Kind::Final), return Ok(()));
         if complete_state < 2 {
             return Ok(());
         }
@@ -729,15 +714,11 @@ pub(crate) fn save_replay_setup(
     stage_id: &str,
     battle_id: &str,
 ) -> RuleResult<bool> {
-    let Some(pending) = ext_get(state, &["battle", "pendingBattle"]) else {
-        return Ok(false);
-    };
+    let pending = some_or!(ext_get(state, &["battle", "pendingBattle"]), return Ok(false));
     if pending["entry"] == "quest" {
         return Ok(pending["battleId"] == battle_id && pending["stageId"] == stage_id);
     }
-    let Some(revision) = pending["interlock"]["revision"].as_i64() else {
-        return Ok(false);
-    };
+    let revision = some_or!(pending["interlock"]["revision"].as_i64(), return Ok(false));
     if pending["battleId"] != battle_id
         || pending["stageId"] != stage_id
         || pending["canSaveInterlockReplay"] != true

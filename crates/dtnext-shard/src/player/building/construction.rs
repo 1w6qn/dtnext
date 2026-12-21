@@ -1,35 +1,14 @@
 use super::PlayerWorker;
-use crate::{ShardReply, ShardResult};
+use crate::ShardResult;
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::construction::{BuildReject, UpgradeReject};
-use dtnext_rules::{furniture::FurnitureIndex, RuleError};
+use dtnext_rules::furniture::FurnitureIndex;
 
 // 建造和升级回调都把非零 result 视作无人机同步失败。
 const LABOR_SYNC_FAILED_RESULT: &[u8] = b"1";
 
 impl PlayerWorker {
-    pub(crate) fn settle_recycle_room_response(
-        &mut self,
-        package: &Package,
-        now: i64,
-        room_slot_ids: &[String],
-    ) -> ShardResult {
-        let rewards = dtnext_rules::recycle::settle(&mut self.player, package, now, room_slot_ids)?;
-        self.json_delta_reply(&rewards, response::settle_recycle_room_body)
-    }
-
-    pub(crate) fn boost_recycle_room_response(
-        &mut self,
-        package: &Package,
-        now: i64,
-        room_slot_id: &str,
-        costs: &[dtnext_rules::grant::RewardBundle],
-    ) -> ShardResult {
-        dtnext_rules::recycle::boost(&mut self.player, package, now, room_slot_id, costs)?;
-        Ok(self.delta_reply(response::boost_recycle_room_body))
-    }
-
     pub(crate) fn set_private_dorm_owner_response(
         &mut self,
         slot_id: &str,
@@ -69,7 +48,7 @@ impl PlayerWorker {
         target_level: i64,
         package: Option<&Package>,
         furniture: &FurnitureIndex,
-    ) -> std::result::Result<ShardReply, RuleError> {
+    ) -> ShardResult {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
             |state| {
@@ -104,7 +83,7 @@ impl PlayerWorker {
         target_level: i64,
         package: Option<&Package>,
         furniture: &FurnitureIndex,
-    ) -> std::result::Result<ShardReply, RuleError> {
+    ) -> ShardResult {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
             |state| {
@@ -161,7 +140,7 @@ impl PlayerWorker {
         room_slot_id: &str,
         room_id: &str,
         package: Option<&Package>,
-    ) -> std::result::Result<ShardReply, RuleError> {
+    ) -> ShardResult {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
             |state| dtnext_rules::build_room(state, package, room_slot_id, room_id, now),

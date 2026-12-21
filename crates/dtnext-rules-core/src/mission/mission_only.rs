@@ -1,3 +1,4 @@
+use crate::some_or;
 use super::*;
 
 pub const ID: &str = "0D5act";
@@ -64,9 +65,7 @@ struct Progress {
 }
 
 fn update(state: &mut PlayerState, pkg: &Package, now: i64, progress: Progress) -> RuleResult {
-    let Some((group, missions)) = activity_missions(pkg, ID) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, ID), return Ok(()));
     if !group_unlocked(state, &group) || (group.start_ts >= 0 && now < group.start_ts) {
         return Ok(());
     }
@@ -77,9 +76,7 @@ fn update(state: &mut PlayerState, pkg: &Package, now: i64, progress: Progress) 
         state.set_i64(GROUP_PATH, 0)?;
     }
     for meta in &missions {
-        let Some((counter, target)) = objective(meta) else {
-            continue;
-        };
+        let (counter, target) = some_or!(objective(meta), continue);
         let status = state_of(state, ACTIVITY_MISSION_TYPE, &meta.id);
         if status == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
             continue;

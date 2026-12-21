@@ -11,14 +11,7 @@ pub(crate) fn refresh_act27side_missions(
     if event::edition(pkg, now, true) != Some(id) || !event::entered(state) {
         return Ok(());
     }
-    if let Some((group, missions)) = activity_missions(pkg, id) {
-        for meta in &missions {
-            if activity_reward_window_open(state, pkg, now, meta, &group) {
-                update(state, pkg, meta, None)?;
-            }
-        }
-    }
-    Ok(())
+    stage_records::refresh_rewarding(state, pkg, now, id, |state, meta| update(state, pkg, meta, None))
 }
 
 pub(crate) struct Act27sideBattle<'a> {
@@ -66,16 +59,7 @@ pub(crate) fn update(
         }
         ("CompleteStageCondition", "8") => {
             let reached = battle.is_some_and(|battle| {
-                let need = int_or(param(5), 0);
-                battle.stage == param(2)
-                    && battle.rank >= int_or(param(1), 2)
-                    && need > 0
-                    && activity_battle_event_count(
-                        battle.extra_info,
-                        battle.enemy_stats,
-                        param(3),
-                        param(4),
-                    ) >= need
+                stage_records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
             });
             (1, saved.max(i64::from(reached)))
         }

@@ -317,9 +317,7 @@ fn season_balance_path(shop_id: &str) -> [&str; 5] {
 }
 
 fn stored_balance(state: &mut PlayerState, path: &[&str]) -> RuleResult<i64> {
-    let Some(value) = state.get(path) else {
-        return Ok(0);
-    };
+    let value = some_or!(state.get(path), return Ok(0));
     value
         .as_i64().filter(|balance| (0..=MAX_COUNT).contains(balance)).or_internal("卫戍商店认证余额无效")
 }
@@ -380,9 +378,7 @@ fn resolve_shop(
         .as_object().or_internal("卫戍版本目录无效")?;
     let mut selected: Option<((i64, i64, &str), &Value)> = None;
     for (version_id, version) in versions {
-        let Some(activity_id) = version.field_str("activityId") else {
-            continue;
-        };
+        let activity_id = some_or!(version.field_str("activityId"), continue);
         let Some(shop) = data
             .season(activity_id, version_id)
             .and_then(|season| season.get("seasonShop"))
@@ -449,12 +445,12 @@ fn shop_entry(value: Option<Value>) -> RuleResult<Map<String, Value>> {
     let mut ids = BTreeSet::new();
     for record in info {
         let id = required_string(record, "id")?;
-        if !ids.insert(id)
-            || !record.field_i64("count")
-                .is_some_and(|value| (0..=MAX_COUNT).contains(&value))
-        {
-            return Err(RuleError::internal("卫戍商店购买次数无效或重复"));
-        }
+        RuleError::internal_if(
+            !ids.insert(id)
+                || !record.field_i64("count")
+                    .is_some_and(|value| (0..=MAX_COUNT).contains(&value)),
+            "卫戍商店购买次数无效或重复",
+        )?;
     }
     entry["progressInfo"].as_object().or_internal("卫戍商店阶梯记录无效")?;
     let received = entry["mainRewardRecv"].as_array().or_internal("卫戍商店累计领奖记录无效")?;
@@ -525,9 +521,7 @@ fn bought_count(entry: &Map<String, Value>, good_id: &str) -> i64 {
 }
 
 fn progress_state(entry: &Map<String, Value>, id: &str) -> RuleResult<(i64, i64)> {
-    let Some(record) = entry["progressInfo"].get(id) else {
-        return Ok((1, 0));
-    };
+    let record = some_or!(entry["progressInfo"].get(id), return Ok((1, 0)));
     let order = positive_integer(record, "order")?;
     let consumed = record.field_i64("count")
         .filter(|count| (0..=1).contains(count)).or_internal("卫戍商店阶梯购买状态无效")?;
@@ -549,9 +543,7 @@ fn grant_rewards(
             .shared
             .get("skinDataDict")
             .and_then(|skins| skins.get(&reward.id)).or_internal("卫戍终端主题定义缺失")?;
-        if reward.count != 1 || skin.field_str("id") != Some(reward.id.as_str()) {
-            return Err(RuleError::internal("卫戍终端主题奖励配置无效"));
-        }
+        RuleError::internal_if(reward.count != 1 || skin.field_str("id") != Some(reward.id.as_str()), "卫戍终端主题奖励配置无效")?;
         RuleError::reject_if(skin.field_i64("skinStartTime").is_some_and(|start| start > now), "卫戍终端主题尚未开放")?;
         if let Some(owned) = state.get(&[ROOT, "skins", &reward.id]) {
             RuleError::internal_if(!owned.is_object(), "卫戍终端主题存档无效")?;

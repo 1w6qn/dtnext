@@ -68,9 +68,7 @@ fn has_recruit_pending(player: &Value, ticket_index: &str) -> bool {
 }
 
 fn remove_recruit_pending(player: &mut Value, id: &str) -> bool {
-    let Some(events) = player["pending"].as_array_mut() else {
-        return false;
-    };
+    let events = some_or!(player["pending"].as_array_mut(), return false);
     let before = events.len();
     events.retain(|event| pending_ticket_index(event) != Some(id));
     if events.len() == before {
@@ -182,9 +180,7 @@ pub(super) fn gain_recruit_ticket(
     let index = add_recruit_ticket_entry(current, ticket_id, now, TicketSource::Battle)?;
     ensure_recruit_pending(state, player, &index)?;
     current["player"] = player.clone();
-    if !activate_recruit_ticket_in_current(state, pkg, now, &index, current)? {
-        return Err(RuleError::internal("奖励招募券缺少候选配置"));
-    }
+    RuleError::internal_if(!activate_recruit_ticket_in_current(state, pkg, now, &index, current)?, "奖励招募券缺少候选配置")?;
     *player = current["player"].clone();
     Ok(())
 }
@@ -306,15 +302,9 @@ fn recruit_char_inner(
 ) -> RuleResult<RecruitOutcome> {
     RuleError::reject_if(current_theme(state).is_none(), "当前没有进行中的集成战略对局")?;
     let mut current = common::require_current(state)?;
-    let Some(mut inventory) = current.get("inventory").cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
-    let Some(mut recruit) = inventory.field_object("recruit").cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
-    let Some(mut ticket) = recruit.get(ticket_index).cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
+    let mut inventory = some_or!(current.get("inventory").cloned(), return Ok(RecruitOutcome::empty()));
+    let mut recruit = some_or!(inventory.field_object("recruit").cloned(), return Ok(RecruitOutcome::empty()));
+    let mut ticket = some_or!(recruit.get(ticket_index).cloned(), return Ok(RecruitOutcome::empty()));
     let ticket_state = ticket.field_i64("state").unwrap_or(0);
     if ticket_state == 2 {
         let result = ticket.get("result").cloned().unwrap_or(Value::Null);
@@ -336,9 +326,7 @@ fn recruit_char_inner(
     {
         return Ok(RecruitOutcome::empty());
     }
-    let Some(list) = ticket.field_array("list") else {
-        return Ok(RecruitOutcome::empty());
-    };
+    let list = some_or!(ticket.field_array("list"), return Ok(RecruitOutcome::empty()));
     let Some(mut result) = list
         .iter()
         .find(|item| item.field_str("instId") == Some(option_id))
@@ -555,9 +543,7 @@ fn recruit_char_inner(
 pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> RuleResult<bool> {
     change_ticket(state, |state, current| {
         let theme = ticket_theme(current)?;
-        let Some(ticket) = current["inventory"]["recruit"].get(id) else {
-            return Ok(false);
-        };
+        let ticket = some_or!(current["inventory"]["recruit"].get(id), return Ok(false));
         if matches!(ticket["state"].as_i64(), Some(2 | 3)) {
             if !remove_recruit_pending(&mut current["player"], id) {
                 return Ok(false);

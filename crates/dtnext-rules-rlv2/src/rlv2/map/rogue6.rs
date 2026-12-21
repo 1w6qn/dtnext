@@ -1,8 +1,9 @@
+use crate::rlv2::content::RogueTables;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::{
     fnv1a, pick_stage, pick_weighted, stage_pool, weighted_stage, FloorConfig, Rng, RunMapConfig,
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID, EMPTY_GLADE,
-    EXPEDITION, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, RLV2_DETAILS, RLV2_TABLE, SACRIFICE,
+    EXPEDITION, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, SACRIFICE,
     SECRET_SHOP, SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
 };
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
@@ -57,12 +58,7 @@ impl Rogue6Floor {
         seed: u64,
         config: &RunPoolConfig,
     ) {
-        let Some(zone) = self.map["zones"]
-            .as_object_mut()
-            .and_then(|zones| zones.values_mut().next())
-        else {
-            return;
-        };
+        let zone = some_or!(self.map["zones"].as_object_mut().and_then(|zones| zones.values_mut().next()), return);
         let Some(zone_id) = zone["id"]
             .as_str()
             .and_then(|id| id.strip_prefix("zone_"))
@@ -70,9 +66,7 @@ impl Rogue6Floor {
         else {
             return;
         };
-        let Some(nodes) = zone["nodes"].as_object_mut() else {
-            return;
-        };
+        let nodes = some_or!(zone["nodes"].as_object_mut(), return);
         let stages = CombatPools::new(detail, zone_id, false);
         for (id, node) in nodes {
             let (kind, pool) = match node["type"].as_i64() {
@@ -138,7 +132,7 @@ pub fn generate_rogue6_floor(
     {
         return Err(RuleError::bad_request("黑流树海当前线路没有第 VI 层"));
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6").or_bad_request("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail("rogue_6").or_bad_request("黑流树海主题缺失")?;
     let default = FloorConfig::default();
     let rules = config
         .and_then(|config| config.floor(floor))

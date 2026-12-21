@@ -98,9 +98,7 @@ pub fn int_or(text: &str, default: i64) -> i64 {
 }
 
 pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> bool {
-    let Some(meta) = meta_of(pkg, mission_id) else {
-        return false;
-    };
+    let meta = some_or!(meta_of(pkg, mission_id), return false);
     conditions_met(state, pkg, &meta)
 }
 
@@ -130,9 +128,7 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
         } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
             state_of(state, definitions::mission_type(pkg, &row), pre)
         } else {
-            let Some(pre_meta) = act3d0_daily::mission(pre) else {
-                return false;
-            };
+            let pre_meta = some_or!(act3d0_daily::mission(pre), return false);
             state_of(state, &pre_meta.ty, pre)
         };
         if phase != MISSION_STATE_CLAIMED {
@@ -385,9 +381,7 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
         let mut definitions = HashMap::new();
         let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
         for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
-            let Some(meta) = meta_of(pkg, &mission_id) else {
-                continue;
-            };
+            let meta = some_or!(meta_of(pkg, &mission_id), continue);
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
                 groups.entry(meta.mission_group.clone()).or_default().ids.push(mission_id.clone());
             }

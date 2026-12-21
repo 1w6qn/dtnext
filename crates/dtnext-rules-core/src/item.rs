@@ -186,9 +186,7 @@ pub fn first_shortage<'a>(
             let balance = key.balance(state);
             (0i64, balance)
         });
-        let Some(need) = total.checked_add(count) else {
-            return Some((id, i64::MAX, *have));
-        };
+        let need = some_or!(total.checked_add(count), return Some((id, i64::MAX, *have)));
         if *have < need {
             return Some((id, need, *have));
         }

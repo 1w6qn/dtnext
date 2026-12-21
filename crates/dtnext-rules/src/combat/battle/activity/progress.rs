@@ -109,9 +109,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         outcome: &StandardBattleFinishOutcome,
     ) -> RuleResult {
-        let Some(activity_id) = self.dossoles_id else {
-            return Ok(());
-        };
+        let activity_id = some_or!(self.dossoles_id, return Ok(()));
         let pending = self.activities.pending;
         let charms: Vec<_> = pending.field_array("act12Charms")
             .into_iter()

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use dtnext_rules_core::prelude::*;
-use super::super::{AutoChessData, economy::{BondStatus, Character, Economy}};
+use super::super::economy::{BondStatus, Character, Economy};
 use super::effect_shop::{character_tier, reward_tier};
 use super::{
     add_activated_bond_layer, no_stack, Buff, EffectContext, EffectState, MAX_BOND_LAYERS,
@@ -15,11 +15,7 @@ pub(super) fn preparation_bonds(
     effects: &EffectState,
 ) -> RuleResult<i32> {
     let mut next_round_coin = 0_i32;
-    let board: Vec<_> = economy
-        .characters
-        .values()
-        .filter(|unit| economy.is_deployed(unit.inst_id))
-        .collect();
+    let board: Vec<_> = economy.deployed().collect();
     let bench: Vec<_> = economy
         .characters
         .values()
@@ -48,11 +44,7 @@ pub(super) fn preparation_bonds(
                 }
                 "SERVER_ADD_BOND_CHESS_ALL" => {
                     let count = effect.number("count")?;
-                    for id in economy.intrinsic.ids(season, &unit.chess_id) {
-                        if let Some(status) = bonds.get_mut(id) {
-                            add_activated_bond_layer(season, id, status, count);
-                        }
-                    }
+                    add_layers(season, bonds, economy.intrinsic.ids(season, &unit.chess_id), count);
                 }
                 "SERVER_ONCE_GOLD" if event == "SERVER_PREP_FIN"
                     && (economy.is_deployed(unit.inst_id) || is_in_reserve(economy, unit)) =>
@@ -122,18 +114,11 @@ pub(super) fn preparation_bonds(
                 "SERVER_ADD_BOND_IN_HAND" => {
                     let layers = effect.number("count")?;
                     for reserve_unit in &bench {
-                        for id in economy.intrinsic.ids(season, &reserve_unit.chess_id) {
-                            if let Some(status) = bonds.get_mut(id) {
-                                add_activated_bond_layer(season, id, status, layers);
-                            }
-                        }
+                        add_layers(season, bonds, economy.intrinsic.ids(season, &reserve_unit.chess_id), layers);
                     }
                 }
                 "SERVER_ADD_BOND_ROUND_COIN_COST" => {
-                    let interval = effect.number("count")?;
-                    if interval <= 0 {
-                        return Err(effect.invalid_parameter("count"));
-                    }
+                    let interval = effect.positive("count")?;
                     let layers = (effects.round_coin_cost / interval)
                         .saturating_mul(effect.number("layer")?)
                         .min(effect.number("max")?);
@@ -151,22 +136,14 @@ pub(super) fn preparation_bonds(
                         .flat_map(|target| economy.intrinsic.ids(season, &target.chess_id))
                         .collect::<BTreeSet<_>>();
                     let count = effect.number("count")?;
-                    for id in ids {
-                        if let Some(status) = bonds.get_mut(id) {
-                            add_activated_bond_layer(season, id, status, count);
-                        }
-                    }
+                    add_layers(season, bonds, ids, count);
                 }
                 "SERVER_ADD_BOND_POSITION_COUNT_SELL_PRICE" => {
                     let adjacent = relative_unit(economy, unit, 1);
                     let multiplier = effect.number("multi")?;
                     for target in std::iter::once(unit).chain(adjacent) {
                         let layer = target.sold_price.saturating_mul(multiplier);
-                        for id in economy.intrinsic.ids(season, &target.chess_id) {
-                            if let Some(status) = bonds.get_mut(id) {
-                                add_activated_bond_layer(season, id, status, layer);
-                            }
-                        }
+                        add_layers(season, bonds, economy.intrinsic.ids(season, &target.chess_id), layer);
                     }
                 }
                 "SERVER_ADD_BOND_ACTIVATED_MOST_LAYER" => {
@@ -195,12 +172,7 @@ pub(super) fn start_round(
     effects: &mut EffectState,
 ) -> RuleResult {
     let season = context.season;
-    let units: Vec<_> = economy
-        .characters
-        .values()
-        .filter(|unit| economy.is_deployed(unit.inst_id))
-        .cloned()
-        .collect();
+    let units: Vec<_> = economy.deployed().cloned().collect();
     let mut pool: Vec<_> = season["trapShopChessDatas"].object_entries()
         .filter(|(_, row)| {
             row["itemLevel"]
@@ -237,7 +209,7 @@ pub(super) fn start_round(
                         context,
                         economy,
                         effect.text("pool")?,
-                        pool_count(&effect)?,
+                        effect.positive_byte("count")?,
                     )?;
                 }
                 "SERVER_POOL_EQUIP" if start_condition(economy, &unit, &effect)? => {
@@ -245,7 +217,7 @@ pub(super) fn start_round(
                         season,
                         economy,
                         effect.text("pool")?,
-                        pool_count(&effect)?,
+                        effect.positive_byte("count")?,
                     )?;
                 }
                 "SERVER_TRIGGER_ANOTHER" | "SERVER_TRIGGER_FRONT_COUNT"
@@ -279,13 +251,8 @@ fn start_condition(economy: &Economy, unit: &Character, effect: &Buff<'_>) -> Ru
         "character_target_inboard" => Ok(true),
         "character_same_row" => {
             let row = economy.positions[&unit.inst_id].position >> 16;
-            let count = economy
-                .characters
-                .values()
-                .filter(|target| {
-                    economy.is_deployed(target.inst_id)
-                        && economy.positions[&target.inst_id].position >> 16 == row
-                })
+            let count = economy.deployed()
+                .filter(|target| economy.positions[&target.inst_id].position >> 16 == row)
                 .count() as i32;
             Ok(count >= effect.number("check_count")?)
         }
@@ -295,9 +262,7 @@ fn start_condition(economy: &Economy, unit: &Character, effect: &Buff<'_>) -> Ru
 
 fn promote_equipped(season: &Value, economy: &mut Economy, unit: &Character) -> RuleResult {
     for id in &unit.equip_inst_ids {
-        let Some(item) = economy.equipment.get(id) else {
-            continue;
-        };
+        let item = some_or!(economy.equipment.get(id), continue);
         let table = &season["trapChessDataDict"];
         let Some(upgrade) = table[&item.chess_id]["upgradeChessId"]
             .as_str()
@@ -331,22 +296,14 @@ pub(super) fn record_survivor_bonds(
             (row["hpRatio"].as_u64()? > 0 && economy.is_deployed(unit.inst_id)).then_some(id)
         })
         .collect();
-    for unit in economy
-        .characters
-        .values()
-        .filter(|unit| economy.is_deployed(unit.inst_id))
-    {
+    for unit in economy.deployed() {
         for effect in garrison_effects(season, unit, "SERVER_BATTLE_FIN")
             .filter(|row| row.key == "SERVER_ADD_ACTIVATED_BOND_BY_ALIVE_CHAR")
         {
             let layers = (survivors.len() as i32)
                 .saturating_mul(effect.number("count")?)
                 .min(effect.number("max_count")?);
-            for id in economy.intrinsic.ids(season, &unit.chess_id) {
-                if let Some(status) = bonds.get_mut(id) {
-                    add_activated_bond_layer(season, id, status, layers);
-                }
-            }
+            add_layers(season, bonds, economy.intrinsic.ids(season, &unit.chess_id), layers);
         }
     }
     Ok(())
@@ -354,11 +311,7 @@ pub(super) fn record_survivor_bonds(
 
 pub(super) fn end_sale_prices(season: &Value, economy: &Economy) -> RuleResult<Vec<(i32, i32)>> {
     let mut prices = Vec::new();
-    for unit in economy
-        .characters
-        .values()
-        .filter(|unit| economy.is_deployed(unit.inst_id))
-    {
+    for unit in economy.deployed() {
         let mut price = unit.sold_price;
         for effect in preparation_effects(season, economy, unit, "SERVER_PREP_FIN")
             .into_iter()
@@ -453,53 +406,35 @@ pub(super) fn on_gain(
     }
     // 同一次获得按触发前的档位执行，每次独立推进成长型特质和奖励抽取。
     for _ in 0..executions {
-        execute_gain(context.data, context.season, context.mode_id, unit, economy, effects)?;
+        execute_gain(context, unit, economy, effects)?;
     }
     Ok(())
 }
 
 fn execute_gain(
-    data: &AutoChessData,
-    season: &Value,
-    mode_id: &str,
-    unit: &Character,
-    economy: &mut Economy,
-    effects: &mut EffectState,
+    context: &EffectContext<'_>, unit: &Character, economy: &mut Economy, effects: &mut EffectState,
 ) -> RuleResult {
-    for (id, row) in garrison_rows(season, &unit.chess_id, "SERVER_GAIN") {
-        let Some(key) = row["effectType"].as_str() else {
-            continue;
-        };
-        let effect = Buff {
-            key,
-            parameters: &row["blackboard"],
-        };
-        match key {
+    let season = context.season;
+    for (id, effect) in garrison_buffs(season, unit, "SERVER_GAIN") {
+        match effect.key {
             "SERVER_ADD_BOND" => {
-                grant_named_layers(data, season, mode_id, economy, &effect, effect.number("count")?)?
+                grant_named_layers(context, economy, &effect, effect.number("count")?)?
             }
             "SERVER_ADD_BOND_CHESS_ALL" => {
                 // Acquisition stacks the unit's own bonds without activating them.
                 let ids = economy.intrinsic.ids(season, &unit.chess_id);
-                economy.grant_bond_layers(data, season, mode_id, ids, effect.number("count")?)?;
+                economy.grant_bond_layers(context.data, season, context.mode_id, ids, effect.number("count")?)?;
             }
             "SERVER_ADD_BOND_METHOD" if effect.text("add_method")? == "shoplv" => {
                 let layers = economy.shop_level.saturating_mul(effect.number("multi")?);
-                grant_named_layers(data, season, mode_id, economy, &effect, layers)?;
+                grant_named_layers(context, economy, &effect, layers)?;
             }
             "SERVER_ADD_BOND_UPGRADE_LAYER" => {
                 let used = trait_progress(effects, id);
                 let extra = used
                     .saturating_mul(effect.number("delta_count")?)
                     .min(effect.number("max_count")?);
-                grant_named_layers(
-                    data,
-                    season,
-                    mode_id,
-                    economy,
-                    &effect,
-                    effect.number("count")?.saturating_add(extra),
-                )?;
+                grant_named_layers(context, economy, &effect, effect.number("count")?.saturating_add(extra))?;
             }
             "SERVER_GAIN_EQUIP" => {
                 let chess_id = effect.text("chess")?;
@@ -515,11 +450,11 @@ fn execute_gain(
                 season,
                 economy,
                 effect.text("pool")?,
-                pool_count(&effect)?,
+                effect.positive_byte("count")?,
             )?,
             "SERVER_GAIN_SPECIAL_REFRESH_BOND_CHAR" => {
                 let bond = effect.text("bond")?;
-                if economy.recruitment_bond_available(&season["modeDataDict"][mode_id], bond) {
+                if economy.recruitment_bond_available(&season["modeDataDict"][context.mode_id], bond) {
                     economy.grant_bond_refresh(bond, effect.number("count")?)?;
                 }
             }
@@ -533,10 +468,7 @@ fn execute_gain(
                 grant_free_refreshes(economy, effect.number("count")?)?;
             }
             "SERVER_GAIN_FREE_REFRESH_UPGRADE_COUNT" => {
-                let interval = effect.number("n")?;
-                if interval <= 0 {
-                    return Err(effect.invalid_parameter("n"));
-                }
+                let interval = effect.positive("n")?;
                 let used = trait_progress(effects, id);
                 let extra = (used / interval)
                     .saturating_mul(effect.number("delta_count")?)
@@ -560,27 +492,16 @@ fn trait_progress(effects: &mut EffectState, id: &str) -> i32 {
     old
 }
 
-fn pool_count(effect: &Buff<'_>) -> RuleResult<u8> {
-    u8::try_from(effect.number("count")?)
-        .ok()
-        .filter(|count| *count > 0)
-        .ok_or_else(|| effect.invalid_parameter("count"))
-}
-
 fn grant_free_refreshes(economy: &mut Economy, count: i32) -> RuleResult {
     let count = count.min(i32::from(i8::MAX).saturating_sub(economy.free_refresh_cnt));
     economy.grant_free_refreshes(count)
 }
 
 fn grant_named_layers(
-    data: &AutoChessData,
-    season: &Value,
-    mode_id: &str,
-    economy: &mut Economy,
-    effect: &Buff<'_>,
-    layers: i32,
+    context: &EffectContext<'_>, economy: &mut Economy, effect: &Buff<'_>, layers: i32,
 ) -> RuleResult {
-    economy.grant_bond_layers(data, season, mode_id, effect.text("bond")?.split(','), layers)
+    let ids = effect.text("bond")?.split(',');
+    economy.grant_bond_layers(context.data, context.season, context.mode_id, ids, layers)
 }
 
 pub(super) fn after_refresh(
@@ -610,23 +531,14 @@ pub(super) fn convert_temporary_bonds(
     economy: &Economy,
     bonds: &mut BTreeMap<String, BondStatus>,
 ) -> RuleResult {
-    for unit in economy
-        .characters
-        .values()
-        .filter(|unit| economy.is_deployed(unit.inst_id))
-    {
+    for unit in economy.deployed() {
         for effect in garrison_effects(season, unit, "SERVER_BATTLE_FIN") {
             let limit = match effect.key {
                 "SERVER_CONVERT_TEMP_BOND" => effect.number("count")?,
                 "SERVER_CONVERT_TEMP_BOND_BY_BOND_CHAR" => {
                     let counted_bond = effect.text("bond2")?;
-                    let count = economy
-                        .characters
-                        .values()
-                        .filter(|unit| {
-                            economy.is_deployed(unit.inst_id)
-                                && economy.intrinsic.has_bond(season, &unit.chess_id, counted_bond)
-                        })
+                    let count = economy.deployed()
+                        .filter(|unit| economy.intrinsic.has_bond(season, &unit.chess_id, counted_bond))
                         .count();
                     (count as i32).saturating_mul(effect.number("count")?)
                 }
@@ -652,7 +564,14 @@ fn add_named_layers(
     ids: &str,
     layers: i32,
 ) {
-    for id in ids.split(',') {
+    add_layers(season, bonds, ids.split(','), layers);
+}
+
+fn add_layers<'a>(
+    season: &Value, bonds: &mut BTreeMap<String, BondStatus>,
+    ids: impl IntoIterator<Item = &'a str>, layers: i32,
+) {
+    for id in ids {
         if let Some(status) = bonds.get_mut(id) {
             add_activated_bond_layer(season, id, status, layers);
         }
@@ -664,11 +583,14 @@ fn garrison_effects<'a>(
     unit: &Character,
     event: &'a str,
 ) -> impl Iterator<Item = Buff<'a>> {
-    garrison_rows(season, &unit.chess_id, event).filter_map(|(_, row)| {
-        Some(Buff {
-            key: row["effectType"].as_str()?,
-            parameters: &row["blackboard"],
-        })
+    garrison_buffs(season, unit, event).map(|(_, effect)| effect)
+}
+
+fn garrison_buffs<'a>(
+    season: &'a Value, unit: &Character, event: &'a str,
+) -> impl Iterator<Item = (&'a str, Buff<'a>)> {
+    garrison_rows(season, &unit.chess_id, event).filter_map(|(id, row)| {
+        Some((id, Buff { key: row["effectType"].as_str()?, parameters: &row["blackboard"] }))
     })
 }
 

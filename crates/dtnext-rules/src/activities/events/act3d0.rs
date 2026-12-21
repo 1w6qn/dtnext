@@ -53,9 +53,7 @@ fn available<'a>(
     now: i64,
     id: &str,
 ) -> RuleResult<Record<'a>> {
-    if !within_reward_window(package, now, id) || !accessible(state) {
-        return Err(RuleError::bad_request("火蓝之心尚未解锁或领奖已结束"));
-    }
+    RuleError::reject_if(!within_reward_window(package, now, id) || !accessible(state), "火蓝之心尚未解锁或领奖已结束")?;
     content::detail(package, id).or_internal("缺少火蓝之心活动配置")
 }
 
@@ -134,9 +132,7 @@ pub fn select_faction(
     selection: &str,
 ) -> RuleResult {
     let detail = available(state, package, now, id)?;
-    if !content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == selection) {
-        return Err(RuleError::bad_request("未知的火蓝之心阵营"));
-    }
+    RuleError::reject_if(!content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == selection), "未知的火蓝之心阵营")?;
     let selected = faction(state, id);
     RuleError::reject_if(!selected.is_empty() && selected != selection, "火蓝之心阵营已经选定")?;
     init(state, detail, id)?;
@@ -225,9 +221,7 @@ pub fn draw(
     RuleError::reject_if(!(1..=10).contains(&count), "火蓝之心单次最多抽取十次")?;
     let detail = available(state, package, now, id)?;
     let faction = faction(state, id);
-    if !content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == faction) {
-        return Err(RuleError::bad_request("请先选择火蓝之心阵营"));
-    }
+    RuleError::reject_if(!content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == faction), "请先选择火蓝之心阵营")?;
     if pool_id != FIRST_BOX
         && !state
             .get(&["activity", TYPE, id, "box", pool_id])
@@ -335,9 +329,7 @@ pub fn draw(
 }
 
 fn earned(state: &mut PlayerState, package: &Package, id: &str, item_id: &str) -> i64 {
-    let Some(detail) = content::detail(package, id) else {
-        return 0;
-    };
+    let detail = some_or!(content::detail(package, id), return 0);
     let selection = faction(state, id);
     let milestones: i64 = content::milestones(detail)
         .filter_map(|row| {
@@ -378,9 +370,7 @@ fn convert_reward(
     if id != RERUN {
         return vec![reward.clone()];
     }
-    let Some((cap, mut token)) = content::replication(package, &reward.id) else {
-        return vec![reward.clone()];
-    };
+    let (cap, mut token) = some_or!(content::replication(package, &reward.id), return vec![reward.clone()]);
     let earned_in_original = earned(state, package, ORIGINAL, &reward.id).min(cap);
     let earned_in_rerun = earned(state, package, RERUN, &reward.id) + drawn_so_far;
     let convertible = (earned_in_original - earned_in_rerun).clamp(0, reward.count);

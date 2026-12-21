@@ -15,7 +15,7 @@ struct Manifest {
     files: Vec<PathBuf>,
 }
 
-pub(crate) struct Contracts {
+pub struct Contracts {
     manifest_version: u32,
     rows: Vec<Row>,
     declarations: Declarations,
@@ -30,7 +30,7 @@ pub(crate) struct Contracts {
 }
 
 impl Contracts {
-    pub(crate) fn load(
+    pub fn load(
         manifest_path: &Path,
         surface_path: &Path,
         type_map_path: &Path,
@@ -74,7 +74,7 @@ impl Contracts {
         })
     }
 
-    pub(crate) fn summary(&self) -> String {
+    pub fn summary(&self) -> String {
         format!(
             "{} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions, {} business results",
             self.rows.len(), self.surface.len(), self.surface.iter().filter(|code| code.implemented).count(),

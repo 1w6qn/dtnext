@@ -40,131 +40,8 @@ pub mod gacha_type {
     pub const COMBINE_TEN: i64 = 9;
 }
 
-// 内容包的 hg__internal__JObject 以 Base64 封装 BSON。
-fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    fn value(ch: u8) -> Option<u8> {
-        Some(match ch {
-            b'A'..=b'Z' => ch - b'A',
-            b'a'..=b'z' => ch - b'a' + 26,
-            b'0'..=b'9' => ch - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        })
-    }
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut acc: u32 = 0;
-    let mut bits = 0u32;
-    for ch in input.bytes() {
-        if ch == b'=' || ch.is_ascii_whitespace() {
-            continue;
-        }
-        let v = value(ch)?;
-        acc = (acc << 6) | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
-}
-
-fn map_i64(map: Option<&Value>, key: &str) -> i64 {
-    map.and_then(|map| map.get(key).and_then(Value::as_i64))
-        .unwrap_or(0)
-}
-
-fn map_bool(map: Option<&Value>, key: &str) -> bool {
-    map.and_then(|map| map.get(key).and_then(Value::as_bool))
-        .unwrap_or(false)
-}
-
-fn map_str(map: Option<&Value>, key: &str) -> String {
-    map.and_then(|map| map.get(key).and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_default()
-}
-
-/// 自选的 rarityPickCharDict 包含嵌套对象，需限制 BSON 长度和深度。
-fn dynamic_value(rec: &dtnext_data::Record<'_>, field: &str) -> Option<Value> {
-    fn document(bytes: &[u8], array: bool, depth: usize) -> Option<(Value, usize)> {
-        if depth > 16 {
-            return None;
-        }
-        let size = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
-        if size < 5 || size > bytes.len() || bytes[size - 1] != 0 {
-            return None;
-        }
-        let bytes = &bytes[..size - 1];
-        let mut at = 4;
-        let mut map = Map::new();
-        let mut list = Vec::new();
-        while at < bytes.len() {
-            let tag = *bytes.get(at)?;
-            at += 1;
-            let len = bytes.get(at..)?.iter().position(|byte| *byte == 0)?;
-            let key = std::str::from_utf8(bytes.get(at..at + len)?).ok()?;
-            at += len + 1;
-            let value = match tag {
-                0x01 => {
-                    let value = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-                    at += 8;
-                    serde_json::Number::from_f64(value).map(Value::Number)?
-                }
-                0x02 => {
-                    let len = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
-                    at += 4;
-                    if len == 0 || *bytes.get(at + len - 1)? != 0 {
-                        return None;
-                    }
-                    let text = std::str::from_utf8(bytes.get(at..at + len - 1)?).ok()?;
-                    at += len;
-                    Value::String(text.to_string())
-                }
-                0x03 | 0x04 => {
-                    let (value, len) = document(bytes.get(at..)?, tag == 0x04, depth + 1)?;
-                    at += len;
-                    value
-                }
-                0x08 => {
-                    let value = *bytes.get(at)? != 0;
-                    at += 1;
-                    Value::Bool(value)
-                }
-                0x0a => Value::Null,
-                0x10 => {
-                    let value = i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
-                    at += 4;
-                    json!(value)
-                }
-                0x12 => {
-                    let value = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-                    at += 8;
-                    json!(value)
-                }
-                _ => return None,
-            };
-            if array {
-                if key.parse::<usize>().ok()? != list.len() {
-                    return None;
-                }
-                list.push(value);
-            } else if map.insert(key.to_string(), value).is_some() {
-                return None;
-            }
-        }
-        Some((
-            if array {
-                Value::Array(list)
-            } else {
-                Value::Object(map)
-            },
-            size,
-        ))
-    }
-    let node = rec.table(field)?;
-    let bytes = base64_decode(node.str("Base64")?)?;
-    document(&bytes, false, 0).map(|(value, _)| value)
+fn dynamic_value(rec: &Record<'_>, field: &str) -> Option<Value> {
+    dtnext_rules_core::activity::dyn_act::decode_gacha_value(rec.table(field)?.str("Base64")?)
 }
 
 #[derive(Debug)]
@@ -183,7 +60,7 @@ struct BoundTicket {
     ten: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PoolInfo {
     pub pool_id: String,
     pub rule_type: String,
@@ -251,221 +128,115 @@ impl fmt::Debug for GachaTables {
     }
 }
 
+fn selection_ranks(
+    package: &Package, rule: &str, meta: &Value, percents: &HashMap<i64, f64>,
+) -> Option<Vec<SelectionRank>> {
+    selection_container(rule)?;
+    [FIVE_STAR, SIX_STAR].into_iter().map(|rank| {
+        let tier = format!("TIER_{}", rank + 1);
+        let candidates: Vec<_> = string_list(meta["rarityPickCharDict"].get(&tier))
+            .into_iter().filter(|id| char_rarity(package, id) == Some(rank)).collect();
+        // 中坚甄选选两个六星、三个五星，定向与归航各选三个。
+        let count = if rule == "FESCLASSIC" && rank == SIX_STAR { 2 } else { 3 };
+        let percent = match rule {
+            "BACKFLOW" => if rank == SIX_STAR { 1.0 } else { 0.6 },
+            "FESCLASSIC" => meta["pickUpPerCharPercent"][&tier].as_f64()? * count as f64,
+            _ => *percents.get(&rank)?,
+        };
+        (candidates.len() >= count && percent > 0.0 && percent <= 1.0)
+            .then_some(SelectionRank { rank, candidates, count, percent })
+    }).collect()
+}
+
 impl GachaTables {
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
-        let mut pools: HashMap<String, PoolInfo> = HashMap::new();
+        let records = |container: &'static str| {
+            package.keys(GACHA_TABLE, container).into_iter().flatten().filter_map(move |key| {
+                let rec = package.record(GACHA_TABLE, container, &key)?;
+                Some((key, rec))
+            })
+        };
+        let special_percents = package.root_record(GACHA_TABLE, "clz_Torappu_GachaData")
+            .into_iter().flat_map(|root| root.records("SpecialGachaPercentDict"))
+            .filter_map(|entry| Some((entry.i64("Key")?, f64::from(entry.f32("Value")?))))
+            .collect();
+        let mut pools = HashMap::new();
         let mut selections = HashMap::new();
-        let mut special_percents = HashMap::new();
-        if let Some(root) = package.root_record(GACHA_TABLE, "clz_Torappu_GachaData") {
-            if let Some(list) = root.list("SpecialGachaPercentDict") {
-                for index in 0..list.len() {
-                    if let Some(entry) = list.table(index) {
-                        if let (Some(rank), Some(percent)) = (entry.i64("Key"), entry.f32("Value"))
-                        {
-                            special_percents.insert(rank, f64::from(percent));
-                        }
-                    }
-                }
+        for (pool_id, rec) in records("GachaPoolClient") {
+            let rule_type = some_or!(package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")), continue);
+            let limit = dynamic_value(&rec, "LimitParam").unwrap_or_default();
+            let linkage = dynamic_value(&rec, "LinkageParam").unwrap_or_default();
+            let meta = dynamic_value(&rec, "DynMeta").unwrap_or_default();
+            if let Some(ranks) = selection_ranks(package, rule_type, &meta, &special_percents) {
+                selections.insert(pool_id.clone(), ranks);
             }
+            pools.insert(pool_id.clone(), PoolInfo {
+                pool_id,
+                rule_type: rule_type.to_owned(),
+                open_time: rec.i64_or_zero("OpenTime"),
+                end_time: rec.i64_or_zero("EndTime"),
+                lmtgsid: rec.str("LMTGSID").unwrap_or_default().to_owned(),
+                has_free_char: limit["hasFreeChar"].as_bool().unwrap_or_default(),
+                free_count: limit["freeCount"].i64_or_zero(),
+                limited_char_id: limit["limitedCharId"].str_or_empty().to_owned(),
+                linkage_rule_id: rec.str("LinkageRuleId").unwrap_or_default().to_owned(),
+                guarantee_target_6_count: linkage["guaranteeTarget6Count"].i64_or_zero(),
+                loop_target_6_count: linkage["loopTarget6Count"].i64_or_zero(),
+                guarantee_target_6_char: linkage["guaranteeTarget6Char"].str_or_empty().to_owned(),
+                main_6_rarity_char_id: meta["main6RarityCharId"].str_or_empty().to_owned(),
+                sub_6_rarity_char_id: meta["sub6RarityCharId"].str_or_empty().to_owned(),
+                attain_rare_6_num: meta["attainRare6Num"].i64_or_zero(),
+                ..Default::default()
+            });
         }
-        if let Some(keys) = package.keys(GACHA_TABLE, "GachaPoolClient") {
-            for pool_id in keys {
-                let Some(rec) = package.record(GACHA_TABLE, "GachaPoolClient", &pool_id) else {
-                    continue;
-                };
-                let Some(rule_type) = package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")) else {
-                    continue;
-                };
-                let limit = dynamic_value(&rec, "LimitParam");
-                let linkage = dynamic_value(&rec, "LinkageParam");
-                let dyn_meta = dynamic_value(&rec, "DynMeta");
-                if selection_container(rule_type).is_some() {
-                    if let Some(meta) = &dyn_meta {
-                        let mut ranks = Vec::new();
-                        for rank in [FIVE_STAR, SIX_STAR] {
-                            let tier = format!("TIER_{}", rank + 1);
-                            let candidates = string_list(
-                                meta.get("rarityPickCharDict")
-                                    .and_then(|map| map.get(&tier)),
-                            )
-                            .into_iter()
-                            .filter(|id| char_rarity(package, id) == Some(rank))
-                            .collect::<Vec<_>>();
-                            // 官方自选规则：中坚甄选 2 个六星 / 3 个五星；定向与归航各 3 个。
-                            let count = if rule_type == "FESCLASSIC" && rank == SIX_STAR {
-                                2
-                            } else {
-                                3
-                            };
-                            let percent = if rule_type == "BACKFLOW" {
-                                Some(if rank == SIX_STAR { 1.0 } else { 0.6 })
-                            } else if rule_type == "FESCLASSIC" {
-                                meta.get("pickUpPerCharPercent")
-                                    .and_then(|map| map.get(&tier))
-                                    .and_then(Value::as_f64)
-                                    .map(|percent| percent * count as f64)
-                            } else {
-                                special_percents.get(&rank).copied()
-                            };
-                            if let Some(percent) = percent.filter(|percent| {
-                                percent.is_finite() && *percent > 0.0 && *percent <= 1.0
-                            }) {
-                                if candidates.len() >= count {
-                                    ranks.push(SelectionRank {
-                                        rank,
-                                        candidates,
-                                        count,
-                                        percent,
-                                    });
-                                }
-                            }
-                        }
-                        if ranks.len() == 2 {
-                            selections.insert(pool_id.clone(), ranks);
-                        }
-                    }
-                }
-                pools.insert(
-                    pool_id.clone(),
-                    PoolInfo {
-                        pool_id,
-                        rule_type: rule_type.to_owned(),
-                        open_time: rec.i64_or_zero("OpenTime"),
-                        end_time: rec.i64_or_zero("EndTime"),
-                        lmtgsid: rec.str("LMTGSID").unwrap_or("").to_string(),
-                        price: 0,
-                        times: 0,
-                        has_free_char: map_bool(limit.as_ref(), "hasFreeChar"),
-                        free_count: map_i64(limit.as_ref(), "freeCount"),
-                        limited_char_id: map_str(limit.as_ref(), "limitedCharId"),
-                        linkage_rule_id: rec.str("LinkageRuleId").unwrap_or("").to_string(),
-                        guarantee_target_6_count: map_i64(
-                            linkage.as_ref(),
-                            "guaranteeTarget6Count",
-                        ),
-                        loop_target_6_count: map_i64(linkage.as_ref(), "loopTarget6Count"),
-                        guarantee_target_6_char: map_str(linkage.as_ref(), "guaranteeTarget6Char"),
-                        main_6_rarity_char_id: map_str(dyn_meta.as_ref(), "main6RarityCharId"),
-                        sub_6_rarity_char_id: map_str(dyn_meta.as_ref(), "sub6RarityCharId"),
-                        attain_rare_6_num: map_i64(dyn_meta.as_ref(), "attainRare6Num"),
-                    },
-                );
-            }
+        for (pool_id, rec) in records("NewbeeGachaPoolClient") {
+            pools.insert(pool_id.clone(), PoolInfo {
+                pool_id,
+                rule_type: "NEWBEE".to_owned(),
+                price: rec.i64("GachaPrice").unwrap_or(380),
+                times: rec.i64("GachaTimes").unwrap_or(21),
+                ..Default::default()
+            });
         }
-        if let Some(keys) = package.keys(GACHA_TABLE, "NewbeeGachaPoolClient") {
-            for pool_id in keys {
-                let Some(rec) = package.record(GACHA_TABLE, "NewbeeGachaPoolClient", &pool_id)
-                else {
-                    continue;
-                };
-                pools.insert(
-                    pool_id.clone(),
-                    PoolInfo {
-                        pool_id,
-                        rule_type: "NEWBEE".to_string(),
-                        open_time: 0,
-                        end_time: 0,
-                        lmtgsid: String::new(),
-                        price: rec.i64("GachaPrice").unwrap_or(380),
-                        times: rec.i64("GachaTimes").unwrap_or(21),
-                        has_free_char: false,
-                        free_count: 0,
-                        limited_char_id: String::new(),
-                        linkage_rule_id: String::new(),
-                        guarantee_target_6_count: 0,
-                        loop_target_6_count: 0,
-                        guarantee_target_6_char: String::new(),
-                        main_6_rarity_char_id: String::new(),
-                        sub_6_rarity_char_id: String::new(),
-                        attain_rare_6_num: 0,
-                    },
-                );
-            }
-        }
-        let mut free = HashMap::new();
-        if let Some(keys) = package.keys(GACHA_TABLE, "FreeGacha") {
-            for pool_id in keys {
-                let Some(rec) = package.record(GACHA_TABLE, "FreeGacha", &pool_id) else {
-                    continue;
-                };
-                free.insert(
-                    pool_id,
-                    FreeEntry {
-                        open_time: rec.i64_or_zero("OpenTime"),
-                        end_time: rec.i64_or_zero("EndTime"),
-                        count: rec.i64_or_zero("FreeCount"),
-                    },
-                );
-            }
-        }
-        let mut limit_ten = HashMap::new();
-        if let Some(keys) = package.keys(GACHA_TABLE, "LimitTenGachaItem") {
-            for item_id in keys {
-                let Some(rec) = package.record(GACHA_TABLE, "LimitTenGachaItem", &item_id) else {
-                    continue;
-                };
-                let id = rec.nonempty_str("ItemId")
-                    .unwrap_or(item_id.as_str())
-                    .to_string();
-                limit_ten.insert(id, rec.i64_or_zero("EndTime"));
-            }
-        }
-        let mut bound_tickets = HashMap::new();
-        for container in ["LinkageGachaItem", "NormalGachaItem"] {
-            if let Some(keys) = package.keys(GACHA_TABLE, container) {
-                for item_id in keys {
-                    if let Some(rec) = package.record(GACHA_TABLE, container, &item_id) {
-                        bound_tickets.insert(
-                            item_id,
-                            BoundTicket {
-                                pool_id: rec.str("GachaPoolId").unwrap_or("").to_string(),
-                                end_time: rec.i64_or_zero("EndTime"),
-                                ten: rec.bool("IsTen").unwrap_or(false),
-                            },
-                        );
-                    }
-                }
-            }
-        }
-        let mut limited_coin_end: HashMap<(String, String), i64> = HashMap::new();
+        let free = records("FreeGacha").map(|(id, rec)| (id, FreeEntry {
+            open_time: rec.i64_or_zero("OpenTime"),
+            end_time: rec.i64_or_zero("EndTime"),
+            count: rec.i64_or_zero("FreeCount"),
+        })).collect();
+        let limit_ten = records("LimitTenGachaItem").map(|(id, rec)| {
+            (rec.nonempty_str("ItemId").map(str::to_owned).unwrap_or(id), rec.i64_or_zero("EndTime"))
+        }).collect();
+        let bound_tickets = ["LinkageGachaItem", "NormalGachaItem"].into_iter().flat_map(records)
+            .map(|(id, rec)| (id, BoundTicket {
+                pool_id: rec.str("GachaPoolId").unwrap_or_default().to_owned(),
+                end_time: rec.i64_or_zero("EndTime"),
+                ten: rec.bool("IsTen").unwrap_or(false),
+            })).collect();
+        let mut limited_coin_end = HashMap::new();
         if let Some(root) = package.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS) {
-            if let Some(list) = root.list("LimitedShopSchedule") {
-                for index in 0..list.len() {
-                    if let Some(rec) = list.table(index) {
-                        if let (Some(pool), Some(item), Some(end)) = (
-                            rec.str("GachaPoolId"),
-                            rec.str("LMTGSId"),
-                            rec.i64("EndTime"),
-                        ) {
-                            limited_coin_end
-                                .entry((pool.to_string(), item.to_string()))
-                                .and_modify(|previous| {
-                                    if *previous != end {
-                                        *previous = 0;
-                                    }
-                                })
-                                .or_insert(end);
-                        }
-                    }
-                }
+            for rec in root.records("LimitedShopSchedule") {
+                let (Some(pool), Some(item), Some(end)) =
+                    (rec.str("GachaPoolId"), rec.str("LMTGSId"), rec.i64("EndTime")) else { continue };
+                limited_coin_end.entry((pool.to_owned(), item.to_owned()))
+                    .and_modify(|previous| {
+                        if *previous != end { *previous = 0; }
+                    })
+                    .or_insert(end);
             }
         }
         let all_operators = all_operator_detail(package);
         let mut details = Map::new();
-        if let Some(root) = detail {
-            if let Some(map) = root.field_object("details") {
-                for (pool_id, source) in map {
-                    let mut detail = source.clone();
-                    filter_detail(package, &mut detail);
-                    if pools.get(pool_id).is_some_and(|pool| pool.rule_type == SPECIFIED_SIX)
-                        && !generated_detail::matches_specified_six(package, pool_id, &detail)
-                    {
-                        continue;
-                    }
-                    if has_avail(&detail) {
-                        details.insert(pool_id.clone(), detail);
-                    }
-                }
+        let sources = detail.and_then(|root| root.field_object("details"));
+        for (pool_id, source) in sources.into_iter().flatten() {
+            let mut detail = source.clone();
+            filter_detail(package, &mut detail);
+            if pools.get(pool_id).is_some_and(|pool| pool.rule_type == SPECIFIED_SIX)
+                && !generated_detail::matches_specified_six(package, pool_id, &detail)
+            {
+                continue;
+            }
+            if has_avail(&detail) {
+                details.insert(pool_id.clone(), detail);
             }
         }
         let audited = audit_rules::load(package);
@@ -478,7 +249,7 @@ impl GachaTables {
                         && audited.classic_target.contains(&pool.pool_id))
             })
             .filter_map(|pool| {
-                let source = detail?.get("details")?.get(&pool.pool_id)?;
+                let source = sources?.get(&pool.pool_id)?;
                 let rule = kernel_target::from_capture(package, pool, source)?;
                 Some((pool.pool_id.clone(), rule))
             })
@@ -506,9 +277,7 @@ impl GachaTables {
         }).collect::<Vec<_>>();
         // 先解析中坚自选依赖和展示数据，避免普通池补全影响两者。
         let mut unavailable_roster_fallbacks = HashSet::new();
-        if let (Some(all), Some(sources)) = (all_operators.as_ref(), detail
-            .and_then(|root| root.get("details")).and_then(Value::as_object))
-        {
+        if let (Some(all), Some(sources)) = (all_operators.as_ref(), sources) {
             for (pool_id, source) in sources {
                 if !pools.get(pool_id).is_some_and(|pool| allows_roster_fallback(pool, &selections)) {
                     continue;
@@ -834,15 +603,11 @@ fn all_operator_detail(package: &Package) -> Option<Value> {
         if !id.starts_with("char_") {
             continue;
         }
-        let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else {
-            continue;
-        };
+        let record = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
         if record.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let Some(rank) = ranks.get_mut(record.i64_or_zero("Rarity") as usize) else {
-            continue;
-        };
+        let rank = some_or!(ranks.get_mut(record.i64_or_zero("Rarity") as usize), continue);
         rank.push(id);
     }
     // 首次十抽与六星保底必须有可抽的对应稀有度。
@@ -889,50 +654,20 @@ fn has_avail(detail: &Value) -> bool {
 
 /// 按当前内容包过滤详情里不存在的干员（版本差会让池里残留已删除干员）。
 fn filter_detail(package: &Package, detail: &mut Value) {
-    if let Some(list) = detail
-        .get_mut("availCharInfo")
-        .and_then(|value| value.get_mut("perAvailList"))
-        .and_then(Value::as_array_mut)
-    {
+    let available = |id: &Value| id.as_str().is_some_and(|id| char_exists(package, id));
+    for path in ["/availCharInfo/perAvailList", "/upCharInfo/perCharList"] {
+        let list = some_or!(detail.pointer_mut(path).and_then(Value::as_array_mut), continue);
         list.retain_mut(|entry| {
-            if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
-                ids.retain(|id| {
-                    id.as_str().is_some_and(|id| char_exists(package, id))
-                });
-                !ids.is_empty()
-            } else {
-                false
-            }
-        });
-    }
-    if let Some(list) = detail
-        .get_mut("upCharInfo")
-        .and_then(|value| value.get_mut("perCharList"))
-        .and_then(Value::as_array_mut)
-    {
-        list.retain_mut(|entry| {
-            if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
-                ids.retain(|id| {
-                    id.as_str().is_some_and(|id| char_exists(package, id))
-                });
-                !ids.is_empty()
-            } else {
-                false
-            }
+            let ids = some_or!(entry.get_mut("charIdList").and_then(Value::as_array_mut), return false);
+            ids.retain(available);
+            !ids.is_empty()
         });
     }
     if let Some(list) = detail.get_mut("limitedChar").and_then(Value::as_array_mut) {
-        list.retain(|id| {
-            id.as_str().is_some_and(|id| char_exists(package, id))
-        });
+        list.retain(available);
     }
-    if let Some(list) = detail
-        .get_mut("weightUpCharInfoList")
-        .and_then(Value::as_array_mut)
-    {
-        list.retain(|entry| {
-            entry.field_str("charId").is_some_and(|id| char_exists(package, id))
-        });
+    if let Some(list) = detail.get_mut("weightUpCharInfoList").and_then(Value::as_array_mut) {
+        list.retain(|entry| available(&entry["charId"]));
     }
 }
 
@@ -949,33 +684,20 @@ pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(|text| text.to_string()))
-                .filter(|text| !text.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+    value.into_iter().flat_map(Value::array_items).filter_map(Value::as_str)
+        .filter(|id| !id.is_empty()).map(str::to_owned).collect()
+}
+
+fn avail_ranks(detail: &Value) -> std::slice::Iter<'_, Value> {
+    detail["availCharInfo"]["perAvailList"].array_items()
 }
 
 fn avail_entry(detail: &Value, rank: i64) -> Option<&Value> {
-    detail
-        .get("availCharInfo")?
-        .get("perAvailList")?
-        .as_array()?
-        .iter()
-        .find(|entry| entry.field_i64("rarityRank") == Some(rank))
+    avail_ranks(detail).find(|entry| entry.field_i64("rarityRank") == Some(rank))
 }
 
 fn per_char_entry(detail: &Value, rank: i64) -> Option<&Value> {
-    detail
-        .get("upCharInfo")?
-        .get("perCharList")?
-        .as_array()?
-        .iter()
+    detail["upCharInfo"]["perCharList"].array_items()
         .find(|entry| entry.field_i64("rarityRank") == Some(rank))
 }
 
@@ -986,11 +708,7 @@ fn avail_chars(detail: &Value, rank: i64) -> Vec<String> {
 }
 
 fn non_six_weights(detail: &Value) -> Vec<(i64, f64)> {
-    detail
-        .get("availCharInfo")
-        .and_then(|value| value.get("perAvailList"))
-        .and_then(Value::as_array)
-        .into_iter().flatten()
+    avail_ranks(detail)
         .filter_map(|entry| {
             let rank = entry.get("rarityRank")?.as_i64()?;
             let weight = entry.get("totalPercent")?.as_f64()?;
@@ -1016,19 +734,13 @@ fn selection_container(rule_type: &str) -> Option<&'static str> {
 }
 
 fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
-    let Some(map) = up.as_object() else {
-        return false;
-    };
+    let map = some_or!(up.as_object(), return false);
     map.len() == ranks.len()
         && ranks.iter().all(|entry| {
-            let Some(list) = map.get(&entry.rank.to_string()).and_then(Value::as_array) else {
-                return false;
-            };
+            let list = some_or!(map.get(&entry.rank.to_string()).and_then(Value::as_array), return false);
             list.len() == entry.count
                 && list.iter().enumerate().all(|(index, value)| {
-                    let Some(id) = value.as_str() else {
-                        return false;
-                    };
+                    let id = some_or!(value.as_str(), return false);
                     entry.candidates.iter().any(|candidate| candidate == id)
                         && !list[..index].iter().any(|previous| previous == value)
                 })
@@ -1051,29 +763,17 @@ fn static_up_list(tables: &GachaTables, pool_id: &str, rank: i64) -> Vec<String>
 }
 
 pub fn up_for_rank(up: &Value, rank: i64) -> Vec<String> {
-    match up {
-        Value::Object(map) => {
-            let key = rank.to_string();
-            map.get(&key)
-                .map(|value| string_list(Some(value)))
-                .unwrap_or_default()
-        }
-        Value::Array(_) | Value::String(_) => string_list(Some(up)),
-        _ => Vec::new(),
-    }
+    string_list(match up {
+        Value::Object(map) => map.get(&rank.to_string()),
+        _ => Some(up),
+    })
 }
 
 fn up_all_chars(up: &Value) -> Vec<String> {
-    let mut out = Vec::new();
     match up {
-        Value::Object(map) => {
-            for value in map.values() {
-                out.extend(string_list(Some(value)));
-            }
-        }
-        _ => out.extend(string_list(Some(up))),
+        Value::Object(map) => map.values().flat_map(|value| string_list(Some(value))).collect(),
+        _ => string_list(Some(up)),
     }
-    out
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1111,9 +811,7 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> RuleResult<Strin
             Value::Object(object)
                 if object.field_str("gachaObject") == Some("TEXT") =>
             {
-                let Some(text) = object.field_str("param") else {
-                    return;
-                };
+                let text = some_or!(object.field_str("param"), return);
                 let mut plain = String::with_capacity(text.len());
                 let mut in_tag = false;
                 for ch in text.chars() {
@@ -1396,9 +1094,7 @@ fn refresh_limit_free(
     pool_id: &str,
     now: i64,
 ) -> RuleResult {
-    let Some(free) = tables.free.get(pool_id) else {
-        return Ok(());
-    };
+    let free = some_or!(tables.free.get(pool_id), return Ok(()));
     let day = crate::reset::game_day_key(now);
     if ext_get_i64(state, &["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
         return Ok(());
@@ -2054,15 +1750,11 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
     if !is_linkage && !is_attain {
         return;
     }
-    let Some(object) = detail.as_object_mut() else {
-        return;
-    };
+    let object = some_or!(detail.as_object_mut(), return);
     let list = object
         .entry("gachaObjList".to_string())
         .or_insert_with(|| Value::Array(Vec::new()));
-    let Some(list) = list.as_array_mut() else {
-        return;
-    };
+    let list = some_or!(list.as_array_mut(), return);
     if is_linkage {
         let threshold = if pool.loop_target_6_count > 0 {
             pool.loop_target_6_count
@@ -2246,11 +1938,7 @@ pub fn pool_detail(
 }
 
 fn char_rarity_in_detail(detail: &Value, char_id: &str) -> Option<i64> {
-    detail
-        .get("availCharInfo")?
-        .get("perAvailList")?
-        .as_array()?
-        .iter()
+    avail_ranks(detail)
         .find(|entry| {
             entry.field_array("charIdList")
                 .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
@@ -2267,17 +1955,13 @@ pub fn choose_pool_up(
     now: i64,
 ) -> RuleResult<bool> {
     let tables = tables.or_internal("寻访静态表未加载")?;
-    let Some(pool) = tables.pool(pool_id) else {
-        return Ok(false);
-    };
+    let pool = some_or!(tables.pool(pool_id), return Ok(false));
     if validate_pool_window(state, pool, now).is_err()
         || tables.detail(pool_id).is_none()
     {
         return Ok(false);
     }
-    let Some(ranks) = tables.selections.get(pool_id) else {
-        return Ok(false);
-    };
+    let ranks = some_or!(tables.selections.get(pool_id), return Ok(false));
     if !selection_matches(ranks, choose_char) || selected_up(tables, state, pool).is_some() {
         return Ok(false);
     }
@@ -2287,9 +1971,7 @@ pub fn choose_pool_up(
     {
         return Ok(false);
     }
-    let Some(container) = selection_container(&pool.rule_type) else {
-        return Ok(false);
-    };
+    let container = some_or!(selection_container(&pool.rule_type), return Ok(false));
     state.set_value(
         &["gacha", container, pool_id, "upChar"],
         choose_char,

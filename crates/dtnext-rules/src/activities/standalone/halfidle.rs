@@ -222,9 +222,7 @@ fn initialize(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
-    let Some(content) = Content::load(package).filter(|content| content.rewarding(now)) else {
-        return Ok(Vec::new());
-    };
+    let content = some_or!(Content::load(package).filter(|content| content.rewarding(now)), return Ok(Vec::new()));
     if !entered(state) {
         return Ok(Vec::new());
     }
@@ -458,12 +456,8 @@ pub(crate) fn grant_activity_item(
     if !reward.id.starts_with("act1vhalfidle_") {
         return Ok(false);
     }
-    let Some(content) = Content::load(package) else {
-        return Ok(false);
-    };
-    let Some(key) = content.item_key(&reward.id) else {
-        return Ok(false);
-    };
+    let content = some_or!(Content::load(package), return Ok(false));
+    let key = some_or!(content.item_key(&reward.id), return Ok(false));
     let mut progress = load(state)?;
     let gained = BTreeMap::from([(key.to_owned(), reward.count)]);
     notify_items(state, &progress.inventory, &gained)?;
@@ -488,9 +482,7 @@ pub fn claim(
     let mut milestones = Vec::new();
     let mut rewards = Vec::new();
     for row in rows(content.detail.list("MilestoneList")) {
-        let Some(id) = row.str("MilestoneId") else {
-            continue;
-        };
+        let id = some_or!(row.str("MilestoneId"), continue);
         if milestone.is_some_and(|target| target != id)
             || progress.milestone.got.iter().any(|got| got == id)
             || row.i64("AvailTime").is_none_or(|available| available > now)

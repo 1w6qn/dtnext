@@ -9,7 +9,6 @@ use dtnext_rules_core::mission::MISSION_STATE_CLAIMED;
 use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
 // 「时间啊，向前！」版本中的新人欢迎系统于 2026-11-01 12:00（UTC+8）升级。
 pub(crate) const START_TS: i64 = 1_793_505_600;
@@ -102,40 +101,22 @@ fn initialize(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
     } else {
         ("new_login_g_2", "new_bp_g_2")
     };
-    let check_in_unset = state
-        .get(CHECK_IN_GROUP)
-        .as_ref()
-        .and_then(Value::as_str)
-        .is_none_or(str::is_empty);
-    if check_in_unset && lookup(data, "CheckInData", check_in_id).is_some() {
+    let unset = |state: &mut PlayerState, path: &[&str]| {
+        state.get(path).as_ref().and_then(Value::as_str).is_none_or(str::is_empty)
+    };
+    if unset(state, CHECK_IN_GROUP) && lookup(data, "CheckInData", check_in_id).is_some() {
         let history = if old_player {
-            state
-                .get(&["openServer", "checkIn", "history"])
-                .and_then(|value| {
-                    value.as_array().map(|slots| {
-                        Value::Array(
-                            slots
-                                .iter()
-                                .map(|slot| Value::from(super::slot_value(slot)))
-                                .collect(),
-                        )
-                    })
-                })
-                .unwrap_or_else(|| json!([]))
+            let saved = state.get(&["openServer", "checkIn", "history"]).unwrap_or_default();
+            saved.array_items().map(super::slot_value).collect::<Vec<_>>()
         } else {
-            json!([])
+            Vec::new()
         };
         state.set_value(
             CHECK_IN,
             json!({ "groupId": check_in_id, "history": history }),
         )?;
     }
-    let milestone_unset = state
-        .get(MILESTONE_GROUP)
-        .as_ref()
-        .and_then(Value::as_str)
-        .is_none_or(str::is_empty);
-    if milestone_unset && lookup(data, "MilestoneGroupData", milestone_id).is_some() {
+    if unset(state, MILESTONE_GROUP) && lookup(data, "MilestoneGroupData", milestone_id).is_some() {
         state.set_value(
             MILESTONE,
             json!({ "groupId": milestone_id, "point": 0, "got": [] }),
@@ -145,33 +126,23 @@ fn initialize(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
 }
 
 fn refresh_milestone(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
-    let Some(point) = state.get_i64(MILESTONE_POINTS) else {
-        return Ok(());
-    };
+    let point = some_or!(state.get_i64(MILESTONE_POINTS), return Ok(()));
     if !state.contains(&["mission", "missions", "GUIDE_V3"]) {
         return Ok(());
     }
-    let Some(missions) = data.list("MissionData") else {
-        return Ok(());
-    };
+    let missions = some_or!(data.list("MissionData"), return Ok(()));
     let mut total = 0i64;
     for definition in missions.records()
         .filter_map(|entry| entry.table("Value"))
     {
-        let Some(id) = definition.str("Id") else {
-            continue;
-        };
+        let id = some_or!(definition.str("Id"), continue);
         if state.get_i64(&["mission", "missions", "GUIDE_V3", id, "state"])
             != Some(MISSION_STATE_CLAIMED)
         {
             continue;
         }
-        if let Some(rewards) = definition.list("Rewards") {
-            for reward in rewards.records() {
-                if reward.str("Id") == Some(POINT_ITEM) {
-                    total = total.saturating_add(reward.i64_or_zero("Count").max(0));
-                }
-            }
+        for reward in definition.records("Rewards").filter(|item| item.str("Id") == Some(POINT_ITEM)) {
+            total = total.saturating_add(reward.i64_or_zero("Count").max(0));
         }
     }
     if total > point {
@@ -212,9 +183,7 @@ fn remaining_days(mut remaining: i64, from: i64, day: i64, force_open: &[(i64, i
 
 fn refresh_full_open(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let rules = ResourceRules::load(package);
-    let Some(rules) = rules.as_ref().as_ref().filter(|rules| rules.eligible(state, now)) else {
-        return Ok(());
-    };
+    let rules = some_or!(rules.as_ref().as_ref().filter(|rules| rules.eligible(state, now)), return Ok(()));
     if state.get_i64(FULL_OPEN_REMAIN) == Some(0) && ext_get_i64(state, FULL_OPEN_DAY).is_some() {
         return Ok(());
     }
@@ -261,9 +230,7 @@ pub(crate) fn resource_zone_available(
     zone: &str,
     now: i64,
 ) -> bool {
-    let Some(zone_row) = package.record("zone_table", "WeeklyAdditionInfo", zone) else {
-        return true;
-    };
+    let zone_row = some_or!(package.record("zone_table", "WeeklyAdditionInfo", zone), return true);
     let rules = ResourceRules::load(package);
     let zone_type = weekly_type(package, zone_row);
     if now >= START_TS && config(package).is_some()
@@ -278,9 +245,7 @@ pub(crate) fn resource_zone_available(
             _ => {}
         }
     }
-    let Some(days) = zone_row.list("DaysOfWeek") else {
-        return true;
-    };
+    let days = some_or!(zone_row.list("DaysOfWeek"), return true);
     let day = game_day_key(now);
     let weekday = weekday_from_game_day(day);
     if (0..days.len()).any(|index| days.i64(index) == Some(weekday))
@@ -322,13 +287,10 @@ fn refresh(state: &mut PlayerState, package: &Package, now: i64, data: Record<'_
     initialize(state, data)?;
     if previous != Some(day) {
         let group_id = state.get(CHECK_IN_GROUP);
-        let mut history = state
-            .get(CHECK_IN_HISTORY)
-            .and_then(|value| match value {
-                Value::Array(history) => Some(history),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let mut history = match state.get(CHECK_IN_HISTORY) {
+            Some(Value::Array(history)) => history,
+            _ => Vec::new(),
+        };
         let len = group_id
             .as_ref()
             .and_then(Value::as_str)
@@ -353,14 +315,14 @@ pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> Ru
     {
         return Ok(());
     }
-    let mut prepared = state.fork();
-    if let Some(data) = data {
-        refresh(&mut prepared, package, now, data)?;
-    } else {
-        refresh_full_open(&mut prepared, package, now)?;
-    }
-    *state = prepared;
-    Ok(())
+    state.try_update(|prepared| {
+        if let Some(data) = data {
+            refresh(prepared, package, now, data)?;
+        } else {
+            refresh_full_open(prepared, package, now)?;
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn grant(
@@ -384,28 +346,7 @@ pub(crate) fn grant(
             contents.push(reward);
         }
     }
-    let mut result = GrantOutcome::default();
-    for reward in &contents {
-        let batch = std::slice::from_ref(reward);
-        if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
-            let items = grant_activity_rewards(
-                state,
-                package,
-                now,
-                "openServerV3",
-                batch,
-                None,
-            )?;
-            result.reward_items.extend(items.iter().map(|item| {
-                json!({ "id": item.id, "count": item.count, "type": item.ty, "charGet": null })
-            }));
-            dtnext_rules_core::reward::merge_items(&mut result.items, items);
-        } else {
-            let outcome = grant_rewards_with_chars(state, package, now, batch)?;
-            result.reward_items.extend(outcome.reward_items);
-            dtnext_rules_core::reward::merge_items(&mut result.items, outcome.items);
-        }
-    }
+    let result = super::Welcome::New.grant(state, package, now, contents)?;
     RuleError::internal_if(result.reward_items.is_empty(), "新人欢迎奖励未发放")?;
     Ok(result)
 }
@@ -419,17 +360,13 @@ pub fn check_in_reward(
     let Ok(index) = usize::try_from(index) else {
         return Ok(GrantOutcome::default());
     };
-    let Some(data) = available_data(state, package, now) else {
-        return Ok(GrantOutcome::default());
-    };
+    let data = some_or!(available_data(state, package, now), return Ok(GrantOutcome::default()));
     let mut prepared = state.fork();
     refresh(&mut prepared, package, now, data)?;
     let Some(Value::Object(check_in)) = prepared.get(CHECK_IN) else {
         return Ok(GrantOutcome::default());
     };
-    let Some(mut history) = check_in.field_array("history").cloned() else {
-        return Ok(GrantOutcome::default());
-    };
+    let mut history = some_or!(check_in.field_array("history").cloned(), return Ok(GrantOutcome::default()));
     if history.get(index).map(super::slot_value) != Some(1) {
         return Ok(GrantOutcome::default());
     }
@@ -459,9 +396,7 @@ pub fn milestone_reward(
     now: i64,
     levels: &[i64],
 ) -> RuleResult<GrantOutcome> {
-    let Some(data) = available_data(state, package, now) else {
-        return Ok(GrantOutcome::default());
-    };
+    let data = some_or!(available_data(state, package, now), return Ok(GrantOutcome::default()));
     let mut prepared = state.fork();
     refresh(&mut prepared, package, now, data)?;
     let Some(Value::Object(milestone)) = prepared.get(MILESTONE) else {

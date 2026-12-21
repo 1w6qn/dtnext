@@ -27,9 +27,7 @@ pub(crate) fn record_encounters(
     }
     for entry in stats["enemyStats"].array_items() {
         let key = &entry["Key"];
-        let Some(enemy) = key["enemyId"].as_str().and_then(base_enemy) else {
-            continue;
-        };
+        let enemy = some_or!(key["enemyId"].as_str().and_then(base_enemy), continue);
         let killed = encounters.entry(enemy).or_default();
         if matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
             && key["isInvalidKilled"].as_bool() != Some(true)

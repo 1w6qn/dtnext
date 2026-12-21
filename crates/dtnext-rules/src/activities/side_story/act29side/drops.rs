@@ -1,3 +1,4 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
@@ -67,18 +68,10 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, char_id: &st
 }
 
 pub(crate) fn adjust_stage_drops(
-    package: &Package,
-    now: i64,
-    stage: &StandardBattleStage,
-    victory: i64,
-    battle_id: &str,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
-    additional: &mut Vec<RewardBundle>,
+    DropRound { package, started_at: now, stage, battle_id, rank: victory, .. }: DropRound<'_>,
+    Drops { first, normal, additional, .. }: &mut Drops,
 ) {
-    let Some(name) = stage.stage_id.strip_prefix("act29side_") else {
-        return;
-    };
+    let name = some_or!(stage.stage_id.strip_prefix("act29side_"), return);
     let active = active_id(package, now);
     for (first_clear, rewards) in [(true, first), (false, normal)] {
         rewards.retain_mut(|reward| {
@@ -116,9 +109,7 @@ pub(crate) fn adjust_stage_drops(
         });
     }
 
-    let Some(active) = active.filter(|_| victory == COMPLETE_STATE) else {
-        return;
-    };
+    let active = some_or!(active.filter(|_| victory == COMPLETE_STATE), return);
     roll_materials(stage, name, battle_id, normal);
     roll_fragments(
         package,
@@ -212,9 +203,7 @@ fn roll_materials(
     };
     normal.retain(|reward| !rates.iter().any(|(id, _)| *id == reward.id));
     for (index, &(id, weights)) in rates.iter().enumerate() {
-        let Some(entry) = stage.drop_entries.iter().find(|entry| entry.item_id == id) else {
-            continue;
-        };
+        let entry = some_or!(stage.drop_entries.iter().find(|entry| entry.item_id == id), continue);
         let mut roll = seeded_stage_drop(battle_id, "act29side-material", index) % 100;
         for (quantity, weight) in weights.into_iter().enumerate() {
             if roll < weight {

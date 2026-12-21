@@ -53,7 +53,7 @@ pub(super) fn start(ctx: &mut Context<'_>) -> Result<Value> {
         .max(0)
         .checked_add(1)
         .context("重启锚点战斗序号已耗尽")?;
-    let id = battle_id(ctx, sequence as u64, stage_id);
+    let id = ctx.battle_id(sequence as u64, stage_id);
     let login_time = dtnext_rules_core::report::login_time_of(ctx.player);
     let pending = json!({
         "id": id,
@@ -69,19 +69,6 @@ pub(super) fn start(ctx: &mut Context<'_>) -> Result<Value> {
     ctx.save["current"]["troop"]["currentRecruit"] = json!([]);
     ctx.save["current"]["state"] = json!(IN_BATTLE);
     Ok(response)
-}
-
-fn battle_id(ctx: &Context<'_>, sequence: u64, stage_id: &str) -> String {
-    let hi = crate::tower::tower_seed(ctx.uid, sequence, ctx.now, stage_id);
-    let lo = crate::tower::tower_seed(ctx.uid, sequence, ctx.now, ctx.topic);
-    format!(
-        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
-        hi >> 32,
-        (hi >> 16) & 0xffff,
-        hi & 0xfff,
-        ((lo >> 48) & 0x3fff) | 0x8000,
-        lo & 0xffffffffffff,
-    )
 }
 
 fn start_response(pending: &Value) -> Value {

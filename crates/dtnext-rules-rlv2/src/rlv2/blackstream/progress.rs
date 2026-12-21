@@ -219,10 +219,8 @@ pub fn sync_cached(
     if state.version() != version || state.object_len(OUTER).is_none() {
         return Ok(());
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
-    if pkg.record(RLV2_TABLE, "Topics", THEME)
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    if pkg.rogue_topic(THEME)
         .and_then(|topic| topic.i64("StartTime"))
         .is_some_and(|start| now >= start)
     {
@@ -241,22 +239,13 @@ pub fn sync_cached(
 
 pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     sync_grid_zone_ids(state)?;
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
-    let Some(start) = pkg
-        .record(RLV2_TABLE, "Topics", THEME)
-        .and_then(|topic| topic.i64("StartTime"))
-    else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    let start = some_or!(pkg.rogue_topic(THEME).and_then(|topic| topic.i64("StartTime")), return Ok(()));
     if now < start {
         return Ok(());
     }
     if state.object_len(OUTER).is_none() {
-        let Some(init) = find_init_row(&detail, "NORMAL", 0, None) else {
-            return Ok(());
-        };
+        let init = some_or!(find_init_row(&detail, "NORMAL", 0, None), return Ok(()));
         ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
     }
     let mut outer = saved_records(state);
@@ -335,9 +324,7 @@ pub(crate) fn settle(
     let Some(mode @ ("NORMAL" | "MONTH_TEAM")) = brief["mode"].as_str() else {
         return Ok(());
     };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
     let grade = brief["modeGrade"].i64_or_zero();
     let band = brief["band"].str_or_empty();
     let ending = brief["ending"].str_or_empty();
@@ -419,9 +406,7 @@ fn project_ending_archive(
             *row = json!(1);
         }
     }
-    let Some(items) = book.list("ClientEndbookItemDatas") else {
-        return;
-    };
+    let items = some_or!(book.list("ClientEndbookItemDatas"), return);
     for item in items.records() {
         // 只有明确为重复见证结局的条目能从结算计数推进。
         if item.i64("SortId") != Some(3) || !common::enrollment_open(detail, item.str("EnrollId"), now) {

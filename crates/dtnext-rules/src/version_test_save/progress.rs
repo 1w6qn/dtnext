@@ -16,9 +16,7 @@ pub(super) fn seed_stage_access(state: &mut PlayerState, package: &Package, now:
         ),
     ] {
         for id in ids {
-            let Some(stage) = package.record(table, container, &id) else {
-                continue;
-            };
+            let stage = some_or!(package.record(table, container, &id), continue);
             if stage.str("StageId") != Some(id.as_str())
                 || package
                     .record(table, STAGE_VALID_INFO_CONTAINER, &id)

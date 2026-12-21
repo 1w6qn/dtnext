@@ -41,9 +41,7 @@ pub(crate) fn refresh_mainss_permanent_missions(
         return Ok(());
     }
     let groups = pkg.cached_projection(|| PermanentGroups::load(pkg));
-    let Some(entry) = groups.0.iter().find(|entry| entry.activity == id) else {
-        return Ok(());
-    };
+    let entry = some_or!(groups.0.iter().find(|entry| entry.activity == id), return Ok(()));
     let path = ["mission", "missionGroups", entry.id];
     if state.get_i64(&path) == Some(1) || !group_unlocked(state, &entry.group) {
         return Ok(());
@@ -111,9 +109,7 @@ fn update_missions(
     if !mainss::playing(pkg, id, counted_at) || !mainss::entered(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, id), return Ok(()));
     if state.get_i64(&["mission", "missionGroups", id]) == Some(1) || !group_unlocked(state, &group)
     {
         return Ok(());

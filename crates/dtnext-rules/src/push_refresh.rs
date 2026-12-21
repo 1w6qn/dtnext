@@ -107,9 +107,7 @@ pub fn reward_notices(
     if !changed.contains(&true) {
         return Ok(Vec::new());
     }
-    let Some(baseline) = ext::ext_get(state, SEEN) else {
-        return Ok(Vec::new());
-    };
+    let baseline = some_or!(ext::ext_get(state, SEEN), return Ok(Vec::new()));
     let changed_part = |key: &str| REWARD_PARTS.iter().zip(changed)
         .any(|(part, dirty)| *part == key && dirty);
     // 同分区早先的异步奖励仍由轮询投递，不能在本次写入中提前消费。
@@ -242,9 +240,7 @@ pub fn crisis_notices(
     if previous.shares_partition(state, "crisisV2") {
         return Ok(Vec::new());
     }
-    let Some(baseline) = ext::ext_get(state, SEEN) else {
-        return Ok(Vec::new());
-    };
+    let baseline = some_or!(ext::ext_get(state, SEEN), return Ok(Vec::new()));
     let mut old = Seen::default();
     collect_crisis_unlocks(&mut previous.fork(), crisis, &mut old, &mut Vec::new());
     let mut seen = Seen::load(Some(&baseline))?;

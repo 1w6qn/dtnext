@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
@@ -50,9 +51,7 @@ pub fn social_sort_activity(
             }
             continue;
         }
-        let Some(basic) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id) else {
-            continue;
-        };
+        let basic = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id), continue);
         if basic.str("Id") != Some(activity_id)
             || basic
                 .i64("Type")
@@ -70,9 +69,7 @@ pub fn social_sort_activity(
                 .as_ref()
                 .and_then(team_quest_public)
         });
-        let Some(public) = public else {
-            continue;
-        };
+        let public = some_or!(public, continue);
         insert(&mut activities, activity_type, activity_id, public);
     }
     Value::Object(activities)

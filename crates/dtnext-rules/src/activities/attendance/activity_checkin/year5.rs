@@ -1,3 +1,4 @@
+use super::Event;
 pub(crate) mod stages;
 
 use dtnext_rules_core::activity::stage_cleared;
@@ -7,7 +8,6 @@ use super::{
     activity_row_type, activity_state, activity_window, detail, granted_json,
     require_type, write_activity, ITEM_ENUM, TABLE,
 };
-use crate::grant::grant_activity_rewards;
 use dtnext_rules_core::prelude::*;
 
 pub(crate) const ID: &str = "act1mainss";
@@ -206,11 +206,10 @@ fn reward_cycle(package: &Package, config: dtnext_data::Record<'_>) -> RuleResul
 
 pub(super) fn claim(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'_>,
     count: i64,
 ) -> RuleResult<Map<String, Value>> {
+    let Event { package, now, id } = event;
     require_type(package, id, TYPE)?;
     RuleError::reject_if(id != ID, "未知战备物资活动")?;
     activity_window(package, id, now)?;
@@ -240,7 +239,7 @@ pub(super) fn claim(
         }
         // 2024 国服活动文案 ConstData.RewApDesc 记载 05-27 03:59，表内没有独立的到期字段。
         let expiries = json!({"ap_supply_lt_010": 1716753599_i64});
-        let items = grant_activity_rewards(state, package, now, id, &rewards, Some(&expiries))?;
+        let items = event.grant(state, &rewards, Some(&expiries))?;
         activity.insert("unconfirmedPoints".into(), json!(points - count * step));
         activity.insert(
             "nextRewardIndex".into(),

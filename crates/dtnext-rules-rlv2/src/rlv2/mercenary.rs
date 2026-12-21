@@ -30,8 +30,7 @@ pub(super) fn goods(
     generation: i64,
     discounted_slots: bool,
 ) -> Vec<Value> {
-    let predefined = pkg
-        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    let predefined = pkg.rogue_root()
         .and_then(|root| root.table("Constant"))
         .and_then(|constant| constant.list("PredefinedChars"));
     let special: BTreeMap<&str, i64> = dtnext_data::record::key_values(predefined)
@@ -164,13 +163,7 @@ pub(super) fn record_squad(state: &mut PlayerState, squad: &Value) -> RuleResult
     let mut selected = Vec::new();
     for slot in squad["slots"].array_items()
     {
-        let Some(inst) = slot["charInstId"]
-            .as_i64()
-            .filter(|n| *n > 0)
-            .map(|n| n.to_string())
-        else {
-            continue;
-        };
+        let inst = some_or!(slot["charInstId"].as_i64().filter(|n| *n > 0).map(|n| n.to_string()), continue);
         if !selected.contains(&inst)
             && state
                 .get(&["rlv2", "current", "troop", "chars", &inst, "type"])

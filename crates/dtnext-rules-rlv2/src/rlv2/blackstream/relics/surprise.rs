@@ -21,7 +21,7 @@ pub(in crate::rlv2) fn enter(
     instance: &str,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     let seq = next_event_index(state)?;
     let mut player = current["player"].take();
     let mut event = crate::rlv2::choice::chain_scene_event(

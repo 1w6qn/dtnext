@@ -45,9 +45,7 @@ pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> RuleRes
     {
         return Ok(());
     }
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Ok(());
-    };
+    let current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     let brief = &current["record"]["brief"];
     let ending = (brief["success"].as_i64() == Some(1))
         .then(|| brief["ending"].as_str())
@@ -66,7 +64,7 @@ pub(in crate::rlv2) fn tasks(
     current: &Value,
     ending: Option<&str>,
 ) -> RuleResult<Value> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("深入探索内容缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("深入探索内容缺失")?;
     let predefined = current["game"]["predefined"].str_or_empty();
     let challenge = detail.dict_record("Challenges", predefined).or_bad_request("深入探索条目无效")?;
     let missions = challenge.records("ChallengeTasks").filter_map(|row| row.table("Value"))
@@ -203,9 +201,7 @@ fn distribute_duels(floor: i64) -> Option<&'static [i64]> {
 
 fn rewrite_columns(columns: &mut Vec<Vec<Value>>, challenge: i64, floor: i64) -> bool {
     if challenge == 5 {
-        let Some(pattern) = distribute_duels(floor) else {
-            return false;
-        };
+        let pattern = some_or!(distribute_duels(floor), return false);
         if floor == 5 && columns.len() > pattern.len() {
             columns.remove(4);
         }
@@ -266,12 +262,8 @@ pub(in crate::rlv2) fn configure_floor(
     let Some(challenge @ (1 | 3..=6)) = id(current) else {
         return;
     };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
-    };
-    let Some(nodes) = generated["nodes"].as_object_mut() else {
-        return;
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return);
+    let nodes = some_or!(generated["nodes"].as_object_mut(), return);
     if challenge == 1 && (1..=5).contains(&floor) {
         for (index, node) in nodes {
             let kind = node["type"].i64_or_zero();
@@ -375,7 +367,7 @@ pub(in crate::rlv2) fn after_node(
         _ => &[],
     };
     if !items.is_empty() {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题内容")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("缺少萨卡兹主题内容")?;
         for &(id, count) in items {
             grant_reward_item(
                 state,
@@ -432,7 +424,7 @@ pub(in crate::rlv2) fn battle_boxes(current: &Value, pkg: &Package, stage: &str,
     if id(current) != Some(12) {
         return json!({});
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
+    let Some(detail) = pkg.rogue_detail(THEME) else {
         return json!({});
     };
     if !detail.dict_record("Stages", stage).and_then(|row| row.list("BoxProb"))

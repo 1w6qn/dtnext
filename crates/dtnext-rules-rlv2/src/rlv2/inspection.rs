@@ -257,9 +257,7 @@ pub fn project(current: &Value) -> Value {
                         limited = true;
                         break;
                     }
-                    let Some((x, y)) = position(&node["pos"]) else {
-                        continue;
-                    };
+                    let (x, y) = some_or!(position(&node["pos"]), continue);
                     let here = current_zone == Some(key) && current_pos == Some((x, y));
                     let seen = here || visited.contains(&(key, (x, y)));
                     let fog = node["visibility"].i64_or_zero();

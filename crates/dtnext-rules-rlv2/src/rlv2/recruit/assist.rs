@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
@@ -35,15 +36,11 @@ pub fn get_ticket_assist_list(
         return Ok(());
     };
     let detail = common::theme_detail(pkg, &theme)?;
-    let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
-        return Ok(());
-    };
+    let info = some_or!(recruit_ticket_info(&detail, &ticket_id), return Ok(()));
     if !ticket_professions(pkg, &info).contains(&profession) {
         return Ok(());
     }
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(());
-    };
+    let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     let Some(mut ticket) = current
         .get("inventory")
         .and_then(|value| value.get("recruit"))
@@ -77,24 +74,18 @@ pub fn get_ticket_assist_list(
     let mut limited_direct_options = Vec::new();
     let revision = crate::rlv2::recruit_effects::hope_pricing_revision(state);
     for orig in profiles {
-        let Some(uid) = orig.field_str("uid") else {
-            continue;
-        };
+        let uid = some_or!(orig.field_str("uid"), continue);
         let list = if orig["isStarFriend"].as_bool() == Some(true) {
             &mut stars
         } else {
             &mut normal
         };
-        let Some(slots) = orig["assistCharList"].as_array() else {
-            continue;
-        };
+        let slots = some_or!(orig["assistCharList"].as_array(), continue);
         for (slot, source) in slots.iter().enumerate() {
             if list.len() >= limit {
                 break;
             }
-            let Some(char_id) = source["charId"].as_str() else {
-                continue;
-            };
+            let char_id = some_or!(source["charId"].as_str(), continue);
             if used.contains(char_id) {
                 continue;
             }
@@ -296,15 +287,9 @@ fn recruit_assist_char_inner(
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
-    let Some(mut inventory) = current.get("inventory").cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
-    let Some(mut recruit) = inventory.field_object("recruit").cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
-    let Some(mut ticket) = recruit.get(ticket_index).cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
+    let mut inventory = some_or!(current.get("inventory").cloned(), return Ok(RecruitOutcome::empty()));
+    let mut recruit = some_or!(inventory.field_object("recruit").cloned(), return Ok(RecruitOutcome::empty()));
+    let mut ticket = some_or!(recruit.get(ticket_index).cloned(), return Ok(RecruitOutcome::empty()));
     if ticket.field_i64("state") == Some(2) {
         let result = ticket.get("result").cloned().unwrap_or(Value::Null);
         return Ok(if result.is_null() {
@@ -323,9 +308,7 @@ fn recruit_assist_char_inner(
         return Ok(RecruitOutcome::empty());
     }
     let ticket_id = ticket.field_str("id").unwrap_or_default();
-    let Some(info) = recruit_ticket_info(&detail, ticket_id) else {
-        return Ok(RecruitOutcome::empty());
-    };
+    let info = some_or!(recruit_ticket_info(&detail, ticket_id), return Ok(RecruitOutcome::empty()));
     if !ticket_professions(pkg, &info).contains(&profession) {
         return Ok(RecruitOutcome::empty());
     }
@@ -348,9 +331,7 @@ fn recruit_assist_char_inner(
     else {
         return Ok(RecruitOutcome::empty());
     };
-    let Some(mut result) = cached.get("recruit").cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
+    let mut result = some_or!(cached.get("recruit").cloned(), return Ok(RecruitOutcome::empty()));
     let matching_profession = if crate::rlv2::recruit_effects::hope_pricing_revision(state) >= 3
         && assist_char_id == AMIYA
     {

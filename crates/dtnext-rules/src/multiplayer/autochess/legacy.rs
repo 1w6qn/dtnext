@@ -317,13 +317,9 @@ fn update_bands(
     }
     if let Some(bands) = season["bandDataListDict"].as_object() {
         for id in bands.keys() {
-            let Some(unlock) = band_unlock(id) else {
-                continue;
-            };
+            let unlock = some_or!(band_unlock(id), continue);
             let path = state_path(activity, &["band", id]);
-            let Some(mut band) = state.get(&path) else {
-                continue;
-            };
+            let mut band = some_or!(state.get(&path), continue);
             if band["state"] != 0 {
                 continue;
             }
@@ -548,9 +544,7 @@ pub(super) fn update_missions(
         &load()
     };
     for mission in missions {
-        let Some(target) = mission_target(mission, activity) else {
-            continue;
-        };
+        let target = some_or!(mission_target(mission, activity), continue);
         let path = mission_path(&mission.id);
         let saved = state.get(&path).unwrap_or_default();
         if saved["state"] == MISSION_STATE_CLAIMED {
@@ -663,14 +657,10 @@ pub(crate) fn confirm_missions(
     if !rewarding || !state.contains(&state_path(activity, &[])) {
         return Ok(out);
     }
-    let Some((group, missions)) = activity_missions(package, activity) else {
-        return Ok(out);
-    };
+    let (group, missions) = some_or!(activity_missions(package, activity), return Ok(out));
     let mut next = state.fork();
     for mission in &missions {
-        let Some(mut node) = claimable_node(&mut next, activity, mission, &claim) else {
-            continue;
-        };
+        let mut node = some_or!(claimable_node(&mut next, activity, mission, &claim), continue);
         let path = mission_path(&mission.id);
         for reward in &mission.rewards {
             if reward.item_type == "ACTIVITY_ITEM" && reward.id == format!("{activity}_token_chess")

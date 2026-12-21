@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::activity::boss_rush::{fixed_team_chars, rewarding, season, TYPE as ACTIVITY};
 use dtnext_rules_core::character::{record_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
@@ -46,9 +47,7 @@ fn update_missions(
     if !state.contains(&["activity", ACTIVITY, activity_id]) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, activity_id) else {
-        return Ok(());
-    };
+    let (group, missions) = some_or!(activity_missions(pkg, activity_id), return Ok(()));
     if !group_unlocked(state, &group) {
         return Ok(());
     }
@@ -204,9 +203,7 @@ fn character<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
 }
 
 fn has_power(pkg: &Package, char_id: &str, wanted: &str) -> bool {
-    let Some(row) = character(pkg, char_id) else {
-        return false;
-    };
+    let row = some_or!(character(pkg, char_id), return false);
     let matches = |record: &Record<'_>| {
         power_ids_of(record)
             .iter()
@@ -337,9 +334,7 @@ fn wave_participation(stats: &Value, wave_count: i64, all_waves: bool) -> i64 {
         else {
             continue;
         };
-        let Some((char_id, wave)) = detail.split_once(',') else {
-            continue;
-        };
+        let (char_id, wave) = some_or!(detail.split_once(','), continue);
         if let Ok(wave) = wave.parse::<i64>() {
             if !char_id.starts_with("char_") || !(1..=max_wave).contains(&wave) {
                 continue;
@@ -365,9 +360,7 @@ pub(super) fn confirm_mission(
     if !state.contains(&["activity", ACTIVITY, activity_id]) {
         return Ok(());
     }
-    let Some(season) = season(pkg, activity_id).filter(|season| season.rewarding(now)) else {
-        return Ok(());
-    };
+    let season = some_or!(season(pkg, activity_id).filter(|season| season.rewarding(now)), return Ok(()));
     if !activity_reward_window_open(state, pkg, now, meta, group) {
         return Ok(());
     }

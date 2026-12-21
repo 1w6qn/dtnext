@@ -114,20 +114,14 @@ pub(super) fn convert_rewards(
     if shop_id != RERUN {
         return Ok(());
     }
-    let Some(package) = package else {
-        return Ok(());
-    };
-    let Some(entries) = super::replication_entries(package, "act13sre") else {
-        return Ok(());
-    };
+    let package = some_or!(package, return Ok(()));
+    let entries = some_or!(super::replication_entries(package, "act13sre"), return Ok(()));
     let mut converted = Vec::new();
     for reward in rewards
         .iter_mut()
         .filter(|reward| reward.item_type == "FURN")
     {
-        let Some((row, item)) = super::matching_replication_items(entries, &reward.id).next() else {
-            continue;
-        };
+        let (row, item) = some_or!(super::matching_replication_items(entries, &reward.id).next(), continue);
         let cap = item.i64_or_zero("Count");
         if cap <= 0 {
             continue;
@@ -158,12 +152,8 @@ pub(super) fn convert_rewards(
 }
 
 fn original_purchases(state: &mut PlayerState, shop: Option<&Value>, item_id: &str) -> i64 {
-    let Some(entry) = state.get(&[super::ROOT, ORIGINAL]) else {
-        return 0;
-    };
-    let Some(entry) = entry.as_object() else {
-        return 0;
-    };
+    let entry = some_or!(state.get(&[super::ROOT, ORIGINAL]), return 0);
+    let entry = some_or!(entry.as_object(), return 0);
     shop.and_then(|shop| shop["shopGroup"].as_object())
         .into_iter()
         .flat_map(|groups| groups.values())

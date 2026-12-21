@@ -1,11 +1,11 @@
 //! 关卡池依赖 Stages 的内容包顺序。官服抓包中跨列边的纵向距离可大于一格。
 //! 后期主题 rogue_4 到 rogue_6 的布局和权重缺少足量官服样本。
 
+use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use super::content::stage_pool;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
-use super::{RLV2_DETAILS, RLV2_TABLE};
 
 mod castle;
 mod config;
@@ -85,7 +85,7 @@ pub(crate) fn generate_zone(
     if zone < 1 {
         return Err(RuleError::bad_request(format!("非法层号：{zone}")));
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
+    let Some(detail) = pkg.rogue_detail(theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     let max_zone = max_zone(theme)

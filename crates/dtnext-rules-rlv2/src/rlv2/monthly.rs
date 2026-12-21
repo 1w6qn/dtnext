@@ -6,17 +6,17 @@ const JIYUAN: &str = "rogue_5";
 const RL04: &str = "rogue_4";
 
 fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
-    pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
+    pkg.rogue_detail(theme)
 }
 
 fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
-    pkg.record(RLV2_TABLE, "Topics", theme)?
+    pkg.rogue_topic(theme)?
         .i64("FullStoredTime")
         .filter(|&t| t > 0)
 }
 
 fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -> Option<&'a str> {
-    let start = pkg.record(RLV2_TABLE, "Topics", theme)?.i64("StartTime")?;
+    let start = pkg.rogue_topic(theme)?.i64("StartTime")?;
     if now < start || stored_at(pkg, theme).is_some_and(|end| now >= end) {
         return None;
     }
@@ -86,9 +86,7 @@ fn current_period(
     theme: &str,
     mission: &Value,
 ) -> RuleResult<Option<Value>> {
-    let Some(update) = update_id(pkg, detail, theme, now) else {
-        return Ok(None);
-    };
+    let update = some_or!(update_id(pkg, detail, theme, now), return Ok(None));
     if mission["updateId"].as_str() == Some(update)
         && mission["list"]
             .as_array()
@@ -107,9 +105,7 @@ pub(super) fn initialise_missions(state: &mut PlayerState, pkg: &Package, now: i
 pub(super) fn initialise_theme_missions(
     state: &mut PlayerState, pkg: &Package, theme: &str, now: i64,
 ) -> RuleResult {
-    let Some(detail) = detail(pkg, theme) else {
-        return Ok(());
-    };
+    let detail = some_or!(detail(pkg, theme), return Ok(()));
     let path = ["rlv2", "outer", theme, "mission"];
     let mission = state.get(&path).unwrap_or(Value::Null);
     let updated = current_period(pkg, &detail, now, theme, &mission)?;
@@ -134,27 +130,18 @@ pub fn refresh_month_mission(
     if !super::common::topic_open(state, pkg, theme, now) {
         return Ok(false);
     }
-    let Some(detail) = detail(pkg, theme) else {
-        return Ok(false);
-    };
+    let detail = some_or!(detail(pkg, theme), return Ok(false));
     let path = ["rlv2", "outer", theme, "mission"];
     let original = state.get(&path).unwrap_or(Value::Null);
-    let Some(mut mission) = current_period(pkg, &detail, now, theme, &original)? else {
-        return Ok(false);
-    };
+    let mut mission = some_or!(current_period(pkg, &detail, now, theme, &original)?, return Ok(false));
     if original != mission {
         state.set_value(&path, mission)?;
         return Ok(true);
     }
     let refresh = mission["refresh"].i64_or_zero();
-    let Some(rows) = mission["list"].as_array_mut() else {
-        return Ok(false);
-    };
-    let Some(i) = usize::try_from(index).ok().filter(|&i| i < rows.len()) else {
-        return Ok(false);
-    };
-    let Some(refresh_limit) = pkg
-        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    let rows = some_or!(mission["list"].as_array_mut(), return Ok(false));
+    let i = some_or!(usize::try_from(index).ok().filter(|&i| i < rows.len()), return Ok(false));
+    let Some(refresh_limit) = pkg.rogue_root()
         .and_then(|root| root.table("Constant"))
         .and_then(|constant| constant.i64("MonthlyTaskManualRefreshLimit"))
         .filter(|&limit| limit > 0)
@@ -175,9 +162,7 @@ pub fn refresh_month_mission(
         .filter_map(|row| row["mission"]["id"].as_str().map(str::to_owned))
         .collect();
     let mut rng = SeededRng::new(seed(now, theme, &format!("mission|{index}|{refresh}")));
-    let Some(slot) = draw_task(&detail, class, &excluded, &mut rng) else {
-        return Ok(false);
-    };
+    let slot = some_or!(draw_task(&detail, class, &excluded, &mut rng), return Ok(false));
     rows[i] = slot;
     mission["refresh"] = json!(refresh + 1);
     state.set_value(&path, mission)?;
@@ -263,9 +248,7 @@ pub(crate) fn settle_missions(
     won: bool,
     available: i64,
 ) -> RuleResult<i64> {
-    let Some(detail) = detail(pkg, theme) else {
-        return Ok(0);
-    };
+    let detail = some_or!(detail(pkg, theme), return Ok(0));
     let Some(mut mission) = current_period(pkg, &detail, now, theme, &outer["mission"])? else {
         if theme != RL04 {
             outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
@@ -282,12 +265,8 @@ pub(crate) fn settle_missions(
             if mission_complete(task, theme) {
                 continue;
             }
-            let Some(row) = task["id"].as_str().and_then(|id| rows.get(id)) else {
-                continue;
-            };
-            let Some(progress) = task_progress(state, row, theme, record, won).filter(|&n| n > 0) else {
-                continue;
-            };
+            let row = some_or!(task["id"].as_str().and_then(|id| rows.get(id)), continue);
+            let progress = some_or!(task_progress(state, row, theme, record, won).filter(|&n| n > 0), continue);
             let target = task["target"].as_i64().unwrap_or(i64::MAX);
             let value = task["value"].i64_or_zero()
                 .saturating_add(progress)
@@ -325,7 +304,7 @@ pub(super) fn narrator<'a>(
 pub(super) fn monthly_character<'a>(
     pkg: &'a Package, detail: &Record<'a>, theme: &str, id: &str, now: i64,
 ) -> Option<&'a str> {
-    let topic = pkg.record(RLV2_TABLE, "Topics", theme)?;
+    let topic = pkg.rogue_topic(theme)?;
     if now < topic.i64("StartTime")? {
         return None;
     }
@@ -367,15 +346,9 @@ pub(crate) fn settle_practitioner(
     points: i64,
     cap: i64,
 ) -> RuleResult<Option<Value>> {
-    let Some(detail) = detail(pkg, theme) else {
-        return Ok(None);
-    };
-    let Some(row) = month_squad(&detail, id) else {
-        return Ok(None);
-    };
-    let Some(char_id) = monthly_character(pkg, &detail, theme, id, start) else {
-        return Ok(None);
-    };
+    let detail = some_or!(detail(pkg, theme), return Ok(None));
+    let row = some_or!(month_squad(&detail, id), return Ok(None));
+    let char_id = some_or!(monthly_character(pkg, &detail, theme, id, start), return Ok(None));
     let tmpl_id = row.list("TeamChars").and_then(|chars| chars.table(0)).and_then(|character| character.str("TeamTmplId"));
     let (kind, target_id) = practitioner_task(char_id, tmpl_id);
     let target = if matches!(char_id, "char_2023_ling" | "char_2024_chyue") { 20 } else { 10 };

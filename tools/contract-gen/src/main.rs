@@ -1,11 +1,12 @@
-mod contract;
 mod type_map;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
-use contract::Contracts;
+use contract_gen::Contracts;
+
+const OUTPUT: &str = "crates/dtnext-contract/src/generated.rs";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -18,7 +19,8 @@ struct Args {
     command: Option<Command>,
     #[arg(long, default_value = "contracts/endpoints.json")]
     manifest: PathBuf,
-    #[arg(long, default_value = "crates/dtnext-contract/src/generated.rs")]
+    /// 默认更新仓库入口与校验摘要。指定其他输出路径时导出完整 Rust 源码。
+    #[arg(long, default_value = OUTPUT)]
     out: PathBuf,
     /// 客户端 ServiceCode 面清单：用于路径校验与覆盖率报告。
     #[arg(long, default_value = "contracts/service-codes.json")]
@@ -71,7 +73,18 @@ fn main_inner() -> Result<()> {
         return Ok(());
     }
 
-    write_or_check(&args.out, &contracts.render(), args.check)?;
+    let source = if args.out == Path::new(OUTPUT)
+        && args.manifest == Path::new("contracts/endpoints.json")
+        && args.surface == Path::new("contracts/service-codes.json")
+        && args.type_map == Path::new("contracts/type-map.json")
+        && args.errors == Path::new("contracts/errors.json")
+        && args.results == Path::new("contracts/results.json")
+    {
+        contracts.entry()
+    } else {
+        contracts.render()
+    };
+    write_or_check(&args.out, &source, args.check)?;
     if args.check {
         println!("contract-gen: up to date ({})", contracts.summary());
     } else {

@@ -81,9 +81,7 @@ impl SideStory {
     }
 
     pub fn grant(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-        let Some(entry) = STORIES.iter().find(|entry| entry.wallet.token == reward.id) else {
-            return Ok(false);
-        };
+        let entry = some_or!(STORIES.iter().find(|entry| entry.wallet.token == reward.id), return Ok(false));
         entry.wallet.credit(state, reward.count)?;
         Ok(true)
     }

@@ -9,9 +9,17 @@ use dtnext_rules_core::prelude::*;
 
 pub use content::Content;
 
-const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
 use super::sandbox::{flag, list, number, root_defaults, PARTITION};
+
+const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
 const TEMPLATE: &str = "SANDBOX_V2";
+
+fn array_mut(value: &mut Value) -> &mut Vec<Value> {
+    if !value.is_array() {
+        *value = json!([]);
+    }
+    value.as_array_mut().expect("array was initialized")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {

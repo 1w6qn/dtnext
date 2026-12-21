@@ -12,9 +12,7 @@ pub(super) const BUCKET: &str = "GUIDE_V3";
 const POINT_TYPE: &str = "OPEN_SERVER_CREDIT";
 
 fn records<'a>(data: Record<'a>, field: &str) -> Vec<Record<'a>> {
-    let Some(entries) = data.list(field) else {
-        return Vec::new();
-    };
+    let entries = some_or!(data.list(field), return Vec::new());
     let mut records: Vec<_> = entries.records()
         .filter_map(|item| item.table("Value"))
         .collect();
@@ -83,9 +81,7 @@ fn number_after(description: &str, term: &str) -> Option<i64> {
 }
 
 fn character_done(state: &mut PlayerState, package: &Package, description: &str) -> bool {
-    let Some(count) = number_after(description, "任意") else {
-        return false;
-    };
+    let count = some_or!(number_after(description, "任意"), return false);
     let rank = number_after(description, "Rank");
     let phase = description.rsplit_once("精英").and_then(|(_, tail)| {
         let (phase, level) = tail.split_once("阶段")?;
@@ -93,9 +89,7 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
         Some((phase.parse::<i64>().ok()?, level.parse::<i64>().ok()?))
     });
     let base_level = number_after(description, "等级提升至");
-    let Some(chars) = state.object_rows(&["troop", "chars"]) else {
-        return false;
-    };
+    let chars = some_or!(state.object_rows(&["troop", "chars"]), return false);
     if chars.len() < count as usize {
         return false;
     }
@@ -135,9 +129,7 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
 fn resource_done(state: &mut PlayerState, package: &Package, description: &str) -> bool {
     let chip_stage = description.contains("芯片关");
     let difficulty = number_after(description, "难度");
-    let Some(mut stages) = state.object_rows(&["dungeon", "stages"]) else {
-        return false;
-    };
+    let mut stages = some_or!(state.object_rows(&["dungeon", "stages"]), return false);
     stages.any(|(id, row)| {
         let matching = if chip_stage {
             id.starts_with("pro_")
@@ -240,9 +232,7 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
                 .is_some_and(|current| current >= level)
         }),
         1 if description.contains("突袭模式") => {
-            let Some(mut stages) = state.object_rows(&["dungeon", "stages"]) else {
-                return false;
-            };
+            let mut stages = some_or!(state.object_rows(&["dungeon", "stages"]), return false);
             stages.any(|(id, row)| {
                 id.starts_with("main_00-")
                     && id.ends_with("#f#")
@@ -260,9 +250,7 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
 }
 
 pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
-    let Some(data) = v3::available_data(state, package, now) else {
-        return Ok(0);
-    };
+    let data = some_or!(v3::available_data(state, package, now), return Ok(0));
     let guide = package.cached_projection(|| GuideData::load(data));
     let mut touched = 0;
     let mut group_open = true;
@@ -322,9 +310,7 @@ pub(super) fn confirm(
         return Ok(());
     };
     refresh(state, package, now)?;
-    let Some(node) = state.get(&["mission", "missions", BUCKET, id]) else {
-        return Ok(());
-    };
+    let node = some_or!(state.get(&["mission", "missions", BUCKET, id]), return Ok(()));
     if node.field_i64("state") != Some(MISSION_STATE_ACTIVE)
         || node.pointer("/progress/0/value").and_then(Value::as_i64) != Some(1)
     {

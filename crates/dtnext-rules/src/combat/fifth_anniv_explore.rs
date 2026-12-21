@@ -217,9 +217,7 @@ fn values(row: &Record<'_>, name: &str) -> AbilityValues {
 }
 
 fn load(state: &mut PlayerState) -> RuleResult<Explore> {
-    let Some(data) = state.get(PATH).filter(|data| !data.is_null()) else {
-        return Ok(Explore::default());
-    };
+    let data = some_or!(state.get(PATH).filter(|data| !data.is_null()), return Ok(Explore::default()));
     serde_json::from_value(data)
         .map_err(|err| RuleError::internal(format!("隐秘战线存档无效：{err}")))
 }
@@ -283,9 +281,7 @@ fn refresh_explore(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(content) = Content::read(package) else {
-        return Ok(());
-    };
+    let content = some_or!(Content::read(package), return Ok(()));
     let chapter_ready = year5::chapter_ready(state, package, now);
     let mut explore = load(state)?;
     if refresh_explore(&mut explore, state, &content, chapter_ready)? {
@@ -295,9 +291,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
 }
 
 pub fn completed_missions(state: &mut PlayerState, package: &Package) -> usize {
-    let Some(content) = Content::read(package) else {
-        return 0;
-    };
+    let content = some_or!(Content::read(package), return 0);
     let Ok(explore) = load(state) else { return 0 };
     content
         .missions
@@ -622,9 +616,7 @@ fn advance_missions(outer: &mut Outer, content: &Content<'_>, update: Progress<'
         if mission.complete() || mission.state == CLAIMED {
             continue;
         }
-        let Some(row) = content.missions.get(id) else {
-            continue;
-        };
+        let row = some_or!(content.missions.get(id), continue);
         let args = || str_list(row, "Param");
         let increment = match (row.str("Template"), &update) {
             (Some("FinishEventNTimes"), Progress::Event(_))
@@ -667,9 +659,7 @@ fn select_event(
     let game = explore
         .game
         .as_mut().or_bad_request("隐秘战线尚未开始")?;
-    if game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Event {
-        return Err(RuleError::bad_request("当前不是隐秘战线事件决策"));
-    }
+    RuleError::reject_if(game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Event, "当前不是隐秘战线事件决策")?;
     let choice = game
         .node
         .event
@@ -737,9 +727,7 @@ fn select_target(
     let game = explore
         .game
         .as_mut().or_bad_request("隐秘战线尚未开始")?;
-    if game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Check {
-        return Err(RuleError::bad_request("当前不是隐秘战线危机决策"));
-    }
+    RuleError::reject_if(game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Check, "当前不是隐秘战线危机决策")?;
     let target_id = game
         .state
         .targets
@@ -806,9 +794,7 @@ fn next_stage(
 }
 
 fn settle(explore: &mut Explore, content: &Content<'_>) -> RuleResult {
-    let Some(game) = explore.game.take() else {
-        return Ok(());
-    };
+    let game = some_or!(explore.game.take(), return Ok(()));
     let success = match game.state.state {
         Phase::Win => true,
         Phase::Fail => false,
@@ -868,9 +854,7 @@ fn claim(
         let row = content
             .missions
             .get(id).or_bad_request("战线任务不存在")?;
-        let Some(mission) = outer.mission.get(id) else {
-            continue;
-        };
+        let mission = some_or!(outer.mission.get(id), continue);
         if mission.state == CLAIMED || !mission.complete() || !claimed.insert(id) {
             continue;
         }

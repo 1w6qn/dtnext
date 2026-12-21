@@ -94,18 +94,10 @@ pub(super) fn freeze_caerula_tactical_upgrades(
             .values()
             .filter(|char| char["evolvePhase"].as_i64() == Some(2))
         {
-            let Some(id) = char["charId"].as_str() else {
-                continue;
-            };
-            let Some(operator) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id) else {
-                continue;
-            };
-            let Some(rarity) = operator.i64("Rarity") else {
-                continue;
-            };
-            let Some(profession) = record_profession(pkg, &operator) else {
-                continue;
-            };
+            let id = some_or!(char["charId"].as_str(), continue);
+            let operator = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id), continue);
+            let rarity = some_or!(operator.i64("Rarity"), continue);
+            let profession = some_or!(record_profession(pkg, &operator), continue);
             roster
                 .entry((rarity + 1, profession.to_owned()))
                 .or_default()
@@ -127,13 +119,9 @@ pub(super) fn freeze_caerula_tactical_upgrades(
     {
         let rarity = integer(&buff, "rarity");
         let count = integer(&buff, "count").max(0) as usize;
-        let Some(professions) = buff.text("profession") else {
-            continue;
-        };
+        let professions = some_or!(buff.text("profession"), continue);
         for profession in professions.split(',').map(str::trim) {
-            let Some(pool) = pools.get_mut(&(rarity, profession.to_owned())) else {
-                continue;
-            };
+            let pool = some_or!(pools.get_mut(&(rarity, profession.to_owned())), continue);
             let selected: Vec<_> = (0..count.min(pool.len()))
                 .map(|_| {
                     let index = rng_below(&mut rng, pool.len());
@@ -187,9 +175,7 @@ pub(super) fn candidate_effects(
     limited_direct_used: i64,
     excluded_once_slots: &[String],
 ) -> CandidateEffects {
-    let Some(theme) = current["game"]["theme"].as_str() else {
-        return CandidateEffects::default();
-    };
+    let theme = some_or!(current["game"]["theme"].as_str(), return CandidateEffects::default());
     let Some(operator) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return CandidateEffects::default();
     };
@@ -198,10 +184,7 @@ pub(super) fn candidate_effects(
     let rarity_name = rarity.and_then(|value| pkg.enum_name(RARITY_ENUM, value));
     let profession = record_profession(pkg, &operator);
     let sub_profession = operator.str("SubProfessionId");
-    let Some(relics) = current["inventory"]["relic"].as_object()
-    else {
-        return CandidateEffects::default();
-    };
+    let relics = some_or!(current["inventory"]["relic"].as_object(), return CandidateEffects::default());
 
     let mut slots: Vec<_> = relics.iter().collect();
     slots.sort_by(|left, right| left.0.cmp(right.0));
@@ -223,15 +206,11 @@ pub(super) fn candidate_effects(
         if instance.field_bool("used") == Some(true) {
             continue;
         }
-        let Some(relic_id) = instance.field_str("id") else {
-            continue;
-        };
+        let relic_id = some_or!(instance.field_str("id"), continue);
         if !relic_id.starts_with(theme) {
             continue;
         }
-        let Some(buffs) = relic_buffs(pkg, theme, relic_id) else {
-            continue;
-        };
+        let buffs = some_or!(relic_buffs(pkg, theme, relic_id), continue);
 
         for buff in &buffs {
             let base_matches = matches_operator(buff, rarity, rarity_name, profession, sub_profession);
@@ -376,19 +355,13 @@ fn contains_value(values: &str, expected: &str) -> bool {
 }
 
 fn zone_matches(buff: &RelicBuff, zone_id: Option<&str>) -> bool {
-    let Some(zones) = buff.text("zone_list") else {
-        return false;
-    };
+    let zones = some_or!(buff.text("zone_list"), return false);
     zone_id.is_some_and(|zone| contains_value(&zones, zone))
 }
 
 fn dynamic_update_matches(buff: &RelicBuff, profession: Option<&str>) -> bool {
-    let Some(key) = buff.text("key") else {
-        return false;
-    };
-    let Some(target) = key.strip_prefix("recruit_upgrade_") else {
-        return false;
-    };
+    let key = some_or!(buff.text("key"), return false);
+    let target = some_or!(key.strip_prefix("recruit_upgrade_"), return false);
     buff.num("value").is_some_and(|value| value > 0.0)
         && profession.is_some_and(|name| name.eq_ignore_ascii_case(target))
 }
@@ -398,9 +371,7 @@ fn has_candidate_count(buff: &RelicBuff) -> bool {
 }
 
 fn roll_chance(rng: &mut SeededRng, buff: &RelicBuff) -> bool {
-    let Some(probability) = buff.num("pr") else {
-        return false;
-    };
+    let probability = some_or!(buff.num("pr"), return false);
     rng_chance(rng, probability.clamp(0.0, 1.0))
 }
 

@@ -119,7 +119,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     set_event_seq(state, next_seq)?;
     super::sarkaz_challenge::update(state, pkg)?;
     if theme == "rogue_5" {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("界园内容包缺失")?;
+        let detail = pkg.rogue_detail(&theme).or_internal("界园内容包缺失")?;
         let mut current = common::require_current(state)?;
         run_counter_add(state, &["enteredZones", "zone_1"], 1);
         super::jiyuan_progress::record_month_floor(state, pkg, &current, 1)?;
@@ -147,9 +147,7 @@ pub fn confirm_predict(state: &mut PlayerState) -> RuleResult {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
     let mut pending = common::pending_events(&player);
-    if pending.first().and_then(|event| event["type"].as_str()) != Some("PREDICT") {
-        return Err(RuleError::bad_request("当前没有待确认的预测"));
-    }
+    RuleError::reject_if(pending.first().and_then(|event| event["type"].as_str()) != Some("PREDICT"), "当前没有待确认的预测")?;
     pending.remove(0);
     player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
     player["pending"] = Value::Array(pending);
@@ -195,9 +193,7 @@ fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) ->
     let mut pool = Vec::new();
     let stages = detail.list("Stages")?;
     for i in 0..stages.len() {
-        let Some(stage) = stages.table(i).and_then(|row| row.str("Key")) else {
-            continue;
-        };
+        let stage = some_or!(stages.table(i).and_then(|row| row.str("Key")), continue);
         if stage.starts_with(&prefix) {
             pool.push(stage.to_string());
         }
@@ -222,47 +218,31 @@ pub fn reroll_node(
     if theme != "rogue_4" || node_index.is_empty() {
         return Ok(false);
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Ok(false);
-    };
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Ok(false);
-    };
-    let Some(player) = current.get("player") else {
-        return Ok(false);
-    };
+    let detail = some_or!(pkg.rogue_detail(&theme), return Ok(false));
+    let current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
+    let player = some_or!(current.get("player"), return Ok(false));
     if player.field_str("state") != Some("WAIT_MOVE")
         || player.field_array("pending")
             .is_some_and(|pending| !pending.is_empty())
     {
         return Ok(false);
     }
-    let Some(zone) = player["cursor"]["zone"].as_i64() else {
-        return Ok(false);
-    };
-    let Some(zones) = current["map"]["zones"].as_object() else {
-        return Ok(false);
-    };
+    let zone = some_or!(player["cursor"]["zone"].as_i64(), return Ok(false));
+    let zones = some_or!(current["map"]["zones"].as_object(), return Ok(false));
     let Some((zone_key, map_zone)) = zones.iter().find(|(key, value)| {
         key.as_str() == zone.to_string() || value.field_i64("index") == Some(zone)
     }) else {
         return Ok(false);
     };
-    let Some(zone_id) = map_zone.field_str("id") else {
-        return Ok(false);
-    };
+    let zone_id = some_or!(map_zone.field_str("id"), return Ok(false));
     let Some(mut node) = map_zone.pointer(&format!("/nodes/{node_index}")).cloned() else {
         return Ok(false);
     };
-    let Some(current_type) = node.field_i64("type") else {
-        return Ok(false);
-    };
+    let current_type = some_or!(node.field_i64("type"), return Ok(false));
     if matches!(current_type, 4 | 8_192 | 32_768 | 65_536 | 131_072) || node["fts"].is_i64() {
         return Ok(false);
     }
-    let Some(refresh) = node.field_object("refresh") else {
-        return Ok(false);
-    };
+    let refresh = some_or!(node.field_object("refresh"), return Ok(false));
     let used_count = refresh.field_i64("usedCount")
         .unwrap_or(0)
         .max(0);
@@ -402,11 +382,11 @@ pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: 
     match current_theme(state).as_deref() {
         Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
         Some("rogue_2" | "rogue_3" | "rogue_5" | super::sarkaz_mechanics::THEME) => {
-            let mut candidate = state.fork();
-            move_to_event(&mut candidate, pkg, now, to)?;
-            super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-            *state = candidate;
-            Ok(())
+            state.try_update(|candidate| {
+                move_to_event(candidate, pkg, now, to)?;
+                super::sami_modes::refresh_investigation_tasks(candidate, pkg)?;
+                Ok(())
+            })
         }
         _ => move_to_event(state, pkg, now, to),
     }
@@ -512,9 +492,7 @@ pub(super) fn move_to_event(
     let module_before_move = current.get("module").cloned();
     if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_mechanics::check_move(&current)?;
-        if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
-            return Err(RuleError::bad_request("请先确认派遣干员归队"));
-        }
+        RuleError::reject_if(current["troop"]["hasExpeditionReturn"].as_bool() == Some(true), "请先确认派遣干员归队")?;
     }
     // 锁路扣费（rogue_3 的钥匙是抗干扰指数本身，官方 1703）。
     let key_spend = if key_edge {
@@ -1010,7 +988,7 @@ fn generate_run_zone_inner(
         .then(|| state.get(&["rlv2", "current"]))
         .flatten();
     if let Some(id) = investigation.as_ref().and_then(super::sami_modes::investigation) {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("萨米主题配置缺失")?;
+        let detail = pkg.rogue_detail(theme).or_internal("萨米主题配置缺失")?;
         return crate::rlv2::map::generate_investigation(
             &detail, id, zone, seed, config.as_ref(), pool_config.as_ref(),
         );
@@ -1026,7 +1004,7 @@ fn generate_run_zone_inner(
         None
     };
     let (mut generated, mut truth) = if let Some(current) = castle.as_ref() {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("古堡内容包缺失")?;
+        let detail = pkg.rogue_detail(theme).or_internal("古堡内容包缺失")?;
         let grade = current["game"]["equivalentGrade"].i64_or_zero();
         let predefined = current["game"]["predefined"].as_str();
         let generated = crate::rlv2::map::generate_castle_zone(
@@ -1035,14 +1013,14 @@ fn generate_run_zone_inner(
         (generated, None)
     } else if theme == "rogue_2" && zone > 1 {
         let current = state.get(&["rlv2", "current"]).or_internal("水月对局状态缺失")?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("水月主题配置缺失")?;
+        let detail = pkg.rogue_detail(theme).or_internal("水月主题配置缺失")?;
         let variations = super::caerula_combat::floor_variations(&detail, &current, zone, seed);
         (crate::rlv2::map::generate_rogue2_run_zone(&detail, zone, seed, config.as_ref(), variations), None)
     } else {
         crate::rlv2::map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?
     };
     if let Some(pool_config) = pool_config.as_ref() {
-        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
+        if let Some(detail) = pkg.rogue_detail(theme) {
             crate::rlv2::map::apply_stage_pool_config(
                 &mut generated,
                 truth.as_mut(),
@@ -1087,15 +1065,13 @@ fn current_vision(current: &Value) -> i64 {
 }
 
 pub(super) fn vision_max(pkg: &Package, theme: &str) -> Option<i64> {
-    let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
+    let module = pkg.rogue_module(theme)?;
     let vision = module.table("Vision")?;
     vision.table("ModuleConsts")?.i64("MaxVision")
 }
 
 pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>) {
-    let Some(vision) = module.get_mut("vision").and_then(Value::as_object_mut) else {
-        return;
-    };
+    let vision = some_or!(module.get_mut("vision").and_then(Value::as_object_mut), return);
     let value = value.max(0);
     let value = match max {
         Some(max) => value.min(max.max(0)),
@@ -1131,17 +1107,13 @@ fn visited_columns(nodes: &Map<String, Value>) -> Vec<i64> {
 /// 层内 BOSS 列：shadow 真实 type 含 BATTLE_BOSS（官方任意时刻 BOSS 列可见）。
 fn boss_columns(truth: &Value) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
-    let Some(nodes) = truth.field_object("nodes") else {
-        return out;
-    };
+    let nodes = some_or!(truth.field_object("nodes"), return out);
     for (index, node) in nodes {
         let ty = node.field_i64("type").unwrap_or(0);
         if ty & 0b100 == 0 {
             continue;
         }
-        let Some(x) = index.parse::<i64>().ok().map(|value| value / 100) else {
-            continue;
-        };
+        let x = some_or!(index.parse::<i64>().ok().map(|value| value / 100), continue);
         if !out.contains(&x) {
             out.push(x);
         }
@@ -1163,13 +1135,9 @@ pub(super) fn recompute_fog(
         .and_then(|zone| zone.get("id"))
         .and_then(Value::as_str)
         .is_some_and(|id| id.starts_with("zone_s_"));
-    let Some(truth) = truth_zone(state, zone_key) else {
-        return Ok(false);
-    };
+    let truth = some_or!(truth_zone(state, zone_key), return Ok(false));
     if current_theme(state).as_deref() == Some("rogue_1") {
-        let Some(zone) = map.get_mut("zones").and_then(|zones| zones.get_mut(zone_key)) else {
-            return Ok(false);
-        };
+        let zone = some_or!(map.get_mut("zones").and_then(|zones| zones.get_mut(zone_key)), return Ok(false));
         let position = zone["nodes"].object_values()
             .filter(|node| node.get("fts").is_some())
             .max_by_key(|node| (node["fts"].i64_or_zero(), node_pos_x(node)))
@@ -1194,9 +1162,7 @@ pub(super) fn recompute_fog(
     let next = cursor.and_then(|pos| nodes.values().find(|node| &node["pos"] == pos))
         .and_then(|node| node["next"].as_array()).cloned().unwrap_or_default();
     for (index, node) in nodes.iter_mut() {
-        let Some(x) = node_pos_x(node) else {
-            continue;
-        };
+        let x = some_or!(node_pos_x(node), continue);
         let has_visibility = node.get("visibility").is_some();
         let truth_node = truth_nodes.get(index);
         let real_ty = truth_node
@@ -1299,9 +1265,7 @@ pub(super) fn refresh_cursor_fog(state: &mut PlayerState, current: &mut Value) -
     else {
         return Ok(());
     };
-    let Some(mut map) = current.get("map").cloned() else {
-        return Ok(());
-    };
+    let mut map = some_or!(current.get("map").cloned(), return Ok(()));
     let vision = current_vision(current);
     let visible: Vec<i64> = (cx..cx + vision.max(1)).collect();
     recompute_fog(
@@ -1338,9 +1302,7 @@ pub(super) fn spend_route_key(
         .unwrap_or(1)
         .max(1);
     if item_id.ends_with("_vision") {
-        let Some(module) = current.get("module") else {
-            return Ok(None);
-        };
+        let module = some_or!(current.get("module"), return Ok(None));
         let have = vision_value(module);
         RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
         super::sami_chaos::change_vision(current, pkg, -count);

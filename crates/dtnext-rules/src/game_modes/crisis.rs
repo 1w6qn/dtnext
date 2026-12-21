@@ -140,22 +140,11 @@ impl CrisisTables {
     }
 
     pub fn v1_season_id(&self) -> String {
-        self.v1_data()
-            .and_then(|data| data.get("seasonInfo"))
-            .and_then(Value::as_array)
-            .and_then(|list| list.first())
-            .and_then(|first| first.get("seasonId"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
+        self.v1_data().map_or("", |data| data["seasonInfo"][0]["seasonId"].str_or_empty()).to_owned()
     }
 
     pub fn v2_season_id(&self) -> String {
-        self.v2_info()
-            .and_then(|info| info.get("seasonId"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
+        self.v2_info().map_or("", |info| info["seasonId"].str_or_empty()).to_owned()
     }
 }
 
@@ -182,16 +171,23 @@ fn child<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|child| child.is_object())
 }
 
-fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
+pub(super) fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
     if !parent.is_object() {
         *parent = json!({});
     }
-    let map = parent.as_object_mut().expect("object");
-    let needs = !map.get(key).map(Value::is_object).unwrap_or(false);
-    if needs {
-        map.insert(key.to_string(), json!({}));
+    let child = &mut parent[key];
+    if !child.is_object() {
+        *child = json!({});
     }
-    map.get_mut(key).expect("child")
+    child
+}
+
+pub(super) fn ensure_season<'a>(root: &'a mut Value, field: &str, season_id: &str) -> &'a mut Value {
+    ensure_obj_child(ensure_obj_child(root, field), season_id)
+}
+
+fn empty_shop() -> Value {
+    json!({ "coin": 0, "info": [], "progressInfo": {} })
 }
 
 fn ensure_crisis_root(mut root: Value) -> Value {
@@ -203,8 +199,7 @@ fn ensure_crisis_root(mut root: Value) -> Value {
     map.entry("lst").or_insert_with(|| json!(0));
     map.entry("nst").or_insert_with(|| json!(0));
     map.entry("map").or_insert_with(|| json!({}));
-    map.entry("shop")
-        .or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
+    map.entry("shop").or_insert_with(empty_shop);
     map.entry("season").or_insert_with(|| json!({}));
     map.entry("box").or_insert_with(|| json!([]));
     map.entry("training")
@@ -221,11 +216,7 @@ fn store_crisis(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
 }
 
 fn ensure_v1_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
-    let seasons = ensure_obj_child(root, "season");
-    let season = ensure_obj_child(seasons, season_id);
-    if !season.is_object() {
-        *season = json!({});
-    }
+    let season = ensure_season(root, "season", season_id);
     let map = season.as_object_mut().expect("season");
     map.entry("coin").or_insert_with(|| json!(0));
     map.entry("tCoin").or_insert_with(|| json!(0));
@@ -233,18 +224,12 @@ fn ensure_v1_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
     map.entry("temporary").or_insert_with(|| json!({}));
     map.entry("sInfo").or_insert_with(|| json!({}));
     let perm = ensure_obj_child(season, "permanent");
-    if !perm.is_object() {
-        *perm = json!({});
-    }
     let pm = perm.as_object_mut().expect("permanent");
     pm.entry("nst").or_insert_with(|| json!(-1));
     pm.entry("rune").or_insert_with(|| json!({}));
     pm.entry("point").or_insert_with(|| json!(-1));
     pm.entry("challenge").or_insert_with(|| json!({}));
     let challenge = ensure_obj_child(perm, "challenge");
-    if !challenge.is_object() {
-        *challenge = json!({});
-    }
     let cm = challenge.as_object_mut().expect("challenge");
     cm.entry("taskList").or_insert_with(|| json!({}));
     cm.entry("topPoint").or_insert_with(|| json!(-1));

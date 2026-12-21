@@ -1,4 +1,5 @@
 //! 从同一内容包导出的连战次数规则；仅用于新开局，不改变已冻结的轮次。
+use dtnext_rules_core::some_or;
 use std::ops::RangeInclusive;
 
 use dtnext_data::{Kind, Package};
@@ -31,12 +32,8 @@ impl BatchPolicy {
 
 pub(crate) fn batch_policy(package: &Package) -> BatchPolicy {
     *package.cached_projection(|| {
-        let Some(schema) = package.schema.class(GAME_DATA_CLASS) else {
-            return BatchPolicy::Invalid;
-        };
-        let Some(row) = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS) else {
-            return BatchPolicy::Invalid;
-        };
+        let schema = some_or!(package.schema.class(GAME_DATA_CLASS), return BatchPolicy::Invalid);
+        let row = some_or!(package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS), return BatchPolicy::Invalid);
         match (schema.field(OPEN), schema.field(MIN), schema.field(MAX)) {
             // 三个字段尚未进入 schema 的旧包沿用原有区间；不能用此回退覆盖新版的关闭值。
             (None, None, None) => return BatchPolicy::Legacy,

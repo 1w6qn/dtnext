@@ -124,7 +124,7 @@ pub(in crate::rlv2) fn resolve(
         let instance = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的收藏品")?;
         let id = current["inventory"]["relic"][instance]["id"]
             .as_str().or_bad_request("待交换收藏品实例不存在")?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
         let tier = rarity(&detail, id).or_bad_request("该收藏品不可交换")?;
         let trade = context["choice"]
             .as_str().and_then(Trade::from_choice).or_internal("收藏品交换选项缺失")?;

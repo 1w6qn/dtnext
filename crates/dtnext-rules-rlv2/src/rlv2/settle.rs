@@ -1,11 +1,11 @@
 //! 挑战结算的 game.challenge 形状仅有官服 706 单个样本。
 
+use crate::rlv2::content::RogueTables;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::common::{self, default_ending, mode_id};
-use super::{RLV2_DETAILS, RLV2_TABLE};
 
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
 const ZONE_SCORES_ROGUE6: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
@@ -17,7 +17,7 @@ fn buff_score_cap(pkg: &Package, theme: &str) -> Option<i64> {
     if !matches!(theme, "rogue_2" | "rogue_3") {
         return Some(22400); // 其他主题保留原实测上限。
     }
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
+    let detail = pkg.rogue_detail(theme)?;
     let total = detail.table("DetailConst")?.i64("OuterBuffTokenSum")?;
     let ratio = detail.table("GameConst")?.i64("GpScoreRatio")?;
     if total <= 0 || ratio <= 0 {
@@ -63,7 +63,7 @@ pub fn game_settle(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<GameSettleOutcome> {
-    common::transaction(state, |state| game_settle_inner(state, pkg, now))
+    state.try_update(|state| game_settle_inner(state, pkg, now))
 }
 
 fn game_settle_inner(
@@ -113,7 +113,7 @@ fn game_settle_inner(
         crate::rlv2::phantom::opening::sync_modes(pkg, &mut outer, now);
     }
     if theme == "rogue_2" && success == 1 {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("水月与深蓝之树主题缺失")?;
+        let detail = pkg.rogue_detail(&theme).or_internal("水月与深蓝之树主题缺失")?;
         crate::rlv2::caerula::story::record_clear(state, &detail, &mut outer, &brief, now)?;
     }
     if theme == "rogue_6" {
@@ -177,7 +177,7 @@ fn game_settle_inner(
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
     if theme == "rogue_1" && bp_to > bp_from {
-        let ratio = pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        let ratio = pkg.rogue_root()
             .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
             .map(|ratio| ratio as i64)
             .filter(|ratio| *ratio > 0)
@@ -597,12 +597,8 @@ fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> f64 
     if theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE") {
         return 0.0;
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
-        return 1.0;
-    };
-    let Some(rows) = detail.list("Difficulties") else {
-        return 1.0;
-    };
+    let detail = some_or!(pkg.rogue_detail(theme), return 1.0);
+    let rows = some_or!(detail.list("Difficulties"), return 1.0);
     let want = mode_id(mode);
     if let Some(row) = find_difficulty_row(&rows, want, mode_grade) {
         return match row.f32("ScoreFactor") {
@@ -1112,7 +1108,7 @@ pub fn build_summary(
         let actual = stage.as_ref().and_then(Value::as_str)
             .and_then(|stage| crate::rlv2::blackstream::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
             .or_internal("黑流树海胜利结算没有结局关卡")?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("黑流树海主题缺失")?;
+        let detail = pkg.rogue_detail(&theme).or_internal("黑流树海主题缺失")?;
         RuleError::internal_if(detail.dict_record("Endings", actual).is_none(), "黑流树海结局不在内容包中")?;
         actual.to_owned()
     } else if success == 1 && theme == "rogue_2" {
@@ -1359,9 +1355,7 @@ fn slot_number(key: &str) -> i64 {
 }
 
 fn slot_ids(object: Option<&Value>) -> Vec<String> {
-    let Some(map) = object.and_then(Value::as_object) else {
-        return Vec::new();
-    };
+    let map = some_or!(object.and_then(Value::as_object), return Vec::new());
     let mut slots: Vec<&String> = map.keys().collect();
     slots.sort_by_key(|key| slot_number(key));
     slots
@@ -1391,9 +1385,7 @@ fn relic_and_band(inventory: &Value) -> (String, Vec<String>) {
         let mut slots: Vec<&String> = map.keys().collect();
         slots.sort_by_key(|key| slot_number(key));
         for slot in slots {
-            let Some(id) = map[slot].field_str("id") else {
-                continue;
-            };
+            let id = some_or!(map[slot].field_str("id"), continue);
             if band.is_empty() && id.split('_').any(|seg| seg == "band") {
                 band = id.to_string();
             }
@@ -1460,9 +1452,7 @@ fn record_zone(map: &Value, zone: i64) -> Value {
 }
 
 fn collect_troop_chars(troop: &Value) -> Vec<Value> {
-    let Some(chars) = troop.field_object("chars") else {
-        return Vec::new();
-    };
+    let chars = some_or!(troop.field_object("chars"), return Vec::new());
     let mut slots: Vec<&String> = chars.keys().collect();
     slots.sort_by_key(|key| slot_number(key));
     slots
@@ -1542,16 +1532,12 @@ fn node_mission_map(player: &Value) -> Value {
 /// rogue_2 charBuff：编队干员身上的 mutation 列表（charBuff 数组）按编队序去重
 /// （264 抓包 record.charBuff=["rogue_2_mutation_2"]，706 为空）。
 fn char_buff_list(troop: &Value) -> Vec<String> {
-    let Some(chars) = troop.field_object("chars") else {
-        return Vec::new();
-    };
+    let chars = some_or!(troop.field_object("chars"), return Vec::new());
     let mut slots: Vec<&String> = chars.keys().collect();
     slots.sort_by_key(|key| slot_number(key));
     let mut out: Vec<String> = Vec::new();
     for slot in slots {
-        let Some(buffs) = chars[slot].field_array("charBuff") else {
-            continue;
-        };
+        let buffs = some_or!(chars[slot].field_array("charBuff"), continue);
         for buff in buffs {
             let Some(id) = buff.as_str() else { continue };
             if !id.is_empty() && !out.iter().any(|seen| seen == id) {

@@ -11,13 +11,12 @@ pub(crate) use dtnext_rules_core::backflow::{
     advance, campaign_open, owns_period, resource_open, Progress,
 };
 pub use dtnext_rules_core::backflow::{needs_status_refresh, projects_campaign};
-use dtnext_rules_core::reward::merge_items;
 pub use dtnext_rules_core::reward::GrantOutcome;
 
-use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
+use super::open_server::Welcome;
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
-    reset::{game_day_key, latest_game_day_start, next_daily_boundary}, RuleError,
+    reset::{game_day_key, latest_game_day_start},
 };
 
 const MIN_OFFLINE: i64 = 30 * DAY;
@@ -46,9 +45,7 @@ pub fn news_shop_preview(
         if entry.i64("JumpType") != Some(SANDBOX_NEWS) {
             continue;
         }
-        let Some(id) = entry.nonempty_str("JumpPlace") else {
-            continue;
-        };
+        let id = some_or!(entry.nonempty_str("JumpPlace"), continue);
         if preview.contains_key(id) || !requested.iter().any(|requested| requested == id) {
             continue;
         }
@@ -279,20 +276,14 @@ fn claim_inner(
     id: Option<&str>,
     index: Option<i64>,
 ) -> RuleResult<GrantOutcome> {
-    let Some(data) = table(pkg) else {
-        return Ok(GrantOutcome::default());
-    };
+    let data = some_or!(table(pkg), return Ok(GrantOutcome::default()));
     // 领奖可能先于跨日同步到达。即使没有可领奖励，回执也应带回新签到和重置后的日任务。
     refresh(state, pkg, now)?;
-    let Some(mut cur) = owned_current(state) else {
-        return Ok(GrantOutcome::default());
-    };
+    let mut cur = some_or!(owned_current(state), return Ok(GrantOutcome::default()));
     if now < value_i64(&cur["start"]) || (finish(&cur, now) && kind != "loginPack") {
         return Ok(GrantOutcome::default());
     }
-    let Some(cfg) = cur["groupId"].as_str().and_then(|id| group(data, id)) else {
-        return Ok(GrantOutcome::default());
-    };
+    let cfg = some_or!(cur["groupId"].as_str().and_then(|id| group(data, id)), return Ok(GrantOutcome::default()));
     let index = index.and_then(|i| usize::try_from(i).ok());
     let mut selected = Vec::new();
     match kind {
@@ -305,9 +296,7 @@ fn claim_inner(
             cur["reward"] = json!(true);
         }
         "checkIn" => {
-            let Some(index) = index else {
-                return Ok(GrantOutcome::default());
-            };
+            let index = some_or!(index, return Ok(GrantOutcome::default()));
             let Some(slot) = cur["checkIn"]["history"]
                 .get_mut(index)
                 .filter(|slot| value_i64(slot) == 1)
@@ -330,9 +319,7 @@ fn claim_inner(
                 if bucket == "daily" && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now)) {
                     continue;
                 }
-                let Some(groups) = cur["mission"][bucket].as_object_mut() else {
-                    continue;
-                };
+                let groups = some_or!(cur["mission"][bucket].as_object_mut(), continue);
                 for (group, rows) in groups {
                     if kind == "missionGroup" && id != Some(group.as_str()) {
                         continue;
@@ -357,9 +344,7 @@ fn claim_inner(
         }
         "milestone" | "allMilestones" => {
             let points = value_i64(&cur["mission"]["point"]);
-            let Some(slots) = cur["mission"]["stageAwardSt"].as_array_mut() else {
-                return Ok(GrantOutcome::default());
-            };
+            let slots = some_or!(cur["mission"]["stageAwardSt"].as_array_mut(), return Ok(GrantOutcome::default()));
             for (slot_index, slot) in slots.iter_mut().enumerate() {
                 if value_i64(slot) != 1 || (kind == "milestone" && index != Some(slot_index)) {
                     continue;
@@ -406,49 +391,11 @@ fn claim_inner(
     if selected.is_empty() {
         return Ok(GrantOutcome::default());
     }
-    let mut draft = state.fork();
-    let mut outcome = GrantOutcome::default();
-    for item in selected {
-        if matches!(
-            item.id.as_str(),
-            "return_credit_token" | "return_credit_token2"
-        ) && item.count > 0
-        {
-            cur["mission"]["point"] =
-                json!(value_i64(&cur["mission"]["point"]).saturating_add(item.count));
-            outcome.reward_items.push(
-                json!({"id":item.id,"type":item.item_type,"count":item.count,"charGet":null}),
-            );
-            continue;
-        }
-        if dtnext_rules_core::item::is_consumable_type(&item.item_type) {
-            let expiries = (item.item_type == "AP_SUPPLY").then(|| {
-                json!({
-                    (&item.id): value_i64(&cur["finishTs"]).max(next_daily_boundary(now))
-                })
-            });
-            let items = grant_activity_rewards(
-                &mut draft,
-                pkg,
-                now,
-                "backflow",
-                std::slice::from_ref(&item),
-                expiries.as_ref(),
-            )?;
-            outcome.reward_items.extend(items.iter().map(|reward|
-                json!({"id":reward.id,"type":reward.ty,"count":reward.count,"charGet":null})
-            ));
-            merge_items(&mut outcome.items, items);
-            continue;
-        }
-        let result = grant_rewards_with_chars(&mut draft, pkg, now, &[item])?;
-        RuleError::internal_if(result.reward_items.is_empty(), "回归奖励无法入账")?;
-        outcome.reward_items.extend(result.reward_items);
-        merge_items(&mut outcome.items, result.items);
-    }
-    draft.set_value(CURRENT, cur)?;
-    *state = draft;
-    Ok(outcome)
+    state.try_update(|draft| {
+        let outcome = Welcome::Returning(&mut cur).grant(draft, pkg, now, selected)?;
+        draft.set_value(CURRENT, cur)?;
+        Ok(outcome)
+    })
 }
 
 pub(crate) fn mark_pack_purchased(
@@ -457,9 +404,7 @@ pub(crate) fn mark_pack_purchased(
     now: i64,
     id: &str,
 ) -> RuleResult<Option<GrantOutcome>> {
-    let Some(offer) = pack_offer(state, pkg, now, id) else {
-        return Ok(None);
-    };
+    let offer = some_or!(pack_offer(state, pkg, now, id), return Ok(None));
     match offer {
         PackOffer::Once { bought, .. } => {
             let mut current = owned_current(state).expect("active offer implies current period");

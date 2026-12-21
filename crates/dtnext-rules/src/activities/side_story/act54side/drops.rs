@@ -1,19 +1,14 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::reward::RewardBundle;
-use dtnext_data::Package;
 
 use super::{COIN, STAGE_PREFIX, stage_open};
 use crate::activities::shared::sidestory::battle as side_battle;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::random::seeded_stage_drop;
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    battle_id: &str,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
+    DropRound { package, started_at, stage, battle_id, rank, .. }: DropRound<'_>,
+    Drops { first, normal, .. }: &mut Drops,
 ) {
     let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
         return;
@@ -23,12 +18,7 @@ pub(crate) fn adjust_drops(
         return;
     }
     // 首通旧磁带的件数见 PRTS r440192，关卡表只提供种类。
-    let first_count = match suffix {
-        "01" | "02" | "ex01" | "ex02" => 40,
-        "03" | "04" | "05" | "ex03" | "ex04" | "ex05" | "ex06" => 60,
-        "06" | "07" | "08" | "ex07" | "ex08" => 80,
-        _ => return,
-    };
+    let Some(first_count) = side_battle::first_clear_8(suffix) else { return };
     first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
     if suffix.len() != 2 {
         return;

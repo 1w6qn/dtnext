@@ -55,9 +55,7 @@ pub fn refresh(
         return Ok(None);
     }
     seed_stage_entries(state, package, now)?;
-    let Some(id) = edition_at(package, now, true) else {
-        return Ok(None);
-    };
+    let id = some_or!(edition_at(package, now, true), return Ok(None));
     if !passed(state, MAIN_ENTRY) {
         return Ok(None);
     }
@@ -312,9 +310,7 @@ pub fn claim(
         return Err(RuleError::bad_request("成交回馈未开放"));
     }
     let points = milestone_points(state, activity_id).unwrap_or(0);
-    if !milestone::request_reachable(&activity.milestones, milestone_id, points) {
-        return Err(RuleError::bad_request("奖励档位不存在或宝物袋不足"));
-    }
+    RuleError::reject_if(!milestone::request_reachable(&activity.milestones, milestone_id, points), "奖励档位不存在或宝物袋不足")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let got = milestone::claimed(state, &got_path).map_err(invalid_game)?;
     milestone::grant_reached(

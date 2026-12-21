@@ -281,9 +281,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     }
     restore_activity(state)?;
     let content = Content::load(package)?;
-    let Some(period) = content.period(now) else {
-        return Ok(());
-    };
+    let period = some_or!(content.period(now), return Ok(()));
     refresh_missions(state, &content.missions(package, period)?)?;
     refresh_milestones(state, &content, period)
 }
@@ -355,9 +353,7 @@ pub(crate) fn settle_battle(
         return Ok(BattleBonus::default());
     }
     let content = Content::load(package)?;
-    let Some(period_at_start) = content.period(started_at) else {
-        return Ok(BattleBonus::default());
-    };
+    let period_at_start = some_or!(content.period(started_at), return Ok(BattleBonus::default()));
     let phase_two = period_at_start.can_get_buff;
     let eligible = stage.ap_cost > 0 && drops_fragments(package, &stage.stage_id);
     restore_activity(state)?;

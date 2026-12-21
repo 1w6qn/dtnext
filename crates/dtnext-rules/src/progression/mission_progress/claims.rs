@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 pub(crate) enum ClaimReward {
@@ -125,9 +126,7 @@ pub(crate) fn confirm_group(
     {
         return Ok(out);
     }
-    let Some(group) = load_group(pkg, group_id) else {
-        return Ok(out);
-    };
+    let group = some_or!(load_group(pkg, group_id), return Ok(out));
     if !group_unlocked(state, &group) || !group.is_open(now) || !group_tasks_claimed(state, pkg, &group) {
         return Ok(out);
     }
@@ -176,9 +175,7 @@ pub(crate) fn exchange_rewards(
     rules: &MissionRules,
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
-    let Some((period, reward_def)) = RewardPeriod::for_reward(pkg, now, reward_id) else {
-        return Ok(out);
-    };
+    let (period, reward_def) = some_or!(RewardPeriod::for_reward(pkg, now, reward_id), return Ok(out));
     match claim_period_tier(state, &period, &reward_def, None)? {
         TierClaim::AlreadyClaimed => {
             // 已领取：把奖励内容原样回显（客户端据此停止重试，不重复发货）。

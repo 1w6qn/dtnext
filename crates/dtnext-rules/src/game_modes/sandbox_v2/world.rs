@@ -286,9 +286,7 @@ pub(super) fn set_mode_runes(ctx: &mut Context<'_>) {
     let challenge = flag(&status["isRift"])
         || flag(&status["isChallenge"])
         || number(&status["mode"]) == 0;
-    let Some(mode_runes) = MAIN_LAYOUT["buff"]["global"].as_array() else {
-        return;
-    };
+    let mode_runes = some_or!(MAIN_LAYOUT["buff"]["global"].as_array(), return);
     let global = &mut ctx.save["buff"]["rune"]["global"];
     let mut runes = global.as_array().cloned().unwrap_or_default();
     runes.retain(|rune| !mode_runes.contains(rune));
@@ -431,9 +429,7 @@ fn advance_season(ctx: &mut Context<'_>, dungeon: &str) -> bool {
         return false;
     }
     let series = &ctx.data["gameConst"]["seasonTransitionLoop"];
-    let Some(types) = series.as_array().filter(|items| !items.is_empty()) else {
-        return false;
-    };
+    let types = some_or!(series.as_array().filter(|items| !items.is_empty()), return false);
     let season = &mut ctx.save[dungeon]["map"]["season"];
     let old = number(&season["type"]);
     let i = (types

@@ -6,7 +6,7 @@ const MONTH_TEAM: &str = "MONTH_TEAM";
 const CHALLENGE: &str = "CHALLENGE";
 
 fn topic_stored(pkg: &Package, now: i64) -> bool {
-    pkg.record(RLV2_TABLE, "Topics", THEME)
+    pkg.rogue_topic(THEME)
         .and_then(|topic| topic.i64("FullStoredTime"))
         .is_some_and(|end| end > 0 && now >= end)
 }
@@ -26,9 +26,7 @@ fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
 }
 
 pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return);
     let normal_ending = outer["record"]["endingCnt"]["NORMAL"].as_object()
         .is_some_and(|counts| counts.values().any(|count| count.i64_or_zero() > 0));
     let normal_run = normal_ending
@@ -77,9 +75,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
         let mut previous_group = None;
         let mut previous_complete = false;
         for row in rows {
-            let Some(id) = row.str("ChallengeId") else {
-                continue;
-            };
+            let id = some_or!(row.str("ChallengeId"), continue);
             let group = row.i64("ChallengeGroup");
             let done = common::challenge_completed(outer, id);
             let open = group != previous_group || previous_complete;
@@ -105,9 +101,7 @@ pub(in crate::rlv2) fn check_entry(
     now: i64,
 ) -> RuleResult<Option<Value>> {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
-    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
-        return Err(RuleError::bad_request("水月与深蓝之树仍在重返陆地冷却中"));
-    }
+    RuleError::reject_if(authored_reopen_cooldown_active(state, pkg, THEME, mode, now), "水月与深蓝之树仍在重返陆地冷却中")?;
     let mut outer = state
         .get(&["rlv2", "outer", THEME])
         .unwrap_or_else(|| json!({}));
@@ -346,14 +340,9 @@ pub(in crate::rlv2) fn progress(
     {
         return;
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return);
     let id = current["game"]["predefined"].str_or_empty();
-    let Some(params) = default_task(&detail, id).and_then(|task| task.list("CompletionParams"))
-    else {
-        return;
-    };
+    let params = some_or!(default_task(&detail, id).and_then(|task| task.list("CompletionParams")), return);
     if params
         .str(1)
         .is_some_and(|allowed| !allowed.split(',').any(|item| item == argument))
@@ -393,9 +382,7 @@ pub(in crate::rlv2) fn finish_investigation(
     battle: &Value,
     ending: &str,
 ) {
-    let Some(id) = investigation(current) else {
-        return;
-    };
+    let id = some_or!(investigation(current), return);
     if id == 8 {
         progress(pkg, current, player, "ENDING_PASS", ending, 1);
         return;
@@ -403,17 +390,10 @@ pub(in crate::rlv2) fn finish_investigation(
     if !matches!(id, 11 | 12) {
         return;
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
-    };
+    let detail = some_or!(pkg.rogue_detail(THEME), return);
     let id = current["game"]["predefined"].str_or_empty();
-    let Some(params) = default_task(&detail, id).and_then(|task| task.list("CompletionParams"))
-    else {
-        return;
-    };
-    let Some(required) = params.str(3).and_then(|num| num.parse::<usize>().ok()) else {
-        return;
-    };
+    let params = some_or!(default_task(&detail, id).and_then(|task| task.list("CompletionParams")), return);
+    let required = some_or!(params.str(3).and_then(|num| num.parse::<usize>().ok()), return);
     let actual = battle["investigationSquad"].array_items()
         .filter_map(Value::as_str)
         .filter_map(|id| common::member_profession(pkg, &current["troop"]["chars"][id]))
@@ -436,15 +416,9 @@ pub(in crate::rlv2) fn record_month_floor(
     {
         return Ok(());
     }
-    let Some(id) = current["game"]["predefined"].as_str() else {
-        return Ok(());
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(());
-    };
-    let Some(row) = detail.dict_record("MonthSquad", id) else {
-        return Ok(());
-    };
+    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(()));
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
+    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(()));
     if let Some(chat) = row.nonempty_str("ChatId") {
         let path = ["rlv2", "outer", THEME, "collect", "chat", chat];
         if floor > state.get_i64(&path).unwrap_or(0) {
@@ -479,15 +453,9 @@ pub(crate) fn settle_challenge(
     outer: &mut Value,
     brief: &Value,
 ) -> RuleResult<Option<Value>> {
-    let Some(id) = brief["predefined"].as_str() else {
-        return Ok(None);
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(None);
-    };
-    let Some(challenge) = detail.dict_record("Challenges", id) else {
-        return Ok(None);
-    };
+    let id = some_or!(brief["predefined"].as_str(), return Ok(None));
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
+    let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
     let before = common::challenge_completed(outer, id);
     let progress = brief["innerMissionProcess"].clone();
     let complete = !before
@@ -525,15 +493,9 @@ pub(crate) fn settle_month_team(
     points: i64,
     cap: i64,
 ) -> RuleResult<Option<Value>> {
-    let Some(id) = current["game"]["predefined"].as_str() else {
-        return Ok(None);
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Ok(None);
-    };
-    let Some(row) = detail.dict_record("MonthSquad", id) else {
-        return Ok(None);
-    };
+    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
+    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
+    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
     let target = row
         .str("ZoneId")
         .and_then(|id| id.strip_prefix("zone_"))

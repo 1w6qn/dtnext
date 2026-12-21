@@ -98,9 +98,7 @@ fn stage_open(
     {
         return false;
     }
-    let Some(stage) = resolve_stage_at(package, stage_id, now) else {
-        return false;
-    };
+    let stage = some_or!(resolve_stage_at(package, stage_id, now), return false);
     let zone = rows(season.detail.list("ZoneAdditionDataMap"))
         .find(|row| row.str("Key") == Some(stage.zone_id.as_str()))
         .and_then(|row| row.table("Value"));

@@ -65,9 +65,7 @@ pub(super) fn admission(
         return Ok(json!({"result": 2}));
     }
     let constants = &data.const_data;
-    if stage_score(state, &constants.team_unlock_stage_id) < constants.team_unlock_param {
-        return Err(RuleError::bad_request("请先完成常规项目规则教学"));
-    }
+    RuleError::reject_if(stage_score(state, &constants.team_unlock_stage_id) < constants.team_unlock_param, "请先完成常规项目规则教学")?;
     let squads = state.get(&SQUADS).unwrap_or_default();
     let characters = state.get(&["troop", "chars"]).unwrap_or_default();
     if multiplay_squad::selected_count(&squads, &characters).unwrap_or(0) < constants.max_unlock_num {

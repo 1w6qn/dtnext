@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 // 助战通过独立字段传递，不参与编队条件。isNotPass 暂按仅未通关时校验解释，未经真机确认。
@@ -12,9 +13,7 @@ pub(super) fn stage_start_cond(package: &Package, stage_id: &str) -> Option<Stag
     let mut require_chars = Vec::new();
     if let Some(list) = record.list("RequireChars") {
         for entry in list.records() {
-            let Some(char_id) = entry.str("CharId") else {
-                continue;
-            };
+            let char_id = some_or!(entry.str("CharId"), continue);
             if char_id.trim().is_empty() {
                 continue;
             }
@@ -35,12 +34,8 @@ pub(super) fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> b
     if zone_id.trim().is_empty() {
         return false;
     }
-    let Some(record) = package.record(STAGE_TABLE, AP_PROTECT_ZONE_CONTAINER, zone_id) else {
-        return false;
-    };
-    let Some(list) = record.list("TimeRanges") else {
-        return false;
-    };
+    let record = some_or!(package.record(STAGE_TABLE, AP_PROTECT_ZONE_CONTAINER, zone_id), return false);
+    let list = some_or!(record.list("TimeRanges"), return false);
     list.records()
         .any(|entry| {
             let start = entry.i64_or_zero("StartTs");
@@ -73,21 +68,15 @@ pub(super) fn power_score_not_enough(
     } else {
         return false;
     };
-    let Some(stage_level) = danger_level_number(danger) else {
-        return false;
-    };
+    let stage_level = some_or!(danger_level_number(danger), return false);
     squad_char_stats(state, squad)
         .iter()
         .any(|(_, phase, level)| *phase < required_phase || *level < stage_level)
 }
 
 pub(super) fn owns_paradox_char(state: &mut PlayerState, meta: &ParadoxMeta) -> bool {
-    let Some(chars) = state.get(&["troop", "chars"]) else {
-        return false;
-    };
-    let Some(chars) = chars.as_object() else {
-        return false;
-    };
+    let chars = some_or!(state.get(&["troop", "chars"]), return false);
+    let chars = some_or!(chars.as_object(), return false);
     for instance in chars.values() {
         if instance.field_str("charId") != Some(meta.char_id.as_str()) {
             continue;

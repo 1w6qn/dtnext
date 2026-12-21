@@ -282,9 +282,7 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
     if squad.is_null() {
         return predefined;
     }
-    let Some(model) = squad.as_object() else {
-        return false;
-    };
+    let model = some_or!(squad.as_object(), return false);
     for field in ["squadId", "name"] {
         if model
             .get(field)
@@ -297,9 +295,7 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
         None | Some(Value::Null) => return predefined,
         Some(slots) => slots,
     };
-    let Some(items) = slots.as_array() else {
-        return false;
-    };
+    let items = some_or!(slots.as_array(), return false);
     if items.len() > 12 {
         return false;
     }
@@ -359,9 +355,7 @@ fn write_paradox_addon(
 /// 玩家等级曲线：PlayerExpMap[i] = 从 Lv(i+1) 升到 Lv(i+2) 所需经验，
 /// PlayerApMap[i] = Lv(i+1) 的 maxAp。
 fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
-    let Some(root) = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS) else {
-        return (Vec::new(), Vec::new());
-    };
+    let root = some_or!(package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS), return (Vec::new(), Vec::new()));
     let ints = |list: Option<dtnext_data::List<'_>>| -> Vec<i64> {
         list.map(|list| {
             (0..list.len())
@@ -426,9 +420,7 @@ fn record_failed_encounters(
     stage_id: &str,
     report: &Value,
 ) -> RuleResult<Vec<String>> {
-    let Some(enemies) = report["battleData"]["stats"]["enemyList"].as_object() else {
-        return Ok(Vec::new());
-    };
+    let enemies = some_or!(report["battleData"]["stats"]["enemyList"].as_object(), return Ok(Vec::new()));
     let mut recorded = match state.get(&["dexNav", "enemy", "stage", stage_id]) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(ids)) => ids,
@@ -518,9 +510,7 @@ fn battle_finish_checked(
     if battle_id.is_empty() || pending["battleId"] != battle_id || !(FAIL_STATE..=COMPLETE_STATE).contains(&complete_state) {
         return Ok(StandardBattleFinishOutcome::rejected());
     }
-    let Some(package) = package else {
-        return Ok(StandardBattleFinishOutcome::rejected());
-    };
+    let package = some_or!(package, return Ok(StandardBattleFinishOutcome::rejected()));
     let campaign_kind = pending["campaignKind"].as_i64()
         .and_then(crate::campaign::CampaignStageKind::from_i64);
     let checks_origin = if campaign_entry {
@@ -544,9 +534,7 @@ fn battle_finish_checked(
         return Ok(StandardBattleFinishOutcome::rejected());
     };
     let kills = activities.merge_report(stage_id, &mut report, battle_data, kills);
-    let Some(mut stage) = activities.resolve_stage(stage_id) else {
-        return Ok(StandardBattleFinishOutcome::rejected());
-    };
+    let mut stage = some_or!(activities.resolve_stage(stage_id), return Ok(StandardBattleFinishOutcome::rejected()));
     // 模拟作战与演习独立。旧凭证没有模拟标记，仍按原有方式结算。
     if pending["sixStarSimulation"].as_bool() == Some(true) {
         if campaign_entry {

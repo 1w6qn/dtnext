@@ -43,9 +43,7 @@ pub(crate) fn refresh_mission(
         ("CompleteAnyStage", "0") => (1, stage_progress(state, meta)),
         ("CompleteStageAct", "0") => (target_of(meta), stage_completions(state, meta)),
         (REWARD_TEMPLATE, "0") => {
-            let Some(progress) = reward_progress(state, meta) else {
-                return Ok(None);
-            };
+            let progress = some_or!(reward_progress(state, meta), return Ok(None));
             progress
         }
         _ => return Ok(None),

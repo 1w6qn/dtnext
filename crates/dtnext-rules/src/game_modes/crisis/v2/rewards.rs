@@ -273,12 +273,8 @@ pub fn v2_confirm_missions(
     v2_check_entry(state)?;
     let mut outcome = CrisisEmptyOutcome::default();
     let map_id = map_id.unwrap_or("").trim();
-    let Some(list) = missions.as_array().filter(|list| !list.is_empty()) else {
-        return Ok(outcome);
-    };
-    let Some(info) = tables.v2_info() else {
-        return Ok(outcome);
-    };
+    let list = some_or!(missions.as_array().filter(|list| !list.is_empty()), return Ok(outcome));
+    let info = some_or!(tables.v2_info(), return Ok(outcome));
     let season_id = tables.v2_season_id();
     if season_id.is_empty() || map_id.is_empty() {
         return Ok(outcome);
@@ -300,9 +296,7 @@ pub fn v2_confirm_missions(
         Some("TEMPORARY") => false,
         _ => return Ok(outcome),
     };
-    let Some(detail) = child(info, "mapDetailDataMap").and_then(|map| child(map, map_id)) else {
-        return Ok(outcome);
-    };
+    let detail = some_or!(child(info, "mapDetailDataMap").and_then(|map| child(map, map_id)), return Ok(outcome));
     let mut next = state.fork();
     let mut root = read_crisis_v2(&mut next);
     let Some(season) = root
@@ -318,16 +312,12 @@ pub fn v2_confirm_missions(
             .get_mut("temporary")
             .and_then(|temporary| temporary.get_mut(map_id))
     };
-    let Some(record) = record else {
-        return Ok(outcome);
-    };
+    let record = some_or!(record, return Ok(outcome));
     let mut seen = BTreeSet::new();
     let mut rewards = Vec::new();
     for mission in list {
         let id = json_str(mission, "id");
-        let Some(kind) = MissionKind::parse(mission) else {
-            continue;
-        };
+        let kind = some_or!(MissionKind::parse(mission), continue);
         if id.is_empty()
             || (!permanent && kind != MissionKind::Challenge)
             || !seen.insert((kind, id))
@@ -335,16 +325,8 @@ pub fn v2_confirm_missions(
             continue;
         }
         // 存档中的 READY 不是静态节点存在的凭证，不能先迁移状态再尝试找奖励。
-        let Some(node) = child(detail, kind.definition_key()).and_then(|nodes| nodes.get(id))
-        else {
-            continue;
-        };
-        let Some(entry) = record
-            .get_mut(kind.state_key())
-            .and_then(|entries| entries.get_mut(id))
-        else {
-            continue;
-        };
+        let node = some_or!(child(detail, kind.definition_key()).and_then(|nodes| nodes.get(id)), continue);
+        let entry = some_or!(record.get_mut(kind.state_key()).and_then(|entries| entries.get_mut(id)), continue);
         let ready = if kind == MissionKind::Treasure {
             entry.field_i64("state") == Some(CRISIS_V2_STATE_READY)
         } else {

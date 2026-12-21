@@ -11,9 +11,7 @@ pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> 
     if !started(state) {
         return Ok(());
     }
-    let Some(ts) = state.get_i64(&["status", "registerTs"]).filter(|ts| *ts > 0) else {
-        return Ok(());
-    };
+    let ts = some_or!(state.get_i64(&["status", "registerTs"]).filter(|ts| *ts > 0), return Ok(()));
     if state.get_str(&["background", "selected"]).as_deref() == Some("bg_black")
         || state.get_str(&["homeTheme", "selected"]).as_deref() == Some("default")
         || !state.contains(&["nameCardStyle"])

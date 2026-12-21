@@ -93,9 +93,7 @@ fn spawn(
     steps: usize,
     source: &str,
 ) -> Result<()> {
-    let Some(group) = group(ctx.data, group_id) else {
-        return Ok(());
-    };
+    let group = some_or!(group(ctx.data, group_id), return Ok(()));
     let home = center(ctx.data, &ctx.save[dungeon]).context("缺少敌袭目标驻地")?;
     let paths = paths_to_home(&ctx.save[dungeon], home);
     let playable = |path: &&Vec<String>| {
@@ -149,9 +147,7 @@ fn spawn(
     } else if dungeon == "main" && day == 25 && group_id == "wilder_group" {
         let seed = crate::tower::tower_seed(ctx.uid, day as u64, 0, group_id);
         let preferred = if seed % 2 == 0 { "n97C7" } else { "nDDDC" };
-        let Some(path) = paths.get(preferred).cloned() else {
-            return Ok(());
-        };
+        let path = some_or!(paths.get(preferred).cloned(), return Ok(()));
         path
     } else {
         if candidates.is_empty() {
@@ -261,9 +257,7 @@ pub(in super::super) fn trigger(
         "choice_pig_1_2" => ("event_2", "ELITE"),
         _ => return Ok(()),
     };
-    let Some(group) = group(ctx.data, group_id) else {
-        return Ok(());
-    };
+    let group = some_or!(group(ctx.data, group_id), return Ok(()));
     let map = field(&ctx.save[dungeon]["game"], "mapId")?;
     let home = field(&ctx.data["mapData"][map], "centerNodeId")?;
     let path = if choice == "choice_gate1_2" {

@@ -31,9 +31,7 @@ pub fn execute(
         "inviteRefresh" => {}
         "inviteSwitch" => entry["closeAccept"] = json!(!accept(args)?),
         "inviteReceive" => {
-            let Some(room) = room.filter(|_| active && entry["closeAccept"] != true) else {
-                return Ok(3);
-            };
+            let room = some_or!(room.filter(|_| active && entry["closeAccept"] != true), return Ok(3));
             if unavailable(state)? {
                 return Ok(2);
             }

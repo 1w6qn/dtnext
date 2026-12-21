@@ -1,6 +1,6 @@
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
-use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 
@@ -86,24 +86,13 @@ pub(crate) fn convert_furniture(
 }
 
 pub(crate) fn adjust_drops(
-    package: &Package,
-    started: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    regular: &mut Vec<RewardBundle>,
+    DropRound { package, started_at: started, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let Some(suffix) = stage.stage_id.strip_prefix("act27side_") else {
-        return;
-    };
-    let Some(coin) = side_battle::edition_currency(
-        first,
-        regular,
-        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, coin)) = drops.edition_currency(
+        &stage.stage_id, "act27side_", [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
         || edition(package, started, false),
-    ) else {
-        return;
-    };
+    ) else { return };
     if rank != COMPLETE_STATE {
         return;
     }
@@ -113,7 +102,7 @@ pub(crate) fn adjust_drops(
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
     );
     if main {
-        regular.push(RewardBundle::new(coin, stage.ap_cost, "ACTIVITY_ITEM"));
+        drops.normal.push(RewardBundle::new(coin, stage.ap_cost, "ACTIVITY_ITEM"));
     }
     let count = match suffix {
         "01" | "02" | "03" | "ex01" | "ex02" => 40,
@@ -123,7 +112,7 @@ pub(crate) fn adjust_drops(
         "sp03" | "s03" | "s04" | "s05" | "mo01" => 100,
         _ => return,
     };
-    first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
 }
 
 pub(crate) fn record_campaign(

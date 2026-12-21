@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::{number, required_text, text, Catalog, FAMILY, ID};
 use crate::autochess::chess_pool::{
     cultivate_effect, definition, ordinal, profile, roster, skill_at_level, template_matches,
-    Roster,
+    diy_rarity, equip_matches, unlocked, Roster,
 };
 
 const PATH: &[&str] = &["activity", FAMILY, ID, "chessPool"];
@@ -40,13 +39,9 @@ fn card(chess_id: &str, kind: i64) -> Value {
 }
 
 fn battle_skill(package: &Package, catalog: &Catalog, slot: &Value, index: i64) -> bool {
-    let Some((id, template)) = character(catalog, slot) else {
-        return false;
-    };
+    let (id, template) = some_or!(character(catalog, slot), return false);
     let settings = &catalog.activity.char_chess_data_dict[text(slot, "chessId")]["status"];
-    let Some(phase) = ordinal(&settings["evolvePhase"], "PHASE_") else {
-        return false;
-    };
+    let phase = some_or!(ordinal(&settings["evolvePhase"], "PHASE_"), return false);
     skill_at_level(
         package,
         id,
@@ -63,17 +58,7 @@ fn equip_available(
     profile: &Value,
     equip: &str,
 ) -> bool {
-    if equip.is_empty() {
-        return true;
-    }
-    let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", equip) else {
-        return false;
-    };
-    let module = &profile["equip"][equip];
-    row.str("CharId") == Some(id)
-        && template_matches(row.str("TmplId").unwrap_or_default(), template, id)
-        && module["locked"].as_i64() == Some(0)
-        && number(module, "level") > 0
+    equip.is_empty() || (equip_matches(package, id, template, equip) && unlocked(&profile["equip"][equip]))
 }
 
 fn populate_player_card(
@@ -156,9 +141,7 @@ fn diy_card(
     previous: Option<&Value>,
 ) -> RuleResult<Value> {
     let rarity = &catalog.activity.diy_chess_slot_data_dict[chess_id]["charRarity"];
-    let required_rarity = ordinal(rarity, "TIER_")
-        .map(|value| if rarity.is_string() { value - 1 } else { value })
-        .or_bad_request("卫戍协议甄选棋位无效")?;
+    let required_rarity = diy_rarity(rarity).or_bad_request("卫戍协议甄选棋位无效")?;
     let rows = &catalog.activity.char_shop_chess_datas;
     let row = &rows[chess_id];
     RuleError::reject_if(id.is_empty() || rows.values().any(|row| text(row, "charId") == id), "该干员不能加入甄选编队")?;
@@ -208,9 +191,7 @@ fn reconciled(
     for (chess_id, row) in &catalog.activity.char_shop_chess_datas {
         let old = previous.get(chess_id);
         let slot = if row["isDiyChessSlot"] == true {
-            let Some(old) = old.filter(|slot| kind(slot) == Some(DIY)) else {
-                continue;
-            };
+            let old = some_or!(old.filter(|slot| kind(slot) == Some(DIY)), continue);
             match diy_card(
                 package,
                 catalog,
@@ -275,11 +256,11 @@ fn deploy(
         character(catalog, slot).or_bad_request("卫戍协议棋子无效")?;
     let current = owned
         .get(id).and_then(|operator| profile(operator, template)).or_bad_request("未拥有卫戍协议干员")?;
-    if !battle_skill(package, catalog, slot, index)
-        || !equip_available(package, id, template, current, equip)
-    {
-        return Err(RuleError::bad_request("卫戍协议技能或模组不可用"));
-    }
+    RuleError::reject_if(
+        !battle_skill(package, catalog, slot, index)
+            || !equip_available(package, id, template, current, equip),
+        "卫戍协议技能或模组不可用",
+    )?;
     slot["skillIndex"] = json!(index);
     slot["currentEquip"] = json!(equip);
     Ok(())
@@ -321,11 +302,11 @@ pub(super) fn execute(
             }
             let mut seen = BTreeSet::new();
             for (id, slot) in &cards {
-                if kind(slot) == Some(DIY)
-                    && !seen.insert((number(&rows[id], "chessLevel"), text(slot, "diyChar")))
-                {
-                    return Err(RuleError::bad_request("同阶甄选干员重复"));
-                }
+                RuleError::reject_if(
+                    kind(slot) == Some(DIY)
+                        && !seen.insert((number(&rows[id], "chessLevel"), text(slot, "diyChar"))),
+                    "同阶甄选干员重复",
+                )?;
             }
         }
         "removeChessPoolChar" => {
@@ -405,9 +386,7 @@ pub(super) fn assist_candidate(
     let social = crate::social_profile::social_profile(state, uid);
     let id = text(row, "charId");
     let template = text(row, "tmplId");
-    let Some(assists) = social["assistCharList"].as_array() else {
-        return Ok(Value::Null);
-    };
+    let assists = some_or!(social["assistCharList"].as_array(), return Ok(Value::Null));
     let Some((assist_index, operator)) = assists
         .iter()
         .enumerate()

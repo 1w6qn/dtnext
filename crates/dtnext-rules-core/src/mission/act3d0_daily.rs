@@ -244,9 +244,7 @@ pub fn advance(
     if delta <= 0 || !in_period(now) || game_day_key(last) != game_day_key(now) {
         return Ok(0);
     }
-    let Some(chain) = CHAINS.iter().find(|chain| chain.template == template) else {
-        return Ok(0);
-    };
+    let chain = some_or!(CHAINS.iter().find(|chain| chain.template == template), return Ok(0));
     let head = format!("daily_{}", chain.first);
     if state_of(state, DAILY, &head) == 0 {
         return Ok(0);
@@ -268,9 +266,7 @@ pub fn advance(
             active = Some((meta, progress));
         }
     }
-    let Some((meta, progress)) = active else {
-        return Ok(0);
-    };
+    let (meta, progress) = some_or!(active, return Ok(0));
     let value = current.saturating_add(delta).min(cap);
     let counter_changed = value > current && ext_set_i64(state, &counter_path(template), value)?;
     let target = target_of(&meta);

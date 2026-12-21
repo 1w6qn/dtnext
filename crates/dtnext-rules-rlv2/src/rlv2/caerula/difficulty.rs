@@ -47,7 +47,7 @@ pub(in crate::rlv2) fn enter_floor(
     let mut module = current["module"].take();
     grant_floor_dice(pkg, current, &mut module);
     current["module"] = module;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME);
+    let detail = pkg.rogue_detail(THEME);
     let mut mutation = false;
     if held_buffs(pkg, current).any(|buff| buff.key == "zone_into_mutation") {
         if let Some(detail) = detail.as_ref() {
@@ -258,9 +258,9 @@ pub(in crate::rlv2) fn battle_dice_card(pkg: &Package, current: &Value) -> Optio
     let id = current["module"]["dice"]["id"]
         .as_str()
         .unwrap_or("rogue_2_dice_1");
-    let dice = pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?.table("Dice")?;
+    let dice = pkg.rogue_module(THEME)?.table("Dice")?;
     let card = dice.dict_record("Dice", id)?.str("BattleDiceId")?;
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+    let detail = pkg.rogue_detail(THEME)?;
     detail.dict_record("Traps", card)?
         .str("TrapId")
         .map(str::to_owned)

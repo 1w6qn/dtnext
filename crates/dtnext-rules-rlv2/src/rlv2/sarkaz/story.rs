@@ -43,9 +43,7 @@ fn holds_fragment(current: &Value, id: &str) -> bool {
 
 /// 这些场景由特定地图、结局条件或后续剧情指定，不能混入普通随机事件。
 pub(in crate::rlv2) fn reserved_scene(id: &str) -> bool {
-    let Some(family) = id.strip_prefix("scene_ro4_").and_then(|id| id.strip_suffix("_enter")) else {
-        return false;
-    };
+    let family = some_or!(id.strip_prefix("scene_ro4_").and_then(|id| id.strip_suffix("_enter")), return false);
     matches!(family, "normal8" | "spring")
         || ["fin", "end", "egg", "nportal", "eportal"].into_iter().any(|prefix| family.starts_with(prefix))
 }
@@ -322,9 +320,7 @@ pub(in crate::rlv2) fn filter_options(state: &mut PlayerState, current: &Value, 
     let crown_locked =
         id == "scene_ro4_fin1_enter" && !ending_completed(state, Some("ro4_ending_1"));
     let sacrifice_locked = id == "scene_ro4_sacrifice1_enter" && !ending_completed(state, None);
-    let Some(choices) = scene["choices"].as_object_mut() else {
-        return;
-    };
+    let choices = some_or!(scene["choices"].as_object_mut(), return);
     choices.retain(|choice, _| {
         (!crown_locked || choice != "choice_ro4_fin1_1")
             && (!sacrifice_locked
@@ -484,9 +480,7 @@ pub(in crate::rlv2) fn configure_floor(
 
 fn configure_nodes(state: &mut PlayerState, current: &Value, zone: i64, map_zone: &mut Value) {
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
-    let Some(nodes) = map_zone.get_mut("nodes").and_then(Value::as_object_mut) else {
-        return;
-    };
+    let nodes = some_or!(map_zone.get_mut("nodes").and_then(Value::as_object_mut), return);
     for node in nodes.values_mut() {
         match node["type"].as_i64() {
             Some(4) if zone == 5 => node["stage"] = json!(fifth_floor_boss(current, false)),

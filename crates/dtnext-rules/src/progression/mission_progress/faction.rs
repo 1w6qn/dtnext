@@ -1,3 +1,4 @@
+use dtnext_rules_core::some_or;
 use super::*;
 
 const HANDBOOK_TEAM_TABLE: &str = "handbook_team_table";
@@ -37,11 +38,7 @@ fn power_index(package: &Package) -> Arc<PowerIndex> {
     }
     if let Some(chars) = package.keys(CHARACTER_TABLE, CHARACTER_CONTAINER) {
         for char_id in chars {
-            let Some(record) =
-                package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id.as_str())
-            else {
-                continue;
-            };
+            let record = some_or!(package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id.as_str()), continue);
             let mut ids = power_ids_of(&record);
             if let Some(main) = record.table("MainPower") {
                 ids.extend(power_ids_of(&main));
@@ -70,9 +67,7 @@ fn power_index(package: &Package) -> Arc<PowerIndex> {
 
 fn owned_char_ids(state: &mut PlayerState) -> HashSet<String> {
     let mut out = HashSet::new();
-    let Some(keys) = state.object_keys(&["troop", "chars"]) else {
-        return out;
-    };
+    let keys = some_or!(state.object_keys(&["troop", "chars"]), return out);
     for key in keys {
         let char_id = state
             .get(&["troop", "chars", key.as_str()])

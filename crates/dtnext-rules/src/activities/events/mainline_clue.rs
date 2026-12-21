@@ -51,15 +51,9 @@ fn required_count(desc: &str, prefix: &str, suffix: &str) -> Option<i64> {
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
-    let Some(data) = config(package) else {
-        return Ok(());
-    };
-    let Some(gate) = unlock_stage(data) else {
-        return Ok(());
-    };
-    let Some(zone) = stage_zone(package, gate) else {
-        return Ok(());
-    };
+    let data = some_or!(config(package), return Ok(()));
+    let gate = some_or!(unlock_stage(data), return Ok(()));
+    let zone = some_or!(stage_zone(package, gate), return Ok(()));
     if !terminal_unlocked(state) {
         if stage_rank(state, gate) <= FAIL_STATE {
             return Ok(());
@@ -133,12 +127,8 @@ fn record_battle_extra(
     stage_id: &str,
     extra: &Value,
 ) -> RuleResult {
-    let Some(data) = config(package) else {
-        return Ok(());
-    };
-    let Some(zone) = unlock_stage(data).and_then(|gate| stage_zone(package, gate)) else {
-        return Ok(());
-    };
+    let data = some_or!(config(package), return Ok(()));
+    let zone = some_or!(unlock_stage(data).and_then(|gate| stage_zone(package, gate)), return Ok(()));
     if stage_zone(package, stage_id) != Some(zone) {
         return Ok(());
     }
@@ -242,12 +232,8 @@ pub fn claim_mainline_clue_rewards(
     if record_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(data) = config(package) else {
-        return Ok(Vec::new());
-    };
-    let Some(configs) = data.list("ClueRewardData") else {
-        return Ok(Vec::new());
-    };
+    let data = some_or!(config(package), return Ok(Vec::new()));
+    let configs = some_or!(data.list("ClueRewardData"), return Ok(Vec::new()));
     RuleError::reject_if(!terminal_unlocked(state), "共享终端未解锁")?;
     let unlocked = clues(data)
         .filter_map(|clue| clue.str("ClueId"))
@@ -268,9 +254,7 @@ pub fn claim_mainline_clue_rewards(
                 break;
             }
         }
-        let Some(config) = found else {
-            continue;
-        };
+        let config = some_or!(found, continue);
         if !config
             .i64("ClueRecord")
             .is_some_and(|required| unlocked >= required)

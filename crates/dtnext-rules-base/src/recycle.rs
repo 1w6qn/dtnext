@@ -85,11 +85,7 @@ pub(crate) fn working(state: &mut PlayerState, package: &Package, slot: &str, no
 }
 
 fn slots(state: &mut PlayerState) -> Vec<String> {
-    let mut slots = state
-        .object_keys(&["building", "rooms", ROOM])
-        .unwrap_or_default();
-    slots.sort_unstable();
-    slots
+    state.object_keys(&["building", "rooms", ROOM]).unwrap_or_default()
 }
 
 struct Pool {
@@ -255,9 +251,7 @@ fn same_completion_time(a: f64, b: f64, fixed: bool) -> bool {
 
 /// 先消费区间旧速度，只在完成一份产物时抽取；满仓不消耗剩余提效时间。
 pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let Some(enabled_at) = ext_get_i64(state, ACTIVE) else {
-        return Ok(());
-    };
+    let enabled_at = some_or!(ext_get_i64(state, ACTIVE), return Ok(()));
     let fixed = COMPLETION_FIX.enabled(state);
     for slot in slots(state) {
         let last = state
@@ -270,12 +264,8 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
         // 建造中的历史时间不可在竣工后补产，旧房间遗留条目也不计入产出。
         let last_path = room_path(&slot, "lastUpdateTime");
         state.set_i64(&last_path, now)?;
-        let Some(phase) = phase(state, package, &slot) else {
-            continue;
-        };
-        let Some(pool) = pool(package, last).or_else(|| pool(package, now)) else {
-            continue;
-        };
+        let phase = some_or!(phase(state, package, &slot), continue);
+        let pool = some_or!(pool(package, last).or_else(|| pool(package, now)), continue);
         let mut products = stock(state, &slot);
         let before = products.len();
         let start = last.max(pool.start);
@@ -307,9 +297,7 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
                 }
                 continue;
             }
-            let Some(item) = draw(state, package, &slot, &pool)? else {
-                break;
-            };
+            let item = some_or!(draw(state, package, &slot, &pool)?, break);
             products.push(item);
             progress = 0.0;
             let consumed = remaining.min(span);
@@ -376,18 +364,14 @@ pub(crate) fn project(
     now: i64,
     active: &HashMap<i64, Vec<ActiveBuff>>,
 ) -> RuleResult {
-    let Some(enabled_at) = ext_get_i64(state, ACTIVE) else {
-        return Ok(());
-    };
+    let enabled_at = some_or!(ext_get_i64(state, ACTIVE), return Ok(()));
     if now < enabled_at {
         return Ok(());
     }
     let fixed = COMPLETION_FIX.enabled(state);
     let pool = pool(package, now);
     for slot in slots(state) {
-        let Some(phase) = phase(state, package, &slot) else {
-            continue;
-        };
+        let phase = some_or!(phase(state, package, &slot), continue);
         let products = stock(state, &slot);
         let running = products.len() < phase.capacity && pool.is_some();
         let boost = boost_remaining(state, &slot);
@@ -395,21 +379,9 @@ pub(crate) fn project(
             .get_f64(&room_path(&slot, "curPoint"))
             .unwrap_or(0.0)
             .clamp(0.0, phase.work);
-        let members = state.get(&["building", "roomSlots", &slot, "charInstIds"]);
         let mut bonus = 0.0;
-        for inst in members
-            .as_ref()
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_i64)
-        {
-            if inst <= 0
-                || state
-                    .get_f64(&["building", "chars", &inst.to_string(), "ap"])
-                    .unwrap_or(1.0)
-                    <= 0.0
-            {
+        for inst in crate::room::room_members(state, &slot) {
+            if state.get_f64(&["building", "chars", &inst.to_string(), "ap"]).unwrap_or(1.0) <= 0.0 {
                 continue;
             }
             let skilled = active
@@ -541,15 +513,11 @@ pub fn boost(
     slot: &str,
     costs: &[RewardBundle],
 ) -> RuleResult<bool> {
-    let Some(phase) = phase(state, package, slot).filter(|phase| phase.boost_unlocked) else {
-        return Ok(false);
-    };
+    let phase = some_or!(phase(state, package, slot).filter(|phase| phase.boost_unlocked), return Ok(false));
     if phase.boost_speed <= 0.0 || costs.is_empty() || costs.len() > 128 {
         return Ok(false);
     }
-    let Some(config) = config(package) else {
-        return Ok(false);
-    };
+    let config = some_or!(config(package), return Ok(false));
     let limit = config.i64_or_zero("RecycleBoostLimit");
     let protect = config
         .i64("RecycleBoostLimitProtect")

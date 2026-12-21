@@ -15,9 +15,7 @@ pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
 }
 
 pub fn refresh_siracusano(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let Some(edition) = crate::act21side::edition_at(pkg, now, true) else {
-        return Ok(());
-    };
+    let edition = some_or!(crate::act21side::edition_at(pkg, now, true), return Ok(()));
     if !unlocked(state) {
         return Ok(());
     }
@@ -148,9 +146,7 @@ pub(crate) fn record_siracusano_battle(
     started_at: i64,
     battle: &SiracusanoBattle<'_>,
 ) -> RuleResult {
-    let Some(edition) = crate::act21side::edition_at(pkg, started_at, false) else {
-        return Ok(());
-    };
+    let edition = some_or!(crate::act21side::edition_at(pkg, started_at, false), return Ok(()));
     if !matches!(battle.rank, 2 | 3) || !unlocked(state) {
         return Ok(());
     }

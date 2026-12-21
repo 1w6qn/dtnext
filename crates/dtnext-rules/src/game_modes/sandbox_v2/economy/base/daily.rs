@@ -246,21 +246,10 @@ pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) {
     let mut professions = BTreeMap::<String, i64>::new();
     if ctx.save["supply"]["enable"].as_bool() == Some(true) {
         for inst in values(&ctx.save["supply"]["char"]) {
-            let Some(char) = ctx
-                .player
-                .get(&["troop", "chars", &number(inst).to_string()])
-            else {
-                continue;
-            };
-            let Some(id) = char["charId"].as_str() else {
-                continue;
-            };
-            let Some(record) = ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, id) else {
-                continue;
-            };
-            let Some(profession) = record.i64("Profession") else {
-                continue;
-            };
+            let char = some_or!(ctx.player.get(&["troop", "chars", &number(inst).to_string()]), continue);
+            let id = some_or!(char["charId"].as_str(), continue);
+            let record = some_or!(ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, id), continue);
+            let profession = some_or!(record.i64("Profession"), continue);
             let Some(suffix) = values(&ctx.data["logisticsData"])
                 .find(|row| row["profession"].as_i64() == Some(profession))
                 .and_then(|row| row["id"].as_str()?.strip_prefix("entry"))

@@ -21,7 +21,7 @@ pub struct StepAction {
     pub params: Vec<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BossSimulation {
     pub hp: i32,
     #[serde(default)]
@@ -55,20 +55,9 @@ impl BossSimulation {
             hp: hp.max(0),
             initial_hp: hp.max(0),
             team_hp: team_hp.max(0),
-            history: BTreeMap::new(),
-            enemy_finished: BTreeSet::new(),
             enemy_ids,
-            summoned_enemies_escaped: BTreeSet::new(),
-            receipts: BTreeMap::new(),
             reduce_time_seconds: reduce_time_seconds.max(0),
-            overtime_hp_lost: 0,
-            last_rule_step: 0,
-            groups: BTreeMap::new(),
-            enemy_groups: BTreeMap::new(),
-            transfers: BTreeMap::new(),
-            multiplayer_receipts: BTreeMap::new(),
-            recipient_sequences: BTreeMap::new(),
-            damage_by_seat: None,
+            ..Self::default()
         }
     }
 
@@ -93,9 +82,7 @@ impl BossSimulation {
     }
 
     pub(super) fn elapsed_step(&self, started_at: i64, now: i64) -> i32 {
-        let Some(end) = self.expires_at(started_at) else {
-            return self.last_rule_step;
-        };
+        let end = some_or!(self.expires_at(started_at), return self.last_rule_step);
         // 离线时间超过全队生命耗尽时刻时，至多追到终局帧。
         let seconds = now.min(end).saturating_sub(started_at).max(0);
         let step = seconds.saturating_mul(1000) / i64::from(STEP_DURATION_MS);
@@ -188,9 +175,7 @@ impl BossSimulation {
         } else {
             self.groups.get(&player_index).copied()
         };
-        if group.is_none() || client_sequence < 0 || client_sequence >= step_sequence {
-            return Err(RuleError::bad_request("卫戍协议领袖战帧序号或座位无效"));
-        }
+        RuleError::reject_if(group.is_none() || client_sequence < 0 || client_sequence >= step_sequence, "卫戍协议领袖战帧序号或座位无效")?;
         RuleError::reject_if(actions.len() > 256, "卫戍协议领袖战单帧动作过多")?;
         let group = group.expect("validated boss group");
         if let Some(received) = self.receipt(player_index, client_sequence) {
