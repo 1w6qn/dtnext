@@ -13,10 +13,6 @@ const NICKNAME_SENSITIVE_WORD: i64 = 3;
 const NICKNAME_SPECIAL_CHARS: &str = "~!@#$%^&*()_+{}|:\"<>?[]\\;',./";
 const NICKNAME_SENSITIVE_WORDS: &[&str] = &["admin", "ban", "banned", "forbidden", "root"];
 
-const DEFAULT_AP_BUY_THRESHOLD: i64 = 999;
-const DEFAULT_ONE_DIAMOND_AP: i64 = 135;
-const DEFAULT_AP_BUY_COST: i64 = 1;
-const DEFAULT_DIAMOND_TO_SHD: i64 = 180;
 pub const DIAMOND_SHARD_INSUFFICIENT_MSG: &str = "至纯源石不足，是否前往商店购买至纯源石？";
 
 pub fn evaluate_nick_name(nick_name: &str) -> i64 {
@@ -189,12 +185,8 @@ pub fn buy_ap(
     state: &mut PlayerState,
     now: i64,
 ) -> RuleResult<BuyApOutcome> {
-    let one_diamond_ap = constant(package, "OneDiamondAp")
-        .unwrap_or(DEFAULT_ONE_DIAMOND_AP)
-        .max(1);
-    let threshold = constant(package, "ApBuyThreshold")
-        .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
-        .max(1);
+    let one_diamond_ap = positive_constant(package, "OneDiamondAp")?;
+    let threshold = positive_constant(package, "ApBuyThreshold")?;
     let ap = current_ap(state, package, now);
     if ap.saturating_add(one_diamond_ap) > threshold {
         return Ok(BuyApOutcome { allowed: false, ap });
@@ -214,9 +206,7 @@ pub fn buy_ap(
         }
         next.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
     }
-    let cost = constant(package, "ApBuyCost")
-        .unwrap_or(DEFAULT_AP_BUY_COST)
-        .max(1);
+    let cost = positive_constant(package, "ApBuyCost")?;
     RuleError::reject_if(state.wallet_balance(WalletCurrency::AndroidDiamond) < cost, "至纯源石不足")?;
     Resource::Wallet(WalletCurrency::AndroidDiamond)
         .debit(&mut next, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
@@ -240,9 +230,7 @@ pub fn exchange_diamond_shard(
     if state.wallet_balance(WalletCurrency::AndroidDiamond) < count {
         return Ok(DiamondShardOutcome::Insufficient);
     }
-    let rate = constant(package, "DiamondToShdRate")
-        .unwrap_or(DEFAULT_DIAMOND_TO_SHD)
-        .max(1);
+    let rate = positive_constant(package, "DiamondToShdRate")?;
     let amount = count.checked_mul(rate).or_bad_request("兑换数量超出上限")?;
     state.try_update(|next| {
         Resource::Wallet(WalletCurrency::AndroidDiamond).debit(next, None, "至纯源石", count)?;
@@ -251,9 +239,8 @@ pub fn exchange_diamond_shard(
     })
 }
 
-fn constant(package: Option<&Package>, field: &str) -> Option<i64> {
-    let package = package?;
-    package
-        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
-        .i64(field)
+fn positive_constant(package: Option<&Package>, field: &str) -> RuleResult<i64> {
+    package.and_then(|pkg| pkg.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
+        .and_then(|row| row.i64(field)).filter(|value| *value > 0)
+        .ok_or_else(|| RuleError::internal(format!("内容包缺少有效的 gamedata_const.{field}")))
 }

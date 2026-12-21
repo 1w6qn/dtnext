@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE, GAME_DATA_CLASS};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
 use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
 use crate::char_grant::{grant_char, CharGetOutcome};
@@ -67,8 +67,8 @@ pub struct PoolInfo {
     pub open_time: i64,
     pub end_time: i64,
     pub lmtgsid: String,
-    pub price: i64,
-    pub times: i64,
+    pub price: Option<i64>,
+    pub times: Option<i64>,
     pub has_free_char: bool,
     pub free_count: i64,
     pub limited_char_id: String,
@@ -160,6 +160,8 @@ impl GachaTables {
             .into_iter().flat_map(|root| root.records("SpecialGachaPercentDict"))
             .filter_map(|entry| Some((entry.i64("Key")?, f64::from(entry.f32("Value")?))))
             .collect();
+        let standard_price = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .and_then(|row| row.i64("AdvancedGachaCrystalCost")).filter(|v| *v > 0);
         let mut pools = HashMap::new();
         let mut selections = HashMap::new();
         for (pool_id, rec) in records("GachaPoolClient") {
@@ -173,6 +175,7 @@ impl GachaTables {
             pools.insert(pool_id.clone(), PoolInfo {
                 pool_id,
                 rule_type: rule_type.to_owned(),
+                price: standard_price,
                 open_time: rec.i64_or_zero("OpenTime"),
                 end_time: rec.i64_or_zero("EndTime"),
                 lmtgsid: rec.str("LMTGSID").unwrap_or_default().to_owned(),
@@ -193,8 +196,8 @@ impl GachaTables {
             pools.insert(pool_id.clone(), PoolInfo {
                 pool_id,
                 rule_type: "NEWBEE".to_owned(),
-                price: rec.i64("GachaPrice").unwrap_or(380),
-                times: rec.i64("GachaTimes").unwrap_or(21),
+                price: rec.i64("GachaPrice").filter(|v| *v > 0),
+                times: rec.i64("GachaTimes").filter(|v| *v > 0),
                 ..Default::default()
             });
         }
@@ -1051,9 +1054,10 @@ fn newbee_cnt(state: &mut PlayerState) -> i64 {
 }
 
 fn assert_newbee_quota(state: &mut PlayerState, pool: &PoolInfo, count: i64) -> RuleResult {
-    if pool.rule_type != "NEWBEE" || pool.times <= 0 {
+    if pool.rule_type != "NEWBEE" {
         return Ok(());
     }
+    let limit = pool.times.or_internal("内容包缺少有效的新手寻访次数 GachaTimes")?;
     let used = newbee_cnt(state);
     let assigned = state.get_str(&["gacha", "newbee", "poolId"]).filter(|id| !id.is_empty());
     if assigned.as_ref().is_some_and(|id| *id != pool.pool_id)
@@ -1062,11 +1066,8 @@ fn assert_newbee_quota(state: &mut PlayerState, pool: &PoolInfo, count: i64) -> 
     {
         return Err(RuleError::bad_request("该新人寻访未开放或已关闭"));
     }
-    if used < 0 || used > pool.times - count {
-        return Err(RuleError::bad_request(format!(
-            "新手池抽取次数已用完（{used}/{}）",
-            pool.times
-        )));
+    if used < 0 || used > limit - count {
+        return Err(RuleError::bad_request(format!("新手池抽取次数已用完（{used}/{limit}）")));
     }
     Ok(())
 }
@@ -1076,13 +1077,13 @@ fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<bool> 
         return Ok(false);
     }
     let next = newbee_cnt(state) + 1;
-    let limit = pool.times.max(0);
+    let limit = pool.times.or_internal("内容包缺少有效的新手寻访次数 GachaTimes")?;
     state.set_value(
         &["gacha", "newbee", "poolId"],
         Value::String(pool.pool_id.clone()),
     )?;
     state.set_i64(&["gacha", "newbee", "cnt"], next)?;
-    let last = limit > 0 && next >= limit;
+    let last = next >= limit;
     state.set_i64(&["gacha", "newbee", "openFlag"], if last { 0 } else { 1 })?;
     Ok(last)
 }
@@ -1427,12 +1428,12 @@ fn pay_draw(
 ) -> RuleResult {
     use Draw::{Single, Ten};
     let ten = matches!(draw, Ten(_));
-    let unit = if pool.price > 0 { pool.price } else { 600 };
+    let unit = || pool.price.or_internal("内容包缺少有效的寻访单价");
     let costs = match (draw, use_tkt) {
         (_, gacha_type::DIAMOND) => vec![Cost {
             id: DIAMOND_SHARD_ID,
             ty: "DIAMOND_SHD",
-            count: if ten { unit * 10 } else { unit },
+            count: unit()?.checked_mul(if ten { 10 } else { 1 }).or_internal("寻访费用溢出")?,
         }],
         (Single(_), gacha_type::SINGLE_TICKET) => vec![Cost::ticket("TKT_GACHA", 1)],
         (Single(_), gacha_type::LIMIT_SINGLE) => vec![Cost::ticket("LIMITED_FREE_GACHA", 1)],
@@ -1446,7 +1447,7 @@ fn pay_draw(
         (Ten(_), gacha_type::CLASSIC_TEN) => vec![Cost::ticket("CLASSIC_TKT_GACHA_10", 1)],
         (Ten(_), gacha_type::CLASSIC_TEN_SINGLE) => vec![Cost::ticket("CLASSIC_TKT_GACHA", 10)],
         (Ten(items), gacha_type::COMBINE_TEN | gacha_type::USE_ITEM) => {
-            combined_costs(package, tables, pool, now, items, unit)?
+            combined_costs(package, tables, pool, now, items, unit()?)?
         }
         (Single(_), other) => return Err(RuleError::bad_request(format!(
             "不支持的抽卡类型：{other}（单抽入口）"
