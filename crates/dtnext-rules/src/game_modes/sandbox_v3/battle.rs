@@ -45,12 +45,10 @@ pub(super) fn start(ctx: &mut Context<'_>) -> Result<Value> {
     }
 
     let stage_id = string(node, "stageId")?;
-    let shop_id = list(&ctx.data["stageShopListData"][stage_id])
-        .iter()
-        .filter(|shop| shop["shopType"] == "BATTLE" || shop["shopType"] == 2)
-        .min_by_key(|shop| number(&shop["priority"]))
-        .and_then(|shop| shop["shopId"].as_str())
-        .unwrap_or_default();
+    let shop_id = match super::economy::stage_shop(ctx, stage_id, "BATTLE") {
+        Some(shop) => string(shop, "shopId")?,
+        None => "",
+    };
     let sequence = number(&ctx.private["battleSeq"])
         .max(0)
         .checked_add(1)

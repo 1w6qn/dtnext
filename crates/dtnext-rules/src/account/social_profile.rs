@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::reset::game_day_key;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_data::{record::strings, Package};
+use dtnext_rules_core::character::char_object;
+use dtnext_state::{ObjectRow, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -31,11 +32,8 @@ pub fn social_profile_context(
         && viewer.get_i64(&["dnExt", "meetingBoard", "visitCreditDay"])
             == Some(now.div_euclid(86_400))
     {
-        viewer
-            .get(&["dnExt", "meetingBoard", "visitCreditIds"])
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
+        viewer.get(&["dnExt", "meetingBoard", "visitCreditIds"])
+            .as_ref().and_then(Value::as_array).into_iter().flatten()
             .filter_map(account_id)
             .filter(|id| !id.is_empty() && id != viewer_uid)
             .collect::<BTreeSet<_>>()
@@ -71,7 +69,7 @@ pub fn social_profile_context(
                     continue;
                 }
                 let count = received_clue_count.entry(sender).or_default();
-                *count = count.saturating_add(1).min(i32::MAX as i64);
+                *count = (*count + 1).min(i32::MAX as i64);
             }
         }
     }
@@ -96,54 +94,18 @@ pub fn social_profile_for(
         return profile;
     }
     let room = meeting_room(target);
-    let info_share_visited = room
-        .as_ref()
-        .and_then(|room| room.get("visitedUser"))
-        .and_then(Value::as_array)
-        .is_some_and(|users| {
-            users
-                .iter()
-                .filter_map(account_id)
-                .any(|uid| uid == context.viewer_uid)
-        });
-    let clue_receive_from_me = room
-        .as_ref()
-        .map(|room| {
-            live_clues(room, context.now)
-                .into_iter()
-                .filter(|clue| {
-                    clue.get("uid").and_then(account_id).as_deref()
-                        == Some(context.viewer_uid.as_str())
-                })
-                .filter_map(|clue| clue.get("type").and_then(clue_type))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if let Some(object) = profile.as_object_mut() {
-        object.insert(
-            "infoShareVisited".to_string(),
-            json!(i32::from(info_share_visited)),
-        );
-        object.insert(
-            "clueSendToMe".to_string(),
-            json!(context
-                .received_clue_count
-                .get(target_uid)
-                .copied()
-                .unwrap_or(0)
-                .clamp(0, i32::MAX as i64)),
-        );
-        object.insert("clueReceiveFromMe".to_string(), json!(clue_receive_from_me));
-        object.insert(
-            "recentVisited".to_string(),
-            json!(context
-                .visited_friend_ids
-                .iter()
-                .any(|uid| uid == target_uid)),
-        );
-    }
+    let info_share_visited = room.as_ref().and_then(|room| room["visitedUser"].as_array())
+        .is_some_and(|users| users.iter().filter_map(account_id).any(|uid| uid == context.viewer_uid));
+    let clue_receive_from_me = room.iter()
+        .flat_map(|room| live_clues(room, context.now))
+        .filter(|clue| account_id(&clue["uid"]).as_deref() == Some(context.viewer_uid.as_str()))
+        .filter_map(|clue| clue_type(&clue["type"]))
+        .collect::<BTreeSet<_>>();
+    profile["infoShareVisited"] = json!(i32::from(info_share_visited));
+    profile["clueSendToMe"] = json!(context.received_clue_count
+        .get(target_uid).copied().unwrap_or(0).clamp(0, i32::MAX as i64));
+    profile["clueReceiveFromMe"] = json!(clue_receive_from_me);
+    profile["recentVisited"] = json!(context.visited_friend_ids.iter().any(|uid| uid == target_uid));
     profile
 }
 
@@ -169,64 +131,38 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
 pub fn social_profile_with_package(
     state: &mut PlayerState, uid: &str, package: Option<&Package>,
 ) -> Value {
-    let nick_name = nickname(state);
-    let nick_number = nickname_number(state);
-    let level = int(state, &["status", "level"]);
-    let register_ts = int(state, &["status", "registerTs"]);
-    let main_stage_progress = state
-        .get(&["status", "mainStageProgress"])
-        .unwrap_or(Value::Null);
-    let secretary = text(state, &["status", "secretary"]);
-    let secretary_skin = text(state, &["status", "secretarySkinId"]);
-    let secretary_skin_sp = state
-        .get(&["status", "secretarySkinSp"])
-        .and_then(|value| value.as_bool().or_else(|| value.as_i64().map(|v| v != 0)))
-        .unwrap_or(false);
-    let resume = text(state, &["status", "resume"]);
-    let server_name = text(state, &["status", "serverName"]);
-    let avatar = state.get(&["status", "avatar"]).unwrap_or(Value::Null);
+    let name_card = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
+    let skin_selected = name_card["skin"]["selected"].as_str().unwrap_or_default();
+    let skin_templates = name_card["skin"].get("tmpl").cloned().unwrap_or_else(|| json!({}));
     let birthday = if profile_bool(state, &["nameCardStyle", "misc", "showBirthday"]) {
         state.get(&["status", "birthday"])
     } else {
         None
     }
     .unwrap_or_else(|| json!({ "month": 0, "day": 0 }));
-    let friend_private = !accepts_friend_requests(state);
-    let last_online = int(state, &["status", "lastOnlineTs"]);
-    // 自己的原生名片取 troop.chars.Count；下一实例号并不是名单总数。
-    let char_cnt = state.object_len(&["troop", "chars"]).unwrap_or(0);
-    let furn_cnt = state.object_len(&["building", "furniture"]).unwrap_or(0);
-    let skin_cnt = state.object_len(&["skin", "characterSkins"]).unwrap_or(0);
-    let assist_char_list = assist_char_list(state, package);
     let (board, info_share) = meeting_board(state);
-    let team_v2 = team_v2(state);
-    let name_card = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
-    let skin_selected = text(state, &["nameCardStyle", "skin", "selected"]);
-    let skin_templates = state
-        .get(&["nameCardStyle", "skin", "tmpl"])
-        .unwrap_or_else(|| json!({}));
     let medal_board = medal_board(state);
     let medal_board_list = medal_board_list(state, package, &medal_board);
 
     json!({
-        "nickName": nick_name,
-        "nickNumber": nick_number,
+        "nickName": nickname(state),
+        "nickNumber": nickname_number(state),
         "uid": uid,
-        "registerTs": register_ts,
-        "mainStageProgress": main_stage_progress,
-        "charCnt": char_cnt,
-        "furnCnt": furn_cnt,
-        "skinCnt": skin_cnt,
-        "secretary": secretary,
-        "secretarySkinId": secretary_skin,
-        "secretarySkinSp": secretary_skin_sp,
-        "resume": resume,
-        "teamV2": team_v2,
-        "serverName": server_name,
-        "level": level,
-        "avatar": avatar,
-        "assistCharList": assist_char_list,
-        "lastOnlineTime": last_online,
+        "registerTs": int(state, &["status", "registerTs"]),
+        "mainStageProgress": state.get(&["status", "mainStageProgress"]),
+        "charCnt": state.object_len(&["troop", "chars"]).unwrap_or(0),
+        "furnCnt": state.object_len(&["building", "furniture"]).unwrap_or(0),
+        "skinCnt": state.object_len(&["skin", "characterSkins"]).unwrap_or(0),
+        "secretary": text(state, &["status", "secretary"]),
+        "secretarySkinId": text(state, &["status", "secretarySkinId"]),
+        "secretarySkinSp": profile_bool(state, &["status", "secretarySkinSp"]),
+        "resume": text(state, &["status", "resume"]),
+        "teamV2": team_v2(state),
+        "serverName": text(state, &["status", "serverName"]),
+        "level": int(state, &["status", "level"]),
+        "avatar": state.get(&["status", "avatar"]),
+        "assistCharList": assist_char_list(state, package),
+        "lastOnlineTime": int(state, &["status", "lastOnlineTs"]),
         "board": board,
         "infoShare": info_share,
         "infoShareVisited": 0,
@@ -235,7 +171,7 @@ pub fn social_profile_with_package(
         "activity": {},
         "recentVisited": false,
         "skin": { "selected": skin_selected, "state": {}, "tmpl": skin_templates },
-        "friendPrivate": friend_private,
+        "friendPrivate": profile_bool(state, &["setting", "friendPrivate"]),
         "birthday": birthday,
         "medalBoard": medal_board,
         "medalBoardList": medal_board_list,
@@ -243,101 +179,98 @@ pub fn social_profile_with_package(
     })
 }
 
-/// 好友到访场景只需要建筑外观和驻员，不下发产线、库存、线索或其他玩家的访客记录。
-pub fn building_visit_snapshot(state: &mut PlayerState, uid: &str) -> Value {
-    fn fields(value: &Value, keys: &[&str]) -> Value {
-        Value::Object(keys.iter().filter_map(|key| {
-            Some((key.to_string(), value.get(*key)?.clone()))
-        }).collect())
-    }
-    fn rows(value: Option<Value>, keys: &[&str]) -> Value {
-        Value::Object(value.and_then(|value| value.as_object().cloned()).unwrap_or_default()
-            .into_iter().filter(|(_, row)| row.is_object())
-            .map(|(id, row)| (id, fields(&row, keys))).collect())
-    }
-    let status = state.get(&["status"]).unwrap_or(Value::Null);
-    let name_card_skin = text(state, &["nameCardStyle", "skin", "selected"]);
-    let name_card_tmpl = state.get_i64(&["nameCardStyle", "skin", "tmpl", &name_card_skin]).unwrap_or(0);
-    let slots = rows(state.get(&["building", "roomSlots"]),
-        &["level", "state", "roomId", "charInstIds", "completeConstructTime"]);
-    let chars = rows(state.get(&["building", "chars"]),
-        &["charId", "roomSlotId", "index", "skinIdInVisit"]);
-    let mut rooms = Map::new();
-    for kind in ["DORMITORY", "PRIVATE"] {
-        let mut group = rows(state.get(&["building", "rooms", kind]),
-            &["comfort", "diySolution"]);
-        for (id, room) in group.as_object_mut().expect("room map") {
-            if let Some(solution) = room.get_mut("diySolution").filter(|s| s.is_object()) {
-                let mut visual = fields(solution, &["wallPaper", "floor"]);
-                for key in ["carpet", "other"] {
-                    let items = solution[key].as_array().into_iter().flatten().filter_map(|item| {
-                        let id = item["id"].as_str()?;
-                        let pos = item["coordinate"].as_object()?;
-                        Some(json!({"id": id, "coordinate": {
-                            "x": pos.get("x")?.as_f64()?, "y": pos.get("y")?.as_f64()?,
-                        }}))
-                    }).collect::<Vec<_>>();
-                    visual[key] = json!(items);
-                }
-                *solution = visual;
-            }
-            if kind == "PRIVATE" {
-                if let Some(owners) = state.get(&["building", "rooms", kind, id, "owners"]).filter(Value::is_array) {
-                    room["owners"] = owners;
-                }
-            }
+fn visit_fields(row: &ObjectRow<'_>, keys: &[&str]) -> Value {
+    Value::Object(keys.iter().filter_map(|key| Some((key.to_string(), row.get_value(key)?))).collect())
+}
+
+fn visit_rows(state: &mut PlayerState, path: &[&str], keys: &[&str]) -> Value {
+    Value::Object(state.object_rows(path).into_iter().flatten()
+        .filter(|(_, row)| row.is_object())
+        .map(|(id, row)| (id.to_string(), visit_fields(&row, keys)))
+        .collect())
+}
+
+fn visit_layout(solution: &Value, meeting: bool) -> Value {
+    let mut visual = Map::new();
+    for key in ["wallPaper", "floor"] {
+        if let Some(asset) = solution.get(key).filter(|asset| !meeting || asset.is_string()) {
+            visual.insert(key.to_owned(), asset.clone());
         }
-        rooms.insert(kind.to_string(), group);
     }
-    // 客户端也读取会客室布局，必须排除房主的线索、分享和留言状态。
-    let mut meeting = Map::new();
-    for id in state.object_keys(&["building", "rooms", "MEETING"]).unwrap_or_default() {
-        if slots[&id]["roomId"].as_str() != Some("MEETING") {
-            continue;
-        }
-        let Some(solution) = state.get(&["building", "rooms", "MEETING", &id, "diySolution"])
-            .filter(Value::is_object)
-        else {
-            continue;
-        };
-        let mut visual = Map::new();
-        for key in ["wallPaper", "floor"] {
-            if let Some(asset) = solution[key].as_str() {
-                visual.insert(key.to_owned(), Value::from(asset));
-            }
-        }
-        for key in ["carpet", "other"] {
-            let items = solution[key].as_array().into_iter().flatten().filter_map(|item| {
-                let id = item["id"].as_str()?;
-                let pos = item["coordinate"].as_object()?;
-                let integer = |key| i32::try_from(pos.get(key)?.as_i64()?).ok();
+    for key in ["carpet", "other"] {
+        let items = solution[key].as_array().into_iter().flatten().filter_map(|item| {
+            let id = item["id"].as_str()?;
+            let pos = item["coordinate"].as_object()?;
+            // 会客室按整格布置且包含朝向，宿舍与私人房间允许小数坐标。
+            let coordinate = if meeting {
+                let integer = |key: &str| i32::try_from(pos.get(key)?.as_i64()?).ok();
                 let mut coordinate = json!({"x": integer("x")?, "y": integer("y")?});
                 if let Some(dir) = integer("dir") {
                     coordinate["dir"] = Value::from(dir);
                 }
-                Some(json!({"id": id, "coordinate": coordinate}))
-            }).collect::<Vec<_>>();
-            visual.insert(key.to_owned(), Value::Array(items));
+                coordinate
+            } else {
+                json!({"x": pos.get("x")?.as_f64()?, "y": pos.get("y")?.as_f64()?})
+            };
+            Some(json!({"id": id, "coordinate": coordinate}))
+        }).collect();
+        visual.insert(key.to_owned(), Value::Array(items));
+    }
+    Value::Object(visual)
+}
+
+/// 好友到访只展示建筑外观和驻员，不能下发库存、线索或访客记录。
+pub fn building_visit_snapshot(state: &mut PlayerState, uid: &str) -> Value {
+    let name_card_skin = text(state, &["nameCardStyle", "skin", "selected"]);
+    let name_card_tmpl = int(state, &["nameCardStyle", "skin", "tmpl", &name_card_skin]);
+    let slots = visit_rows(state, &["building", "roomSlots"],
+        &["level", "state", "roomId", "charInstIds", "completeConstructTime"]);
+    let chars = visit_rows(state, &["building", "chars"],
+        &["charId", "roomSlotId", "index", "skinIdInVisit"]);
+    let mut rooms = Map::new();
+    for kind in ["DORMITORY", "PRIVATE", "MEETING"] {
+        let meeting = kind == "MEETING";
+        let mut group = Map::new();
+        for (id, room) in state.object_rows(&["building", "rooms", kind]).into_iter().flatten() {
+            if !room.is_object() || (meeting && slots[id.as_ref()]["roomId"].as_str() != Some(kind)) {
+                continue;
+            }
+            let mut view = if meeting { json!({}) } else { visit_fields(&room, &["comfort"]) };
+            match room.get_value("diySolution") {
+                Some(solution) if solution.is_object() => {
+                    view["diySolution"] = visit_layout(&solution, meeting);
+                }
+                _ if meeting => continue,
+                Some(value) => view["diySolution"] = value,
+                None => {}
+            }
+            if kind == "PRIVATE" {
+                if let Some(owners) = room.get_value("owners").filter(Value::is_array) {
+                    view["owners"] = owners;
+                }
+            }
+            group.insert(id.to_string(), view);
         }
-        meeting.insert(id, json!({"diySolution": visual}));
+        if !meeting || !group.is_empty() {
+            rooms.insert(kind.to_owned(), Value::Object(group));
+        }
     }
-    if !meeting.is_empty() {
-        rooms.insert("MEETING".to_owned(), Value::Object(meeting));
-    }
+    let avatar = state.object_row(&["status", "avatar"]).filter(ObjectRow::is_object)
+        .map(|row| visit_fields(&row, &["type", "id"]));
     json!({
         "owner": {
-            "uid": uid, "nickName": status["nickName"].as_str().unwrap_or_default(),
-            "nickNumber": number_text(state, &["status", "nickNumber"]),
-            "level": status["level"].as_i64().unwrap_or(1),
-            "avatar": status["avatar"].as_object().map(|_| fields(&status["avatar"], &["type", "id"])),
-            "secretary": status["secretary"].as_str().unwrap_or_default(),
-            "secretarySkinId": status["secretarySkinId"].as_str().unwrap_or_default(),
+            "uid": uid, "nickName": nickname(state),
+            "nickNumber": nickname_number(state),
+            "level": state.get_i64(&["status", "level"]).unwrap_or(1),
+            "avatar": avatar,
+            "secretary": text(state, &["status", "secretary"]),
+            "secretarySkinId": text(state, &["status", "secretarySkinId"]),
             "secretarySkinSp": profile_bool(state, &["status", "secretarySkinSp"]),
             "nameCardSkinId": name_card_skin,
             "nameCardSkinTmpl": name_card_tmpl,
         },
         "chars": chars, "roomSlots": slots, "rooms": rooms,
-        "music": {"selected": state.get_str(&["building", "music", "selected"]).unwrap_or_default()},
+        "music": {"selected": text(state, &["building", "music", "selected"])},
     })
 }
 
@@ -350,53 +283,42 @@ fn account_id(value: &Value) -> Option<String> {
 }
 
 /// 客户端按阵营名称查 clue_data.ClueTypes 后转换成编号；协议仍传 RHINE 等 type 名称。
-fn clue_type(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
+fn clue_type(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.is_empty())
+}
+
+fn meeting_slot_id(state: &mut PlayerState) -> Option<String> {
+    state.object_keys(&["building", "rooms", "MEETING"])?.into_iter().next()
 }
 
 fn meeting_room(state: &mut PlayerState) -> Option<Value> {
-    let rooms = state.get(&["building", "rooms", "MEETING"])?;
-    rooms.as_object()?.values().next().cloned()
+    let slot = meeting_slot_id(state)?;
+    state.get(&["building", "rooms", "MEETING", &slot])
 }
 
-// 上板线索仍在 ownStock，待接收和已入库的线索都算持有。基建尚未结算时也要排除过期项。
-fn live_clues(room: &Value, now: i64) -> Vec<&Value> {
+// 上板线索仍在 ownStock。待接收和已入库的线索都算持有，只对未过期项去重。
+fn live_clues(room: &Value, now: i64) -> impl Iterator<Item = &Value> {
     let mut ids = BTreeSet::new();
-    let mut clues = Vec::new();
-    for key in ["ownStock", "receiveStock"] {
-        let Some(stock) = room.get(key).and_then(Value::as_array) else {
-            continue;
-        };
-        for clue in stock {
-            let Some(id) = clue.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            if id.is_empty() || ids.contains(id) {
-                continue;
-            }
-            if clue
-                .get("ts")
-                .and_then(Value::as_i64)
-                .is_some_and(|expiry| expiry <= now)
-            {
-                continue;
-            }
-            ids.insert(id);
-            clues.push(clue);
-        }
-    }
-    clues
+    ["ownStock", "receiveStock"].into_iter()
+        .filter_map(move |key| room[key].as_array())
+        .flatten()
+        .filter(move |&clue| {
+            clue["ts"].as_i64().is_none_or(|expiry| expiry > now)
+                && clue["id"].as_str().is_some_and(|id| !id.is_empty() && ids.insert(id))
+        })
 }
 
 pub fn nickname(state: &mut PlayerState) -> String {
     text(state, &["status", "nickName"])
 }
 
+/// nickNumber 在存档中可能是字符串或数字，协议要求字符串。
 pub fn nickname_number(state: &mut PlayerState) -> String {
-    number_text(state, &["status", "nickNumber"])
+    match state.get(&["status", "nickNumber"]) {
+        Some(Value::String(text)) => text,
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
 }
 
 fn text(state: &mut PlayerState, path: &[&str]) -> String {
@@ -407,71 +329,51 @@ fn int(state: &mut PlayerState, path: &[&str]) -> i64 {
     state.get_i64(path).unwrap_or(0)
 }
 
-/// nickNumber 在存档里可能是字符串也可能是数字；协议要求字符串。
-fn number_text(state: &mut PlayerState, path: &[&str]) -> String {
-    match state.get(path) {
-        Some(Value::String(text)) => text,
-        Some(Value::Number(number)) => number.to_string(),
-        _ => String::new(),
-    }
-}
-
 /// 空槽和失效引用投影为 null，保留下标供原生客户端读取。
 fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value {
     let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
         return json!([]);
     };
-    let mut out = Vec::with_capacity(entries.len());
+    let mut out = vec![Value::Null; entries.len()];
     let unlocked = crate::meeting_board::unlocked_assist_slots(state);
-    for (slot, entry) in entries.into_iter().enumerate() {
-        if entry.is_null() || slot >= unlocked {
-            out.push(Value::Null);
-            continue;
-        }
-        let Some(inst_id) = entry.get("charInstId").and_then(Value::as_i64) else {
-            out.push(Value::Null);
-            continue;
-        };
-        let key = inst_id.to_string();
-        let Some(Value::Object(char)) = state.get(&["troop", "chars", key.as_str()]) else {
-            out.push(Value::Null);
-            continue;
-        };
+    for (slot, entry) in entries.into_iter().take(unlocked).enumerate() {
+        let Some(inst_id) = entry["charInstId"].as_i64() else { continue };
+        let Some(mut char) = char_object(state, inst_id) else { continue };
+        let Some(base) = char.get("charId").and_then(Value::as_str) else { continue };
         // 转职前发布的基础职业仍使用顶层助战选项，但技能、皮肤和模组进度已迁到 tmpl。
-        let base = char.get("charId").and_then(Value::as_str).unwrap_or_default();
         let simple = entry["currentTmpl"].as_str().is_none_or(str::is_empty);
         let base_profile = char.get("tmpl")
             .and_then(|profiles| profiles.get(base))
             .and_then(Value::as_object)
             .filter(|_| simple)
             .unwrap_or(&char);
-        let skill_index = entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0));
         // SharedCharData.favorPoint 要求整数，仅在投影时取整以保留基建累计的小数。
         let favor_point = package
-            .and_then(|pkg| dtnext_rules_core::favor::shared_for_display(state, pkg, char.get("charId")?.as_str()?))
+            .and_then(|pkg| dtnext_rules_core::favor::shared_for_display(state, pkg, base))
             .or_else(|| char.get("favorPoint").and_then(Value::as_f64))
             .filter(|value| value.is_finite())
             .map(|value| value.floor().clamp(0.0, i32::MAX as f64) as i64)
             .unwrap_or(0);
+        let zero = Value::from(0);
         let mut view = json!({
-            "charId": char.get("charId").cloned().unwrap_or(Value::Null),
-            "skinId": base_profile.get("skin").or_else(|| base_profile.get("skinId")).cloned().unwrap_or(Value::Null),
-            "skills": base_profile.get("skills").cloned().unwrap_or_else(|| json!([])),
-            "mainSkillLvl": char.get("mainSkillLvl").cloned().unwrap_or_else(|| json!(0)),
-            "skillIndex": skill_index,
-            "evolvePhase": char.get("evolvePhase").cloned().unwrap_or_else(|| json!(0)),
+            "charId": base,
+            "skinId": base_profile.get("skin").or_else(|| base_profile.get("skinId")),
+            "skills": base_profile.get("skills").unwrap_or(&json!([])),
+            "mainSkillLvl": char.get("mainSkillLvl").unwrap_or(&zero),
+            "skillIndex": entry.get("skillIndex").unwrap_or(&zero),
+            "evolvePhase": char.get("evolvePhase").unwrap_or(&zero),
             "favorPoint": favor_point,
-            "potentialRank": char.get("potentialRank").cloned().unwrap_or_else(|| json!(0)),
-            "level": char.get("level").cloned().unwrap_or_else(|| json!(0)),
+            "potentialRank": char.get("potentialRank").unwrap_or(&zero),
+            "level": char.get("level").unwrap_or(&zero),
             "crisisRecord": {},
             "crisisV2Record": {},
-            "currentEquip": entry.get("currentEquip").cloned().unwrap_or(Value::Null),
-            "equip": base_profile.get("equip").cloned().unwrap_or_else(|| json!({})),
+            "currentEquip": entry["currentEquip"],
+            "equip": base_profile.get("equip").unwrap_or(&json!({})),
         });
         if let Some(current_tmpl) = entry.get("currentTmpl") {
             view["currentTmpl"] = current_tmpl.clone();
         }
-        if let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() {
+        if let Some(Value::Object(mut templates)) = char.remove("tmpl") {
             for (id, profile) in &mut templates {
                 let Some(profile) = profile.as_object_mut() else {
                     continue;
@@ -479,7 +381,7 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
                 if let Some(skin) = profile.get("skin").cloned() {
                     profile.insert("skinId".to_owned(), skin);
                 }
-                let selected = if simple && id == base { &view } else { &entry["tmpl"][id] };
+                let selected = if simple && view["charId"] == id.as_str() { &view } else { &entry["tmpl"][id] };
                 if selected.is_object() {
                     profile.insert("skillIndex".to_owned(), selected.get("skillIndex").cloned().unwrap_or_else(|| json!(0)));
                     profile.insert("currentEquip".to_owned(), selected["currentEquip"].clone());
@@ -487,14 +389,14 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
             }
             view["tmpl"] = Value::Object(templates);
         }
-        out.push(view);
+        out[slot] = view;
     }
     Value::Array(out)
 }
 
 pub fn project_amiya_assist_templates(
     state: &mut PlayerState,
-    package: &dtnext_data::Package,
+    package: &Package,
     profile: &mut Value,
 ) {
     use dtnext_rules_core::character::{
@@ -505,9 +407,12 @@ pub fn project_amiya_assist_templates(
         .and_then(|patch| patch.list("TmplIds")) else { return; };
     let Some(slots) = profile["assistCharList"].as_array_mut() else { return; };
     for slot in slots.iter_mut().filter(|slot| slot["charId"].as_str() == Some(AMIYA)) {
-        let Some(shared) = slot.as_object().cloned() else { continue; };
-        let mut templates = shared.get("tmpl").and_then(Value::as_object).cloned().unwrap_or_default();
-        for id in (0..forms.len()).filter_map(|i| forms.str(i)).chain(std::iter::once(AMIYA)) {
+        let mut templates = match slot.get_mut("tmpl").map(Value::take) {
+            Some(Value::Object(templates)) => templates,
+            _ => Map::new(),
+        };
+        let Some(shared) = slot.as_object() else { continue };
+        for id in strings(Some(forms)).chain(std::iter::once(AMIYA)) {
             if id != AMIYA && !template_unlocked(state, package, id) {
                 templates.remove(id);
                 continue;
@@ -515,12 +420,12 @@ pub fn project_amiya_assist_templates(
             if templates.get(id).is_some_and(Value::is_object) {
                 continue;
             }
-            if let Some(mut template) = initial_template_profile(package, &shared, AMIYA, id) {
+            if let Some(mut template) = initial_template_profile(package, shared, AMIYA, id) {
                 let skill = if id == AMIYA && slot["currentTmpl"].as_str().is_none_or(str::is_empty) {
                     template.insert("currentEquip".to_owned(), slot["currentEquip"].clone());
                     slot["skillIndex"].clone()
                 } else {
-                    template.get("defaultSkillIndex").cloned().unwrap_or_else(|| json!(-1))
+                    template["defaultSkillIndex"].clone()
                 };
                 template.insert("skillIndex".to_owned(), skill);
                 templates.insert(id.to_owned(), Value::Object(template));
@@ -533,46 +438,17 @@ pub fn project_amiya_assist_templates(
     }
 }
 
-fn meeting_board(state: &mut PlayerState) -> (Value, i64) {
-    let Some(Value::Object(rooms)) = state.get(&["building", "rooms", "MEETING"]) else {
-        return (json!([]), 0);
-    };
-    let Some(slot_id) = rooms.keys().next().cloned() else {
-        return (json!([]), 0);
-    };
-    let board = state
-        .object_keys(&["building", "rooms", "MEETING", slot_id.as_str(), "board"])
-        .unwrap_or_default();
-    let info_share = state
-        .get(&[
-            "building",
-            "rooms",
-            "MEETING",
-            slot_id.as_str(),
-            "infoShare",
-            "ts",
-        ])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0);
-    (
-        Value::Array(board.into_iter().map(Value::String).collect()),
-        info_share,
-    )
+fn meeting_board(state: &mut PlayerState) -> (Vec<String>, i64) {
+    let Some(slot) = meeting_slot_id(state) else { return (Vec::new(), 0) };
+    let board = state.object_keys(&["building", "rooms", "MEETING", &slot, "board"]).unwrap_or_default();
+    let share = int(state, &["building", "rooms", "MEETING", &slot, "infoShare", "ts"]);
+    (board, share)
 }
 
 fn team_v2(state: &mut PlayerState) -> Value {
-    let Some(Value::Object(teams)) = state.get(&["dexNav", "teamV2"]) else {
-        return json!({});
-    };
-    let mut out = Map::new();
-    for (team, entries) in teams {
-        let count = entries
-            .as_object()
-            .map(|entries| entries.len() as i64)
-            .unwrap_or(0);
-        out.insert(team, json!(count));
-    }
-    Value::Object(out)
+    Value::Object(state.object_rows(&["dexNav", "teamV2"]).into_iter().flatten()
+        .map(|(id, team)| (id.to_string(), Value::from(team.field_count().unwrap_or(0))))
+        .collect())
 }
 
 fn medal_board(state: &mut PlayerState) -> Value {

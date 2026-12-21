@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context as _, Result};
 use serde_json::{json, Value};
 
-use super::{base_layout, list, Action, BagSlot, Context, INIT_GAP, ITEM_TYPE_ENUM, NORM_GAP};
+use super::base_layout::{self, parse_cell, Board, Building};
+use super::{add_unique, list, Action, BagSlot, Context, INIT_GAP, ITEM_TYPE_ENUM, NORM_GAP};
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> Result<Value> {
     match action {
@@ -27,7 +28,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> R
         Action::ShopRefresh => shop_refresh(ctx),
         Action::ShopBuyRecruit => buy_recruit(ctx),
         Action::EatFood => eat_food(ctx, request),
-        _ => bail!("未知的重启锚点建设操作"),
+        _ => unreachable!("非重启锚点建设命令"),
     }
 }
 
@@ -88,17 +89,6 @@ fn change(items: &mut Value, id: &str, delta: i64) -> Result<()> {
     Ok(())
 }
 
-fn insert_unique(list: &mut Value, id: &str) -> Result<()> {
-    if list.is_null() {
-        *list = json!([]);
-    }
-    let list = list.as_array_mut().context("无效的重启锚点物品列表")?;
-    if !list.iter().any(|value| value.as_str() == Some(id)) {
-        list.push(json!(id));
-    }
-    Ok(())
-}
-
 fn coin_id<'a>(data: &'a Value, coin_type: &Value) -> Result<&'a str> {
     entries(&data["shopCoinTypeData"])
         .find(|(key, value)| {
@@ -116,12 +106,7 @@ fn item_type(ctx: &Context<'_>, id: &str) -> Option<i64> {
         .or_else(|| item["itemType"].as_i64())
         .or_else(|| ctx.data["itemExtraData"][id]["itemType"].as_i64())
         .or_else(|| {
-            let label = item["itemType"].as_str()?;
-            (0..=28).find(|&value| {
-                ctx.package
-                    .enum_name(ITEM_TYPE_ENUM, value)
-                    == Some(label)
-            })
+            ctx.package.enum_value(ITEM_TYPE_ENUM, item["itemType"].as_str()?)
         })
 }
 
@@ -173,18 +158,19 @@ fn home_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let cost = multiply(number(&good["value"]), count)?;
     let gain = multiply(number(&good["count"]), count)?;
     ensure!(gain > 0, "基地商品数量配置无效");
-    ensure!(ty != 23 || count == 1, "食谱只能购买一份");
-    ensure!(
-        ty != 23 || !rows(&ctx.save["inventory"]["cookbook"]).any(|value| value == item),
-        "食谱已解锁"
-    );
     let coin = coin_id(ctx.data, &good["coinType"])?;
-    change(&mut ctx.save["inventory"]["coin"], coin, -cost)?;
+    let inventory = &mut ctx.save["inventory"];
     if ty == 23 {
-        insert_unique(&mut ctx.save["inventory"]["cookbook"], item)?;
+        ensure!(count == 1, "食谱只能购买一份");
+        let recipes = inventory["cookbook"]
+            .as_array_mut()
+            .context("食谱列表损坏")?;
+        ensure!(!recipes.iter().any(|value| value == item), "食谱已解锁");
+        recipes.push(json!(item));
     } else {
-        change(&mut ctx.save["inventory"]["trap"], item, gain)?;
+        change(&mut inventory["trap"], item, gain)?;
     }
+    change(&mut inventory["coin"], coin, -cost)?;
     ctx.save["base"]["shop"]["good"][id]["count"] = json!(next_count);
     Ok(json!({"items":[{"id":item,"count":gain}]}))
 }
@@ -269,17 +255,7 @@ fn base_progress(data: &Value, save: &Value, level: &Value) -> Result<Vec<[i64; 
             match name(cond, "limitCond")? {
                 "BaseHasTrap" => {
                     let building = param[1].as_str().context("基地升级条件缺少建筑")?;
-                    let family = trap_config(data, building).and_then(|row| row["trapId"].as_str());
-                    let owned = entries(&save["base"]["building"])
-                        .filter(|(id, _)| {
-                            *id == building
-                                || family.is_some_and(|family| {
-                                    trap_config(data, id).and_then(|row| row["trapId"].as_str())
-                                        == Some(family)
-                                })
-                        })
-                        .map(|(_, placements)| rows(placements).count() as i64)
-                        .sum();
+                    let owned = base_layout::deployed(data, &save["base"], building);
                     Ok([owned, number(&param[0])])
                 }
                 "BaseRating" => Ok([number(&save["base"]["score"]), number(&param[0])]),
@@ -294,10 +270,9 @@ fn base_progress(data: &Value, save: &Value, level: &Value) -> Result<Vec<[i64; 
 }
 
 fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
-    sync_base(ctx)?;
     let next = number(&ctx.save["base"]["level"]) + 1;
-    let row = level_row(ctx, next).context("基地已达到最高等级")?.clone();
-    let progress = base_progress(ctx.data, &ctx.save, &row)?;
+    let row = level_row(ctx, next).context("基地已达到最高等级")?;
+    let progress = sync_base(ctx)?;
     ensure!(
         progress.iter().all(|[current, goal]| current >= goal),
         "基地升级条件未达成"
@@ -305,14 +280,11 @@ fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     let mut grants = Vec::new();
     for reward in rows(&row["rewards"]) {
         let item = name(reward, "id")?;
-        let ty = reward["type"]
-            .as_str()
-            .or_else(|| {
-                ctx.package
-                    .enum_name(dtnext_rules_core::reward::ITEM_TYPE_ENUM, number(&reward["type"]))
-            })
+        let ty = ctx
+            .package
+            .enum_text(dtnext_rules_core::reward::ITEM_TYPE_ENUM, &reward["type"])
             .context("基地升级奖励类型无效")?;
-        let amount = number(&reward["count"]);
+        let amount = count(reward)?;
         grants.push((item, ty, amount));
     }
     for (id, cost) in entries(&row["items"]) {
@@ -328,7 +300,7 @@ fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     }
     ctx.save["base"]["level"] = json!(next);
     if let Some(wonder) = row["wonderId"].as_str().filter(|id| !id.is_empty()) {
-        insert_unique(&mut ctx.save["base"]["wonder"], wonder)?;
+        add_unique(&mut ctx.save["base"]["wonder"], json!(wonder))?;
     }
     let mut items = Vec::new();
     for (id, ty, count) in grants {
@@ -338,29 +310,12 @@ fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({"items":items}))
 }
 
-fn position(value: &Value) -> Result<[i64; 2]> {
-    let coords = value.as_array().context("缺少基地坐标")?;
-    ensure!(coords.len() == 2, "基地坐标无效");
-    let x = coords[0].as_i64().context("基地坐标无效")?;
-    let y = coords[1].as_i64().context("基地坐标无效")?;
-    ensure!(
-        (-64..=64).contains(&x) && (-64..=64).contains(&y),
-        "基地坐标超出范围"
-    );
-    Ok([x, y])
-}
-
 fn find_building(building: &Value, pos: &Value) -> Option<(String, usize)> {
     entries(building).find_map(|(id, list)| {
         rows(list)
             .position(|placed| &placed["pos"] == pos)
             .map(|index| (id.to_owned(), index))
     })
-}
-
-fn trap_config<'a>(data: &'a Value, item: &str) -> Option<&'a Value> {
-    let id = data["itemExtraData"][item]["trapCfgId"].as_str()?;
-    data["baseTrapData"].get(id)
 }
 
 fn remove_building(ctx: &mut Context<'_>, item: &str, index: usize) -> Result<Value> {
@@ -388,43 +343,33 @@ fn put_building(ctx: &mut Context<'_>, item: &str, placement: Value) -> Result<(
 
 fn build_op(ctx: &mut Context<'_>, operation: &Value) -> Result<()> {
     let pos = &operation["pos"];
-    position(pos)?;
-    let existing = find_building(&ctx.save["base"]["building"], pos);
     let level = number(&ctx.save["base"]["level"]);
     match operation["type"].as_i64() {
         Some(1) => {
             let item = name(operation, "itemId")?;
             let dir = operation["dir"].as_i64().context("缺少建筑朝向")?;
-            ensure!((0..=3).contains(&dir), "建筑朝向无效");
-            ensure!(existing.is_none(), "该坐标已有建筑");
-            base_layout::validate_placement(
+            let trap_id = base_layout::validate_placement(
                 ctx.data,
                 &ctx.save["base"],
                 item,
-                position(pos)?,
+                parse_cell(pos).context("基地坐标无效")?,
                 dir,
             )?;
-            let trap = trap_config(ctx.data, item).context("未知的基地建筑")?;
-            let trap_id = name(trap, "trapId")?;
             let limits = &ctx.data["baseTrapDeployMap"][trap_id];
             if !limits.is_null() {
                 let allowed = rows(limits)
                     .filter(|limit| number(&limit["baseLevel"]) <= level)
                     .max_by_key(|limit| number(&limit["baseLevel"]))
                     .map_or(0, |limit| number(&limit["maxDeployCnt"]));
-                let used = entries(&ctx.save["base"]["building"])
-                    .filter(|(id, _)| {
-                        trap_config(ctx.data, id).is_some_and(|row| row["trapId"] == trap_id)
-                    })
-                    .map(|(_, list)| rows(list).count() as i64)
-                    .sum::<i64>();
+                let used = base_layout::deployed(ctx.data, &ctx.save["base"], item);
                 ensure!(used < allowed, "该建筑已达到部署上限");
             }
             change(&mut ctx.save["inventory"]["trap"], item, -1)?;
             put_building(ctx, item, json!({"pos":pos,"dir":dir}))?;
         }
         Some(2) => {
-            let (item, index) = existing.context("没有可升级的建筑")?;
+            let (item, index) = find_building(&ctx.save["base"]["building"], pos)
+                .context("没有可升级的建筑")?;
             let row = ctx.data["baseTrapUpgradeData"]
                 .get(&item)
                 .context("该建筑无法升级")?;
@@ -452,7 +397,8 @@ fn build_op(ctx: &mut Context<'_>, operation: &Value) -> Result<()> {
             put_building(ctx, upgrade, placement)?;
         }
         Some(3) => {
-            let (item, index) = existing.context("没有可收起的建筑")?;
+            let (item, index) = find_building(&ctx.save["base"]["building"], pos)
+                .context("没有可收起的建筑")?;
             ensure!(
                 operation["itemId"].as_str().is_none_or(|id| id == item),
                 "基地建筑不匹配"
@@ -462,15 +408,12 @@ fn build_op(ctx: &mut Context<'_>, operation: &Value) -> Result<()> {
         }
         Some(4) => {
             let cleaner = name(&ctx.data["gameConst"], "baseCleanerItemId")?;
-            base_layout::validate_clean(ctx.data, &ctx.save["base"], position(pos)?)?;
-            let debris = ctx.save["base"]["debris"]
+            let cell = parse_cell(pos).context("基地坐标无效")?;
+            base_layout::validate_clean(ctx.data, &ctx.save["base"], cell)?;
+            ctx.save["base"]["debris"]
                 .as_array_mut()
-                .context("基地清理记录无效")?;
-            ensure!(
-                !debris.contains(pos) && existing.is_none(),
-                "该地块不可清理"
-            );
-            debris.push(pos.clone());
+                .context("基地清理记录无效")?
+                .push(pos.clone());
             change(&mut ctx.save["inventory"]["trap"], cleaner, -1)?;
         }
         _ => bail!("未知的基地建造操作"),
@@ -492,12 +435,12 @@ fn update_animals(ctx: &mut Context<'_>, request: &Value) -> Result<()> {
         .collect();
     let mut totals = BTreeMap::<&str, i64>::new();
     for animal in animals {
-        let pos = position(&animal["pos"])?;
+        let pos = parse_cell(&animal["pos"]).context("基地坐标无效")?;
         ensure!(positions.insert(pos), "同一地块的兽栏重复");
         let (building, _) = find_building(&ctx.save["base"]["building"], &animal["pos"])
             .context("该地块没有兽栏")?;
         let enemy = animal["enemy"].as_object().context("无效的兽栏动物")?;
-        let trap_id = trap_config(ctx.data, &building).and_then(|trap| trap["trapId"].as_str());
+        let trap_id = base_layout::trap_id(ctx.data, &building);
         let large = trap_id == Some("trap_603_xb2ofnc2");
         ensure!(
             enemy.is_empty() || large || trap_id == Some("trap_602_xb2ofnc"),
@@ -560,43 +503,10 @@ fn home_save(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
-struct Placement<'a> {
-    pos: [i64; 2],
-    dir: i64,
-    trap: &'a Value,
-    transfer: &'a Value,
-    footprint: Vec<[i64; 2]>,
-}
-
-fn placements<'a>(save: &Value, data: &'a Value) -> Vec<Placement<'a>> {
-    entries(&save["base"]["building"])
-        .filter(|(id, _)| !base_layout::is_derived(data, id))
-        .filter_map(|(id, buildings)| Some((id, buildings, trap_config(data, id)?)))
-        .flat_map(|(id, buildings, trap)| {
-            rows(buildings).filter_map(move |building| {
-                let pos = position(&building["pos"]).ok()?;
-                let dir = number(&building["dir"]);
-                Some(Placement {
-                    pos,
-                    dir,
-                    trap,
-                    transfer: &data["electricTransferData"][id],
-                    footprint: base_layout::footprint(data, id, pos, dir)
-                        .into_iter()
-                        .collect(),
-                })
-            })
-        })
-        .collect()
-}
-
-fn base_score(ctx: &Context<'_>, buildings: &[Placement<'_>], layout: &base_layout::Layout) -> i64 {
+fn base_score(ctx: &Context<'_>, building_score: i64) -> i64 {
     let score = &ctx.data["buildScoreData"];
     let base = &ctx.save["base"];
-    let mut total = buildings
-        .iter()
-        .map(|item| number(&item.trap["buildScore"]))
-        .sum::<i64>();
+    let mut total = building_score;
     total += rows(&base["wonder"])
         .filter_map(Value::as_str)
         .map(|id| number(&score[id]["buildScore"]))
@@ -622,10 +532,10 @@ fn base_score(ctx: &Context<'_>, buildings: &[Placement<'_>], layout: &base_layo
             Some(bonus * kept)
         })
         .sum::<i64>();
-    total + layout.derived_score() + layout.placement_score()
+    total
 }
 
-fn in_range(from: &Placement<'_>, to: &Placement<'_>) -> bool {
+fn in_range(from: &Building<'_>, to: &Building<'_>) -> bool {
     let range = &from.transfer["attackRangeData"];
     let rotation = (from.dir - number(&range["direction"])).rem_euclid(4);
     rows(&range["grids"]).any(|grid| {
@@ -637,12 +547,12 @@ fn in_range(from: &Placement<'_>, to: &Placement<'_>) -> bool {
             3 => [-col, row],
             _ => [row, col],
         };
-        to.footprint
-            .contains(&[from.pos[0] + row, from.pos[1] + col])
+        to.footprint()
+            .any(|cell| cell == [from.pos[0] + row, from.pos[1] + col])
     })
 }
 
-fn production(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> (i64, Value) {
+fn production(ctx: &Context<'_>, buildings: &[Building<'_>]) -> (i64, Value) {
     let constants = &ctx.data["gameConst"];
     let cores: Vec<_> = buildings
         .iter()
@@ -702,12 +612,11 @@ fn production(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> (i64, Value) {
     (power, json!(rates))
 }
 
-pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<()> {
+pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<Vec<[i64; 2]>> {
     let level = number(&ctx.save["base"]["level"]);
-    let buildings = placements(&ctx.save, ctx.data);
-    let layout = base_layout::calculate(ctx.data, &ctx.save["base"]);
-    let score = base_score(ctx, &buildings, &layout);
-    let (power, rate) = production(ctx, &buildings);
+    let board = Board::read(ctx.data, &ctx.save["base"])?;
+    let (power, rate) = production(ctx, &board.buildings);
+    let score = base_score(ctx, board.score(ctx.data, &ctx.save["base"])?);
     ctx.save["base"]["score"] = json!(score);
     ctx.private["electricPower"] = json!(power);
     if level >= number(&ctx.data["gameConst"]["basementMapUnlockLevel"]) {
@@ -748,7 +657,7 @@ pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(next)
 }
 
 pub(super) fn refresh_shop_goods(ctx: &mut Context<'_>) {
@@ -798,20 +707,19 @@ fn harvest(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn rest_shop<'a>(ctx: &Context<'a>) -> Option<&'a Value> {
-    let node = ctx.save["current"]["nodeId"].as_str()?;
-    let stage = ctx.data["mainMapData"]["nodes"][node]["stageId"].as_str()?;
-    rows(&ctx.data["stageShopListData"][stage])
-        .filter(|shop| number(&shop["shopType"]) == 1)
-        .min_by_key(|shop| number(&shop["priority"]))
+fn current_stage_id<'a>(ctx: &Context<'a>) -> Result<&'a str> {
+    let node = name(&ctx.save["current"], "nodeId")?;
+    name(&ctx.data["mainMapData"]["nodes"][node], "stageId")
 }
 
-fn battle_shop_exists(ctx: &Context<'_>) -> bool {
-    let node = ctx.save["current"]["nodeId"].as_str().unwrap_or_default();
-    let stage = ctx.data["mainMapData"]["nodes"][node]["stageId"]
-        .as_str()
-        .unwrap_or_default();
-    rows(&ctx.data["stageShopListData"][stage]).any(|shop| number(&shop["shopType"]) == 2)
+pub(super) fn stage_shop<'a>(ctx: &Context<'a>, stage: &str, kind: &str) -> Option<&'a Value> {
+    rows(&ctx.data["stageShopListData"][stage])
+        .filter(|shop| {
+            ctx.package
+                .enum_text("enum__Torappu_SandboxV3ShopType", &shop["shopType"])
+                == Some(kind)
+        })
+        .min_by_key(|shop| number(&shop["priority"]))
 }
 
 fn shop_rng(ctx: &Context<'_>, domain: &str, serial: i64) -> rand::rngs::StdRng {
@@ -826,11 +734,20 @@ fn shop_rng(ctx: &Context<'_>, domain: &str, serial: i64) -> rand::rngs::StdRng 
     rand::rngs::StdRng::seed_from_u64(super::seed(ctx.uid, ctx.topic, number(&game["idx"]), &seed))
 }
 
-fn weighted<R: rand::Rng>(rng: &mut R, rows: &[&Value]) -> Option<usize> {
+fn draw<'a>(
+    rng: &mut impl rand::Rng,
+    pool: &'a Value,
+    candidates: &[&'a Value],
+) -> Option<&'a Value> {
     use rand::distributions::{Distribution, WeightedIndex};
 
-    let weights = rows.iter().map(|row| number(&row["weight"]).max(0) as u64);
-    Some(WeightedIndex::new(weights).ok()?.sample(rng))
+    let weights = candidates
+        .iter()
+        .map(|row| number(&row["weight"]).max(0) as u64);
+    WeightedIndex::new(weights)
+        .ok()
+        .map(|distribution| candidates[distribution.sample(rng)])
+        .or_else(|| list(&pool["guaranteeItemList"]).first())
 }
 
 fn build_slots(ctx: &Context<'_>, shop: &Value, roll: i64) -> Result<Vec<Value>> {
@@ -850,22 +767,21 @@ fn build_slots(ctx: &Context<'_>, shop: &Value, roll: i64) -> Result<Vec<Value>>
         let pool_id = name(option, "itemPoolId")?;
         let pool = &ctx.data["shopGoodPoolData"][pool_id];
         let goods = &ctx.data["shopGoodData"];
-        let candidates: Vec<_> = rows(&pool["normalItemList"])
-            .filter(|row| {
-                let good_id = row["goodId"].as_str().unwrap_or_default();
-                let item = goods[good_id]["itemId"].as_str().unwrap_or_default();
-                let kind = item_type(ctx, item).unwrap_or_default();
-                let slot = BagSlot::for_shop(ctx.package, kind);
-                !slot.is_collection()
-                    || (!rows(&current["bag"][slot.key()]).any(|value| value == item)
-                        && !slots.iter().any(|slot: &Value| slot["goodId"] == good_id))
-            })
-            .collect();
-        let good = weighted(&mut rng, &candidates)
-            .map(|index| candidates[index])
-            .or_else(|| rows(&pool["guaranteeItemList"]).next())
-            .or_else(|| rows(&pool["normalItemList"]).next())
-            .context("休整售货部商品池为空")?;
+        let mut candidates = Vec::new();
+        for row in rows(&pool["normalItemList"]) {
+            let good_id = name(row, "goodId")?;
+            let item = name(&goods[good_id], "itemId")?;
+            let kind = item_type(ctx, item).context("未知的售货部物品")?;
+            let slot = BagSlot::for_shop(ctx.package, kind);
+            if slot.is_collection()
+                && (rows(&current["bag"][slot.key()]).any(|value| value == item)
+                    || slots.iter().any(|slot: &Value| slot["goodId"] == good_id))
+            {
+                continue;
+            }
+            candidates.push(row);
+        }
+        let good = draw(&mut rng, pool, &candidates).context("休整售货部商品池为空")?;
         let good_id = name(good, "goodId")?;
         let good = goods.get(good_id).context("休整售货部商品配置不存在")?;
         let value = number(&good["value"]);
@@ -922,19 +838,19 @@ fn refresh_price(constants: &Value, effect: &Value, roll: i64) -> Result<i64> {
 }
 
 pub(super) fn init_shop(ctx: &mut Context<'_>) -> Result<()> {
-    let shop = rest_shop(ctx).cloned();
-    let show_battle = battle_shop_exists(ctx);
+    let stage = current_stage_id(ctx)?;
+    let show_battle = stage_shop(ctx, stage, "BATTLE").is_some();
     ctx.private["shopRefresh"] = json!(0);
     ctx.private["shopRecruitBought"] = json!(0);
     let mut state = json!({"shopId":"","slots":[],"recruit":{"show":false,"price":0},
         "refreshPrice":0,"sellPrice":{},"showBattleShop":show_battle});
-    if let Some(shop) = shop {
+    if let Some(shop) = stage_shop(ctx, stage, "REST") {
         let constants = &ctx.data["gameConst"];
         let effect = &ctx.save["current"]["effect"];
         let recruit = &ctx.save["current"]["troop"];
 
         state["shopId"] = shop["shopId"].clone();
-        state["slots"] = json!(build_slots(ctx, &shop, 0)?);
+        state["slots"] = Value::Array(build_slots(ctx, shop, 0)?);
         state["refreshPrice"] = json!(refresh_price(constants, effect, 0)?);
         let show = number(&ctx.save["current"]["game"]["day"]) > 1
             && rows(&recruit["slots"]).count() + (number(&recruit["canRecruit"]).max(0) as usize)
@@ -956,7 +872,8 @@ pub(super) fn init_shop(ctx: &mut Context<'_>) -> Result<()> {
 
 fn shop_refresh(ctx: &mut Context<'_>) -> Result<Value> {
     rest(ctx)?;
-    let shop = rest_shop(ctx).context("当前关卡没有休整售货部")?;
+    let shop = stage_shop(ctx, current_stage_id(ctx)?, "REST")
+        .context("当前关卡没有休整售货部")?;
     ensure!(on(&shop["canRefresh"]), "当前售货部不可刷新");
     let roll = number(&ctx.private["shopRefresh"])
         .checked_add(1)
@@ -973,7 +890,7 @@ fn shop_refresh(ctx: &mut Context<'_>) -> Result<Value> {
         change(&mut ctx.save["current"]["bag"]["coin"], coin, -price)?;
     }
     ctx.private["shopRefresh"] = json!(roll);
-    ctx.save["current"]["shop"]["slots"] = json!(slots);
+    ctx.save["current"]["shop"]["slots"] = Value::Array(slots);
     ctx.save["current"]["shop"]["refreshPrice"] = json!(next_price);
     Ok(json!({}))
 }
@@ -987,21 +904,19 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let count = count(request)?;
     let slot = ctx.save["current"]["shop"]["slots"]
         .get(index)
-        .context("售货部没有该商品")?
-        .clone();
-    let good = &ctx.data["shopGoodData"][name(&slot, "goodId")?];
+        .context("售货部没有该商品")?;
+    let good = &ctx.data["shopGoodData"][name(slot, "goodId")?];
     let stock = number(&slot["stock"]);
     ensure!(stock < 0 || stock >= count, "售货部库存不足");
     let price = multiply(number(&slot["nowPrice"]), count)?;
     let total = multiply(number(&good["count"]), count)?;
     ensure!(total > 0, "售货部商品配置无效");
     let source_item = name(good, "itemId")?;
-    let mut item = source_item;
-    let kind = item_type(ctx, item).context("未知的售货部物品")?;
+    let kind = item_type(ctx, source_item).context("未知的售货部物品")?;
     let random_item = matches!(kind, 20 | 21);
-    if random_item {
+    let (item, kind) = if random_item {
         ensure!(total == 1, "随机物资每次只能购买一份");
-        let pool = name(&ctx.data["randomItemData"][item], "poolId")?;
+        let pool = name(&ctx.data["randomItemData"][source_item], "poolId")?;
         let pool = &ctx.data["itemRandomPoolData"][pool];
         let slot = if kind == 20 {
             BagSlot::Relic
@@ -1014,25 +929,26 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
             .collect();
         let serial = number(&ctx.private["shopPurchase"]);
         let mut rng = shop_rng(ctx, "random-item", serial);
-        let draw = weighted(&mut rng, &candidates)
-            .map(|index| candidates[index])
-            .or_else(|| rows(&pool["guaranteeItemList"]).next())
-            .context("随机物资池为空")?;
-        item = name(draw, "itemId")?;
+        let row = draw(&mut rng, pool, &candidates).context("随机物资池为空")?;
+        let item = name(row, "itemId")?;
+        let item_kind = item_type(ctx, item).context("未知的售货部物品")?;
         ctx.private["shopPurchase"] =
             json!(serial.checked_add(1).context("售货部购买次数超出范围")?);
-    }
-    let kind = item_type(ctx, item).context("未知的售货部物品")?;
+        (item, item_kind)
+    } else {
+        (source_item, kind)
+    };
     let coin = coin_id(ctx.data, &good["coinType"])?;
     let slot = BagSlot::for_shop(ctx.package, kind);
     let bucket = slot.key();
     let bag = &mut ctx.save["current"]["bag"];
     if slot.is_collection() {
+        let collection = bag[bucket].as_array_mut().context("背包收藏列表损坏")?;
         ensure!(
-            total == 1 && !rows(&bag[bucket]).any(|value| value == item),
+            total == 1 && !collection.iter().any(|value| value == item),
             "该物品已获得或购买数量无效"
         );
-        insert_unique(&mut bag[bucket], item)?;
+        collection.push(json!(item));
     } else {
         change(&mut bag[bucket], item, total)?;
     }
@@ -1106,11 +1022,10 @@ fn eat_food(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     for ingredient in rows(&data["mainMatList"]).filter_map(Value::as_str) {
         *costs.entry(ingredient).or_default() += 1;
     }
-    let spices = &request["sub"];
-    ensure!(spices.is_array() || spices.is_null(), "调味料列表无效");
-    ensure!(rows(spices).count() <= 2, "调味料过多");
+    let spices = list(&request["sub"]);
+    ensure!(spices.len() <= 2, "调味料过多");
     let mut attributes = BTreeSet::new();
-    for spice in rows(spices) {
+    for spice in spices {
         let spice = spice.as_str().context("调味料无效")?;
         let config = ctx.data["cookSpiceData"]
             .get(spice)
@@ -1124,6 +1039,6 @@ fn eat_food(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     for (id, amount) in costs {
         change(&mut current["bag"]["material"], id, -amount)?;
     }
-    current["troop"]["food"][id] = json!({"id":recipe,"sub":rows(spices).collect::<Vec<_>>()});
+    current["troop"]["food"][id] = json!({"id":recipe,"sub":spices});
     Ok(json!({}))
 }

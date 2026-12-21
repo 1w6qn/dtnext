@@ -254,8 +254,7 @@ pub use battle::{
     battle_start as standard_battle_start,
     load_battle_replay as quest_get_battle_replay,
     paradox_meta, save_battle_replay as quest_save_battle_replay,
-    BattleStartOptions,
-    MiniBattleStart, ParadoxMeta,
+    BattleStartOptions, ParadoxMeta,
     StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
 };
 pub use campaign::{

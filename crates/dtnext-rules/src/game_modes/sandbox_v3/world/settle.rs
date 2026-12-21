@@ -2,14 +2,6 @@ use std::collections::BTreeMap;
 
 use super::*;
 
-#[derive(Default)]
-struct Rewards {
-    first: Vec<Value>,
-    score: Vec<Value>,
-    extra: Vec<Value>,
-    shop_coin_max: bool,
-}
-
 pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
     if ctx.save["current"].is_null() {
         return ctx
@@ -30,7 +22,7 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
     let goal = number(&stage["targetPowerValue"]);
     let power = number(&game["power"]).max(0);
     let power_score = power.min(goal).saturating_mul(50);
-    let difficulty = game["difficultyId"].as_str().unwrap_or_default().to_owned();
+    let difficulty = string(game, "difficultyId")?.to_owned();
     let explore = ctx.data["exploreStageData"][stage_id].is_object();
     let difficulty_level =
         number(&ctx.data["exploreStageDifficultyData"][&difficulty]["difficultyLevel"]);
@@ -41,15 +33,12 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
             .as_str()
             .and_then(|id| ctx.data["modeDatas"][id]["difficultyFactor"].as_f64())
     }
-    .unwrap_or(1.0);
+    .context("缺少建设难度结算倍率")?;
     let (quest, enemy, fight_score) = fight_score(ctx.data, stage_id, &current["save"]);
     let score = scale(power_score.saturating_add(fight_score), factor);
     let success = flag(&ctx.private["runSuccess"]);
     let first = success && number(&ctx.save["map"]["node"][&node]["state"]) < 2;
-    let band = current["band"]["id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let band = string(&current["band"], "id")?.to_owned();
     let all_substages = list(&current["map"]["subStage"])
         .iter()
         .enumerate()
@@ -87,36 +76,27 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
         }
     }
     let drop = &ctx.data["stageDropData"][stage_id];
-    let mut reward = Rewards::default();
+    let mut first_rewards = Vec::new();
+    let mut score_rewards = Vec::new();
+    let mut extra_rewards = Vec::new();
+    let mut shop_coin_max = false;
     if first {
         for (id, amount) in drop["rewardFirstItems"].as_object().into_iter().flatten() {
-            grant(
-                ctx,
-                id,
-                fixed_amount(amount),
-                &mut reward.first,
-                &mut reward.shop_coin_max,
-            )?;
+            let amount = amount.as_i64().context("首通奖励数量无效")?;
+            grant(ctx, id, amount, &mut first_rewards, &mut shop_coin_max)?;
         }
     }
-    for (id, rate) in drop["rewardNormalItems"].as_object().into_iter().flatten() {
-        grant(
-            ctx,
-            id,
-            scaled(score, rate),
-            &mut reward.score,
-            &mut reward.shop_coin_max,
-        )?;
-    }
-    if difficulty_level >= number(&ctx.data["gameConst"]["hardDifficultyLevel"]) {
-        for (id, rate) in drop["rewardHardItems"].as_object().into_iter().flatten() {
-            grant(
-                ctx,
-                id,
-                scaled(score, rate),
-                &mut reward.extra,
-                &mut reward.shop_coin_max,
-            )?;
+    let hard = difficulty_level >= number(&ctx.data["gameConst"]["hardDifficultyLevel"]);
+    for (key, enabled, rewards) in [
+        ("rewardNormalItems", true, &mut score_rewards),
+        ("rewardHardItems", hard, &mut extra_rewards),
+    ] {
+        if !enabled {
+            continue;
+        }
+        for (id, rate) in drop[key].as_object().into_iter().flatten() {
+            let rate = rate.as_f64().context("建设评分奖励倍率无效")?;
+            grant(ctx, id, scale(score, rate), rewards, &mut shop_coin_max)?;
         }
     }
     if explore {
@@ -125,24 +105,21 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
             .max(0)
             .saturating_mul(number(&stage["maxDay"]).max(0));
         let lucky = number(&ctx.private["boxDrop"]).clamp(0, box_cap);
-        grant(
-            ctx,
-            &decoration,
-            lucky,
-            &mut reward.extra,
-            &mut reward.shop_coin_max,
-        )?;
+        grant(ctx, &decoration, lucky, &mut extra_rewards, &mut shop_coin_max)?;
     }
-    progress::unlock_map(ctx, &node, success)?;
+    let state = &mut ctx.save["map"]["node"][&node]["state"];
+    *state = json!(number(state).max(if success { 2 } else { 1 }));
     if explore && success {
-        progress::pass_difficulty(ctx)?;
+        ctx.save["dungeon"]["difficulty"][&difficulty]["state"] = json!(2);
+        let clears = &mut ctx.private["dungeonClears"][difficulty_level.to_string()];
+        *clears = json!(number(clears).saturating_add(1));
     }
     ctx.save["current"] = Value::Null;
     ctx.private["battle"] = Value::Null;
     let response = json!({
         "score": {"power": power, "powerScore": power_score, "quest": quest, "enemy": enemy,
             "difficultyId": difficulty, "scoreFactor": factor, "totalScore": score},
-        "reward": {"first": reward.first, "score": reward.score, "extra": reward.extra, "shopCoinMax": reward.shop_coin_max},
+        "reward": {"first": first_rewards, "score": score_rewards, "extra": extra_rewards, "shopCoinMax": shop_coin_max},
         "detail": detail,
     });
     ctx.private["lastSettlement"] = response.clone();
@@ -184,14 +161,6 @@ fn fight_score(data: &Value, stage_id: &str, save: &Value) -> (Value, Value, i64
         }
     }
     (Value::Object(quest), Value::Object(enemy), total)
-}
-
-fn fixed_amount(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0).max(0)
-}
-
-fn scaled(score: i64, value: &Value) -> i64 {
-    scale(score, value.as_f64().unwrap_or(0.0))
 }
 
 fn scale(score: i64, rate: f64) -> i64 {

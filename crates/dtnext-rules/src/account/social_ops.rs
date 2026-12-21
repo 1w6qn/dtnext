@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
+use dtnext_data::record::strings;
 use dtnext_data::Package;
 use dtnext_rules_core::character::{
-    assist_rarity_limit, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
-    PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
+    char_object, template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
+    GAME_DATA_CLASS, GAME_DATA_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::squad::{slot_skill_index, slot_string};
-use dtnext_rules_core::tables::UNIEQUIP_TABLE;
+use dtnext_rules_core::tables::{MEDAL_CONTAINER, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -14,48 +15,50 @@ use crate::RuleError;
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
 
-const MEDAL_BOARD_TYPES: [&str; 3] = ["EMPTY", "CUSTOM", "TEMPLATE"];
+const ASSIST_LIST: &[&str] = &["social", "assistCharList"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssistOutcome {
     pub count: usize,
 }
 
+fn assist_limits(package: Option<&Package>) -> Option<(&Package, Vec<i64>)> {
+    let package = package?;
+    let slots = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?.list("FriendAssistRarityLimit")?;
+    if slots.is_empty() {
+        return None;
+    }
+    // 缺失的星级限制不能跳过，否则后续栏位会错位。
+    let limits = (0..slots.len()).map(|i| slots.i64(i)).collect::<Option<_>>()?;
+    Some((package, limits))
+}
+
+fn stored_assists(state: &mut PlayerState) -> Result<Option<Vec<Value>>, RuleError> {
+    match state.get(ASSIST_LIST) {
+        None => Ok(None),
+        Some(Value::Array(entries)) if entries.iter().all(|entry| {
+            entry.is_null() || entry["charInstId"].as_i64().is_some_and(|id| id > 0)
+        }) => Ok(Some(entries)),
+        _ => Err(RuleError::bad_request("invalid stored friend assist list")),
+    }
+}
+
 pub fn initialize_friend_assist_slots(
     state: &mut PlayerState,
     package: Option<&Package>,
 ) -> Result<bool, RuleError> {
-    let Some(width) = friend_assist_write_width(state, package) else { return Ok(false) };
+    let Some((_, limits)) = assist_limits(package) else { return Ok(false) };
+    let width = crate::meeting_board::completed_friend_assist_slots(state).min(limits.len());
     if width == 0 {
         return Ok(false);
     }
-    const PATH: &[&str] = &["social", "assistCharList"];
-    if state.get(&["social"]).is_some_and(|v| !v.is_object()) {
-        return Ok(false);
-    }
-    let mut entries = match state.get(PATH) {
-        None => Vec::new(),
-        Some(Value::Array(entries)) if entries.iter().all(|v| {
-            v.is_null() || v.get("charInstId").and_then(Value::as_i64).is_some_and(|id| id > 0)
-        }) => entries,
-        _ => return Ok(false),
-    };
+    let Ok(entries) = stored_assists(state) else { return Ok(false) };
+    let mut entries = entries.unwrap_or_default();
     if entries.len() >= width {
         return Ok(false);
     }
     entries.resize(width, Value::Null);
-    Ok(state.set_value(PATH, Value::Array(entries))?)
-}
-
-fn friend_assist_write_width(state: &mut PlayerState, package: Option<&Package>) -> Option<usize> {
-    let Some(slots) = package
-        .and_then(|p| p.root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS))
-        .and_then(|root| root.list("FriendAssistRarityLimit"))
-    else { return None };
-    if slots.len() == 0 || (0..slots.len()).any(|i| slots.i64(i).is_none()) {
-        return None;
-    }
-    Some(crate::meeting_board::completed_friend_assist_slots(state).min(slots.len()))
+    Ok(state.set_value(ASSIST_LIST, Value::Array(entries))?)
 }
 
 /// 客户端 FriendAssistState.OverrideCharSelect 同样按 FriendAssistRarityLimit 下标限制每槽星级。
@@ -64,33 +67,20 @@ pub fn set_assist_char_list(
     package: Option<&Package>,
     assist_char_list: &[Value],
 ) -> Result<AssistOutcome, RuleError> {
-    let rarity_limit = assist_rarity_limit(package);
-    tracing::debug!(
-        "assist rarity limit from gamedata_const: {:?}",
-        rarity_limit
-    );
+    let prior = stored_assists(state)?;
+    let Some((package, rarity_limit)) = assist_limits(package) else {
+        if prior.as_deref() == Some(assist_char_list) {
+            return Ok(AssistOutcome { count: assist_char_list.iter().filter(|v| !v.is_null()).count() });
+        }
+        return Err(RuleError::internal("内容包缺少有效的助战栏位限制"));
+    };
     if assist_char_list.len() > rarity_limit.len() {
         return Err(RuleError::bad_request(format!(
             "助战干员数量超过上限（{}）",
             rarity_limit.len()
         )));
     }
-    let path = &["social", "assistCharList"];
-    let prior = state.get(path);
-    if state.get(&["social"]).is_some_and(|v| !v.is_object())
-        || prior.as_ref().is_some_and(|v| !v.as_array().is_some_and(|entries| {
-            entries.iter().all(|entry| entry.is_null() || entry.get("charInstId")
-                .and_then(Value::as_i64).is_some_and(|id| id > 0))
-        }))
-    {
-        return Err(RuleError::bad_request("invalid stored friend assist list"));
-    }
-    let Some(unlocked) = friend_assist_write_width(state, package) else {
-        if prior.as_ref().and_then(Value::as_array).is_some_and(|old| old == assist_char_list) {
-            return Ok(AssistOutcome { count: assist_char_list.iter().filter(|v| !v.is_null()).count() });
-        }
-        return Err(RuleError::bad_request("missing friend assist slot resource data"));
-    };
+    let unlocked = crate::meeting_board::completed_friend_assist_slots(state).min(rarity_limit.len());
     let mut seen: HashSet<i64> = HashSet::with_capacity(assist_char_list.len());
     for (slot, entry) in assist_char_list.iter().enumerate() {
         // 原生列表按槽位读取；删除助战不能压缩后续槽位、绕过第一槽稀有度限制。
@@ -106,51 +96,41 @@ pub fn set_assist_char_list(
         let Some(inst_id) = object.get("charInstId").and_then(Value::as_i64) else {
             return Err(RuleError::bad_request("助战干员缺少 charInstId"));
         };
-        let key = inst_id.to_string();
-        let Some(Value::Object(char)) = state.get(&["troop", "chars", key.as_str()]) else {
-            return Err(RuleError::bad_request(format!("未知干员实例: {inst_id}")));
-        };
+        let char = char_object(state, inst_id)
+            .ok_or_else(|| RuleError::bad_request(format!("未知干员实例: {inst_id}")))?;
         let char_id = char
             .get("charId")
             .and_then(Value::as_str)
-            .ok_or_else(|| RuleError::bad_request(format!("未知干员实例: {inst_id}")))?;
+            .ok_or_else(|| RuleError::internal(format!("助战干员实例缺少 charId: {inst_id}")))?;
         if !seen.insert(inst_id) {
             return Err(RuleError::bad_request(format!("助战干员重复: {inst_id}")));
         }
         validate_assist_selection(state, package, object, &char, char_id)?;
         let limit = rarity_limit[slot];
         if limit >= 0 {
-            if let Some(package) = package {
-                let rarity = char_rarity_index(package, char_id);
-                if rarity > limit {
-                    return Err(RuleError::bad_request(format!(
-                        "助战位 {} 的干员稀有度超过上限",
-                        slot + 1
-                    )));
-                }
+            let rarity = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                .and_then(|record| record.i64("Rarity"))
+                .ok_or_else(|| RuleError::internal(format!("助战干员缺少稀有度: {char_id}")))?;
+            if rarity > limit {
+                return Err(RuleError::bad_request(format!(
+                    "助战位 {} 的干员稀有度超过上限",
+                    slot + 1
+                )));
             }
         }
     }
-    let old = prior.as_ref().and_then(Value::as_array);
-    if old.into_iter().flatten().skip(unlocked).any(|entry| {
-        entry.get("charInstId").and_then(Value::as_i64).is_some_and(|id| seen.contains(&id))
+    let old = prior.as_deref().unwrap_or_default();
+    if old.iter().skip(unlocked).any(|entry| {
+        entry["charInstId"].as_i64().is_some_and(|id| seen.contains(&id))
     }) {
         return Err(RuleError::bad_request("duplicate friend assist selection"));
     }
-    let width = unlocked.max(old.map_or(0, Vec::len));
-    let entries = (0..width).map(|i| {
-        if i < unlocked {
-            assist_char_list.get(i).cloned().unwrap_or(Value::Null)
-        } else {
-            old.and_then(|v| v.get(i)).cloned().unwrap_or(Value::Null)
-        }
-    }).collect::<Vec<_>>();
-    let next = Value::Array(entries);
-    if prior.as_ref() == Some(&next) || (prior.is_none() && width == 0) {
-        return Ok(AssistOutcome { count: seen.len() });
-    }
-    state.set_value(path, next)?;
-    if let Some(package) = package {
+    // 会客室降级时仅替换已解锁的前缀，保留其余槽位的原选择。
+    let mut entries = assist_char_list[..assist_char_list.len().min(unlocked)].to_vec();
+    entries.resize(unlocked, Value::Null);
+    entries.extend(old.iter().skip(unlocked).cloned());
+    if entries != old {
+        state.set_value(ASSIST_LIST, Value::Array(entries))?;
         crate::mission_progress::on_set_assist_char_list(state, package)?;
     }
     Ok(AssistOutcome { count: seen.len() })
@@ -159,7 +139,7 @@ pub fn set_assist_char_list(
 /// 不依赖干员当前在角色页选择的职业，按本次助战选项校验每个模板节点。
 fn validate_assist_selection(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     selection: &Map<String, Value>,
     char: &Map<String, Value>,
     char_id: &str,
@@ -172,29 +152,24 @@ fn validate_assist_selection(
         _ => return Err(RuleError::bad_request("助战 tmpl 必须是对象或 null")),
     };
     if let Some(template) = current_template {
-        if let Some(package) = package {
-            if !dtnext_rules_core::character::template_unlocked(state, package, template) {
-                return Err(RuleError::bad_request(format!(
-                    "助战职业模板尚未解锁: {template}"
-                )));
-            }
+        if !template_unlocked(state, package, template) {
+            return Err(RuleError::bad_request(format!(
+                "助战职业模板尚未解锁: {template}"
+            )));
         }
         if !requested_templates.is_some_and(|templates| templates.contains_key(template)) {
             return Err(RuleError::bad_request("助战缺少当前职业的 tmpl 选项"));
         }
     }
     if let Some(templates) = requested_templates {
+        let allowed = package
+            .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+            .and_then(|record| record.list("TmplIds"));
         for (template, options) in templates {
-            if let Some(package) = package {
-                let legal = package
-                    .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
-                    .and_then(|record| record.list("TmplIds"))
-                    .is_some_and(|ids| (0..ids.len()).any(|index| ids.str(index) == Some(template)));
-                if !legal {
-                    return Err(RuleError::bad_request(format!(
-                        "助战职业模板不属于干员: {template}"
-                    )));
-                }
+            if !strings(allowed).any(|id| id == template) {
+                return Err(RuleError::bad_request(format!(
+                    "助战职业模板不属于干员: {template}"
+                )));
             }
             let options = options
                 .as_object()
@@ -218,7 +193,7 @@ fn validate_assist_selection(
 }
 
 fn validate_assist_options(
-    package: Option<&Package>,
+    package: &Package,
     options: &Map<String, Value>,
     char: &Map<String, Value>,
     profile: &Map<String, Value>,
@@ -237,34 +212,28 @@ fn validate_assist_options(
         if !skill.is_some_and(|skill| skill.get("unlock").and_then(Value::as_i64) == Some(1)) {
             return Err(RuleError::bad_request("助战技能不存在或尚未解锁"));
         }
-        if let Some(package) = package {
-            let definition = if template == char_id {
-                package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-            } else {
-                package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
-            };
-            let skill_definition = definition
-                .and_then(|definition| definition.list("Skills"))
-                .and_then(|skills| skills.table(skill_index as usize))
-                .ok_or_else(|| RuleError::bad_request("助战技能不在干员内容定义中"))?;
-            let condition = skill_definition
-                .table("InitialUnlockCond")
-                .or_else(|| skill_definition.table("UnlockCond"));
-            let required = (
-                condition
-                    .and_then(|condition| condition.i64("Phase"))
-                    .unwrap_or(0),
-                condition
-                    .and_then(|condition| condition.i64("Level"))
-                    .unwrap_or(1),
-            );
-            let current = (
-                char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0),
-                char.get("level").and_then(Value::as_i64).unwrap_or(1),
-            );
-            if current < required {
-                return Err(RuleError::bad_request("助战技能尚未满足解锁条件"));
-            }
+        let definition = if template == char_id {
+            package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        } else {
+            package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
+        };
+        let skill_definition = definition
+            .and_then(|definition| definition.list("Skills"))
+            .and_then(|skills| skills.table(skill_index as usize))
+            .ok_or_else(|| RuleError::bad_request("助战技能不在干员内容定义中"))?;
+        let condition = skill_definition
+            .table("InitialUnlockCond")
+            .or_else(|| skill_definition.table("UnlockCond"));
+        let required = (
+            condition.and_then(|condition| condition.i64("Phase")).unwrap_or(0),
+            condition.and_then(|condition| condition.i64("Level")).unwrap_or(1),
+        );
+        let current = (
+            char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0),
+            char.get("level").and_then(Value::as_i64).unwrap_or(1),
+        );
+        if current < required {
+            return Err(RuleError::bad_request("助战技能尚未满足解锁条件"));
         }
     }
     if let Some(equip_id) = slot_string(options, "currentEquip")? {
@@ -272,27 +241,15 @@ fn validate_assist_options(
         if !equip.is_some_and(|equip| equip.get("locked").and_then(Value::as_i64) == Some(0)) {
             return Err(RuleError::bad_request("助战模组未拥有或尚未解锁"));
         }
-        if let Some(package) = package {
-            let equip = package
-                .record(UNIEQUIP_TABLE, "EquipDict", equip_id)
-                .ok_or_else(|| RuleError::bad_request("助战模组不存在"))?;
-            let equip_template = equip
-                .str("TmplId")
-                .filter(|id| !id.is_empty())
-                .unwrap_or(char_id);
-            if equip.str("CharId") != Some(char_id) || equip_template != template {
-                return Err(RuleError::bad_request("助战模组不属于所选干员职业"));
-            }
+        let equip = package
+            .record(UNIEQUIP_TABLE, "EquipDict", equip_id)
+            .ok_or_else(|| RuleError::bad_request("助战模组不存在"))?;
+        let equip_template = equip.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(char_id);
+        if equip.str("CharId") != Some(char_id) || equip_template != template {
+            return Err(RuleError::bad_request("助战模组不属于所选干员职业"));
         }
     }
     Ok(())
-}
-
-fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
-    package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .and_then(|record| record.i64("Rarity"))
-        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -363,9 +320,19 @@ pub(crate) fn owned_template_medals(
     package: &Package,
     template_group: &str,
 ) -> Option<Vec<String>> {
-    let base = medal_group_medals(package, template_group, false)?;
-    let mut ids = expand_advanced_medals(package, &base);
-    ids.retain(|id| medal_owned(state, id));
+    let base = medal_group_medals(package, template_group)?;
+    let mut ids = Vec::with_capacity(base.len());
+    for medal_id in base {
+        let advanced = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &medal_id)
+            .and_then(|record| record.str("AdvancedMedal"))
+            .filter(|id| !id.is_empty());
+        if medal_owned(state, &medal_id) {
+            ids.push(medal_id);
+        }
+        if let Some(id) = advanced.filter(|id| medal_owned(state, id)) {
+            ids.push(id.to_owned());
+        }
+    }
     Some(ids)
 }
 
@@ -376,61 +343,42 @@ fn resolve_medal_board(
     custom_index: &str,
     template_group: &str,
 ) -> Result<(Value, Vec<String>), RuleError> {
-    if !MEDAL_BOARD_TYPES.contains(&board_type) {
-        return Err(RuleError::bad_request(format!(
-            "未知名片勋章板类型: {board_type}"
-        )));
-    }
-    let mut medal_ids = Vec::new();
-    if board_type == "CUSTOM" {
-        let layout = state
-            .get(&["medal", "custom", "customs", custom_index])
-            .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局不存在"))?;
-        let entries = layout
-            .get("layout")
-            .and_then(Value::as_array)
-            .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局无效"))?;
-        for entry in entries {
-            let id = entry
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::bad_request("名片自定义勋章 id 无效"))?;
-            if !medal_owned(state, id) {
-                return Err(RuleError::bad_request(format!("未获得名片展示勋章: {id}")));
-            }
+    let (custom, template, medal_ids) = match board_type {
+        "EMPTY" => (None, "", Vec::new()),
+        "CUSTOM" => {
+            validate_custom_medals(state, custom_index)?;
+            (Some(custom_index), "", Vec::new())
+        }
+        "TEMPLATE" => {
+            let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验勋章模板"))?;
+            let ids = owned_template_medals(state, package, template_group).ok_or_else(|| {
+                RuleError::bad_request(format!("未知名片勋章模板组: {template_group}"))
+            })?;
+            (None, template_group, ids)
+        }
+        _ => return Err(RuleError::bad_request(format!("未知名片勋章板类型: {board_type}"))),
+    };
+    let board = json!({
+        "type": board_type, "custom": custom, "template": template, "templateMedalList": medal_ids,
+    });
+    Ok((board, medal_ids))
+}
+
+fn validate_custom_medals(state: &mut PlayerState, custom_index: &str) -> Result<(), RuleError> {
+    let layout = state
+        .get(&["medal", "custom", "customs", custom_index])
+        .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局不存在"))?;
+    let entries = layout["layout"]
+        .as_array()
+        .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局无效"))?;
+    for entry in entries {
+        let id = entry["id"].as_str().filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::bad_request("名片自定义勋章 id 无效"))?;
+        if !medal_owned(state, id) {
+            return Err(RuleError::bad_request(format!("未获得名片展示勋章: {id}")));
         }
     }
-    if board_type == "TEMPLATE" {
-        let package =
-            package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验勋章模板"))?;
-        medal_ids = owned_template_medals(state, package, template_group).ok_or_else(|| {
-            RuleError::bad_request(format!("未知名片勋章模板组: {template_group}"))
-        })?;
-    }
-    let board = if board_type == "CUSTOM" {
-        json!({
-            "type": board_type,
-            "custom": custom_index,
-            "template": "",
-            "templateMedalList": [],
-        })
-    } else if board_type == "TEMPLATE" {
-        json!({
-            "type": board_type,
-            "custom": Value::Null,
-            "template": template_group,
-            "templateMedalList": medal_ids,
-        })
-    } else {
-        json!({
-            "type": board_type,
-            "custom": Value::Null,
-            "template": "",
-            "templateMedalList": [],
-        })
-    };
-    Ok((board, medal_ids))
+    Ok(())
 }
 
 fn medal_owned(state: &mut PlayerState, medal_id: &str) -> bool {
@@ -441,68 +389,14 @@ fn medal_owned(state: &mut PlayerState, medal_id: &str) -> bool {
 }
 
 /// 模板组名并不编码分组：如 Sandbox01/02 位于 rogueMedal，只按官方 GroupId 查找。
-pub(crate) fn medal_group_medals(
-    package: &Package,
-    template_group: &str,
-    legacy: bool,
-) -> Option<Vec<String>> {
-    let group_id = if template_group.contains("Activity") {
-        "activityMedal"
-    } else if template_group.contains("Rogue") {
-        "rogueMedal"
-    } else {
-        ""
-    };
+pub(crate) fn medal_group_medals(package: &Package, template_group: &str) -> Option<Vec<String>> {
     let root = package.root_record(MEDAL_TABLE, MEDAL_ROOT_CLASS)?;
-    let types = root.list("MedalTypeData")?;
-    for index in 0..types.len() {
-        let Some(entry) = types.table(index) else {
-            continue;
-        };
-        if legacy && entry.str("Key") != Some(group_id) {
-            continue;
-        }
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
-        let Some(groups) = value.list("GroupData") else {
-            continue;
-        };
-        for group_index in 0..groups.len() {
-            let Some(group) = groups.table(group_index) else {
-                continue;
-            };
-            if group.str("GroupId") != Some(template_group) {
-                continue;
-            }
-            let Some(list) = group.list("MedalId") else {
-                return None;
-            };
-            let mut out = Vec::with_capacity(list.len());
-            for medal_index in 0..list.len() {
-                if let Some(medal_id) = list.str(medal_index) {
-                    out.push(medal_id.to_string());
-                }
-            }
-            return Some(out);
-        }
-    }
-    None
-}
-
-fn expand_advanced_medals(package: &Package, base: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(base.len() + 8);
-    for medal_id in base {
-        out.push(medal_id.clone());
-        if let Some(record) = package.record(MEDAL_TABLE, "MedalList", medal_id) {
-            if let Some(advanced) = record.str("AdvancedMedal") {
-                if !advanced.is_empty() {
-                    out.push(advanced.to_string());
-                }
-            }
-        }
-    }
-    out
+    let group = root.records("MedalTypeData")
+        .filter_map(|entry| entry.table("Value"))
+        .flat_map(|value| value.records("GroupData"))
+        .find(|group| group.str("GroupId") == Some(template_group))?;
+    let ids = group.list("MedalId")?;
+    Some(strings(Some(ids)).map(str::to_owned).collect())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

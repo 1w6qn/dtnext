@@ -10,9 +10,7 @@ fn save_campaign_receipt(
     body: &[u8],
 ) -> ShardResult<()> {
     let body = std::str::from_utf8(body).map_err(|error| ShardError::internal(error.to_string()))?;
-    let mut receipt = serde_json::json!({});
-    receipt["key"] = key;
-    receipt["body"] = body.into();
+    let receipt = serde_json::json!({"key": key, "body": body});
     dtnext_rules::ext::ext_set(state, &["battle", "pendingBattle", name], receipt)?;
     Ok(())
 }
@@ -104,7 +102,7 @@ impl ShardWorker {
                     )?;
                 }
             }
-            tracing::info!(stage_id = stage_id.unwrap_or(""), result = outcome.result, "campaignV2 battleStart");
+            tracing::info!(?stage_id, result = outcome.result, "campaignV2 battleStart");
             let body = response::campaign_v2_battle_start_body(
                 outcome.result, &serde_json::to_vec(&outcome.battle_id)?, outcome.ap_fail_return, outcome.is_ap_protect,
                 outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed,
@@ -124,7 +122,10 @@ impl ShardWorker {
         data: Option<&str>,
     ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            return self.campaign_v2_battle_finish_shell(uid, 1);
+            let delta = self.take_player_delta_part(uid);
+            return Ok(ShardReply::plain(FinishFields::rejected().campaign_body(
+                b"[]", 0, 0, None, delta.as_bytes(),
+            )));
         };
         use sha2::{Digest, Sha256};
         let key = format!("{:x}", Sha256::digest(data.as_bytes()));
@@ -147,41 +148,24 @@ impl ShardWorker {
             let fields = FinishFields::encode(&outcome)?;
             let diamonds = if outcome.campaign_gained > 0 {
                 serde_json::to_vec(&serde_json::json!([{
-                    "id": "4003", "count": outcome.campaign_gained, "type": "DIAMOND_SHD"
-                }]))
-                .unwrap_or_default()
+                    "id": dtnext_rules::battle::CAMPAIGN_DIAMOND_ID,
+                    "count": outcome.campaign_gained,
+                    "type": dtnext_rules::battle::CAMPAIGN_DIAMOND_TYPE,
+                }]))?
             } else {
                 b"[]".to_vec()
             };
             tracing::info!(
-                stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+                stage_id = ?outcome.stage_id,
                 applied = outcome.applied,
                 result = outcome.result,
                 complete_state = outcome.complete_state,
                 "campaignV2 battleFinish"
             );
             let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-            let body = response::campaign_v2_battle_finish_body(
-                outcome.result,
-                outcome.ap_fail_return,
-                &fields.exp_scale,
-                &fields.gold_scale,
-                &fields.rewards,
-                &fields.first_rewards,
-                &fields.unlock_stages,
-                &fields.unusual_rewards,
-                &fields.additional_rewards,
-                &fields.furniture_rewards,
-                b"[]",
-                false,
-                b"[]",
-                b"[]",
-                b"[]",
-                &diamonds,
-                outcome.campaign_fee_before,
-                outcome.campaign_fee_after,
-                push_message.as_deref(),
-                part.as_bytes(),
+            let body = fields.campaign_body(
+                &diamonds, outcome.campaign_fee_before, outcome.campaign_fee_after,
+                push_message.as_deref(), part.as_bytes(),
             );
             if outcome.applied {
                 save_campaign_receipt(&mut player.player, "campaignFinish", key.into(), &body)?;
@@ -190,52 +174,24 @@ impl ShardWorker {
         })
     }
 
-    fn campaign_v2_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
-        let part = self.take_player_delta_part(uid);
-        Ok(ShardReply::plain(response::campaign_v2_battle_finish_body(
-            result,
-            0,
-            b"0",
-            b"0",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            false,
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            0,
-            0,
-            None,
-            part.as_bytes(),
-        )))
-    }
-
     pub(super) fn char_build_addon_battle_start(
         &mut self,
         uid: &str,
         now: i64,
         char_id: &str,
-        stage_id: Option<&str>,
+        stage_id: &str,
         squad: &serde_json::Value,
     ) -> ShardResult {
         let battle_id = training_battle_id(now, uid);
         self.commit_user_request_checked(uid, now, OP_CHAR_BUILD_ADDON_START, |player, package| {
-            let mini = dtnext_rules::battle::paradox_battle_start(
+            let outcome = dtnext_rules::battle::paradox_battle_start(
                 &mut player.player, package, now, char_id, stage_id, squad, &battle_id,
             )?;
-            let outcome = &mini.outcome;
             let part = player.take_delta_part();
             let battle_id = serde_json::to_vec(&outcome.battle_id)?;
             tracing::info!(
-                stage_id = stage_id.unwrap_or(""),
+                stage_id,
                 result = outcome.result,
-                wrote = mini.wrote,
                 "charBuild addonStage battleStart"
             );
             Ok(ShardReply::plain(response::char_build_addon_battle_start_body(
@@ -257,7 +213,10 @@ impl ShardWorker {
         data: Option<&str>,
     ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            return self.char_build_addon_battle_finish_shell(uid, 1);
+            let delta = self.take_player_delta_part(uid);
+            return Ok(ShardReply::plain(FinishFields::rejected().paradox_body(
+                None, delta.as_bytes(),
+            )));
         };
         self.commit_event_request(uid, now, OP_CHAR_BUILD_ADDON_FINISH, |player, package| {
             let outcome = dtnext_rules::battle::paradox_battle_finish(
@@ -266,63 +225,21 @@ impl ShardWorker {
             let part = player.take_delta_part();
             let fields = FinishFields::encode(&outcome)?;
             tracing::info!(
-                stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+                stage_id = ?outcome.stage_id,
                 applied = outcome.applied,
                 result = outcome.result,
                 complete_state = outcome.complete_state,
                 "charBuild addonStage battleFinish"
             );
             let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-            Ok(ShardReply::plain(response::char_build_addon_battle_finish_body(
-                outcome.result,
-                outcome.ap_fail_return,
-                &fields.exp_scale,
-                &fields.gold_scale,
-                &fields.rewards,
-                &fields.first_rewards,
-                &fields.unlock_stages,
-                &fields.unusual_rewards,
-                &fields.additional_rewards,
-                &fields.furniture_rewards,
-                b"[]",
-                false,
-                b"[]",
-                push_message.as_deref(),
-                part.as_bytes(),
-            )))
+            Ok(ShardReply::plain(fields.paradox_body(push_message.as_deref(), part.as_bytes())))
         })
-    }
-
-    fn char_build_addon_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
-        let part = self.take_player_delta_part(uid);
-        Ok(ShardReply::plain(response::char_build_addon_battle_finish_body(
-            result,
-            0,
-            b"0",
-            b"0",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            false,
-            b"[]",
-            None,
-            part.as_bytes(),
-        )))
     }
 
     pub(super) fn quest_get_battle_replay(&mut self, uid: &str, stage_id: &str) -> ShardResult {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let replay = dtnext_rules::quest_get_battle_replay(&mut player.player, stage_id);
-        let replay = serde_json::to_vec(&replay)?;
-        let part = player.take_delta_part();
-        Ok(ShardReply::plain(response::quest_get_battle_replay_body(
-            &replay,
-            part.as_bytes(),
-        )))
+        player.json_delta_reply(&replay, response::quest_get_battle_replay_body)
     }
 
     pub(super) fn quest_save_battle_replay(
@@ -333,17 +250,8 @@ impl ShardWorker {
         battle_replay: &str,
     ) -> ShardResult {
         self.commit_user_request_checked(uid, now, OP_QUEST_SAVE_REPLAY, |player, _| {
-            let stage_id = dtnext_rules::quest_save_battle_replay(
-                &mut player.player,
-                battle_id,
-                battle_replay,
-            )
-            .map_err(ShardError::from)?;
-            if stage_id.is_none() {
-                return Err(ShardError::from(dtnext_rules::RuleError::bad_request(
-                    "无法保存回放：未找到战斗的关卡记录",
-                )));
-            }
+            dtnext_rules::quest_save_battle_replay(&mut player.player, battle_id, battle_replay)?
+                .ok_or_else(|| RuleError::bad_request("无法保存回放：未找到战斗的关卡记录"))?;
             Ok(player.delta_reply(response::quest_save_battle_replay_body))
         })
     }

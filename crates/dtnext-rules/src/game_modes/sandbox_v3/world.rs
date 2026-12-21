@@ -44,14 +44,17 @@ pub(super) fn initial(data: &Value) -> Result<Value> {
         };
         save["band"][id] = json!({"level": i32::from(open), "cond": [0, target], "badge": false});
     }
-    for id in rows(&data["cookbookData"])?.keys() {
-        if !rows(&data["baseShopGoodData"])?
-            .values()
-            .any(|good| good["itemId"] == *id)
-        {
-            add_unique(&mut save["inventory"]["cookbook"], json!(id))?;
-        }
-    }
+    let sold: std::collections::BTreeSet<_> = rows(&data["baseShopGoodData"])?
+        .values()
+        .filter_map(|good| good["itemId"].as_str())
+        .collect();
+    save["inventory"]["cookbook"] = Value::Array(
+        rows(&data["cookbookData"])?
+            .keys()
+            .filter(|id| !sold.contains(id.as_str()))
+            .map(|id| json!(id))
+            .collect(),
+    );
     progress::update_quests(&mut save, data, &Value::Null)?;
     Ok(save)
 }
@@ -99,10 +102,10 @@ fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         .context("此节点不可出击")?;
     let explore = &ctx.data["exploreStageData"][stage_id];
     let difficulty = if explore.is_object() {
-        let id = req["difficultyId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(string(&ctx.data["gameConst"], "defaultDifficultyId")?);
+        let id = match req["difficultyId"].as_str().filter(|s| !s.is_empty()) {
+            Some(id) => id,
+            None => string(&ctx.data["gameConst"], "defaultDifficultyId")?,
+        };
         ensure!(
             number(&ctx.save["dungeon"]["difficulty"][id]["state"]) >= 1,
             "建设难度尚未解锁"
@@ -119,7 +122,8 @@ fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let run = number(&ctx.private["run"])
         .checked_add(1)
         .context("建设行动序号溢出")?;
-    ctx.private["run"] = json!(run);
+    let private = ctx.private.as_object_mut().context("重启锚点私有状态损坏")?;
+    private.insert("run".to_owned(), json!(run));
     for key in [
         "battle",
         "lastSettlement",
@@ -131,18 +135,15 @@ fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         "taskCount",
         "bossCount",
     ] {
-        ctx.private
-            .as_object_mut()
-            .context("重启锚点私有状态损坏")?
-            .remove(key);
+        private.remove(key);
     }
     let map = build_map(ctx, stage_id, run)?;
     let node_npc = list(&ctx.save["npc"]["normal"][node_id])
         .iter()
         .find(|npc| flag(&npc["enable"]));
     let runes = if difficulty.is_empty() {
-        &ctx.data["modeDatas"][ctx.save["game"]["modeId"].as_str().unwrap_or_default()]
-            ["runeIdList"]
+        let mode = string(&ctx.save["game"], "modeId")?;
+        &ctx.data["modeDatas"][mode]["runeIdList"]
     } else {
         &ctx.data["exploreStageDifficultyData"][difficulty]["runeIdList"]
     };
@@ -161,8 +162,6 @@ fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         "troop": {"slots": [], "chars": {}, "food": {}, "maxRecruit": stage["squadMax"],
             "canRecruit": stage["initialRecruitNum"], "currentRecruit": [], "removeChar": [],
             "defend": {"mainIds": [], "otherIds": []}, "refreshPrice": 0},
-        "shop": {"shopId": "", "slots": [], "recruit": {"show": false, "price": 0},
-            "refreshPrice": 0, "sellPrice": {}, "showBattleShop": false},
         "dailyReport": null, "event": null, "save": null,
         "bag": super::bag::empty(),
         "effect": {"rune": list(runes), "shopRefreshDiscount": 0, "shopRefreshFree": 0,
@@ -268,9 +267,7 @@ pub(super) fn weather(ctx: &Context<'_>, run: i64, day: i64) -> Result<Value> {
         .iter()
         .map(|(id, value)| (id.as_str(), number(value).max(0) as u64))
         .collect();
-    Ok(json!(
-        weighted(&weights, &mut random).unwrap_or("weather_normal")
-    ))
+    Ok(json!(weighted(&weights, &mut random).context("建设天气权重无效")?))
 }
 
 fn wind(ctx: &Context<'_>, run: i64, day: i64) -> u64 {
@@ -371,30 +368,22 @@ fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         "驻扎编队人数超限"
     );
     let mut ids = Vec::new();
-    for (index, id) in entries.iter().enumerate() {
+    for id in entries {
         let id = id.as_i64().context("无效驻扎干员编号")?;
-        if id == -1 && index == 0 && operate == 0 {
-            ids.push(id);
-            continue;
+        if operate != 0 || id != -1 {
+            ensure!(id > 0 && !ids.contains(&id), "重复或无效的驻扎干员");
+            recruit::owned(ctx.player, id)?;
         }
-        ensure!(id > 0 && !ids.contains(&id), "重复或无效的驻扎干员");
-        let char = ctx.player.get(&["troop", "chars", &id.to_string()]);
-        ensure!(
-            char.is_some_and(|value| value.is_object()),
-            "驻扎干员尚未持有"
-        );
         ids.push(id);
     }
     if let Some(zones) = ctx.save["map"]["zone"].as_object_mut() {
         for (other, record) in zones {
-            if other != zone
-                && ids
-                    .iter()
-                    .any(|id| *id > 0 && number(&record["defend"]["main"]) == *id)
-            {
-                record["defend"]["main"] = json!(-1);
+            let defend = &mut record["defend"];
+            let main = number(&defend["main"]);
+            if (other != zone || operate != 0) && main > 0 && ids.contains(&main) {
+                defend["main"] = json!(-1);
             }
-            if let Some(subs) = record["defend"]["sub"]
+            if let Some(subs) = defend["sub"]
                 .as_array_mut()
                 .filter(|_| other != zone || operate == 0)
             {
@@ -406,9 +395,6 @@ fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     if operate == 0 {
         defend["main"] = json!(ids.first().copied().unwrap_or(-1));
     } else {
-        if ids.contains(&number(&defend["main"])) {
-            defend["main"] = json!(-1);
-        }
         defend["sub"] = json!(ids);
     }
     Ok(())

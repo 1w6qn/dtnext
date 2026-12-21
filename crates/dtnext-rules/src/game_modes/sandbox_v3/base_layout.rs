@@ -92,30 +92,22 @@ fn trap<'a>(data: &'a Value, id: &str) -> Option<&'a Value> {
     data["baseTrapData"].get(config)
 }
 
-fn trap_id<'a>(data: &'a Value, id: &str) -> Option<&'a str> {
+pub(super) fn trap_id<'a>(data: &'a Value, id: &str) -> Option<&'a str> {
     trap(data, id)?["trapId"].as_str()
 }
 
-pub(super) fn is_derived(data: &Value, id: &str) -> bool {
-    matches!(
-        trap_id(data, id),
-        Some("trap_593_xb2obdg" | "trap_596_xb2obds")
-    )
+pub(super) fn deployed(data: &Value, base: &Value, item: &str) -> i64 {
+    let family = trap_id(data, item);
+    base["building"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| *id == item || family.is_some() && trap_id(data, id) == family)
+        .map(|(_, placements)| list(placements).len() as i64)
+        .sum()
 }
 
-pub(super) fn footprint(data: &Value, id: &str, pos: Cell, dir: i64) -> impl Iterator<Item = Cell> {
-    let extended = trap_id(data, id) == Some("trap_638_xb2oafkp");
-    let half = i64::from(extended);
-    (-half..=half).map(move |offset| {
-        if dir.rem_euclid(2) == 0 {
-            [pos[0].saturating_add(offset), pos[1]]
-        } else {
-            [pos[0], pos[1].saturating_add(offset)]
-        }
-    })
-}
-
-fn parse_cell(value: &Value) -> Option<Cell> {
+pub(super) fn parse_cell(value: &Value) -> Option<Cell> {
     let values = value.as_array()?;
     let [row, col] = values.as_slice() else {
         return None;
@@ -190,51 +182,71 @@ impl Grid {
 }
 
 #[derive(Clone, Copy)]
-struct Building<'a> {
-    id: &'a str,
-    pos: Cell,
-    dir: i64,
+pub(super) struct Building<'a> {
+    pub(super) pos: Cell,
+    pub(super) dir: i64,
+    pub(super) transfer: &'a Value,
+    trap: &'a Value,
+    trap_id: &'a str,
     kind: Option<Kind>,
 }
 
-struct Board<'a> {
-    buildings: Vec<Building<'a>>,
+impl<'a> Building<'a> {
+    fn new(data: &'a Value, id: &str, pos: Cell, dir: i64) -> Result<Self> {
+        let trap = trap(data, id).with_context(|| format!("未知的基地建筑 {id}"))?;
+        Ok(Self {
+            pos,
+            dir,
+            transfer: &data["electricTransferData"][id],
+            trap,
+            trap_id: trap["trapId"].as_str().context("缺少基地建筑编号")?,
+            kind: Kind::read(&trap["buildType"]),
+        })
+    }
+
+    fn is_derived(self) -> bool {
+        matches!(self.trap_id, "trap_593_xb2obdg" | "trap_596_xb2obds")
+    }
+
+    pub(super) fn footprint(self) -> impl Iterator<Item = Cell> {
+        let half = i64::from(self.trap_id == "trap_638_xb2oafkp");
+        let axis = self.dir.rem_euclid(2) as usize;
+        let pos = self.pos;
+        (-half..=half).map(move |offset| {
+            let mut cell = pos;
+            cell[axis] = cell[axis].saturating_add(offset);
+            cell
+        })
+    }
+}
+
+pub(super) struct Board<'a> {
+    pub(super) buildings: Vec<Building<'a>>,
     occupied: BTreeMap<Cell, usize>,
 }
 
 impl<'a> Board<'a> {
-    fn read(data: &'a Value, base: &'a Value) -> Self {
+    pub(super) fn read(data: &'a Value, base: &Value) -> Result<Self> {
         let mut board = Self {
             buildings: Vec::new(),
             occupied: BTreeMap::new(),
         };
         for (id, positions) in base["building"].as_object().into_iter().flatten() {
-            if is_derived(data, id) {
-                continue;
-            }
-            let kind = trap(data, id).and_then(|row| Kind::read(&row["buildType"]));
             for entry in list(positions) {
-                if let Some(pos) = parse_cell(&entry["pos"]) {
-                    // Retain imported buildings in score calculations even if
-                    // their old placements would fail today's validation.
-                    board.add(
-                        data,
-                        Building {
-                            id,
-                            pos,
-                            dir: number(&entry["dir"]),
-                            kind,
-                        },
-                    );
+                let pos = parse_cell(&entry["pos"]).context("基地建筑坐标无效")?;
+                let building = Building::new(data, id, pos, number(&entry["dir"]))?;
+                if !building.is_derived() {
+                    // 导入存档的旧布局仍参与计分，不套用新建时的部署限制。
+                    board.add(building);
                 }
             }
         }
-        board
+        Ok(board)
     }
 
-    fn add(&mut self, data: &Value, building: Building<'a>) {
+    fn add(&mut self, building: Building<'a>) {
         let index = self.buildings.len();
-        for cell in footprint(data, building.id, building.pos, building.dir) {
+        for cell in building.footprint() {
             self.occupied.entry(cell).or_insert(index);
         }
         self.buildings.push(building);
@@ -244,6 +256,19 @@ impl<'a> Board<'a> {
         let &index = self.occupied.get(&cell)?;
         Some((index, self.buildings[index]))
     }
+
+    pub(super) fn score(mut self, data: &'a Value, base: &Value) -> Result<i64> {
+        let grid = Grid::new(data, base);
+        for (pos, Derived { id, dir }) in corridors(&grid, &self) {
+            self.add(Building::new(data, id, pos, dir)?);
+        }
+        let scores = self
+            .buildings
+            .iter()
+            .map(|building| number(&building.trap["buildScore"]))
+            .sum::<i64>();
+        Ok(scores + placement_score(data, &self))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -252,10 +277,10 @@ struct Derived {
     dir: i64,
 }
 
-fn corridors(data: &Value, grid: &Grid, board: &Board<'_>) -> BTreeMap<Cell, Derived> {
+fn corridors(grid: &Grid, board: &Board<'_>) -> BTreeMap<Cell, Derived> {
     let mut axes = BTreeMap::<Cell, u8>::new();
     let supports_passages = |building: Building<'_>| {
-        trap(data, building.id).is_some_and(|row| number(&row["derivedItemNMaxCnt"][BRIDGE]) > 0)
+        number(&building.trap["derivedItemNMaxCnt"][BRIDGE]) > 0
     };
     for &building in board
         .buildings
@@ -304,8 +329,8 @@ enum Rail {
 }
 
 impl Rail {
-    fn read(data: &Value, item: &str) -> Option<Self> {
-        Some(match trap_id(data, item)? {
+    fn read(building: &Building<'_>) -> Option<Self> {
+        Some(match building.trap_id {
             "trap_615_xb2osta" => Self::Origin,
             "trap_617_xb2otml" => Self::Destination,
             "trap_633_xb2otrk" => Self::Straight,
@@ -330,12 +355,12 @@ impl Rail {
     }
 }
 
-fn active_rail(data: &Value, board: &Board<'_>) -> BTreeSet<Cell> {
+fn active_rail(board: &Board<'_>) -> BTreeSet<Cell> {
     let tracks: BTreeMap<_, _> = board
         .buildings
         .iter()
         .filter_map(|building| {
-            let rail = Rail::read(data, building.id)?;
+            let rail = Rail::read(building)?;
             Some((building.pos, (rail, rail.exits(building.dir))))
         })
         .collect();
@@ -368,39 +393,7 @@ fn active_rail(data: &Value, board: &Board<'_>) -> BTreeSet<Cell> {
     active
 }
 
-pub(super) struct Layout {
-    derived_score: i64,
-    placement_score: i64,
-}
-
-impl Layout {
-    pub(super) fn placement_score(&self) -> i64 {
-        self.placement_score
-    }
-
-    pub(super) fn derived_score(&self) -> i64 {
-        self.derived_score
-    }
-}
-
-pub(super) fn calculate(data: &Value, base: &Value) -> Layout {
-    let grid = Grid::new(data, base);
-    let mut board = Board::read(data, base);
-    let derived = corridors(data, &grid, &board);
-    let mut derived_score = 0;
-    for (&pos, &Derived { id, dir }) in &derived {
-        let cfg = trap(data, id);
-        let kind = cfg.and_then(|row| Kind::read(&row["buildType"]));
-        derived_score += cfg.map_or(0, |row| number(&row["buildScore"]));
-        board.add(data, Building { id, pos, dir, kind });
-    }
-    Layout {
-        placement_score: placement_score(data, &board),
-        derived_score,
-    }
-}
-
-fn road_crossings(data: &Value, board: &Board<'_>) -> BTreeSet<Cell> {
+fn road_crossings(board: &Board<'_>) -> BTreeSet<Cell> {
     let is_road = |cell| {
         board
             .at(cell)
@@ -410,8 +403,7 @@ fn road_crossings(data: &Value, board: &Board<'_>) -> BTreeSet<Cell> {
         .buildings
         .iter()
         .filter_map(|building| {
-            let cfg = trap(data, building.id)?;
-            let can_cross = list(&cfg["derivedBuildType"])
+            let can_cross = list(&building.trap["derivedBuildType"])
                 .iter()
                 .any(|value| Kind::read(value) == Some(Kind::Road));
             let pos = building.pos;
@@ -423,8 +415,8 @@ fn road_crossings(data: &Value, board: &Board<'_>) -> BTreeSet<Cell> {
 }
 
 fn placement_score(data: &Value, board: &Board<'_>) -> i64 {
-    let crossings = road_crossings(data, board);
-    let railway = active_rail(data, board);
+    let crossings = road_crossings(board);
+    let railway = active_rail(board);
     let mut score = 0;
     for rule in list(&data["buildRuleData"]) {
         let Some(kind) = Kind::read(&rule["buildType1"]) else {
@@ -452,7 +444,8 @@ fn placement_score(data: &Value, board: &Board<'_>) -> i64 {
                             || crossings.contains(&cell) && neighbors.contains(&Kind::Road))
                 })
             };
-            if footprint(data, building.id, building.pos, building.dir)
+            if building
+                .footprint()
                 .any(|cell| (0..DIRECTIONS.len()).any(|dir| matches(neighbor(cell, dir))))
             {
                 score += amount;
@@ -462,20 +455,20 @@ fn placement_score(data: &Value, board: &Board<'_>) -> i64 {
     score
 }
 
-pub(super) fn validate_placement(
-    data: &Value,
+pub(super) fn validate_placement<'a>(
+    data: &'a Value,
     base: &Value,
     item: &str,
     pos: Cell,
     dir: i64,
-) -> Result<()> {
-    trap(data, item).context("未知的基地建筑")?;
-    ensure!(!is_derived(data, item), "基地通道由相邻设施自动生成");
+) -> Result<&'a str> {
+    let candidate = Building::new(data, item, pos, dir)?;
+    ensure!(!candidate.is_derived(), "基地通道由相邻设施自动生成");
     ensure!((0..4).contains(&dir), "建筑朝向无效");
     let grid = Grid::new(data, base);
-    let board = Board::read(data, base);
-    let passages = corridors(data, &grid, &board);
-    for cell in footprint(data, item, pos, dir) {
+    let board = Board::read(data, base)?;
+    let passages = corridors(&grid, &board);
+    for cell in candidate.footprint() {
         ensure!(grid.open(cell), "建筑占用尚未开放或不可部署的地块");
         ensure!(!grid.uncleared(cell), "请先清理该地块");
         ensure!(
@@ -483,16 +476,16 @@ pub(super) fn validate_placement(
             "该地块已有建筑"
         );
     }
-    if Rail::read(data, item).is_some_and(Rail::station) {
+    if Rail::read(&candidate).is_some_and(Rail::station) {
         for building in &board.buildings {
-            if Rail::read(data, building.id).is_some_and(Rail::station) {
+            if Rail::read(building).is_some_and(Rail::station) {
                 let dr = pos[0].abs_diff(building.pos[0]);
                 let dc = pos[1].abs_diff(building.pos[1]);
                 ensure!(dr > 2 || dc > 2 || dr + dc > 3, "补给车站台间距过近");
             }
         }
     }
-    Ok(())
+    Ok(candidate.trap_id)
 }
 
 pub(super) fn validate_clean(data: &Value, base: &Value, pos: Cell) -> Result<()> {
@@ -501,6 +494,6 @@ pub(super) fn validate_clean(data: &Value, base: &Value, pos: Cell) -> Result<()
         grid.open(pos) && grid.uncleared(pos),
         "该位置没有可清理的地块"
     );
-    ensure!(Board::read(data, base).at(pos).is_none(), "该地块已有建筑");
+    ensure!(Board::read(data, base)?.at(pos).is_none(), "该地块已有建筑");
     Ok(())
 }

@@ -78,11 +78,11 @@ player_operation! {
 player_operation! {
     CharBuildAddonBattleStart {
         char_id: String,
-        stage_id: Option<String>,
+        stage_id: String,
         squad: serde_json::Value,
     }
     [Ordinary] |worker, uid, now|
-        worker.char_build_addon_battle_start(uid, now, &char_id, stage_id.as_deref(), &squad)
+        worker.char_build_addon_battle_start(uid, now, &char_id, &stage_id, &squad)
 }
 
 player_operation! {

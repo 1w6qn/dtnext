@@ -15,9 +15,7 @@ struct NativeAssistIdentity<'a> {
     template: &'a str,
 }
 
-/// Legacy assist selection does not require the native snapshot identity.
-/// Quest and campaign share provider lookup without changing their accepted wire shapes.
-pub(in crate::server) async fn resolve_legacy_battle_assist(
+async fn resolve_legacy_battle_assist(
     state: &ServerState,
     uid: &str,
     now: i64,
@@ -54,7 +52,7 @@ fn battle_provider_uid(friend: &serde_json::Value) -> Option<String> {
         })
 }
 
-pub(in crate::server) async fn resolve_battle_assist(
+pub(super) async fn resolve_battle_assist(
     state: &ServerState,
     uid: &str,
     now: i64,
@@ -101,22 +99,39 @@ pub(in crate::server) async fn resolve_battle_assist(
     })
 }
 
-/// Assist credit is delivered only after a successful shard reply, never before settlement.
-pub(in crate::server) async fn finish_battle_reply(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    out: Option<ShardResult>,
-    status: u16,
-    mode: &'static str,
-) -> PlayerResponse {
-    if matches!(&out, Some(Ok(_))) && social::social_drain(state, uid, now).await.is_err() {
-        tracing::warn!(uid, mode, "battle assist credit delivery deferred");
-    }
-    shard_reply(out, status)
-}
-
 impl PostContext<'_> {
+    pub(in crate::server) async fn start_battle_with_assist<C>(
+        self,
+        friend: &serde_json::Value,
+        command: impl FnOnce(BattleAssist) -> C,
+    ) -> PlayerResponse
+    where
+        C: dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
+    {
+        let player = self.player();
+        let assist = match resolve_battle_assist(&self.state, player.uid, player.now, friend).await {
+            Ok(assist) => assist,
+            Err(response) => return response,
+        };
+        if assist.native_assist.as_ref().is_some_and(|assist| assist.stale) {
+            return bad_request();
+        }
+        player.execute(command(assist)).await
+    }
+
+    pub(in crate::server) async fn finish_battle(
+        self,
+        mode: &'static str,
+        command: impl dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
+    ) -> PlayerResponse {
+        let now = self.clock.server_time_seconds();
+        let out = send_to_shard(&self.state, &self.uid, now, command).await;
+        if matches!(&out, Some(Ok(_))) && social::social_drain(&self.state, &self.uid, now).await.is_err() {
+            tracing::warn!(uid = %self.uid, mode, "battle assist credit delivery deferred");
+        }
+        shard_reply(out, self.endpoint.status)
+    }
+
     pub(in crate::server) async fn execute_with_assist<C>(
         self,
         friend: &serde_json::Value,

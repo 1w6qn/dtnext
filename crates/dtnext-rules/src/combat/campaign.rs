@@ -174,7 +174,7 @@ fn initial_total_fee(package: &Package) -> i64 {
         .unwrap_or(DEFAULT_TOTAL_FEE)
 }
 
-fn total_fee(root: &Value, package: &Package) -> i64 {
+pub(crate) fn total_fee(root: &Value, package: &Package) -> i64 {
     root.get("campaignTotalFee")
         .and_then(Value::as_i64)
         .filter(|value| *value > 0)

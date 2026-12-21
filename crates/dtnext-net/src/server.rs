@@ -97,7 +97,7 @@ mod building;
 mod handlers;
 pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) use handlers::account::is_account_capture_path;
-use handlers::battle_support::{finish_battle_reply, resolve_battle_assist, start_battle_assist};
+use handlers::battle_support::start_battle_assist;
 pub(crate) mod external_pay;
 mod social;
 

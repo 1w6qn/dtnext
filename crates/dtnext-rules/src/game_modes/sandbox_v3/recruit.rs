@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use dtnext_rules_core::character::{profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SquadSlot};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::character::{profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SquadSlot};
+use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
 
 use super::{
@@ -11,7 +12,6 @@ use super::{
     NORM_GAP,
 };
 
-const MAX_ROSTER: usize = 12;
 const PLAYER_REPO: i64 = 0;
 const TEMP_RECRUIT: i64 = 2;
 const ROOKIE: i64 = 3;
@@ -26,6 +26,12 @@ const RESERVE_OPERATORS: &[&str] = &[
 ];
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
+    if matches!(action, Action::GetDailyRecruitList | Action::DailyRecruit) {
+        ensure!(
+            ctx.save["current"]["state"].as_i64() == Some(NORM_GAP),
+            "当前不可进行跨天招募"
+        );
+    }
     match action {
         Action::InitRecruit => initial(ctx, req)?,
         Action::GetDailyRecruitList => {
@@ -42,9 +48,8 @@ fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
 }
 
-fn owned(ctx: &mut Context<'_>, inst_id: i64) -> Result<Value> {
-    ensure!(inst_id > 0, "干员实例编号无效");
-    ctx.player
+pub(super) fn owned(player: &mut PlayerState, inst_id: i64) -> Result<Value> {
+    player
         .get(&["troop", "chars", &inst_id.to_string()])
         .filter(Value::is_object)
         .context("干员尚未持有")
@@ -91,13 +96,7 @@ fn selected_profile(char: &Value, skill: i64, equip: Option<&str>) -> Result<()>
 }
 
 fn validate_slot(char: &Value, slot: &SquadSlot) -> Result<()> {
-    if let Some(active) = &slot.current_tmpl {
-        let choices = slot
-            .tmpl
-            .as_ref()
-            .and_then(Value::as_object)
-            .context("缺少干员形态技能")?;
-        ensure!(choices.contains_key(active), "缺少所选干员形态");
+    if let (Some(_), Some(Value::Object(choices))) = (&slot.current_tmpl, &slot.tmpl) {
         for (id, choice) in choices {
             let patch = &char["tmpl"][id];
             ensure!(patch.is_object(), "未持有所选干员形态");
@@ -117,9 +116,9 @@ fn validate_slot(char: &Value, slot: &SquadSlot) -> Result<()> {
     Ok(())
 }
 
-fn own_slot(ctx: &mut Context<'_>, slot: SquadSlot) -> Result<(Value, SquadSlot)> {
-    let mut char = owned(ctx, slot.char_inst_id)?;
-    validate_slot(&char, &slot)?;
+fn own_char(ctx: &mut Context<'_>, slot: &SquadSlot) -> Result<Value> {
+    let mut char = owned(ctx.player, slot.char_inst_id)?;
+    validate_slot(&char, slot)?;
     let id = string(&char, "charId")?;
     let troop = &ctx.save["current"]["troop"];
     ensure!(
@@ -134,7 +133,7 @@ fn own_slot(ctx: &mut Context<'_>, slot: SquadSlot) -> Result<(Value, SquadSlot)
     if let Some(favor) = char["favorPoint"].as_f64() {
         char["favorPoint"] = json!(favor.floor() as i64);
     }
-    Ok((char, slot))
+    Ok(char)
 }
 
 fn insert(
@@ -143,25 +142,23 @@ fn insert(
     mut slot: SquadSlot,
     counts_today: bool,
 ) -> Result<()> {
-    let slots = troop["slots"].as_array().context("建设编队损坏")?;
     let chars = troop["chars"].as_object().context("建设干员存档损坏")?;
-    let inst_id = chars
+    let last = chars
         .keys()
         .filter_map(|key| key.parse::<i64>().ok())
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let slots = troop["slots"].as_array_mut().context("建设编队损坏")?;
+    let inst_id = last
         .max(slots.len() as i64)
         .checked_add(1)
         .filter(|id| i32::try_from(*id).is_ok())
         .context("建设干员编号已耗尽")?;
     let key = inst_id.to_string();
     char["instId"] = json!(inst_id);
-    troop["chars"][&key] = char;
     slot.char_inst_id = inst_id;
-    troop["slots"]
-        .as_array_mut()
-        .context("建设编队损坏")?
-        .push(slot_json(&slot));
+    slots.push(slot_json(&slot));
+    troop["chars"][&key] = char;
     if counts_today {
         add_unique(&mut troop["currentRecruit"], json!(key))?;
     }
@@ -171,7 +168,7 @@ fn insert(
 fn total_limit(troop: &Value) -> usize {
     usize::try_from(number(&troop["maxRecruit"]))
         .unwrap_or(0)
-        .min(MAX_ROSTER)
+        .min(STANDARD_SQUAD_SLOTS)
 }
 
 fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
@@ -205,7 +202,7 @@ fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let mut team = Vec::with_capacity(required);
     let mut identities = BTreeSet::new();
     for slot in slots {
-        let (char, slot) = own_slot(ctx, slot)?;
+        let char = own_char(ctx, &slot)?;
         ensure!(
             identities.insert(string(&char, "charId")?.to_owned()),
             "重复招募同一干员"
@@ -234,8 +231,9 @@ fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
 
 fn assist_slot(assist: &Value) -> Result<(Value, SquadSlot)> {
     let mut char = assist.clone();
+    let snapshot = char.as_object_mut().context("助战快照无效")?;
     for field in ["crisisRecord", "crisisV2Record"] {
-        char.as_object_mut().context("助战快照无效")?.remove(field);
+        snapshot.remove(field);
     }
     char["charType"] = json!(ASSIST);
     char["skin"] = char["skinId"].clone();
@@ -257,17 +255,16 @@ fn assist_slot(assist: &Value) -> Result<(Value, SquadSlot)> {
 
 fn record_char(package: &Package, id: &str, char_type: i64) -> Result<Value> {
     let data = character(package, id).context("招募干员不存在")?;
+    let phases = data.list("Phases").context("缺少招募干员精英阶段")?;
     let phase = if char_type == TEMP_RECRUIT {
-        data.list("Phases")
-            .map_or(0, |list| list.len().saturating_sub(1))
+        phases.len().checked_sub(1).context("招募干员精英阶段为空")?
     } else {
         0
     };
-    let level = data
-        .list("Phases")
-        .and_then(|list| list.table(phase))
+    let level = phases
+        .table(phase)
         .and_then(|row| row.i64("MaxLevel"))
-        .unwrap_or(1);
+        .context("缺少招募干员等级上限")?;
     let skills: Vec<_> = dtnext_rules_core::character::official_skills(package, id)
         .into_iter()
         .map(|(id, unlock)| {
@@ -314,31 +311,25 @@ fn add_band_rookies(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn daily_state(ctx: &Context<'_>) -> Result<()> {
-    ensure!(
-        ctx.save["current"]["state"].as_i64() == Some(NORM_GAP),
-        "当前不可进行跨天招募"
-    );
-    Ok(())
-}
-
 fn daily_list(ctx: &mut Context<'_>, refresh: bool) -> Result<Value> {
-    daily_state(ctx)?;
     let cache = &ctx.private["dailyRecruit"];
     let day = number(&ctx.save["current"]["game"]["day"]);
     let runs = if cache["day"] == day {
+        if !refresh && cache["choices"].is_object() {
+            return Ok(cache["choices"].clone());
+        }
         number(&cache["refreshes"]).max(0)
     } else {
         0
     };
-    if !refresh && cache["day"] == day && cache["choices"].is_object() {
-        return Ok(cache["choices"].clone());
-    }
     let constants = &ctx.data["gameConst"];
     let prices = list(&constants["dayPassRecruitRefreshCount"]);
     let price = |index: i64| {
-        let index = (index as usize).min(prices.len().saturating_sub(1));
-        prices.get(index).map(number).unwrap_or(0)
+        prices
+            .get(index as usize)
+            .or_else(|| prices.last())
+            .and_then(Value::as_i64)
+            .context("缺少招募刷新价格")
     };
     let next = runs
         .checked_add(i64::from(refresh))
@@ -346,9 +337,9 @@ fn daily_list(ctx: &mut Context<'_>, refresh: bool) -> Result<Value> {
     let choices = generate_daily(ctx, day, next)?;
     if refresh {
         let coin = string(constants, "dayPassRecruitRefreshItemId")?;
-        run_item(ctx, coin, -price(runs))?;
+        run_item(ctx, coin, -price(runs)?)?;
     }
-    ctx.save["current"]["troop"]["refreshPrice"] = json!(price(next));
+    ctx.save["current"]["troop"]["refreshPrice"] = json!(price(next)?);
     ctx.private["dailyRecruit"] = json!({"day": day, "refreshes": next, "choices": choices});
     Ok(choices)
 }
@@ -409,7 +400,9 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
         }
     }
     let mut temp = Vec::new();
-    let probability = constants["tempRecruitPercentage"].as_f64().unwrap_or(0.0);
+    let probability = constants["tempRecruitPercentage"]
+        .as_f64()
+        .context("缺少临时招募概率")?;
     if !temporary.is_empty() && (roll(&mut rng, 10_000) as f64) < probability * 10_000.0 {
         let index = roll(&mut rng, temporary.len() as u64) as usize;
         temp.push(record_char(ctx.package, temporary[index], TEMP_RECRUIT)?);
@@ -428,7 +421,6 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
 }
 
 fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
-    daily_state(ctx)?;
     let troop = &ctx.save["current"]["troop"];
     ensure!(
         list(&troop["slots"]).len() < total_limit(troop),
@@ -447,15 +439,17 @@ fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     );
     let (char, slot) = if own.is_object() {
         let slot = parse_squad_slot(own)?;
-        let (char, slot) = own_slot(ctx, slot)?;
+        let char = own_char(ctx, &slot)?;
         let id = string(&char, "charId")?;
-        let branch = character(ctx.package, id)
-            .and_then(|row| row.str("SubProfessionId"))
-            .unwrap_or_default();
-        ensure!(
-            number(&char["charType"]) == DEFEND || has_id(&options["subProfessionList"], branch),
-            "干员当前不在待命名单"
-        );
+        if number(&char["charType"]) != DEFEND {
+            let branch = character(ctx.package, id)
+                .and_then(|row| row.str("SubProfessionId"))
+                .context("缺少招募干员分支")?;
+            ensure!(
+                has_id(&options["subProfessionList"], branch),
+                "干员当前不在待命名单"
+            );
+        }
         (char, slot)
     } else {
         let id = string(third, "charId")?;
@@ -475,8 +469,7 @@ fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         validate_slot(&char, &slot)?;
         (char, slot)
     };
-    insert(&mut ctx.save["current"]["troop"], char, slot, true)?;
-    Ok(())
+    insert(&mut ctx.save["current"]["troop"], char, slot, true)
 }
 
 pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -> Result<()> {
@@ -484,14 +477,11 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
     let mut captains = BTreeSet::new();
     let mut unavailable = BTreeSet::new();
     let mut grade = 0;
-    let zones = ctx.save["map"]["zone"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let zones = ctx.save["map"]["zone"].as_object().context("缺少建设区域")?;
     for (zone, record) in zones {
         let defend = &record["defend"];
         let captain = number(&defend["main"]);
-        if let Ok(char) = owned(ctx, captain) {
+        if let Ok(char) = owned(ctx.player, captain) {
             let id = string(&char, "charId")?.to_owned();
             if explore || zone == zone_id {
                 captains.insert(id);
@@ -500,7 +490,7 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
             }
         }
         for member in list(&defend["sub"]) {
-            let Ok(char) = owned(ctx, number(member)) else {
+            let Ok(char) = owned(ctx.player, number(member)) else {
                 continue;
             };
             let id = string(&char, "charId")?;
@@ -545,19 +535,15 @@ fn defend_grade(ctx: &Context<'_>, id: &str, char: &Value) -> i64 {
 }
 
 pub(super) fn total_defend_grade(ctx: &mut Context<'_>) -> Result<i64> {
-    let members: Vec<_> = ctx.save["map"]["zone"]
+    let members = ctx.save["map"]["zone"]
         .as_object()
-        .into_iter()
-        .flatten()
-        .flat_map(|(_, zone)| {
-            list(&zone["defend"]["sub"])
-                .iter()
-                .filter_map(Value::as_i64)
-        })
-        .collect();
+        .context("缺少建设区域")?
+        .values()
+        .flat_map(|zone| list(&zone["defend"]["sub"]))
+        .filter_map(Value::as_i64);
     let mut grade = 0;
     for id in members {
-        let Ok(char) = owned(ctx, id) else {
+        let Ok(char) = owned(ctx.player, id) else {
             continue;
         };
         grade += defend_grade(ctx, string(&char, "charId")?, &char);
@@ -583,7 +569,7 @@ pub(super) fn validate_expedition(
     let mask = number(&expedition["requiredProfession"]);
     let mut selected = BTreeSet::new();
     for inst_id in chars {
-        let char = owned(ctx, inst_id.as_i64().context("无效派遣干员编号")?)?;
+        let char = owned(ctx.player, inst_id.as_i64().context("无效派遣干员编号")?)?;
         let id = string(&char, "charId")?;
         let troop = &ctx.save["current"]["troop"];
         ensure!(
@@ -591,13 +577,12 @@ pub(super) fn validate_expedition(
             "干员已入队、派遣或驻扎"
         );
         ensure!(selected.insert(id.to_owned()), "同一干员不能重复派遣");
-        let profession = character(ctx.package, id)
-            .and_then(|row| row.i64("Profession"))
-            .unwrap_or(0);
-        ensure!(
-            mask == 0 || profession & mask != 0,
-            "干员职业不符合外勤派遣要求"
-        );
+        if mask != 0 {
+            let profession = character(ctx.package, id)
+                .and_then(|row| row.i64("Profession"))
+                .context("缺少派遣干员职业")?;
+            ensure!(profession & mask != 0, "干员职业不符合外勤派遣要求");
+        }
         ensure!(
             number(&char["evolvePhase"]) >= phase,
             "干员精英阶段不符合外勤派遣要求"

@@ -1,10 +1,11 @@
 use dtnext_data::Package;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::item::{buy_ap_daily_limit, current_ap, grant_ap, Resource};
+use dtnext_rules_core::reset::game_day_key;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
-use dtnext_rules_core::item::grant_ap;
 use crate::RuleError;
 
 pub const NICKNAME_ACCEPTED: i64 = 0;
@@ -75,8 +76,7 @@ pub(crate) fn initialize_default_avatars(
     };
     struct DefaultIcons(Vec<(String, i64)>);
     let icons = package.cached_projection(|| {
-        let rows = (0..list.len()).filter_map(|i| list.table(i));
-        DefaultIcons(rows.filter_map(|row| {
+        DefaultIcons(list.records().filter_map(|row| {
             let group = package.enum_name("enum__Torappu_PlayerAvatarGroupType", row.i64("AvatarType")?)?;
             let id = row.str("AvatarId")?;
             (group == "DEFAULT" && !id.is_empty()
@@ -111,7 +111,7 @@ pub fn change_avatar(
     if (avatar_type == "ASSISTANT") != assistant {
         return Err(RuleError::bad_request("头像类型与头像不匹配"));
     }
-    if !assistant && state.get(&["avatar", "avatar_icon", avatar_id]).is_none() {
+    if !assistant && !state.contains(&["avatar", "avatar_icon", avatar_id]) {
         return Err(RuleError::bad_request("头像尚未解锁"));
     }
     state.set_value(
@@ -126,48 +126,34 @@ pub fn avatar_known(package: &Package, avatar_id: &str) -> bool {
 }
 
 fn avatar_assistant(package: &Package, avatar_id: &str) -> Option<bool> {
-    let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
-    else {
-        return None;
-    };
-    let Some(data) = root.table("PlayerAvatarData") else {
-        return None;
-    };
-    let Some(list) = data.list("AvatarList") else {
-        return None;
-    };
-    (0..list.len()).find_map(|index| {
-        let record = list.table(index)?;
-        (record.str("AvatarId") == Some(avatar_id)).then(|| record.i64("AvatarType") == Some(1))
-    })
+    let avatar = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)?
+        .table("PlayerAvatarData")?.list("AvatarList")?.find_by_str("AvatarId", avatar_id)?;
+    Some(avatar.i64("AvatarType") == Some(1))
 }
 
-/// 更换简介（请求层已校验字符串；本地不声称执行官方内容审核）。
 pub fn change_resume(state: &mut PlayerState, resume: &str) -> Result<(), RuleError> {
-    state.set_value(&["status", "resume"], Value::String(resume.to_string()))?;
+    state.set_value(&["status", "resume"], Value::from(resume))?;
     Ok(())
 }
 
 pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, RuleError> {
     let result = evaluate_nick_name(nick_name);
-    if result == NICKNAME_ACCEPTED {
-        if super::onboarding::started(state) {
-            if nick_name.trim().is_empty() || nick_name.chars().any(char::is_control) {
-                return Ok(1);
-            }
-            if let Some(existing) = state.get_str(&["status", "nickName"]).filter(|name| !name.is_empty()) {
-                if existing == nick_name {
-                    return Ok(NICKNAME_ACCEPTED);
-                }
-                return Err(RuleError::bad_request("角色已命名，请使用改名卡"));
-            }
-        }
-        state.set_value(
-            &["status", "nickName"],
-            Value::String(nick_name.to_string()),
-        )?;
+    if result != NICKNAME_ACCEPTED {
+        return Ok(result);
     }
-    Ok(result)
+    if super::onboarding::started(state) {
+        if nick_name.trim().is_empty() || nick_name.chars().any(char::is_control) {
+            return Ok(NICKNAME_INVALID_LENGTH);
+        }
+        if let Some(existing) = state.get_str(&["status", "nickName"]).filter(|name| !name.is_empty()) {
+            if existing == nick_name {
+                return Ok(NICKNAME_ACCEPTED);
+            }
+            return Err(RuleError::bad_request("角色已命名，请使用改名卡"));
+        }
+    }
+    state.set_value(&["status", "nickName"], Value::from(nick_name))?;
+    Ok(NICKNAME_ACCEPTED)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -194,12 +180,9 @@ pub fn use_rename_card(
         return Ok(RenameOutcome { result });
     }
     dtnext_rules_core::item::consumable::check_expiry(state, item_id, inst_id, now)?;
-    dtnext_rules_core::item::Resource::of(&item_type, item_id, inst_id)
+    Resource::of(&item_type, item_id, inst_id)
         .debit(state, Some((package, now)), item_id, 1)?;
-    state.set_value(
-        &["status", "nickName"],
-        Value::String(nick_name.to_string()),
-    )?;
+    state.set_value(&["status", "nickName"], Value::from(nick_name))?;
     Ok(RenameOutcome {
         result: NICKNAME_ACCEPTED,
     })
@@ -223,46 +206,35 @@ pub fn buy_ap(
     let threshold = constant(package, "ApBuyThreshold")
         .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
         .max(1);
-    let current_ap = dtnext_rules_core::item::current_ap(state, package, now);
-    if current_ap.saturating_add(one_diamond_ap) > threshold {
-        return Ok(BuyApOutcome {
-            allowed: false,
-            ap: current_ap,
-        });
+    let ap = current_ap(state, package, now);
+    if ap.saturating_add(one_diamond_ap) > threshold {
+        return Ok(BuyApOutcome { allowed: false, ap });
     }
-    let limit = package.and_then(dtnext_rules_core::item::buy_ap_daily_limit);
-    let mut remain = 0;
-    if let Some(limit) = limit {
-        // 分发前通常已重置额度，直接调用时也按 04:00 切日。
-        let last_refresh = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(0);
-        remain = state
-            .get_i64(&["status", "buyApRemainTimes"])
-            .unwrap_or(limit);
-        if last_refresh > 0
-            && (now + 4 * 3600).div_euclid(86_400) > (last_refresh + 4 * 3600).div_euclid(86_400)
-        {
-            remain = limit;
-            state.set_i64(&["status", "buyApRemainTimes"], remain)?;
-            state.set_i64(&["status", "lastRefreshTs"], now)?;
-        }
+    let mut next = state.fork();
+    if let Some(limit) = package.and_then(buy_ap_daily_limit) {
+        let reset = state.get_i64(&["status", "lastRefreshTs"])
+            .is_some_and(|last| last > 0 && game_day_key(last) < game_day_key(now));
+        let remain = if reset {
+            next.set_i64(&["status", "lastRefreshTs"], now)?;
+            limit
+        } else {
+            state.get_i64(&["status", "buyApRemainTimes"]).unwrap_or(limit)
+        };
         if remain <= 0 {
-            let ap = current_ap;
             return Ok(BuyApOutcome { allowed: false, ap });
         }
+        next.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
     }
     let cost = constant(package, "ApBuyCost")
         .unwrap_or(DEFAULT_AP_BUY_COST)
         .max(1);
-    let diamond = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
-    if diamond < cost {
+    if state.wallet_balance(WalletCurrency::AndroidDiamond) < cost {
         return Err(RuleError::bad_request("至纯源石不足"));
     }
-    if limit.is_some() {
-        state.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
-    }
-    dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
-        .debit(state, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
-    let ap = grant_ap(state, package, now, one_diamond_ap)?;
+    Resource::Wallet(WalletCurrency::AndroidDiamond)
+        .debit(&mut next, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
+    let ap = grant_ap(&mut next, package, now, one_diamond_ap)?;
+    *state = next;
     Ok(BuyApOutcome { allowed: true, ap })
 }
 
@@ -280,8 +252,7 @@ pub fn exchange_diamond_shard(
     if count <= 0 {
         return Err(RuleError::bad_request("非法参数"));
     }
-    let diamond = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
-    if diamond < count {
+    if state.wallet_balance(WalletCurrency::AndroidDiamond) < count {
         return Ok(DiamondShardOutcome::Insufficient);
     }
     let rate = constant(package, "DiamondToShdRate")
@@ -290,10 +261,8 @@ pub fn exchange_diamond_shard(
     let amount = count.checked_mul(rate)
         .ok_or_else(|| RuleError::bad_request("兑换数量超出上限"))?;
     let mut next = state.fork();
-    dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
-        .debit(&mut next, None, "至纯源石", count)?;
-    let added = dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::DiamondShard)
-        .credit(&mut next, amount)?;
+    Resource::Wallet(WalletCurrency::AndroidDiamond).debit(&mut next, None, "至纯源石", count)?;
+    let added = Resource::Wallet(WalletCurrency::DiamondShard).credit(&mut next, amount)?;
     *state = next;
     Ok(DiamondShardOutcome::Ok { shard: added })
 }

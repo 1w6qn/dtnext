@@ -269,7 +269,7 @@ pub(crate) fn settle_medal_group(
     now: i64,
     group: Option<&str>,
 ) -> Result<Vec<String>, RuleError> {
-    let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id, false)) else {
+    let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id)) else {
         return Ok(Vec::new());
     };
     let variants: Vec<_> = ids

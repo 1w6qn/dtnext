@@ -26,7 +26,7 @@ pub(crate) use crate::activities::shared::stages::{
 };
 use stage::stage_start_cond;
 pub use start::{
-    BattleStartOptions, MiniBattleStart, battle_start, campaign_battle_start,
+    BattleStartOptions, battle_start, campaign_battle_start,
     paradox_battle_start, six_star_battle_start,
 };
 pub(crate) use start::start_interlock;
@@ -77,6 +77,12 @@ pub struct StandardBattleStartOutcome {
     pub in_ap_protect_period: bool,
     pub notify_power_score_not_enough_if_failed: bool,
     pub obsidian_entry: Option<ObsidianBattleEntry>,
+}
+
+impl StandardBattleStartOutcome {
+    pub(crate) fn rejected() -> Self {
+        Self { result: 1, ..Self::default() }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,6 +149,33 @@ pub struct StandardBattleFinishOutcome {
     pub is_replay: bool,
     pub auto_replay_cancelled: bool,
     pub changed: bool,
+}
+
+impl StandardBattleFinishOutcome {
+    pub fn rejected() -> Self {
+        Self { result: 1, ..Self::default() }
+    }
+
+    fn record_incomplete_stage(
+        &mut self,
+        state: &mut PlayerState,
+        stage: &str,
+        use_no_cost: bool,
+    ) -> Result<(), RuleError> {
+        let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
+        if entry.get(DungeonStageField::State) == 0 {
+            entry.set(DungeonStageField::State, FAIL_STATE);
+        }
+        self.state_after = entry.get(DungeonStageField::State);
+        let no_cost = entry.get(DungeonStageField::NoCostCount);
+        if use_no_cost && no_cost > 0 {
+            entry.set(DungeonStageField::NoCostCount, no_cost - 1);
+            self.no_cost_cnt = Some(no_cost - 1);
+        }
+        state.put_dungeon_stage_entry(entry)?;
+        self.changed = true;
+        Ok(())
+    }
 }
 
 pub struct StartWrites<'a> {
@@ -223,13 +256,6 @@ fn roll_stage_drops(
         }
     }
     (normal, unusual, additional, furniture)
-}
-
-fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), RuleError> {
-    let notices = continuous::outstanding_notices(state)?;
-    crate::system_push::enqueue_messages(state, notices)?;
-    ext_set(state, &["battle", PENDING_BATTLE], pending.clone())?;
-    Ok(())
 }
 
 fn six_star_selected_tags(state: &mut PlayerState, pending: &Value, stage_id: &str) -> Vec<String> {
@@ -392,19 +418,13 @@ pub fn paradox_battle_finish(
     now: i64,
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    let stage = ext_get(state, &["battle", PENDING_BATTLE]).and_then(|p| {
-        p.get("stageId").and_then(Value::as_str).map(str::to_owned)
-    });
-    if !stage
-        .as_deref()
+    let stage_id = ext_get(state, &["battle", PENDING_BATTLE, "stageId"]);
+    if !stage_id.as_ref().and_then(Value::as_str)
         .is_some_and(|id| package.and_then(|p| paradox_meta(p, id)).is_some())
     {
-        return Ok(StandardBattleFinishOutcome {
-            result: 1,
-            ..Default::default()
-        });
+        return Ok(StandardBattleFinishOutcome::rejected());
     }
-    battle_finish(state, package, now, data)
+    battle_finish(state, package, now, data, None, None)
 }
 
 /// 演习也可能把未通关关卡标为 FAIL；敌情以历次正式尝试的实际遭遇为准。
@@ -434,27 +454,6 @@ fn record_failed_encounters(
 }
 
 pub fn battle_finish(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    data: &str,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, false, None, None, &|login_time| {
-        decode_finish_report(data, login_time)
-    })
-}
-
-pub fn battle_finish_with_stats(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    data: &str,
-    battle_data: Option<&Value>,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_with_patterns(state, package, now, data, battle_data, None)
-}
-
-pub fn battle_finish_with_patterns(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -513,37 +512,23 @@ fn battle_finish_checked(
     drop_patterns: Option<&drop_patterns::DropPatterns>,
     decode: &dyn Fn(i64) -> Result<Value, RuleError>,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    let empty = StandardBattleFinishOutcome { result: 1, ..Default::default() };
     let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
-        return Ok(empty);
+        return Ok(StandardBattleFinishOutcome::rejected());
     };
-    let stage_id = pending
-        .get("stageId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let pending_battle = pending
-        .get("battleId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let login_time = pending
-        .get("loginTime")
-        .and_then(Value::as_i64)
-        .unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
+    if pending["settled"] == 1 {
+        return Ok(StandardBattleFinishOutcome::rejected());
+    }
+    let stage_id = pending["stageId"].as_str()
+        .ok_or_else(|| RuleError::internal("开战凭证缺少关卡编号"))?;
+    let login_time = pending["loginTime"].as_i64()
+        .ok_or_else(|| RuleError::internal("开战凭证缺少登录时间"))?;
     let mut report = decode(login_time)?;
     let (battle_id, mut complete_state, kills) = report_fields(&report);
-    if battle_id.is_empty() || battle_id != pending_battle {
-        return Ok(empty);
-    }
-    if pending.get("settled").and_then(Value::as_i64) == Some(1) {
-        return Ok(StandardBattleFinishOutcome {
-            result: 1,
-            ..Default::default()
-        });
+    if battle_id.is_empty() || pending["battleId"] != battle_id || !(FAIL_STATE..=COMPLETE_STATE).contains(&complete_state) {
+        return Ok(StandardBattleFinishOutcome::rejected());
     }
     let Some(package) = package else {
-        return Ok(empty);
+        return Ok(StandardBattleFinishOutcome::rejected());
     };
     let campaign_kind = pending["campaignKind"].as_i64()
         .and_then(crate::campaign::CampaignStageKind::from_i64);
@@ -558,70 +543,65 @@ fn battle_finish_checked(
             "当前内容与开战版本不同，未结算或发奖。请恢复开战时的资源和自定义内容，再提交本场。",
         ));
     }
-    if activity::requires_special_entry(package, &stage_id) {
-        return Ok(empty);
+    if activity::requires_special_entry(package, stage_id) {
+        return Ok(StandardBattleFinishOutcome::rejected());
     }
-    let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let started_at = pending["ts"].as_i64()
+        .ok_or_else(|| RuleError::internal("开战凭证缺少开战时间"))?;
     let settlement_policy = policy::for_settlement(package, &pending, started_at)?;
     let Some(mut activities) = activity::Activities::from_pending(
-        package, &pending, &stage_id, started_at, now,
+        package, &pending, stage_id, started_at, now,
     ) else {
-        return Ok(empty);
+        return Ok(StandardBattleFinishOutcome::rejected());
     };
-    let kills = activities.merge_report(&stage_id, &mut report, battle_data, kills);
-    let Some(mut stage) = activities.resolve_stage(&stage_id) else {
-        return Ok(empty);
+    let kills = activities.merge_report(stage_id, &mut report, battle_data, kills);
+    let Some(mut stage) = activities.resolve_stage(stage_id) else {
+        return Ok(StandardBattleFinishOutcome::rejected());
     };
     // 模拟作战与演习独立。旧凭证没有模拟标记，仍按原有方式结算。
     if pending["sixStarSimulation"].as_bool() == Some(true) {
-        if !(1..=COMPLETE_STATE).contains(&complete_state) || campaign_entry {
-            return Ok(empty);
+        if campaign_entry {
+            return Ok(StandardBattleFinishOutcome::rejected());
         }
-        let selected = six_star_selected_tags(state, &pending, &stage_id);
-        let Some(extra) = crate::six_star::simulation_score(state, package, &stage_id, complete_state, &selected)? else {
-            return Ok(empty);
+        let selected = six_star_selected_tags(state, &pending, stage_id);
+        let Some(extra) = crate::six_star::simulation_score(state, package, stage_id, complete_state, &selected)? else {
+            return Ok(StandardBattleFinishOutcome::rejected());
         };
         ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
         return Ok(StandardBattleFinishOutcome {
             applied: true,
             changed: true,
             result: 0,
-            stage_id: Some(stage_id),
+            stage_id: Some(stage_id.to_owned()),
             complete_state,
             six_star_extra: Some(extra),
             ..Default::default()
         });
     }
-    if activities.restore_retro_stage(&stage_id, &mut stage).is_none() {
-        return Ok(empty);
+    if activities.restore_retro_stage(stage_id, &mut stage).is_none() {
+        return Ok(StandardBattleFinishOutcome::rejected());
     }
-    if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
-        return Ok(empty);
+    if stage.is_campaign() != campaign_entry {
+        return Ok(StandardBattleFinishOutcome::rejected());
     }
-    if let Some(outcome) = activities.finish_escort(state, &stage_id, complete_state, &report)? {
+    if let Some(outcome) = activities.finish_escort(state, stage_id, complete_state, &report)? {
         return Ok(outcome);
     }
     let campaign_gain = if campaign_entry {
         let kind = campaign_kind
-            .or_else(|| crate::campaign::validate_campaign_stage(state, package, now, &stage_id).ok());
-        let Some(kind) = kind else { return Ok(empty); };
-        let gain = crate::campaign::campaign_gain(package, &stage_id, kind, kills)?;
+            .or_else(|| crate::campaign::validate_campaign_stage(state, package, now, stage_id).ok());
+        let Some(kind) = kind else { return Ok(StandardBattleFinishOutcome::rejected()); };
+        let gain = crate::campaign::campaign_gain(package, stage_id, kind, kills)?;
         let invalid_kills = report.get("killCnt").is_some_and(|v| v.as_i64().is_none_or(|n| n < 0));
-        if invalid_kills || kills > crate::campaign::campaign_max_kills(package, &stage_id)? { return Ok(empty); }
+        if invalid_kills || kills > crate::campaign::campaign_max_kills(package, stage_id)? { return Ok(StandardBattleFinishOutcome::rejected()); }
         Some((kind, gain))
     } else { None };
-    let is_practice = pending
-        .get("isPractice")
-        .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
-        .unwrap_or(false);
+    let is_practice = continuous::flag(&pending, "isPractice");
     if !is_practice {
         activities.configure_trial(&mut stage, complete_state, &report)?;
     }
-    let ap_charged = pending
-        .get("apCharged")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
+    let ap_charged = pending["apCharged"].as_i64().filter(|&amount| amount >= 0)
+        .ok_or_else(|| RuleError::internal("开战凭证的理智消耗缺失或无效"))?;
     let continuous = pending.get("continuous").is_some();
     let multiple = pending.get("multipleTimes").map(|value| {
         value.as_i64()
@@ -632,8 +612,10 @@ fn battle_finish_checked(
     if multiple.is_some() && (continuous::flag(&report, "giveUp") || continuous::flag(&report, "interrupt")) {
         complete_state = FAIL_STATE;
     }
-    if continuous && complete_state >= 2 {
-        let deferred = pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(0);
+    let passed = complete_state >= 2;
+    if continuous && passed {
+        let deferred = pending["apFailReturn"].as_i64()
+            .ok_or_else(|| RuleError::internal("连续代理凭证缺少延后扣除的理智"))?;
         if !continuous::debit_ap(state, Some(package), now, deferred)? {
             return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
         }
@@ -641,23 +623,14 @@ fn battle_finish_checked(
             state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 1)?;
         }
     }
-    let squad = pending.get("squad").cloned().unwrap_or(json!({}));
-    let assist_friend = pending
-        .get("assistFriend")
-        .map(|value| {
-            !value.is_null() && value.as_str().map(|text| !text.is_empty()).unwrap_or(true)
-        })
-        .unwrap_or(false);
-    let is_replay = pending
-        .get("isReplay")
-        .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
-        .unwrap_or(false);
-    let auto_replay_cancelled = report
-        .get("battleData")
-        .and_then(|value| value.get("stats"))
-        .and_then(|value| value.get("autoReplayCancelled"))
-        .map(|value| value.as_bool() == Some(true) || value.as_i64().unwrap_or(0) != 0)
-        .unwrap_or(false)
+    let squad = pending.get("squad").ok_or_else(|| RuleError::internal("开战凭证缺少编队"))?;
+    let assist_friend = !pending["assistFriend"].is_null() && pending["assistFriend"] != "";
+    let is_replay = continuous::flag(&pending, "isReplay");
+    let stats = report.pointer("/battleData/stats");
+    let auto_replay_cancelled = stats.is_some_and(|stats| {
+        let flag = &stats["autoReplayCancelled"];
+        flag == true || flag.as_i64().is_some_and(|n| n != 0)
+    })
         // 代理接管标志也可单独随请求统计送达；续战、录像和多倍结算必须使用同一个判定。
         || ((multiple.is_some() || (is_replay && pending["entry"].as_str() == Some("quest")))
             && battle_data.and_then(|data| data.get("stats"))
@@ -668,7 +641,7 @@ fn battle_finish_checked(
     let total_won_ap = ap_charged
         .checked_mul(runs)
         .ok_or_else(|| RuleError::internal("代理指挥+理智总额溢出"))?;
-    if multiple.is_some() && complete_state >= 2 && !continuous::debit_ap(state, Some(package), now, total_won_ap)? {
+    if multiple.is_some() && passed && !continuous::debit_ap(state, Some(package), now, total_won_ap)? {
         return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
     }
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
@@ -688,7 +661,7 @@ fn battle_finish_checked(
         mainss: activities.mainss(),
         complete_state,
         is_practice,
-        campaign: stage.is_campaign(),
+        campaign: campaign_entry,
         campaign_kind: campaign_gain.as_ref().map(|(kind, _)| kind.as_i64()),
         kills,
         squad: squad.clone(),
@@ -697,77 +670,27 @@ fn battle_finish_checked(
         auto_replay_cancelled,
         ..Default::default()
     };
+    let mission_context = |complete_times| crate::mission::BattleMissionCtx {
+        stage_id: stage.stage_id.clone(),
+        complete_state,
+        kills,
+        is_practice,
+        is_replay,
+        assist_friend,
+        auto_replay_cancelled,
+        campaign: campaign_entry,
+        complete_times,
+    };
     if is_practice {
-        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
-        let state_before = entry.get(DungeonStageField::State);
-        if state_before == 0 {
-            entry.set(DungeonStageField::State, FAIL_STATE);
-            outcome.state_after = FAIL_STATE;
-        } else {
-            outcome.state_after = state_before;
-        }
-        outcome.changed = true;
-        state.put_dungeon_stage_entry(entry)?;
+        outcome.record_incomplete_stage(state, &stage.stage_id, false)?;
         // 演习也计入 CompleteStage 和 CompleteStageAnyType。
-        if complete_state >= 2 {
-            crate::mission::on_battle_finish(
-                state,
-                package,
-                now,
-                &crate::mission::BattleMissionCtx {
-                    stage_id: stage.stage_id.clone(),
-                    complete_state,
-                    kills,
-                    is_practice,
-                    is_replay,
-                    assist_friend,
-                    auto_replay_cancelled,
-                    campaign: stage.is_campaign(),
-                    complete_times: outcome.complete_times_delta,
-                },
-            )?;
+        if passed {
+            crate::mission::on_battle_finish(state, package, now, &mission_context(0))?;
         }
         return Ok(outcome);
     }
-    let victory_state = complete_state.clamp(1, COMPLETE_STATE);
-    let mut activity = activities.battle(&stage, &report, &battle_id, victory_state);
-    activity.record_encounters(state, &mut outcome)?;
-    if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = activity.failure_refund(
-            settlement_policy.full_failure_refund && !continuous,
-            ap_charged,
-            multiple.is_some() || continuous,
-        );
-        {
-            let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
-            let state_before = entry.get(DungeonStageField::State);
-            if state_before == 0 {
-                entry.set(DungeonStageField::State, FAIL_STATE);
-                outcome.state_after = FAIL_STATE;
-            } else {
-                outcome.state_after = state_before;
-            }
-            let no_cost = entry.get(DungeonStageField::NoCostCount);
-            if no_cost > 0 && !continuous && multiple.is_none() {
-                refund = stage.ap_cost;
-                let next = no_cost - 1;
-                entry.set(DungeonStageField::NoCostCount, next);
-                outcome.no_cost_cnt = Some(next);
-            }
-            state.put_dungeon_stage_entry(entry)?;
-        }
-        if outcome.state_after == FAIL_STATE {
-            outcome.enemies = record_failed_encounters(state, &stage.stage_id, &report)?;
-            outcome.write_dex = !outcome.enemies.is_empty();
-        }
-        let refund = refund.max(0).min(ap_charged);
-        outcome.ap_fail_return = refund + multiple.map_or(0, |count| (count - 1) * ap_charged);
-        outcome.changed = true;
-        if refund > 0 && !continuous && multiple.is_none() {
-            dtnext_rules_core::item::refund_ap(state, Some(package), now, refund)?;
-        }
-        // 多倍代理的回包还包含未打场次的费用，只有本场的净消耗可计入任务。
-        let ap_spent = ap_charged - refund;
+
+    let record_ap_spent = |state: &mut PlayerState, ap_spent| {
         crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
         crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_spent)?;
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
@@ -776,44 +699,68 @@ fn battle_finish_checked(
             ap_spent,
             rank: complete_state,
             kills,
-            campaign: false,
-            squad: &squad,
-        })?;
+            campaign: campaign_entry,
+            squad,
+        })
+    };
+    let mut activity = activities.battle(&stage, &report, &battle_id, complete_state);
+    activity.record_encounters(state, &mut outcome)?;
+    if complete_state == FAIL_STATE && !campaign_entry {
+        let mut refund = activity.failure_refund(
+            settlement_policy.full_failure_refund && !continuous,
+            ap_charged,
+            multiple.is_some() || continuous,
+        );
+        let single = !continuous && multiple.is_none();
+        outcome.record_incomplete_stage(state, &stage.stage_id, single)?;
+        if outcome.no_cost_cnt.is_some() {
+            refund = stage.ap_cost;
+        }
+        if outcome.state_after == FAIL_STATE {
+            outcome.enemies = record_failed_encounters(state, &stage.stage_id, &report)?;
+            outcome.write_dex = !outcome.enemies.is_empty();
+        }
+        let refund = refund.max(0).min(ap_charged);
+        outcome.ap_fail_return = refund + multiple.map_or(0, |count| (count - 1) * ap_charged);
+        if refund > 0 && single {
+            dtnext_rules_core::item::refund_ap(state, Some(package), now, refund)?;
+        }
+        // 多倍代理的回包还包含未打场次的费用，只有本场的净消耗可计入任务。
+        record_ap_spent(state, ap_charged - refund)?;
         activity.on_failure(state, &mut outcome)?;
         return Ok(outcome);
     }
-    let (exp_scale, gold_scale) = match victory_state {
-        COMPLETE_STATE => (1.2, 1.2),
-        2 => (1.0, 1.0),
-        _ => (0.0, 0.0),
-    };
     let mut rewards = activity.prepare_rewards(ap_charged);
-    outcome.exp_scale = exp_scale;
-    outcome.gold_scale = gold_scale;
-    outcome.exp_gain = ((stage.exp_gain as f64 * exp_scale).floor() as i64).saturating_mul(runs);
-    outcome.gold_gain = ((stage.gold_gain as f64 * gold_scale).floor() as i64).saturating_mul(runs);
     if let Some((_, gain)) = &campaign_gain {
         outcome.exp_scale = 1.0;
         outcome.gold_scale = 1.0;
         outcome.exp_gain = gain.exp_gain;
         outcome.gold_gain = gain.gold_gain;
-        outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
-        if outcome.ap_fail_return > 0 { grant_ap(state, Some(package), now, outcome.ap_fail_return)?; }
+        outcome.ap_fail_return = gain.ap_return.clamp(0, ap_charged);
+        if outcome.ap_fail_return > 0 {
+            grant_ap(state, Some(package), now, outcome.ap_fail_return)?;
+        }
+    } else {
+        let scale = if complete_state == COMPLETE_STATE { 1.2 } else { 1.0 };
+        outcome.exp_scale = scale;
+        outcome.gold_scale = scale;
+        outcome.exp_gain = ((stage.exp_gain as f64 * scale).floor() as i64).saturating_mul(runs);
+        outcome.gold_gain = ((stage.gold_gain as f64 * scale).floor() as i64).saturating_mul(runs);
     }
     activity.before_progress(state, &mut outcome, &mut rewards)?;
     let state_before = {
         let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
         let state_before = entry.get(DungeonStageField::State);
-        let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
+        let first_clear = state_before != COMPLETE_STATE && complete_state == COMPLETE_STATE;
         outcome.first_clear = first_clear;
         let state_after = if state_before != COMPLETE_STATE {
-            victory_state
+            complete_state
         } else {
             state_before
         };
         outcome.state_after = state_after;
         entry.set(DungeonStageField::State, state_after);
-        if complete_state == 2 || complete_state == COMPLETE_STATE {
+        if passed {
             let times = entry.get(DungeonStageField::CompleteTimes).saturating_add(runs);
             entry.set(DungeonStageField::CompleteTimes, times);
             outcome.complete_times_delta = runs;
@@ -821,11 +768,7 @@ fn battle_finish_checked(
         state.put_dungeon_stage_entry(entry)?;
         state_before
     };
-    let first_pass = state_before < 2
-        && matches!(complete_state, 2 | COMPLETE_STATE)
-        && !campaign_entry
-        && !is_practice
-        && !is_replay;
+    let first_pass = state_before < 2 && passed && !campaign_entry && !is_replay;
     if first_pass {
         crate::construction::initialize_first_base(state, package, &stage.stage_id, now)?;
         crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;
@@ -842,10 +785,10 @@ fn battle_finish_checked(
             &selected,
         )?;
     }
-    if victory_state == 2 || victory_state == COMPLETE_STATE {
+    if passed {
         activity.before_unlock(state, &mut outcome)?;
         outcome.unlock_stages =
-            stage_progress::on_stage_clear(state, package, &stage.stage_id, victory_state, now)?;
+            stage_progress::on_stage_clear(state, package, &stage.stage_id, complete_state, now)?;
         activity.after_unlock(state, &mut outcome, state_before)?;
     }
     outcome.changed = true;
@@ -867,7 +810,7 @@ fn battle_finish_checked(
     } else if let Some((_, gain)) = &campaign_gain {
         gain.favor
     } else {
-        match victory_state {
+        match complete_state {
             COMPLETE_STATE => stage.complete_favor.max(0),
             2 => stage.pass_favor.max(0),
             _ => 0,
@@ -895,7 +838,7 @@ fn battle_finish_checked(
         }
     }
     // 手册关卡不在 StageTable，普通结算不发经验、金币和信赖，首通奖励另读手册。
-    if complete_state == 2 || complete_state == COMPLETE_STATE {
+    if passed {
         if let Some(meta) = paradox_meta(package, &stage.stage_id) {
             if outcome.first_clear && !meta.rewards.is_empty() {
                 let granted = grant_rewards(state, Some(package), now, &meta.rewards)?;
@@ -905,32 +848,12 @@ fn battle_finish_checked(
         }
     }
     activity.record_ap(state, &mut outcome, ap_spent)?;
-    crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
-    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_spent)?;
-    crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
-        stage_id: &stage.stage_id,
-        started_at,
-        ap_spent,
-        rank: complete_state,
-        kills,
-        campaign: stage.is_campaign(),
-        squad: &squad,
-    })?;
-    let mission_ctx = crate::mission::BattleMissionCtx {
-        stage_id: stage.stage_id.clone(),
-        complete_state,
-        kills,
-        is_practice,
-        is_replay,
-        assist_friend,
-        auto_replay_cancelled,
-        campaign: stage.is_campaign(),
-        complete_times: outcome.complete_times_delta,
-    };
-    if complete_state >= 2 {
+    record_ap_spent(state, ap_spent)?;
+    let mission_ctx = mission_context(outcome.complete_times_delta);
+    if passed {
         crate::mission::mission_only::record_battle(state, package, now, ap_spent, kills)?;
         crate::mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
-        let enemy_stats = report.pointer("/battleData/stats/enemyStats")
+        let enemy_stats = stats.and_then(|stats| stats.get("enemyStats"))
             .filter(|rows| rows.is_array())
             .or_else(|| battle_data?.pointer("/stats/enemyStats"))
             .unwrap_or(&Value::Null);
@@ -947,18 +870,15 @@ fn battle_finish_checked(
         }
     }
     activity.after_grant(state, &mut outcome, &mission_ctx)?;
-    if complete_state >= 2 {
-        if let Some(stats) = report
-            .get("battleData")
-            .and_then(|value| value.get("stats"))
-        {
+    if passed {
+        if let Some(stats) = stats {
             let advances = crate::equipment_mission::record_battle_progress(
                 state,
                 package,
                 &crate::equipment_mission::EquipBattleInput {
                     stage_id: &stage.stage_id,
                     complete_state,
-                    squad: &squad,
+                    squad,
                     assist_char: pending.get("assistFriend").and_then(Value::as_str),
                     stats,
                 },
@@ -966,7 +886,7 @@ fn battle_finish_checked(
             outcome.equip_missions = advances;
         }
     }
-    activity.finish(state, &stage_id, &outcome)?;
+    activity.finish(state, stage_id, &outcome)?;
     if let Some(count) = multiple {
         outcome.ap_fail_return += (count - runs) * ap_charged;
     }

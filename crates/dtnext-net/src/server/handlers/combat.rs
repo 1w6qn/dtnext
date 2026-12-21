@@ -1,4 +1,4 @@
-use super::battle_support::{finish_battle_reply, resolve_battle_assist};
+use super::battle_support::resolve_battle_assist;
 use super::*;
 use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
@@ -98,26 +98,22 @@ async fn finish_quest(
     req: request::DefaultFinishBattleRequest,
     lone_trail_entry: bool,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let out = send_to_shard(
-        &ctx.state,
-        &ctx.uid,
-        now,
+    ctx.finish_battle(
+        "quest",
         player_ops::battle::QuestBattleFinish {
             data: req.data,
             battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
             lone_trail_entry,
         },
     )
-    .await;
-    finish_battle_reply(&ctx.state, &ctx.uid, now, out, ctx.endpoint.status, "quest").await
+    .await
 }
 
 crate::bindings::player_commands! {
     char_build_addon_battle_start(req: request::AddonStageBattleStartRequest) =>
         player_ops::battle::CharBuildAddonBattleStart {
             char_id: req.char_id,
-            stage_id: Some(req.stage_id),
+            stage_id: req.stage_id,
             squad: req.squad,
         };
     char_build_addon_battle_finish(req: request::AddonStageBattleFinishRequest) =>
@@ -135,16 +131,8 @@ pub(crate) async fn campaign_v2_battle_start(
     ctx: PostContext<'_>,
     req: request::CampaignStartBattleRequest,
 ) -> PlayerResponse {
-    let player = ctx.player();
-    let assist =
-        match resolve_battle_assist(&ctx.state, &ctx.uid, player.now, &req.assist_friend).await {
-            Ok(assist) => assist,
-            Err(response) => return response,
-        };
-    if assist.native_assist.as_ref().is_some_and(|a| a.stale) { return bad_request(); }
-    let is_replay = req.is_replay.unwrap_or(false);
-    player
-        .execute(player_ops::campaign::CampaignV2BattleStart {
+    ctx.start_battle_with_assist(&req.assist_friend, |assist| {
+        player_ops::campaign::CampaignV2BattleStart {
             start_ts: req.start_ts,
             stage_id: req.stage_id,
             use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
@@ -152,24 +140,21 @@ pub(crate) async fn campaign_v2_battle_start(
             assist_friend: assist.assist_friend,
             provider_uid: assist.provider_uid,
             provider_is_friend: assist.provider_is_friend,
-            is_replay,
-        })
-        .await
+            is_replay: req.is_replay.unwrap_or(false),
+        }
+    })
+    .await
 }
 
 pub(crate) async fn campaign_v2_battle_finish(
     ctx: PostContext<'_>,
     req: request::CampaignFinishBattleRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let out = send_to_shard(
-        &ctx.state,
-        &ctx.uid,
-        now,
+    ctx.finish_battle(
+        "campaign",
         player_ops::campaign::CampaignV2BattleFinish { data: req.data },
     )
-    .await;
-    finish_battle_reply(&ctx.state, &ctx.uid, now, out, ctx.endpoint.status, "campaign").await
+    .await
 }
 
 crate::bindings::player_commands! {

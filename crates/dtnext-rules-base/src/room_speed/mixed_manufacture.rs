@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
-
 use std::sync::{Arc, Mutex};
+
+fn product_index(gold_mask: usize, room: usize) -> usize {
+    usize::from(gold_mask & (1 << room) == 0)
+}
 
 pub(super) struct TimedProfiles {
     ids: Vec<i64>,
@@ -100,8 +103,7 @@ impl TimedProfiles {
     }
 }
 
-/// Weighted simultaneous-work upper bound. Historic projections may
-/// reuse workers independently; only truly fresh rooms compete for seats.
+/// 历史速率可以独立保留，只有同期重新排班的房间才争用干员。
 pub struct MixedManufactureRate {
     pub weights: [i64; 2],
     seats: usize,
@@ -114,8 +116,7 @@ impl MixedManufactureRate {
         self.timed = profiles;
     }
 
-    /// Fresh work upper for a fixed member set in the already selected
-    /// recipe product, including optimistic control and cross-room effects.
+    /// 既定配方和班组的速率上界含中枢与跨房间的增益。
     pub fn product_roster_peak(&self, gold: bool, members: &[i64]) -> Option<i64> {
         let profile = self.timed.as_ref()?;
         let kind = usize::from(!gold);
@@ -127,17 +128,12 @@ impl MixedManufactureRate {
             .filter(|&&id| id > 0)
             .try_fold(profile.base[kind], |sum, id| {
                 let rank = profile.ids.binary_search(id).ok()?;
-                sum.checked_add(profile.rates.get(rank)?[kind])
+                sum.checked_add(profile.rates[rank][kind])
             })
     }
 
-    /// A necessary simultaneous first-visit condition. Ignore any room
-    /// that could reach its floor with retained speed, then match disjoint
-    /// optimistic crews to the other room-specific floors. In any feasible
-    /// relaxation, an assigned worker outside the first N of that product's
-    /// ordering can be replaced by an unused worker within it: N is the
-    /// total number of seats under consideration, and the other choices
-    /// occupy at most N-1 of those identities.
+    /// 保留速率不足的房间须能同时配出互斥班组。总席位为 N 时，每种产品只需
+    /// 前 N 名干员，其他席位最多占用其中 N-1 人，余下人选可替换排名更低的干员。
     pub fn opening_floors_possible(
         &self,
         gold: usize,
@@ -158,16 +154,18 @@ impl MixedManufactureRate {
             .zip(floors)
             .enumerate()
             .filter_map(|(i, (&old, &need))| {
-                let kind = usize::from(gold & (1 << i) == 0);
-                (old < need).then_some((kind, need.saturating_sub(timed.base[kind])))
+                let kind = product_index(gold, i);
+                (old < need).then_some((kind, need - timed.base[kind]))
             })
             .filter(|&(_, remaining)| remaining > 0)
             .collect::<Vec<_>>();
         if needs.is_empty() {
             return Some(true);
         }
-        let keep = needs.len().checked_mul(self.seats)?;
-        let top = [0, 1].map(|kind| {
+        // 最多 3 间房 × 4 席 × 2 种产品，联合候选池能放进一个 u32。
+        let keep = needs.len() * self.seats;
+        let mut member_bits = BTreeMap::new();
+        let pools = [0, 1].map(|kind| {
             let mut values = timed
                 .rates
                 .iter()
@@ -175,15 +173,15 @@ impl MixedManufactureRate {
                 .map(|(i, row)| (i, row[kind]))
                 .collect::<Vec<_>>();
             values.sort_unstable_by_key(|&(id, rate)| (std::cmp::Reverse(rate), id));
-            values.truncate(keep);
             values
+                .into_iter()
+                .take(keep)
+                .map(|(id, rate)| {
+                    let next = 1_u32 << member_bits.len();
+                    (*member_bits.entry(id).or_insert(next), rate)
+                })
+                .collect::<Vec<_>>()
         });
-        let mut ids = top.iter().flatten().map(|&(id, _)| id).collect::<Vec<_>>();
-        ids.sort_unstable();
-        ids.dedup();
-        if ids.len() > u32::BITS as usize {
-            return None;
-        }
         fn crews(
             pool: &[(u32, i64)],
             left: usize,
@@ -213,12 +211,8 @@ impl MixedManufactureRate {
         }
         let mut choices = Vec::with_capacity(needs.len());
         for (kind, needed) in needs {
-            let pool = top[kind]
-                .iter()
-                .map(|&(id, rate)| Some((1_u32 << ids.binary_search(&id).ok()?, rate)))
-                .collect::<Option<Vec<_>>>()?;
             let mut valid = Vec::new();
-            crews(&pool, self.seats, needed, 0, &mut valid);
+            crews(&pools[kind], self.seats, needed, 0, &mut valid);
             if valid.is_empty() {
                 return Some(false);
             }
@@ -235,11 +229,8 @@ impl MixedManufactureRate {
         Some(can_pack(&choices, 0))
     }
 
-    /// Joint first-roster / final-roster relaxation. The per-room first-rate
-    /// source is history or fresh. The final-rate source is history, a
-    /// projection of the first roster (possibly re-reciped), or the final
-    /// roster. No fresh group can reuse an operator already in a different
-    /// room in the same period; the two roster assignments are independent.
+    /// 首段可保留历史速率或重新排班，末段还能沿用首段班组换配方。
+    /// 两次排班相互独立，同一时段内不能跨房间复用干员。
     pub fn paired_work(
         &self,
         first_gold: usize,
@@ -257,31 +248,46 @@ impl MixedManufactureRate {
         {
             return None;
         }
+        struct RoomWork {
+            first_product: usize,
+            last_product: usize,
+            weights: [i128; 2],
+            retained: [i128; 2],
+        }
+        let mut rooms = Vec::with_capacity(n);
+        for (i, &old) in history.iter().enumerate() {
+            let first = product_index(first_gold, i);
+            let last = product_index(final_gold, i);
+            let w0 = i128::from(self.weights[first]) * i128::from(seconds[0]);
+            let w1 = i128::from(self.weights[last]) * i128::from(seconds[1]);
+            rooms.push(RoomWork {
+                first_product: first,
+                last_product: last,
+                weights: [w0, w1],
+                retained: [w0.checked_mul(i128::from(old))?, w1.checked_mul(i128::from(old))?],
+            });
+        }
         let mut widest = 0_i128;
         for first_fresh in 0_usize..1 << n {
             for mut final_origin in 0..3_usize.pow(n as u32) {
                 let mut cohorts = Vec::with_capacity(n);
                 let mut final_seats = [0; 2];
                 let mut stored = 0_i128;
-                for (i, &old) in history.iter().enumerate() {
-                    let a = usize::from(first_gold & (1 << i) == 0);
-                    let b = usize::from(final_gold & (1 << i) == 0);
-                    let w0 = i128::from(self.weights[a]) * i128::from(seconds[0]);
-                    let w1 = i128::from(self.weights[b]) * i128::from(seconds[1]);
-                    let mut c = [0; 3];
+                for (i, room) in rooms.iter().enumerate() {
+                    let mut coefficients = [0; 3];
                     if first_fresh & (1 << i) == 0 {
-                        stored = stored.checked_add(w0.checked_mul(i128::from(old))?)?;
+                        stored = stored.checked_add(room.retained[0])?;
                     } else {
-                        c[a] = w0;
+                        coefficients[room.first_product] = room.weights[0];
                     }
                     match final_origin % 3 {
-                        0 => stored = stored.checked_add(w1.checked_mul(i128::from(old))?)?,
-                        1 => c[2] = w1,
-                        _ => final_seats[b] += self.seats,
+                        0 => stored = stored.checked_add(room.retained[1])?,
+                        1 => coefficients[2] = room.weights[1],
+                        _ => final_seats[room.last_product] += self.seats,
                     }
                     final_origin /= 3;
-                    if c != [0; 3] {
-                        cohorts.push(c);
+                    if coefficients != [0; 3] {
+                        cohorts.push(coefficients);
                     }
                 }
                 let first = timed.unique_team_pay(self.seats, cohorts)?;
@@ -303,7 +309,7 @@ impl MixedManufactureRate {
             let mut old = 0_i64;
             let mut fresh = [0; 2];
             for (i, &rate) in history.iter().enumerate() {
-                let kind = usize::from(gold_mask & (1 << i) == 0);
+                let kind = product_index(gold_mask, i);
                 if old_mask & (1 << i) != 0 {
                     old = old.checked_add(self.weights[kind].checked_mul(rate)?)?;
                 } else {
@@ -333,7 +339,7 @@ pub(super) fn build(
     {
         return None;
     }
-    let cap = rooms.checked_mul(seats)?;
+    let cap = rooms * seats;
     let mut dp = vec![vec![-1_i64; cap + 1]; cap + 1];
     dp[0][0] = 0;
     for (&id, &g) in gold {
@@ -342,10 +348,10 @@ pub(super) fn build(
             return None;
         }
         let pay = [g.checked_mul(weights[0])?, e.checked_mul(weights[1])?];
-        for i in (0..=cap).rev() {
-            for j in (0..=cap - i).rev() {
+        for i in (0..cap).rev() {
+            for j in (0..cap - i).rev() {
                 let score = dp[i][j];
-                if score < 0 || i + j == cap {
+                if score < 0 {
                     continue;
                 }
                 dp[i + 1][j] = dp[i + 1][j].max(score.checked_add(pay[0])?);
@@ -353,8 +359,7 @@ pub(super) fn build(
             }
         }
     }
-    // Unfilled seats are valid. Before adding the room baselines, take
-    // the at-most closure of the table of distinct actual operators.
+    // 允许空席，先按人数上限取最优值，再叠加房间基础产能。
     for i in 0..=cap {
         for j in 0..=cap - i {
             if i > 0 {
@@ -365,14 +370,12 @@ pub(super) fn build(
             }
         }
     }
+    let gold_base = base[0].checked_mul(weights[0])?;
+    let exp_base = base[1].checked_mul(weights[1])?;
     for i in (0..=cap).step_by(seats) {
+        let g = gold_base.checked_mul((i / seats) as i64)?;
         for j in (0..=cap - i).step_by(seats) {
-            let g = base[0]
-                .checked_mul(weights[0])?
-                .checked_mul((i / seats) as i64)?;
-            let e = base[1]
-                .checked_mul(weights[1])?
-                .checked_mul((j / seats) as i64)?;
+            let e = exp_base.checked_mul((j / seats) as i64)?;
             dp[i][j] = dp[i][j].checked_add(g)?.checked_add(e)?;
         }
     }

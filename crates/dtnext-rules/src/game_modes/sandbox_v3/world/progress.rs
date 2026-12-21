@@ -3,11 +3,15 @@ use super::*;
 #[path = "base_quests.rs"]
 mod base_quests;
 
-pub(super) fn unlock_map(ctx: &mut Context<'_>, node_id: &str, success: bool) -> Result<()> {
-    let state = &mut ctx.save["map"]["node"][node_id]["state"];
-    *state = json!(number(state).max(if success { 2 } else { 1 }));
-    Ok(())
-}
+const STORY_LINES: [&str; 7] = [
+    "mainline1",
+    "mainline2",
+    "mainline3",
+    "mainline4",
+    "sideline_xb2smy",
+    "sideline_xb2tex",
+    "sideline_xb2amy",
+];
 
 fn open_map(save: &mut Value, data: &Value) -> Result<()> {
     for (id, node) in rows(&data["mainMapData"]["nodes"])? {
@@ -36,7 +40,11 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
     let base = number(&save["base"]["level"]);
     let mut next = BTreeMap::new();
     let mut completed = BTreeMap::new();
-    let old = list(&save["quest"]["pending"]).to_vec();
+    let old = std::mem::take(
+        save["quest"]["pending"]
+            .as_array_mut()
+            .context("建设任务列表损坏")?,
+    );
     let mut finished = Vec::new();
     if let Some(nodes) = save["npc"]["normal"].as_object_mut() {
         let managed: std::collections::BTreeSet<_> = quests
@@ -65,15 +73,12 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         } else if let Some(target) = quest_base_level(id) {
             base >= target
         } else {
-            match id {
-                "mainline1_3a" => flag(&private["questDialogs"]["mainline1_3a"]),
-                "mainline1_avg" | "mainline1_6" => flag(&private["questDialogs"]["mainline1_6"]),
-                "mainline2_avg" | "mainline2_7" => flag(&private["questDialogs"]["mainline2_7"]),
-                "mainline3_avg" | "mainline3_7" => flag(&private["questDialogs"]["mainline3_7"]),
-                "mainline4_avg" | "mainline4_7" => flag(&private["questDialogs"]["mainline4_7"]),
-                "xb2smy_avg" | "xb2amy_avg" => flag(&private["questDialogs"][id]),
-                _ => false,
-            }
+            let dialog = quest_dialog(id);
+            matches!(
+                dialog,
+                "mainline1_3a" | "mainline1_6" | "mainline2_7" | "mainline3_7"
+                    | "mainline4_7" | "xb2smy_avg" | "xb2amy_avg"
+            ) && flag(&private["questDialogs"][dialog])
         };
         completed.insert(line, done);
         if done && old.iter().any(|row| row["id"] == id && number(&row["state"]) == 0) {
@@ -84,20 +89,13 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         }
     }
     for (line, done) in completed {
-        if done && !next.contains_key(line) {
+        if done {
             add_unique(&mut save["quest"]["complete"], json!(line))?;
-            let archive = match line {
-                "mainline1" => "story_1",
-                "mainline2" => "story_2",
-                "mainline3" => "story_3",
-                "mainline4" => "story_4",
-                "sideline_xb2smy" => "story_5",
-                "sideline_xb2tex" => "story_6",
-                "sideline_xb2amy" => "story_7",
-                _ => "",
-            };
-            if data["archiveQuestData"].get(archive).is_some() {
-                add_unique(&mut save["collect"]["complete"]["quest"], json!(archive))?;
+            if let Some(index) = STORY_LINES.iter().position(|&story| story == line) {
+                let archive = format!("story_{}", index + 1);
+                if data["archiveQuestData"].get(&archive).is_some() {
+                    add_unique(&mut save["collect"]["complete"]["quest"], json!(archive))?;
+                }
             }
         }
     }
@@ -143,17 +141,10 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         )?;
     }
     pending.sort_by_key(|entry| {
-        let key = entry["id"]
-            .as_str()
-            .and_then(|id| data["questData"][id]["sortId"].as_i64())
-            .unwrap_or_default();
-        (
-            data["questData"][entry["id"].as_str().unwrap_or_default()]["questRouteParam"]
-                .is_string(),
-            key,
-        )
+        let row = &data["questData"][entry["id"].as_str().unwrap_or_default()];
+        (row["questRouteParam"].is_string(), number(&row["sortId"]))
     });
-    save["quest"]["pending"] = json!(pending);
+    save["quest"]["pending"] = Value::Array(pending);
     for (id, track) in rows(&data["archiveMusicUnlockData"])? {
         if track["unlockCondDesc"].is_null() {
             add_unique(&mut save["collect"]["complete"]["music"], json!(id))?;
@@ -198,20 +189,6 @@ fn quest_npc(id: &str) -> String {
         "xb2amy_avg" => "basenpc_xb2amy".to_owned(),
         _ => format!("npc_{dialog}"),
     }
-}
-
-pub(super) fn pass_difficulty(ctx: &mut Context<'_>) -> Result<()> {
-    let (_, stage) = super::super::stage(ctx)?;
-    let stage_id = string(stage, "stageId")?;
-    if !ctx.data["exploreStageData"][stage_id].is_object() {
-        return Ok(());
-    }
-    let id = string(&ctx.save["current"]["game"], "difficultyId")?.to_owned();
-    ctx.save["dungeon"]["difficulty"][&id]["state"] = json!(2);
-    let level = number(&ctx.data["exploreStageDifficultyData"][&id]["difficultyLevel"]).to_string();
-    let count = number(&ctx.private["dungeonClears"][&level]);
-    ctx.private["dungeonClears"][&level] = json!(count.saturating_add(1));
-    unlock_difficulty(ctx)
 }
 
 fn unlock_difficulty(ctx: &mut Context<'_>) -> Result<()> {
@@ -402,10 +379,11 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
         action,
         Action::HomeEnter | Action::HomeSave | Action::HomeUpgrade | Action::SettleGame
     ) {
-        open_map(&mut ctx.save, ctx.data)?;
-        completed_quests.extend(update_quests(&mut ctx.save, ctx.data, &ctx.private)?);
-        open_map(&mut ctx.save, ctx.data)?;
-        completed_quests.extend(update_quests(&mut ctx.save, ctx.data, &ctx.private)?);
+        // 第一轮完成章节后，第二轮开放后续节点并挂上新任务。
+        for _ in 0..2 {
+            open_map(&mut ctx.save, ctx.data)?;
+            completed_quests.extend(update_quests(&mut ctx.save, ctx.data, &ctx.private)?);
+        }
         unlock_difficulty(ctx)?;
         economy::sync_base(ctx)?;
     }
@@ -433,36 +411,13 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
         ("achieve_2_6", base_debris, 20),
         ("achieve_2_7", base_npc, 5),
         ("achieve_2_12", cookbook, 15),
-        (
-            "achieve_2_13",
-            cookbook,
-            ctx.data["cookbookData"]
-                .as_object()
-                .map_or(21, |map| map.len() as i64),
-        ),
-        (
-            "achieve_2_14",
-            tech,
-            ctx.data["developmentData"]
-                .as_object()
-                .map_or(57, |map| map.len() as i64),
-        ),
+        ("achieve_2_13", cookbook, rows(&ctx.data["cookbookData"])?.len() as i64),
+        ("achieve_2_14", tech, rows(&ctx.data["developmentData"])?.len() as i64),
         ("achieve_3_25", band_count, 6),
     ] {
         record_achievement(ctx, id, value, target)?;
     }
-    for (index, line) in [
-        "mainline1",
-        "mainline2",
-        "mainline3",
-        "mainline4",
-        "sideline_xb2smy",
-        "sideline_xb2tex",
-        "sideline_xb2amy",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, line) in STORY_LINES.into_iter().enumerate() {
         let complete = list(&ctx.save["quest"]["complete"]).contains(&json!(line));
         let wonder = index >= 4
             || list(&ctx.save["base"]["wonder"]).contains(&json!(format!("wonder_{}", index + 1)));
@@ -597,9 +552,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
             > count(&before["current"]["troop"]["removeChar"]);
         accumulate(ctx, "achieve_3_29", i64::from(sent), 10)?;
     }
-    let total = ctx.data["achievementData"]
-        .as_object()
-        .map_or(59, |v| v.len() as i64);
+    let total = rows(&ctx.data["achievementData"])?.len() as i64;
     for (id, target) in [
         ("achieve_2_15", 10),
         ("achieve_2_16", (total + 1) / 2),

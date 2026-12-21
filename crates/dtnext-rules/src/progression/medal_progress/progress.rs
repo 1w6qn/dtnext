@@ -25,7 +25,7 @@ pub(super) fn evaluate_progress(
             Some((level, param_num(param, 0, 0)))
         }
         "JoinGameDays" => {
-            let register = state.get_i64(&["status", "registerTs"]).unwrap_or(0);
+            let register = state.get_i64(&["status", "registerTs"])?;
             if register <= 0 {
                 return None;
             }
@@ -118,7 +118,7 @@ pub(super) fn evaluate_progress(
             Some((hits, target))
         }
         "CharEvolvePhase" => {
-            let char_id = param.first().map(String::as_str).unwrap_or("");
+            let char_id = param.first()?.as_str();
             let need = param_num(param, 1, 2);
             if char_id.is_empty() {
                 return None;
@@ -130,14 +130,12 @@ pub(super) fn evaluate_progress(
             Some((i64::from(hit), 1))
         }
         "GainSixStarGroupPoint" => {
-            let group = param.first().map(String::as_str).unwrap_or("");
+            let group = param.first()?.as_str();
             let target = param_num(param, 1, 0);
             if group.is_empty() || target <= 0 {
                 return None;
             }
-            let point = state
-                .get(&["dungeon", "sixStar", "groups", group, "point"])
-                .and_then(|value| value.as_i64())?;
+            let point = state.get_i64(&["dungeon", "sixStar", "groups", group, "point"])?;
             Some((point, target))
         }
         "Rlv2KillWeather" | "Rlv2CopperDraw" | "Rlv2MoveByScrap" | "Rlv2TotemResonance"
@@ -156,32 +154,28 @@ pub(super) fn evaluate_progress(
             counter_progress(&ctx.baselines, state, template, param, param_num(param, target_index, 0))
                 .and_then(progress_pair)
         }
-        "Rlv2PassNode" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let stage_sum = ctx.rlv2_theme(state, theme)?.stage_sum;
-            let passed = if theme == "rogue_4" {
-                stage_sum.max(counter_progress(&ctx.baselines, state, template, param, target)
-                    .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
-            } else if theme == "rogue_2" {
-                stage_sum.max(rlv2::caerula_progress_value(state, "passedNodes"))
-            } else {
-                stage_sum
-            };
-            Some((passed, target))
-        }
-        "Rlv2EndingCollect" => {
-            // 勋章只统计常规行动与实践者列表中的结局。
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
+        "Rlv2PassNode" | "Rlv2EndingCollect" | "Rlv2CollectRelic" | "Rlv2GetTeamReward" | "Rlv2BpLevel" => {
+            let theme = param.first()?.as_str();
+            let target = param.get(1)?.trim().parse::<i64>().ok()?;
             if theme.is_empty() || target <= 0 {
                 return None;
             }
             let row = ctx.rlv2_theme(state, theme)?;
-            Some((row.ending_modes.len() as i64, target))
+            let progress = match template {
+                // 勋章只统计常规行动与实践者列表中的结局。
+                "Rlv2EndingCollect" => row.ending_modes.len() as i64,
+                "Rlv2CollectRelic" => row.relics_owned,
+                "Rlv2GetTeamReward" => row.team_rewards,
+                "Rlv2BpLevel" => rlv2_bp_level(pkg, theme, row.bp_point),
+                _ => match theme {
+                    "rogue_4" => counter_progress(&ctx.baselines, state, template, param, target)
+                        .and_then(progress_pair)
+                        .map_or(row.stage_sum, |(value, _)| row.stage_sum.max(value)),
+                    "rogue_2" => row.stage_sum.max(rlv2::caerula_progress_value(state, "passedNodes")),
+                    _ => row.stage_sum,
+                },
+            };
+            Some((progress, target))
         }
         "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_6")) => {
             let target = param_num(param, 2, 0);
@@ -211,34 +205,6 @@ pub(super) fn evaluate_progress(
             }).count();
             Some((count as i64, param_num(param, 1, 0)))
         }
-        "Rlv2CollectRelic" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let row = ctx.rlv2_theme(state, theme)?;
-            Some((row.relics_owned, target))
-        }
-        "Rlv2GetTeamReward" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let row = ctx.rlv2_theme(state, theme)?;
-            Some((row.team_rewards, target))
-        }
-        "Rlv2BpLevel" => {
-            let theme = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 1, 0);
-            if theme.is_empty() || target <= 0 {
-                return None;
-            }
-            let row = ctx.rlv2_theme(state, theme)?;
-            let level = rlv2_bp_level(pkg, theme, row.bp_point);
-            Some((level, target))
-        }
         name if name.starts_with("Sbv2") || name.starts_with("Sbv3") => {
             sandbox_progress(ctx, state, template, param)
         }
@@ -265,17 +231,12 @@ pub(super) fn evaluate_progress(
 
         "CrisisV2NodeSome" => {
             // 节点键格式为「地图 ID^节点键」，ACTIVED 待领取也算达成。
-            let season_id = param.first().map(String::as_str).unwrap_or("");
-            let nodes = param.get(1).map(String::as_str).unwrap_or("");
+            let season_id = param.first()?.as_str();
+            let nodes = param.get(1)?.as_str();
             if season_id.is_empty() || nodes.is_empty() {
                 return None;
             }
-            if ctx.crisis_v2.is_none() {
-                ctx.crisis_v2 = Some(load_crisis_v2(state));
-            }
-            let Some(season) = ctx.crisis_v2.as_ref().and_then(|map| map.get(season_id)) else {
-                return None;
-            };
+            let season = ctx.crisis_v2.get_or_insert_with(|| load_crisis_v2(state)).get(season_id)?;
             let permanent_map = ctx.defs.crisis_perm_maps.get(season_id).map(String::as_str);
             let mut hits = 0i64;
             let mut listed = 0i64;
@@ -302,37 +263,23 @@ pub(super) fn evaluate_progress(
         }
         "CrisisV2DimScoreTotal" | "CrisisV2DimScoreSome" => {
             // DimScoreTotal 要求同一局的完整分数，只有 DimScoreSome 能使用各维历史最高。
-            let season_id = param.first().map(String::as_str).unwrap_or("");
-            let raw_map = param.get(1).map(String::as_str).unwrap_or("");
+            let season_id = param.first()?.as_str();
+            let raw_map = param.get(1)?.as_str();
             let map_id = raw_map.strip_prefix("level_").unwrap_or(raw_map);
-            let need = param.get(3).and_then(|raw| raw.trim().parse::<i64>().ok());
-            if season_id.is_empty() || map_id.is_empty() {
+            let need = param.get(3)?.trim().parse::<i64>().ok()?;
+            if season_id.is_empty() || map_id.is_empty() || need <= 0 {
                 return None;
             }
-            let Some(need) = need else {
-                return None;
-            };
-            if need <= 0 {
-                return None;
-            }
-            if ctx.crisis_v2.is_none() {
-                ctx.crisis_v2 = Some(load_crisis_v2(state));
-            }
-            let Some(season) = ctx.crisis_v2.as_ref().and_then(|map| map.get(season_id)) else {
-                return None;
-            };
+            let season = ctx.crisis_v2.get_or_insert_with(|| load_crisis_v2(state)).get(season_id)?;
             let permanent_map = ctx.defs.crisis_perm_maps.get(season_id).map(String::as_str);
             let dims = if permanent_map == Some(map_id) {
-                Some(if template == "CrisisV2DimScoreTotal" {
+                if template == "CrisisV2DimScoreTotal" {
                     &season.score_total
                 } else {
                     &season.score_single
-                })
+                }
             } else {
-                season.temp_scores.get(map_id)
-            };
-            let Some(dims) = dims else {
-                return None;
+                season.temp_scores.get(map_id)?
             };
             if dims.is_empty() {
                 return None;
@@ -340,55 +287,32 @@ pub(super) fn evaluate_progress(
             let reached = if template == "CrisisV2DimScoreTotal" {
                 dims.iter().sum::<i64>()
             } else {
-                dims.iter().copied().max().unwrap_or(0)
+                dims.iter().copied().max()?
             };
             Some((i64::from(reached >= need), 1))
         }
-        "CrisisTaskSome" => {
-            let season_id = param.first().map(String::as_str).unwrap_or("");
-            let tasks = param.get(1).map(String::as_str).unwrap_or("");
-            if season_id.is_empty() || tasks.is_empty() {
+        "CrisisTaskSome" | "CrisisUnlockPermRuneSome" => {
+            let season_id = param.first()?.as_str();
+            let ids = param.get(1)?;
+            if season_id.is_empty() || ids.is_empty() {
                 return None;
             }
-            if ctx.crisis_v1.is_none() {
-                ctx.crisis_v1 = Some(load_crisis_v1(state));
-            }
-            let Some(season) = ctx.crisis_v1.as_ref().and_then(|map| map.get(season_id)) else {
-                return None;
-            };
-            let hits = tasks
-                .split(';')
-                .filter(|task| !task.is_empty())
-                .filter(|task| season.tasks_done.contains(*task))
-                .count() as i64;
-            Some((hits, param_num(param, 2, 0)))
+            let season = ctx.crisis_v1.get_or_insert_with(|| load_crisis_v1(state)).get(season_id)?;
+            let hits = ids.split(';').filter(|id| !id.is_empty()).filter(|&id| {
+                if template == "CrisisTaskSome" {
+                    season.tasks_done.contains(id)
+                } else {
+                    // 合约状态最低位代表已解锁。
+                    season.rune_levels.get(id).is_some_and(|mask| mask & 1 != 0)
+                }
+            }).count();
+            Some((hits as i64, param_num(param, 2, 0)))
         }
         "CrisisTempClearSome" => {
             let season_id = param.first()?;
             let rotations = param.get(1)?;
             let completed = ext::ext_get(state, &["crisis", "v1Progress", season_id, "completedRotations"])?;
             let hits = rotations.split(';').filter(|round| completed[*round].as_bool() == Some(true)).count() as i64;
-            Some((hits, param_num(param, 2, 0)))
-        }
-        "CrisisUnlockPermRuneSome" => {
-            // param = [赛季 id, 分号分隔的 3 级词条 id 清单, 目标词条数]；
-            // 合约状态最低位代表已解锁。
-            let season_id = param.first().map(String::as_str).unwrap_or("");
-            let runes = param.get(1).map(String::as_str).unwrap_or("");
-            if season_id.is_empty() || runes.is_empty() {
-                return None;
-            }
-            if ctx.crisis_v1.is_none() {
-                ctx.crisis_v1 = Some(load_crisis_v1(state));
-            }
-            let Some(season) = ctx.crisis_v1.as_ref().and_then(|map| map.get(season_id)) else {
-                return None;
-            };
-            let hits = runes
-                .split(';')
-                .filter(|rune| !rune.is_empty())
-                .filter(|rune| season.rune_levels.get(*rune).is_some_and(|mask| mask & 1 != 0))
-                .count() as i64;
             Some((hits, param_num(param, 2, 0)))
         }
         "TotalSimpleTokenCount" => {
@@ -405,7 +329,7 @@ pub(super) fn evaluate_progress(
         }
         "CrisisStageScoreBeforeTime" => {
             // 存档只有赛季永久点数，无法逐关核对风险等级。
-            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let season_id = param.first()?.as_str();
             let threshold = param_num(param, 2, 0);
             let deadline = param
                 .get(3)
@@ -414,37 +338,20 @@ pub(super) fn evaluate_progress(
             if season_id.is_empty() || threshold <= 0 {
                 return None;
             }
-            if ctx.crisis_points.is_none() {
-                ctx.crisis_points = Some(load_crisis_points(state));
-            }
-            let Some((permanent, _temporary)) = ctx
-                .crisis_points
-                .as_ref()
-                .and_then(|map| map.get(season_id).copied())
-            else {
-                return None;
-            };
+            let &(permanent, _) = ctx.crisis_points
+                .get_or_insert_with(|| load_crisis_points(state))
+                .get(season_id)?;
             let in_window = deadline <= 0 || now <= deadline;
             Some((i64::from(in_window && permanent >= threshold), 1))
         }
         "RecalRuneStageScoreSome" => {
-            let season_id = param.first().map(String::as_str).unwrap_or("");
-            let stage_id = param.get(1).map(String::as_str).unwrap_or("");
+            let season_id = param.first()?.as_str();
+            let stage_id = param.get(1)?.as_str();
             let threshold = param_num(param, 2, 0);
             if season_id.is_empty() || stage_id.is_empty() || threshold <= 0 {
                 return None;
             }
-            let record = state
-                .get(&[
-                    "recalRune",
-                    "seasons",
-                    season_id,
-                    "stage",
-                    stage_id,
-                    "record",
-                ])
-                .and_then(|value| value.as_i64())
-                .unwrap_or(0);
+            let record = state.get_i64(&["recalRune", "seasons", season_id, "stage", stage_id, "record"]).unwrap_or(0);
             Some((i64::from(record >= threshold), 1))
         }
         "CampaignsDiamondLimit" => {
@@ -453,31 +360,12 @@ pub(super) fn evaluate_progress(
             if target <= 0 {
                 return None;
             }
-            let Some(Value::Object(root)) = state.get(&["campaignsV2"]) else {
-                return None;
-            };
-            let participated = root
-                .get("campaignCurrentFee")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                > 0
-                || root
-                    .get("instances")
-                    .and_then(Value::as_object)
-                    .map(|instances| {
-                        instances.values().any(|entry| {
-                            entry.get("maxKills").and_then(Value::as_i64).unwrap_or(0) > 0
-                        })
-                    })
-                    .unwrap_or(false);
-            if !participated {
-                return None;
-            }
-            let total_fee = match root.get("campaignTotalFee").and_then(Value::as_i64) {
-                Some(value) if value > 0 => value,
-                _ => 1800,
-            };
-            Some((total_fee, target))
+            let root = state.get(&["campaignsV2"])?;
+            let participated = root["campaignCurrentFee"].as_i64().is_some_and(|fee| fee > 0)
+                || root["instances"].as_object().is_some_and(|instances| {
+                    instances.values().any(|entry| entry["maxKills"].as_i64().is_some_and(|kills| kills > 0))
+                });
+            participated.then(|| (crate::campaign::total_fee(&root, pkg), target))
         }
         _ => return ctx.editions.evaluate(state, template, param, &ctx.baselines),
     }?;

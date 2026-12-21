@@ -29,7 +29,7 @@ pub fn start(
     request: Start<'_>,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let Some(prepared) = rules::prepare_start(state, package, now, activity_id, &request)? else {
-        return Ok(StandardBattleStartOutcome { result: 1, ..Default::default() });
+        return Ok(StandardBattleStartOutcome::rejected());
     };
     let options = BattleStartOptions {
         use_practice_ticket: request.practice,
@@ -61,7 +61,7 @@ pub fn finish(
     final_trial: bool,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     if data.is_empty() || !rules::can_finish(state, package, now, activity_id, final_trial) {
-        return Ok(StandardBattleFinishOutcome { result: 1, ..Default::default() });
+        return Ok(StandardBattleFinishOutcome::rejected());
     }
-    battle::battle_finish_with_stats(state, Some(package), now, data, stats)
+    battle::battle_finish(state, Some(package), now, data, stats, None)
 }

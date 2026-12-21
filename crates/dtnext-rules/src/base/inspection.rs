@@ -20,17 +20,13 @@ pub fn project(building: &Value, package: Option<&Package>) -> Value {
     let layout = package.and_then(|pkg| pkg.record(
         rules::BUILDING_TABLE, LAYOUTS, get("layout").as_str().unwrap_or("v0"),
     ));
-    let blueprint = layout.as_ref().and_then(|layout| layout.list("Slots"))
-        .into_iter().flat_map(|data| {
-            (0..data.len()).filter_map(move |i| {
-                let slot = data.table(i)?.table("Value")?;
-                Some((slot.str("Id")?.to_owned(), slot))
-            })
+    let blueprint = layout.into_iter().flat_map(|layout| layout.records("Slots"))
+        .filter_map(|entry| {
+            let slot = entry.table("Value")?;
+            Some((slot.str("Id")?.to_owned(), slot))
         }).collect::<std::collections::BTreeMap<_, _>>();
     let room_types = ROOM_TYPES.iter().filter_map(|id| {
-        let room = package?.record(rules::BUILDING_TABLE, rules::ROOMS_CONTAINER, id)?;
-        let size = room.table("Size")?;
-        Some((*id, room.i64("Category")?, size.i64("Row")?, size.i64("Col")?))
+        Some((*id, rules::RoomFootprint::for_room(package?, id)?))
     }).collect::<Vec<_>>();
     let ids = blueprint.keys().chain(slots.into_iter().flatten().map(|(id, _)| id))
         .collect::<BTreeSet<_>>();
@@ -46,15 +42,10 @@ pub fn project(building: &Value, package: Option<&Package>) -> Value {
             .filter_map(Value::as_i64).filter(|id| *id > 0).take(16).collect::<Vec<_>>();
         let completion = slot.and_then(|s| s["completeConstructTime"].as_i64()).filter(|time| *time > 0);
         let choices = if state == 0 {
-            meta.and_then(|slot| {
-                let category = slot.i64("Category")?;
-                let size = slot.table("Size")?;
-                let row = size.i64("Row")?;
-                let col = size.i64("Col")?;
-                Some(room_types.iter().filter_map(|(id, cat, r, c)| {
-                    (matches!(category, 1 | 2 | 4 | 64) && *cat == category
-                        && *r > 0 && *r <= row && *c > 0 && *c <= col).then_some(*id)
-                }).collect::<Vec<_>>())
+            meta.copied().and_then(rules::RoomFootprint::read).map(|slot| {
+                room_types.iter()
+                    .filter_map(|(id, room)| slot.accepts(room).then_some(*id))
+                    .collect::<Vec<_>>()
             }).unwrap_or_default()
         } else { Vec::new() };
         let floor = meta.and_then(|slot| slot.str("StoreyId"));

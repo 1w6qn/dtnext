@@ -141,8 +141,8 @@ fn finish_reply(
     if final_trial {
         let drops = to_vec(&outcome.interlock.stages)?;
         return Ok(response::interlock_final_battle_finish_body(
-            outcome.result,
-            outcome.ap_fail_return,
+            fields.result,
+            fields.ap_fail_return,
             None,
             &fields.rewards,
             &fields.unusual_rewards,
@@ -165,8 +165,8 @@ fn finish_reply(
         ));
     }
     Ok(response::interlock_battle_finish_body(
-        outcome.result,
-        outcome.ap_fail_return,
+        fields.result,
+        fields.ap_fail_return,
         None,
         &fields.rewards,
         &fields.unusual_rewards,

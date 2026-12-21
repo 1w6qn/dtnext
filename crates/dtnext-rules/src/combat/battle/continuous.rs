@@ -187,12 +187,8 @@ pub fn start(
     let count = match mode {
         AutoDeploy::Continuous(count) | AutoDeploy::Multiple(count) => count,
     };
-    let rejected = || StandardBattleStartOutcome {
-        result: 1,
-        ..Default::default()
-    };
     let Some(package) = package else {
-        return Ok(rejected());
+        return Ok(StandardBattleStartOutcome::rejected());
     };
     if !batch_policy(package).bounds().is_some_and(|range| range.contains(&count))
         || !options.is_replay
@@ -204,13 +200,13 @@ pub fn start(
         || stage_state(state, stage_id) != COMPLETE_STATE
         || state.get_i64(&[DUNGEON, "stages", stage_id, "hasBattleReplay"]) != Some(1)
     {
-        return Ok(rejected());
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     let balance = dtnext_rules_core::item::current_ap(state, Some(package), now);
     let mut draft = state.fork();
     let mut outcome = quest_start(
         &mut draft,
-        Some(package),
+        package,
         now,
         stage_id,
         options,
@@ -222,7 +218,7 @@ pub fn start(
         },
     )?;
     if outcome.result != 0 || outcome.obsidian_entry.is_some() {
-        return Ok(rejected());
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     let ap_cost = outcome.ap_charged;
     if ap_cost <= 0
@@ -230,7 +226,7 @@ pub fn start(
             .checked_mul(ap_cost)
             .is_none_or(|total| total > balance)
     {
-        return Ok(rejected());
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     if matches!(mode, AutoDeploy::Multiple(_)) {
         ext_set(&mut draft, &["battle", PENDING_BATTLE, "multipleTimes"], json!(count))?;
@@ -380,7 +376,7 @@ pub fn advance(
         let mut draft = state.fork();
         let next = quest_start(
             &mut draft,
-            Some(package),
+            package,
             now,
             stage_id,
             &BattleStartOptions {

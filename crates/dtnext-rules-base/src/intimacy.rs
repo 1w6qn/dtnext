@@ -3,10 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_data::Package;
 pub use dtnext_rules_core::character::{load_max_favor, DEFAULT_MAX_FAVOR};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -83,25 +83,13 @@ pub fn add_favor(
     let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
         return Ok(None);
     };
-    let char_id = char_id.to_string();
-    let favor = state
-        .get(&["troop", "chars", key.as_str(), "favorPoint"])
-        .and_then(|value| number_f64(&value))
-        .unwrap_or(0.0);
-    let next = favor + gain as f64;
-    state.set_value(
-        &["troop", "chars", key.as_str(), "favorPoint"],
-        number_value(next),
-    )?;
+    let path = ["troop", "chars", &key, "favorPoint"];
+    let next = state.get_f64(&path).unwrap_or(0.0) + gain as f64;
+    state.set_value(&path, number_value(next))?;
     if !char_id.is_empty() {
-        if let Some(group) = state
-            .get(&["troop", "charGroup", char_id.as_str(), "favorPoint"])
-            .and_then(|value| number_f64(&value))
-        {
-            state.set_value(
-                &["troop", "charGroup", char_id.as_str(), "favorPoint"],
-                number_value(group + gain as f64),
-            )?;
+        let path = ["troop", "charGroup", &char_id, "favorPoint"];
+        if let Some(group) = state.get_f64(&path) {
+            state.set_value(&path, number_value(group + gain as f64))?;
         }
     }
     Ok(Some(IntimacyOutcome {
@@ -120,77 +108,42 @@ pub fn gain_intimacy(
     char_inst_id: i64,
 ) -> Result<IntimacyOutcome> {
     let gain = intimacy_gain(basic_favor_per_day);
-    match add_favor(state, char_inst_id, gain)? {
-        Some(outcome) => Ok(outcome),
-        None => Ok(IntimacyOutcome {
-            applied: false,
-            char_inst_id,
-            char_id: None,
-            favor: 0.0,
-            gain,
-            assist_reached_cap: false,
-        }),
-    }
+    Ok(add_favor(state, char_inst_id, gain)?.unwrap_or(IntimacyOutcome {
+        char_inst_id,
+        gain,
+        ..IntimacyOutcome::default()
+    }))
 }
 
 fn staffed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
-    let mut out = Vec::new();
-    let mut seen: HashSet<i64> = HashSet::new();
-    let Some(slots) = state.get(&["building", "roomSlots"]) else {
-        return out;
-    };
-    let Some(slots) = slots.as_object() else {
-        return out;
-    };
-    for slot in slots.values() {
-        let Some(ids) = slot.get("charInstIds").and_then(Value::as_array) else {
-            continue;
-        };
-        for id in ids {
-            let Some(id) = id.as_i64() else { continue };
-            if id > 0 && seen.insert(id) {
-                out.push(id);
-            }
-        }
-    }
-    out
-}
-
-fn assist_inst_ids(state: &mut PlayerState) -> Vec<i64> {
-    let mut out = Vec::new();
-    let mut seen: HashSet<i64> = HashSet::new();
-    let Some(assist) = state.get(&["building", "assist"]) else {
-        return out;
-    };
-    let Some(assist) = assist.as_array() else {
-        return out;
-    };
-    for id in assist {
-        let Some(id) = id.as_i64() else { continue };
-        if id > 0 && seen.insert(id) {
-            out.push(id);
-        }
-    }
-    out
-}
-
-/// 带槽位序号的副手名单：0 为中枢副手，1.. 为 B1→B4，空槽 -1 不改变后续槽位。
-fn assist_slots(state: &mut PlayerState) -> Vec<(usize, i64)> {
-    let Some(assist) = state
-        .get(&["building", "assist"])
-        .and_then(|value| value.as_array().cloned())
-    else {
+    let Some(Value::Object(slots)) = state.get(&["building", "roomSlots"]) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
-    assist
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, id)| {
-            let inst = id.as_i64()?;
-            (inst > 0 && seen.insert(inst)).then_some((slot, inst))
-        })
+    slots
+        .values()
+        .filter_map(|slot| slot["charInstIds"].as_array())
+        .flatten()
+        .filter_map(Value::as_i64)
+        .filter(|id| *id > 0 && seen.insert(*id))
         .collect()
+}
+
+/// 槽 0 为中枢副手，1 起对应地下各层，空槽 -1 不改变后续槽位。
+pub(crate) fn assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usize, i64)> {
+    let slots = match state.get(&["building", "assist"]) {
+        Some(Value::Array(slots)) => slots,
+        _ => Vec::new(),
+    };
+    slots.into_iter().enumerate().filter_map(|(slot, id)| {
+        let inst = id.as_i64()?;
+        (inst > 0).then_some((slot, inst))
+    })
+}
+
+fn unique_assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usize, i64)> {
+    let mut seen = HashSet::new();
+    assist_slots(state).filter(move |&(_, inst)| seen.insert(inst))
 }
 
 pub fn gain_all_intimacy(
@@ -204,11 +157,7 @@ pub fn gain_all_intimacy(
             out.normal += 1;
         }
     }
-    for inst in assist_inst_ids(state) {
-        if add_favor(state, inst, gain)?.is_some() {
-            out.assist += 1;
-        }
-    }
+    out.assist = gain_assist_intimacy(state, basic_favor_per_day)?.assist;
     Ok(out)
 }
 
@@ -218,7 +167,7 @@ pub fn gain_assist_intimacy(
 ) -> Result<AssistIntimacyOutcome> {
     let gain = intimacy_gain(basic_favor_per_day);
     let mut out = AssistIntimacyOutcome::default();
-    for inst in assist_inst_ids(state) {
+    for (_, inst) in unique_assist_slots(state) {
         if add_favor(state, inst, gain)?.is_some() {
             out.assist += 1;
         }
@@ -242,13 +191,8 @@ pub fn confirm_private_dorm_intimacy(
     let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
         return Ok(out);
     };
-    let char_id = char_id.to_string();
     state.set_i64(&["troop", "chars", key.as_str(), "favorPoint"], max_favor)?;
-    if !char_id.is_empty()
-        && state
-            .get(&["troop", "charGroup", char_id.as_str()])
-            .is_some()
-    {
+    if !char_id.is_empty() && state.contains(&["troop", "charGroup", &char_id]) {
         state.set_i64(
             &["troop", "charGroup", char_id.as_str(), "favorPoint"],
             max_favor,
@@ -275,13 +219,11 @@ pub fn consume_assist_intimacy_for(
     char_inst_id: i64,
     max_favor: i64,
 ) -> Result<AssistIntimacyOutcome> {
-    let mut out = AssistIntimacyOutcome::default();
     let result = consume_bubble(state, package, char_inst_id, "assist", max_favor)?;
-    if result.applied {
-        out.assist = 1;
-        out.reached_cap = result.assist_reached_cap;
-    }
-    Ok(out)
+    Ok(AssistIntimacyOutcome {
+        assist: i64::from(result.applied),
+        reached_cap: result.assist_reached_cap,
+    })
 }
 
 pub fn consume_all_intimacy(
@@ -335,21 +277,14 @@ fn building_inst_ids(state: &mut PlayerState) -> Vec<i64> {
 }
 
 fn private_dorm_owner(state: &mut PlayerState, char_inst_id: i64) -> bool {
-    if char_inst_id <= 0 {
-        return false;
-    }
     let key = char_inst_id.to_string();
-    let Some(rooms) = state
-        .get(&["building", "chars", key.as_str(), "privateRooms"])
-        .and_then(|value| value.as_array().cloned())
+    let Some(Value::Array(rooms)) = state.get(&["building", "chars", &key, "privateRooms"])
     else {
         return false;
     };
     rooms.iter().filter_map(Value::as_str).any(|slot_id| {
-        state
-            .get(&["building", "rooms", "PRIVATE", slot_id, "owners"])
-            .and_then(|value| value.as_array().cloned())
-            .is_some_and(|owners| owners.iter().any(|id| id.as_i64() == Some(char_inst_id)))
+        matches!(state.get(&["building", "rooms", "PRIVATE", slot_id, "owners"]),
+            Some(Value::Array(owners)) if owners.iter().any(|id| id.as_i64() == Some(char_inst_id)))
     })
 }
 
@@ -392,20 +327,19 @@ pub fn accrue_favor_bubbles(
         return Ok(0);
     }
     let latest = crate::reset::latest_daily_boundary(now);
-    let latest_dawn = crate::reset::latest_game_day_start(now);
     let mut written = 0usize;
-    if latest_dawn > cursor {
-        let points = bubble_points(total_dorm_comfort(state), NORMAL_BUBBLE_CAP);
-        for inst in stationed_inst_ids(state) {
-            if write_bubble(state, inst, "normal", points, latest_dawn)? {
-                written += 1;
+    if latest > cursor {
+        let (total, floors) = dorm_comfort(state, package);
+        let latest_dawn = crate::reset::latest_game_day_start(now);
+        if latest_dawn > cursor {
+            let points = bubble_points(total, NORMAL_BUBBLE_CAP);
+            for inst in stationed_inst_ids(state) {
+                if write_bubble(state, inst, "normal", points, latest_dawn)? {
+                    written += 1;
+                }
             }
         }
-    }
-    if latest > cursor {
-        let total = total_dorm_comfort(state);
-        let floors = dorm_comfort_by_floor(state, package);
-        for (slot, inst) in assist_slots(state) {
+        for (slot, inst) in unique_assist_slots(state) {
             let (comfort, cap) = if slot == 0 {
                 (total, ASSIST_MAIN_BUBBLE_CAP)
             } else {
@@ -441,7 +375,7 @@ pub fn accrue_favor_bubbles(
 }
 
 fn bubble_points(comfort: i64, cap: i64) -> i64 {
-    (comfort.max(0) / FAVOR_BUBBLE_DIVISOR).min(cap.max(0))
+    (comfort.max(0) / FAVOR_BUBBLE_DIVISOR).min(cap)
 }
 
 fn write_bubble(
@@ -457,35 +391,15 @@ fn write_bubble(
     }
     let add = ["building", "chars", key.as_str(), "bubble", kind, "add"];
     let at = ["building", "chars", key.as_str(), "bubble", kind, "ts"];
-    if state.get_i64(&add) == Some(points) && state.get_i64(&at) == Some(ts) {
-        return Ok(false);
-    }
-    state.set_i64(&add, points)?;
-    state.set_i64(&at, ts)?;
-    Ok(true)
-}
-
-fn total_dorm_comfort(state: &mut PlayerState) -> i64 {
-    let mut slots = state
-        .object_keys(&["building", "rooms", "DORMITORY"])
-        .unwrap_or_default();
-    slots.sort_unstable();
-    slots
-        .iter()
-        .map(|slot| {
-            state
-                .get_i64(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
-                .unwrap_or(0)
-                .max(0)
-        })
-        .sum()
+    let points_changed = state.set_i64(&add, points)?;
+    let time_changed = state.set_i64(&at, ts)?;
+    Ok(points_changed || time_changed)
 }
 
 fn stationed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
-    let mut slots = state
+    let slots = state
         .object_keys(&["building", "roomSlots"])
         .unwrap_or_default();
-    slots.sort_unstable();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for slot in slots {
@@ -496,38 +410,29 @@ fn stationed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
         {
             continue;
         }
-        let Some(members) = state
-            .get(&["building", "roomSlots", slot.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
+        let Some(Value::Array(members)) = state.get(&["building", "roomSlots", &slot, "charInstIds"])
         else {
             continue;
         };
-        for inst in members
-            .iter()
-            .filter_map(Value::as_i64)
-            .filter(|inst| *inst > 0)
-        {
-            if seen.insert(inst) {
-                out.push(inst);
-            }
-        }
+        out.extend(
+            members.iter()
+                .filter_map(Value::as_i64)
+                .filter(|inst| *inst > 0 && seen.insert(*inst)),
+        );
     }
     out
 }
 
 fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
-    let mut slots = state
+    let slots = state
         .object_keys(&["building", "rooms", "PRIVATE"])
         .unwrap_or_default();
-    slots.sort_unstable();
     let mut owners = Vec::new();
     for slot in slots {
         let comfort = state
             .get_i64(&["building", "rooms", "PRIVATE", slot.as_str(), "comfort"])
             .unwrap_or(0);
-        let Some(list) = state
-            .get(&["building", "rooms", "PRIVATE", slot.as_str(), "owners"])
-            .and_then(|value| value.as_array().cloned())
+        let Some(Value::Array(list)) = state.get(&["building", "rooms", "PRIVATE", &slot, "owners"])
         else {
             continue;
         };
@@ -543,78 +448,60 @@ fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
     owners
 }
 
-/// 楼层副手按地下层解锁顺序对应 B1 到 B4 的宿舍。
-fn dorm_comfort_by_floor(state: &mut PlayerState, package: &Package) -> HashMap<i64, i64> {
+/// 总氛围计入全部宿舍，楼层副手只取对应地下层的宿舍。
+fn dorm_comfort(state: &mut PlayerState, package: &Package) -> (i64, HashMap<i64, i64>) {
     let ranks = layout_dorm_storey_rank(package);
-    let mut slots = state
+    let slots = state
         .object_keys(&["building", "rooms", "DORMITORY"])
         .unwrap_or_default();
-    slots.sort_unstable();
-    let mut comforts = HashMap::new();
+    let mut total = 0;
+    let mut floors = HashMap::new();
     for slot in slots {
-        let Some(rank) = ranks.get(&slot).copied() else {
-            continue;
-        };
         let comfort = state
             .get_i64(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
             .unwrap_or(0)
             .max(0);
-        comforts.insert(rank, comfort);
+        total += comfort;
+        if let Some(&rank) = ranks.get(&slot) {
+            floors.insert(rank, comfort);
+        }
     }
-    comforts
+    (total, floors)
 }
 
 pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
-    let mut ranks = HashMap::new();
-    let Some(layout_id) = package.keys(BUILDING_TABLE, "Layouts").and_then(|mut keys| {
-        keys.sort_unstable();
-        keys.into_iter().next()
-    }) else {
-        return ranks;
+    let Some(layout_id) = package.keys(BUILDING_TABLE, "Layouts")
+        .and_then(|keys| keys.into_iter().min())
+    else {
+        return HashMap::new();
     };
     let Some(layout) = package.record(BUILDING_TABLE, "Layouts", &layout_id) else {
-        return ranks;
+        return HashMap::new();
     };
-    let mut storeys: Vec<(String, i64, i64)> = Vec::new();
-    if let Some(list) = layout.list("Storeys") {
-        for index in 0..list.len() {
-            let Some(storey) = list.table(index).and_then(|entry| entry.table("Value")) else {
-                continue;
-            };
-            let Some(id) = storey.str("Id") else {
-                continue;
-            };
-            let basement = storey.i64("Type") == Some(1) || id.starts_with('B');
-            if !basement {
-                continue;
-            }
-            storeys.push((
-                id.to_owned(),
+    let mut storeys = layout.records("Storeys")
+        .filter_map(|entry| {
+            let storey = entry.table("Value")?;
+            let id = storey.str("Id")?;
+            (storey.i64("Type") == Some(1) || id.starts_with('B')).then(|| (
+                id,
                 storey.i64("UnlockControlLevel").unwrap_or(i64::MAX),
                 storey.i64("YOffset").unwrap_or(0),
-            ));
-        }
-    }
+            ))
+        })
+        .collect::<Vec<_>>();
     storeys.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
-    let storey_rank: HashMap<String, i64> = storeys
+    let storey_rank: HashMap<&str, i64> = storeys
         .into_iter()
         .enumerate()
         .map(|(rank, (id, _, _))| (id, rank as i64))
         .collect();
-    if let Some(list) = layout.list("Slots") {
-        for index in 0..list.len() {
-            let Some(slot) = list.table(index).and_then(|entry| entry.table("Value")) else {
-                continue;
-            };
-            let (Some(id), Some(storey)) = (slot.str("Id"), slot.str("StoreyId")) else {
-                continue;
-            };
-            if let Some(rank) = storey_rank.get(storey) {
-                ranks.insert(id.to_owned(), *rank);
-            }
-        }
-    }
-    ranks
+    layout.records("Slots")
+        .filter_map(|entry| {
+            let slot = entry.table("Value")?;
+            let rank = storey_rank.get(slot.str("StoreyId")?)?;
+            Some((slot.str("Id")?.to_owned(), *rank))
+        })
+        .collect()
 }
 
 fn empty_intimacy(char_inst_id: i64) -> IntimacyOutcome {
@@ -637,11 +524,8 @@ fn consume_bubble(
         return Ok(empty);
     }
     let key = char_inst_id.to_string();
-    let Some(add) = state
-        .get(&["building", "chars", key.as_str(), "bubble", kind, "add"])
-        .and_then(|value| value.as_i64())
-        .filter(|add| *add >= 0)
-    else {
+    let add_path = ["building", "chars", &key, "bubble", kind, "add"];
+    let Some(add) = state.get_i64(&add_path).filter(|add| *add >= 0) else {
         return Ok(empty);
     };
     let Some(char_id) = state
@@ -651,13 +535,10 @@ fn consume_bubble(
         return Ok(empty);
     };
     // 先检查所有会写到的容器，损坏分组不能在已发奖后才使路径写入失败。
-    for path in [
-        vec!["troop", "charGroup"],
-        vec!["troop", "charGroup", char_id.as_str()],
-    ] {
-        if state.get(&path).is_some_and(|value| !value.is_object()) {
-            return Ok(empty);
-        }
+    if state.object_row(&["troop", "charGroup"]).is_some_and(|groups| {
+        !groups.is_object() || groups.member(&char_id).is_some_and(|group| !group.is_object())
+    }) {
+        return Ok(empty);
     }
     let Some(change) = crate::favor::add_points(
         state, package, &key, add as f64, Some(max_favor),
@@ -667,10 +548,7 @@ fn consume_bubble(
     let base = change.before;
     let next = change.after;
     // 官服 gainAllIntimacy_res_1068：消费后 add=-1、ts=0，零点/满信赖也须清除。
-    state.set_i64(
-        &["building", "chars", key.as_str(), "bubble", kind, "add"],
-        -1,
-    )?;
+    state.set_i64(&add_path, -1)?;
     state.set_i64(
         &["building", "chars", key.as_str(), "bubble", kind, "ts"],
         0,
@@ -681,18 +559,11 @@ fn consume_bubble(
         char_id: Some(char_id),
         favor: next,
         gain: (next - base) as i64,
-        assist_reached_cap: kind == "assist" && base < max_favor as f64
+        assist_reached_cap: kind == "assist"
+            && base < max_favor as f64
             && next >= max_favor as f64
-            && state.get(&["building", "assist"]).and_then(|v| v.as_array()
-                .map(|ids| ids.iter().any(|id| id.as_i64() == Some(char_inst_id)))).unwrap_or(false),
+            && assist_slots(state).any(|(_, id)| id == char_inst_id),
     })
-}
-
-fn number_f64(value: &Value) -> Option<f64> {
-    match value {
-        Value::Number(number) => number.as_f64(),
-        _ => None,
-    }
 }
 
 /// 整数值写成 JSON 整数（避免 delta 里出现 `25570.0`），非整数保留浮点。

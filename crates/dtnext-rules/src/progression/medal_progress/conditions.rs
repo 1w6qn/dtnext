@@ -44,10 +44,7 @@ pub(super) fn evaluate(
                 Some(value) if value > 0 => value,
                 _ => wanted.len() as i64,
             };
-            if ctx.stages.is_none() {
-                ctx.stages = Some(load_stages(state));
-            }
-            let stages = ctx.stages.as_ref()?;
+            let stages = ctx.stages.get_or_insert_with(|| load_stages(state));
             let progress = wanted
                 .iter()
                 .filter(|id| stages.get(id.as_str()).copied().unwrap_or(0) >= need)
@@ -56,7 +53,7 @@ pub(super) fn evaluate(
         }
         "PassStoryStageSome" => {
             // 剧情关参数省略普通 PassStageSome 的 state 门槛。
-            let raw = param.first().map(String::as_str).unwrap_or("");
+            let raw = param.first()?;
             let wanted: Vec<&str> = raw.split(';').filter(|id| !id.trim().is_empty()).collect();
             if wanted.is_empty() {
                 return None;
@@ -65,10 +62,7 @@ pub(super) fn evaluate(
             if target <= 0 {
                 return None;
             }
-            if ctx.stages.is_none() {
-                ctx.stages = Some(load_stages(state));
-            }
-            let stages = ctx.stages.as_ref()?;
+            let stages = ctx.stages.get_or_insert_with(|| load_stages(state));
             let progress = wanted
                 .iter()
                 .filter(|id| stages.get(**id).copied().unwrap_or(0) >= 3)
@@ -76,23 +70,16 @@ pub(super) fn evaluate(
             Some(Derived::Progress { progress, target })
         }
         "CampaignsComplete" => {
-            let camp_id = param.first().map(String::as_str).unwrap_or("");
+            let camp_id = param.first()?.as_str();
             if camp_id.is_empty() {
                 return None;
             }
-            if ctx.campaign_kills.is_none() {
-                ctx.campaign_kills = Some(load_campaign_kills(state));
-            }
-            let kills = ctx
-                .campaign_kills
-                .as_ref()
-                .and_then(|map| map.get(camp_id).copied())
-                .unwrap_or(0);
-            Some(Derived::Flag(kills >= CAMPAIGN_FULL_KILLS))
+            let kills = ctx.campaign_kills.get_or_insert_with(|| load_campaign_kills(state));
+            Some(Derived::Flag(kills.get(camp_id).is_some_and(|&count| count >= CAMPAIGN_FULL_KILLS)))
         }
         "CharStoryUnlock" => {
-            let char_id = param.first().map(String::as_str).unwrap_or("");
-            let story_id = param.get(1).map(String::as_str).unwrap_or("");
+            let char_id = param.first()?.as_str();
+            let story_id = param.get(1)?.as_str();
             if char_id.is_empty() || story_id.is_empty() {
                 return None;
             }
@@ -103,7 +90,7 @@ pub(super) fn evaluate(
         }
         "UnlockStoryGroup" => {
             // 目标取 InfoUnlockDatas 指定的剧情清单，新档尚无 medal.val。
-            let group = param.first().map(String::as_str).unwrap_or("");
+            let group = param.first()?.as_str();
             if group.is_empty() {
                 return None;
             }
@@ -117,13 +104,9 @@ pub(super) fn evaluate(
             if wanted.is_empty() {
                 return None;
             }
-            if ctx.story_groups.is_none() {
-                ctx.story_groups = Some(load_story_groups(state));
-            }
-            let progress = ctx
-                .story_groups
-                .as_ref()
-                .and_then(|map| map.get(group))
+            let progress = ctx.story_groups
+                .get_or_insert_with(|| load_story_groups(state))
+                .get(group)
                 .map(|unlocked| {
                     unlocked
                         .iter()
@@ -138,20 +121,14 @@ pub(super) fn evaluate(
         }
         "PassTower" => {
             // 类别 1 是无失误隐藏章，类别 0 才按困难标记区分。
-            let tower_id = param.first().map(String::as_str).unwrap_or("");
+            let tower_id = param.first()?.as_str();
             if tower_id.is_empty() {
                 return None;
             }
             let hidden = param.get(1).map(String::as_str) == Some("1");
             let hard = param.get(2).map(String::as_str) == Some("1");
             if hidden {
-                if ctx.no_mistake.is_none() {
-                    ctx.no_mistake = Some(load_no_mistake(state));
-                }
-                let done = ctx
-                    .no_mistake
-                    .as_ref()
-                    .is_some_and(|set| set.contains(tower_id));
+                let done = ctx.no_mistake.get_or_insert_with(|| load_no_mistake(state)).contains(tower_id);
                 return Some(Derived::Progress {
                     progress: i64::from(done),
                     target: 1,
@@ -166,13 +143,10 @@ pub(super) fn evaluate(
             if need <= 0 {
                 return None;
             }
-            if ctx.tower_best.is_none() {
-                ctx.tower_best = Some(load_tower_best(state));
-            }
-            let (best, hard_best) = ctx
-                .tower_best
-                .as_ref()
-                .and_then(|map| map.get(tower_id).copied())
+            let (best, hard_best) = ctx.tower_best
+                .get_or_insert_with(|| load_tower_best(state))
+                .get(tower_id)
+                .copied()
                 .unwrap_or((0, 0));
             let have = if hard { hard_best } else { best };
             Some(Derived::Progress {
@@ -202,46 +176,27 @@ pub(super) fn evaluate(
         "GotItemBeforeTime" => {
             // 获得时间只能证明曾经拥有，无法还原多件数量要求。
             let need = param_num(param, 0, 1);
-            let item_id = param.get(1).map(String::as_str).unwrap_or("");
-            let deadline = param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok());
+            let item_id = param.get(1)?.as_str();
+            let deadline = param.get(2)?.trim().parse::<i64>().ok()?;
             if item_id.is_empty() || need > 1 {
                 return None;
             }
-            let Some(deadline) = deadline else {
-                return None;
-            };
-            if ctx.item_times.is_none() {
-                ctx.item_times = Some(load_item_times(state));
-            }
-            let ts = ctx
-                .item_times
-                .as_ref()
-                .and_then(|map| map.get(item_id).copied());
+            let ts = ctx.item_times.get_or_insert_with(|| load_item_times(state)).get(item_id);
             Some(Derived::Progress {
-                progress: i64::from(ts.is_some_and(|ts| ts <= deadline)),
+                progress: i64::from(ts.is_some_and(|&ts| ts <= deadline)),
                 target: 1,
             })
         }
         "CrisisStageScoreSome" => {
-            let season_id = param.first().map(String::as_str).unwrap_or("");
-            let stages = param.get(1).map(String::as_str).unwrap_or("");
-            let threshold = param.get(3).and_then(|raw| raw.trim().parse::<i64>().ok());
+            let season_id = param.first()?.as_str();
+            let stages = param.get(1)?.as_str();
+            let threshold = param.get(3)?.trim().parse::<i64>().ok()?;
             if season_id.is_empty() || stages.is_empty() {
                 return None;
             }
-            let Some(threshold) = threshold else {
-                return None;
-            };
-            if ctx.crisis_points.is_none() {
-                ctx.crisis_points = Some(load_crisis_points(state));
-            }
-            let Some((permanent, temporary)) = ctx
-                .crisis_points
-                .as_ref()
-                .and_then(|map| map.get(season_id).copied())
-            else {
-                return None;
-            };
+            let &(permanent, temporary) = ctx.crisis_points
+                .get_or_insert_with(|| load_crisis_points(state))
+                .get(season_id)?;
             let scores = ext::ext_get(state, &["crisis", "v1Progress", season_id, "scores"]);
             let score = if stages.contains(';') {
                 scores.as_ref().map_or(temporary, |scores| {

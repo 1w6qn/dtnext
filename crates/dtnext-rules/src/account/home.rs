@@ -1,7 +1,7 @@
 // 背景和主题须有解锁时间，仅满足解锁条件不足以证明拥有。
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::character::{CHARACTER_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS, HANDBOOK_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::Value;
@@ -69,10 +69,7 @@ pub(crate) fn initialize_backgrounds(
     else {
         return Ok(());
     };
-    for index in 0..rows.len() {
-        let Some(row) = rows.table(index) else {
-            continue;
-        };
+    for row in rows.records() {
         let Some(id) = row.str("BgId").filter(|id| !id.is_empty()) else {
             continue;
         };
@@ -91,39 +88,47 @@ pub(crate) fn initialize_backgrounds(
 }
 
 pub fn background_known(package: &Package, bg_id: &str) -> bool {
-    let Some(data) = home_background_data(package) else {
-        return false;
-    };
-    let Some(list) = data.list("HomeBgDataList") else {
-        return false;
-    };
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
-        if entry.str("BgId") == Some(bg_id) {
-            return true;
-        }
-    }
-    false
+    home_background_data(package)
+        .and_then(|data| data.list("HomeBgDataList")?.find_by_str("BgId", bg_id))
+        .is_some()
 }
 
 pub fn theme_known(package: &Package, theme_id: &str) -> bool {
-    let Some(data) = home_background_data(package) else {
-        return false;
-    };
-    let Some(list) = data.list("ThemeList") else {
-        return false;
-    };
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
-        if entry.str("Id") == Some(theme_id) {
-            return true;
-        }
+    home_background_data(package)
+        .and_then(|data| data.list("ThemeList")?.find_by_str("Id", theme_id))
+        .is_some()
+}
+
+pub(crate) fn appearance_package(package: Option<&Package>) -> Result<&Package, RuleError> {
+    package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验界面配置"))
+}
+
+pub(crate) fn validate_theme(
+    state: &mut PlayerState,
+    package: &Package,
+    theme_id: &str,
+) -> Result<(), RuleError> {
+    if !theme_known(package, theme_id) {
+        return Err(RuleError::bad_request(format!("未知主题：{theme_id}")));
     }
-    false
+    if state.get_i64(&["homeTheme", "themes", theme_id, "unlock"]).is_none_or(|ts| ts <= 0) {
+        return Err(RuleError::bad_request(format!("主题未解锁：{theme_id}")));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_background(
+    state: &mut PlayerState,
+    package: &Package,
+    bg_id: &str,
+) -> Result<(), RuleError> {
+    if !background_known(package, bg_id) {
+        return Err(RuleError::bad_request(format!("未知背景：{bg_id}")));
+    }
+    if state.get_i64(&["background", "bgs", bg_id, "unlock"]).is_none_or(|ts| ts <= 0) {
+        return Err(RuleError::bad_request(format!("背景未解锁：{bg_id}")));
+    }
+    Ok(())
 }
 
 pub fn set_home_theme(
@@ -131,23 +136,8 @@ pub fn set_home_theme(
     package: Option<&Package>,
     theme_id: &str,
 ) -> Result<bool, RuleError> {
-    let known = package
-        .map(|pkg| theme_known(pkg, theme_id))
-        .unwrap_or(false);
-    if !known {
-        return Err(RuleError::bad_request(format!("未知主题：{theme_id}")));
-    }
-    if state
-        .get_i64(&["homeTheme", "themes", theme_id, "unlock"])
-        .unwrap_or(0)
-        <= 0
-    {
-        return Err(RuleError::bad_request(format!("主题未解锁：{theme_id}")));
-    }
-    Ok(state.set_value(
-        &["homeTheme", "selected"],
-        Value::String(theme_id.to_string()),
-    )?)
+    validate_theme(state, appearance_package(package)?, theme_id)?;
+    Ok(state.set_value(&["homeTheme", "selected"], Value::from(theme_id))?)
 }
 
 pub fn set_background(
@@ -155,23 +145,8 @@ pub fn set_background(
     package: Option<&Package>,
     bg_id: &str,
 ) -> Result<bool, RuleError> {
-    let known = package
-        .map(|pkg| background_known(pkg, bg_id))
-        .unwrap_or(false);
-    if !known {
-        return Err(RuleError::bad_request(format!("未知背景：{bg_id}")));
-    }
-    if state
-        .get_i64(&["background", "bgs", bg_id, "unlock"])
-        .unwrap_or(0)
-        <= 0
-    {
-        return Err(RuleError::bad_request(format!("背景未解锁：{bg_id}")));
-    }
-    Ok(state.set_value(
-        &["background", "selected"],
-        Value::String(bg_id.to_string()),
-    )?)
+    validate_background(state, appearance_package(package)?, bg_id)?;
+    Ok(state.set_value(&["background", "selected"], Value::from(bg_id))?)
 }
 
 pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> Result<bool, RuleError> {
@@ -185,7 +160,7 @@ pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> Result<bool, Ru
 
 pub fn char_known(package: &Package, char_id: &str) -> bool {
     package
-        .record(CHARACTER_TABLE, "Characters", char_id)
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
         .is_some()
 }
 
@@ -211,14 +186,12 @@ pub(crate) fn npc_voice_available(package: &Package, npc_id: &str, voice_lan: &s
     else {
         return false;
     };
-    (0..languages.len()).any(|index| {
-        languages.table(index).is_some_and(|entry| {
-            entry.table("Value").is_some()
-                && entry
-                    .i64("Key")
-                    .and_then(|key| package.enum_name(dtnext_data::enums::VOICE_LANG, key))
-                    == Some(voice_lan)
-        })
+    languages.records().any(|entry| {
+        entry.table("Value").is_some()
+            && entry
+                .i64("Key")
+                .and_then(|key| package.enum_name(dtnext_data::enums::VOICE_LANG, key))
+                == Some(voice_lan)
     })
 }
 

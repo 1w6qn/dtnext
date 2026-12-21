@@ -33,9 +33,12 @@ fn apply_start(
             }),
         )?;
     }
-    write_pending_battle(
+    let notices = continuous::outstanding_notices(state)?;
+    crate::system_push::enqueue_messages(state, notices)?;
+    ext_set(
         state,
-        &json!({
+        &["battle", PENDING_BATTLE],
+        json!({
             "entry": "standard",
             "stageId": writes.stage_id,
             "battleId": writes.battle_id,
@@ -73,55 +76,20 @@ pub struct BattleStartOptions<'a> {
     pub is_retro: bool,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct MiniBattleStart {
-    pub outcome: StandardBattleStartOutcome,
-    pub wrote: bool,
-}
-
-/// 悖论入口只接受请求干员对应的手册关卡，不能退化为普通关卡或无凭证成功响应。
 pub fn paradox_battle_start(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     char_id: &str,
-    stage_id: Option<&str>,
+    stage_id: &str,
     squad: &Value,
     battle_id: &str,
-) -> Result<MiniBattleStart, RuleError> {
-    let rejected = || MiniBattleStart {
-        outcome: StandardBattleStartOutcome {
-            result: 1,
-            ..Default::default()
-        },
-        wrote: false,
-    };
-    let Some(package) = package else {
-        return Ok(rejected());
-    };
-    let stage_id = stage_id.unwrap_or("");
-    let Some(meta) = paradox_meta(package, stage_id) else {
-        return Ok(rejected());
-    };
-    if meta.char_id != char_id {
-        return Ok(rejected());
-    }
-    let outcome = battle_start_checked(
-        state,
-        Some(package),
-        now,
-        stage_id,
-        true,
-        &BattleStartOptions::default(),
-        squad,
-        battle_id,
-        None,
-        ApMode::Standard,
-    )?;
-    Ok(MiniBattleStart {
-        wrote: outcome.result == 0,
-        outcome,
-    })
+) -> Result<StandardBattleStartOutcome, RuleError> {
+    let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
+    battle_start_checked(
+        state, package, now, stage_id, Some(char_id), &BattleStartOptions::default(),
+        squad, battle_id, None, ApMode::Standard,
+    )
 }
 
 /// 标准关卡入口；剿灭必须通过专用入口保存当期开战规则。
@@ -134,6 +102,7 @@ pub fn battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
+    let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     quest_start(state, package, now, stage_id, options, squad, battle_id, ApMode::Standard)
 }
 
@@ -148,15 +117,14 @@ pub fn six_star_battle_start(
     battle_id: &str,
     tags: &[String],
 ) -> Result<StandardBattleStartOutcome, RuleError> {
-    let rejected = StandardBattleStartOutcome { result: 1, ..Default::default() };
-    let Some(package) = package else { return Ok(rejected); };
+    let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     if options.use_practice_ticket || options.is_replay
         || !crate::six_star::valid_simulation_selection(package, stage, tags)
         || !stage_cleared(state, stage)
     {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
-    quest_start(state, Some(package), now, stage, options, squad, battle_id, ApMode::SixStar)
+    quest_start(state, package, now, stage, options, squad, battle_id, ApMode::SixStar)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,7 +138,7 @@ pub(super) enum ApMode {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn quest_start(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     now: i64,
     stage_id: &str,
     options: &BattleStartOptions<'_>,
@@ -178,36 +146,31 @@ pub(super) fn quest_start(
     battle_id: &str,
     ap_mode: ApMode,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
-    let rejected = || StandardBattleStartOutcome {
-        result: 1,
-        ..Default::default()
-    };
-    if options.is_replay && load_battle_replay(state, stage_id.trim()).is_empty() {
-        return Ok(rejected());
+    let stage_id = stage_id.trim();
+    if options.is_replay && load_battle_replay(state, stage_id).is_empty() {
+        return Ok(StandardBattleStartOutcome::rejected());
     }
-    if let Some(package) = package {
-        if let Some(stage) = resolve_stage_at(package, stage_id.trim(), now) {
-            if stage.is_campaign() {
-                return Ok(rejected());
+    if let Some(stage) = resolve_stage_at(package, stage_id, now) {
+        if stage.is_campaign() {
+            return Ok(StandardBattleStartOutcome::rejected());
+        }
+        let record = activity::quest_record(package, &stage.stage_id, now, options.is_retro);
+        if let Some(record) = record {
+            // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
+            if record.bool("IsStoryOnly") == Some(true)
+                || (options.use_practice_ticket && record.bool("CanPractice") != Some(true))
+                || (options.is_replay && record.bool("CanBattleReplay") != Some(true))
+            {
+                return Ok(StandardBattleStartOutcome::rejected());
             }
-            let record = activity::quest_record(package, &stage.stage_id, now, options.is_retro);
-            if let Some(record) = record {
-                // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
-                if record.bool("IsStoryOnly") == Some(true)
-                    || (options.use_practice_ticket && record.bool("CanPractice") != Some(true))
-                    || (options.is_replay && record.bool("CanBattleReplay") != Some(true))
-                {
-                    return Ok(rejected());
-                }
-                let predefined = activity::predefined_squad(&stage.stage_id, &record);
-                if !standard_squad_valid(state, squad, predefined) {
-                    return Ok(rejected());
-                }
+            let predefined = activity::predefined_squad(&stage.stage_id, &record);
+            if !standard_squad_valid(state, squad, predefined) {
+                return Ok(StandardBattleStartOutcome::rejected());
             }
         }
     }
     battle_start_checked(
-        state, package, now, stage_id, false, options, squad, battle_id, None, ap_mode,
+        state, package, now, stage_id, None, options, squad, battle_id, None, ap_mode,
     )
 }
 
@@ -225,10 +188,10 @@ pub(crate) fn start_interlock(
     if (options.use_practice_ticket && record.and_then(|row| row.bool("CanPractice")) != Some(true))
         || (options.is_replay && record.and_then(|row| row.bool("CanBattleReplay")) != Some(true))
     {
-        return Ok(StandardBattleStartOutcome { result: 1, ..Default::default() });
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     battle_start_checked(
-        state, Some(package), now, &stage_id, false, options, squad, battle_id, Some(stage), ApMode::Standard,
+        state, package, now, &stage_id, None, options, squad, battle_id, Some(stage), ApMode::Standard,
     )
 }
 
@@ -243,10 +206,9 @@ pub fn campaign_battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
-    let rejected = || StandardBattleStartOutcome { result: 1, ..Default::default() };
-    let Some(package) = package else { return Ok(rejected()); };
+    let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
-        return Ok(rejected());
+        return Ok(StandardBattleStartOutcome::rejected());
     };
     // 退役后的剿灭战模拟仍是正式作战，不能把训练开放表当作演习资格。
     let predefined = record.bool("IsPredefined") == Some(true)
@@ -257,16 +219,16 @@ pub fn campaign_battle_start(
                 || load_battle_replay(state, stage_id).is_empty()))
         || !standard_squad_valid(state, squad, predefined)
     {
-        return Ok(rejected());
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     let mut draft = state.fork();
     crate::campaign::refresh(&mut draft, package, now)?;
     let kind = match crate::campaign::validate_campaign_stage(&mut draft, package, now, stage_id) {
         Ok(kind) => kind,
-        Err(_) => return Ok(rejected()),
+        Err(_) => return Ok(StandardBattleStartOutcome::rejected()),
     };
     let outcome = battle_start_checked(
-        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id, None, ApMode::Standard,
+        &mut draft, package, now, stage_id, None, options, squad, battle_id, None, ApMode::Standard,
     )?;
     if outcome.result == 0 {
         ext_set(&mut draft, &["battle", PENDING_BATTLE, "campaignKind"], json!(kind.as_i64()))?;
@@ -335,10 +297,10 @@ pub(super) fn battle_fee(
 #[allow(clippy::too_many_arguments)]
 fn battle_start_checked(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     now: i64,
     stage_id: &str,
-    addon_stage: bool,
+    addon_char_id: Option<&str>,
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
@@ -348,43 +310,35 @@ fn battle_start_checked(
     let use_practice_ticket = options.use_practice_ticket;
     let is_interlock = interlock_stage.is_some();
     let requested = stage_id.trim();
-    let rejected = StandardBattleStartOutcome {
-        result: 1,
-        battle_id: String::new(),
-        ..Default::default()
-    };
     if requested.is_empty() || (options.is_retro && !activity::retro_allowed(requested)) {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
-    let Some(package) = package else {
-        return Ok(rejected);
-    };
     let Some((stage, mut entry)) =
         activity::Entry::resolve(state, package, now, requested, options, interlock_stage)?
     else {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     };
     // 悖论模拟只允许从 /charBuild/addonStage 开战。
     let paradox = paradox_meta(package, &stage.stage_id);
-    if addon_stage != paradox.is_some() {
-        return Ok(rejected);
+    if addon_char_id != paradox.as_ref().map(|meta| meta.char_id.as_str()) {
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     if let Some(meta) = paradox {
         if meta.unlock_ts > 0 && now < meta.unlock_ts {
-            return Ok(rejected);
+            return Ok(StandardBattleStartOutcome::rejected());
         }
         if !owns_paradox_char(state, &meta) {
-            return Ok(rejected);
+            return Ok(StandardBattleStartOutcome::rejected());
         }
     }
     if !activity::stage_available(state, package, now, &stage) {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     if !stage_conditions_satisfied(state, &stage.unlock_conditions) {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     if !activity::squad_allowed(state, requested, squad, options.assist_friend) {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     // 8-16 等关卡要求编队中有精二阿米娅，普通前置关卡条件无法表达。
     if let Some(cond) = stage_start_cond(package, &stage.stage_id) {
@@ -396,7 +350,7 @@ fn battle_start_checked(
                     .any(|(id, phase, _)| id == char_id && phase >= need)
             });
             if !satisfied {
-                return Ok(rejected);
+                return Ok(StandardBattleStartOutcome::rejected());
             }
         }
     }
@@ -409,11 +363,11 @@ fn battle_start_checked(
     if use_practice_ticket && practice_cost > 0 {
         let held = state.get_i64(&["status", "practiceTicket"]).unwrap_or(0);
         if held < practice_cost {
-            return Ok(rejected);
+            return Ok(StandardBattleStartOutcome::rejected());
         }
     }
     if !entry.prepare_tickets(state, use_practice_ticket) {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
@@ -421,18 +375,18 @@ fn battle_start_checked(
     let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
         battle_fee(&progress, package, now, &stage, &effective_policy, use_practice_ticket, is_interlock, ap_mode);
     if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, Some(package), now) < stage.ap_cost {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     let activities = if is_six_star_run {
         None
     } else {
         let Some(activities) = FrozenActivities::freeze(state, package, now, &stage.stage_id, options)? else {
-            return Ok(rejected);
+            return Ok(StandardBattleStartOutcome::rejected());
         };
         Some(activities)
     };
     if deferred_ap && !continuous::debit_ap(state, Some(package), now, ap_debit)? {
-        return Ok(rejected);
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     let login_time = dtnext_rules_core::report::login_time_of(state);
     apply_start(

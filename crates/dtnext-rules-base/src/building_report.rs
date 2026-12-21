@@ -1,15 +1,18 @@
 use std::collections::BTreeMap;
+
 use dtnext_state::PlayerState;
+use serde_json::{json, Value};
+
 use crate::RuleError;
 
 /// 官服实测副手报告日内冻结。cur 只累计，跨过 04:00 后以结束日界为键写入 days。
 const ASSIST_REPORT_CUR: [&str; 3] = ["building", "assistReport", "cur"];
 const ASSIST_REPORT_DAYS: [&str; 3] = ["building", "assistReport", "days"];
-/// 报告窗口：刚结束的一天 + 前 3 天（与官服 4 桶一致）。
 const ASSIST_REPORT_DAY_SPAN: i64 = 4;
+const DAY_SECONDS: i64 = 86_400;
 
-fn assist_report_empty() -> serde_json::Value {
-    serde_json::json!({ "manufacture": {}, "trading": {}, "favor": {} })
+fn report_day(key: &str) -> [&str; 4] {
+    ["building", "assistReport", "days", key]
 }
 
 /// 跨多日只结算已有记录的游戏日，中间的空档不补报。
@@ -19,69 +22,55 @@ fn assist_report_advance(
     previous_roster: Option<&[(i64, f64)]>,
 ) -> Result<i64, RuleError> {
     let boundary = crate::reset::latest_game_day_start(now);
-    let cur = crate::ext_get(state, &ASSIST_REPORT_CUR);
-    let start = cur
-        .as_ref()
-        .and_then(|value| value.get("dayStart"))
-        .and_then(serde_json::Value::as_i64);
-    if let (Some(cur), Some(start)) = (cur.as_ref(), start) {
-        if start < boundary {
-            let current_roster;
-            let roster = match previous_roster {
-                Some(roster) => roster,
-                None => {
-                    current_roster = assist_report_favor_snapshot(state);
-                    &current_roster
-                }
-            };
-            let bucket = serde_json::json!({
-                "manufacture": cur.get("manufacture").cloned().unwrap_or_else(|| serde_json::json!({})),
-                "trading": cur.get("trading").cloned().unwrap_or_else(|| serde_json::json!({})),
-                "favor": assist_report_final_favor(cur, roster),
-                // 固化闭日时已有的槽位顺序；后续换岗不能改写已完成的简报。
-                "favorRoster": roster.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
-            });
-            let ts = (start + 86_400).to_string();
-            let mut path = ASSIST_REPORT_DAYS.to_vec();
-            path.push(ts.as_str());
-            crate::ext_set(state, &path, bucket)?;
-        }
+    let start = crate::ext::ext_get_i64(state, &["building", "assistReport", "cur", "dayStart"]);
+    if let Some(start) = start.filter(|start| *start < boundary) {
+        let current_roster;
+        let roster = match previous_roster {
+            Some(roster) => roster,
+            None => {
+                current_roster = assist_report_favor_snapshot(state);
+                &current_roster
+            }
+        };
+        let mut current = |field: &str| {
+            crate::ext_get(state, &["building", "assistReport", "cur", field])
+                .unwrap_or_else(|| json!({}))
+        };
+        let bucket = json!({
+            "manufacture": current("manufacture"),
+            "trading": current("trading"),
+            "favor": assist_report_final_favor(current("favor"), roster),
+            // 后续换岗不能改写已完成的简报。
+            "favorRoster": roster.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        });
+        let ts = (start + DAY_SECONDS).to_string();
+        crate::ext_set(state, &report_day(&ts), bucket)?;
     }
     if start != Some(boundary) {
-        let mut fresh = assist_report_empty();
-        fresh["dayStart"] = serde_json::json!(boundary);
+        let fresh = json!({ "manufacture": {}, "trading": {}, "favor": {}, "dayStart": boundary });
         crate::ext_set(state, &ASSIST_REPORT_CUR, fresh)?;
     }
-    let oldest = boundary - (ASSIST_REPORT_DAY_SPAN - 1) * 86_400;
+    let oldest = boundary - (ASSIST_REPORT_DAY_SPAN - 1) * DAY_SECONDS;
     for key in crate::ext_object_keys(state, &ASSIST_REPORT_DAYS) {
-        let Ok(day) = key.parse::<i64>() else {
-            continue;
-        };
-        if day < oldest {
-            let mut path = ASSIST_REPORT_DAYS.to_vec();
-            path.push(key.as_str());
-            crate::ext_remove(state, &path)?;
+        if key.parse::<i64>().is_ok_and(|day| day < oldest) {
+            crate::ext_remove(state, &report_day(&key))?;
         }
     }
     Ok(boundary)
 }
 
-fn assist_report_final_favor(
-    cur: &serde_json::Value,
-    roster: &[(i64, f64)],
-) -> serde_json::Value {
-    let mut favor = cur
-        .get("favor")
-        .and_then(serde_json::Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+fn assist_report_final_favor(entries: Value, roster: &[(i64, f64)]) -> Value {
+    let mut favor = match entries {
+        Value::Object(entries) => entries,
+        _ => Default::default(),
+    };
     for &(id, value) in roster {
         let inst = id.to_string();
         favor
             .entry(inst)
-            .or_insert_with(|| serde_json::json!({ "before": value, "after": value }));
+            .or_insert_with(|| json!({ "before": value, "after": value }));
     }
-    serde_json::Value::Object(favor)
+    Value::Object(favor)
 }
 
 pub(crate) fn assist_report_add_manufacture(
@@ -96,19 +85,10 @@ pub(crate) fn assist_report_add_manufacture(
     }
     assist_report_advance(state, now, None)?;
     let path = ["building", "assistReport", "cur", "manufacture", item_id];
-    let mut count_total = count;
-    let mut time_total = seconds.max(0);
-    if let Some(value) = crate::ext_get(state, &path) {
-        count_total += value
-            .get("count")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        time_total += value
-            .get("time")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-    }
-    let value = serde_json::json!({ "count": count_total, "time": time_total });
+    let previous = crate::ext_get(state, &path).unwrap_or_default();
+    let count_total = count + previous["count"].as_i64().unwrap_or(0);
+    let time_total = seconds.max(0) + previous["time"].as_i64().unwrap_or(0);
+    let value = json!({ "count": count_total, "time": time_total });
     crate::ext_set(state, &path, value)?;
     Ok(())
 }
@@ -127,28 +107,15 @@ pub(crate) fn assist_report_add_trading(
         let previous = crate::ext_get(state, &path).unwrap_or_default();
         let count_total = count.saturating_add(previous["count"].as_i64().unwrap_or(0));
         let order_total = orders.saturating_add(previous["order"].as_i64().unwrap_or(0));
-        let value = serde_json::json!({ "count": count_total, "order": order_total });
+        let value = json!({ "count": count_total, "order": order_total });
         crate::ext_set(state, &path, value)?;
     }
     Ok(())
 }
 
-fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {
-    state
-        .get(&["building", "assist"])
-        .and_then(|value| value.as_array().cloned())
-        .map(|list| {
-            list.iter()
-                .filter_map(serde_json::Value::as_i64)
-                .filter(|id| *id > 0)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// 日内累加后的 favorPoint 可能含小数，用整数读取会丢失信赖。
 pub fn assist_report_favor_snapshot(state: &mut PlayerState) -> Vec<(i64, f64)> {
-    let ids = assist_report_assist_ids(state);
+    let ids = crate::intimacy::assist_slots(state).map(|(_, id)| id);
     assist_report_favor_for(state, ids)
 }
 
@@ -197,22 +164,14 @@ fn assist_report_write_favor(
     for ((id, before_favor), (_, after_favor)) in before.iter().zip(after.iter()) {
         let inst = id.to_string();
         let path = ["building", "assistReport", "cur", "favor", inst.as_str()];
-        let existing = crate::ext_get(state, &path);
-        let day_before = existing
-            .as_ref()
-            .and_then(|value| value.get("before"))
-            .and_then(serde_json::Value::as_f64)
-            .unwrap_or(*before_favor);
-        let day_after = existing
-            .as_ref()
-            .and_then(|value| value.get("after"))
-            .and_then(serde_json::Value::as_f64)
-            .unwrap_or(*before_favor);
+        let existing = crate::ext_get(state, &path).unwrap_or_default();
+        let day_before = existing["before"].as_f64().unwrap_or(*before_favor);
+        let day_after = existing["after"].as_f64().unwrap_or(*before_favor);
         let after_value = after_favor.max(day_after);
         if after_value < day_before {
             continue;
         }
-        let value = serde_json::json!({ "before": day_before, "after": after_value });
+        let value = json!({ "before": day_before, "after": after_value });
         crate::ext_set(state, &path, value)?;
     }
     Ok(())
@@ -228,16 +187,16 @@ fn assist_report_clamp_favor(value: i64, max_favor: i64) -> i64 {
 
 fn assist_report_favor_row(
     id: i64,
-    entry: &serde_json::Value,
+    entry: &Value,
     max_favor: i64,
-) -> Option<serde_json::Value> {
+) -> Option<Value> {
     let id = i32::try_from(id).ok().filter(|id| *id > 0)?;
     let before = entry.get("before")?.as_f64()?;
     let after = entry.get("after")?.as_f64()?;
     if !before.is_finite() || !after.is_finite() || before < 0.0 || after < before {
         return None;
     }
-    Some(serde_json::json!({
+    Some(json!({
         "charInstId": id,
         "favorChange": [
             assist_report_clamp_favor(before.round() as i64, max_favor),
@@ -249,18 +208,18 @@ fn assist_report_favor_row(
 /// 按闭日快照投影，不从今天的名单或信赖值回填。旧版只有无序映射；
 /// 单条完整记录才有无歧义的显示，缺失/多条无法复原名单顺序，保留原桶不改。
 fn assist_report_closed_favor(
-    bucket: &serde_json::Value,
+    bucket: &Value,
     max_favor: i64,
-) -> Vec<serde_json::Value> {
-    let Some(favor) = bucket.get("favor").and_then(serde_json::Value::as_object) else {
+) -> Vec<Value> {
+    let Some(favor) = bucket["favor"].as_object() else {
         return Vec::new();
     };
     match bucket.get("favorRoster") {
-        Some(serde_json::Value::Array(roster)) => {
+        Some(Value::Array(roster)) => {
             let mut seen = std::collections::BTreeSet::new();
             roster
                 .iter()
-                .filter_map(serde_json::Value::as_i64)
+                .filter_map(Value::as_i64)
                 .filter(|id| seen.insert(*id))
                 .filter_map(|id| {
                     let entry = favor.get(&id.to_string())?;
@@ -280,34 +239,18 @@ pub fn assist_report_read(
     state: &mut PlayerState,
     now: i64,
     max_favor: i64,
-) -> Result<Vec<serde_json::Value>, RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let boundary = assist_report_advance(state, now, None)?;
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
-    for offset in [0i64, -86_400, -172_800, -259_200] {
-        let day = boundary + offset;
-        let day_key = day.to_string();
-        let mut path = ASSIST_REPORT_DAYS.to_vec();
-        path.push(day_key.as_str());
-        let bucket = crate::ext_get(state, &path);
-        let manufacture = bucket
-            .as_ref()
-            .and_then(|value| value.get("manufacture"))
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let trading = bucket
-            .as_ref()
-            .and_then(|value| value.get("trading"))
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let favor = bucket
-            .as_ref()
-            .map(|bucket| assist_report_closed_favor(bucket, max_favor))
-            .unwrap_or_default();
-        reports.push(serde_json::json!({
+    for offset in 0..ASSIST_REPORT_DAY_SPAN {
+        let day = boundary - offset * DAY_SECONDS;
+        let bucket = crate::ext_get(state, &report_day(&day.to_string())).unwrap_or_default();
+        let items = |field: &str| bucket.get(field).cloned().unwrap_or_else(|| json!({}));
+        reports.push(json!({
             "ts": day,
-            "manufacture": manufacture,
-            "trading": trading,
-            "favor": favor,
+            "manufacture": items("manufacture"),
+            "trading": items("trading"),
+            "favor": assist_report_closed_favor(&bucket, max_favor),
         }));
     }
     Ok(reports)

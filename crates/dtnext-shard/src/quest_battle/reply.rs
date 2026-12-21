@@ -9,8 +9,6 @@ use crate::activities::{
 pub(super) enum FinishReply {
     Continue { result: i64, id: Vec<u8>, ap_fail_return: i64 },
     Finish {
-        result: i64,
-        ap_fail_return: i64,
         fields: FinishFields,
         ticket_refund: Option<Vec<u8>>,
         extra: Option<Vec<u8>>,
@@ -49,10 +47,8 @@ impl FinishReply {
             (None, outcome.six_star_extra.as_ref().map(serde_json::to_vec).transpose()?)
         };
         Ok(Self::Finish {
-            result: outcome.result,
-            ap_fail_return: outcome.ap_fail_return,
             fields: FinishFields::encode(outcome)?,
-            ticket_refund: FinishFields::item_return(outcome)?,
+            ticket_refund: outcome.item_return.as_ref().map(|item| serde_json::to_vec(&[item])).transpose()?,
             extra,
             hunt,
         })
@@ -64,11 +60,11 @@ impl FinishReply {
                 *result, id, *ap_fail_return, part.as_bytes(),
             ),
             Self::Finish {
-                result, ap_fail_return, fields, ticket_refund,
+                fields, ticket_refund,
                 hunt: Some([regular, first, meal]), ..
             } => response::act24side_battle_finish_body(
-                *result,
-                *ap_fail_return,
+                fields.result,
+                fields.ap_fail_return,
                 ticket_refund.as_deref(),
                 &fields.exp_scale,
                 &fields.gold_scale,
@@ -87,9 +83,9 @@ impl FinishReply {
                 meal,
                 part.as_bytes(),
             ),
-            Self::Finish { result, ap_fail_return, fields, ticket_refund, extra, hunt: None } => response::quest_battle_finish_body(
-                *result,
-                *ap_fail_return,
+            Self::Finish { fields, ticket_refund, extra, hunt: None } => response::quest_battle_finish_body(
+                fields.result,
+                fields.ap_fail_return,
                 ticket_refund.as_deref(),
                 &fields.exp_scale,
                 &fields.gold_scale,
@@ -119,7 +115,14 @@ impl ShardWorker {
         if entry.continuing {
             self.quest_continue_reply(uid, "", 0, None)
         } else {
-            self.quest_battle_finish_shell(uid, 1, entry.act24_id.is_some())
+            let reply = FinishReply::Finish {
+                fields: FinishFields::rejected(),
+                ticket_refund: None,
+                extra: None,
+                hunt: entry.act24_id.map(|_| std::array::from_fn(|_| b"[]".to_vec())),
+            };
+            let delta = self.take_player_delta_part(uid);
+            Ok(ShardReply::plain(reply.body(None, &delta)))
         }
     }
 
@@ -187,51 +190,5 @@ impl ShardWorker {
         let reply = FinishReply::continuation(battle_id, ap_fail_return)?;
         let part = self.quest_reply_delta(uid, cached_delta);
         Ok(ShardReply::plain(reply.body(None, &part)))
-    }
-
-    fn quest_battle_finish_shell(&mut self, uid: &str, result: i64, act24: bool) -> ShardResult {
-        let part = self.take_player_delta_part(uid);
-        if act24 {
-            return Ok(ShardReply::plain(response::act24side_battle_finish_body(
-                result,
-                0,
-                None,
-                b"0",
-                b"0",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                false,
-                b"[]",
-                None,
-                b"[]",
-                b"[]",
-                b"[]",
-                part.as_bytes(),
-            )));
-        }
-        Ok(ShardReply::plain(response::quest_battle_finish_body(
-            result,
-            0,
-            None,
-            b"0",
-            b"0",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            false,
-            b"[]",
-            None,
-            None,
-            part.as_bytes(),
-        )))
     }
 }
