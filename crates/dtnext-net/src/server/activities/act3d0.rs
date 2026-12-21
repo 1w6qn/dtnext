@@ -4,8 +4,7 @@ use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::{Act3D0, Act3D0Command, Act3D0GachaInfo};
 
 crate::bindings::player_commands! {
-    get_gacha_info(req: request::Act3D0GachaInfoRequest) =>
-        Act3D0GachaInfo { activity_id: req.activity_id };
+    get_gacha_info(request::Act3D0GachaInfoRequest => Act3D0GachaInfo { activity_id });
     select_faction(req: request::Act3D0SelectFactionRequest) => Act3D0 {
         activity_id: req.activity_id,
         command: Act3D0Command::SelectFaction { faction: req.faction },

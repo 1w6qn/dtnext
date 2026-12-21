@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
@@ -468,9 +468,7 @@ pub fn check_in_reward(
             (0..items.len())
                 .filter_map(|index| items.table(index))
                 .find(|item| item.i64("Order") == Some(order))
-        })
-        .and_then(|item| item.list("RewardList"))
-        .ok_or_else(|| RuleError::internal("新人签到奖励配置缺失"))?;
+        }).and_then(|item| item.list("RewardList")).or_internal("新人签到奖励配置缺失")?;
     let result = grant(
         &mut prepared,
         package,
@@ -527,9 +525,7 @@ pub fn milestone_reward(
         else {
             continue;
         };
-        let reward = item
-            .table("Reward")
-            .ok_or_else(|| RuleError::internal("见习任务里程碑奖励配置缺失"))?;
+        let reward = item.table("Reward").or_internal("见习任务里程碑奖励配置缺失")?;
         rewards.push(RewardBundle::from_record(package, reward));
         got.push(Value::from(level));
     }

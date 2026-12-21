@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{number, pool, progression, text, Catalog, ShopLevel, EXT, PATH, RUN, TRAINING};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod economy;
 mod tactics;
@@ -171,9 +171,7 @@ pub(super) fn start(
     let protect = state
         .get_i64(&[PATH[0], PATH[1], PATH[2], "protectTs"])
         .unwrap_or(0);
-    if protect > now {
-        return Err(RuleError::bad_request("卫戍模拟仍在重载"));
-    }
+    RuleError::reject_if(protect > now, "卫戍模拟仍在重载")?;
 
     let mut rng = StdRng::seed_from_u64(seed as u32 as u64);
     let mut stage_choices = Vec::new();
@@ -196,9 +194,7 @@ pub(super) fn start(
     let roll = rng.gen_range(0..total_weight);
     let stage_id = stage_choices
         .into_iter()
-        .find(|(_, limit)| roll < *limit)
-        .map(|(id, _)| id.clone())
-        .ok_or_else(|| RuleError::internal("卫戍协议地图权重无效"))?;
+        .find(|(_, limit)| roll < *limit).map(|(id, _)| id.clone()).or_internal("卫戍协议地图权重无效")?;
 
     let mut forces = BTreeMap::new();
     let mut eligible = Vec::new();
@@ -259,8 +255,7 @@ pub(super) fn start(
         talents: Vec::new(),
         choices: Vec::new(),
         chess_pool: state
-            .get(&[PATH[0], PATH[1], PATH[2], "chessPool"])
-            .ok_or_else(|| RuleError::internal("卫戍协议缺少棋池"))?,
+            .get(&[PATH[0], PATH[1], PATH[2], "chessPool"]).or_internal("卫戍协议缺少棋池")?,
         acquired: BTreeMap::new(),
         deployed: BTreeMap::new(),
         promotions: 0,
@@ -287,15 +282,14 @@ pub(super) fn choose_band(
     band_id: &str,
 ) -> Result<Value, RuleError> {
     let mut run =
-        Run::read(state)?.ok_or_else(|| RuleError::bad_request("没有进行中的卫戍模拟"))?;
+        Run::read(state)?.or_bad_request("没有进行中的卫戍模拟")?;
     if run.band_id == band_id {
         return Ok(json!({}));
     }
     let band = content
         .activity
         .band_data_list_dict
-        .get(band_id)
-        .ok_or_else(|| RuleError::bad_request("当前无法选择该卫戍策略"))?;
+        .get(band_id).or_bad_request("当前无法选择该卫戍策略")?;
     if run.phase != SELECT_TEAM || (run.mode == TRAINING && band_id != "band_kalts") {
         return Err(RuleError::bad_request("当前无法选择该卫戍策略"));
     }
@@ -313,15 +307,13 @@ impl Run {
     fn begin_round(&mut self, content: &Catalog, now: i64) -> Result<(), RuleError> {
         let force_id = self.force();
         let waves = content.activity.force_level_detailed_data_dict[force_id]
-            .as_array()
-            .ok_or_else(|| RuleError::internal("卫戍协议敌方波次不存在"))?;
+            .as_array().or_internal("卫戍协议敌方波次不存在")?;
         let wave = waves
             .iter()
             .find(|wave| wave["round"].as_i64() == Some(self.round))
             .or_else(|| waves.last())
             .and_then(|wave| wave["roundData"].as_object())
-            .and_then(|waves| waves.keys().next())
-            .ok_or_else(|| RuleError::internal("卫戍协议敌方波次为空"))?;
+            .and_then(|waves| waves.keys().next()).or_internal("卫戍协议敌方波次为空")?;
         self.round_id.clone_from(wave);
         if let Some(id) = tactics::enemy_tactic(self, content) {
             let force = self.force().to_owned();
@@ -384,9 +376,7 @@ impl Run {
     }
 
     fn shop_level<'a>(&self, content: &'a Catalog) -> Result<&'a ShopLevel, RuleError> {
-        content
-            .shop_level(&self.mode, number(&self.store, "lv"))
-            .ok_or_else(|| RuleError::internal("卫戍补给等级配置无效"))
+        content.shop_level(&self.mode, number(&self.store, "lv")).or_internal("卫戍补给等级配置无效")
     }
 
     fn roll_shop(&mut self, content: &Catalog, level: &ShopLevel) {
@@ -459,7 +449,7 @@ pub(super) fn command(
     battle_id: &str,
 ) -> Result<Value, RuleError> {
     let mut run =
-        Run::read(state)?.ok_or_else(|| RuleError::bad_request("没有进行中的卫戍模拟"))?;
+        Run::read(state)?.or_bad_request("没有进行中的卫戍模拟")?;
     let login_time = dtnext_rules_core::report::login_time_of(state);
     let result = match action {
         "battleStart" => {
@@ -473,8 +463,7 @@ pub(super) fn command(
         "battleFinish" => {
             let pending = run
                 .pending
-                .as_ref()
-                .ok_or_else(|| RuleError::bad_request("卫戍战斗尚未开始"))?;
+                .as_ref().or_bad_request("卫戍战斗尚未开始")?;
             let report = decrypt(text(args, "data"), pending, login_time, now)?;
             if !valid_signature(&args["battleData"]["isCheat"], &pending.id)
                 || report
@@ -507,9 +496,7 @@ fn decrypt(
     login_time: i64,
     now: i64,
 ) -> Result<Value, RuleError> {
-    if now < pending.start_ts || data.is_empty() {
-        return Err(RuleError::bad_request("卫戍战报时间无效"));
-    }
+    RuleError::reject_if(now < pending.start_ts || data.is_empty(), "卫戍战报时间无效")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .or_else(|error| {
             if login_time == pending.login_time {
@@ -518,9 +505,7 @@ fn decrypt(
             dtnext_rules_core::report::decrypt_battle_data(data, pending.login_time)
         })
         .map_err(|_| RuleError::bad_request("卫戍战报解密失败"))?;
-    if report["battleId"] != pending.id {
-        return Err(RuleError::bad_request("卫戍战报凭证不匹配"));
-    }
+    RuleError::reject_if(report["battleId"] != pending.id, "卫戍战报凭证不匹配")?;
     Ok(report)
 }
 
@@ -546,8 +531,7 @@ impl Run {
     ) -> Result<Value, RuleError> {
         let battle_id = self
             .pending
-            .as_ref()
-            .ok_or_else(|| RuleError::bad_request("卫戍战斗尚未开始"))?
+            .as_ref().or_bad_request("卫戍战斗尚未开始")?
             .id
             .clone();
         if self.round_started_ts.is_some() {
@@ -557,20 +541,14 @@ impl Run {
             return Err(RuleError::bad_request("当前阶段不能开始卫戍回合"));
         }
         self.update_board(args.get("gameInfo"))?;
-        let raw = args["dispatchCharChess"]
-            .as_array()
-            .ok_or_else(|| RuleError::bad_request("缺少卫戍上场阵容"))?;
+        let raw = args["dispatchCharChess"].as_array().or_bad_request("缺少卫戍上场阵容")?;
         let mut dispatch = Vec::with_capacity(raw.len());
         let max = content.activity.const_data.max_chess_cnt
             - content.activity.const_data.max_deck_cnt
             + number(&self.buff, "slotAdd");
-        if raw.len() as i64 > max {
-            return Err(RuleError::bad_request("卫戍上场干员超出限制"));
-        }
+        RuleError::reject_if(raw.len() as i64 > max, "卫戍上场干员超出限制")?;
         for row in raw {
-            let inst = row
-                .as_i64()
-                .ok_or_else(|| RuleError::bad_request("无效的卫戍上场干员"))?;
+            let inst = row.as_i64().or_bad_request("无效的卫戍上场干员")?;
             if dispatch.contains(&inst) || !self.chars().iter().any(|row| row["instId"] == inst) {
                 return Err(RuleError::bad_request("无效的卫戍上场干员"));
             }
@@ -599,8 +577,7 @@ impl Run {
         let data = super::required_text(args, "data")?;
         let pending = self
             .pending
-            .as_ref()
-            .ok_or_else(|| RuleError::bad_request("卫戍战斗尚未开始"))?;
+            .as_ref().or_bad_request("卫戍战斗尚未开始")?;
         let report = decrypt(data, pending, login_time, now)?;
         if !valid_signature(&report["battleData"]["isCheat"], &pending.id) {
             return Err(RuleError::bad_request("卫戍回合战报签名不匹配"));
@@ -611,9 +588,7 @@ impl Run {
                 return Ok(receipt.response.clone());
             }
         }
-        if self.finished_reports.contains(&digest) {
-            return Err(RuleError::bad_request("卫戍回合战报已使用"));
-        }
+        RuleError::reject_if(self.finished_reports.contains(&digest), "卫戍回合战报已使用")?;
         if self.phase != BATTLE || self.round_started_ts.is_none_or(|start| now < start) {
             return Err(RuleError::bad_request("卫戍回合已经结束"));
         }
@@ -629,13 +604,10 @@ impl Run {
         let left = left
             .as_i64()
             .or_else(|| left.as_str()?.parse::<i64>().ok())
-            .filter(|left| (0..=starting_life).contains(left))
-            .ok_or_else(|| RuleError::bad_request("卫戍回合战报剩余生命无效"))?;
+            .filter(|left| (0..=starting_life).contains(left)).or_bad_request("卫戍回合战报剩余生命无效")?;
         let lost = starting_life - left;
         let kills = report["validKillCnt"]
-            .as_i64()
-            .filter(|count| (0..=10000).contains(count))
-            .ok_or_else(|| RuleError::bad_request("卫戍回合战报击倒数无效"))?;
+            .as_i64().filter(|count| (0..=10000).contains(count)).or_bad_request("卫戍回合战报击倒数无效")?;
         let kill_reward = self.record_kills(content, kills);
         let lost_shield = lost.min(self.shield);
         let remaining = self.shield - lost;
@@ -665,8 +637,7 @@ impl Run {
                 .sum();
             let force = self
                 .forces
-                .get_mut(&force_id)
-                .ok_or_else(|| RuleError::internal("卫戍进攻方不存在"))?;
+                .get_mut(&force_id).or_internal("卫戍进攻方不存在")?;
             damage =
                 (remaining * content.activity.const_data.shield_to_dmg_scale + power).min(force.hp);
             force.hp -= damage;
@@ -735,12 +706,8 @@ pub(super) fn settle(
     now: i64,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let quit = args["quiteBattle"]
-        .as_i64()
-        .ok_or_else(|| RuleError::bad_request("缺少卫戍结算类型"))?;
-    if !(0..=1).contains(&quit) {
-        return Err(RuleError::bad_request("无效的卫戍结算类型"));
-    }
+    let quit = args["quiteBattle"].as_i64().or_bad_request("缺少卫戍结算类型")?;
+    RuleError::reject_if(!(0..=1).contains(&quit), "无效的卫戍结算类型")?;
     let Some(run) = Run::read(state)? else {
         if let Some(mut receipt) = state.get(RECEIPT) {
             receipt["pushMessage"] = json!([]);

@@ -1,6 +1,6 @@
 use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::ext::{ext_get_i64, ext_set_i64, ONBOARDING_PHASE, ONBOARDING_STARTED};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
 
@@ -181,8 +181,7 @@ pub fn refund_ap(
 ) -> Result<(), RuleError> {
     let mut reading = Reading::read(state, package, now);
     let clock = &mut reading.effective;
-    clock.balance = clock.balance.checked_add(amount)
-        .ok_or_else(|| RuleError::bad_request("理智返还溢出"))?;
+    clock.balance = clock.balance.checked_add(amount).or_bad_request("理智返还溢出")?;
     if clock.at <= 0 {
         clock.at = now;
     }
@@ -194,8 +193,7 @@ pub fn grant_ap(
 ) -> Result<i64, RuleError> {
     let mut reading = Reading::read(state, package, now);
     let clock = &mut reading.effective;
-    clock.balance = clock.balance.checked_add(amount)
-        .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
+    clock.balance = clock.balance.checked_add(amount).or_bad_request("理智数量溢出")?;
     clock.at = now.max(clock.at);
     reading.write(state)?;
     Ok(reading.effective.balance)

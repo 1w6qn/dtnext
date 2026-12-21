@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -96,9 +97,7 @@ pub(super) fn finish_guide(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let id = season.id.as_str();
-    let encrypted = args["data"]
-        .as_str()
-        .ok_or_else(|| RuleError::bad_request("缺少促融共竞训练战报"))?;
+    let encrypted = args["data"].as_str().or_bad_request("缺少促融共竞训练战报")?;
     let receipt_path = [EXT, id, GUIDE_RECEIPT];
     let pending_path = [EXT, id, GUIDE_PENDING];
     if let Some(response) =
@@ -106,18 +105,14 @@ pub(super) fn finish_guide(
     {
         return Ok(response);
     }
-    let pending = ext_get(state, &pending_path)
-        .ok_or_else(|| RuleError::bad_request("没有待结算的促融共竞训练"))?;
+    let pending = ext_get(state, &pending_path).or_bad_request("没有待结算的促融共竞训练")?;
     let report = multiplay_battle::matching_report(&pending, encrypted)
         .filter(|_| {
             pending["startTs"]
                 .as_i64()
                 .is_some_and(|start| start <= now)
-        })
-        .ok_or_else(|| RuleError::bad_request("促融共竞训练战报与开战记录不匹配"))?;
-    if multiplay_battle::has_cheat_flag(&report, args) {
-        return Err(RuleError::bad_request("促融共竞训练战报校验失败"));
-    }
+        }).or_bad_request("促融共竞训练战报与开战记录不匹配")?;
+    RuleError::reject_if(multiplay_battle::has_cheat_flag(&report, args), "促融共竞训练战报校验失败")?;
     let stage = string(&pending, "stageId")?;
     let mode_id = string(&pending, "modeId")?;
     let mode = &season.data["MapTypeDataDict"][mode_id];
@@ -185,10 +180,9 @@ pub(super) fn finish_multi<'a>(
     }
     let pending = pending
         .filter(|row| row["startTs"].as_i64().is_some_and(|start| start <= now))
-        .ok_or_else(|| RuleError::bad_request("促融共竞对局尚无可结算记录"))?;
+        .or_bad_request("促融共竞对局尚无可结算记录")?;
     let scene = scene
-        .filter(|scene| pending["sceneId"] == *scene)
-        .ok_or_else(|| RuleError::bad_request("促融共竞结算与对局不符"))?;
+        .filter(|scene| pending["sceneId"] == *scene).or_bad_request("促融共竞结算与对局不符")?;
     let outcome = &args["outcome"];
     let oprt = number(outcome, "oprt");
     let early_quit = outcome["earlyQuit"] == true;
@@ -397,9 +391,7 @@ fn read_result(
     old_score: i64,
     give_up: bool,
 ) -> Result<ResultData, RuleError> {
-    if !data.is_object() && !give_up {
-        return Err(RuleError::bad_request("促融共竞战报缺少项目结果"));
-    }
+    RuleError::reject_if(!data.is_object() && !give_up, "促融共竞战报缺少项目结果")?;
     let mut result = ResultData {
         stars: 0,
         score: 0,

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_4";
@@ -129,12 +130,10 @@ pub(in crate::rlv2) fn add_fragment(
     id: &str,
     now: i64,
 ) -> Result<String, RuleError> {
-    let row = definition(pkg, id).ok_or_else(|| RuleError::bad_request("未知思绪"))?;
+    let row = definition(pkg, id).or_bad_request("未知思绪")?;
     let weight = effective_weight(&row, &weight_changes(pkg, current));
     let slots = current
-        .pointer_mut(SLOT)
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request("当前对局没有思绪背包"))?;
+        .pointer_mut(SLOT).and_then(Value::as_object_mut).or_bad_request("当前对局没有思绪背包")?;
     let index = next_slot_index(slots.keys(), "f_", 1);
     slots.insert(index.clone(), json!({
         "index": index, "id": id, "used": false, "ts": now,
@@ -154,8 +153,7 @@ fn active<'a>(current: &'a Value, index: &str) -> Result<&'a Value, RuleError> {
     current
         .pointer(SLOT)
         .and_then(|slots| slots.get(index))
-        .filter(|fragment| fragment["used"].as_bool() != Some(true))
-        .ok_or_else(|| RuleError::bad_request("没有这缕可用思绪"))
+        .filter(|fragment| fragment["used"].as_bool() != Some(true)).or_bad_request("没有这缕可用思绪")
 }
 
 fn consume<'a>(current: &mut Value, indices: impl IntoIterator<Item = &'a str>) {
@@ -181,9 +179,7 @@ pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) 
         .map(|(index, _)| index.clone())
         .collect();
     let amount = amount as usize;
-    if choices.len() < amount {
-        return Err(RuleError::bad_request("构想不足"));
-    }
+    RuleError::reject_if(choices.len() < amount, "构想不足")?;
     choices.sort_by_key(|index| index.strip_prefix("f_").and_then(|n| n.parse::<i64>().ok()));
     consume(current, choices.iter().take(amount).map(String::as_str));
     Ok(())
@@ -193,7 +189,7 @@ pub(in crate::rlv2) fn current(state: &mut PlayerState) -> Result<Value, RuleErr
     state
         .get(&["rlv2", "current"])
         .filter(|current| current["game"]["theme"].as_str() == Some(THEME))
-        .ok_or_else(|| RuleError::bad_request("当前没有萨卡兹的无终奇语对局"))
+        .or_bad_request("当前没有萨卡兹的无终奇语对局")
 }
 
 fn check_pack_access(current: &Value) -> Result<(), RuleError> {
@@ -245,7 +241,7 @@ pub fn use_inspiration(
     let mut current = current(state)?;
     check_pack_access(&current)?;
     let slot = active(&current, index)?;
-    let id = slot["id"].as_str().ok_or_else(|| RuleError::internal("思绪编号缺失"))?;
+    let id = slot["id"].as_str().or_internal("思绪编号缺失")?;
     if fragment_kind(pkg, id) != INSPIRATION
         || !current["module"]["fragment"]["currInspiration"].is_null()
     {
@@ -493,19 +489,18 @@ pub(in crate::rlv2) fn resolve_exchange(
     let context = crate::ext::ext_get(state, EXCHANGE).filter(|context| {
         head["type"].as_str() == Some("SACRIFICE") && context["index"] == head["index"]
             && context["cursor"] == current["player"]["cursor"]
-    }).ok_or_else(|| RuleError::bad_request("当前没有待确认的失与得交换"))?;
+    }).or_bad_request("当前没有待确认的失与得交换")?;
     let next = if let Some(instance) = choice.filter(|id| !leave && !id.is_empty()) {
         let id = current["inventory"]["relic"][instance]["id"].as_str()
-            .ok_or_else(|| RuleError::bad_request("待交换收藏品不存在"))?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
-        let tier = super::super::scrap::row(&detail, "Items", id)
+            .or_bad_request("待交换收藏品不存在")?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题数据")?;
+        let tier = detail.dict_record("Items", id)
             .filter(|row| row.bool("CanSacrifice") == Some(true) && row.i64("Type") == Some(9))
             .and_then(|row| row.i64("Rarity")).filter(|tier| (2..=4).contains(tier))
-            .ok_or_else(|| RuleError::bad_request("该收藏品不可交换"))?;
+            .or_bad_request("该收藏品不可交换")?;
         let mut rng = SeededRng::new(seed(now, THEME, &format!("exchange|{instance}|{}", head["index"])));
         let reward = reward_candidates(pkg, &current, tier, 1, &mut rng)?
-            .into_iter().next().ok_or_else(|| RuleError::bad_request("当前没有可交换的同档收藏品"))?;
+            .into_iter().next().or_bad_request("当前没有可交换的同档收藏品")?;
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
         let scene = format!("scene_ro4_sacrifice1_{}", tier);
         let seq = next_event_index(state)?;
@@ -569,12 +564,8 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
     current: &Value,
     rarities: std::ops::RangeInclusive<i64>,
 ) -> Result<Vec<&'a str>, RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::bad_request("缺少萨卡兹主题数据"))?;
-    let rows = detail
-        .list("Items")
-        .ok_or_else(|| RuleError::bad_request("缺少主题物品表"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
+    let rows = detail.list("Items").or_bad_request("缺少主题物品表")?;
     Ok(dtnext_data::record::key_values(Some(rows))
         .filter_map(|(id, item)| {
             (item.i64("Type") == Some(9)
@@ -596,8 +587,8 @@ fn alchemy_items(
     slots: [&Value; 2],
     rng: &mut SeededRng,
 ) -> Result<(Vec<Value>, bool, bool), RuleError> {
-    let table = table(pkg).ok_or_else(|| RuleError::bad_request("缺少思绪数据"))?;
-    let [first, second] = slots.map(|slot| slot["id"].as_str().ok_or_else(|| RuleError::internal("思绪编号缺失")));
+    let table = table(pkg).or_bad_request("缺少思绪数据")?;
+    let [first, second] = slots.map(|slot| slot["id"].as_str().or_internal("思绪编号缺失"));
     let ids = [first?, second?];
     if let Some(formulas) = table.list("AlchemyFormulaData") {
         for row in formulas.records().filter_map(|entry| entry.table("Value")) {
@@ -610,7 +601,7 @@ fn alchemy_items(
                 return Ok((
                     vec![json!({
                         "id":row.str("RewardId").filter(|id| !id.is_empty())
-                            .ok_or_else(|| RuleError::internal("固定解读配方的奖励编号缺失"))?,
+                            .or_internal("固定解读配方的奖励编号缺失")?,
                         "count":row.i64("RewardCount").unwrap_or(1)
                     })],
                     false,
@@ -629,9 +620,7 @@ fn alchemy_items(
         1
     };
     let threshold = [0, 0, 8, 18][rank as usize];
-    let recipes = table
-        .list("AlchemyData")
-        .ok_or_else(|| RuleError::bad_request("缺少解读配方"))?;
+    let recipes = table.list("AlchemyData").or_bad_request("缺少解读配方")?;
     let row = recipes.records()
         .filter_map(|entry| entry.table("Value"))
         .find(|row| {
@@ -641,8 +630,7 @@ fn alchemy_items(
             let pair = [kinds.i64(0).unwrap_or(0), kinds.i64(1).unwrap_or(0)];
             row.i64("FragmentSquareSum").unwrap_or(0) == threshold
                 && (pair == types || pair == [types[1], types[0]])
-        })
-        .ok_or_else(|| RuleError::bad_request("这两缕思绪无法解读"))?;
+        }).or_bad_request("这两缕思绪无法解读")?;
     let recipe = row
         .str("OverrideRecipeId")
         .filter(|id| !id.is_empty())
@@ -723,9 +711,7 @@ pub fn alchemy(
     }
     if leave {
         crate::ext::ext_remove(state, &["rlv2", "run", "sarkaz", "philosophyBlocked"])?;
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::bad_request("缺少萨卡兹主题数据"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
         let mut player = current["player"].clone();
         let event = player["pending"]
             .as_array_mut()
@@ -759,9 +745,7 @@ pub fn alchemy(
     let [first, second] = indices else {
         return Err(RuleError::bad_request("解读需要两缕思绪"));
     };
-    if first == second {
-        return Err(RuleError::bad_request("请选择两缕不同的思绪实例"));
-    }
+    RuleError::reject_if(first == second, "请选择两缕不同的思绪实例")?;
     let slots = [active(&current, first)?, active(&current, second)?];
     let event = next_event_index(state)?;
     let mut rng = SeededRng::new(seed(
@@ -805,12 +789,8 @@ pub fn alchemy_reward(
         .ok()
         .and_then(|index| {
             current["player"]["pending"][0]["content"]["alchemyReward"]["items"].get(index)
-        })
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("解读奖励序号无效"))?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::bad_request("缺少萨卡兹主题数据"))?;
+        }).cloned().or_bad_request("解读奖励序号无效")?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let mut player = current["player"].take();
     let pending = player["pending"].as_array_mut().expect("validated pending");
     pending.remove(0);
@@ -853,8 +833,7 @@ pub(in crate::rlv2) fn narrator(
         return Ok(None);
     }
     let id = predefined.unwrap_or_default();
-    let char_id = super::super::monthly::narrator(pkg, detail, id, now)
-        .ok_or_else(|| RuleError::bad_request("讲述者尚未开放"))?;
+    let char_id = super::super::monthly::narrator(pkg, detail, id, now).or_bad_request("讲述者尚未开放")?;
     let mut character = super::super::blackstream_opening::monthly_character(pkg, char_id)?;
     if let Some(template) = detail
         .list("MonthSquad")
@@ -873,12 +852,9 @@ pub(in crate::rlv2) fn finish_narrator(
     mut current: Value,
 ) -> Result<(), RuleError> {
     let path = ["rlv2", "run", "mappedCharacter"];
-    let character = crate::ext::ext_get(state, &path)
-        .ok_or_else(|| RuleError::bad_request("没有待加入的讲述者"))?;
+    let character = crate::ext::ext_get(state, &path).or_bad_request("没有待加入的讲述者")?;
     current["player"]["pending"]
-        .as_array_mut()
-        .filter(|pending| !pending.is_empty())
-        .ok_or_else(|| RuleError::bad_request("没有待确认的讲述者"))?
+        .as_array_mut().filter(|pending| !pending.is_empty()).or_bad_request("没有待确认的讲述者")?
         .remove(0);
     current["troop"]["chars"]["1"] = character;
     update_troop_weights(pkg, &mut current);
@@ -901,7 +877,7 @@ pub(in crate::rlv2) fn initialise(
     }
     let mut active = unlocked.cloned().unwrap_or_else(|| json!({}));
     let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
-    if let Some(details) = super::super::development::sarkaz_development(pkg) {
+    if let Some(details) = super::super::development::theme_data(pkg, THEME) {
         for index in 1..=3 {
             let id = format!("rogue_4_difficulty_{index}");
             let min = details
@@ -945,9 +921,7 @@ pub(in crate::rlv2) fn on_floor(
     floor: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题数据")?;
     super::super::sarkaz_relics::floor_rewards(state, pkg, &detail, current, player, floor, now)
 }
 

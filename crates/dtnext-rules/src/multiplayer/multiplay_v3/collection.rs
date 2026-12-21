@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
@@ -24,9 +25,7 @@ pub(super) fn set_squads(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let mode = string(args, "modeType")?;
-    if !season.data["MapModeDataDict"][mode].is_object() {
-        return Err(RuleError::bad_request("无效的促融共竞编队类型"));
-    }
+    RuleError::reject_if(!season.data["MapModeDataDict"][mode].is_object(), "无效的促融共竞编队类型")?;
     let prefer = list(args, "prefer")?;
     let backup = list(args, "backup")?;
     let constants = &season.data["ConstData"];
@@ -46,9 +45,7 @@ pub(super) fn set_squads(
         for slot in slots {
             let member = multiplay_squad::select(state, package, slot)?;
             let instance = member.instance;
-            if !seen.insert(instance) {
-                return Err(RuleError::bad_request("促融共竞编队包含重复干员"));
-            }
+            RuleError::reject_if(!seen.insert(instance), "促融共竞编队包含重复干员")?;
             let saved = previous.get(&instance);
             let mut selected = member.value;
             selected["innerInstId"] = json!(saved
@@ -121,9 +118,7 @@ pub(super) fn unlock_buff(
         .unwrap_or_default();
     if !ids.iter().any(|id| id == buff) {
         let balance = state.get_i64(&coin).unwrap_or(0);
-        if balance <= 0 {
-            return Err(RuleError::bad_request("促融共竞编队效果解锁次数不足"));
-        }
+        RuleError::reject_if(balance <= 0, "促融共竞编队效果解锁次数不足")?;
         ids.push(json!(buff));
         state.set_value(&unlock, json!(ids))?;
         state.set_i64(&coin, balance - 1)?;
@@ -149,10 +144,7 @@ pub(super) fn change_title(
         .unwrap_or_default();
     let mut placement = BTreeSet::new();
     for entry in selected {
-        let id = entry
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("无效的促融共竞称号"))?;
+        let id = entry.as_str().filter(|id| !id.is_empty()).or_bad_request("无效的促融共竞称号")?;
         let suffix = season.data["TitleDataDict"][id]["IsBack"]
             .as_bool()
             .unwrap_or(false);
@@ -176,9 +168,7 @@ pub(super) fn change_title(
 
 fn week_reward<'a>(season: &'a Season, week: &str, now: i64) -> Result<&'a Value, RuleError> {
     let reward = &season.data["PhotoWeeklyRewardDataDict"][week];
-    if !reward.is_object() || now < number(reward, "UnlockTime") {
-        return Err(RuleError::bad_request("促融共竞影集档期未开放"));
-    }
+    RuleError::reject_if(!reward.is_object() || now < number(reward, "UnlockTime"), "促融共竞影集档期未开放")?;
     Ok(reward)
 }
 
@@ -196,9 +186,7 @@ pub(super) fn change_photo(
 ) -> Result<Value, RuleError> {
     let week = string(args, "weekRewardId")?;
     let template = string(args, "templateId")?;
-    let photo = args["photoInstId"]
-        .as_str()
-        .ok_or_else(|| RuleError::bad_request("无效的促融共竞照片编号"))?;
+    let photo = args["photoInstId"].as_str().or_bad_request("无效的促融共竞照片编号")?;
     week_reward(season, week, now)?;
     let root = [
         "activity",
@@ -248,9 +236,7 @@ pub(super) fn commit_album(
         return Ok(json!({"items":items}));
     }
     let templates = season.data["PhotoTypeDataDict"]
-        .as_object()
-        .filter(|rows| !rows.is_empty())
-        .ok_or_else(|| RuleError::internal("缺少促融共竞照片样式"))?;
+        .as_object().filter(|rows| !rows.is_empty()).or_internal("缺少促融共竞照片样式")?;
     for template in templates.keys() {
         let photo = albums[week]["slot"][template]
             .as_str()
@@ -343,9 +329,7 @@ pub(super) fn send_like(
         Some(recorded) => recorded,
         None => recent_partner(state, &[EXT, id, MULTI_RECEIPT], args)?,
     };
-    if partner == uid {
-        return Err(RuleError::bad_request("不能为自己点赞"));
-    }
+    RuleError::reject_if(partner == uid, "不能为自己点赞")?;
     let path = [EXT, id, "sentLikes", &scene];
     if ext_get(state, &path).is_none() {
         ext_set(state, &path, json!(partner))?;

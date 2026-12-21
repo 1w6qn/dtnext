@@ -7,13 +7,12 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{dict, entry, fun_data, grant, stage_state};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const RANK_SIZE: usize = 20;
 
 fn stage_rewards(package: &Package, stage: &str) -> Result<Vec<RewardBundle>, RuleError> {
-    let record = dict(fun_data(package)?, "Stages", stage)
-        .ok_or_else(|| RuleError::internal("愚人节关卡定义缺失"))?;
+    let record = dict(fun_data(package)?, "Stages", stage).or_internal("愚人节关卡定义缺失")?;
     Ok(record
         .list("StageDropInfo")
         .map(|list| RewardBundle::from_list(package, list))
@@ -37,9 +36,7 @@ pub(super) fn finish(
         )),
         "act5fun" => act5(state, package, now, stage, report, complete, previous),
         "act7fun" => {
-            let data = fun_data(package)?
-                .table("Act7FunData")
-                .ok_or_else(|| RuleError::internal("缺少 Act7FunData"))?;
+            let data = fun_data(package)?.table("Act7FunData").or_internal("缺少 Act7FunData")?;
             let listed = data
                 .list("StageRewardList")
                 .is_some_and(|list| (0..list.len()).any(|i| list.str(i) == Some(stage)));
@@ -76,8 +73,7 @@ fn act3(
         .filter_map(|v| count(&v))
         .collect();
     let fixed = entry(fun_data(package)?, "ScoreDict", stage)
-        .and_then(|row| row.list("Value"))
-        .ok_or_else(|| RuleError::internal("狂弹要塞缺少关卡排行榜"))?;
+        .and_then(|row| row.list("Value")).or_internal("狂弹要塞缺少关卡排行榜")?;
     let fixed: Vec<_> = (0..fixed.len())
         .filter_map(|i| fixed.table(i)?.i64("PlayerScore"))
         .collect();
@@ -150,12 +146,8 @@ fn count(value: &Value) -> Option<i64> {
 fn bet_data(
     package: &Package,
 ) -> Result<(dtnext_data::Record<'_>, dtnext_data::Record<'_>), RuleError> {
-    let data = fun_data(package)?
-        .table("Act5FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act5FunData"))?;
-    let constants = data
-        .table("ConstData")
-        .ok_or_else(|| RuleError::internal("缺少竞猜常量"))?;
+    let data = fun_data(package)?.table("Act5FunData").or_internal("缺少 Act5FunData")?;
+    let constants = data.table("ConstData").or_internal("缺少竞猜常量")?;
     Ok((data, constants))
 }
 
@@ -165,9 +157,7 @@ pub(super) fn bet_unlocked(
     id: &str,
 ) -> Result<bool, RuleError> {
     let (_, constants) = bet_data(package)?;
-    let story = constants
-        .str("StoryStageId")
-        .ok_or_else(|| RuleError::internal("缺少投资教学关"))?;
+    let story = constants.str("StoryStageId").or_internal("缺少投资教学关")?;
     Ok(id == story
         || (constants.str("BetStageId") == Some(id) && stage_state(state, "act5fun", story) >= 3))
 }
@@ -183,19 +173,14 @@ fn act5(
 ) -> Result<(Value, i64), RuleError> {
     let (data, constants) = bet_data(package)?;
     let passed = complete >= 2;
-    let max_fund = constants
-        .i64("MaxFund")
-        .filter(|v| *v > 0)
-        .ok_or_else(|| RuleError::internal("缺少竞猜金额上限"))?;
+    let max_fund = constants.i64("MaxFund").filter(|v| *v > 0).or_internal("缺少竞猜金额上限")?;
     let is_bet = constants.str("BetStageId") == Some(stage);
     let rounds = constants
         .i64(if is_bet {
             "BetRoundNumber"
         } else {
             "StoryRoundNumber"
-        })
-        .filter(|v| *v > 0)
-        .ok_or_else(|| RuleError::internal("缺少竞猜回合数"))?;
+        }).filter(|v| *v > 0).or_internal("缺少竞猜回合数")?;
     let mut results = BTreeMap::new();
     let mut npc = serde_json::Map::new();
     let mut score = None;
@@ -205,35 +190,25 @@ fn act5(
             ["SIMPLE", "money", amount] => {
                 let amount = amount
                     .parse::<i64>()
-                    .ok()
-                    .filter(|n| (0..=max_fund).contains(n))
-                    .ok_or_else(|| RuleError::bad_request("非法竞猜金额"))?;
-                if score.replace(amount).is_some() {
-                    return Err(RuleError::bad_request("重复的最终竞猜金额"));
-                }
+                    .ok().filter(|n| (0..=max_fund).contains(n)).or_bad_request("非法竞猜金额")?;
+                RuleError::reject_if(score.replace(amount).is_some(), "重复的最终竞猜金额")?;
             }
             ["DETAILED", "player", round, outcome] if matches!(*outcome, "win" | "lose") => {
                 let index = round
                     .parse::<i64>()
-                    .ok()
-                    .filter(|i| (0..=rounds).contains(i))
-                    .ok_or_else(|| RuleError::bad_request("非法竞猜回合"))?;
-                if results.insert(index, *outcome == "win").is_some() {
-                    return Err(RuleError::bad_request("重复的竞猜回合"));
-                }
+                    .ok().filter(|i| (0..=rounds).contains(i)).or_bad_request("非法竞猜回合")?;
+                RuleError::reject_if(results.insert(index, *outcome == "win").is_some(), "重复的竞猜回合")?;
             }
             ["SIMPLE", id, "win"] if dict(data, "NpcData", id).is_some() => {
                 npc.insert(
                     (*id).to_owned(),
-                    json!(count(value).ok_or_else(|| RuleError::bad_request("非法 NPC 胜场"))?),
+                    json!(count(value).or_bad_request("非法 NPC 胜场")?),
                 );
             }
             _ => {}
         }
     }
-    if results.len() as i64 > rounds {
-        return Err(RuleError::bad_request("竞猜回合数越界"));
-    }
+    RuleError::reject_if(results.len() as i64 > rounds, "竞猜回合数越界")?;
     let score = match score {
         Some(score) => score,
         None if passed => return Err(RuleError::bad_request("战报缺少最终竞猜金额")),
@@ -264,9 +239,7 @@ fn act5(
         state.set_i64(&["aprilFool", "act5fun", "highScore"], score)?;
     }
     let complete = if passed && is_bet {
-        let minimum = constants
-            .i64("MinFundDrop")
-            .ok_or_else(|| RuleError::internal("缺少竞猜领奖门槛"))?;
+        let minimum = constants.i64("MinFundDrop").or_internal("缺少竞猜领奖门槛")?;
         if score >= minimum {
             3
         } else {

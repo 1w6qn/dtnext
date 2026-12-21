@@ -7,7 +7,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::{dict, fun_data, grant, integer, text};
 
@@ -20,14 +20,11 @@ const MAX_MATERIALS: usize = 1024;
 const FANS_PER_LIVE: i64 = 351;
 
 fn data(pkg: &Package) -> Result<Record<'_>, RuleError> {
-    fun_data(pkg)?
-        .table("Act4FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act4FunData"))
+    fun_data(pkg)?.table("Act4FunData").or_internal("缺少 Act4FunData")
 }
 
 fn constant<'a>(data: Record<'a>) -> Result<Record<'a>, RuleError> {
-    data.table("Constant")
-        .ok_or_else(|| RuleError::internal("缺少 Act4FunData.Constant"))
+    data.table("Constant").or_internal("缺少 Act4FunData.Constant")
 }
 
 fn entries<'a>(record: Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
@@ -166,11 +163,8 @@ fn normal_material(
 ) -> Result<Value, RuleError> {
     let (id, normal) = entries(data, "NormalMatDict")
         .into_iter()
-        .find(|(_, item)| item.str("StageId") == Some(stage_id))
-        .ok_or_else(|| RuleError::internal("关卡缺少普通直播素材"))?;
-    let effects = normal
-        .list("EffectInfos")
-        .ok_or_else(|| RuleError::internal("普通直播素材缺少属性"))?;
+        .find(|(_, item)| item.str("StageId") == Some(stage_id)).or_internal("关卡缺少普通直播素材")?;
+    let effects = normal.list("EffectInfos").or_internal("普通直播素材缺少属性")?;
     // 以 Act4funLivePageDlg 的客户端样例近似未知分布，固定用战斗和素材实例编号抽取。
     let roll = dtnext_rules_core::random::seeded_stage_drop(battle_id, stage_id, inst_id as usize);
     let direction = (roll & 1) as i64;
@@ -185,9 +179,7 @@ fn normal_material(
         .filter_map(|i| effects.table(i))
         .map(|entry| entry.i64("Key").unwrap_or(0))
         .filter(|key| matches!(*key, 0 | 1));
-    let fallback = signs
-        .next()
-        .ok_or_else(|| RuleError::internal("未知的普通素材属性映射"))?;
+    let fallback = signs.next().or_internal("未知的普通素材属性映射")?;
     let sign = if fallback == direction || signs.any(|key| key == direction) {
         direction
     } else {
@@ -209,9 +201,7 @@ fn materials_from_report(
     let Some(extra) = extra.filter(|value| !value.is_null()) else {
         return Ok(Vec::new());
     };
-    let extra = extra
-        .as_object()
-        .ok_or_else(|| RuleError::bad_request("extraBattleInfo 必须为对象"))?;
+    let extra = extra.as_object().or_bad_request("extraBattleInfo 必须为对象")?;
     let specials = entries(data, "SpMatDict");
     let mut logs = extra
         .iter()
@@ -225,13 +215,9 @@ fn materials_from_report(
             return Err(RuleError::bad_request("未知的直播素材日志格式"));
         }
         let count = count
-            .as_u64()
-            .filter(|count| *count <= MAX_MATERIALS as u64)
-            .ok_or_else(|| RuleError::bad_request("非法直播素材计数"))?
+            .as_u64().filter(|count| *count <= MAX_MATERIALS as u64).or_bad_request("非法直播素材计数")?
             as usize;
-        if materials.len().saturating_add(count) > MAX_MATERIALS {
-            return Err(RuleError::bad_request("直播素材过多"));
-        }
+        RuleError::reject_if(materials.len().saturating_add(count) > MAX_MATERIALS, "直播素材过多")?;
         for _ in 0..count {
             let inst_id = materials.len() as i64 + 1;
             let material = if fields[1] == "normal_event" {
@@ -242,8 +228,7 @@ fn materials_from_report(
                     .find(|(_, item)| {
                         item.str("StageId") == Some(stage_id)
                             && item.str("SpLiveEveId") == Some(fields[1])
-                    })
-                    .ok_or_else(|| RuleError::bad_request("直播素材事件不属于本关卡"))?;
+                    }).or_bad_request("直播素材事件不属于本关卡")?;
                 json!({"instId": inst_id, "materialId": id, "materialType": 1, "normalEffect": null})
             };
             materials.push(material);
@@ -306,9 +291,7 @@ fn effect(data: Record<'_>, effect_id: &str) -> Result<[i64; 3], RuleError> {
     let mut result = [0; 3];
     if let Some(params) = effect.list("EffectParams") {
         for index in 0..params.len() {
-            let entry = params
-                .table(index)
-                .ok_or_else(|| RuleError::internal("无效直播效果表"))?;
+            let entry = params.table(index).or_internal("无效直播效果表")?;
             if let Some(index) = VALUE_IDS
                 .iter()
                 .position(|id| entry.str("Key") == Some(*id))
@@ -324,30 +307,23 @@ fn material_effect(data: Record<'_>, material: &Value) -> Result<[i64; 3], RuleE
     let id = text(material, "materialId")?;
     if integer(material, "materialType")? == 1 {
         let info =
-            dict(data, "SpMatDict", id).ok_or_else(|| RuleError::internal("特殊素材配置缺失"))?;
+            dict(data, "SpMatDict", id).or_internal("特殊素材配置缺失")?;
         return effect(data, info.str("ValueEffectId").unwrap_or(""));
     }
     let info =
-        dict(data, "NormalMatDict", id).ok_or_else(|| RuleError::internal("普通素材配置缺失"))?;
-    let normal = material
-        .get("normalEffect")
-        .ok_or_else(|| RuleError::internal("普通素材效果缺失"))?;
+        dict(data, "NormalMatDict", id).or_internal("普通素材配置缺失")?;
+    let normal = material.get("normalEffect").or_internal("普通素材效果缺失")?;
     let sign = match normal.get("sign").and_then(Value::as_i64) {
         Some(sign @ (0 | 1)) => sign,
         _ => return Err(RuleError::internal("普通素材属性无效")),
     };
-    let effects = info
-        .list("EffectInfos")
-        .ok_or_else(|| RuleError::internal("普通素材属性表缺失"))?;
+    let effects = info.list("EffectInfos").or_internal("普通素材属性表缺失")?;
     let effect = (0..effects.len())
         .filter_map(|i| effects.table(i))
         .find(|item| item.i64("Key").unwrap_or(0) == sign)
-        .and_then(|item| item.table("Value"))
-        .ok_or_else(|| RuleError::internal("普通素材效果映射缺失"))?;
+        .and_then(|item| item.table("Value")).or_internal("普通素材效果映射缺失")?;
     let index = VALUE_IDS
-        .iter()
-        .position(|id| effect.str("ValueId") == Some(*id))
-        .ok_or_else(|| RuleError::internal("未知直播属性"))?;
+        .iter().position(|id| effect.str("ValueId") == Some(*id)).or_internal("未知直播属性")?;
     let mut result = [0; 3];
     result[index] = integer(normal, "addon")?;
     Ok(result)
@@ -355,9 +331,7 @@ fn material_effect(data: Record<'_>, material: &Value) -> Result<[i64; 3], RuleE
 
 fn apply_effect(values: &mut [i64; 3], delta: [i64; 3]) -> Result<(), RuleError> {
     for index in 0..3 {
-        values[index] = values[index]
-            .checked_add(delta[index])
-            .ok_or_else(|| RuleError::bad_request("直播属性溢出"))?;
+        values[index] = values[index].checked_add(delta[index]).or_bad_request("直播属性溢出")?;
     }
     Ok(())
 }
@@ -376,12 +350,8 @@ fn break_ending(
         } else {
             continue;
         };
-        let info = dict(data, "LiveValueInfoDict", id)
-            .ok_or_else(|| RuleError::internal("直播属性配置缺失"))?;
-        let ending = info
-            .str(field)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| RuleError::internal("直播结局配置缺失"))?;
+        let info = dict(data, "LiveValueInfoDict", id).or_internal("直播属性配置缺失")?;
+        let ending = info.str(field).filter(|s| !s.is_empty()).or_internal("直播结局配置缺失")?;
         return Ok(Some(ending.to_string()));
     }
     Ok(None)
@@ -390,10 +360,7 @@ fn break_ending(
 fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<Value, RuleError> {
     let data = data(pkg)?;
     let live_id = text(args, "liveId")?;
-    let process = args
-        .get("process")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("process 必须为数组"))?;
+    let process = args.get("process").and_then(Value::as_array).or_bad_request("process 必须为数组")?;
     // 客户端遇到连接异常会重发同一场直播的结算请求。
     if let Some(last) = state.get(&LAST_SETTLED).filter(|last| {
         last.get("liveId").and_then(Value::as_str) == Some(live_id)
@@ -401,26 +368,15 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
     }) {
         return Ok(json!({"ending": text(&last, "ending")?}));
     }
-    let pending = state
-        .get(&PENDING)
-        .ok_or_else(|| RuleError::bad_request("没有待结算的直播"))?;
-    if pending.get("liveId").and_then(Value::as_str) != Some(live_id) {
-        return Err(RuleError::bad_request("直播凭证不匹配"));
-    }
+    let pending = state.get(&PENDING).or_bad_request("没有待结算的直播")?;
+    RuleError::reject_if(pending.get("liveId").and_then(Value::as_str) != Some(live_id), "直播凭证不匹配")?;
     let stage = text(&pending, "stageId")?;
-    let materials = pending
-        .get("materials")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::internal("直播素材状态损坏"))?;
+    let materials = pending.get("materials").and_then(Value::as_array).or_internal("直播素材状态损坏")?;
     let constants = constant(data)?;
     let max_turn = constants
-        .i64("LiveTurnUpperLimit")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("直播回合上限无效"))? as usize;
+        .i64("LiveTurnUpperLimit").filter(|value| *value > 0).or_internal("直播回合上限无效")? as usize;
     let limit = constants
-        .i64("LiveValueAbsLimit")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("直播属性上限无效"))?;
+        .i64("LiveValueAbsLimit").filter(|value| *value > 0).or_internal("直播属性上限无效")?;
     if process.is_empty() || process.len() > max_turn || process.len() > materials.len() {
         return Err(RuleError::bad_request("直播回合数无效"));
     }
@@ -438,16 +394,10 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         .count();
     let mut ending = None;
     for turn in process {
-        if ending.is_some() {
-            return Err(RuleError::bad_request("直播结束后仍有回合"));
-        }
+        RuleError::reject_if(ending.is_some(), "直播结束后仍有回合")?;
         let inst = integer(turn, "instId")?;
-        if !used.insert(inst) {
-            return Err(RuleError::bad_request("直播素材重复使用"));
-        }
-        let material = material_map
-            .get(&inst)
-            .ok_or_else(|| RuleError::bad_request("直播素材不属于本场"))?;
+        RuleError::reject_if(!used.insert(inst), "直播素材重复使用")?;
+        let material = material_map.get(&inst).or_bad_request("直播素材不属于本场")?;
         let material_id = text(material, "materialId")?;
         let related = dict(data, "SpMatDict", material_id)
             .and_then(|mat| mat.str("AccordingSuperChatId"))
@@ -459,20 +409,14 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         apply_effect(&mut values, material_effect(data, material)?)?;
         ending = break_ending(data, values, limit)?;
         if let Some(sc) = turn.get("sc").filter(|v| !v.is_null()) {
-            let sc = sc
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::bad_request("sc 必须为非空字符串"))?;
-            let info = dict(data, "SuperChatInfoDict", sc)
-                .ok_or_else(|| RuleError::bad_request("未知 SuperChat"))?;
+            let sc = sc.as_str().filter(|id| !id.is_empty()).or_bad_request("sc 必须为非空字符串")?;
+            let info = dict(data, "SuperChatInfoDict", sc).or_bad_request("未知 SuperChat")?;
             let chat_type = info.i64("ChatType").unwrap_or(0);
             let valid = match related {
                 Some(id) => chat_type == 1 && sc == id,
                 None => chat_type == 0 && rolled_draws <= rolled_count && used_rolled.insert(sc),
             };
-            if !valid {
-                return Err(RuleError::bad_request("SuperChat 与素材不匹配"));
-            }
+            RuleError::reject_if(!valid, "SuperChat 与素材不匹配")?;
             // Lua 先判照片是否越界，再决定是否执行已点选的 SC。
             if ending.is_none() {
                 apply_effect(
@@ -488,38 +432,27 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         None if process.len() == max_turn => entries(data, "EndingDict")
             .into_iter()
             .find(|(_, info)| info.bool("IsGoodEnding").unwrap_or(false))
-            .map(|(id, _)| id)
-            .ok_or_else(|| RuleError::internal("缺少正常直播结局"))?,
+            .map(|(id, _)| id).or_internal("缺少正常直播结局")?,
         // 3–7 张照片全部用完且无属性越界时，客户端直接下播。
         None if process.len() == materials.len() => {
             return Err(RuleError::bad_request("素材耗尽时直播未完播"));
         }
         None => return Err(RuleError::bad_request("直播未达到结束条件")),
     };
-    let ending_data = dict(data, "EndingDict", &ending)
-        .ok_or_else(|| RuleError::internal("未知直播结局"))?;
+    let ending_data = dict(data, "EndingDict", &ending).or_internal("未知直播结局")?;
     let first_good = ending_data.bool("IsGoodEnding") == Some(true)
         && !entries(data, "EndingDict").into_iter().any(|(id, entry)| {
             entry.bool("IsGoodEnding") == Some(true)
                 && state.get_i64(&[USER[0], USER[1], "liveEndings", &id]).unwrap_or(0) > 0
         });
     let posts = state
-        .get_i64(&[USER[0], USER[1], "posts"])
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::bad_request("直播次数溢出"))?;
+        .get_i64(&[USER[0], USER[1], "posts"]).unwrap_or(0).checked_add(1).or_bad_request("直播次数溢出")?;
     let times_path = [USER[0], USER[1], "stages", stage, "liveTimes"];
     let times = state
-        .get_i64(&times_path)
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::bad_request("关卡直播次数溢出"))?;
+        .get_i64(&times_path).unwrap_or(0).checked_add(1).or_bad_request("关卡直播次数溢出")?;
     let ending_path = [USER[0], USER[1], "liveEndings", &ending];
     let ending_times = state
-        .get_i64(&ending_path)
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::bad_request("直播结局次数溢出"))?;
+        .get_i64(&ending_path).unwrap_or(0).checked_add(1).or_bad_request("直播结局次数溢出")?;
     let fans_path = [USER[0], USER[1], "fans"];
     let fans = state
         .get_i64(&fans_path)
@@ -570,9 +503,7 @@ fn recv_mission(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Valu
         {
             continue;
         }
-        let list = mission
-            .list("Rewards")
-            .ok_or_else(|| RuleError::internal("主播 U 任务缺少奖励表"))?;
+        let list = mission.list("Rewards").or_internal("主播 U 任务缺少奖励表")?;
         rewards.extend(RewardBundle::from_list(pkg, list));
         collected.push(id);
     }

@@ -5,7 +5,7 @@ use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
 use super::{ORIGINAL, RERUN, TYPE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const DETAIL: &str = "TypeAct13SideData";
 
@@ -84,7 +84,7 @@ pub(super) fn open_window(package: &Package, id: &str) -> Option<(i64, i64, i64)
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let (start, end, _) =
-        open_window(package, id).ok_or_else(|| RuleError::bad_request("未知的长夜临光活动"))?;
+        open_window(package, id).or_bad_request("未知的长夜临光活动")?;
     let root = package
         .root_record(TABLE, CLASS)
         .ok_or_else(|| missing(TABLE))?;

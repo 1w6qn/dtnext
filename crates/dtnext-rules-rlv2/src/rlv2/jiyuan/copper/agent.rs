@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 const BAND: &str = "rogue_5_band_24";
@@ -170,11 +171,9 @@ pub(super) fn reroll_coins(
     rng: &mut SeededRng,
     now: i64,
 ) -> Result<Vec<String>, RuleError> {
-    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
-    let bag = current["module"]["copper"]["bag"]
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("界园钱盒缺失"))?;
+    let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("界园钱盒缺失")?;
     let mut gained = Vec::with_capacity(bag.len());
     let mut lost = Vec::with_capacity(bag.len());
     for coin in bag.values_mut() {
@@ -185,7 +184,7 @@ pub(super) fn reroll_coins(
             coin["id"].as_str().unwrap_or_default(),
             rng,
         )
-        .ok_or_else(|| RuleError::internal("代理人事件缺少通宝候选"))?;
+        .or_internal("代理人事件缺少通宝候选")?;
         lost.push(std::mem::replace(coin, coin_instance(pkg, &coins[id], id, now)));
         gained.push(id);
     }

@@ -9,7 +9,7 @@ use crate::grant::grant_activity_rewards;
 use super::{
     activity_state, detail, detail_entries, game_day_key, granted_json, reward_from_record, write_activity,
 };
-use crate::{random::next_f64, RewardBundle, RuleError};
+use crate::{random::next_f64, RewardBundle, RuleError, RuleOptionExt};
 
 const KIND: &str = "FLOAT_PARADE";
 
@@ -101,8 +101,7 @@ fn draw_reward<'a>(
     let pool = content.list("RewardPools")
         .and_then(|rows| rows.find_by_str("Key", group))
         .and_then(|entry| entry.list("Value"))
-        .filter(|pool| !pool.is_empty())
-        .ok_or_else(|| RuleError::internal("洽谈会签约奖励池缺失"))?;
+        .filter(|pool| !pool.is_empty()).or_internal("洽谈会签约奖励池缺失")?;
     let mut outcomes = BTreeMap::new();
     for index in 0..pool.len() {
         let Some((event_id, reward)) = pool
@@ -145,22 +144,17 @@ fn sponsorship(
     daily: Record<'_>,
     group: &str,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    let group = content.dict_record("GroupInfos", group)
-        .ok_or_else(|| RuleError::internal("洽谈会缺少行业配置"))?;
+    let group = content.dict_record("GroupInfos", group).or_internal("洽谈会缺少行业配置")?;
     if group.i64("ExtRewardDay") != Some(day + 1) {
         return Ok(Vec::new());
     }
     let first = group
-        .i64("StartDay")
-        .filter(|first| (1..=day + 1).contains(first))
-        .ok_or_else(|| RuleError::internal("洽谈会行业起始日无效"))?
+        .i64("StartDay").filter(|first| (1..=day + 1).contains(first)).or_internal("洽谈会行业起始日无效")?
         - 1;
     if !(first..day).all(|prior| state.contains(&day_path(id, &prior.to_string()))) {
         return Ok(Vec::new());
     }
-    let reward = daily
-        .table("ExtReward")
-        .ok_or_else(|| RuleError::internal("洽谈会缺少行业赞助奖励"))?;
+    let reward = daily.table("ExtReward").or_internal("洽谈会缺少行业赞助奖励")?;
     Ok(vec![reward_from_record(package, reward)?])
 }
 
@@ -172,18 +166,15 @@ pub(super) fn raffle(
     strategy: i64,
     seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
-    let basic = verified_basic(package, id, KIND).ok_or_else(|| RuleError::bad_request("未知产业合作洽谈会"))?;
-    let day = today(basic, now).ok_or_else(|| RuleError::bad_request("产业合作洽谈会当前未开放"))?;
+    let basic = verified_basic(package, id, KIND).or_bad_request("未知产业合作洽谈会")?;
+    let day = today(basic, now).or_bad_request("产业合作洽谈会当前未开放")?;
     let content = detail(package, "FloatParadeData", id)
         .ok_or_else(|| RuleError::internal(format!("洽谈会 {id} 缺少活动配置")))?;
     let daily = schedule(content, id, day)?;
-    let tactics = content
-        .list("TacticList")
-        .ok_or_else(|| RuleError::internal("洽谈会缺少谈判策略配置"))?;
+    let tactics = content.list("TacticList").or_internal("洽谈会缺少谈判策略配置")?;
     let tactic = (0..tactics.len())
         .filter_map(|index| tactics.table(index))
-        .find(|row| row.i64("Id") == Some(strategy))
-        .ok_or_else(|| RuleError::bad_request("未知谈判策略"))?;
+        .find(|row| row.i64("Id") == Some(strategy)).or_bad_request("未知谈判策略")?;
     let mut activity = advance_day(state, id, day)?;
     let day_key = day.to_string();
     let receipt_path = day_path(id, &day_key);
@@ -201,9 +192,7 @@ pub(super) fn raffle(
     {
         return Err(RuleError::bad_request("当前无法洽谈"));
     }
-    let group = daily
-        .str("EventGroupId")
-        .ok_or_else(|| RuleError::internal("洽谈会当日日程缺少行业"))?;
+    let group = daily.str("EventGroupId").or_internal("洽谈会当日日程缺少行业")?;
     let (event_id, reward) = draw_reward(package, content, group, tactic, seed)?;
     let extra = sponsorship(state, package, id, day, content, daily, group)?;
     let awards = grant_activity_rewards(state, package, now, id, &[reward], None)?;

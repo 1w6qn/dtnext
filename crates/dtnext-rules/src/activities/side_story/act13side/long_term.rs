@@ -8,7 +8,7 @@ use super::{
     give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, RERUN,
 };
 use dtnext_rules_core::mission::{ACTIVITY_MISSION_TYPE, state_of, progress_entries, write_mission_node};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 fn daily_commits(state: &mut PlayerState, activity: &Activity) -> i64 {
     state
@@ -109,11 +109,8 @@ pub(super) fn commit(
 ) -> Result<Value, RuleError> {
     let mission = activity
         .long_missions
-        .get(id)
-        .ok_or_else(|| RuleError::bad_request("未知的长期事务"))?;
-    if !claimable(state, activity, now, id, mission) {
-        return Err(RuleError::bad_request("长期事务尚未完成或已提交"));
-    }
+        .get(id).or_bad_request("未知的长期事务")?;
+    RuleError::reject_if(!claimable(state, activity, now, id, mission), "长期事务尚未完成或已提交")?;
     let (items, change) = claim(state, package, activity, now, id, mission)?;
     after_claim(state, activity, now)?;
     Ok(json!({"items": items, "prestige": {"orgId": mission.org_id, "change": change}}))
@@ -128,8 +125,7 @@ pub(super) fn commit_group(
 ) -> Result<Value, RuleError> {
     let ids = activity
         .long_groups
-        .get(group_id)
-        .ok_or_else(|| RuleError::bad_request("未知的长期事务组"))?;
+        .get(group_id).or_bad_request("未知的长期事务组")?;
     let mut items = Vec::new();
     let mut each = Vec::new();
     let mut group_change: Option<[i64; 2]> = None;
@@ -148,7 +144,7 @@ pub(super) fn commit_group(
             change[1],
         ]);
     }
-    let change = group_change.ok_or_else(|| RuleError::bad_request("该组没有可提交的长期事务"))?;
+    let change = group_change.or_bad_request("该组没有可提交的长期事务")?;
     after_claim(state, activity, now)?;
     Ok(json!({"items": items, "prestige": {"orgId": org_id, "change": change}, "each": each}))
 }

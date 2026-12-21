@@ -4,7 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
 
@@ -23,8 +23,7 @@ pub enum NameCardKind {
 fn card_data(package: &Package) -> Result<Record<'_>, RuleError> {
     package
         .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
-        .and_then(|root| root.table("NameCardV2Data"))
-        .ok_or_else(|| RuleError::internal("内容包缺少名片配置"))
+        .and_then(|root| root.table("NameCardV2Data")).or_internal("内容包缺少名片配置")
 }
 
 fn card_entry<'a>(data: Record<'a>, kind: NameCardKind, id: &str) -> Option<Record<'a>> {
@@ -140,7 +139,7 @@ pub fn edit_name_card(
     let Some(content) = content.as_object() else {
         return Ok(false);
     };
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验名片"))?;
+    let package = package.or_internal("内容包未加载，无法校验名片")?;
     let data = card_data(package)?;
     let mut style = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
     if !style.is_object() {
@@ -154,11 +153,8 @@ pub fn edit_name_card(
         let limit = data
             .table("Consts")
             .and_then(|constants| constants.i64("RemovableModuleMaxCount"))
-            .and_then(|limit| usize::try_from(limit).ok())
-            .ok_or_else(|| RuleError::internal("名片组件数量上限无效"))?;
-        if components.len() > limit {
-            return Err(RuleError::bad_request("名片组件数量超过上限"));
-        }
+            .and_then(|limit| usize::try_from(limit).ok()).or_internal("名片组件数量上限无效")?;
+        RuleError::reject_if(components.len() > limit, "名片组件数量超过上限")?;
         let mut seen = HashSet::with_capacity(components.len());
         for component in components {
             let Some(id) = component.as_str() else {
@@ -191,12 +187,8 @@ pub fn edit_name_card(
                 return Ok(false);
             };
             let count = skin_data
-                .i64("SkinTmplCnt")
-                .filter(|count| *count > 0)
-                .ok_or_else(|| RuleError::internal("名片皮肤模板数量无效"))?;
-            if template < 0 || template >= count {
-                return Err(RuleError::bad_request("名片皮肤模板编号超出范围"));
-            }
+                .i64("SkinTmplCnt").filter(|count| *count > 0).or_internal("名片皮肤模板数量无效")?;
+            RuleError::reject_if(template < 0 || template >= count, "名片皮肤模板编号超出范围")?;
             let skin = object_field(style.as_object_mut().expect("style object checked"), "skin")?;
             let templates = object_field(skin, "tmpl")?;
             templates.insert(id.to_string(), json!(template));

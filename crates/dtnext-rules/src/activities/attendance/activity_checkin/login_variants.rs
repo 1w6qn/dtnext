@@ -9,7 +9,7 @@ use super::{
     response_field, write_activity,
 };
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
-use crate::{RuleError, random};
+use crate::{RuleError, RuleOptionExt, random};
 
 const PRAY: &str = "PRAY_ONLY";
 const UNIQUE: &str = "UNIQUE_ONLY";
@@ -36,9 +36,7 @@ fn pray_state(
 ) -> Result<Map<String, Value>, RuleError> {
     let mut activity = activity_state(state, PRAY, activity_id)?;
     let last_ts = pray_counter(&activity, "lastTs", -1)?;
-    if last_ts > now {
-        return Err(RuleError::bad_request("当前时间早于上次祈愿"));
-    }
+    RuleError::reject_if(last_ts > now, "当前时间早于上次祈愿")?;
 
     let day = game_day_key(now);
     let last_day = game_day_key(last_ts);
@@ -93,13 +91,12 @@ fn pray_choices(
     slot_count: i64,
 ) -> Result<Vec<i64>, RuleError> {
     let choices = choices
-        .filter(|choices| choices.len() == daily)
-        .ok_or_else(|| RuleError::bad_request("prayArray 必须用尽当日选签次数"))?;
+        .filter(|choices| choices.len() == daily).or_bad_request("prayArray 必须用尽当日选签次数")?;
     let mut indices = Vec::with_capacity(daily);
     for choice in choices {
         let index = choice
             .filter(|index| (0..slot_count).contains(index) && !indices.contains(index))
-            .ok_or_else(|| RuleError::bad_request("prayArray 必须使用互不重复的有效零基索引"))?;
+            .or_bad_request("prayArray 必须使用互不重复的有效零基索引")?;
         indices.push(index);
     }
     Ok(indices)
@@ -120,19 +117,16 @@ pub(super) fn pray_claim(
         .get("slotCount")
         .and_then(Value::as_i64)
         .or_else(|| config.get("poolCount").and_then(Value::as_i64))
-        .filter(|count| *count > PRAY_DAILY as i64)
-        .ok_or_else(|| RuleError::internal("祈愿配置缺少有效签位数"))?;
+        .filter(|count| *count > PRAY_DAILY as i64).or_internal("祈愿配置缺少有效签位数")?;
     let mut activity = pray_state(state, activity_id, now)?;
     let daily = activity["prayDaily"]
         .as_u64()
         .filter(|daily| (PRAY_DAILY as u64..=PRAY_DAILY as u64 + 1).contains(daily))
-        .ok_or_else(|| RuleError::internal("祈愿当日选签次数无效"))? as usize;
+        .or_internal("祈愿当日选签次数无效")? as usize;
     let choices = pray_choices(pray_array, daily, slot_count)?;
     if activity["praying"].as_i64() == Some(1) || activity["praying"].as_bool() == Some(true) {
         let count = activity["prayMax"]
-            .as_i64()
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::internal("已领取祈愿缺少奖励数量"))?;
+            .as_i64().filter(|count| *count > 0).or_internal("已领取祈愿缺少奖励数量")?;
         return Ok(response_field("rewards", &[orundum_receipt(count)]));
     }
     let pray_count = pray_counter(&activity, "prayCount", 0)?;
@@ -235,9 +229,7 @@ pub(super) fn unique_claim(
     activity_window(package, activity_id, now)?;
     let path = ["activity", UNIQUE, activity_id, "reward"];
     if let Some(marker) = state.get(&path) {
-        let marker = marker
-            .as_i64()
-            .ok_or_else(|| RuleError::internal("唯一登录奖励领取标记无效"))?;
+        let marker = marker.as_i64().or_internal("唯一登录奖励领取标记无效")?;
         if marker == 0 {
             return Ok(response_field("reward", &[]));
         }
@@ -245,9 +237,7 @@ pub(super) fn unique_claim(
     let config = require_dyn_act_config(package, activity_id)?;
     let rows = config
         .get("itemList")
-        .and_then(Value::as_array)
-        .filter(|rows| !rows.is_empty())
-        .ok_or_else(|| RuleError::internal("唯一登录缺少奖励配置"))?;
+        .and_then(Value::as_array).filter(|rows| !rows.is_empty()).or_internal("唯一登录缺少奖励配置")?;
     let configured_items = rows
         .iter()
         .map(|row| row.get("rewardItem").cloned().unwrap_or(Value::Null))

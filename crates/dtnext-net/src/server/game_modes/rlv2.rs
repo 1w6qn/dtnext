@@ -6,19 +6,13 @@ use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, assist, bad_request};
 
 crate::bindings::player_commands! {
-    create_game(req: request::RoguelikeTopicCreateGameRequest) => Rlv2Command::CreateGame {
-        theme: req.theme,
-        mode: req.mode,
-        mode_grade: req.mode_grade,
-        predefined_id: req.predefined_id,
-        activity_id: req.activity_id,
-    };
-    choose_initial_relic(req: request::RoguelikeSelectInitialRelicRequest) =>
-        Rlv2Command::ChooseInitialRelic { select: req.select };
-    choose_initial_explore_tool(req: request::RoguelikeSelectInitialExploreToolRequest) =>
-        Rlv2Command::ChooseInitialExploreTool { select: req.select };
-    choose_initial_recruit_set(req: request::RoguelikeSelectInitialRecruitSetRequest) =>
-        Rlv2Command::ChooseInitialRecruitSet { select: req.select };
+    create_game(request::RoguelikeTopicCreateGameRequest =>
+        Rlv2Command::CreateGame { theme, mode, mode_grade, predefined_id, activity_id });
+    choose_initial_relic(request::RoguelikeSelectInitialRelicRequest => Rlv2Command::ChooseInitialRelic { select });
+    choose_initial_explore_tool(request::RoguelikeSelectInitialExploreToolRequest =>
+        Rlv2Command::ChooseInitialExploreTool { select });
+    choose_initial_recruit_set(request::RoguelikeSelectInitialRecruitSetRequest =>
+        Rlv2Command::ChooseInitialRecruitSet { select });
     give_up_game(_: request::RoguelikeTopicGiveUpGameRequest) => Rlv2Command::GiveUpGame;
     finish_event(_: request::RoguelikeFinishEventRequest) => Rlv2Command::FinishEvent;
     confirm_predict(_: request::RoguelikeConfirmPredictRequest) => Rlv2Command::ConfirmPredict;
@@ -45,34 +39,19 @@ crate::bindings::player_commands! {
         Rlv2Command::NodeMission(NodeMissionAction::GiveUp);
     node_mission_close_tip(_: request::RoguelikeReadMissionTipRequest) =>
         Rlv2Command::NodeMission(NodeMissionAction::CloseTip);
-    set_pinned(req: request::RoguelikePinTopicRequest) => Rlv2Command::SetPinned { id: req.id };
-    move_and_battle_start(req: request::RoguelikeStartBattleRequest) => Rlv2Command::MoveAndBattleStart {
-        to: req.to,
-        stage_id: req.stage_id,
-        squad: req.squad,
-    };
-    move_to(req: request::RoguelikeMoveToRequest) => Rlv2Command::MoveTo { to: req.to };
-    select_choice(req: request::RoguelikeSelectChoiceRequest) =>
-        Rlv2Command::SelectChoice { choice: req.choice };
-    active_recruit_ticket(req: request::Rlv2ActivateTicketRequest) =>
-        Rlv2Command::ActiveRecruitTicket { id: req.id };
-    recruit_char(req: request::Rlv2RecruitCharRequest) => Rlv2Command::RecruitChar {
-        ticket_index: req.ticket_index,
-        option_id: req.option_id,
-    };
-    close_recruit_ticket(req: request::RoguelikeCloseTicketRequest) =>
-        Rlv2Command::CloseRecruitTicket { id: req.id };
-    recruit_assist_char(req: request::RoguelikeRecruitAssistCharRequest) => Rlv2Command::RecruitAssistChar {
-        ticket_index: req.ticket_index,
-        profession: req.profession,
-        assist_uid: req.assist_uid,
-        assist_char_id: req.assist_char_id,
-    };
-    stash_recruit_ticket(req: request::RoguelikeStashTicketRequest) =>
-        Rlv2Command::StashRecruitTicket { index: req.index };
-    use_stashed_ticket(req: request::RoguelikeStashedTicketUseRequest) =>
-        Rlv2Command::UseStashedTicket { id: req.id };
-    dice_choice(req: request::RoguelikeDiceChoiceRequest) => Rlv2Command::DiceChoice { choice: req.choice };
+    set_pinned(request::RoguelikePinTopicRequest => Rlv2Command::SetPinned { id });
+    move_and_battle_start(request::RoguelikeStartBattleRequest =>
+        Rlv2Command::MoveAndBattleStart { to, stage_id, squad });
+    move_to(request::RoguelikeMoveToRequest => Rlv2Command::MoveTo { to });
+    select_choice(request::RoguelikeSelectChoiceRequest => Rlv2Command::SelectChoice { choice });
+    active_recruit_ticket(request::Rlv2ActivateTicketRequest => Rlv2Command::ActiveRecruitTicket { id });
+    recruit_char(request::Rlv2RecruitCharRequest => Rlv2Command::RecruitChar { ticket_index, option_id });
+    close_recruit_ticket(request::RoguelikeCloseTicketRequest => Rlv2Command::CloseRecruitTicket { id });
+    recruit_assist_char(request::RoguelikeRecruitAssistCharRequest =>
+        Rlv2Command::RecruitAssistChar { ticket_index, profession, assist_uid, assist_char_id });
+    stash_recruit_ticket(request::RoguelikeStashTicketRequest => Rlv2Command::StashRecruitTicket { index });
+    use_stashed_ticket(request::RoguelikeStashedTicketUseRequest => Rlv2Command::UseStashedTicket { id });
+    dice_choice(request::RoguelikeDiceChoiceRequest => Rlv2Command::DiceChoice { choice });
     lose_fragment(req: request::RL04LoseFragmentRequest) => Rlv2Command::Sarkaz(Rlv2SarkazCommand::LoseFragment {
         fragment_index: req.fragment_index,
     });
@@ -97,23 +76,12 @@ crate::bindings::player_commands! {
     };
     confirm_expedition_return(_: request::RoguelikeExpedReturnRequest) =>
         Rlv2Command::ConfirmExpeditionReturn;
-    unlock_buff(req: request::RoguelikeTopicUnlockBuffRequest) => Rlv2Command::UnlockBuff {
-        theme: req.theme,
-        buff: req.buff,
-    };
-    refresh_month_mission(req: request::RoguelikeTopicRefreshMissionRequest) => Rlv2Command::RefreshMonthMission {
-        theme: req.theme,
-        index: req.index,
-    };
-    claim_samples(req: request::RoguelikeTopicBpGetRewardRequest) => Rlv2Command::ClaimSamples {
-        theme: req.theme,
-        rewards: req.rewards,
-    };
-    purchase_levels(req: request::RoguelikeTopicBattlePassPurchaseRequest) => Rlv2Command::PurchaseLevels {
-        theme: req.theme,
-        reward: req.reward,
-        cost: req.cost,
-    };
+    unlock_buff(request::RoguelikeTopicUnlockBuffRequest => Rlv2Command::UnlockBuff { theme, buff });
+    refresh_month_mission(request::RoguelikeTopicRefreshMissionRequest =>
+        Rlv2Command::RefreshMonthMission { theme, index });
+    claim_samples(request::RoguelikeTopicBpGetRewardRequest => Rlv2Command::ClaimSamples { theme, rewards });
+    purchase_levels(request::RoguelikeTopicBattlePassPurchaseRequest =>
+        Rlv2Command::PurchaseLevels { theme, reward, cost });
     sacrifice_choice(req: request::RoguelikeSacrificeRequest) => Rlv2Command::ScrapSacrificeChoice {
         choice: req.choice,
         leave: req.leave.unwrap_or(false),
@@ -137,17 +105,12 @@ crate::bindings::player_commands! {
     refresh_shop(_: ()) => Rlv2Command::RefreshShop;
     shop_battle_start(_: request::RoguelikeShopBattleRequest) => Rlv2Command::ShopBattleStart;
     bank_put(_: ()) => Rlv2Command::BankPut;
-    bank_withdraw(req: request::RoguelikeBankWithdrawRequest) =>
-        Rlv2Command::BankWithdraw { count: req.count };
+    bank_withdraw(request::RoguelikeBankWithdrawRequest => Rlv2Command::BankWithdraw { count });
     confirm_trader_return(_: ()) => Rlv2Command::ConfirmTraderReturn;
-    confirm_zone_reward(req: request::RoguelikeZoneRewardRequest) =>
-        Rlv2Command::ConfirmZoneReward { item_type: req.item_type };
-    reroll_node(req: request::RoguelikeRollNodeRequest) =>
-        Rlv2Command::RerollNode { node_index: req.node_index };
-    scrap_lose_scrap(req: request::RoguelikeDiscardScrapRequest) =>
-        Rlv2Command::ScrapDiscard { inst_id: req.inst_id };
-    scrap_identify(req: request::RoguelikeSeedIdentifyRequest) =>
-        Rlv2Command::ScrapIdentify { count: req.count };
+    confirm_zone_reward(request::RoguelikeZoneRewardRequest => Rlv2Command::ConfirmZoneReward { item_type });
+    reroll_node(request::RoguelikeRollNodeRequest => Rlv2Command::RerollNode { node_index });
+    scrap_lose_scrap(request::RoguelikeDiscardScrapRequest => Rlv2Command::ScrapDiscard { inst_id });
+    scrap_identify(request::RoguelikeSeedIdentifyRequest => Rlv2Command::ScrapIdentify { count });
     special_zone_leave(_: request::RoguelikeSpecialZoneLeaveRequest) => Rlv2Command::LeaveSpecialZone;
     grid_zone_move_to(req: request::RoguelikeStepMoveToRequest) =>
         Rlv2Command::GridZoneMoveTo { route: serde_json::json!(req.route) };
@@ -162,10 +125,7 @@ crate::bindings::player_commands! {
         data: req.data,
         sky_snapshot: req.rlv2_data["battleSnapshot"].as_str().map(str::to_owned),
     };
-    choose_battle_reward(req: request::Rlv2SelectRewardRequest) => Rlv2Command::ChooseBattleReward {
-        index: req.index,
-        sub: req.sub,
-    };
+    choose_battle_reward(request::Rlv2SelectRewardRequest => Rlv2Command::ChooseBattleReward { index, sub });
     finish_battle_reward(_: request::RoguelikeFinishRewardRequest) => Rlv2Command::FinishBattleReward;
 }
 

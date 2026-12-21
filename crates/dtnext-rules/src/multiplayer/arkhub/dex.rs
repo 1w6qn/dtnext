@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
@@ -56,9 +57,7 @@ struct Dex {
 impl Dex {
     fn next_capture_id(&mut self) -> Result<u64, RuleError> {
         let id = INSTANCE_BASE
-            .checked_add(self.sequence)
-            .filter(|&id| id <= MAX_JSON_ID)
-            .ok_or_else(|| RuleError::internal("奇象编号耗尽"))?;
+            .checked_add(self.sequence).filter(|&id| id <= MAX_JSON_ID).or_internal("奇象编号耗尽")?;
         self.sequence += 1;
         Ok(id)
     }
@@ -170,9 +169,7 @@ pub(super) fn execute(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    if !args.is_object() && !args.is_null() {
-        return Err(RuleError::bad_request("ArkDex arguments must be an object"));
-    }
+    RuleError::reject_if(!args.is_object() && !args.is_null(), "ArkDex arguments must be an object")?;
     let saved = state.get(STATE);
     let mut dex = load_dex(saved.as_ref())?;
     let content = || Content::load(package);
@@ -356,9 +353,7 @@ pub fn prepare_exchange(
     let content = Content::load(package)?;
     let want = args["requirePreset"].as_bool().unwrap_or_default();
     let friends_only = state.get_i64(&["dnExt", "arkhub", "settings", "5"]) == Some(0);
-    if want && friends_only && args["isFriend"] != true {
-        return Err(RuleError::bad_request("对方仅接受好友交换请求"));
-    }
+    RuleError::reject_if(want && friends_only && args["isFriend"] != true, "对方仅接受好友交换请求")?;
     if creature.liked
         || (want
             && !dex.trade.as_ref().is_some_and(|trade| {
@@ -370,8 +365,7 @@ pub fn prepare_exchange(
     }
     let species = dex
         .collection
-        .get(&creature.template_id)
-        .ok_or_else(|| RuleError::internal("奇象个体缺少图鉴记录"))?;
+        .get(&creature.template_id).or_internal("奇象个体缺少图鉴记录")?;
     let ttl = content.limit("TradeRequestTime")?;
     Ok(json!({"creature": creature, "species": species, "ttl": ttl}))
 }
@@ -399,13 +393,10 @@ pub fn apply_exchange(
     let mut change = delete_creatures(&mut dex, &json!({"uniqueIds": [args["outgoing"]]}))?;
     dex.sequence = dex
         .sequence
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("奇象编号耗尽"))?;
+        .checked_add(1).or_internal("奇象编号耗尽")?;
     creature.unique_id = dex
         .sequence
-        .checked_add(INSTANCE_BASE)
-        .filter(|id| *id <= MAX_JSON_ID)
-        .ok_or_else(|| RuleError::internal("奇象编号耗尽"))?;
+        .checked_add(INSTANCE_BASE).filter(|id| *id <= MAX_JSON_ID).or_internal("奇象编号耗尽")?;
     creature.source_uid = super::text(args, "sourceUid")?.to_owned();
     creature.liked = false;
     species.personas = BTreeSet::from([creature.persona]);
@@ -438,7 +429,7 @@ impl<'a> Content<'a> {
                 items: root.table("ArkhubData")?,
             })
         };
-        load().ok_or_else(|| RuleError::internal("ArkDex activity content is unavailable"))
+        load().or_internal("ArkDex activity content is unavailable")
     }
 
     pub(super) fn limit(&self, key: &str) -> Result<usize, RuleError> {
@@ -465,8 +456,7 @@ impl<'a> Content<'a> {
         }
         dex.coin = dex
             .coin
-            .checked_add(coin)
-            .ok_or_else(|| RuleError::internal("ArkDex coin overflow"))?;
+            .checked_add(coin).or_internal("ArkDex coin overflow")?;
         let mut rewards = vec![json!({"id": GOLD_ID, "count": coin})];
         let mut changes = Vec::new();
         if let Some((id, count)) = drop_seed.and_then(|seed| self.roll_settlement_item(dex, seed)) {
@@ -588,9 +578,7 @@ fn count(args: &Value) -> Result<i64, RuleError> {
     let count = args
         .get("count")
         .map_or(Ok(1), |_| integer(args, "count"))?;
-    if count <= 0 {
-        return Err(RuleError::bad_request("count must be positive"));
-    }
+    RuleError::reject_if(count <= 0, "count must be positive")?;
     Ok(count)
 }
 
@@ -605,8 +593,7 @@ fn millis(now: i64) -> i64 {
 fn request_rng(args: &Value, now: i64, sequence: u64, uid: &str) -> Result<SeededRng, RuleError> {
     let seed = match args.get("seed") {
         Some(value) => value
-            .as_u64()
-            .ok_or_else(|| RuleError::bad_request("seed must be an unsigned integer"))?,
+            .as_u64().or_bad_request("seed must be an unsigned integer")?,
         None => player_seed(uid, now as u64 ^ sequence.rotate_left(32)),
     };
     Ok(SeededRng::new(seed))
@@ -866,7 +853,7 @@ fn create_encounter(
                 (weight, entry)
             }),
         )
-        .ok_or_else(|| RuleError::internal("Empty ArkDex encounter pool"))?;
+        .or_internal("Empty ArkDex encounter pool")?;
         let allowed = if index == 0 && mask != 0 {
             mask
         } else {
@@ -1037,8 +1024,7 @@ fn lure_effect(dex: &Dex, content: &Content<'_>) -> Result<Option<Effect>, RuleE
         .as_ref()
         .map(|lure| {
             item_effect(content, lure.item_id)?
-                .filter(|effect| !effect.summon)
-                .ok_or_else(|| RuleError::internal("生效的奇象诱引剂缺少内容包定义"))
+                .filter(|effect| !effect.summon).or_internal("生效的奇象诱引剂缺少内容包定义")
         })
         .transpose()
 }
@@ -1053,7 +1039,7 @@ fn start_pheromone_capture(
     let (_, stage) = capture_map(pheromone.map_id)?;
     let template_id = pheromone.template_id;
     let row = int_value(content.module, "CreatureData", template_id)
-        .ok_or_else(|| RuleError::internal("信息素奇象生物缺少内容包定义"))?;
+        .or_internal("信息素奇象生物缺少内容包定义")?;
     let persona = pheromone.persona;
     let rarity = row.i64("Rarity").unwrap_or_default();
     Ok(Encounter {
@@ -1093,9 +1079,7 @@ fn end_capture(
     args: &Value,
     uid: &str,
 ) -> Result<Value, RuleError> {
-    let battle_id = args["battleId"]
-        .as_str()
-        .ok_or_else(|| RuleError::bad_request("battleId is required"))?;
+    let battle_id = args["battleId"].as_str().or_bad_request("battleId is required")?;
     let complete_state = integer(args, "completeState")?;
     let captured = args
         .get("captured")
@@ -1136,10 +1120,8 @@ fn end_capture(
             .as_u64()
             .and_then(|index| usize::try_from(index).ok())
             .filter(|&index| index < encounter.creatures.len())
-            .ok_or_else(|| RuleError::bad_request("ArkDex captured slot is out of range"))?;
-        if !slots.insert(index) {
-            return Err(RuleError::bad_request("Duplicate ArkDex captured slot"));
-        }
+            .or_bad_request("ArkDex captured slot is out of range")?;
+        RuleError::reject_if(!slots.insert(index), "Duplicate ArkDex captured slot")?;
         selected.push((
             encounter.creatures[index].clone(),
             encounter.species[index].clone(),

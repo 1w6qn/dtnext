@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use super::{CrisisEmptyOutcome, CrisisTables};
 use crate::grant::grant_rewards;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const CATALOG: &str = include_str!("../../../../../data/crisis-shop/prts-catalog.json");
 const CLIENT_MAX: i64 = i32::MAX as i64;
@@ -454,9 +454,7 @@ fn balance(value: Option<&Value>) -> Result<i64, RuleError> {
     match value {
         None => Ok(0),
         Some(value) => value
-            .as_i64()
-            .filter(|count| *count >= 0)
-            .ok_or_else(|| RuleError::internal("危机合约商店币余额无效")),
+            .as_i64().filter(|count| *count >= 0).or_internal("危机合约商店币余额无效"),
     }
 }
 
@@ -466,20 +464,14 @@ fn purchase_counts(shop: &Value) -> Result<BTreeMap<String, i64>, RuleError> {
     let Some(info) = shop.get("info") else {
         return Ok(counts);
     };
-    let info = info
-        .as_array()
-        .ok_or_else(|| RuleError::internal("危机合约购买记录无效"))?;
+    let info = info.as_array().or_internal("危机合约购买记录无效")?;
     for entry in info {
         let id = entry
             .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| valid_text(id))
-            .ok_or_else(|| RuleError::internal("危机合约购买记录 id 无效"))?;
+            .and_then(Value::as_str).filter(|id| valid_text(id)).or_internal("危机合约购买记录 id 无效")?;
         let count = entry
             .get("count")
-            .and_then(Value::as_i64)
-            .filter(|count| *count >= 0)
-            .ok_or_else(|| RuleError::internal("危机合约购买记录数量无效"))?;
+            .and_then(Value::as_i64).filter(|count| *count >= 0).or_internal("危机合约购买记录数量无效")?;
         if counts.insert(id.to_string(), count).is_some() {
             return Err(RuleError::internal("危机合约购买记录 id 重复"));
         }
@@ -620,16 +612,10 @@ fn check_capacity(
     let current = match state.get(&path) {
         None => 0,
         Some(value) => value
-            .as_i64()
-            .filter(|value| *value >= 0)
-            .ok_or_else(|| RuleError::internal("危机合约商品库存无效"))?,
+            .as_i64().filter(|value| *value >= 0).or_internal("危机合约商品库存无效")?,
     };
-    if unique_furniture && current > 0 {
-        return Err(RuleError::bad_request("已拥有该危机合约商店唯一家具"));
-    }
-    current
-        .checked_add(reward.count)
-        .ok_or_else(|| RuleError::internal("危机合约商品库存溢出"))?;
+    RuleError::reject_if(unique_furniture && current > 0, "已拥有该危机合约商店唯一家具")?;
+    current.checked_add(reward.count).or_internal("危机合约商品库存溢出")?;
     Ok(())
 }
 
@@ -649,7 +635,7 @@ pub fn buy(
     if !valid_text(good_id) || count <= 0 || count > CLIENT_MAX {
         return Err(RuleError::bad_request("危机合约商品 id 或购买数量无效"));
     }
-    let package = package.ok_or_else(|| RuleError::bad_request("危机合约商店缺少内容包"))?;
+    let package = package.or_bad_request("危机合约商店缺少内容包")?;
     let catalog = &tables.shop;
     let permanent_catalog = &catalog.v2_permanent;
     let (season, season_id) = catalog.season(tables, v2).unzip();
@@ -658,7 +644,7 @@ pub fn buy(
         .into_iter()
         .flat_map(|permanent| catalog.candidates(season, v2, permanent))
         .find(|candidate| candidate.good.good_id == good_id || candidate.native_id == Some(good_id))
-        .ok_or_else(|| RuleError::bad_request("危机合约商品不属于当前赛季"))?;
+        .or_bad_request("危机合约商品不属于当前赛季")?;
     let permanent = candidate.permanent;
     let good = candidate.good;
     if (!v2 && perm.is_some_and(|flag| flag != i64::from(permanent)))
@@ -668,9 +654,7 @@ pub fn buy(
             "危机合约商品分区不符或特设商店未开放",
         ));
     }
-    if v2 && perm.is_some_and(|flag| flag != 0 && flag != 1) {
-        return Err(RuleError::bad_request("危机合约商品商店分区无效"));
-    }
+    RuleError::reject_if(v2 && perm.is_some_and(|flag| flag != 0 && flag != 1), "危机合约商品商店分区无效")?;
     let reference_now = v2.then(|| tables.v2_schedule.reference_now(now));
     if !candidate.available(package, now, reference_now, ShopAction::Buy) {
         return Err(RuleError::bad_request(
@@ -689,8 +673,7 @@ pub fn buy(
     let purchased = ledger.own.get(&good.good_id).copied().unwrap_or(0);
     let purchased = purchased
         .checked_add(count)
-        .filter(|value| *value <= CLIENT_MAX)
-        .ok_or_else(|| RuleError::bad_request("危机合约商品购买次数溢出"))?;
+        .filter(|value| *value <= CLIENT_MAX).or_bad_request("危机合约商品购买次数溢出")?;
     if good.avail_count >= 0
         && ledger
             .effective(permanent_catalog, good, v2)
@@ -701,18 +684,14 @@ pub fn buy(
     }
     let cost = good
         .price
-        .checked_mul(count)
-        .ok_or_else(|| RuleError::bad_request("危机合约商品总价溢出"))?;
+        .checked_mul(count).or_bad_request("危机合约商品总价溢出")?;
     let coins = balance(shop.get("coin"))?
-        .checked_sub(cost)
-        .filter(|coins| *coins >= 0)
-        .ok_or_else(|| RuleError::bad_request("危机合约商店币不足"))?;
+        .checked_sub(cost).filter(|coins| *coins >= 0).or_bad_request("危机合约商店币不足")?;
     let amount = good
         .item
         .count
         .checked_mul(count)
-        .filter(|amount| *amount <= CLIENT_MAX)
-        .ok_or_else(|| RuleError::bad_request("危机合约商品发放数量溢出"))?;
+        .filter(|amount| *amount <= CLIENT_MAX).or_bad_request("危机合约商品发放数量溢出")?;
     let reward = RewardBundle::new(&good.item.id, amount, &good.item.ty);
     check_capacity(
         &mut next,
@@ -729,9 +708,7 @@ pub fn buy(
     if shop.get("info").is_none() {
         shop["info"] = json!([]);
     }
-    let info = shop["info"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("危机合约购买记录无效"))?;
+    let info = shop["info"].as_array_mut().or_internal("危机合约购买记录无效")?;
     if let Some(entry) = info
         .iter_mut()
         .find(|entry| entry.get("id").and_then(Value::as_str) == Some(good.good_id.as_str()))

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -369,12 +370,11 @@ pub(in crate::rlv2) fn reroll_node(
     let coin = &current["module"]["copper"]["bag"][&slot];
     let mut rng = SeededRng::new(seed(coin["ts"].as_i64().unwrap_or_default(), THEME,
         &format!("refresh|{zone}|{node}|{slot}|{}", coin["countDown"])));
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let (kind, stage) = if kind == 0 {
         use super::super::event_kind::*;
         let groups = map["id"].as_str()
-            .and_then(|zone_id| scrap::row(&detail, "RollNodeData", zone_id))
+            .and_then(|zone_id| detail.dict_record("RollNodeData", zone_id))
             .and_then(|row| row.list("Groups"));
         let mut kinds: Vec<_> = dtnext_data::record::rows(groups)
             .filter_map(|entry| entry.table("Value")?.i64("NodeType"))
@@ -466,9 +466,7 @@ fn redraw_cost(grade: i64, used: i64) -> i64 {
 }
 
 fn draw_count(module: &Record<'_>, current: &Value) -> Result<usize, RuleError> {
-    let consts = module
-        .table("ModuleConsts")
-        .ok_or_else(|| RuleError::internal("通宝常量缺失"))?;
+    let consts = module.table("ModuleConsts").or_internal("通宝常量缺失")?;
     let inventory = &current["inventory"]["consumable"];
     let count = 3
         + inventory["rogue_5_draw_number"].as_i64().unwrap_or(0)
@@ -549,9 +547,7 @@ fn draw(
     let extra_prob = held_buffs(pkg, current).into_iter()
         .filter(|buff| buff.key == "copper_pop_out_prob_base")
         .filter_map(|buff| buff.num("prob")).sum::<f64>();
-    let bag = current["module"]["copper"]["bag"]
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
+    let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("通宝钱盒缺失")?;
     let mut rng = SeededRng::new(random_seed);
     let mut result = CopperDraw::default();
     // 留钱既未回盒也没有重新投出。先读取整批触发条件，再替换实例，避免依赖槽位遍历顺序。
@@ -569,8 +565,7 @@ fn draw(
             result.hit_reason.insert(index.clone(), 2);
             result.copper.push(index.clone());
         } else if drawn(item) {
-            let coin = item["id"].as_str().and_then(|id| coins.get(id))
-                .ok_or_else(|| RuleError::internal("钱盒记录了未知通宝"))?;
+            let coin = item["id"].as_str().and_then(|id| coins.get(id)).or_internal("钱盒记录了未知通宝")?;
             let buffs = coin_buffs(pkg, coin);
             if buffs.iter().any(|buff| buff.key == "copper_clear_count_down") {
                 item["countDown"] = json!(0);
@@ -734,7 +729,7 @@ pub(in crate::rlv2) fn enter_floor(
     now: i64,
     floor: i64,
 ) -> Result<Value, RuleError> {
-    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     initial_bag(state, pkg, current, &coins, now)?;
     crate::ext::ext_set(state, REDRAWS, json!(0))?;
@@ -758,7 +753,7 @@ pub(in crate::rlv2) fn draw_for_transition(
     now: i64,
     transition: &str,
 ) -> Result<Value, RuleError> {
-    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     initial_bag(state, pkg, current, &coins, now)?;
     current["module"]["copper"]["redrawFreezeCnt"] = json!(0);
@@ -858,9 +853,7 @@ pub(in crate::rlv2) fn gain_wrath(
     let Some(row) = rows.get(id) else {
         return Ok(());
     };
-    let active = current["module"]["wrath"]["wraths"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("岁时状态缺失"))?;
+    let active = current["module"]["wrath"]["wraths"].as_array_mut().or_internal("岁时状态缺失")?;
     if let Some(index) = active.iter().position(|value| {
         value
             .as_str()
@@ -971,9 +964,7 @@ pub(in crate::rlv2) fn offer_coin(
         }
     }
     let seq = next_event_index(state)?;
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    let pending = player["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
     let after = pending
         .iter()
         .take_while(|event| event["type"].as_str() == Some("CHANGE_COPPER"))
@@ -1001,7 +992,7 @@ pub(in crate::rlv2) fn gild_event(
     if next_scene.is_empty() {
         return Err(RuleError::internal("筹谋续幕缺失"));
     }
-    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let id = if all && description.contains("随机品相") {
         None
     } else {
@@ -1011,9 +1002,8 @@ pub(in crate::rlv2) fn gild_event(
                 row.str("GildName").is_some_and(|name| {
                     !name.is_empty() && description.contains(&format!("品相：{name}"))
                 })
-            })
-            .ok_or_else(|| RuleError::internal("筹谋选项缺少品相"))?;
-        Some(gild.str("GildTypeId").ok_or_else(|| RuleError::internal("品相编号缺失"))?)
+            }).or_internal("筹谋选项缺少品相")?;
+        Some(gild.str("GildTypeId").or_internal("品相编号缺失")?)
     };
     let cost = [3, 6, 10]
         .into_iter()
@@ -1041,9 +1031,7 @@ fn prepare_redraw(
     freeze_indexes: &[String],
     now: i64,
 ) -> Result<CopperDraw, RuleError> {
-    if current["player"]["state"] != "WAIT_MOVE" {
-        return Err(RuleError::bad_request("当前不能重投通宝"));
-    }
+    RuleError::reject_if(current["player"]["state"] != "WAIT_MOVE", "当前不能重投通宝")?;
     initial_bag(state, pkg, current, coins, now)?;
     let frozen: BTreeSet<_> = freeze_indexes.iter().map(String::as_str).collect();
     let copper = &current["module"]["copper"];
@@ -1054,16 +1042,13 @@ fn prepare_redraw(
     {
         return Err(RuleError::bad_request("留钱选择无效"));
     }
-    let consts = module
-        .table("ModuleConsts")
-        .ok_or_else(|| RuleError::internal("通宝常量缺失"))?;
+    let consts = module.table("ModuleConsts").or_internal("通宝常量缺失")?;
     let gold_cost = if frozen.is_empty() {
         0
     } else {
         consts
             .list("CopperDrawFreezeCostCount")
-            .and_then(|costs| costs.i64(frozen.len() - 1))
-            .ok_or_else(|| RuleError::bad_request("留钱数量无效"))?
+            .and_then(|costs| costs.i64(frozen.len() - 1)).or_bad_request("留钱数量无效")?
     };
     let used = crate::ext::ext_get_i64(state, REDRAWS).unwrap_or(0).max(0);
     let grade = grade(current);
@@ -1107,9 +1092,7 @@ fn prepare_redraw(
     current["module"]["copper"]["redrawCost"] = json!(redraw_cost(grade, used + 1));
     current["module"]["copper"]["redrawFreezeCnt"] = json!(frozen.len());
     let event = draw_event(state, &result)?;
-    let pending = current["player"]["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
     pending.insert(0, event);
     Ok(result)
 }
@@ -1135,22 +1118,16 @@ pub fn copper_command(
     now: i64,
     command: &CopperCommand,
 ) -> Result<CopperDraw, RuleError> {
-    if current_theme(state).as_deref() != Some(THEME) {
-        return Err(RuleError::bad_request("当前没有界园探索"));
-    }
+    RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有界园探索")?;
     let mut candidate = state.fork();
-    let mut current = candidate
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::internal("界园状态缺失"))?;
-    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let mut current = candidate.get(&["rlv2", "current"]).or_internal("界园状态缺失")?;
+    let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     let mut result = CopperDraw::default();
     match command {
         CopperCommand::Redraw { freeze_indexes } => {
             let front = &current["player"]["pending"][0];
-            if divine::pending(&mut candidate, front) {
-                return Err(RuleError::bad_request("事件投钱检定不能重投"));
-            }
+            RuleError::reject_if(divine::pending(&mut candidate, front), "事件投钱检定不能重投")?;
             if front["type"] == "DRAW_COPPER" {
                 // 连投时先按旧钱盒结算上一次投钱，留钱不会在下一次重复触发。
                 let event = remove_event(&mut current, "DRAW_COPPER")?;
@@ -1180,16 +1157,12 @@ pub fn copper_command(
             if !index.is_empty() {
                 let id = event
                     .pointer("/content/changeCopper/newCopper")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| RuleError::internal("新通宝缺失"))?;
+                    .and_then(Value::as_str).or_internal("新通宝缺失")?;
                 let item = current
                     .pointer_mut("/module/copper/bag")
                     .and_then(Value::as_object_mut)
-                    .and_then(|bag| bag.get_mut(index))
-                    .ok_or_else(|| RuleError::bad_request("通宝不存在"))?;
-                let coin = coins
-                    .get(id)
-                    .ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+                    .and_then(|bag| bag.get_mut(index)).or_bad_request("通宝不存在")?;
+                let coin = coins.get(id).or_internal("通宝内容缺失")?;
                 let lost = std::mem::replace(item, coin_instance(pkg, coin, id, now));
                 coin_lost(&mut candidate, pkg, &coins, &mut current, &lost, now)?;
                 for item in current["module"]["copper"]["bag"].as_object_mut().unwrap().values_mut() {
@@ -1211,8 +1184,7 @@ pub fn copper_command(
             let event = remove_event(&mut current, "GILD_COPPER")?;
             let index = event["index"].as_str().unwrap_or_default();
             let path = &["rlv2", "run", "copperGild", index];
-            let mut action = crate::ext::ext_get(&mut candidate, path)
-                .ok_or_else(|| RuleError::internal("筹谋场景记录缺失"))?;
+            let mut action = crate::ext::ext_get(&mut candidate, path).or_internal("筹谋场景记录缺失")?;
             crate::ext::ext_remove(&mut candidate, path)?;
             if *leave {
                 // 取消选钱只返回原幕，真正离开节点时才处理层尾和最后一烛。
@@ -1235,17 +1207,13 @@ pub fn copper_command(
                 }
                 let id = gild["type"].as_str();
                 let mut rng = SeededRng::new(seed(now, THEME, &format!("gild|{index}")));
-                let bag = current["module"]["copper"]["bag"]
-                    .as_object_mut()
-                    .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
+                let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("通宝钱盒缺失")?;
                 let change_all = action["all"].as_bool() == Some(true);
                 let indexes = if change_all {
                     bag.keys().cloned().collect::<Vec<_>>()
                 } else {
                     vec![choice
-                        .as_deref()
-                        .filter(|k| bag.contains_key(*k))
-                        .ok_or_else(|| RuleError::bad_request("请选择通宝"))?
+                        .as_deref().filter(|k| bag.contains_key(*k)).or_bad_request("请选择通宝")?
                         .to_owned()]
                 };
                 let mut changed = Vec::new();
@@ -1268,9 +1236,7 @@ pub fn copper_command(
                         changed.push(&coins[next]);
                     }
                 }
-                if changed.is_empty() {
-                    return Err(RuleError::bad_request("没有可以附着该品相的通宝"));
-                }
+                RuleError::reject_if(changed.is_empty(), "没有可以附着该品相的通宝")?;
                 add_property_i64(&mut current["player"], "gold", -cost);
                 if cost > 0 {
                     run_counter_add(&mut candidate, &["goldSpent"], cost);
@@ -1279,8 +1245,7 @@ pub fn copper_command(
                     coin_gained(&mut candidate, pkg, coin, &mut current, now)?;
                 }
                 // 后续价格逐次提高，应用本次花费及品相效果后再判断可选性。
-                let next_scene = action["nextScene"].as_str()
-                    .ok_or_else(|| RuleError::internal("筹谋续幕缺失"))?;
+                let next_scene = action["nextScene"].as_str().or_internal("筹谋续幕缺失")?;
                 let detail = common::theme_detail(pkg, THEME)?;
                 let seq = next_event_index(&mut candidate)?;
                 let continuation = super::super::choice::chain_scene_event(
@@ -1333,9 +1298,7 @@ pub fn copper_command(
 }
 
 fn remove_event(current: &mut Value, kind: &str) -> Result<Value, RuleError> {
-    let pending = current["player"]["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
     if pending.first().and_then(|event| event["type"].as_str()) != Some(kind) {
         return Err(RuleError::bad_request("当前没有对应的通宝事件"));
     }
@@ -1374,9 +1337,7 @@ fn coin_gained(
     now: i64,
 ) -> Result<(), RuleError> {
     record_coin(state, coin)?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let mut player = current["player"].take();
     let sky = player["cursor"]["zone"].as_i64().is_some_and(|zone| {
         current["map"]["zones"][zone.to_string()]["type"].as_str() == Some("SP")
@@ -1503,9 +1464,7 @@ fn apply_reward_buffs(
     layer: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let mut player = current["player"].take();
     for buff in buffs {
         let count = buff.num("count").unwrap_or(1.) as i64;

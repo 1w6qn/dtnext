@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::multiplay_battle::claimed_milestones;
-use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError};
+use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError, RuleOptionExt};
 
 use super::{FAMILY, Season, number};
 
@@ -36,9 +36,7 @@ pub(super) fn add_points(
     now: i64,
     points: i64,
 ) -> Result<(i64, Vec<GrantedItem>), RuleError> {
-    let milestones = season.data["MilestoneList"]
-        .as_array()
-        .ok_or_else(|| RuleError::internal("缺少促融共竞热度里程碑"))?;
+    let milestones = season.data["MilestoneList"].as_array().or_internal("缺少促融共竞热度里程碑")?;
     let rows: Vec<_> = milestones
         .iter()
         .filter(|row| number(row, "AvailTime") <= now)
@@ -56,8 +54,7 @@ pub(super) fn add_points(
     let mut got = claimed_milestones(state, &got_path)?;
     let mut rewards = Vec::new();
     for row in rows {
-        let id = row["Id"].as_str().filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("促融共竞热度里程碑缺少编号"))?;
+        let id = row["Id"].as_str().filter(|id| !id.is_empty()).or_internal("促融共竞热度里程碑缺少编号")?;
         if number(row, "NeedPointCnt") > point || got.iter().any(|entry| entry == id) {
             continue;
         }
@@ -110,9 +107,7 @@ pub(super) fn battle_rewards(
     let row = season.data["DiffStarRewardDict"][difficulty]["StarRewardDatas"]
         .as_array()
         .into_iter()
-        .flatten()
-        .find(|row| number(row, "StarNum") == stars)
-        .ok_or_else(|| RuleError::internal("缺少促融共竞成绩奖励"))?;
+        .flatten().find(|row| number(row, "StarNum") == stars).or_internal("缺少促融共竞成绩奖励")?;
     let constants = &season.data["ConstData"];
     let token = super::string(constants, "MilestoneId")?;
     let mut bundles = rewards(&row["Rewards"])?;

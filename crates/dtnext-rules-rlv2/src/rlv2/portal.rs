@@ -3,6 +3,7 @@ mod hidden;
 mod sky;
 pub(super) mod sky_battle;
 
+use crate::RuleOptionExt;
 use super::*;
 
 pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, leave as leave_hidden};
@@ -43,13 +44,8 @@ pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now
 }
 
 fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<(), RuleError> {
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
-    let mut player = current
-        .get("player")
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut player = current.get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
     // 返回来源地图会消耗返回点，必须先保留当前节点尚未完成的选择。
     if player["state"] != "WAIT_MOVE"
         || player["pending"].as_array().is_some_and(|events| !events.is_empty())
@@ -61,13 +57,10 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
         }));
     }
     let inventory_before = current.get("inventory").cloned();
-    if !leave_special(state, pkg, &mut current, &mut player)? {
-        return Err(RuleError::bad_request("当前不在可离开的特殊区域"));
-    }
+    RuleError::reject_if(!leave_special(state, pkg, &mut current, &mut player)?, "当前不在可离开的特殊区域")?;
     current["player"] = player.clone();
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5")
-            .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5").or_internal("界园内容包缺失")?;
         let advance = super::choice::advance_after_sky_return(
             state, pkg, now, &detail, &mut current, &mut player, "sky-return",
         )?;
@@ -114,9 +107,8 @@ pub fn grid_move_and_battle_start(
         .and_then(|pending| pending.pointer("/0/content/battle/state").and_then(Value::as_i64))
         == Some(0);
     if hunt || queued {
-        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-        let node = cursor_node(&current).map(|cursor| cursor.index)
-            .ok_or_else(|| RuleError::internal("待战斗节点位置缺失"))?;
+        let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
+        let node = cursor_node(&current).map(|cursor| cursor.index).or_internal("待战斗节点位置缺失")?;
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
         if !same_node { return Err(RuleError::bad_request("待战斗事件不能移动至其它节点")); }
@@ -128,7 +120,7 @@ pub fn grid_move_and_battle_start(
         } else {
             super::battle::start_queued_battle(&mut candidate, pkg, now, stage_id, squad)?;
             let mut battle = crate::ext::ext_get(&mut candidate, &["rlv2", "battle"])
-                .ok_or_else(|| RuleError::internal("待战斗事件缺少战斗状态"))?;
+                .or_internal("待战斗事件缺少战斗状态")?;
             battle["battleId"] = json!(battle_id);
             crate::ext::ext_set(&mut candidate, &["rlv2", "battle"], battle)?;
         }

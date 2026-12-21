@@ -2,7 +2,7 @@ use dtnext_rules_core::activity::act46side::{ACTIVITY_TYPE, ORIGINAL, RERUN};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const RERUN_SHOP: &str = "shop_act46sre";
 pub(crate) const CURRENCIES: [(&str, &str, &str); 2] = [
@@ -47,10 +47,7 @@ fn credit(
         .or_else(|| state.get_i64(&activity_coin).filter(|count| *count != 0))
         .or_else(|| state.get_i64(&inventory))
         .unwrap_or(0);
-    let balance = saved
-        .checked_add(gain)
-        .filter(|_| saved >= 0)
-        .ok_or_else(|| RuleError::internal("观测站后勤处余额无效"))?;
+    let balance = saved.checked_add(gain).filter(|_| saved >= 0).or_internal("观测站后勤处余额无效")?;
     if !state.contains(&shop_path) {
         state.set_value(
             &shop_path,

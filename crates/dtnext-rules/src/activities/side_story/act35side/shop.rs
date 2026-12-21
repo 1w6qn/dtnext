@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::content::Activity;
-use crate::{random::next_u64, RuleError};
+use crate::{random::next_u64, RuleError, RuleOptionExt};
 
 const FIXED_REFRESH_PRICE: i64 = 99;
 const SLOT_PRICES: [i64; 4] = [8, 18, 28, 40];
@@ -101,9 +101,7 @@ impl Shop {
         let slot = usize::try_from(slot).map_err(|_| RuleError::bad_request("无效的工艺货位"))?;
         let offer = self
             .good
-            .get_mut(slot)
-            .and_then(Option::as_mut)
-            .ok_or_else(|| RuleError::bad_request("该货位没有可购买的工艺"))?;
+            .get_mut(slot).and_then(Option::as_mut).or_bad_request("该货位没有可购买的工艺")?;
         let level = owned.get(&offer.id).copied().unwrap_or_default();
         if !activity.cards.contains_key(&offer.id) || level >= activity.card_max_level {
             return Err(RuleError::bad_request("该工艺无法继续升级"));
@@ -112,9 +110,7 @@ impl Shop {
         if price < 0 {
             return Err(RuleError::internal("工艺价格无效"));
         }
-        if self.coin < price {
-            return Err(RuleError::bad_request("周边兑换券不足"));
-        }
+        RuleError::reject_if(self.coin < price, "周边兑换券不足")?;
 
         let id = offer.id.clone();
         let new_level = level + 1;
@@ -141,12 +137,8 @@ impl Shop {
     }
 
     pub(super) fn buy_slot(&mut self, slots: &mut i64) -> Result<(), RuleError> {
-        if self.slot_price <= 0 {
-            return Err(RuleError::bad_request("本轮没有可购买的操作台"));
-        }
-        if self.coin < self.slot_price {
-            return Err(RuleError::bad_request("周边兑换券不足"));
-        }
+        RuleError::reject_if(self.slot_price <= 0, "本轮没有可购买的操作台")?;
+        RuleError::reject_if(self.coin < self.slot_price, "周边兑换券不足")?;
         self.coin -= self.slot_price;
         self.slot_price = -1;
         *slots += 1;
@@ -163,17 +155,11 @@ impl Shop {
         rng: &mut u64,
         counters: &mut ShopCounters,
     ) -> Result<(), RuleError> {
-        if fixed_goods(challenge_id, round).is_some() {
-            return Err(RuleError::bad_request("本轮工艺陈列固定"));
-        }
-        if self.coin < self.refresh_price {
-            return Err(RuleError::bad_request("周边兑换券不足"));
-        }
+        RuleError::reject_if(fixed_goods(challenge_id, round).is_some(), "本轮工艺陈列固定")?;
+        RuleError::reject_if(self.coin < self.refresh_price, "周边兑换券不足")?;
         let mut next_rng = *rng;
         let stock = draw_stock(activity, challenge_id, round, slots, owned, &mut next_rng);
-        if stock.is_empty() {
-            return Err(RuleError::bad_request("暂无可刷新的工艺"));
-        }
+        RuleError::reject_if(stock.is_empty(), "暂无可刷新的工艺")?;
 
         self.coin -= self.refresh_price;
         counters.refresh_count += 1;

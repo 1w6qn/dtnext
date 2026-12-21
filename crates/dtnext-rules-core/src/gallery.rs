@@ -1,20 +1,16 @@
 use crate::character::{SKINS_CONTAINER, SKIN_TABLE};
 use crate::tables::{DISPLAY_META_CLASS as CLASS, DISPLAY_META_TABLE as TABLE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 pub fn meta(package: &Package) -> Result<Record<'_>, RuleError> {
-    package
-        .root_record(TABLE, CLASS)
-        .ok_or_else(|| RuleError::internal("内容包缺少形艺特辑展示配置"))
+    package.root_record(TABLE, CLASS).or_internal("内容包缺少形艺特辑展示配置")
 }
 
 pub fn magazine_data(package: &Package) -> Result<Record<'_>, RuleError> {
-    meta(package)?
-        .table("MagazineLeafData")
-        .ok_or_else(|| RuleError::internal("内容包缺少特辑封面配置"))
+    meta(package)?.table("MagazineLeafData").or_internal("内容包缺少特辑封面配置")
 }
 
 pub fn flag(value: &Value) -> Option<bool> {
@@ -34,9 +30,7 @@ pub fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
         state.set_value(&["gallery"], defaults)?;
         return Ok(());
     };
-    let object = gallery
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("gallery 存档必须是对象"))?;
+    let object = gallery.as_object_mut().or_internal("gallery 存档必须是对象")?;
     for (name, value) in defaults.as_object().expect("literal object") {
         object.entry(name.clone()).or_insert_with(|| value.clone());
     }
@@ -56,9 +50,7 @@ pub fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> Result<R
     let leaf = magazine_data(package)?
         .dict_record("LeafMap", id)
         .ok_or_else(|| RuleError::bad_request(format!("未知特辑封面：{id}")))?;
-    if leaf.i64("StartTime").unwrap_or(0) > now {
-        return Err(RuleError::bad_request("特辑封面尚未开放"));
-    }
+    RuleError::reject_if(leaf.i64("StartTime").unwrap_or(0) > now, "特辑封面尚未开放")?;
     Ok(leaf)
 }
 

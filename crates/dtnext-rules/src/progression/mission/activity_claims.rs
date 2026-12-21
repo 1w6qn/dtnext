@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 
@@ -160,8 +161,7 @@ fn sync_arkhub_mission_coin(state: &mut PlayerState, rewards: &[RewardBundle]) -
         if !state.contains(path) {
             continue;
         }
-        let current = state.get_i64(path)
-            .ok_or_else(|| RuleError::internal("枢纽活动币余额格式无效"))?;
+        let current = state.get_i64(path).or_internal("枢纽活动币余额格式无效")?;
         state.set_i64(path, current.saturating_add(seal.count))?;
     }
     Ok(())

@@ -18,7 +18,7 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::reset::game_day_key;
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use self::content::Activity;
 use self::daily::{BoardMission, Desk};
@@ -206,14 +206,10 @@ pub fn apply(
     action: Action,
 ) -> Result<Value, RuleError> {
     let (start, end, reward_end) = content::open_window(package, activity_id)
-        .ok_or_else(|| RuleError::bad_request("未知的长夜临光活动"))?;
-    if !(start..=reward_end).contains(&now) {
-        return Err(RuleError::bad_request("长夜临光不在开放期"));
-    }
+        .or_bad_request("未知的长夜临光活动")?;
+    RuleError::reject_if(!(start..=reward_end).contains(&now), "长夜临光不在开放期")?;
     let activity = content::load(package, activity_id)?;
-    if !stage_cleared(state, &activity.unlock_stage) {
-        return Err(RuleError::bad_request("博士的办公桌尚未解锁"));
-    }
+    RuleError::reject_if(!stage_cleared(state, &activity.unlock_stage), "博士的办公桌尚未解锁")?;
     if now > end
         && matches!(
             action,
@@ -265,9 +261,7 @@ pub fn apply(
             long_term::commit_group(state, package, &activity, now, &group_id)?
         }
         Action::ClearFlag { flag } => {
-            if !matches!(flag.as_str(), "agenda" | "mission") {
-                return Err(RuleError::bad_request("未知的办公桌提示"));
-            }
+            RuleError::reject_if(!matches!(flag.as_str(), "agenda" | "mission"), "未知的办公桌提示")?;
             state.set_value(
                 &["activity", TYPE, activity_id, "flag", &flag],
                 json!(false),
@@ -318,8 +312,7 @@ fn give_rewards(
 ) -> Result<(Vec<Value>, [i64; 2]), RuleError> {
     let org = activity
         .orgs
-        .get(org_id)
-        .ok_or_else(|| RuleError::internal("长夜临光阵营配置缺失"))?;
+        .get(org_id).or_internal("长夜临光阵营配置缺失")?;
     let before = state.inventory_count(&org.prestige_id).max(0);
     let mut after = before;
     let mut items = Vec::new();

@@ -203,9 +203,7 @@ fn clue_state(state: &mut PlayerState, package: &Package, clue_id: &str) -> Resu
     {
         return Err(RuleError::bad_request("未知线索"));
     }
-    if !terminal_unlocked(state) {
-        return Err(RuleError::bad_request("共享终端未解锁"));
-    }
+    RuleError::reject_if(!terminal_unlocked(state), "共享终端未解锁")?;
     Ok(state
         .get_i64(&["mainline", "clue", "state", clue_id])
         .unwrap_or(0))
@@ -269,9 +267,7 @@ pub fn claim_mainline_clue_rewards(
     let Some(configs) = data.list("ClueRewardData") else {
         return Ok(Vec::new());
     };
-    if !terminal_unlocked(state) {
-        return Err(RuleError::bad_request("共享终端未解锁"));
-    }
+    RuleError::reject_if(!terminal_unlocked(state), "共享终端未解锁")?;
     let unlocked = clues(data)
         .filter_map(|clue| clue.str("ClueId"))
         .filter(|id| state.get_i64(&["mainline", "clue", "state", id]) == Some(CLUE_UNLOCK))

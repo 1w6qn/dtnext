@@ -12,7 +12,7 @@ use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, Wallet
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
@@ -476,10 +476,8 @@ pub fn apply(
     action: Action<'_>,
     mut seed: u64,
 ) -> Result<Outcome, RuleError> {
-    if activity_id != ID {
-        return Err(RuleError::bad_request("未知的今日答案活动"));
-    }
-    let activity = compile(package).ok_or_else(|| RuleError::internal("今日答案内容不可用"))?;
+    RuleError::reject_if(activity_id != ID, "未知的今日答案活动")?;
+    let activity = compile(package).or_internal("今日答案内容不可用")?;
     if !(activity.start..=activity.reward_end).contains(&now) {
         return Err(RuleError::bad_request("今日答案活动尚未开放或已结束"));
     }
@@ -487,22 +485,17 @@ pub fn apply(
     let mut progress = load(previous.as_ref())?;
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
-    if !progress.outer_open {
-        return Err(RuleError::bad_request("今日答案尚未解锁"));
-    }
+    RuleError::reject_if(!progress.outer_open, "今日答案尚未解锁")?;
     let rewards = match action {
         Action::Reading(id) => {
             let spread = activity
                 .spreads
-                .get(id)
-                .ok_or_else(|| RuleError::bad_request("未知的牌阵"))?;
+                .get(id).or_bad_request("未知的牌阵")?;
             let saved = progress.spreads.get_mut(id).expect("configured spread");
             if !spread.repeatable && saved.state == COMPLETE {
                 return Ok(Outcome::default());
             }
-            if saved.state < READY {
-                return Err(RuleError::bad_request("牌阵尚未满足揭示条件"));
-            }
+            RuleError::reject_if(saved.state < READY, "牌阵尚未满足揭示条件")?;
             if spread.repeatable {
                 let mut pool: Vec<_> = activity
                     .cards
@@ -515,9 +508,7 @@ pub fn apply(
                             .is_some_and(|value| *value >= CARD_UNLOCKED)
                     })
                     .collect();
-                if pool.len() < spread.slots {
-                    return Err(RuleError::bad_request("可用于占卜的塔罗牌不足"));
-                }
+                RuleError::reject_if(pool.len() < spread.slots, "可用于占卜的塔罗牌不足")?;
                 saved.cards = (0..spread.slots)
                     .map(|_| {
                         let (id, upright) = pick_card(&mut pool, &mut seed);
@@ -533,9 +524,7 @@ pub fn apply(
             if progress.reward_state == REWARD_CLAIMED {
                 return Ok(Outcome::default());
             }
-            if progress.reward_state != REWARD_AVAILABLE {
-                return Err(RuleError::bad_request("完成全部固定牌阵后才可领奖"));
-            }
+            RuleError::reject_if(progress.reward_state != REWARD_AVAILABLE, "完成全部固定牌阵后才可领奖")?;
             progress.reward_state = REWARD_CLAIMED;
             std::slice::from_ref(&activity.final_reward)
         }

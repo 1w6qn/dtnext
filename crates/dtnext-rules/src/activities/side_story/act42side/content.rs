@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_data::{List, Package, Record};
 
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::activity::act42side::{ORIGINAL, RERUN, TYPE};
 pub(crate) use dtnext_rules_core::activity::act42side::{edition_at, schedule, Schedule};
@@ -32,8 +32,7 @@ pub(super) struct Task {
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule = schedule(package, id)
-        .filter(|_| [ORIGINAL, RERUN].contains(&id))
-        .ok_or_else(|| RuleError::bad_request("未知的制铳师之夜活动"))?;
+        .filter(|_| [ORIGINAL, RERUN].contains(&id)).or_bad_request("未知的制铳师之夜活动")?;
     crate::activities::shared::tables::detail_entries(package, "TypeAct42SideData")
         .find_map(|(key, row)| (key == id).then_some(row))
         .and_then(|row| read(package, schedule, row))

@@ -1,6 +1,6 @@
 //! 代理槽仍只保留一条。被替换的原文随同一隐藏分区落盘；旧档不倒推资源身份。
 use super::{BATTLE_REPLAYS, LAST_BATTLE, PENDING_BATTLE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::ext::{EXT, ext_get, ext_remove, ext_set};
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
@@ -253,7 +253,7 @@ pub(super) fn record(
         .into_iter()
         .filter_map(|key| ext_get(state, &["battle", key]))
         .find(|row| row["battleId"] == battle_id && row["stageId"] == stage)
-        .ok_or_else(|| RuleError::bad_request("录像开战凭证不匹配"))?;
+        .or_bad_request("录像开战凭证不匹配")?;
     let mut source =
         json!({"battleId": battle_id, "startedAt": token["ts"], "origin": token["replayOrigin"]});
     let key = digest(stage, encoded, &source);

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use dtnext_rules_core::reward::{RewardBundle};
 
@@ -56,12 +57,10 @@ pub(in crate::rlv2) fn check_entry(
     mode: &str,
     now: i64,
 ) -> Result<Option<Value>, RuleError> {
-    if current_theme(state).is_some() {
-        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
-    }
+    RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let row = difficulty(detail, mode, args.mode_grade)
         .filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now))
-        .ok_or_else(|| RuleError::bad_request("该界园行动模式或难度尚未开放"))?;
+        .or_bad_request("该界园行动模式或难度尚未开放")?;
     if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("岁的界园志异仍在打扫园林冷却中"));
     }
@@ -80,11 +79,9 @@ pub(in crate::rlv2) fn check_entry(
             }
         }
         "MONTH_TEAM" if grade == 0 => {
-            if !played_normal(&outer) && saved(mode, grade) == 0 {
-                return Err(RuleError::bad_request("请先进行一次常规行动"));
-            }
+            RuleError::reject_if(!played_normal(&outer) && saved(mode, grade) == 0, "请先进行一次常规行动")?;
             let char_id = monthly::monthly_character(pkg, detail, THEME, predefined, now)
-                .ok_or_else(|| RuleError::bad_request("该界园游客尚未开放"))?;
+                .or_bad_request("该界园游客尚未开放")?;
             return super::super::blackstream_opening::practitioner_character(pkg, char_id).map(Some);
         }
         "CHALLENGE" if grade == 0 => {
@@ -93,8 +90,8 @@ pub(in crate::rlv2) fn check_entry(
             {
                 return Err(RuleError::bad_request("请先在常规行动完成一次结局"));
             }
-            let challenge = scrap::row(detail, "Challenges", predefined)
-                .ok_or_else(|| RuleError::bad_request("未知界园探索条目"))?;
+            let challenge = detail.dict_record("Challenges", predefined)
+                .or_bad_request("未知界园探索条目")?;
             if challenge_status(detail, &outer, predefined, &challenge) == 0 {
                 return Err(RuleError::bad_request("请先完成上一类的一个探索条目"));
             }
@@ -143,7 +140,7 @@ pub(in crate::rlv2) fn record_month_floor(
     }
     let id = current["game"]["predefined"].as_str().unwrap_or_default();
     let Some(chat) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .and_then(|detail| scrap::row(&detail, "MonthSquad", id))
+        .and_then(|detail| detail.dict_record("MonthSquad", id))
         .and_then(|row| row.str("ChatId"))
     else { return Ok(()) };
     let segments = [1, 3, 5].into_iter().filter(|&threshold| floor >= threshold).count() as i64;
@@ -165,7 +162,7 @@ pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package
     }
     let id = game["predefined"].as_str()?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
-    let challenge = scrap::row(&detail, "Challenges", id)?;
+    let challenge = detail.dict_record("Challenges", id)?;
     let missions: Vec<_> = challenge_tasks(&challenge).filter_map(|(id, task)| {
         let [value, target] = progress(state, &task)?;
         Some(json!({"tmpl":task.str("CompletionClass")?, "id":id, "progress":[value.min(target), target]}))
@@ -220,7 +217,7 @@ pub(crate) fn settle_challenge(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(None);
     };
-    let Some(challenge) = scrap::row(&detail, "Challenges", id) else {
+    let Some(challenge) = detail.dict_record("Challenges", id) else {
         return Ok(None);
     };
     let tasks: Vec<_> = challenge_tasks(&challenge)

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
-use crate::{GrantedItem, RewardBundle, RuleError};
+use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 pub const ID: &str = "1stact";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -259,12 +259,8 @@ fn check_shop(
     now: i64,
     activity_id: &str,
 ) -> Result<(), RuleError> {
-    if activity_id != ID {
-        return Err(RuleError::bad_request("未知活动商店"));
-    }
-    if !rewarding(package, now) || !entered(state) {
-        return Err(RuleError::bad_request("活动商店尚未开放"));
-    }
+    RuleError::reject_if(activity_id != ID, "未知活动商店")?;
+    RuleError::reject_if(!rewarding(package, now) || !entered(state), "活动商店尚未开放")?;
     Ok(())
 }
 
@@ -294,48 +290,31 @@ pub fn buy(
     count: i64,
 ) -> Result<GrantedItem, RuleError> {
     check_shop(state, package, now, activity_id)?;
-    if !(1..=i64::from(i32::MAX)).contains(&count) {
-        return Err(RuleError::bad_request("兑换数量无效"));
-    }
+    RuleError::reject_if(!(1..=i64::from(i32::MAX)).contains(&count), "兑换数量无效")?;
     let goods = goods(package);
-    let good = goods
-        .iter()
-        .find(|good| good.good_id == good_id)
-        .ok_or_else(|| RuleError::bad_request("未知货品"))?;
+    let good = goods.iter().find(|good| good.good_id == good_id).or_bad_request("未知货品")?;
     if good.price <= 0 || good.reward.count <= 0 {
         return Err(RuleError::internal("活动货品内容无效"));
     }
     let cost = good
         .price
-        .checked_mul(count)
-        .ok_or_else(|| RuleError::bad_request("兑换数量无效"))?;
+        .checked_mul(count).or_bad_request("兑换数量无效")?;
     let mut reward = good.reward.clone();
     reward.count = reward
         .count
-        .checked_mul(count)
-        .filter(|&n| n <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::bad_request("兑换数量无效"))?;
+        .checked_mul(count).filter(|&n| n <= i64::from(i32::MAX)).or_bad_request("兑换数量无效")?;
 
     let mut draft = state.fork();
     refresh(&mut draft, package, now)?;
     let path = ["activity", "DEFAULT", ID, "shop", good_id];
     let bought = draft
         .get_i64(&path)
-        .unwrap_or_default()
-        .max(0)
-        .checked_add(count)
-        .ok_or_else(|| RuleError::bad_request("兑换数量无效"))?;
-    if good.limit >= 0 && bought > good.limit {
-        return Err(RuleError::bad_request("超过兑换上限"));
-    }
+        .unwrap_or_default().max(0).checked_add(count).or_bad_request("兑换数量无效")?;
+    RuleError::reject_if(good.limit >= 0 && bought > good.limit, "超过兑换上限")?;
     let coin = draft.get_i64(&COIN).unwrap_or_default();
-    if coin < cost {
-        return Err(RuleError::bad_request("猎人金币不足"));
-    }
+    RuleError::reject_if(coin < cost, "猎人金币不足")?;
     let item = crate::grant_rewards(&mut draft, Some(package), now, &[reward])?
-        .into_iter()
-        .next()
-        .ok_or_else(|| RuleError::internal("兑换物品发放失败"))?;
+        .into_iter().next().or_internal("兑换物品发放失败")?;
     draft.set_i64(&COIN, coin - cost)?;
     if good.limit >= 0 {
         draft.set_i64(&path, bought)?;

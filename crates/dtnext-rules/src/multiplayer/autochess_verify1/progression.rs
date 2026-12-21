@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use super::{Catalog, Constants, EXT, ID, PATH, RUN, TRAINING};
 use crate::grant::grant_rewards_with_chars;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const FUNNY: &str = "mode_funny";
 const NORMAL: &str = "mode_normal";
@@ -283,8 +283,7 @@ pub(super) fn settle(
                 .and_then(|rows| {
                     rows.iter()
                         .find(|row| (row.damage_min..=row.damage_max).contains(&damage))
-                })
-                .ok_or_else(|| RuleError::internal("卫戍协议缺少伤害奖励档位"))?;
+                }).or_internal("卫戍协议缺少伤害奖励档位")?;
             progress.damage_bonus = reward.item.count;
             reward.daily_mission_point
         } else {
@@ -364,9 +363,7 @@ fn advance_daily(
     constants: &Constants,
     earned: i64,
 ) -> Result<(i64, i64), RuleError> {
-    let mut mission = state
-        .get(&DAILY)
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少每日任务进度"))?;
+    let mut mission = state.get(&DAILY).or_internal("卫戍协议缺少每日任务进度")?;
     if earned <= 0 || mission["state"] == 1 {
         return Ok((0, 0));
     }
@@ -392,10 +389,7 @@ fn add_points(state: &mut PlayerState, catalog: &Catalog, earned: i64) -> Result
     let cap = catalog
         .activity
         .mile_stone_list
-        .iter()
-        .map(|row| row.token_num)
-        .max()
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少功勋兑换处配置"))?;
+        .iter().map(|row| row.token_num).max().or_internal("卫戍协议缺少功勋兑换处配置")?;
     let previous = state.get_i64(&MILESTONE_POINT).unwrap_or(0).max(0);
     let current = previous
         .saturating_add(earned.max(0))

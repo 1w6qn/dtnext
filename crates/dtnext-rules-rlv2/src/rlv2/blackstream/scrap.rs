@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -21,10 +22,6 @@ fn entry<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
     data.list(list)?.find_by_str("Key", id)
 }
 
-pub(crate) fn row<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
-    data.dict_record(list, id)
-}
-
 fn kind_from_entry(row: Record<'_>) -> Option<Kind> {
     match row.i64("Value")? {
         1 => Some(Kind::Move),
@@ -39,7 +36,7 @@ pub(in crate::rlv2) fn kind(pkg: &Package, id: &str) -> Option<Kind> {
 }
 
 pub(in crate::rlv2) fn move_definition<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
-    row(&module_definition(pkg)?, "MoveScrapData", id)
+    module_definition(pkg)?.dict_record("MoveScrapData", id)
 }
 
 pub(in crate::rlv2) fn seed_id(pkg: &Package) -> Option<&str> {
@@ -56,9 +53,7 @@ fn read_scrap(current: &Value) -> Option<&Value> {
 
 fn scrap_mut(current: &mut Value) -> Result<&mut Value, RuleError> {
     current
-        .pointer_mut("/module/scrap")
-        .filter(|value| value.is_object())
-        .ok_or_else(|| RuleError::bad_request("当前探索没有零件箱"))
+        .pointer_mut("/module/scrap").filter(|value| value.is_object()).or_bad_request("当前探索没有零件箱")
 }
 
 fn inventory(current: &Value) -> Option<&Map<String, Value>> {
@@ -98,7 +93,7 @@ fn base_value(data: &Record<'_>, id: &str, kind: Kind) -> i64 {
         Kind::Goods => "GoodsScrapData",
         Kind::Passive => "PassiveScrapData",
     };
-    row(data, table, id)
+    data.dict_record(table, id)
         .and_then(|row| row.i64("SellPrice"))
         .unwrap_or(0)
 }
@@ -170,7 +165,7 @@ fn weighted_candidates(
             Kind::Goods => 1,
             Kind::Passive => 2,
         };
-        let item = row(detail, "Items", &id)?;
+        let item = detail.dict_record("Items", &id)?;
         let weight = reward_pools::rarity_weight(&pool.weights[group], item.i64("Rarity").unwrap_or(0));
         Some((id, weight))
     }).collect()
@@ -252,7 +247,7 @@ pub(in crate::rlv2) fn initialise(
     grade: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    let seed = seed_id(pkg).ok_or_else(|| RuleError::internal("缺少黑流树海种子配置"))?;
+    let seed = seed_id(pkg).or_internal("缺少黑流树海种子配置")?;
     let capacity_delta = super::super::blackstream_difficulty::DifficultyEffects::for_mode(
         pkg, *detail, mode, grade,
     ).scrap_capacity_delta;
@@ -305,17 +300,15 @@ pub(in crate::rlv2) fn gain(
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
     let definition =
-        module_definition(pkg).ok_or_else(|| RuleError::internal("黑流树海零件定义缺失"))?;
-    let kind = kind(pkg, id).ok_or_else(|| RuleError::bad_request("未知零件"))?;
+        module_definition(pkg).or_internal("黑流树海零件定义缺失")?;
+    let kind = kind(pkg, id).or_bad_request("未知零件")?;
     let extra_value = 0;
     let mut pushes = Vec::new();
     let bonus = if id == "rogue_6_scrap_G_07" { 3 } else { 0 };
     for next in std::iter::once(id).chain(std::iter::repeat_n("rogue_6_scrap_G_08", bonus)) {
         let candidate_kind = if next == id { kind } else { Kind::Goods };
         let items = scrap_mut(current)?
-            .get_mut("inventory")
-            .and_then(Value::as_object_mut)
-            .ok_or_else(|| RuleError::internal("零件箱实例表缺失"))?;
+            .get_mut("inventory").and_then(Value::as_object_mut).or_internal("零件箱实例表缺失")?;
         let seq_path = ["rlv2", "run", "scrapSeq"];
         let mut slot = crate::ext::ext_get_i64(state, &seq_path)
             .unwrap_or(1)
@@ -346,8 +339,7 @@ pub(in crate::rlv2) fn gain(
         crate::ext::ext_set_i64(
             state,
             &seq_path,
-            slot.checked_add(1)
-                .ok_or_else(|| RuleError::internal("零件实例编号已耗尽"))?,
+            slot.checked_add(1).or_internal("零件实例编号已耗尽")?,
         )?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "scrapDiscovered", next], 1)?;
         count_exploration_item(state, THEME, 1);
@@ -374,8 +366,7 @@ fn remove(current: &mut Value, inst: &str) -> Result<(Value, bool), RuleError> {
     let item = scrap
         .get_mut("inventory")
         .and_then(Value::as_object_mut)
-        .and_then(|items| items.remove(inst))
-        .ok_or_else(|| RuleError::bad_request("零件实例不存在"))?;
+        .and_then(|items| items.remove(inst)).or_bad_request("零件实例不存在")?;
     if active {
         scrap["activeVehicle"] = json!({"isWalk":true});
     }
@@ -431,17 +422,13 @@ pub(in crate::rlv2) fn save(state: &mut PlayerState, current: &Value) -> Result<
     removal_delta(state, current)?;
     state.set_value(
         SCRAP_PATH,
-        read_scrap(current)
-            .cloned()
-            .ok_or_else(|| RuleError::internal("零件箱缺失"))?,
+        read_scrap(current).cloned().or_internal("零件箱缺失")?,
     )?;
     Ok(())
 }
 
 fn live(state: &mut PlayerState) -> Result<Value, RuleError> {
-    let current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("没有进行中的探索"))?;
+    let current = state.get(&["rlv2", "current"]).or_bad_request("没有进行中的探索")?;
     if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
         || read_scrap(&current).is_none()
     {
@@ -459,9 +446,7 @@ fn live(state: &mut PlayerState) -> Result<Value, RuleError> {
                 )
             })
         });
-    if !matches!(status, Some("WAIT_MOVE" | "PENDING")) || blocked {
-        return Err(RuleError::bad_request("当前不能整理零件箱"));
-    }
+    RuleError::reject_if(!matches!(status, Some("WAIT_MOVE" | "PENDING")) || blocked, "当前不能整理零件箱")?;
     Ok(current)
 }
 
@@ -472,18 +457,13 @@ pub fn scrap_change_vehicle(
 ) -> Result<Vec<Value>, RuleError> {
     let mut current = live(state)?;
     let target = if let Some(inst) = inst_id {
-        let item = inventory(&current)
-            .and_then(|items| items.get(inst))
-            .ok_or_else(|| RuleError::bad_request("零件实例不存在"))?;
+        let item = inventory(&current).and_then(|items| items.get(inst)).or_bad_request("零件实例不存在")?;
         let def = item
             .get("id")
             .and_then(Value::as_str)
-            .and_then(|id| move_definition(pkg, id))
-            .ok_or_else(|| RuleError::bad_request("只有加工品可以搭载"))?;
+            .and_then(|id| move_definition(pkg, id)).or_bad_request("只有加工品可以搭载")?;
         let used = item.get("useCnt").and_then(Value::as_i64).unwrap_or(0);
-        if used < 0 || used >= def.i64("Count").unwrap_or(0) {
-            return Err(RuleError::bad_request("加工品已耗尽"));
-        }
+        RuleError::reject_if(used < 0 || used >= def.i64("Count").unwrap_or(0), "加工品已耗尽")?;
         json!({"instId":inst,"isWalk":false})
     } else {
         json!({"isWalk":true})
@@ -535,12 +515,10 @@ pub(in crate::rlv2) fn sell(
     }
     if price >= 50 && kind(pkg, id) == Some(Kind::Goods) {
         if let Some(passive) = first_instance(current, "rogue_6_scrap_P_08") {
-            let detail = pkg
-                .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
             let pool = super::super::blackstream_relics::random_pool(state, &detail, current)
                 .into_iter()
-                .filter(|id| row(&detail, "Items", id).and_then(|r| r.i64("Rarity")) == Some(4))
+                .filter(|id| detail.dict_record("Items", id).and_then(|r| r.i64("Rarity")) == Some(4))
                 .collect::<Vec<_>>();
             if !pool.is_empty() {
                 remove(current, &passive)?;
@@ -580,7 +558,7 @@ pub(in crate::rlv2) fn sell(
 
 pub(in crate::rlv2) fn consume_named(current: &mut Value, id: &str) -> Result<(), RuleError> {
     let inst =
-        first_instance(current, id).ok_or_else(|| RuleError::bad_request("持有的零件不足"))?;
+        first_instance(current, id).or_bad_request("持有的零件不足")?;
     remove(current, &inst)?;
     Ok(())
 }
@@ -638,9 +616,7 @@ pub fn scrap_discard(
         }
     };
     if let Some((zone, node, _)) = shop {
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
         if let Some(pending) = player.get_mut("pending").and_then(Value::as_array_mut) {
             if let Some(index) = super::super::shop::find_shop_event(pending) {
                 let seq = pending[index]
@@ -650,7 +626,7 @@ pub fn scrap_discard(
                     .and_then(|s| s.parse().ok());
                 if let Some(shop) = pending[index].pointer_mut("/content/battleShop") {
                     if refresh {
-                        let seq = seq.ok_or_else(|| RuleError::internal("商店事件缺少 index"))?;
+                        let seq = seq.or_internal("商店事件缺少 index")?;
                         if super::super::shop::refresh_rl06_shelf(
                             state, pkg, &current, &detail, shop, now, seq,
                         )? {
@@ -696,10 +672,8 @@ pub fn scrap_identify(
     if at_shop(&current).is_none_or(|(_, _, kind)| kind != SECRET_SHOP) {
         return Err(RuleError::bad_request("仅可在秘境行商培育种子"));
     }
-    if !(1..=3).contains(&count) {
-        return Err(RuleError::bad_request("每次只能培育 1 至 3 枚种子"));
-    }
-    let seed_item = seed_id(pkg).ok_or_else(|| RuleError::internal("种子配置缺失"))?;
+    RuleError::reject_if(!(1..=3).contains(&count), "每次只能培育 1 至 3 枚种子")?;
+    let seed_item = seed_id(pkg).or_internal("种子配置缺失")?;
     let mut seeds = inventory(&current)
         .into_iter()
         .flat_map(|items| items.iter())
@@ -712,12 +686,8 @@ pub fn scrap_identify(
         })
         .collect::<Vec<_>>();
     seeds.sort_unstable();
-    if seeds.len() < count as usize {
-        return Err(RuleError::bad_request("种子不足"));
-    }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海内容缺失"))?;
+    RuleError::reject_if(seeds.len() < count as usize, "种子不足")?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海内容缺失")?;
     let mut pool = candidates(pkg, |_| true)
         .into_iter()
         .filter(|id| id != seed_item)
@@ -804,9 +774,7 @@ pub(in crate::rlv2) fn consume_by_kind(
             )
         })
         .collect::<Vec<_>>();
-    if ids.len() < count {
-        return Err(RuleError::bad_request("可用零件不足"));
-    }
+    RuleError::reject_if(ids.len() < count, "可用零件不足")?;
     ids.sort_unstable();
     if let Some(salt) = salt {
         let mut rng = SeededRng::new(seed(now, THEME, salt));
@@ -988,7 +956,7 @@ pub(in crate::rlv2) fn movement_effects(
     reveals: i64,
     vehicle: Option<&str>,
 ) -> Result<Vec<Value>, RuleError> {
-    let data = module_definition(pkg).ok_or_else(|| RuleError::internal("零件定义缺失"))?;
+    let data = module_definition(pkg).or_internal("零件定义缺失")?;
     let mut pushes = Vec::new();
     let mut rng = SeededRng::new(seed(
         now,
@@ -1044,21 +1012,14 @@ pub(in crate::rlv2) fn movement_effects(
     let Some(inst) = vehicle else {
         return Ok(pushes);
     };
-    let active = inventory(current)
-        .and_then(|items| items.get(inst))
-        .ok_or_else(|| RuleError::bad_request("所选加工品已不存在"))?;
-    let id = active
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RuleError::internal("加工品实例缺少 id"))?
+    let active = inventory(current).and_then(|items| items.get(inst)).or_bad_request("所选加工品已不存在")?;
+    let id = active.get("id").and_then(Value::as_str).or_internal("加工品实例缺少 id")?
         .to_string();
     let def =
-        move_definition(pkg, &id).ok_or_else(|| RuleError::bad_request("加工品定义不存在"))?;
+        move_definition(pkg, &id).or_bad_request("加工品定义不存在")?;
     let used = active.get("useCnt").and_then(Value::as_i64).unwrap_or(0);
     let count = def.i64("Count").unwrap_or(0);
-    if used < 0 || used >= count {
-        return Err(RuleError::bad_request("加工品已耗尽"));
-    }
+    RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
     match id.as_str() {
         "rogue_6_scrap_M_09" => {
             let max = player
@@ -1150,7 +1111,7 @@ pub(in crate::rlv2) fn movement_effects(
         let Some(id) = item.get("id").and_then(Value::as_str) else {
             continue;
         };
-        let Some(def) = row(&data, "PassiveScrapData", id) else {
+        let Some(def) = data.dict_record("PassiveScrapData", id) else {
             continue;
         };
         let filter = def.i64("Node").unwrap_or(0);
@@ -1173,9 +1134,7 @@ pub(in crate::rlv2) fn movement_effects(
         remove(current, &inst)?;
         pushes.push(broke(&id));
     }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     for (feature, buff) in effects {
         match buff.key.as_str() {
             "immediate_reward" => {
@@ -1251,7 +1210,7 @@ pub(in crate::rlv2) fn apply_band(
                         let pool = candidates(pkg, |kind| kind == Kind::Move)
                             .into_iter()
                             .filter(|id| {
-                                row(&detail, "Items", id)
+                                detail.dict_record("Items", id)
                                     .and_then(|r| r.i64("Rarity"))
                                     .is_some_and(|rarity| rarity >= 3)
                             })
@@ -1403,10 +1362,7 @@ pub fn scrap_sacrifice_choice(
     }
     let mut current = live(state)?;
     let mut player = current["player"].clone();
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("当前不在失与得"))?;
+    let pending = player.get("pending").and_then(Value::as_array).or_bad_request("当前不在失与得")?;
     let index = pending
         .iter()
         .position(|e| {
@@ -1414,18 +1370,14 @@ pub fn scrap_sacrifice_choice(
                 && (super::super::blackstream_relic_exchange::is_relic(e)
                     || e.pointer("/content/sacrifice/type")
                         .is_some_and(|t| t.as_i64() == Some(3) || t.as_str() == Some("SCRAP")))
-        })
-        .ok_or_else(|| RuleError::bad_request("当前没有可结算的失与得交换"))?;
+        }).or_bad_request("当前没有可结算的失与得交换")?;
     if super::super::blackstream_relic_exchange::is_relic(&pending[index]) {
         return super::super::blackstream_relic_exchange::resolve(
             state, pkg, &current, index, now, choice, leave,
         );
     }
     let mut pending = pending.clone();
-    let event_id = pending[index]
-        .get("index")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RuleError::internal("零件交换事件缺少编号"))?
+    let event_id = pending[index].get("index").and_then(Value::as_str).or_internal("零件交换事件缺少编号")?
         .to_string();
     let exchanges = ["rlv2", "run", "scrapExchangeRemaining", event_id.as_str()];
     if leave {
@@ -1445,24 +1397,15 @@ pub fn scrap_sacrifice_choice(
         state.set_value(&["rlv2", "current", "player"], player)?;
         return Ok(pushes);
     }
-    let inst = choice
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::bad_request("未选择要交换的零件"))?;
+    let inst = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的零件")?;
     let remaining = crate::ext::ext_get_i64(state, &exchanges).unwrap_or(0);
-    if remaining <= 0 {
-        return Err(RuleError::bad_request("本次交换次数已耗尽"));
-    }
+    RuleError::reject_if(remaining <= 0, "本次交换次数已耗尽")?;
     let owned = inventory(&current)
         .and_then(|rows| rows.get(inst))
-        .and_then(|v| v.get("id"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| RuleError::bad_request("待交换零件不存在"))?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
-    let rarity = row(&detail, "Items", owned)
-        .and_then(|v| v.i64("Rarity"))
-        .ok_or_else(|| RuleError::bad_request("待交换零件没有稀有度"))?;
+        .and_then(|v| v.get("id")).and_then(Value::as_str).or_bad_request("待交换零件不存在")?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let rarity = detail.dict_record("Items", owned)
+        .and_then(|v| v.i64("Rarity")).or_bad_request("待交换零件没有稀有度")?;
     // 引擎配件目录的禁止产出与高稀有度专属产出；稀有度本身从 Items 读取。
     let pool = candidates(pkg, |_| true)
         .into_iter()
@@ -1472,17 +1415,15 @@ pub fn scrap_sacrifice_choice(
             | "rogue_6_scrap_P_06" => rarity == 4,
             _ if owned == "rogue_6_scrap_G_13" => {
                 kind(pkg, id) == Some(Kind::Goods)
-                    && row(&detail, "Items", id)
+                    && detail.dict_record("Items", id)
                         .and_then(|v| v.i64("Rarity"))
                         .is_some_and(|r| r > rarity)
             }
-            _ => row(&detail, "Items", id).and_then(|v| v.i64("Rarity")) == Some(rarity),
+            _ => detail.dict_record("Items", id).and_then(|v| v.i64("Rarity")) == Some(rarity),
         })
         .collect::<Vec<_>>();
     let mut rng = SeededRng::new(seed(now, THEME, &format!("sacrifice-scrap|{inst}")));
-    let reward = pool
-        .get(rng_below(&mut rng, pool.len()))
-        .ok_or_else(|| RuleError::bad_request("本稀有度没有可交换的零件"))?;
+    let reward = pool.get(rng_below(&mut rng, pool.len())).or_bad_request("本稀有度没有可交换的零件")?;
     let (_, active) = remove(&mut current, inst)?;
     let mut pushes = gain(state, pkg, &mut current, reward, now)?;
     if active {

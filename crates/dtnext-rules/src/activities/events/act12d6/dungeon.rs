@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 pub(super) const NORMAL: &str = "BATTLE_NORMAL";
@@ -15,12 +16,8 @@ pub(super) fn create(
     last_passed_zone: i64,
 ) -> Result<(), RuleError> {
     let mode_data = &run.content["modes"][mode];
-    if !mode_data.is_object() {
-        return Err(RuleError::bad_request("未知的灰蕈迷境难度"));
-    }
-    let prerequisite = mode_data["unlockMode"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境难度缺少解锁条件"))?;
+    RuleError::reject_if(!mode_data.is_object(), "未知的灰蕈迷境难度")?;
+    let prerequisite = mode_data["unlockMode"].as_str().or_internal("灰蕈迷境难度缺少解锁条件")?;
     if !run.meta.full_unlock
         && !prerequisite.is_empty()
         && number(&run.stable["mode"][mode]["uts"]) <= 0
@@ -148,8 +145,7 @@ pub(super) fn gain(run: &mut Run<'_>, id: &str, count: i64) -> Result<Value, Rul
                 run.meta.next_item = run
                     .meta
                     .next_item
-                    .checked_add(1)
-                    .ok_or_else(|| RuleError::internal("灰蕈迷境物品编号耗尽"))?;
+                    .checked_add(1).or_internal("灰蕈迷境物品编号耗尽")?;
                 let id = run.meta.next_item.to_string();
                 if run.current["inventory"].get(&id).is_none() {
                     break id;
@@ -323,8 +319,7 @@ pub(super) fn initial_reward(
         .as_array()
         .and_then(|items| {
             items.iter().position(|item| item["id"] == select && number(&item["count"]) > 0)
-        })
-        .ok_or_else(|| RuleError::bad_request("开局选项不存在"))?;
+        }).or_bad_request("开局选项不存在")?;
     let gained = gain(run, select, 1)?;
     if phase == FIRST_RELIC {
         run.current["record"]["initialRelic"] = json!(select);
@@ -407,9 +402,7 @@ fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> Result<String, RuleE
             .map(|(id, _)| id.clone())
             .collect()
     };
-    run.choose(pool, 1)
-        .pop()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境楼层缺少作战关卡"))
+    run.choose(pool, 1).pop().or_internal("灰蕈迷境楼层缺少作战关卡")
 }
 
 fn generate_floor(run: &mut Run<'_>, floor: i64) -> Result<(), RuleError> {
@@ -651,12 +644,8 @@ fn choice_count(id: &str) -> i64 {
 
 fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
     let row = &run.content["choices"][id];
-    if !row.is_object() {
-        return Err(RuleError::bad_request("未知的灰蕈迷境事件选项"));
-    }
-    if id == "choice_21_1" && !owns(run, "relic_26") {
-        return Err(RuleError::bad_request("缺少事件所需的收藏品"));
-    }
+    RuleError::reject_if(!row.is_object(), "未知的灰蕈迷境事件选项")?;
+    RuleError::reject_if(id == "choice_21_1" && !owns(run, "relic_26"), "缺少事件所需的收藏品")?;
     if let Some((field, cost)) = choice_cost(id, run) {
         let balance = number(&run.current["status"][field]);
         let retained = match field {
@@ -664,9 +653,7 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
             "populationMax" => number(&run.current["status"]["populationCost"]),
             _ => 0,
         };
-        if balance.saturating_sub(cost) < retained {
-            return Err(RuleError::bad_request("事件所需资源不足"));
-        }
+        RuleError::reject_if(balance.saturating_sub(cost) < retained, "事件所需资源不足")?;
         inc(&mut run.current["status"][field], -cost);
         if field == "hp" {
             inc(&mut run.meta.counters["cost_hp"], cost);
@@ -709,7 +696,7 @@ pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> Result<Value, Ru
         .as_array_mut()
         .and_then(|scenes| scenes.last_mut())
         .filter(|scene| scene["done"] != true && scene["choices"][choice] == true)
-        .ok_or_else(|| RuleError::bad_request("当前事件选项不可用"))?;
+        .or_bad_request("当前事件选项不可用")?;
     current["done"] = json!(true);
     let items = apply_choice(run, choice)?;
     let floor = zone(run).to_string();
@@ -822,27 +809,19 @@ fn shop(run: &mut Run<'_>) -> Vec<Value> {
 
 pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> Result<Value, RuleError> {
     run.require(SHOP)?;
-    if select.is_empty() {
-        return Err(RuleError::bad_request("请选择有效的商品"));
-    }
+    RuleError::reject_if(select.is_empty(), "请选择有效的商品")?;
     let pos = position(run)?;
-    let goods = node_mut(run, pos)["shop"]["goods"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境商店缺少商品列表"))?;
+    let goods = node_mut(run, pos)["shop"]["goods"].as_array_mut().or_internal("灰蕈迷境商店缺少商品列表")?;
     let mut selected = Vec::with_capacity(select.len());
     let mut cost = 0_i64;
     for index in select {
         let slot = goods
-            .iter()
-            .position(|v| v["index"] == index.as_str())
-            .ok_or_else(|| RuleError::bad_request("商品不存在或已购完"))?;
+            .iter().position(|v| v["index"] == index.as_str()).or_bad_request("商品不存在或已购完")?;
         let entry = goods.remove(slot);
         cost = cost.saturating_add(number(&entry["priceCount"]));
         selected.push(entry);
     }
-    if cost > number(&run.current["status"]["gold"]) {
-        return Err(RuleError::bad_request("源石锭不足"));
-    }
+    RuleError::reject_if(cost > number(&run.current["status"]["gold"]), "源石锭不足")?;
     inc(&mut run.current["status"]["gold"], -cost);
     inc(&mut run.meta.counters["shop_cost_gold"], cost);
     let mut gained = Vec::new();
@@ -896,13 +875,10 @@ pub(super) fn battle_rewards(run: &mut Run<'_>, kind: &str, bonus: bool) -> Vec<
 pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> Result<Value, RuleError> {
     run.require(REWARD)?;
     let selected = select
-        .as_array()
-        .filter(|rows| !rows.is_empty())
-        .ok_or_else(|| RuleError::bad_request("请选择有效的战斗奖励"))?;
+        .as_array().filter(|rows| !rows.is_empty()).or_bad_request("请选择有效的战斗奖励")?;
     let pos = position(run)?;
     let rewards = node_mut(run, pos)["battleReward"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境节点缺少战斗奖励列表"))?;
+        .as_array_mut().or_internal("灰蕈迷境节点缺少战斗奖励列表")?;
     let mut choices = Vec::with_capacity(selected.len());
     for row in selected {
         let index = text(&row["index"]);
@@ -910,7 +886,7 @@ pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> Result<Value, 
         let group = rewards
             .iter_mut()
             .find(|group| group["index"] == index && group["done"] == false)
-            .ok_or_else(|| RuleError::bad_request("战斗奖励不存在或已领取"))?;
+            .or_bad_request("战斗奖励不存在或已领取")?;
         let item = group["items"]
             .get(sub)
             .or_else(|| {
@@ -918,8 +894,7 @@ pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> Result<Value, 
                     .as_object()
                     .filter(|items| items.len() == 1 && sub.is_empty())
                     .and_then(|items| items.values().next())
-            })
-            .ok_or_else(|| RuleError::bad_request("战斗奖励选项不存在"))?;
+            }).or_bad_request("战斗奖励选项不存在")?;
         choices.push((text(&item["id"]).to_owned(), number(&item["count"])));
         group["done"] = json!(true);
     }

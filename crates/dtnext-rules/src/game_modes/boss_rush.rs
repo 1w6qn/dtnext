@@ -24,7 +24,7 @@ use crate::mission::{
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -176,8 +176,7 @@ fn active_season<'a>(
     now: i64,
 ) -> Result<Season<'a>, RuleError> {
     season(package, id)
-        .filter(|season| season.rewarding(now) && entry_open(state))
-        .ok_or_else(|| RuleError::bad_request("引航者试炼未开放"))
+        .filter(|season| season.rewarding(now) && entry_open(state)).or_bad_request("引航者试炼未开放")
 }
 
 pub fn select_relic(
@@ -206,14 +205,10 @@ pub fn upgrade_relic(
     let season = active_season(state, package, id, now)?;
     initialize(state, &season)?;
     let next = current_relic_level(state, &season, relic)?.saturating_add(1);
-    let cost = season
-        .upgrade_cost(relic, next)
-        .ok_or_else(|| RuleError::bad_request("遏制单元已达最高等级"))?;
+    let cost = season.upgrade_cost(relic, next).or_bad_request("遏制单元已达最高等级")?;
     let token = ["activity", TYPE, id, "relic", "token", "current"];
     let balance = state.get_i64(&token).unwrap_or(0);
-    if balance < cost {
-        return Err(RuleError::bad_request("数据黑盒不足"));
-    }
+    RuleError::reject_if(balance < cost, "数据黑盒不足")?;
     state.set_i64(&token, balance - cost)?;
     state.set_i64(&["activity", TYPE, id, "relic", "level", relic], next)?;
     Ok(())
@@ -252,16 +247,14 @@ pub fn start(
     let stage = season
         .stage(request.stage_id)
         .filter(|_| stage_open(state, package, &season, request.stage_id, now))
-        .ok_or_else(|| RuleError::bad_request("试炼关卡未解锁或尚未开放"))?;
+        .or_bad_request("试炼关卡未解锁或尚未开放")?;
     let allowed: Vec<_> = strings(stage.list("TeamIdList")).collect();
     let team_id = request.team_id;
     let (team, limit) = if allowed.is_empty() && team_id.is_empty() {
         (None, 13)
     } else {
         let team = season
-            .team(team_id)
-            .filter(|_| allowed.contains(&team_id))
-            .ok_or_else(|| RuleError::bad_request("试炼关卡不可使用该小队"))?;
+            .team(team_id).filter(|_| allowed.contains(&team_id)).or_bad_request("试炼关卡不可使用该小队")?;
         (Some(team), team.i64("MaxCharNum").unwrap_or(0))
     };
     let fixed: BTreeSet<String> = fixed_team_chars(team)
@@ -280,9 +273,7 @@ pub fn start(
         .unwrap_or(assist_base);
     let slots = squad::parse_slots(request.own_slots)?;
     let count = slots.iter().flatten().count() + fixed.len() + usize::from(!assist_base.is_empty());
-    if count == 0 || count as i64 > limit {
-        return Err(RuleError::bad_request("试炼编队人数不符"));
-    }
+    RuleError::reject_if(count == 0 || count as i64 > limit, "试炼编队人数不符")?;
     let mut identities = fixed;
     if !assist_base.is_empty() && !identities.insert(char_identity(assist_base).to_owned()) {
         return Err(RuleError::bad_request("试炼助战干员与预选干员重复"));
@@ -291,10 +282,8 @@ pub fn start(
         let char = state
             .get_str(&["troop", "chars", &slot.char_inst_id.to_string(), "charId"])
             .filter(|id| !id.is_empty() && slot.char_inst_id > 0)
-            .ok_or_else(|| RuleError::bad_request("试炼编队包含未拥有的干员"))?;
-        if !identities.insert(char_identity(&char).to_owned()) {
-            return Err(RuleError::bad_request("试炼编队包含重复干员"));
-        }
+            .or_bad_request("试炼编队包含未拥有的干员")?;
+        RuleError::reject_if(!identities.insert(char_identity(&char).to_owned()), "试炼编队包含重复干员")?;
         if let Some(tmpl) = &slot.current_tmpl {
             if state
                 .get(&[
@@ -486,9 +475,7 @@ fn grant_battle_rewards(
     rewards: Vec<RewardBundle>,
     first_rewards: Vec<RewardBundle>,
 ) -> Result<Finish, RuleError> {
-    let constants = season
-        .constants()
-        .ok_or_else(|| RuleError::internal("试炼奖励配置缺失"))?;
+    let constants = season.constants().or_internal("试炼奖励配置缺失")?;
     let point_id = constants.str("MilestonePointId").unwrap_or("");
     let token_id = constants.str("RelicUpgradeItemId").unwrap_or("");
     let id = season.id;
@@ -571,9 +558,7 @@ pub fn claim(
         .milestones()
         .filter(|(key, need, _)| *need <= point && milestone_id.is_none_or(|id| id == *key))
         .collect();
-    if milestone_id.is_some() && available.is_empty() {
-        return Err(RuleError::bad_request("试炼之路奖励尚未达成"));
-    }
+    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "试炼之路奖励尚未达成")?;
     let mut milestones = Vec::new();
     let mut bundles = Vec::new();
     for (key, _, reward) in available {

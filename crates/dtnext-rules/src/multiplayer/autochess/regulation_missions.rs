@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::data::{ACTIVITY_ID, is_regulation_version};
 use super::legacy::{MissionFacts, claimable_node, mission_path, update_missions};
 use super::season::state_path;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub(super) fn refresh(
     state: &mut PlayerState,
@@ -76,7 +76,7 @@ fn add_count(previous: i64, amount: i64) -> Result<i64, RuleError> {
     previous
         .checked_add(amount)
         .filter(|&n| previous >= 0 && amount > 0 && n <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("卫戍协议节点或认证计数无效"))
+        .or_internal("卫戍协议节点或认证计数无效")
 }
 
 fn append_reward(out: &mut MissionOutcome, reward: &RewardBundle) {
@@ -181,9 +181,7 @@ fn grant_tiers(
 ) -> Result<(), RuleError> {
     let invalid = || RuleError::internal("卫戍协议节点奖励配置无效");
     let total = points["point"].as_i64().ok_or_else(invalid)?;
-    let received = points["recv"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("卫戍协议节点领取记录无效"))?;
+    let received = points["recv"].as_array_mut().or_internal("卫戍协议节点领取记录无效")?;
     let shop = season
         .table("SeasonShop")
         .and_then(|row| row.str("ShopId"))
@@ -226,9 +224,7 @@ fn grant_tiers(
     }
     if gained > 0 {
         // 两个商店共享余额，节点认证不累加对局上限计数 farmCoin。
-        let coin = state
-            .get_i64(&balance)
-            .ok_or_else(|| RuleError::internal("卫戍协议认证余额无效"))?;
+        let coin = state.get_i64(&balance).or_internal("卫戍协议认证余额无效")?;
         let updated = add_count(coin, gained)?;
         state.set_i64(&balance, updated)?;
         state.set_i64(&["autochessPerm", "shop", "permShop", "coin"], updated)?;

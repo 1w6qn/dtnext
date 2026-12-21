@@ -5,7 +5,7 @@ use dtnext_rules_core::character::template_unlocked;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) fn slots(squad: &Value) -> impl Iterator<Item = &Value> {
     ["prefer", "backup"]
@@ -35,15 +35,10 @@ pub(super) fn select(
     slot: &Value,
 ) -> Result<SelectedSlot, RuleError> {
     let instance = slot["charInstId"]
-        .as_i64()
-        .filter(|&id| id > 0)
-        .ok_or_else(|| RuleError::bad_request("无效的促融共竞编队干员"))?;
+        .as_i64().filter(|&id| id > 0).or_bad_request("无效的促融共竞编队干员")?;
     let character = state
-        .get(&["troop", "chars", &instance.to_string()])
-        .ok_or_else(|| RuleError::bad_request("促融共竞编队包含未拥有的干员"))?;
-    let char_id = character["charId"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("促融共竞编队干员缺少编号"))?;
+        .get(&["troop", "chars", &instance.to_string()]).or_bad_request("促融共竞编队包含未拥有的干员")?;
+    let char_id = character["charId"].as_str().or_internal("促融共竞编队干员缺少编号")?;
     let template = slot["currentTmpl"].as_str().unwrap_or_default();
     let form = if template.is_empty() {
         &character
@@ -57,9 +52,7 @@ pub(super) fn select(
         return Err(locked());
     }
     if !slot["tmpl"].is_null() {
-        let patches = slot["tmpl"]
-            .as_object()
-            .ok_or_else(|| RuleError::bad_request("无效的干员形态配置"))?;
+        let patches = slot["tmpl"].as_object().or_bad_request("无效的干员形态配置")?;
         for (id, choice) in patches {
             let owned = &character["tmpl"][id];
             if !choice.is_object()

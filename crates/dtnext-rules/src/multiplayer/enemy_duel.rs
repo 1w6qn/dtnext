@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::{active_stage, Activity, TYPE};
 pub(crate) use settle::rank_progress;
@@ -91,7 +91,7 @@ pub fn execute(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let activity = activity(package, text(args, "activityId")?)?;
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载"))?;
+    let package = package.or_internal("内容包未加载")?;
     let reward_window = !matches!(action, "singleBattleStart" | "multiBattleStart");
     let end = if reward_window {
         activity.reward_end
@@ -122,8 +122,8 @@ pub fn execute(
 }
 
 fn activity<'a>(package: Option<&'a Package>, id: &str) -> Result<Activity<'a>, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载"))?;
-    content::load(package, id).ok_or_else(|| RuleError::bad_request("未知的争锋频道活动"))
+    let package = package.or_internal("内容包未加载")?;
+    content::load(package, id).or_bad_request("未知的争锋频道活动")
 }
 
 fn entry_unlocked(state: &mut PlayerState) -> bool {
@@ -140,17 +140,13 @@ fn available_mode(
     now: i64,
     id: &str,
 ) -> Result<Mode, RuleError> {
-    let row = activity
-        .mode(id)
-        .ok_or_else(|| RuleError::bad_request("未知的争锋频道模式"))?;
+    let row = activity.mode(id).or_bad_request("未知的争锋频道模式")?;
     let start = row
         .i64("StartTs")
         .unwrap_or(activity.start)
         .max(activity.start);
     let end = row.i64("EndTs").unwrap_or(activity.end).min(activity.end);
-    if !entry_unlocked(state) || !(start..=end).contains(&now) {
-        return Err(RuleError::bad_request("争锋频道模式未开放"));
-    }
+    RuleError::reject_if(!entry_unlocked(state) || !(start..=end).contains(&now), "争锋频道模式未开放")?;
     if row.bool("IsMultiPlayer").unwrap_or(false)
         && state
             .get(&["activity", TYPE, activity.id, "globalBan"])
@@ -164,17 +160,13 @@ fn available_mode(
             .get(&["activity", TYPE, activity.id, "modeInfo", id, "isUnlock"])
             .as_ref()
             .is_some_and(wire_bool);
-        if !unlocked {
-            return Err(RuleError::bad_request("争锋频道多人模式未解锁"));
-        }
+        RuleError::reject_if(!unlocked, "争锋频道多人模式未解锁")?;
     }
     configured_mode(activity, id, now)
 }
 
 fn configured_mode(activity: Activity<'_>, id: &str, now: i64) -> Result<Mode, RuleError> {
-    activity
-        .mode_data(id, now)
-        .ok_or_else(|| RuleError::bad_request("争锋频道模式配置不完整"))
+    activity.mode_data(id, now).or_bad_request("争锋频道模式配置不完整")
 }
 
 fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Result<(), RuleError> {
@@ -193,11 +185,9 @@ fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Resu
     }
     for (mode_id, row) in activity.modes() {
         let path = ["activity", TYPE, id, "modeInfo", mode_id];
-        let windows = activity
-            .stage_windows(row)
-            .ok_or_else(|| RuleError::internal("争锋频道模式缺少关卡时间"))?;
+        let windows = activity.stage_windows(row).or_internal("争锋频道模式缺少关卡时间")?;
         let stage = active_stage(&windows, now.min(activity.end))
-            .ok_or_else(|| RuleError::internal("争锋频道当前关卡不唯一或未配置"))?;
+            .or_internal("争锋频道当前关卡不唯一或未配置")?;
         if let Some(info) = state.get(&path).filter(|value| !value.is_null()) {
             if info.get("curStage").and_then(Value::as_str) != Some(stage) {
                 state.set_value(
@@ -240,9 +230,7 @@ fn single_start(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let mode = available_mode(state, activity, now, text(args, "modeId")?)?;
-    if mode.is_multi_player {
-        return Err(RuleError::bad_request("此模式需要多人会话"));
-    }
+    RuleError::reject_if(mode.is_multi_player, "此模式需要多人会话")?;
     let battle = new_battle(state, now, &mode, &mode.stage_id, args)?;
     ext_write(state, &[EXT, activity.id, "singlePending"], &battle)?;
     Ok(start_response(&battle.id))
@@ -262,8 +250,7 @@ fn single_finish(
         let receipt = ext_read::<SingleReceipt>(state, &[EXT, activity.id, "singleReceipt"])?;
         return receipt
             .filter(|receipt| report_matches(&receipt.battle, data))
-            .map(|receipt| receipt.response)
-            .ok_or_else(|| RuleError::bad_request("争锋频道战报与待结算对局不匹配"));
+            .map(|receipt| receipt.response).or_bad_request("争锋频道战报与待结算对局不匹配");
     };
     let mode = configured_mode(activity, &battle.mode_id, battle.started_at)?;
     if now < battle.started_at
@@ -298,9 +285,7 @@ fn multi_start(
     let stage = text(args, "stageId")?;
     let mut scene = load_scene(state, activity.id, scene_id, &mode.mode_id)?;
     if let Some(battle) = scene.battle.as_ref() {
-        if battle.stage_id != stage {
-            return Err(RuleError::bad_request("争锋频道会话关卡已确定"));
-        }
+        RuleError::reject_if(battle.stage_id != stage, "争锋频道会话关卡已确定")?;
         return Ok(start_response(&battle.id));
     }
     // 场景在换期前已经锁定关卡时，首个加载完成的玩家也可能在换期后才登记。
@@ -326,9 +311,7 @@ fn record_multi(
 ) -> Result<Value, RuleError> {
     let scene_id = text(args, "sceneId")?;
     let mode = configured_mode(activity, text(args, "modeId")?, now)?;
-    if !mode.is_multi_player {
-        return Err(RuleError::bad_request("该模式不接受多人结算"));
-    }
+    RuleError::reject_if(!mode.is_multi_player, "该模式不接受多人结算")?;
     let mut scene = load_scene(state, activity.id, scene_id, &mode.mode_id)?;
     if scene.result.is_some() || scene.response.is_some() {
         return Ok(json!({}));
@@ -348,18 +331,16 @@ fn multi_finish(
 ) -> Result<Value, RuleError> {
     let scene_id = text(args, "sceneId")?;
     let mut scene = ext_read::<Scene>(state, &[EXT, activity.id, "scenes", scene_id])?
-        .ok_or_else(|| RuleError::bad_request("争锋频道会话不存在"))?;
+        .or_bad_request("争锋频道会话不存在")?;
     if let Some(response) = scene.response {
         return Ok(response);
     }
     let battle = scene
         .battle
-        .as_ref()
-        .ok_or_else(|| RuleError::bad_request("争锋频道会话尚未开战"))?;
+        .as_ref().or_bad_request("争锋频道会话尚未开战")?;
     let progress = scene
         .result
-        .take()
-        .ok_or_else(|| RuleError::bad_request("争锋频道会话尚未结算"))?;
+        .take().or_bad_request("争锋频道会话尚未结算")?;
     let mode = configured_mode(activity, &scene.mode_id, battle.started_at)?;
     let uid = player_id(state)?;
     let response = settle::apply(state, package, now, activity, &mode, &progress, &uid)?;
@@ -379,9 +360,7 @@ fn load_scene(
             mode_id: mode_id.to_owned(),
             ..Scene::default()
         });
-    if scene.mode_id != mode_id {
-        return Err(RuleError::bad_request("争锋频道会话模式不匹配"));
-    }
+    RuleError::reject_if(scene.mode_id != mode_id, "争锋频道会话模式不匹配")?;
     Ok(scene)
 }
 
@@ -450,9 +429,7 @@ fn start_response(id: &str) -> Value {
 }
 
 fn player_id(state: &mut PlayerState) -> Result<String, RuleError> {
-    state
-        .get_str(&["status", "uid"])
-        .ok_or_else(|| RuleError::internal("玩家缺少 UID"))
+    state.get_str(&["status", "uid"]).or_internal("玩家缺少 UID")
 }
 
 fn claim(
@@ -462,9 +439,7 @@ fn claim(
     now: i64,
     id: Option<&str>,
 ) -> Result<Value, RuleError> {
-    let milestones = activity
-        .milestones(package)
-        .ok_or_else(|| RuleError::internal("争锋频道缺少计划奖励配置"))?;
+    let milestones = activity.milestones(package).or_internal("争锋频道缺少计划奖励配置")?;
     let path = ["activity", TYPE, activity.id, "milestone", "got"];
     let mut got = state
         .get(&path)

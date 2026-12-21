@@ -2,7 +2,7 @@ use dtnext_state::{PlayerState, WalletCurrency};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use super::{ManufactCost, ManufactFormula, path};
 
 const VERSION: u8 = 1;
@@ -112,9 +112,8 @@ pub(super) fn mark_ready(
     }
     let Some(mut entry) = read(state, slot)? else { return Ok(()); };
     entry.remaining = entry.remaining.checked_sub(produced).filter(|n| *n >= 0)
-        .ok_or_else(|| RuleError::internal("制造完成份数超过预留"))?;
-    entry.ready = entry.ready.checked_add(produced)
-        .ok_or_else(|| RuleError::internal("制造预留份数溢出"))?;
+        .or_internal("制造完成份数超过预留")?;
+    entry.ready = entry.ready.checked_add(produced).or_internal("制造预留份数溢出")?;
     write(state, slot, &entry)
 }
 
@@ -137,8 +136,7 @@ pub(super) fn exchange(
                 let key = if cost.ty == "GOLD" { Balance::Gold } else { Balance::Item(&cost.id) };
                 let amount = i128::from(cost.count) * i128::from(entry.remaining);
                 let current = net.entry(key).or_insert(0i128);
-                *current = current.checked_add(sign * amount)
-                    .ok_or_else(|| RuleError::internal("制造原料预留收支溢出"))?;
+                *current = current.checked_add(sign * amount).or_internal("制造原料预留收支溢出")?;
             }
         }
     }
@@ -151,8 +149,7 @@ pub(super) fn exchange(
             Balance::Gold => state.wallet_balance(WalletCurrency::Gold),
             Balance::Item(item) => state.inventory_count(item),
         };
-        let next = i128::from(balance).checked_add(diff)
-            .ok_or_else(|| RuleError::internal("制造原料预留余额溢出"))?;
+        let next = i128::from(balance).checked_add(diff).or_internal("制造原料预留余额溢出")?;
         if next < 0 {
             return Ok(false);
         }

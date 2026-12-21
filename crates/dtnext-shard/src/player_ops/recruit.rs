@@ -1,36 +1,12 @@
 mod worker;
 
-player_operation! {
-    RecruitSync {}
-    [Ordinary] |worker, uid, now| worker.recruit_sync(uid, now)
-}
-
-player_operation! {
-    RecruitCancel { slot_id: i64 }
-    [Ordinary] |worker, uid, now| worker.recruit_cancel(uid, now, slot_id)
-}
-
-player_operation! {
-    RecruitBuySlot { slot_id: i64 }
-    [Ordinary] |worker, uid, now| worker.recruit_buy_slot(uid, now, slot_id)
-}
-
-player_operation! {
-    RecruitNormal { slot_id: i64, tag_list: Vec<i64>, duration: i64 }
-    [Ordinary] |worker, uid, now| worker.recruit_normal(uid, now, slot_id, &tag_list, duration)
-}
-
-player_operation! {
-    RecruitBoost { slot_id: i64 }
-    [Ordinary] |worker, uid, now| worker.recruit_boost(uid, now, slot_id)
-}
-
-player_operation! {
-    RecruitFinish { slot_id: i64 }
-    [Ordinary] |worker, uid, now| worker.recruit_finish(uid, now, slot_id)
-}
-
-player_operation! {
-    RecruitRefreshTags { slot_id: i64 }
-    [Ordinary] |worker, uid, now| worker.recruit_refresh_tags(uid, now, slot_id)
+player_operation! { |uid, now|
+    RecruitSync {} [Ordinary] => recruit_sync();
+    RecruitCancel { slot_id: i64 } [Ordinary] => recruit_cancel(slot_id);
+    RecruitBuySlot { slot_id: i64 } [Ordinary] => recruit_buy_slot(slot_id);
+    RecruitNormal { slot_id: i64, tag_list: Vec<i64>, duration: i64 } [Ordinary] =>
+        recruit_normal(slot_id, &tag_list, duration);
+    RecruitBoost { slot_id: i64 } [Ordinary] => recruit_boost(slot_id);
+    RecruitFinish { slot_id: i64 } [Ordinary] => recruit_finish(slot_id);
+    RecruitRefreshTags { slot_id: i64 } [Ordinary] => recruit_refresh_tags(slot_id);
 }

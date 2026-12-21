@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use dtnext_rules_core::reward::{RewardBundle};
 
@@ -111,9 +112,7 @@ pub(in crate::rlv2) fn check_entry(
     grade: i64,
     now: i64,
 ) -> Result<Option<Value>, RuleError> {
-    if current_theme(state).is_some() {
-        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
-    }
+    RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("水月与深蓝之树仍在重返陆地冷却中"));
     }
@@ -127,16 +126,14 @@ pub(in crate::rlv2) fn check_entry(
             let allowed = outer["monthTeam"]["valid"]
                 .as_array()
                 .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(id)));
-            let row = scrap::row(detail, "MonthSquad", id)
+            let row = detail.dict_record("MonthSquad", id)
                 .filter(|_| {
                     allowed && outer["collect"]["mode"][MONTH_TEAM]["state"].as_i64() == Some(1)
-                })
-                .ok_or_else(|| RuleError::bad_request("该追忆映射尚未开放"))?;
+                }).or_bad_request("该追忆映射尚未开放")?;
             let char_id = row
                 .list("TeamChars")
                 .and_then(|chars| chars.table(0))
-                .and_then(|char| char.str("TeamCharId"))
-                .ok_or_else(|| RuleError::internal("追忆映射干员内容缺失"))?;
+                .and_then(|char| char.str("TeamCharId")).or_internal("追忆映射干员内容缺失")?;
             Some(super::super::blackstream_opening::monthly_character(pkg, char_id)?)
         }
         CHALLENGE if grade == 0 => {
@@ -274,7 +271,7 @@ pub(in crate::rlv2) fn virtue_relics(
     event: &str,
     config: Option<&RunPoolConfig>,
 ) -> Vec<Value> {
-    let Some(buffs) = scrap::row(detail, "SquadBuffData", virtue).and_then(|row| row.list("Buffs"))
+    let Some(buffs) = detail.dict_record("SquadBuffData", virtue).and_then(|row| row.list("Buffs"))
     else {
         return Vec::new();
     };
@@ -329,12 +326,8 @@ pub(in crate::rlv2) fn monthly_tickets(
 }
 
 fn default_task<'a>(detail: &Record<'a>, id: &str) -> Option<Record<'a>> {
-    let challenge = scrap::row(detail, "Challenges", id)?;
-    scrap::row(
-        &challenge,
-        "ChallengeTasks",
-        challenge.str("DefaultTaskId")?,
-    )
+    let challenge = detail.dict_record("Challenges", id)?;
+    challenge.dict_record("ChallengeTasks", challenge.str("DefaultTaskId")?)
 }
 
 pub(in crate::rlv2) fn opening_mission(detail: &Record<'_>, mode: &str, id: &str) -> Option<Value> {
@@ -462,7 +455,7 @@ pub(in crate::rlv2) fn record_month_floor(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };
-    let Some(row) = scrap::row(&detail, "MonthSquad", id) else {
+    let Some(row) = detail.dict_record("MonthSquad", id) else {
         return Ok(());
     };
     if let Some(chat) = row.str("ChatId").filter(|chat| !chat.is_empty()) {
@@ -505,7 +498,7 @@ pub(crate) fn settle_challenge(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(None);
     };
-    let Some(challenge) = scrap::row(&detail, "Challenges", id) else {
+    let Some(challenge) = detail.dict_record("Challenges", id) else {
         return Ok(None);
     };
     let before = common::challenge_completed(outer, id);
@@ -551,7 +544,7 @@ pub(crate) fn settle_month_team(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(None);
     };
-    let Some(row) = scrap::row(&detail, "MonthSquad", id) else {
+    let Some(row) = detail.dict_record("MonthSquad", id) else {
         return Ok(None);
     };
     let target = row

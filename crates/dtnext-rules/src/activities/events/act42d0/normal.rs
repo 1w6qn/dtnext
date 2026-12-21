@@ -1,5 +1,5 @@
 use super::{Activity, Battle, Finish, TYPE, rows};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::Record;
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -84,19 +84,12 @@ pub(super) fn start_rating(
         let effect = activity
             .entry("EffectInfoData", id)
             .filter(|row| row.i64("UnlockTime").is_some_and(|time| now >= time))
-            .ok_or_else(|| RuleError::bad_request("战备增益不存在或未开放"))?;
-        let group = effect
-            .str("EffectGroupId")
-            .zip(effect.i64("Row"))
-            .ok_or_else(|| RuleError::internal("战备增益缺少分组配置"))?;
-        if !used.insert(group) {
-            return Err(RuleError::bad_request("同一分支的战备增益不可叠加"));
-        }
+            .or_bad_request("战备增益不存在或未开放")?;
+        let group = effect.str("EffectGroupId").zip(effect.i64("Row")).or_internal("战备增益缺少分组配置")?;
+        RuleError::reject_if(!used.insert(group), "同一分支的战备增益不可叠加")?;
         cost = cost.saturating_add(effect.i64("Cost").unwrap_or(0));
     }
-    rating_at_cost(activity, stage_id, cost)
-        .map(Some)
-        .ok_or_else(|| RuleError::bad_request("战备增益超出区域拟真度上限"))
+    rating_at_cost(activity, stage_id, cost).map(Some).or_bad_request("战备增益超出区域拟真度上限")
 }
 
 fn improve_stage(
@@ -147,8 +140,7 @@ pub(super) fn settle(
     let stage_id = battle.stage_id.as_str();
     let (area, stage) = activity
         .entry("StageInfoData", stage_id)
-        .and_then(|stage| Some((stage.str("AreaId")?, stage)))
-        .ok_or_else(|| RuleError::internal("开战关卡已从拟构战场配置移除"))?;
+        .and_then(|stage| Some((stage.str("AreaId")?, stage))).or_internal("开战关卡已从拟构战场配置移除")?;
     outcome.buffs.clone_from(&battle.buffs);
     if !passed {
         let path = ["activity", TYPE, activity.id, "areas", area, "canUseBuff"];

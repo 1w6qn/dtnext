@@ -18,7 +18,7 @@ use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::{common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
 use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
@@ -85,21 +85,15 @@ pub fn read_news(
     id: &str,
     ids: &[String],
 ) -> Result<(), RuleError> {
-    if !rewarding(package, id, now) || !entered(state, package, id) {
-        return Err(RuleError::bad_request("活动尚未开放"));
-    }
-    let detail = detail(package, id).ok_or_else(|| RuleError::bad_request("未知活动"))?;
+    RuleError::reject_if(!rewarding(package, id, now) || !entered(state, package, id), "活动尚未开放")?;
+    let detail = detail(package, id).or_bad_request("未知活动")?;
     let news = news_config(detail);
-    if ids.is_empty() || ids.len() > news.len() {
-        return Err(RuleError::bad_request("新闻列表无效"));
-    }
+    RuleError::reject_if(ids.is_empty() || ids.len() > news.len(), "新闻列表无效")?;
     for news_id in ids {
         let Some(&stage) = news.get(news_id.as_str()) else {
             return Err(RuleError::bad_request("未知新闻"));
         };
-        if !stage.is_empty() && !stage_cleared(state, stage) {
-            return Err(RuleError::bad_request("新闻尚未解锁"));
-        }
+        RuleError::reject_if(!stage.is_empty() && !stage_cleared(state, stage), "新闻尚未解锁")?;
     }
     if crate::act13d5::is_edition(id) {
         crate::act13d5::refresh(state, package, now)?;
@@ -445,8 +439,7 @@ fn write_wallet(
         .and_then(|held| held.checked_add(delta))
         .filter(|&balance| {
             previous >= 0 && loose >= 0 && (0..=i64::from(i32::MAX)).contains(&balance)
-        })
-        .ok_or_else(|| RuleError::internal("活动代币余额无效"))?;
+        }).or_internal("活动代币余额无效")?;
     if state.contains(&["tshop", shop]) {
         state.set_i64(&wallet, balance)?;
     } else {

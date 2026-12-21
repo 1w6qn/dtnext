@@ -10,7 +10,7 @@ use super::{
 };
 use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
 use crate::open_server::v3;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub(super) const BUCKET: &str = "GUIDE_V3";
 const POINT_TYPE: &str = "OPEN_SERVER_CREDIT";
@@ -347,8 +347,7 @@ pub(super) fn confirm(
     let rewards = definition
         .list("Rewards")
         .map(|list| RewardBundle::from_list(package, list))
-        .filter(|rewards| !rewards.is_empty())
-        .ok_or_else(|| RuleError::internal("见习任务奖励配置缺失"))?;
+        .filter(|rewards| !rewards.is_empty()).or_internal("见习任务奖励配置缺失")?;
     let (points, rewards): (Vec<_>, Vec<_>) = rewards
         .into_iter()
         .partition(|reward| reward.id == v3::POINT_ITEM);

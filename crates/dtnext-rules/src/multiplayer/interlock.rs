@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use self::content::{available_stage, unlocked, Activity, Kind};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 pub const ID: &str = "act1lock";
@@ -127,9 +127,7 @@ pub(crate) fn refresh(
             if ext_get(state, ARCHIVE).is_none() {
                 let max = activity
                     .milestones()
-                    .filter_map(|row| row.i64("TokenNum"))
-                    .max()
-                    .ok_or_else(|| RuleError::bad_request("联锁竞赛缺少里程碑配置"))?;
+                    .filter_map(|row| row.i64("TokenNum")).max().or_bad_request("联锁竞赛缺少里程碑配置")?;
                 let excess = state
                     .get_i64(POINTS)
                     .unwrap_or(0)
@@ -169,7 +167,7 @@ fn activity_for_player<'a>(
             }
         })
         .filter(|_| activity_id == ID && unlocked(state) && ext_get(state, ARCHIVE).is_none())
-        .ok_or_else(|| RuleError::bad_request("联锁竞赛未开放"))?;
+        .or_bad_request("联锁竞赛未开放")?;
     Ok(activity)
 }
 
@@ -221,7 +219,7 @@ pub fn claim(
             .table("Item")
             .map(|item| RewardBundle::from_record(package, item))
             .filter(|item| !item.id.is_empty() && item.count > 0)
-            .ok_or_else(|| RuleError::bad_request("联锁竞赛里程碑缺少奖励配置"))?;
+            .or_bad_request("联锁竞赛里程碑缺少奖励配置")?;
         rewards.push(bundle);
         claimed.push(json!(id));
     }
@@ -229,9 +227,7 @@ pub fn claim(
         return Ok(GrantOutcome::default());
     }
     let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
-    if granted.reward_items.len() != rewards.len() {
-        return Err(RuleError::bad_request("联锁竞赛里程碑奖励不可用"));
-    }
+    RuleError::reject_if(granted.reward_items.len() != rewards.len(), "联锁竞赛里程碑奖励不可用")?;
     state.set_value(CLAIMED, Value::Array(claimed))?;
     Ok(granted)
 }
@@ -278,7 +274,7 @@ fn edit_stage(
         .stage_kind(stage_id)
         .filter(|kind| *kind != Kind::Training)
         .zip(available_stage(state, package, now, stage_id))
-        .ok_or_else(|| RuleError::bad_request("联锁竞赛关卡未解锁或不支持活动编队"))
+        .or_bad_request("联锁竞赛关卡未解锁或不支持活动编队")
 }
 
 fn owned(state: &mut PlayerState, inst: i64) -> bool {
@@ -510,8 +506,7 @@ pub(crate) fn prepare_start(
     };
     if request.final_trial {
         let extra = activity
-            .progress(stage_id, lock_keys.len())
-            .ok_or_else(|| RuleError::bad_request("最终试炼缺少理智消耗配置"))?;
+            .progress(stage_id, lock_keys.len()).or_bad_request("最终试炼缺少理智消耗配置")?;
         stage.ap_cost += extra.ap;
         stage.ap_fail_return += extra.ap;
     }
@@ -655,8 +650,7 @@ impl<'a> Settlement<'a> {
             .count();
         let progress = |count| {
             self.activity
-                .progress(&stage.stage_id, count)
-                .ok_or_else(|| RuleError::bad_request("最终试炼缺少结算配置"))
+                .progress(&stage.stage_id, count).or_bad_request("最终试炼缺少结算配置")
         };
         let charged = progress(setup.lock_keys.len())?;
         let earned = progress(killed)?;

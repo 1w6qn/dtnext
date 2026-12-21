@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 
 use crate::template_trap::{trap_count, valid_template_squad};
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) mod battle;
 
@@ -78,9 +78,7 @@ fn credit_currency(state: &mut PlayerState, gain: i64, active: bool) -> Result<(
         .or_else(|| state.get_i64(ACTIVITY_COIN))
         .unwrap_or(0);
     let balance = count
-        .checked_add(gain)
-        .filter(|&value| count >= 0 && value >= 0)
-        .ok_or_else(|| RuleError::internal("艺术馆精品店余额无效"))?;
+        .checked_add(gain).filter(|&value| count >= 0 && value >= 0).or_internal("艺术馆精品店余额无效")?;
     if !state.contains(&["tshop", SHOP]) {
         state.set_value(
             &["tshop", SHOP],
@@ -174,9 +172,7 @@ pub(crate) fn refresh_traps(
                 continue;
             }
             let traps = next
-                .get_mut("traps")
-                .and_then(Value::as_object_mut)
-                .ok_or_else(|| RuleError::internal("水晶箭行动陷阱存档无效"))?;
+                .get_mut("traps").and_then(Value::as_object_mut).or_internal("水晶箭行动陷阱存档无效")?;
             traps.insert(id.to_owned(), json!({"count": count}));
             unlocked_traps.push(TrapUnlock {
                 id: id.to_owned(),

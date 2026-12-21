@@ -12,7 +12,7 @@ use super::{
 };
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
 const COIN_ID: &str = "CRISIS_SHOP_COIN_V2";
@@ -394,29 +394,22 @@ pub fn v2_confirm_missions(
     for reward in rewards {
         if reward.item_type == COIN_TYPE {
             coin = coin
-                .checked_add(reward.count)
-                .ok_or_else(|| RuleError::internal("危机合约 V2 商店币奖励溢出"))?;
+                .checked_add(reward.count).or_internal("危机合约 V2 商店币奖励溢出")?;
         } else {
             others.push(reward);
         }
     }
     if coin > 0 {
         let current = root
-            .get("shop")
-            .filter(|shop| shop.is_object())
-            .ok_or_else(|| RuleError::internal("危机合约 V2 商店状态无效"))?
+            .get("shop").filter(|shop| shop.is_object()).or_internal("危机合约 V2 商店状态无效")?
             .get("coin");
         let current = match current {
             None => 0,
             Some(value) => value
-                .as_i64()
-                .filter(|count| *count >= 0)
-                .ok_or_else(|| RuleError::internal("危机合约 V2 商店币余额无效"))?,
+                .as_i64().filter(|count| *count >= 0).or_internal("危机合约 V2 商店币余额无效")?,
         };
         root["shop"]["coin"] = json!(
-            current
-                .checked_add(coin)
-                .ok_or_else(|| RuleError::internal("危机合约 V2 商店币余额溢出"))?
+            current.checked_add(coin).or_internal("危机合约 V2 商店币余额溢出")?
         );
         outcome.items.push(GrantedItem {
             id: COIN_ID.to_string(),

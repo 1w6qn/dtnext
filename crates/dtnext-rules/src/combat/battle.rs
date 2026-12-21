@@ -15,7 +15,7 @@ use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::grant_rewards;
 use dtnext_rules_core::item::grant_ap;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 mod stage;
 mod start;
@@ -518,10 +518,8 @@ fn battle_finish_checked(
     if pending["settled"] == 1 {
         return Ok(StandardBattleFinishOutcome::rejected());
     }
-    let stage_id = pending["stageId"].as_str()
-        .ok_or_else(|| RuleError::internal("开战凭证缺少关卡编号"))?;
-    let login_time = pending["loginTime"].as_i64()
-        .ok_or_else(|| RuleError::internal("开战凭证缺少登录时间"))?;
+    let stage_id = pending["stageId"].as_str().or_internal("开战凭证缺少关卡编号")?;
+    let login_time = pending["loginTime"].as_i64().or_internal("开战凭证缺少登录时间")?;
     let mut report = decode(login_time)?;
     let (battle_id, mut complete_state, kills) = report_fields(&report);
     if battle_id.is_empty() || pending["battleId"] != battle_id || !(FAIL_STATE..=COMPLETE_STATE).contains(&complete_state) {
@@ -546,8 +544,7 @@ fn battle_finish_checked(
     if activity::requires_special_entry(package, stage_id) {
         return Ok(StandardBattleFinishOutcome::rejected());
     }
-    let started_at = pending["ts"].as_i64()
-        .ok_or_else(|| RuleError::internal("开战凭证缺少开战时间"))?;
+    let started_at = pending["ts"].as_i64().or_internal("开战凭证缺少开战时间")?;
     let settlement_policy = policy::for_settlement(package, &pending, started_at)?;
     let Some(mut activities) = activity::Activities::from_pending(
         package, &pending, stage_id, started_at, now,
@@ -601,21 +598,20 @@ fn battle_finish_checked(
         activities.configure_trial(&mut stage, complete_state, &report)?;
     }
     let ap_charged = pending["apCharged"].as_i64().filter(|&amount| amount >= 0)
-        .ok_or_else(|| RuleError::internal("开战凭证的理智消耗缺失或无效"))?;
+        .or_internal("开战凭证的理智消耗缺失或无效")?;
     let continuous = pending.get("continuous").is_some();
     let multiple = pending.get("multipleTimes").map(|value| {
         value.as_i64()
             .filter(|times| (2..=continuous::MAX_ROUNDS).contains(times))
             .filter(|_| !continuous && !campaign_entry && !is_practice && ap_charged > 0)
-            .ok_or_else(|| RuleError::internal("代理指挥+凭证无效"))
+            .or_internal("代理指挥+凭证无效")
     }).transpose()?;
     if multiple.is_some() && (continuous::flag(&report, "giveUp") || continuous::flag(&report, "interrupt")) {
         complete_state = FAIL_STATE;
     }
     let passed = complete_state >= 2;
     if continuous && passed {
-        let deferred = pending["apFailReturn"].as_i64()
-            .ok_or_else(|| RuleError::internal("连续代理凭证缺少延后扣除的理智"))?;
+        let deferred = pending["apFailReturn"].as_i64().or_internal("连续代理凭证缺少延后扣除的理智")?;
         if !continuous::debit_ap(state, Some(package), now, deferred)? {
             return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
         }
@@ -623,7 +619,7 @@ fn battle_finish_checked(
             state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 1)?;
         }
     }
-    let squad = pending.get("squad").ok_or_else(|| RuleError::internal("开战凭证缺少编队"))?;
+    let squad = pending.get("squad").or_internal("开战凭证缺少编队")?;
     let assist_friend = !pending["assistFriend"].is_null() && pending["assistFriend"] != "";
     let is_replay = continuous::flag(&pending, "isReplay");
     let stats = report.pointer("/battleData/stats");
@@ -638,9 +634,7 @@ fn battle_finish_checked(
     let runs = multiple
         .filter(|_| complete_state == COMPLETE_STATE && !auto_replay_cancelled)
         .unwrap_or(1);
-    let total_won_ap = ap_charged
-        .checked_mul(runs)
-        .ok_or_else(|| RuleError::internal("代理指挥+理智总额溢出"))?;
+    let total_won_ap = ap_charged.checked_mul(runs).or_internal("代理指挥+理智总额溢出")?;
     if multiple.is_some() && passed && !continuous::debit_ap(state, Some(package), now, total_won_ap)? {
         return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
     }

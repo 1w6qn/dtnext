@@ -11,7 +11,7 @@ use super::{
     PlayerSkillStatus,
 };
 use super::super::special_preparation::{BattleTactic, PreparationSlot};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const NO_TARGET: u8 = 0;
 const COMMON_CHESS: u8 = 1;
@@ -70,9 +70,7 @@ impl EffectState {
     pub(super) fn open_die_choice(
         &mut self, context: &EffectContext<'_>, economy: &Economy, id: &str, inst_id: i32,
     ) -> Result<(), RuleError> {
-        if self.directive_choice.is_some() {
-            return Err(RuleError::bad_request("请先完成当前卫戍协议指令选择"));
-        }
+        RuleError::reject_if(self.directive_choice.is_some(), "请先完成当前卫戍协议指令选择")?;
         self.open_skill_choice(context, economy, id, 3, Some(inst_id))
     }
 
@@ -85,9 +83,7 @@ impl EffectState {
         if choice["choiceEventId"] != id || choice["choiceType"] != 5 {
             return Err(RuleError::internal("无效的卫戍协议指令选择事件"));
         }
-        let bands = season["bandDataListDict"]
-            .as_object()
-            .ok_or_else(|| RuleError::internal("卫戍协议缺少随机指令来源"))?;
+        let bands = season["bandDataListDict"].as_object().or_internal("卫戍协议缺少随机指令来源")?;
         let current = self
             .resolve_skill(season, context.band_id, context.round, economy)
             .0;
@@ -125,9 +121,7 @@ impl EffectState {
         let seed = (u64::from(self.seed as u32) << 8) | u64::from(context.round);
         let seed = seed ^ 0x736b_696c_6c32 ^ die.map_or(0, |id| u64::from(id as u32) << 32);
         pool.shuffle(&mut StdRng::seed_from_u64(seed));
-        if pool.len() < count {
-            return Err(RuleError::bad_request("卫戍协议可替换的随机指令不足"));
-        }
+        RuleError::reject_if(pool.len() < count, "卫戍协议可替换的随机指令不足")?;
         self.directive_choice = Some(DirectiveChoice {
             id: id.to_owned(),
             options: pool
@@ -155,18 +149,13 @@ impl EffectState {
         args: &Value,
     ) -> Result<(), RuleError> {
         let slot = args["slotId"]
-            .as_u64()
-            .and_then(|n| u8::try_from(n).ok())
-            .ok_or_else(|| RuleError::bad_request("无效的卫戍协议指令槽位"))?;
+            .as_u64().and_then(|n| u8::try_from(n).ok()).or_bad_request("无效的卫戍协议指令槽位")?;
         let choice = self
             .directive_choice
-            .as_ref()
-            .ok_or_else(|| RuleError::bad_request("没有待选的卫戍协议指令"))?;
+            .as_ref().or_bad_request("没有待选的卫戍协议指令")?;
         let option = choice
             .options
-            .iter()
-            .find(|option| option.slot_id == slot)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议指令选项不存在"))?;
+            .iter().find(|option| option.slot_id == slot).or_bad_request("卫戍协议指令选项不存在")?;
         let mut effects = self.clone();
         let mut next = economy.clone();
         effects.selected_directive = Some(option.unit_id.clone());

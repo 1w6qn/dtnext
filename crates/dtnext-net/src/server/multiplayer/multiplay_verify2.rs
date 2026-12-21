@@ -8,32 +8,19 @@ use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 use crate::multiplay_v3::BattleStart;
 
-pub(crate) async fn get_info(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiQueryGetInfoRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId":request.activity_id});
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::GetInfo,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn set_squads(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiSetSquadsRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId":request.activity_id,"preferSlots":request.prefer_slots,"backupSlots":request.backup_slots});
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::SetSquads,
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    get_info(request: request::Act2VMultiQueryGetInfoRequest) => MultiplayVerify2 {
+        action: Action::GetInfo,
+        args: json!({"activityId": request.activity_id}),
+    };
+    set_squads(request: request::Act2VMultiSetSquadsRequest) => MultiplayVerify2 {
+        action: Action::SetSquads,
+        args: json!({
+            "activityId": request.activity_id,
+            "preferSlots": request.prefer_slots,
+            "backupSlots": request.backup_slots,
+        }),
+    };
 }
 
 pub(crate) async fn create_team(
@@ -64,34 +51,23 @@ pub(crate) async fn query_match(
     Verify2.handle(&ctx, &request.activity_id, Request::Query(request.need_leave == Some(1))).await
 }
 
-pub(crate) async fn guide_battle_start(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiGuideBattleStartRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId":request.activity_id,"stageId":request.stage_id});
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::GuideBattleStart,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn guide_battle_finish(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiGuideBattleFinishRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId":request.activity_id,"data":request.data,
-        "battleData":request.battle_data,"giveUp":request.give_up.unwrap_or(false),
-        "normal":request.normal,"football":request.football,"defence":request.defence});
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::GuideBattleFinish,
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    guide_battle_start(request: request::Act2VMultiGuideBattleStartRequest) => MultiplayVerify2 {
+        action: Action::GuideBattleStart,
+        args: json!({"activityId": request.activity_id, "stageId": request.stage_id}),
+    };
+    guide_battle_finish(request: request::Act2VMultiGuideBattleFinishRequest) => MultiplayVerify2 {
+        action: Action::GuideBattleFinish,
+        args: json!({
+            "activityId": request.activity_id,
+            "data": request.data,
+            "battleData": request.battle_data,
+            "giveUp": request.give_up.unwrap_or(false),
+            "normal": request.normal,
+            "football": request.football,
+            "defence": request.defence,
+        }),
+    };
 }
 
 pub(crate) async fn battle_start(
@@ -145,18 +121,11 @@ pub(crate) async fn battle_finish(
         .await
 }
 
-pub(crate) async fn report(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiReportRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId":request.activity_id,"reasons":request.reasons});
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::Report,
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    report(request: request::Act2VMultiReportRequest) => MultiplayVerify2 {
+        action: Action::Report,
+        args: json!({"activityId": request.activity_id, "reasons": request.reasons}),
+    };
 }
 
 pub(crate) fn battle_args(activity: &str, battle: &BattleStart) -> Value {

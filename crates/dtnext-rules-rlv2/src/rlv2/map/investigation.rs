@@ -1,5 +1,6 @@
 //! PRTS 国服《探索者的银凇止境/深入调查》（2026-12）给出固定路线与变化方向。
 //! 未公布的权重按战斗翻倍、紧急三倍估算，跨层关卡按四分之一估算。
+use crate::RuleOptionExt;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -106,9 +107,7 @@ pub(in crate::rlv2) fn generate_investigation(
     config: Option<&RunMapConfig>,
     pools: Option<&RunPoolConfig>,
 ) -> Result<(Value, Option<Value>), RuleError> {
-    if !(1..=5).contains(&floor) {
-        return Err(RuleError::bad_request("深入调查层号无效"));
-    }
+    RuleError::reject_if(!(1..=5).contains(&floor), "深入调查层号无效")?;
     let default = FloorConfig::default();
     let rules = config.and_then(|c| c.floor(floor)).unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|investigation|{id}|{floor}"));
@@ -142,7 +141,7 @@ pub(in crate::rlv2) fn generate_investigation(
                     Some(p) => weighted_stage(&pool, p, kind, seed, &key),
                     None => pick_stage(&mut rng, &pool),
                 }
-                .ok_or_else(|| RuleError::internal("深入调查作战池为空"))?;
+                .or_internal("深入调查作战池为空")?;
                 grid.set_stage(x, y, stage);
             }
             if x + 1 == layout.len() {

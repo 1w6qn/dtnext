@@ -104,9 +104,7 @@ pub fn edit_stage_six_star_tag(
     selected: &[String],
 ) -> Result<(), RuleError> {
     let stage_id = stage_id.trim();
-    if stage_id.is_empty() {
-        return Err(RuleError::bad_request("缺少关卡 id"));
-    }
+    RuleError::reject_if(stage_id.is_empty(), "缺少关卡 id")?;
     let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
         return Err(RuleError::bad_request("未知关卡"));
     };
@@ -119,19 +117,13 @@ pub fn edit_stage_six_star_tag(
     let mut seen = BTreeSet::new();
     let (mut picked1, mut picked2) = (0usize, 0usize);
     for rune in selected {
-        if !seen.insert(rune.as_str()) {
-            return Err(RuleError::bad_request("词条重复"));
-        }
+        RuleError::reject_if(!seen.insert(rune.as_str()), "词条重复")?;
         if level1.contains(rune) {
             picked1 += 1;
-            if picked1 > 1 {
-                return Err(RuleError::bad_request("一级词条最多选择一个"));
-            }
+            RuleError::reject_if(picked1 > 1, "一级词条最多选择一个")?;
         } else if level2.contains(rune) {
             picked2 += 1;
-            if picked2 > 1 {
-                return Err(RuleError::bad_request("二级词条最多选择一个"));
-            }
+            RuleError::reject_if(picked2 > 1, "二级词条最多选择一个")?;
         } else {
             return Err(RuleError::bad_request("词条不属于该关卡"));
         }
@@ -223,9 +215,7 @@ pub fn confirm_six_star_reward(
     reward_ids: &[String],
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let group_id = group_id.trim();
-    if group_id.is_empty() {
-        return Err(RuleError::bad_request("缺少六星里程碑组"));
-    }
+    RuleError::reject_if(group_id.is_empty(), "缺少六星里程碑组")?;
     let Some(group) = package.record(STAGE_TABLE, MILESTONE_CONTAINER, group_id) else {
         return Ok(Vec::new());
     };

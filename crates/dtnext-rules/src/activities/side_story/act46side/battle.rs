@@ -13,7 +13,7 @@ use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
 use dtnext_rules_core::stage::StandardBattleStage;
 use crate::template_trap::{trap_count, valid_template_squad};
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
 pub const TRAP_DOMAIN: &str = "template_trap_46side";
@@ -248,9 +248,7 @@ pub(crate) fn refresh_traps(
             {
                 continue;
             }
-            next["traps"]
-                .as_object_mut()
-                .ok_or_else(|| RuleError::internal("积雪清理系统装备存档结构无效"))?
+            next["traps"].as_object_mut().or_internal("积雪清理系统装备存档结构无效")?
                 .insert(id.to_owned(), json!({"count": count}));
             unlocks.push(TrapUnlock {
                 id: id.to_owned(),

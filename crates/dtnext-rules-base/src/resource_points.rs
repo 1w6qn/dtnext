@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room_speed::room_slots_of;
@@ -1025,9 +1025,7 @@ fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) ->
         }
         if let Some(targets) = edges.get(&source) {
             for target in targets {
-                let degree = indegree
-                    .get_mut(target)
-                    .ok_or_else(|| RuleError::internal("基建资源转化图索引不完整"))?;
+                let degree = indegree.get_mut(target).or_internal("基建资源转化图索引不完整")?;
                 *degree -= 1;
                 if *degree == 0 {
                     ready.insert(target.clone());

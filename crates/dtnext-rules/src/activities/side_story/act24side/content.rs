@@ -6,7 +6,7 @@ use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_TYPE;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::COLLAB_SEQUEL;
 
@@ -124,7 +124,7 @@ pub(super) fn stage_open(
 }
 
 pub(super) fn load<'a>(package: &'a Package, id: &str) -> Result<Activity<'a>, RuleError> {
-    let window = window(package, id).ok_or_else(|| RuleError::bad_request("未知的狩猎活动"))?;
+    let window = window(package, id).or_bad_request("未知的狩猎活动")?;
     detail(package, id)
         .and_then(|row| read_activity(package, window, row))
         .ok_or_else(|| RuleError::internal(format!("狩猎活动配置无效 {id}")))

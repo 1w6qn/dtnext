@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::super::*;
@@ -85,10 +86,7 @@ fn select_nodes(
     wide: bool,
     rng_seed: u64,
 ) -> Result<Vec<String>, RuleError> {
-    let nodes = zone
-        .get("nodes")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前区域没有可宣告的节点"))?;
+    let nodes = zone.get("nodes").and_then(Value::as_object).or_bad_request("当前区域没有可宣告的节点")?;
     let portal = zone["id"]
         .as_str()
         .is_some_and(|id| id.starts_with("zone_s_"));
@@ -126,14 +124,10 @@ fn select_nodes(
         let [selected] = requested else {
             return Err(RuleError::bad_request("这块布局需要选择一个目标节点"));
         };
-        if !candidates.contains(selected) {
-            return Err(RuleError::bad_request("所选节点不符合密文布局"));
-        }
+        RuleError::reject_if(!candidates.contains(selected), "所选节点不符合密文布局")?;
         vec![selected.clone()]
     } else {
-        if !requested.is_empty() {
-            return Err(RuleError::bad_request("这块布局由萨米指定目标节点"));
-        }
+        RuleError::reject_if(!requested.is_empty(), "这块布局由萨米指定目标节点")?;
         Vec::new()
     };
 
@@ -167,9 +161,7 @@ fn select_nodes(
     } else if extra > 0 {
         targets.extend(pick_n(rng_seed, &remaining, extra));
     }
-    if targets.is_empty() {
-        return Err(RuleError::bad_request("当前区域没有符合布局的节点"));
-    }
+    RuleError::reject_if(targets.is_empty(), "当前区域没有符合布局的节点")?;
     Ok(targets)
 }
 
@@ -234,35 +226,21 @@ pub fn use_totem(
     pieces: &[String],
     requested: &[String],
 ) -> Result<UseTotemOutcome, RuleError> {
-    if current_theme(state).as_deref() != Some(THEME) {
-        return Err(RuleError::bad_request("当前对局不支持密文宣告"));
-    }
+    RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前对局不支持密文宣告")?;
     let [first, second] = pieces else {
         return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因"));
     };
-    if first == second {
-        return Err(RuleError::bad_request("同一块密文板不能重复宣告"));
-    }
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
-    if current["player"]["state"].as_str() != Some("WAIT_MOVE") {
-        return Err(RuleError::bad_request("当前无法在地图宣告密文板"));
-    }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("萨米内容包缺少主题数据"))?;
+    RuleError::reject_if(first == second, "同一块密文板不能重复宣告")?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    RuleError::reject_if(current["player"]["state"].as_str() != Some("WAIT_MOVE"), "当前无法在地图宣告密文板")?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("萨米内容包缺少主题数据")?;
     let data = pkg
         .record(RLV2_TABLE, RLV2_MODULES, THEME)
-        .and_then(|m| m.table("TotemBuff"))
-        .ok_or_else(|| RuleError::internal("萨米内容包缺少密文板数据"))?;
-    let boards = data
-        .list("TotemBuffDatas")
-        .ok_or_else(|| RuleError::internal("萨米内容包缺少密文板配置"))?;
+        .and_then(|m| m.table("TotemBuff")).or_internal("萨米内容包缺少密文板数据")?;
+    let boards = data.list("TotemBuffDatas").or_internal("萨米内容包缺少密文板配置")?;
     let inventory = current
         .pointer("/module/totem/totemPiece")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("当前没有可宣告的密文板"))?;
+        .and_then(Value::as_array).or_bad_request("当前没有可宣告的密文板")?;
     let piece = |index: &str| {
         let (slot, entry) = inventory.iter().enumerate().find(|(_, entry)| {
             entry["index"].as_str() == Some(index) && !entry["used"].as_bool().unwrap_or(false)
@@ -276,8 +254,8 @@ pub fn use_totem(
             board(&boards, id)?,
         ))
     };
-    let mut layout = piece(first).ok_or_else(|| RuleError::bad_request("密文板不存在或已使用"))?;
-    let mut cause = piece(second).ok_or_else(|| RuleError::bad_request("密文板不存在或已使用"))?;
+    let mut layout = piece(first).or_bad_request("密文板不存在或已使用")?;
+    let mut cause = piece(second).or_bad_request("密文板不存在或已使用")?;
     if layout.3.i64("Pos").unwrap_or(0) == 1 {
         std::mem::swap(&mut layout, &mut cause);
     }
@@ -285,22 +263,16 @@ pub fn use_totem(
         return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因"));
     }
     let boss = layout.1 == "boss2_a" && cause.1 == "boss2_b";
-    if !boss && (layout.1 == "boss2_a" || cause.1 == "boss2_b") {
-        return Err(RuleError::bad_request("伤痕只能与空无组合"));
-    }
+    RuleError::reject_if(!boss && (layout.1 == "boss2_a" || cause.1 == "boss2_b"), "伤痕只能与空无组合")?;
     let layout_color = layout.3.i64("Color").unwrap_or(0);
     let cause_color = cause.3.i64("Color").unwrap_or(0);
     let synergy = boss || layout_color == 4 || (layout_color > 0 && layout_color == cause_color);
     let affixes = [layout.2, cause.2];
     let has_affix = |id| affixes.contains(&id);
     let (layout_slot, cause_slot, cause_id) = (layout.0, cause.0, cause.1.to_owned());
-    let zone = current["player"]["cursor"]["zone"]
-        .as_i64()
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索区域"))?;
+    let zone = current["player"]["cursor"]["zone"].as_i64().or_bad_request("当前没有进行中的探索区域")?;
     let zone_key = zone.to_string();
-    let zone_data = current["map"]["zones"]
-        .get(&zone_key)
-        .ok_or_else(|| RuleError::bad_request("当前探索区域不存在"))?;
+    let zone_data = current["map"]["zones"].get(&zone_key).or_bad_request("当前探索区域不存在")?;
     let zone_id = zone_data["id"].as_str().unwrap_or_default().to_owned();
     let portal = zone_id.starts_with("zone_s_");
     let origin =

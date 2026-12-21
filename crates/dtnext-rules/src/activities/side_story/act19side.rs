@@ -15,7 +15,7 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -161,9 +161,7 @@ pub(crate) fn grant_currency(
     };
     let shop = format!("shop_{id}");
     let coin = ShopCoin::new(&shop, ["activity", TYPE, id, "coin"]).balance(state);
-    let next = coin
-        .checked_add(reward.count)
-        .ok_or_else(|| RuleError::internal("神秘试剂数量溢出"))?;
+    let next = coin.checked_add(reward.count).or_internal("神秘试剂数量溢出")?;
     write_coin(state, id, &shop, next)?;
     Ok(true)
 }

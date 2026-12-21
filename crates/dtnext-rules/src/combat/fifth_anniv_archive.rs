@@ -10,7 +10,7 @@ use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
 use crate::fifth_anniv::{ArchiveClaim, Outcome};
 use crate::grant::{grant_rewards, grant_rewards_with_chars};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const TOPIC: &str = "mission_archive_main_14";
 const ARCHIVE_PATH: &[&str] = &["mainline", "charVoiceRecord", TOPIC];
@@ -63,12 +63,8 @@ fn archive_state(
     archive.insert("confirmEnterReward".to_owned(), json!(entered));
     let nodes = archive
         .entry("nodes".to_owned())
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("尘封密室节点存档无效"))?;
-    let definitions = topic
-        .list("Nodes")
-        .ok_or_else(|| RuleError::internal("尘封密室节点配置缺失"))?;
+        .or_insert_with(|| Value::Object(Map::new())).as_object_mut().or_internal("尘封密室节点存档无效")?;
+    let definitions = topic.list("Nodes").or_internal("尘封密室节点配置缺失")?;
     let missions = if opened {
         super::fifth_anniv_explore::completed_missions(state, package)
     } else {
@@ -76,9 +72,7 @@ fn archive_state(
     };
     for index in 0..definitions.len() {
         let id = definitions
-            .table(index)
-            .and_then(|node| node.str("NodeId"))
-            .ok_or_else(|| RuleError::internal("尘封密室节点配置无效"))?;
+            .table(index).and_then(|node| node.str("NodeId")).or_internal("尘封密室节点配置无效")?;
         let previous = nodes.get(id).and_then(Value::as_i64).unwrap_or(LOCKED);
         let status = match previous {
             CLAIMED => CLAIMED,
@@ -103,9 +97,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 fn clip_character(node: Record<'_>) -> Result<&str, RuleError> {
     node.list("Clips")
         .and_then(|clips| clips.table(0))
-        .and_then(|clip| clip.str("CharId"))
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("尘封密室干员配置缺失"))
+        .and_then(|clip| clip.str("CharId")).filter(|id| !id.is_empty()).or_internal("尘封密室干员配置缺失")
 }
 
 pub fn handle(
@@ -115,44 +107,33 @@ pub fn handle(
     topic_id: &str,
     claim: &ArchiveClaim,
 ) -> Result<Outcome, RuleError> {
-    if topic_id.is_empty() {
-        return Err(RuleError::bad_request("缺少尘封密室 topicId"));
-    }
-    if topic_id != TOPIC {
-        return Err(RuleError::bad_request("未知的尘封密室主题"));
-    }
-    let topic = topic(package).ok_or_else(|| RuleError::bad_request("尘封密室未开放"))?;
+    RuleError::reject_if(topic_id.is_empty(), "缺少尘封密室 topicId")?;
+    RuleError::reject_if(topic_id != TOPIC, "未知的尘封密室主题")?;
+    let topic = topic(package).or_bad_request("尘封密室未开放")?;
     let mut draft = state.fork();
     let mut archive = archive_state(&mut draft, package, now, topic)?
         .filter(|archive| archive.get("isOpen").and_then(Value::as_bool) == Some(true))
-        .ok_or_else(|| RuleError::bad_request("尘封密室尚未解锁"))?;
-    let definitions = topic
-        .list("Nodes")
-        .ok_or_else(|| RuleError::internal("尘封密室节点配置缺失"))?;
+        .or_bad_request("尘封密室尚未解锁")?;
+    let definitions = topic.list("Nodes").or_internal("尘封密室节点配置缺失")?;
     let entered = archive.get("confirmEnterReward").and_then(Value::as_bool) == Some(true);
     let outcome = match claim {
         ArchiveClaim::Entry if entered => Outcome::ArchiveEntered(Vec::new()),
         ArchiveClaim::Entry => {
-            let node = definitions
-                .table(0)
-                .ok_or_else(|| RuleError::internal("尘封密室入口奖励配置缺失"))?;
+            let node = definitions.table(0).or_internal("尘封密室入口奖励配置缺失")?;
             let bundle = RewardBundle::new(clip_character(node)?, 1, "CHAR");
             let result = grant_rewards_with_chars(&mut draft, package, now, &[bundle])?;
             archive.insert("confirmEnterReward".to_owned(), json!(true));
             Outcome::ArchiveEntered(result.reward_items)
         }
         ArchiveClaim::Node(node_id) => {
-            if node_id.is_empty() {
-                return Err(RuleError::bad_request("缺少尘封密室 nodeId"));
-            }
+            RuleError::reject_if(node_id.is_empty(), "缺少尘封密室 nodeId")?;
             let node = (0..definitions.len())
                 .filter_map(|index| definitions.table(index))
                 .find(|node| node.str("NodeId") == Some(node_id.as_str()))
-                .ok_or_else(|| RuleError::bad_request("未知的尘封密室节点"))?;
+                .or_bad_request("未知的尘封密室节点")?;
             let status = archive
                 .get_mut("nodes")
-                .and_then(|nodes| nodes.get_mut(node_id.as_str()))
-                .ok_or_else(|| RuleError::internal("尘封密室节点状态缺失"))?;
+                .and_then(|nodes| nodes.get_mut(node_id.as_str())).or_internal("尘封密室节点状态缺失")?;
             match status.as_i64() {
                 Some(CLAIMED) => Outcome::ArchiveNodeClaimed(Vec::new()),
                 Some(UNLOCKED) if entered => {
@@ -163,8 +144,7 @@ pub fn handle(
                         .filter(|token| {
                             dtnext_rules_core::item::item_type_name(package, token).as_deref()
                                 == Some("MATERIAL")
-                        })
-                        .ok_or_else(|| RuleError::internal("尘封密室信物配置缺失"))?;
+                        }).or_internal("尘封密室信物配置缺失")?;
                     let items = grant_rewards(
                         &mut draft,
                         Some(package),

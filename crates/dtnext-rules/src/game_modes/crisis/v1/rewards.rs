@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
@@ -17,14 +18,11 @@ fn add_client_amount(value: &mut Value, amount: i64) -> Result<(), RuleError> {
     let old = match value {
         Value::Null => 0,
         _ => value
-            .as_i64()
-            .filter(|n| (0..=MAX_CLIENT).contains(n))
-            .ok_or_else(|| RuleError::internal("危机合约 V1 货币余额非法"))?,
+            .as_i64().filter(|n| (0..=MAX_CLIENT).contains(n)).or_internal("危机合约 V1 货币余额非法")?,
     };
     *value = json!(old
         .checked_add(amount)
-        .filter(|n| (0..=MAX_CLIENT).contains(n))
-        .ok_or_else(|| RuleError::bad_request("危机合约 V1 货币余额超出上限"))?);
+        .filter(|n| (0..=MAX_CLIENT).contains(n)).or_bad_request("危机合约 V1 货币余额超出上限")?);
     Ok(())
 }
 
@@ -130,9 +128,7 @@ pub fn v1_claim_live(
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     check_season(requested_season, season_id)?;
-    if !tables.v1_rules.rewards_open(now) {
-        return Err(RuleError::bad_request("危机合约 V1 领奖期未开放"));
-    }
+    RuleError::reject_if(!tables.v1_rules.rewards_open(now), "危机合约 V1 领奖期未开放")?;
     let (record, group) = match kind {
         StageKind::Permanent => ("permanent", catalog::permanent(season)),
         StageKind::Temporary => (
@@ -144,7 +140,7 @@ pub fn v1_claim_live(
         }
     };
     let group =
-        group.ok_or_else(|| RuleError::bad_request("危机合约 V1 缺少当前关卡的挑战目录"))?;
+        group.or_bad_request("危机合约 V1 缺少当前关卡的挑战目录")?;
     let mut root = read_crisis(state);
     refresh_root(&mut root, tables, data, season, season_id, now);
     let challenge = &mut root["season"][season_id][record]["challenge"];
@@ -156,9 +152,7 @@ pub fn v1_claim_live(
         if let V1Claim::Point(requested) = claim {
             let key = requested.to_string();
             points.retain(|(id, _)| *id == key);
-            if points.is_empty() || requested > score {
-                return Err(RuleError::bad_request("危机合约 V1 积分档不存在或未达成"));
-            }
+            RuleError::reject_if(points.is_empty() || requested > score, "危机合约 V1 积分档不存在或未达成")?;
         }
         for (id, entry) in points {
             if json_i64(entry, "pointCount") <= score
@@ -275,34 +269,24 @@ pub fn v1_unlock_map_rank_live(
         .filter_map(Value::as_object)
         .flat_map(|stages| stages.values())
         .any(|stage| stage["mapId"].as_str() == Some(map_id));
-    if !known || map_id.is_empty() {
-        return Err(RuleError::bad_request("危机合约 V1 地图不属于当前目录"));
-    }
+    RuleError::reject_if(!known || map_id.is_empty(), "危机合约 V1 地图不属于当前目录")?;
     let mut root = read_crisis(state);
     let map = &root["map"][map_id];
     let rank = map["rank"]
-        .as_i64()
-        .filter(|rank| (0..=3).contains(rank))
-        .ok_or_else(|| RuleError::bad_request("危机合约 V1 地图等级尚未解锁"))?;
+        .as_i64().filter(|rank| (0..=3).contains(rank)).or_bad_request("危机合约 V1 地图等级尚未解锁")?;
     let confirmed = map["confirmed"]
         .as_i64()
-        .filter(|confirmed| (0..=rank).contains(confirmed))
-        .ok_or_else(|| RuleError::internal("危机合约 V1 地图确认等级非法"))?;
+        .filter(|confirmed| (0..=rank).contains(confirmed)).or_internal("危机合约 V1 地图确认等级非法")?;
     let level = requested.unwrap_or((confirmed + 1).min(rank));
-    if !(1..=rank).contains(&level) {
-        return Err(RuleError::bad_request("危机合约 V1 地图等级尚未解锁"));
-    }
+    RuleError::reject_if(!(1..=rank).contains(&level), "危机合约 V1 地图等级尚未解锁")?;
     if level <= confirmed {
         return Ok(Vec::new());
     }
-    if level != confirmed + 1 {
-        return Err(RuleError::bad_request("危机合约 V1 地图等级奖励须逐档领取"));
-    }
+    RuleError::reject_if(level != confirmed + 1, "危机合约 V1 地图等级奖励须逐档领取")?;
     let rule = tables
         .v1_rules
         .ranks
-        .get(&level)
-        .ok_or_else(|| RuleError::bad_request("危机合约 V1 地图等级未配置奖励"))?;
+        .get(&level).or_bad_request("危机合约 V1 地图等级未配置奖励")?;
     let mut items = Vec::new();
     let rewards = rule
         .rewards
@@ -363,8 +347,7 @@ pub(super) fn queue_season_boxes(
                         == Some("VOUCHER_MGACHA")
             })
             .and_then(|item| item.str("Id"))
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("危机合约 V1 赛季物资定义缺失"))?;
+            .filter(|id| !id.is_empty()).or_internal("危机合约 V1 赛季物资定义缺失")?;
         if count > MAX_CLIENT {
             return Err(RuleError::internal("危机合约 V1 累计行动协议超出范围"));
         }
@@ -373,9 +356,7 @@ pub(super) fn queue_season_boxes(
         season["tCoin"] = json!(0);
     }
     if !boxes.is_empty() {
-        root["box"]
-            .as_array_mut()
-            .ok_or_else(|| RuleError::internal("危机合约 V1 物资箱存档非法"))?
+        root["box"].as_array_mut().or_internal("危机合约 V1 物资箱存档非法")?
             .extend(boxes);
     }
     Ok(())
@@ -390,9 +371,7 @@ pub fn v1_get_all_items_live(
     check_entry(state)?;
     let mut root = read_crisis(state);
     queue_season_boxes(package, tables, &mut root, now)?;
-    let boxes = root["box"]
-        .as_array()
-        .ok_or_else(|| RuleError::internal("危机合约 V1 物资箱存档非法"))?;
+    let boxes = root["box"].as_array().or_internal("危机合约 V1 物资箱存档非法")?;
     let mut rewards = Vec::with_capacity(boxes.len());
     for box_item in boxes {
         let id = box_item["id"].as_str().filter(|id| !id.is_empty());

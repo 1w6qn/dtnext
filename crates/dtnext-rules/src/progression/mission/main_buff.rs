@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use dtnext_rules_core::stage::StandardBattleStage;
 
@@ -82,7 +83,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
 }
 
 fn detail_required(package: &Package) -> Result<Record<'_>, RuleError> {
-    content(package).ok_or_else(|| RuleError::internal("第十二章战备支援缺少活动内容"))
+    content(package).or_internal("第十二章战备支援缺少活动内容")
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
@@ -96,8 +97,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         return Ok(());
     }
     let detail = detail_required(package)?;
-    let (_, missions) = activity_missions(package, ID)
-        .ok_or_else(|| RuleError::internal("第十二章战备支援缺少任务组"))?;
+    let (_, missions) = activity_missions(package, ID).or_internal("第十二章战备支援缺少任务组")?;
     sync_entry(state, detail, now)?;
     for mission in &missions {
         refresh_mission(state, package, mission)?;
@@ -163,8 +163,7 @@ pub(super) fn claim(
     {
         return Ok(out);
     }
-    let (group, missions) = activity_missions(package, ID)
-        .ok_or_else(|| RuleError::internal("第十二章战备支援缺少任务组"))?;
+    let (group, missions) = activity_missions(package, ID).or_internal("第十二章战备支援缺少任务组")?;
     for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Keep) {
         claim_one(state, package, now, meta, &group, &mut out)?;
     }

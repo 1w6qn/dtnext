@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::activities::missions::StageMissionActivity;
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};
@@ -180,9 +180,7 @@ pub fn apply(
     } else {
         activity.end_ts
     };
-    if now < activity.start_ts || now > deadline {
-        return Err(RuleError::bad_request("研发部当前未开放"));
-    }
+    RuleError::reject_if(now < activity.start_ts || now > deadline, "研发部当前未开放")?;
     refresh_activity(state, &activity, now, true)?;
     if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
         return Err(RuleError::bad_request("请先通关研发部的前置关卡"));
@@ -192,9 +190,7 @@ pub fn apply(
     let private_path = ["act46side", activity_id];
     let saved = state.get(&game_path).filter(|value| !value.is_null());
     if let Action::Start(stage_id) = action {
-        let stage = activity
-            .stage(stage_id)
-            .ok_or_else(|| RuleError::bad_request("未知的重建场地"))?;
+        let stage = activity.stage(stage_id).or_bad_request("未知的重建场地")?;
         if stage.start_ts > now || !stage_available(state, &activity, stage) {
             return Err(RuleError::bad_request("重建场地尚未解锁"));
         }
@@ -211,10 +207,8 @@ pub fn apply(
     }
 
     let mut game: Game =
-        decode(saved.ok_or_else(|| RuleError::bad_request("没有正在进行的重建"))?)?;
-    let stage = activity
-        .stage(&game.stage_id)
-        .ok_or_else(|| RuleError::internal("进行中的场地缺少配置"))?;
+        decode(saved.or_bad_request("没有正在进行的重建")?)?;
+    let stage = activity.stage(&game.stage_id).or_internal("进行中的场地缺少配置")?;
     if matches!(action, Action::Settle) {
         let run = ext_get(state, &private_path).map(decode).transpose()?;
         let mut settlement = settle(state, package, &activity, stage, &game, run, now)?;

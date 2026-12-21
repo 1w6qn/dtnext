@@ -18,7 +18,7 @@ use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STAT
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::BattleMedalStats;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub use content::is_activity;
 use content::{cups, rows, stage_open, Cup, TYPE};
@@ -138,7 +138,7 @@ pub fn start(
         .find(|cup| cup.id == activity_id && cup.playing(now))
         .filter(|cup| cup.stage(stage_id).is_some())
         .filter(|_| entry_open(state) && stage_open(state, package, stage_id, now))
-        .ok_or_else(|| RuleError::bad_request("阵地足球关卡未开放"))?;
+        .or_bad_request("阵地足球关卡未开放")?;
     let predefined = package
         .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
         .and_then(|row| row.bool("IsPredefined"))
@@ -183,12 +183,8 @@ fn validate_squad(
                     .table("Value")?
                     .str("CharId")
                     .map(str::to_owned)
-            })
-            .filter(|id| instance > 0 && !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("阵地足球编队干员不存在"))?;
-        if !operators.insert(character) {
-            return Err(RuleError::bad_request("阵地足球编队包含重复干员"));
-        }
+            }).filter(|id| instance > 0 && !id.is_empty()).or_bad_request("阵地足球编队干员不存在")?;
+        RuleError::reject_if(!operators.insert(character), "阵地足球编队包含重复干员")?;
     }
     if operators.is_empty()
         || assist_friend.is_some_and(|id| id.is_empty() || operators.contains(id))
@@ -225,11 +221,8 @@ pub fn finish(
     };
     let cup = cups(package)
         .find(|cup| cup.id == activity_id && cup.playing(battle.started_at) && cup.rewarding(now))
-        .filter(|_| now >= battle.started_at)
-        .ok_or_else(|| RuleError::bad_request("阵地足球结算未开放"))?;
-    let stage = cup
-        .stage(&battle.stage)
-        .ok_or_else(|| RuleError::internal("阵地足球对局缺少关卡配置"))?;
+        .filter(|_| now >= battle.started_at).or_bad_request("阵地足球结算未开放")?;
+    let stage = cup.stage(&battle.stage).or_internal("阵地足球对局缺少关卡配置")?;
     let (_, rank, _) = report_fields(&report);
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report[key].as_bool() == Some(true) || integer(&report[key]).is_some_and(|flag| flag != 0)
@@ -281,10 +274,7 @@ pub fn finish(
     } else {
         0
     };
-    let points_id = cup
-        .points_id()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("阵地足球缺少锦标积分券"))?;
+    let points_id = cup.points_id().filter(|id| !id.is_empty()).or_internal("阵地足球缺少锦标积分券")?;
     let point_reward = |count| {
         (count > 0)
             .then(|| json!({"id": points_id, "count": count, "type": "ACTIVITY_ITEM"}))
@@ -392,8 +382,7 @@ fn score_from_report(extra: &Value, predefined: bool) -> Result<Score, RuleError
         .map(|((own, enemy), (own_penalty, enemy_penalty))| Score {
             own: own + own_penalty,
             enemy: enemy + enemy_penalty,
-        })
-        .ok_or_else(|| RuleError::bad_request("阵地足球战报缺少有效比分"))
+        }).or_bad_request("阵地足球战报缺少有效比分")
 }
 
 pub(crate) fn medal_progress(
@@ -427,8 +416,7 @@ pub fn claim(
 ) -> Result<Claim, RuleError> {
     let cup = cups(package)
         .find(|cup| cup.id == activity_id && cup.rewarding(now))
-        .filter(|_| entry_open(state))
-        .ok_or_else(|| RuleError::bad_request("阵地足球锦标奖杯未开放"))?;
+        .filter(|_| entry_open(state)).or_bad_request("阵地足球锦标奖杯未开放")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let mut got = match state.get(&got_path) {
         None | Some(Value::Null) => Vec::new(),
@@ -449,9 +437,7 @@ pub fn claim(
         })
         .filter(|(_, id, _)| milestone_id.is_none_or(|selected| selected == *id))
         .collect();
-    if milestone_id.is_some() && available.is_empty() {
-        return Err(RuleError::bad_request("阵地足球奖杯档位未开放或积分不足"));
-    }
+    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "阵地足球奖杯档位未开放或积分不足")?;
     available.sort_by_key(|(order, id, _)| (*order, *id));
     let mut milestones = Vec::new();
     let mut rewards = Vec::new();

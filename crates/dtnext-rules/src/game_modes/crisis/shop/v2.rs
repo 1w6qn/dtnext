@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_rules_core::character::char_object;
 use super::*;
 use crate::ext::{ext_get, ext_set};
@@ -385,8 +386,7 @@ pub fn refresh_v2_progress(
         if old_balance > 0 {
             let new_balance = balance(shop.get("coin"))?
                 .checked_add(old_balance)
-                .filter(|value| *value <= CLIENT_MAX)
-                .ok_or_else(|| RuleError::internal("危机合约赏金转换后余额溢出"))?;
+                .filter(|value| *value <= CLIENT_MAX).or_internal("危机合约赏金转换后余额溢出")?;
             shop["coin"] = json!(new_balance);
             state.set_value(&["crisis", "shop", "coin"], json!(0))?;
         }
@@ -422,7 +422,7 @@ pub fn buy_v2(
         }
         let package = package
             .filter(|package| catalog.progress_open(tables, now) && group.supported(package))
-            .ok_or_else(|| RuleError::bad_request("危机合约V2阶梯商品未开放或缺少内容包"))?;
+            .or_bad_request("危机合约V2阶梯商品未开放或缺少内容包")?;
         buy_progress(&mut next, package, now, group)?
     } else {
         buy(&mut next, package, tables, now, true, good_id, count, perm)?
@@ -445,12 +445,9 @@ fn buy_progress(
     let order = group.current_order(state, &shop);
     let tier = group
         .tiers
-        .get((order - 1) as usize)
-        .ok_or_else(|| RuleError::bad_request("危机合约V2阶梯商品已兑换完毕"))?;
+        .get((order - 1) as usize).or_bad_request("危机合约V2阶梯商品已兑换完毕")?;
     let coins = balance(shop.get("coin"))?
-        .checked_sub(tier.price)
-        .filter(|coins| *coins >= 0)
-        .ok_or_else(|| RuleError::bad_request("危机合约商店币不足"))?;
+        .checked_sub(tier.price).filter(|coins| *coins >= 0).or_bad_request("危机合约商店币不足")?;
     let reward = RewardBundle::new(&tier.item.id, tier.item.count, &tier.item.ty);
     if reward.item_type != "CHAR" {
         check_capacity(state, &reward, false)?;

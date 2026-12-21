@@ -272,56 +272,21 @@ impl<'a> Battle<'a> {
                 crate::story_collection::refresh(state, package, now)?;
                 outcome.story_collection = true;
             }
-            crate::act38side::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act44side::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            snow_mountain::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act13d5::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            if activities.shared == SharedStage::DefaultActivity {
-                crate::default_activity::adjust_drops(
-                    package,
-                    started_at,
-                    stage,
-                    victory_state,
-                    &mut first_reward_bundles,
-                    &mut drop_bundles,
-                );
-            } else if activities.shared != SharedStage::Retro {
-                crate::act9d0::adjust_drops(
-                    package,
-                    started_at,
-                    stage,
-                    victory_state,
-                    &mut first_reward_bundles,
-                    &mut drop_bundles,
-                );
+            for adjust in [
+                crate::act38side::adjust_drops,
+                crate::act44side::adjust_drops,
+                snow_mountain::adjust_drops,
+                crate::act13d5::adjust_drops,
+            ] {
+                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
+            }
+            if activities.shared != SharedStage::Retro {
+                let adjust = if activities.shared == SharedStage::DefaultActivity {
+                    crate::default_activity::adjust_drops
+                } else {
+                    crate::act9d0::adjust_drops
+                };
+                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
             }
             crate::act29side::adjust_stage_drops(
                 package,
@@ -333,22 +298,9 @@ impl<'a> Battle<'a> {
                 &mut drop_bundles,
                 &mut additional_bundles,
             );
-            crystal_arrow::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act11d0::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
+            for adjust in [crystal_arrow::adjust_drops, crate::act11d0::adjust_drops] {
+                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
+            }
             if activities.kind == BattleStage::Act19Side {
                 crate::act19side::adjust_drops(
                     package,
@@ -369,53 +321,17 @@ impl<'a> Battle<'a> {
                 &mut drop_bundles,
             );
             crate::act13side::battle::adjust_stage_drops(
-                package,
-                now,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
+                package, now, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
             );
-            cart::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act21side::economy::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act25side::content::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            crate::act45side::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
-            volcano::adjust_drops(
-                package,
-                started_at,
-                stage,
-                victory_state,
-                &mut first_reward_bundles,
-                &mut drop_bundles,
-            );
+            for adjust in [
+                cart::adjust_drops,
+                crate::act21side::economy::adjust_drops,
+                crate::act25side::content::adjust_drops,
+                crate::act45side::adjust_drops,
+                volcano::adjust_drops,
+            ] {
+                adjust(package, started_at, stage, victory_state, &mut first_reward_bundles, &mut drop_bundles);
+            }
             if activities.kind == BattleStage::Act36Side {
                 crate::act36side::adjust_drops(
                     stage,

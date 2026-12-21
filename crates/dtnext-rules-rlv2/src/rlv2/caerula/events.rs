@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 
@@ -89,7 +90,7 @@ pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
 }
 
 fn exchange_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
-    let item = scrap::row(detail, "Items", id)?;
+    let item = detail.dict_record("Items", id)?;
     if item.i64("Type") != Some(9) || !item.bool("CanSacrifice").unwrap_or(false) {
         return None;
     }
@@ -151,34 +152,26 @@ pub(in crate::rlv2) fn resolve_exchange(
     leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
     let mut candidate = state.fork();
-    let current = candidate
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
+    let current = candidate.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     let mut player = current["player"].clone();
     let cursor = player["cursor"].clone();
     let pending = player["pending"]
-        .as_array_mut()
-        .filter(|rows| !rows.is_empty())
-        .ok_or_else(|| RuleError::bad_request("当前没有待处理的收藏品交换"))?;
+        .as_array_mut().filter(|rows| !rows.is_empty()).or_bad_request("当前没有待处理的收藏品交换")?;
     let context = ext_get(&mut candidate, EXCHANGE)
         .filter(|context| {
             pending[0]["type"] == "SACRIFICE"
                 && pending[0]["index"] == context["index"]
                 && cursor == context["cursor"]
-        })
-        .ok_or_else(|| RuleError::bad_request("当前没有待处理的收藏品交换"))?;
+        }).or_bad_request("当前没有待处理的收藏品交换")?;
     let next_scene = if leave || choice.is_none_or(str::is_empty) {
         context["origin"].clone()
     } else {
         let inst = choice.unwrap_or_default();
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
         let offered = current["inventory"]["relic"][inst]["id"]
             .as_str()
             .unwrap_or_default();
-        let rarity = exchange_rarity(&detail, offered)
-            .ok_or_else(|| RuleError::bad_request("该收藏品不可交换"))?;
+        let rarity = exchange_rarity(&detail, offered).or_bad_request("该收藏品不可交换")?;
         let pool_config = active_pool_config(&mut candidate, THEME)?;
         let all = super::super::caerula_archive::pool(&mut candidate, &detail, &current, "relic");
         let pool: Vec<_> = all
@@ -186,7 +179,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             .filter(|id| {
                 !has_relic(&current, id)
                     && !id.starts_with("rogue_2_relic_curse_")
-                    && scrap::row(&detail, "Items", id).and_then(|row| row.i64("Rarity"))
+                    && detail.dict_record("Items", id).and_then(|row| row.i64("Rarity"))
                         == Some(rarity)
             })
             .collect();
@@ -201,9 +194,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             pool_config.as_ref(),
             PoolKind::ItemRelic,
         );
-        let reward = rewards
-            .first()
-            .ok_or_else(|| RuleError::bad_request("该稀有度没有可用的交换藏品"))?;
+        let reward = rewards.first().or_bad_request("该稀有度没有可用的交换藏品")?;
         let (scene, option) = match rarity {
             2 => ("scene_ro2_sacrifice_1", "choice_ro2_sacrifice_3"),
             3 => ("scene_ro2_sacrifice_2", "choice_ro2_sacrifice_5"),
@@ -237,13 +228,9 @@ pub(in crate::rlv2) fn dispatch(
 ) -> Result<(), RuleError> {
     let mut candidate = state.fork();
     let mut player = current["player"].clone();
-    let zone = player["cursor"]["zone"]
-        .as_i64()
-        .ok_or_else(|| RuleError::bad_request("缺少紧急运输所在的区域"))?;
+    let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
     let pending = player["pending"]
-        .as_array_mut()
-        .filter(|rows| rows.len() >= 2)
-        .ok_or_else(|| RuleError::bad_request("没有待处理的紧急运输"))?;
+        .as_array_mut().filter(|rows| rows.len() >= 2).or_bad_request("没有待处理的紧急运输")?;
     if pending[0]["type"] != "EXPEDITION"
         || pending[0]["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
         || pending[0]["content"]["expedition"]["_originEventIndex"] != pending[1]["index"]
@@ -259,9 +246,7 @@ pub(in crate::rlv2) fn dispatch(
         {
             return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
         }
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
         pending[1]["content"]["scene"] = choice::pinned_scene_content(
             &detail,
             &current,
@@ -324,15 +309,11 @@ pub(in crate::rlv2) fn confirm_return(
     now: i64,
 ) -> Result<(), RuleError> {
     let mut candidate = state.fork();
-    let mut current = candidate
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
+    let mut current = candidate.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["troop"]["hasExpeditionReturn"] != true {
         return Ok(());
     }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
     let returns = current["troop"]["expeditionReturn"].clone();
     let row = &returns["char"][0];
     let id = row["instId"]
@@ -340,8 +321,7 @@ pub(in crate::rlv2) fn confirm_return(
         .filter(|id| {
             current["troop"]["expedition"][0].as_str() == Some(*id)
                 && current["troop"]["chars"].get(*id).is_some()
-        })
-        .ok_or_else(|| RuleError::internal("紧急运输归队记录缺少干员"))?;
+        }).or_internal("紧急运输归队记录缺少干员")?;
     let mut player = current["player"].clone();
     let operator = &mut current["troop"]["chars"][id];
     if row["isUpgrade"] == true {

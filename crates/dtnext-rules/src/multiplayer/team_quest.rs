@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::ext::{ext_get, ext_set};
 use crate::grant::grant_rewards_with_chars;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const FAMILY: &str = "TEAM_QUEST";
 pub const MAIN_ENTRY: &str = "main_03-08";
@@ -118,7 +118,7 @@ pub fn activity_ids(package: &Package) -> Vec<String> {
 }
 
 pub fn load(package: &Package, id: &str) -> Result<Content, RuleError> {
-    let info = basic(package, id).ok_or_else(|| RuleError::bad_request("共竞目标活动不存在"))?;
+    let info = basic(package, id).or_bad_request("共竞目标活动不存在")?;
     let invalid = || RuleError::internal(format!("共竞目标 {id} 内容配置无效"));
     let start = info.i64("StartTime").ok_or_else(invalid)?;
     let end = info.i64("EndTime").ok_or_else(invalid)?;
@@ -207,9 +207,7 @@ fn object(value: &mut Value) -> Result<&mut Map<String, Value>, RuleError> {
     if value.is_null() {
         *value = json!({});
     }
-    value
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("共竞目标存档结构无效"))
+    value.as_object_mut().or_internal("共竞目标存档结构无效")
 }
 
 fn subobject<'a>(
@@ -318,9 +316,7 @@ pub fn confirm(
         return Err(RuleError::bad_request("共竞目标任务不可领取"));
     }
     let path = root(&content.id);
-    let mut data = state
-        .get(&path)
-        .ok_or_else(|| RuleError::bad_request("共竞目标尚未同步"))?;
+    let mut data = state.get(&path).or_bad_request("共竞目标尚未同步")?;
     let teamed = members(&data["team"]).len() > 1;
     let activity = object(&mut data)?;
     let missions = subobject(subobject(activity, "mission")?, "missions")?;
@@ -328,18 +324,12 @@ pub fn confirm(
     for id in requested {
         let mission = content
             .missions
-            .iter()
-            .find(|mission| mission.id == id)
-            .ok_or_else(|| RuleError::bad_request("共竞目标任务不存在"))?;
-        let row = missions
-            .get_mut(id)
-            .ok_or_else(|| RuleError::bad_request("共竞目标任务尚未同步"))?;
+            .iter().find(|mission| mission.id == id).or_bad_request("共竞目标任务不存在")?;
+        let row = missions.get_mut(id).or_bad_request("共竞目标任务尚未同步")?;
         if claimed(row) {
             continue;
         }
-        if row["progress"][0].as_i64().unwrap_or(0) < mission.goal {
-            return Err(RuleError::bad_request("共竞目标任务尚未达成"));
-        }
+        RuleError::reject_if(row["progress"][0].as_i64().unwrap_or(0) < mission.goal, "共竞目标任务尚未达成")?;
         let bonus = if teamed { mission.team_reward } else { 0 };
         count = count.saturating_add(mission.normal_reward.saturating_add(bonus));
         object(row)?.insert("state".into(), json!(1));
@@ -385,9 +375,7 @@ pub fn claim(
         }
     }
     let got = milestone.entry("got").or_insert(json!([]));
-    let got = got
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("共竞目标里程碑领取记录无效"))?;
+    let got = got.as_array_mut().or_internal("共竞目标里程碑领取记录无效")?;
     let mut milestones = Vec::new();
     let mut rewards = Vec::new();
     for row in &content.milestones {

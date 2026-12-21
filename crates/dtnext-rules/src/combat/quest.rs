@@ -76,9 +76,7 @@ pub fn change_squad_name(
     squad_id: i64,
     name: &str,
 ) -> Result<bool, RuleError> {
-    if name.trim().is_empty() {
-        return Err(RuleError::bad_request("编队名不能为空白"));
-    }
+    RuleError::reject_if(name.trim().is_empty(), "编队名不能为空白")?;
     apply_squad_name(state, package, squad_id, name)
 }
 
@@ -156,9 +154,7 @@ pub fn unlock_hide_stage(
                 matches!((target, value), (Some(target), Some(value)) if target > 0 && value >= target)
             })
         });
-    if !complete {
-        return Err(RuleError::bad_request("隐藏关任务尚未全部完成"));
-    }
+    RuleError::reject_if(!complete, "隐藏关任务尚未全部完成")?;
     let mut draft = state.fork();
     draft.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?;
     if crate::act19side::stage_belongs(stage_id) {

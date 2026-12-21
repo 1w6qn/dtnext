@@ -6,7 +6,7 @@ use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS, HANDBOOK
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
@@ -100,7 +100,7 @@ pub fn theme_known(package: &Package, theme_id: &str) -> bool {
 }
 
 pub(crate) fn appearance_package(package: Option<&Package>) -> Result<&Package, RuleError> {
-    package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验界面配置"))
+    package.or_internal("内容包缺失，无法校验界面配置")
 }
 
 pub(crate) fn validate_theme(

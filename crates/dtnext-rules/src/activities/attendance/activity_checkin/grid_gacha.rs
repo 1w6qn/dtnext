@@ -51,9 +51,7 @@ impl ActivityDay {
             .i64("EndTime")
             .filter(|end| *end >= start)
             .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少有效结束时间")))?;
-        if !(start..=end).contains(&now) {
-            return Err(RuleError::bad_request("当前不在矿区开放时间内"));
-        }
+        RuleError::reject_if(!(start..=end).contains(&now), "当前不在矿区开放时间内")?;
         let first = game_day_key(start);
         Ok(Self {
             first,
@@ -259,9 +257,7 @@ fn original_state(
                 added_position: None,
             }
         });
-    if progress.day > day.index {
-        return Err(RuleError::bad_request("当前活动日早于已保存的矿区进度"));
-    }
+    RuleError::reject_if(progress.day > day.index, "当前活动日早于已保存的矿区进度")?;
     if progress.day != day.index {
         progress.day = day.index;
         progress.added_position = None;
@@ -294,9 +290,7 @@ fn save_original(
 fn v2_state(state: &mut PlayerState, id: &str, day: &ActivityDay) -> Result<V2State, RuleError> {
     let mut activity: V2State =
         stored(state, &["activity", Version::V2.state_key(), id])?.unwrap_or_default();
-    if activity.today.index > day.index {
-        return Err(RuleError::bad_request("当前活动日早于已保存的矿区进度"));
-    }
+    RuleError::reject_if(activity.today.index > day.index, "当前活动日早于已保存的矿区进度")?;
     if activity.today.index != day.index {
         activity.today = Today {
             index: day.index,

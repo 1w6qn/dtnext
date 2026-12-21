@@ -21,56 +21,29 @@ async fn room_command(
 
 pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
-pub(crate) async fn copy_squad(
-    ctx: PostContext<'_>,
-    request: request::Act17D1CopySquadRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId": request.activity_id, "stageGroupId": request.stage_group_id});
-    player
-        .execute(Multiplay {
-            action: Action::CopySquad,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn squad_formation(
-    ctx: PostContext<'_>,
-    request: request::Act17D1EditSquadRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({
-        "activityId": request.activity_id,
-        "stageGroupId": request.stage_group_id,
-        "index": request.index,
-        "slots": request.slots,
-    });
-    player
-        .execute(Multiplay {
-            action: Action::SquadFormation,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn set_squad_name(
-    ctx: PostContext<'_>,
-    request: request::Act17D1RenameSquadRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({
-        "activityId": request.activity_id,
-        "stageGroupId": request.stage_group_id,
-        "index": request.index,
-        "name": request.name,
-    });
-    player
-        .execute(Multiplay {
-            action: Action::SetSquadName,
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    copy_squad(request: request::Act17D1CopySquadRequest) => Multiplay {
+        action: Action::CopySquad,
+        args: json!({"activityId": request.activity_id, "stageGroupId": request.stage_group_id}),
+    };
+    squad_formation(request: request::Act17D1EditSquadRequest) => Multiplay {
+        action: Action::SquadFormation,
+        args: json!({
+            "activityId": request.activity_id,
+            "stageGroupId": request.stage_group_id,
+            "index": request.index,
+            "slots": request.slots,
+        }),
+    };
+    set_squad_name(request: request::Act17D1RenameSquadRequest) => Multiplay {
+        action: Action::SetSquadName,
+        args: json!({
+            "activityId": request.activity_id,
+            "stageGroupId": request.stage_group_id,
+            "index": request.index,
+            "name": request.name,
+        }),
+    };
 }
 
 pub(crate) async fn create_team(

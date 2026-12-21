@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use common::increment;
 
@@ -42,7 +43,7 @@ pub(in crate::rlv2) fn note_mutation(
     gained: Vec<Value>,
 ) -> Result<(), RuleError> {
     let mut history = crate::ext::ext_get(state, MUTATION).unwrap_or_else(|| json!({"id":id,"chars":[]}));
-    let chars = history["chars"].as_array_mut().ok_or_else(|| RuleError::internal("排异记录无效"))?;
+    let chars = history["chars"].as_array_mut().or_internal("排异记录无效")?;
     chars.extend(gained);
     crate::ext::ext_set(state, MUTATION, history)?;
     Ok(())
@@ -129,7 +130,7 @@ fn settle_archive(
             continue;
         };
         for id in &items {
-            if scrap::row(&section, container, id).is_none() {
+            if section.dict_record(container, id).is_none() {
                 continue;
             }
             let row = &mut outer["collect"][field][id];
@@ -148,7 +149,7 @@ fn settle_archive(
     }
     if let Some(section) = archive.table("Buff") {
         for id in symbols {
-            if scrap::row(&section, "Buff", &id).is_some() {
+            if section.dict_record("Buff", &id).is_some() {
                 outer["collect"]["buff"][id] = json!({"state":2,"progress":null});
             }
         }

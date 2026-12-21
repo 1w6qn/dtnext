@@ -15,7 +15,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::char_ops::merge_costs;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipOutcome {
@@ -153,7 +153,7 @@ fn apply_equipment(
     equip_id: &str,
     action: EquipAction,
 ) -> Result<EquipOutcome, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验模组表"))?;
+    let package = package.or_internal("内容包缺失，无法校验模组表")?;
     let Some((info, record)) = catalog::lookup(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };

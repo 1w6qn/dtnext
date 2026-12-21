@@ -322,9 +322,7 @@ pub fn v2_extra_rune_unlocks(state: &mut PlayerState, tables: &CrisisTables) -> 
 }
 
 pub fn v2_check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
-    if !unlocked(state) {
-        return Err(RuleError::bad_request("危机合约 V2 需要先通关主线 2-10"));
-    }
+    RuleError::reject_if(!unlocked(state), "危机合约 V2 需要先通关主线 2-10")?;
     Ok(())
 }
 

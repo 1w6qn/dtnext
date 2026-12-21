@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::{ACTIVITY_ID, invalid, write};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const PATH: &[&str] = &["invite", "ACTIVITY", ACTIVITY_ID];
 const GRANTS: &[&str] = &["dnExt", "arkhub", "acceptedInvitations"];
@@ -94,8 +94,7 @@ pub(super) fn execute(
                 .unwrap_or(0)
                 .max(previous)
                 .checked_add(1)
-                .filter(|idx| *idx <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("集成大厅邀请序号超限"))?;
+                .filter(|idx| *idx <= i64::from(i32::MAX)).or_internal("集成大厅邀请序号超限")?;
             list.retain(|row| row["uid"] != from);
             if list.len() >= MAX_INVITATIONS {
                 return Ok(json!({"result": 2}));

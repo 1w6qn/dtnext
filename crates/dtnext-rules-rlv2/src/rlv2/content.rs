@@ -2,22 +2,13 @@ use dtnext_data::{Package, Record};
 
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
-/// Filter Stages keys without sorting: package order is part of deterministic generation.
+// 内容包顺序决定随机抽取时的下标。
 pub(super) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(list) = detail.list("Stages") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else { continue };
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
-        if key.starts_with(prefix) {
-            out.push(key.to_string());
-        }
-    }
-    out
+    detail.records("Stages")
+        .filter_map(|row| row.str("Key"))
+        .filter(|key| key.starts_with(prefix))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(super) struct RelicBuff {
@@ -47,34 +38,17 @@ pub(super) struct BandRefRow {
     pub(super) normal_band_id: String,
 }
 
-pub(super) fn vec_strings(record: &Record<'_>, field: &str) -> Vec<String> {
-    dtnext_data::record::strings(record.list(field))
-        .map(str::to_owned)
-        .collect()
-}
+pub(super) use dtnext_rules_core::str_list as vec_strings;
 
 pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
-    let Some(rows) = detail.list("BandRef") else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for i in 0..rows.len() {
-        let Some(entry) = rows.table(i) else { continue };
-        let Some(value) = entry.table("Value") else {
-            continue;
+    detail.records("BandRef").filter_map(|entry| {
+        let value = entry.table("Value")?;
+        let band = BandRefRow {
+            band_level: value.i64("BandLevel").unwrap_or(0),
+            normal_band_id: value.str("NormalBandId").unwrap_or_default().to_owned(),
         };
-        let Some(item_id) = value.str("ItemId").map(str::to_string) else {
-            continue;
-        };
-        out.push((
-            item_id,
-            BandRefRow {
-                band_level: value.i64("BandLevel").unwrap_or(0),
-                normal_band_id: value.str("NormalBandId").unwrap_or("").to_string(),
-            },
-        ));
-    }
-    out
+        Some((value.str("ItemId")?.to_owned(), band))
+    }).collect()
 }
 
 pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str {
@@ -102,42 +76,21 @@ pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> O
 pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBuff>> {
     let relic = find_relic(pkg, theme, relic_id)?;
     let buffs = relic.list("Buffs")?;
-    let mut out = Vec::new();
-    for i in 0..buffs.len() {
-        let Some(buff) = buffs.table(i) else { continue };
-        let Some(key) = buff.str("Key").map(str::to_string) else {
-            continue;
-        };
-        let mut entries = Vec::new();
-        if let Some(pairs) = buff.list("Blackboard") {
-            for j in 0..pairs.len() {
-                let Some(pair) = pairs.table(j) else { continue };
-                let Some(pkey) = pair.str("Key").map(str::to_string) else {
-                    continue;
-                };
-                // Value 是 float 字段：数值型 blackboard 用它；文本型用 ValueStr。
-                let num = pair.f32("Value").map(f64::from);
-                let text = pair.str("ValueStr").map(str::to_string);
-                entries.push((pkey, num, text));
-            }
-        }
-        out.push(RelicBuff { key, entries });
-    }
-    Some(out)
+    Some(buffs.records().filter_map(|buff| {
+        let key = buff.str("Key")?.to_owned();
+        let entries = buff.records("Blackboard").filter_map(|pair| {
+            let name = pair.str("Key")?.to_owned();
+            let num = pair.f32("Value").map(f64::from);
+            let text = pair.str("ValueStr").map(str::to_owned);
+            Some((name, num, text))
+        }).collect();
+        Some(RelicBuff { key, entries })
+    }).collect())
 }
 
 const RLV2_ITEM_TYPE_ENUM: &str = "enum__Torappu_RoguelikeGameItemType";
 
 pub(super) fn roguelike_item_type(pkg: &Package, detail: &Record<'_>, item_id: &str) -> Option<String> {
-    let list = detail.list("Items")?;
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else { continue };
-        if entry.str("Key") != Some(item_id) {
-            continue;
-        }
-        let value = entry.table("Value")?;
-        let kind = value.i64("Type").unwrap_or(0);
-        return pkg.enum_name(RLV2_ITEM_TYPE_ENUM, kind).map(str::to_string);
-    }
-    None
+    let kind = detail.dict_record("Items", item_id)?.i64("Type").unwrap_or(0);
+    pkg.enum_name(RLV2_ITEM_TYPE_ENUM, kind).map(str::to_owned)
 }

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
 
@@ -50,7 +51,7 @@ impl Trade {
 }
 
 fn rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
-    let item = crate::rlv2::scrap::row(detail, "Items", id)?;
+    let item = detail.dict_record("Items", id)?;
     if item.i64("Type") != Some(9) || item.bool("CanSacrifice") != Some(true) {
         return None;
     }
@@ -80,16 +81,13 @@ pub(in crate::rlv2) fn enqueue(
     scene: &Value,
     choice: &str,
 ) -> Result<Value, RuleError> {
-    let trade = Trade::from_choice(choice)
-        .ok_or_else(|| RuleError::bad_request("当前不能选择该收藏品交换"))?;
+    let trade = Trade::from_choice(choice).or_bad_request("当前不能选择该收藏品交换")?;
     if scene["type"].as_str() != Some("SCENE")
         || scene.pointer("/content/scene/id").and_then(Value::as_str) != Some(trade.origin())
     {
         return Err(RuleError::bad_request("收藏品交换选项与当前场景不符"));
     }
-    if choice_available(detail, current, choice) != Some(true) {
-        return Err(RuleError::bad_request("没有可以交换的收藏品"));
-    }
+    RuleError::reject_if(choice_available(detail, current, choice) != Some(true), "没有可以交换的收藏品")?;
     let seq = next_event_index(state)?;
     let event = pending_event(
         "SACRIFICE",
@@ -119,26 +117,18 @@ pub(in crate::rlv2) fn resolve(
             event["type"].as_str() == Some("SACRIFICE")
                 && trade["index"] == event["index"]
                 && trade["cursor"] == current["player"]["cursor"]
-        })
-        .ok_or_else(|| RuleError::bad_request("当前没有可处理的界园收藏品交换"))?;
+        }).or_bad_request("当前没有可处理的界园收藏品交换")?;
     let mut player = current["player"].clone();
     if leave {
         player["pending"][0] = context["scene"].clone();
     } else {
-        let instance = choice
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("未选择要交换的收藏品"))?;
+        let instance = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的收藏品")?;
         let id = current["inventory"]["relic"][instance]["id"]
-            .as_str()
-            .ok_or_else(|| RuleError::bad_request("待交换收藏品实例不存在"))?;
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("界园主题缺失"))?;
-        let tier = rarity(&detail, id).ok_or_else(|| RuleError::bad_request("该收藏品不可交换"))?;
+            .as_str().or_bad_request("待交换收藏品实例不存在")?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
+        let tier = rarity(&detail, id).or_bad_request("该收藏品不可交换")?;
         let trade = context["choice"]
-            .as_str()
-            .and_then(Trade::from_choice)
-            .ok_or_else(|| RuleError::internal("收藏品交换选项缺失"))?;
+            .as_str().and_then(Trade::from_choice).or_internal("收藏品交换选项缺失")?;
         let variant = match id {
             CUP => 3,
             LOCK => 4,
@@ -159,9 +149,7 @@ pub(in crate::rlv2) fn resolve(
             let count = if id == CUP { 2 } else { 1 };
             let random = seed(now, THEME, &format!("relic-exchange|{}|{instance}", event["index"]));
             let picked = pick_pool_n(random, &same_tier, count, config.as_ref(), PoolKind::ItemRelic);
-            if picked.len() < count {
-                return Err(RuleError::bad_request("该收藏品的交换池没有足够可用奖励"));
-            }
+            RuleError::reject_if(picked.len() < count, "该收藏品的交换池没有足够可用奖励")?;
             picked
         };
         let extra: usize = active_buffs(pkg, &current).into_iter()

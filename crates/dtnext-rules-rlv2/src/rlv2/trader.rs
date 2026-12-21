@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 /// 内容包 BankRewards 的字段兼容读取（schema 为 PascalCase，旧包可能 camelCase）。
@@ -15,8 +16,7 @@ const PHANTOM_BANK_BROKEN: &[&str] = &["rlv2", "run", "bankBroken"];
 pub(super) fn bank_capacity(detail: &Record<'_>) -> Result<i64, RuleError> {
     detail.table("GameConst")
         .and_then(|row| row.i64("BankMaxGold"))
-        .filter(|&capacity| capacity > 0)
-        .ok_or_else(|| RuleError::internal("集成战略 GameConst.BankMaxGold 缺失或无效"))
+        .filter(|&capacity| capacity > 0).or_internal("集成战略 GameConst.BankMaxGold 缺失或无效")
 }
 
 pub(super) fn credit_bank_bonus(
@@ -115,8 +115,7 @@ fn bank_shop(theme: &str, current: &Value, permission: &str) -> Result<Option<(V
     if pending_has_battle(pending) || find_shop_event(pending) != Some(0) {
         return Ok(None);
     }
-    let shop = shop_content(&pending[0])
-        .ok_or_else(|| RuleError::bad_request("商店事件内容缺失"))?;
+    let shop = shop_content(&pending[0]).or_bad_request("商店事件内容缺失")?;
     if (theme == "rogue_6" && shop["hasBoss"] == false)
         || shop["bank"]["open"] != true
         || shop["bank"][permission] != true
@@ -303,8 +302,7 @@ pub fn bank_withdraw(
         let constants = detail.table("GameConst");
         let limit = constants.as_ref()
             .and_then(|row| row.i64("BankDrawCount"))
-            .filter(|n| *n > 0)
-            .ok_or_else(|| RuleError::internal("银行单次提取上限缺失"))?;
+            .filter(|n| *n > 0).or_internal("银行单次提取上限缺失")?;
         if requested > limit {
             return Ok(false);
         }

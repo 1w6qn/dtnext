@@ -23,11 +23,8 @@ pub(crate) async fn activity_arcade_battle_start(
 }
 
 crate::bindings::player_commands! {
-    activity_arcade_battle_finish(req: request::ArcadeFinishBattleRequest) => ArcadeCommand::Finish {
-        activity_id: req.activity_id,
-        data: req.data,
-        battle_data: req.battle_data,
-    };
+    activity_arcade_battle_finish(request::ArcadeFinishBattleRequest =>
+        ArcadeCommand::Finish { activity_id, data, battle_data });
 }
 
 pub(crate) async fn activity_reward_milestone(

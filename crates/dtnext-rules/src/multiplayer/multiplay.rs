@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use content::{catalog, Stage, FAMILY};
 
 pub use content::{BattleCounters, Floor, ID};
@@ -89,9 +89,7 @@ pub fn execute(
         _ => {}
     }
 
-    if !opened {
-        return Err(RuleError::bad_request("罗德岛防御协议未开放或未解锁"));
-    }
+    RuleError::reject_if(!opened, "罗德岛防御协议未开放或未解锁")?;
     match action {
         Action::CreateTeam | Action::JoinTeam | Action::StartMatch => {
             if action == Action::StartMatch && matching_frozen_until(state, now) > 0 {
@@ -118,9 +116,7 @@ pub fn forbidden_status(
 }
 
 fn require_activity(args: &Value) -> Result<(), RuleError> {
-    if args["activityId"] != ID {
-        return Err(RuleError::bad_request("未知多维合作活动"));
-    }
+    RuleError::reject_if(args["activityId"] != ID, "未知多维合作活动")?;
     Ok(())
 }
 
@@ -139,9 +135,7 @@ pub fn validate_client_log(state: &mut PlayerState, now: i64, args: &Value) -> R
             })
         })
     });
-    if !known {
-        return Err(RuleError::bad_request("未知或已过期的多维合作战斗"));
-    }
+    RuleError::reject_if(!known, "未知或已过期的多维合作战斗")?;
     Ok(json!({}))
 }
 
@@ -164,7 +158,7 @@ fn record_scene(
     let started_at = args["startedAt"]
         .as_i64()
         .filter(|start| *start <= now && catalog().battle_open(*start))
-        .ok_or_else(|| RuleError::bad_request("无效的多维合作开战时间"))?;
+        .or_bad_request("无效的多维合作开战时间")?;
     let recent = ext_get(state, RECENT);
     if recent
         .as_ref()
@@ -287,7 +281,7 @@ fn record_battle(
         .stage(outcome.stage_id)
         .filter(|stage| stage_unlocked(state, stage))
         .filter(|_| catalog.battle_open(started_at) && catalog.entry_unlocked(state))
-        .ok_or_else(|| RuleError::bad_request("罗德岛防御协议关卡未解锁或已关闭"))?;
+        .or_bad_request("罗德岛防御协议关卡未解锁或已关闭")?;
     let progress = |field| ["activity", FAMILY, ID, "stages", stage.id.as_str(), field];
     let rank = state.get_i64(&progress("state")).unwrap_or(UNLOCKED);
     let complete_times = state.get_i64(&progress("completeTimes")).unwrap_or(0);

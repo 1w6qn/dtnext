@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_data::{List, Package, Record};
 
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::activities::shared::milestone::Milestone;
 use crate::activities::shared::window::ActivityWindow;
 
@@ -38,7 +38,7 @@ pub(super) struct Choice {
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule =
-        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的相谈室·御影活动"))?;
+        schedule(package, id).or_bad_request("未知的相谈室·御影活动")?;
     detail(package, id)
         .and_then(|row| read_activity(package, schedule, row))
         .ok_or_else(|| RuleError::bad_request(format!("相谈室·御影活动配置无效：{id}")))

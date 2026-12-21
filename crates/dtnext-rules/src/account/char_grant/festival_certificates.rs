@@ -4,7 +4,7 @@ use dtnext_data::Package;
 use dtnext_rules_core::tables::RARITY_ENUM as RARITY;
 use serde::Deserialize;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const NAME: &str = "festival-contract-certificates";
 const BUNDLED: &[u8] =
@@ -123,10 +123,7 @@ pub(super) fn receipt(package: &Package, classic: bool, rarity: i64) -> Result<R
             }
         }
     });
-    let rules = projected
-        .as_ref()
-        .clone()
-        .ok_or_else(|| RuleError::internal("中坚甄选招聘合同缺少有效的凭证规则"))?;
+    let rules = projected.as_ref().clone().or_internal("中坚甄选招聘合同缺少有效的凭证规则")?;
     Ok(Receipt {
         rules,
         classic,

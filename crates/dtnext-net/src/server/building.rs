@@ -19,17 +19,10 @@ crate::bindings::player_commands! {
             room_slot_ids: req.room_slot_ids.unwrap_or_default(),
             supplement: req.supplement.unwrap_or(0),
         };
-    change_manufacture_solution(req: request::BuildingChangeManufactRequest) =>
-        BuildingCommand::ChangeManufactureSolution {
-            room_slot_id: req.room_slot_id,
-            target_formula_id: req.target_formula_id,
-            solution_count: req.solution_count,
-        };
-    accelerate_solution(req: request::BuildingManufactLaborAccelRequest) =>
-        BuildingCommand::AccelerateSolution {
-            slot_id: req.slot_id,
-            cost: req.cost,
-        };
+    change_manufacture_solution(request::BuildingChangeManufactRequest =>
+        BuildingCommand::ChangeManufactureSolution { room_slot_id, target_formula_id, solution_count });
+    accelerate_solution(request::BuildingManufactLaborAccelRequest =>
+        BuildingCommand::AccelerateSolution { slot_id, cost });
     settle_recycle_room(req: request::BuildingSettleRecycleRequest) =>
         BuildingCommand::SettleRecycleRoom {
             room_slot_ids: req.room_slot_id_list,
@@ -55,65 +48,31 @@ crate::bindings::player_commands! {
     settle_sale(req: request::BuildingSettleSaleRequest) => BuildingCommand::SettleSale {
         room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
     };
-    delivery_order(req: request::BuildingTradingDeliveryRequest) =>
-        BuildingCommand::DeliveryOrder {
-            slot_id: req.slot_id,
-            order_id: req.order_id,
-        };
-    delivery_batch_order(req: request::BuildingDeliveryBatchOrderRequest) =>
-        BuildingCommand::DeliveryBatchOrder {
-            slot_list: req.slot_list,
-        };
-    accelerate_order(req: request::BuildingTradingLaborAccelRequest) =>
-        BuildingCommand::AccelerateOrder {
-            slot_id: req.slot_id,
-            order_id: req.order_id,
-            cost: req.cost,
-        };
-    change_strategy(req: request::BuildingTradingChangeStrategyRequest) =>
-        BuildingCommand::ChangeStrategy {
-            slot_id: req.slot_id,
-            strategy: req.strategy,
-        };
+    delivery_order(request::BuildingTradingDeliveryRequest => BuildingCommand::DeliveryOrder { slot_id, order_id });
+    delivery_batch_order(request::BuildingDeliveryBatchOrderRequest =>
+        BuildingCommand::DeliveryBatchOrder { slot_list });
+    accelerate_order(request::BuildingTradingLaborAccelRequest =>
+        BuildingCommand::AccelerateOrder { slot_id, order_id, cost });
+    change_strategy(request::BuildingTradingChangeStrategyRequest =>
+        BuildingCommand::ChangeStrategy { slot_id, strategy });
     change_sale_solution(req: request::BuildingChangeShopRequest) =>
         BuildingCommand::ChangeSaleSolution {
             slot_id: req.room_slot_id,
             strategy: req.target_formula_id,
             stock_limit: req.solution_count,
         };
-    delete_order(req: request::BuildingTradingDeleteOrderRequest) => BuildingCommand::DeleteOrder {
-        slot_id: req.slot_id,
-        order_id: req.order_id,
-    };
-    build_room(req: request::BuildingBuildRoomRequest) => player_ops::building::BuildRoom {
-        room_slot_id: req.room_slot_id,
-        room_id: req.room_id,
-    };
-    upgrade_room(req: request::BuildingUpgradeRoomRequest) => player_ops::building::UpgradeRoom {
-        room_slot_id: req.room_slot_id,
-        target_level: req.target_level,
-    };
-    complete_upgrade_room(req: request::BuildingUpgradeCompleteRoomRequest) =>
-        player_ops::building::CompleteUpgradeRoom {
-            room_slot_id: req.room_slot_id,
-            target_level: req.target_level,
-        };
-    degrade_room(req: request::BuildingDegradeRoomRequest) => player_ops::building::DegradeRoom {
-        room_slot_id: req.room_slot_id,
-        target_level: req.target_level,
-    };
-    change_bgm(req: request::BuildingChangeBGMRequest) => player_ops::building::ChangeBgm {
-        music_id: req.music_id,
-    };
-    set_building_assist(req: request::BuildingSetAssistRequest) =>
-        player_ops::building::SetBuildingAssist {
-            slot_type: req.slot_type,
-            char_inst_id: req.char_inst_id,
-        };
-    buy_labor(req: request::BuildingBuyLaborRequest) => player_ops::building::BuyLabor {
-        buy_count: req.buy_count,
-        cost_ap: req.cost_ap,
-    };
+    delete_order(request::BuildingTradingDeleteOrderRequest => BuildingCommand::DeleteOrder { slot_id, order_id });
+    build_room(request::BuildingBuildRoomRequest => player_ops::building::BuildRoom { room_slot_id, room_id });
+    upgrade_room(request::BuildingUpgradeRoomRequest =>
+        player_ops::building::UpgradeRoom { room_slot_id, target_level });
+    complete_upgrade_room(request::BuildingUpgradeCompleteRoomRequest =>
+        player_ops::building::CompleteUpgradeRoom { room_slot_id, target_level });
+    degrade_room(request::BuildingDegradeRoomRequest =>
+        player_ops::building::DegradeRoom { room_slot_id, target_level });
+    change_bgm(request::BuildingChangeBGMRequest => player_ops::building::ChangeBgm { music_id });
+    set_building_assist(request::BuildingSetAssistRequest =>
+        player_ops::building::SetBuildingAssist { slot_type, char_inst_id });
+    buy_labor(request::BuildingBuyLaborRequest => player_ops::building::BuyLabor { buy_count, cost_ap });
 }
 
 pub(crate) async fn set_private_dorm_owner(
@@ -131,10 +90,7 @@ pub(crate) async fn set_private_dorm_owner(
 }
 
 crate::bindings::player_commands! {
-    clean_room_slot(req: request::BuildingCleanRoomRequest) =>
-        player_ops::building::CleanRoomSlot {
-            room_slot_id: req.room_slot_id,
-        };
+    clean_room_slot(request::BuildingCleanRoomRequest => player_ops::building::CleanRoomSlot { room_slot_id });
     get_daily_clue(_: request::BuildingMeetingClueGetDailyClueRequest) =>
         player_ops::building::Clue { op: ClueOp::Daily };
 }
@@ -211,20 +167,13 @@ crate::bindings::player_commands! {
         player_ops::building::Clue {
             op: ClueOp::MeetingReward,
         };
-    gain_intimacy(req: request::CharBuildIncIntimacyRequest) =>
-        player_ops::building::GainIntimacy {
-            char_inst_id: req.char_inst_id,
-        };
+    gain_intimacy(request::CharBuildIncIntimacyRequest => player_ops::building::GainIntimacy { char_inst_id });
     gain_all_intimacy(_: request::BuildingGainAllIntimacyRequest) =>
         player_ops::building::GainAllIntimacy {};
-    gain_assist_intimacy(req: request::CharBuildIncAssistIntimacyRequest) =>
-        player_ops::building::GainAssistIntimacy {
-            char_inst_id: req.char_inst_id,
-        };
-    confirm_private_dorm_intimacy(req: request::BuildingPayloadConfirmPrivateDormIntimacyRequest) =>
-        player_ops::building::ConfirmPrivateDormIntimacy {
-            char_inst_id: req.char_inst_id,
-        };
+    gain_assist_intimacy(request::CharBuildIncAssistIntimacyRequest =>
+        player_ops::building::GainAssistIntimacy { char_inst_id });
+    confirm_private_dorm_intimacy(request::BuildingPayloadConfirmPrivateDormIntimacyRequest =>
+        player_ops::building::ConfirmPrivateDormIntimacy { char_inst_id });
     get_assist_report(_: request::BuildingGetAssistReportRequest) =>
         player_ops::building::GetAssistReport {};
     get_thumbnail_url(req: request::BuildingGetThumbnailUrlRequest) =>
@@ -233,11 +182,8 @@ crate::bindings::player_commands! {
         };
     upgrade_diy_level(_: request::BuildingUpgradeDiyLevelRequest) =>
         player_ops::building::UpgradeDiyLevel {};
-    workshop_decomposition(req: request::BuildingWorkshopDecompositionRequest) =>
-        player_ops::building::WorkshopDecomposition {
-            furni_id: req.furni_id,
-            times: req.times,
-        };
+    workshop_decomposition(request::BuildingWorkshopDecompositionRequest =>
+        player_ops::building::WorkshopDecomposition { furni_id, times });
 }
 
 pub(crate) async fn change_preset_name(
@@ -264,11 +210,8 @@ crate::bindings::player_commands! {
                 "solution": req.solution,
             }),
         };
-    change_diy_solution(req: request::BuildingDIYChangeDIYSolutionRequest) =>
-        player_ops::building::ChangeDiySolution {
-            room_slot_id: req.room_slot_id,
-            solution: req.solution,
-        };
+    change_diy_solution(request::BuildingDIYChangeDIYSolutionRequest =>
+        player_ops::building::ChangeDiySolution { room_slot_id, solution });
 }
 
 pub(crate) async fn edit_lock_queue(
@@ -290,12 +233,8 @@ pub(crate) async fn edit_lock_queue(
 }
 
 crate::bindings::player_commands! {
-    upgrade_specialization(req: request::UpgradeSpecializationRequest) =>
-        player_ops::building::UpgradeSpecialization {
-            char_inst_id: req.char_inst_id,
-            skill_index: req.skill_index,
-            target_level: req.target_level,
-        };
+    upgrade_specialization(request::UpgradeSpecializationRequest =>
+        player_ops::building::UpgradeSpecialization { char_inst_id, skill_index, target_level });
     complete_upgrade_specialization(_: request::CompleteUpgradeSpecializationRequest) =>
         player_ops::building::CompleteUpgradeSpecialization {
             char_inst_id: None,
@@ -360,24 +299,14 @@ pub(crate) async fn get_others_message_board_content(
 }
 
 crate::bindings::player_commands! {
-    workshop_synthesis(req: request::BuildingWorkshopSynthesisRequest) =>
-        player_ops::building::WorkshopSynthesis {
-            formula_id: req.formula_id,
-            times: req.times,
-        };
-    assign_char(req: request::BuildingAssignCharRequest) => player_ops::building::AssignChar {
-        room_slot_id: req.room_slot_id,
-        char_inst_ids: req.char_inst_ids,
-    };
-    batch_change_work_char(req: request::BuildingBatchChangeWorkCharRequest) =>
-        player_ops::building::BatchChangeWorkChar {
-            room_slot_id: req.room_slot_id,
-            char_inst_ids: req.char_inst_ids,
-        };
-    batch_rest_char(req: request::BuildingBatchChangeRestCharRequest) =>
-        player_ops::building::BatchRestChar {
-            char_inst_ids: req.char_inst_ids,
-        };
+    workshop_synthesis(request::BuildingWorkshopSynthesisRequest =>
+        player_ops::building::WorkshopSynthesis { formula_id, times });
+    assign_char(request::BuildingAssignCharRequest =>
+        player_ops::building::AssignChar { room_slot_id, char_inst_ids });
+    batch_change_work_char(request::BuildingBatchChangeWorkCharRequest =>
+        player_ops::building::BatchChangeWorkChar { room_slot_id, char_inst_ids });
+    batch_rest_char(request::BuildingBatchChangeRestCharRequest =>
+        player_ops::building::BatchRestChar { char_inst_ids });
     use_one_preset_queue(req: request::BuildingUsePresetQueueRequest) =>
         player_ops::building::UseOnePresetQueue {
             room_slot_id: req.slot_id.unwrap_or_default(),

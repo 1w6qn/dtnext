@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::item::ARKODC_SUPPLY_PACK;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 /// 按实际来源确定有效期，不能把活动赠送的同名理智药也套成周常期限。
 fn consumable_expiry(
@@ -41,8 +41,7 @@ fn consumable_expiry(
         return crate::reset::game_week_start_day(now)
             .checked_add(14)
             .and_then(|day| day.checked_mul(86400))
-            .and_then(|ts| ts.checked_sub(14401))
-            .ok_or_else(|| RuleError::internal("任务消耗品有效期溢出"));
+            .and_then(|ts| ts.checked_sub(14401)).or_internal("任务消耗品有效期溢出");
     }
     Err(RuleError::internal(format!(
         "任务消耗品缺少已核验的来源期限：{} ({source_type})",

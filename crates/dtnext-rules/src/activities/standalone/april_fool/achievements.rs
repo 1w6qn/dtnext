@@ -4,7 +4,7 @@ use dtnext_data::Package;
 use serde_json::{Map, Value};
 
 use super::{dict, entry, fun_data};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 fn count(value: &Value) -> Option<i64> {
     value
@@ -61,14 +61,10 @@ pub(super) fn earned(
     elapsed_ms: i64,
     stats: &Value,
 ) -> Result<Vec<String>, RuleError> {
-    let data = fun_data(package)?
-        .table("Act6FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act6FunData"))?;
-    let additions = dict(data, "StageAdditionMap", stage)
-        .ok_or_else(|| RuleError::internal("缺少侧视关卡附加定义"))?;
+    let data = fun_data(package)?.table("Act6FunData").or_internal("缺少 Act6FunData")?;
+    let additions = dict(data, "StageAdditionMap", stage).or_internal("缺少侧视关卡附加定义")?;
     let targets = entry(data, "StageAchievementMap", stage)
-        .and_then(|item| item.list("Value"))
-        .ok_or_else(|| RuleError::internal("缺少侧视关卡成就定义"))?;
+        .and_then(|item| item.list("Value")).or_internal("缺少侧视关卡成就定义")?;
     let extra = stats.get("extraBattleInfo").and_then(Value::as_object);
     let coin = coin_count(stats);
     let passed = (2..=3).contains(&complete);

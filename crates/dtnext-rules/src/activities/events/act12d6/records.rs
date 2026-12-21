@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::{ENDED, RuleError, Run, Value, inc, json, number};
 
 const STABLE_STATS: &[(&str, &str)] = &[
@@ -16,8 +17,7 @@ const STABLE_STATS: &[(&str, &str)] = &[
 fn played_mode<'r, 'a>(run: &'r Run<'a>) -> Result<(&'r str, &'a Value), RuleError> {
     let id = run.current["status"]["mode"]
         .as_str()
-        .filter(|id| run.content["modes"][*id].is_object())
-        .ok_or_else(|| RuleError::internal("灰蕈迷境结算缺少有效难度"))?;
+        .filter(|id| run.content["modes"][*id].is_object()).or_internal("灰蕈迷境结算缺少有效难度")?;
     Ok((id, &run.content["modes"][id]))
 }
 
@@ -74,9 +74,7 @@ fn score(run: &Run<'_>, mode: &Value) -> Result<i64, RuleError> {
     let record = &run.current["record"];
     let constants = &run.content["constTable"];
     let passed_zone = number(&record["passedZone"]).max(0) as usize;
-    let mut total = constants["clearZoneScores"][passed_zone]
-        .as_i64()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境缺少楼层得分"))?;
+    let mut total = constants["clearZoneScores"][passed_zone].as_i64().or_internal("灰蕈迷境缺少楼层得分")?;
     for (count, points) in [
         ("moveTimes", "moveToNodeScore"),
         ("battleNormalTimes", "clearNormalBattleScore"),
@@ -90,9 +88,7 @@ fn score(run: &Run<'_>, mode: &Value) -> Result<i64, RuleError> {
             .ok_or_else(|| RuleError::internal(format!("灰蕈迷境缺少计分项 {points}")))?;
         total = total.saturating_add(number(&record[count]).saturating_mul(points));
     }
-    let factor = mode["scoreFactor"]
-        .as_f64()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境难度缺少得分倍率"))?;
+    let factor = mode["scoreFactor"].as_f64().or_internal("灰蕈迷境难度缺少得分倍率")?;
     Ok(((total as f64 * factor).round() as i64).clamp(0, i64::from(i32::MAX)))
 }
 
@@ -116,9 +112,7 @@ fn cleared_ending<'a>(run: &'a Run<'_>) -> Option<&'a str> {
 }
 
 fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> Result<Value, RuleError> {
-    let allowed = mode["canUnlockItem"]
-        .as_i64()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境难度缺少解锁规则"))? > 0;
+    let allowed = mode["canUnlockItem"].as_i64().or_internal("灰蕈迷境难度缺少解锁规则")? > 0;
     let mut stats = run.stable["stats"]
         .as_object()
         .map_or_else(|| json!({}), |_| run.stable["stats"].clone());

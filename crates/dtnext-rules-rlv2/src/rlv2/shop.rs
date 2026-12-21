@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::blackstream_relics as relics;
 use super::*;
 
@@ -188,7 +189,7 @@ pub(super) fn build_shop_content(
     // 高点优先补两个稀有以上货位。若配置禁用了全部贵重候选，退回普通池。
     let premium = if high_roll {
         let ids: Vec<_> = relic_pool.iter().filter(|id| {
-            scrap::row(detail, "Items", id).and_then(|row| row.i64("Rarity")).is_some_and(|r| r >= 3)
+            detail.dict_record("Items", id).and_then(|row| row.i64("Rarity")).is_some_and(|r| r >= 3)
         }).cloned().collect();
         pool_pick_indices(&mut rng, &ids, 2, pool_config, PoolKind::ItemRelic)
             .into_iter().map(|i| ids[i].clone()).collect::<Vec<_>>()
@@ -289,7 +290,7 @@ pub(super) fn build_shop_content(
             let candidates: Vec<_> = discs.into_iter()
                 .filter(|id| !locked.contains(id.as_str())
                     && !has_relic(current, id)
-                    && scrap::row(detail, "Items", id).is_some())
+                    && detail.dict_record("Items", id).is_some())
                 .collect();
             if let Some(i) = pool_index(&mut rng, &candidates, pool_config, PoolKind::ItemRelic) {
                 let disc = (candidates[i].clone(), 8);
@@ -330,7 +331,7 @@ pub(super) fn build_shop_content(
             };
             let base = match theme_no {
                 2 | 3 | 5 if item_id.contains("_relic_") || item_id.contains("_totem_") => {
-                    scrap::row(detail, "Items", &item_id).and_then(|row| row.i64("Rarity"))
+                    detail.dict_record("Items", &item_id).and_then(|row| row.i64("Rarity"))
                         .filter(|r| (2..=4).contains(r)).map_or(*cost, |r| 4 * r)
                 }
                 2 | 3 if item_id.contains("_recruit_ticket_double_") => 5,
@@ -583,7 +584,7 @@ fn apply_sami_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goods:
         }
         let Some(price) = good["priceCount"].as_i64().filter(|n| *n > 0) else { continue };
         let Some(rarity) = good["itemId"].as_str()
-            .and_then(|id| scrap::row(detail, "Items", id))
+            .and_then(|id| detail.dict_record("Items", id))
             .and_then(|row| row.i64("Rarity"))
             .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
         else { continue };
@@ -614,14 +615,14 @@ fn jiyuan_shop_tickets(pkg: &Package, current: &Value, detail: &Record<'_>) -> V
                 let group = pool.strip_prefix("pool_recruit_double_")?;
                 Some(format!("rogue_5_recruit_ticket_double_{group}"))
             }) else { continue };
-        if scrap::row(detail, "RecruitTickets", &ticket).is_some() {
+        if detail.dict_record("RecruitTickets", &ticket).is_some() {
             tickets.insert(ticket);
             continue;
         }
         for jobs in buffs.iter().filter(|buff| buff.key == "recruit_cost").filter_map(|buff| buff.text("profession")) {
             for job in jobs.split(',') {
                 let ticket = format!("rogue_5_recruit_ticket_{}", job.trim().to_ascii_lowercase());
-                if scrap::row(detail, "RecruitTickets", &ticket).is_some() {
+                if detail.dict_record("RecruitTickets", &ticket).is_some() {
                     tickets.insert(ticket);
                 }
             }
@@ -1416,14 +1417,9 @@ fn recycle_sarkaz_fragment(
         .and_then(Value::as_object_mut)
         .and_then(|fragments| fragments.get_mut(index))
         .filter(|fragment| fragment["used"].as_bool() != Some(true))
-        .ok_or_else(|| RuleError::bad_request("没有这缕可回购的思绪"))?;
-    let weight = fragment["weight"]
-        .as_i64()
-        .ok_or_else(|| RuleError::bad_request("思绪负荷缺失"))?;
-    let gold = player
-        .pointer("/property/gold")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::bad_request("源石锭余额缺失"))?;
+        .or_bad_request("没有这缕可回购的思绪")?;
+    let weight = fragment["weight"].as_i64().or_bad_request("思绪负荷缺失")?;
+    let gold = player.pointer("/property/gold").and_then(Value::as_i64).or_bad_request("源石锭余额缺失")?;
 
     player["property"]["gold"] = json!(gold.saturating_add(sarkaz_recycle_price(weight)));
     fragment["used"] = json!(true);
@@ -1461,13 +1457,9 @@ fn recycle_rl06_scrap(
     let free_refresh = scrap::sale_refreshes_shop(current, inst_id);
     pushes.extend(scrap::sell(state, pkg, current, player, inst_id, now)?);
     if free_refresh {
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, "rogue_6")
-            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6").or_internal("黑流树海主题缺失")?;
         let seq = event_index
-            .strip_prefix("e_")
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| RuleError::internal("商店事件缺少 index"))?;
+            .strip_prefix("e_").and_then(|s| s.parse().ok()).or_internal("商店事件缺少 index")?;
         refresh_rl06_shelf(state, pkg, current, &detail, shop, now, seq)?;
     }
     Ok(true)
@@ -1586,9 +1578,7 @@ fn apply_shop_action(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if event_index.is_empty() {
-        return Err(RuleError::bad_request("商店事件缺少 index"));
-    }
+    RuleError::reject_if(event_index.is_empty(), "商店事件缺少 index")?;
     let Some(mut shop) = shop_content(&pending[shop_position]) else {
         return Err(RuleError::bad_request("商店事件内容缺失"));
     };
@@ -1825,12 +1815,9 @@ fn apply_shop_action(
             active_recruit_ticket(state, pkg, now, &ticket_index)?;
         }
         current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+            .get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
         player = current
-            .get("player")
-            .cloned()
-            .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+            .get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
         map_changed |= current.get("map") != map_before.as_ref();
     }
 
@@ -1965,7 +1952,7 @@ pub(super) fn refresh_rl06_shelf(
     let pool_config = active_pool_config(state, "rogue_6")?;
     let mut rebuilt = rebuild_shop_for_event(
         state, pkg, now, "rogue_6", detail, current, seq, ShopRound::Direct(generation), pool_config.as_ref(),
-    )?.ok_or_else(|| RuleError::internal("无法刷新黑流树海商店"))?;
+    )?.or_internal("无法刷新黑流树海商店")?;
     configure_rl06_shop(
         state,
         pkg,
@@ -2105,9 +2092,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             return Ok(false);
         }
         let mission_before = super::caerula_commission::resource(&player, &current);
-        let module = current
-            .get_mut("module")
-            .ok_or_else(|| RuleError::bad_request("骰子模块缺失"))?;
+        let module = current.get_mut("module").or_bad_request("骰子模块缺失")?;
         module["dice"]["count"] = json!(dice_count - 1);
         super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
         super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);

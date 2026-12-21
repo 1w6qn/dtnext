@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_data::Package;
 use dtnext_rules_core::{
     reward::RewardBundle,
@@ -23,9 +24,7 @@ pub(super) fn next_battle_id(
 ) -> Result<String, RuleError> {
     let path = [namespace, "sequence"];
     let sequence = ext_get_i64(state, &path)
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("促融共竞战斗序号超限"))?;
+        .unwrap_or(0).checked_add(1).or_internal("促融共竞战斗序号超限")?;
     ext_set_i64(state, &path, sequence)?;
     Ok(format!("{namespace}:{uid}:{sequence}"))
 }
@@ -88,8 +87,7 @@ pub(super) fn recent_partner(
             args["sceneId"]
                 .as_str()
                 .is_none_or(|scene| row["sceneId"] == scene)
-        })
-        .ok_or_else(|| RuleError::bad_request("没有可操作的促融共竞协作者记录"))?;
+        }).or_bad_request("没有可操作的促融共竞协作者记录")?;
     Ok((
         string(&receipt, "sceneId")?.to_owned(),
         string(&receipt, "partnerUid")?.to_owned(),
@@ -108,8 +106,7 @@ pub(super) fn cached_multi_response(
     else {
         return Ok(None);
     };
-    let data = receipt["response"].get("data")
-        .ok_or_else(|| RuleError::internal("促融共竞对局回执缺少结算数据"))?;
+    let data = receipt["response"].get("data").or_internal("促融共竞对局回执缺少结算数据")?;
     let mut response = json!({"data":data});
     if let Some(activity) = attach_to {
         crate::system_push::attach_scene(

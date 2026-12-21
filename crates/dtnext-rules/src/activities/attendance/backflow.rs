@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
@@ -121,13 +122,9 @@ fn initialize(
     now: i64,
     last: i64,
 ) -> Result<(), RuleError> {
-    let id = cfg
-        .str("GroupId")
-        .ok_or_else(|| RuleError::internal("回归组缺少 ID"))?;
+    let id = cfg.str("GroupId").or_internal("回归组缺少 ID")?;
     let duration = cfg
-        .i64("TaskDays")
-        .filter(|d| (1..=90).contains(d))
-        .ok_or_else(|| RuleError::internal("回归任务期限无效"))?;
+        .i64("TaskDays").filter(|d| (1..=90).contains(d)).or_internal("回归任务期限无效")?;
     let start = latest_game_day_start(now);
     let end = start + duration * DAY;
     let resource_days = cfg.i64("AllOpenDays").unwrap_or(0).clamp(0, 90);
@@ -366,8 +363,7 @@ fn claim_inner(
                             .and_then(|row| row.list("MissionList"))
                             .and_then(|rows| rows.records().find(|row|
                                 row.str("MissionId") == Some(mission_id)))
-                            .and_then(|row| row.list("RewardList"))
-                            .ok_or_else(|| RuleError::internal("缺少回归任务奖励"))?;
+                            .and_then(|row| row.list("RewardList")).or_internal("缺少回归任务奖励")?;
                         selected.extend(RewardBundle::from_list(pkg, items));
                         slot["status"] = json!(MISSION_CLAIMED);
                         if kind == "mission" { break; }
@@ -389,13 +385,11 @@ fn claim_inner(
                     .and_then(|id| lookup(data, "PriceDataMap", id))
                     .and_then(|row| row.list("Content"))
                     .and_then(|rows| rows.records().find(|row|
-                        row.i64("SortId") == Some(slot_index as i64 + 1)))
-                    .ok_or_else(|| RuleError::internal("缺少回归馈赠配置"))?;
+                        row.i64("SortId") == Some(slot_index as i64 + 1))).or_internal("缺少回归馈赠配置")?;
                 if row.i64("PointRequire").is_none_or(|need| points < need) {
                     continue;
                 }
-                let items = row.list("RewardList")
-                    .ok_or_else(|| RuleError::internal("缺少回归馈赠奖励"))?;
+                let items = row.list("RewardList").or_internal("缺少回归馈赠奖励")?;
                 selected.extend(RewardBundle::from_list(pkg, items));
                 *slot = json!(0);
             }
@@ -414,18 +408,14 @@ fn claim_inner(
             let cap = rows.i64("TotalCheckInDay").unwrap_or(0);
             let received = value_i64(&pack["recvStage"]).clamp(0, cap.max(0));
             let target = value_i64(&pack["loginRecord"]).clamp(0, cap.max(0));
-            let defs = rows
-                .list("RewardDict")
-                .ok_or_else(|| RuleError::internal("缺少回归累计登录奖励"))?;
+            let defs = rows.list("RewardDict").or_internal("缺少回归累计登录奖励")?;
             for day in (received + 1)..=target {
                 let key = day.to_string();
                 let items = (0..defs.len())
                     .filter_map(|i| defs.table(i))
                     .find(|entry| {
                         entry.str("Key") == Some(key.as_str()) || entry.i64("Key") == Some(day)
-                    })
-                    .and_then(|entry| entry.list("Value"))
-                    .ok_or_else(|| RuleError::internal("缺少回归累计登录档位"))?;
+                    }).and_then(|entry| entry.list("Value")).or_internal("缺少回归累计登录档位")?;
                 selected.extend(RewardBundle::from_list(pkg, items));
             }
             pack["recvStage"] = json!(target);

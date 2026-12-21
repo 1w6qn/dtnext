@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use crate::rlv2::battle_reward::grant_reward_item;
 
@@ -388,9 +389,7 @@ fn coin_counts<'a>(
     let mut counts = Coins::default();
     for index in indexes {
         let coin = bag[index]["id"]
-            .as_str()
-            .and_then(|id| coins.get(id))
-            .ok_or_else(|| RuleError::internal("钱盒记录了未知通宝"))?;
+            .as_str().and_then(|id| coins.get(id)).or_internal("钱盒记录了未知通宝")?;
         let suit = coin
             .i64("LuckyLevel")
             .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", v));
@@ -495,12 +494,10 @@ pub(in crate::rlv2) fn begin(
     let Some((family, id)) = selector(choice) else {
         return Ok(None);
     };
-    let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+    let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     let bag = current["module"]["copper"]["bag"]
-        .as_object()
-        .filter(|bag| !bag.is_empty())
-        .ok_or_else(|| RuleError::bad_request("钱盒里没有通宝"))?;
+        .as_object().filter(|bag| !bag.is_empty()).or_bad_request("钱盒里没有通宝")?;
     let seq = next_event_index(state)?;
     let random_seed = seed(now, THEME, &format!("divine|{choice}|{seq}"));
     let indexes: Vec<_> = bag.iter()
@@ -545,8 +542,7 @@ pub(in crate::rlv2) fn begin(
         }
     }
     if outcome.scene.is_empty() {
-        outcome.scene = scene["id"].as_str()
-            .ok_or_else(|| RuleError::internal("投钱检定场景缺失"))?.to_owned();
+        outcome.scene = scene["id"].as_str().or_internal("投钱检定场景缺失")?.to_owned();
     }
     super::agent::record_draw(state, choice)?;
     let result = CopperDraw {
@@ -556,9 +552,7 @@ pub(in crate::rlv2) fn begin(
         exchange_info: Vec::new(),
     };
     let event = draw_event(state, &result)?;
-    let index = event["index"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("投钱检定编号缺失"))?;
+    let index = event["index"].as_str().or_internal("投钱检定编号缺失")?;
     crate::ext::ext_set(state, &[PATH, &[index]].concat(), json!(outcome))?;
     Ok(Some(event))
 }
@@ -629,21 +623,18 @@ pub(super) fn confirm(
     };
     let outcome: Outcome =
         serde_json::from_value(outcome).map_err(|_| RuleError::internal("投钱检定状态无效"))?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("界园内容缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容缺失")?;
     let mut player = current["player"].take();
     let existing = player["pending"].as_array().map_or(0, Vec::len);
     for (id, count) in outcome.items {
         grant(state, pkg, &detail, current, &mut player, &id, count, now)?;
     }
     if outcome.coins > 0 {
-        let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
+        let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
         let coins = records(&module, "CopperData");
         let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-coin|{index}")));
         for _ in 0..outcome.coins {
-            let id = random_coin(pkg, &coins, "", "", &mut rng)
-                .ok_or_else(|| RuleError::internal("投钱检定的随机通宝内容缺失"))?;
+            let id = random_coin(pkg, &coins, "", "", &mut rng).or_internal("投钱检定的随机通宝内容缺失")?;
             offer_coin(state, pkg, current, &mut player, id, now)?;
         }
     }
@@ -673,9 +664,7 @@ pub(super) fn confirm(
         "id":outcome.scene, "choices":choices, "choiceAdditional":additional, "independent":false
     });
     let seq = next_event_index(state)?;
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
+    let pending = player["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
     let index = pending.len().saturating_sub(existing);
     pending.insert(
         index,
@@ -867,8 +856,7 @@ pub(in crate::rlv2) fn followup(
         | "choice_ro5_ticket_6" => {
             let inventory = &mut current["inventory"];
             let cap = inventory["stashRecruitLimit"].as_i64().unwrap_or(0).clamp(0, 15) as usize;
-            let stash = inventory["stashRecruit"].as_array_mut()
-                .ok_or_else(|| RuleError::internal("界园暂存招募券状态缺失"))?;
+            let stash = inventory["stashRecruit"].as_array_mut().or_internal("界园暂存招募券状态缺失")?;
             let count = if choice == "choice_ro5_ticket_6" {
                 let count = stash.len();
                 stash.clear();
@@ -924,13 +912,9 @@ pub(in crate::rlv2) fn followup(
             let replacements = jiyuan_mechanics::pick_relics(
                 state, detail, current, false, rng.next_f64().to_bits(), slots.len(),
             )?;
-            if replacements.len() != slots.len() {
-                return Err(RuleError::bad_request("批量交换没有足够可用的收藏品"));
-            }
+            RuleError::reject_if(replacements.len() != slots.len(), "批量交换没有足够可用的收藏品")?;
             for (slot, replacement) in slots.into_iter().zip(replacements) {
-                current["inventory"]["relic"]
-                    .as_object_mut()
-                    .ok_or_else(|| RuleError::internal("界园收藏品状态缺失"))?
+                current["inventory"]["relic"].as_object_mut().or_internal("界园收藏品状态缺失")?
                     .remove(&slot);
                 state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
                 grant(state, pkg, detail, current, player, &replacement, 1, now)?;

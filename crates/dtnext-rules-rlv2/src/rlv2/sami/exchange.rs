@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use super::story::THEME;
 
@@ -24,7 +25,7 @@ fn exchange_rarity(detail: &Record<'_>, instance: &Value, totem: bool) -> Option
     if totem && (instance["used"] == true || !instance["index"].is_string()) {
         return None;
     }
-    let item = scrap::row(detail, "Items", instance["id"].as_str()?)?;
+    let item = detail.dict_record("Items", instance["id"].as_str()?)?;
     if item.bool("CanSacrifice") != Some(true)
         || item.i64("Type") != Some(if totem { 25 } else { 9 })
     {
@@ -59,9 +60,7 @@ pub(in crate::rlv2) fn enqueue(
     choice: &str,
 ) -> Result<Value, RuleError> {
     let family = choice
-        .strip_prefix("choice_")
-        .and_then(|id| id.strip_suffix("_1"))
-        .ok_or_else(|| RuleError::internal("失与得选项缺少事件族"))?;
+        .strip_prefix("choice_").and_then(|id| id.strip_suffix("_1")).or_internal("失与得选项缺少事件族")?;
     if origin["content"]["scene"]["id"].as_str() != Some(format!("scene_{family}_enter").as_str()) {
         return Err(RuleError::bad_request("失与得选项与当前场景不符"));
     }
@@ -84,30 +83,21 @@ pub(in crate::rlv2) fn resolve(
     choice: Option<&str>,
     leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     let mut player = current["player"].take();
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::bad_request("当前不在失与得"))?;
+    let pending = player["pending"].as_array_mut().or_bad_request("当前不在失与得")?;
     let mut exchange = crate::ext::ext_get(state, EXCHANGE)
         .filter(|exchange| {
             pending.first().is_some_and(|event| {
                 event["type"].as_str() == Some("SACRIFICE") && event["index"] == exchange["index"]
             })
-        })
-        .ok_or_else(|| RuleError::bad_request("当前没有待处理的交换"))?;
+        }).or_bad_request("当前没有待处理的交换")?;
     let mut scene = exchange["origin"].take();
     if !leave {
-        let family = exchange["family"]
-            .as_str()
-            .ok_or_else(|| RuleError::internal("交换场景缺失"))?;
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("萨米主题缺失"))?;
+        let family = exchange["family"].as_str().or_internal("交换场景缺失")?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("萨米主题缺失")?;
         let totem = family == TOTEM_FAMILY;
-        let slot = choice.ok_or_else(|| RuleError::bad_request("请选择交换物品"))?;
+        let slot = choice.or_bad_request("请选择交换物品")?;
         let unavailable = || RuleError::bad_request("该物品无法交换");
         let rarity = if totem {
             let piece = current["module"]["totem"]["totemPiece"]
@@ -122,9 +112,7 @@ pub(in crate::rlv2) fn resolve(
             )?;
             rarity
         } else {
-            let relics = current["inventory"]["relic"]
-                .as_object_mut()
-                .ok_or_else(|| RuleError::internal("收藏品库存缺失"))?;
+            let relics = current["inventory"]["relic"].as_object_mut().or_internal("收藏品库存缺失")?;
             let rarity = relics.get(slot).and_then(|item| exchange_rarity(&detail, item, false))
                 .ok_or_else(unavailable)?;
             relics.remove(slot);
@@ -230,7 +218,7 @@ pub(in crate::rlv2) fn reward(
     ids.retain(|id| {
         !id.contains("_boss")
             && !has_relic(current, id)
-            && scrap::row(detail, "Items", id).is_some_and(|row| {
+            && detail.dict_record("Items", id).is_some_and(|row| {
                 row.i64("Rarity") == Some(rarity) && row.bool("CanSacrifice") == Some(true)
             })
     });

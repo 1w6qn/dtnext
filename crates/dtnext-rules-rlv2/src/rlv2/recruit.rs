@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use dtnext_rules_core::character::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::equipment::char_equips;
@@ -52,9 +53,7 @@ pub(super) fn next_troop_inst(
     chars
         .keys()
         .filter_map(|key| key.parse::<i64>().ok())
-        .fold(retired, i64::max)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("对局干员实例编号已耗尽"))
+        .fold(retired, i64::max).checked_add(1).or_internal("对局干员实例编号已耗尽")
 }
 
 pub(super) fn pending_ticket_index(event: &Value) -> Option<&str> {
@@ -122,7 +121,7 @@ fn change_ticket(
 
 fn ticket_theme(current: &Value) -> Result<&str, RuleError> {
     current["game"]["theme"].as_str().filter(|theme| !theme.is_empty())
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))
+        .or_bad_request("当前没有进行中的集成战略对局")
 }
 
 fn retire_ticket(state: &mut PlayerState, current: &mut Value, id: &str) -> Result<(), RuleError> {
@@ -155,8 +154,7 @@ pub(super) fn add_recruit_ticket_entry(
         TicketSource::Stash => ("stash", current["game"]["theme"] != "rogue_5"),
     };
     let recruit = current.pointer_mut("/inventory/recruit")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::internal("对局招募券库存缺失或无效"))?;
+        .and_then(Value::as_object_mut).or_internal("对局招募券库存缺失或无效")?;
     let index = next_slot_index(recruit.keys(), "t_", 1);
     recruit.insert(
         index.clone(),
@@ -308,9 +306,7 @@ fn recruit_char_inner(
     ticket_index: &str,
     option_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
-    if current_theme(state).is_none() {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
+    RuleError::reject_if(current_theme(state).is_none(), "当前没有进行中的集成战略对局")?;
     let mut current = common::require_current(state)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(RecruitOutcome::empty());

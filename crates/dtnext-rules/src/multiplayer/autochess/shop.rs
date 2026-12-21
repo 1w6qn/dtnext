@@ -8,7 +8,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use super::data::AutoChessData;
-use crate::{RewardBundle, RuleError, TemplateShopTables};
+use crate::{RewardBundle, RuleError, RuleOptionExt, TemplateShopTables};
 
 const ROOT: &str = "autochessPerm";
 const MAX_COUNT: i64 = i32::MAX as i64;
@@ -56,8 +56,7 @@ pub fn execute(
             let count = args
                 .get("count")
                 .and_then(Value::as_i64)
-                .filter(|count| (1..=MAX_COUNT).contains(count))
-                .ok_or_else(|| RuleError::bad_request("购买数量必须为正 Int32"))?;
+                .filter(|count| (1..=MAX_COUNT).contains(count)).or_bad_request("购买数量必须为正 Int32")?;
             let (group_id, group, good) = find_good(&shop, good_id)?;
             check_group(package, &entry, &shop, group_id, now)?;
             let (price, reward) = match enum_name(package, good.get("goodType"), GOOD_TYPE)? {
@@ -65,15 +64,10 @@ pub fn execute(
                     let bought = bought_count(&entry, good_id);
                     let total = bought
                         .checked_add(count)
-                        .filter(|total| *total <= MAX_COUNT)
-                        .ok_or_else(|| RuleError::bad_request("商品购买次数溢出"))?;
+                        .filter(|total| *total <= MAX_COUNT).or_bad_request("商品购买次数溢出")?;
                     let limit = good
-                        .get("availCount")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| RuleError::internal("卫戍商店限购配置缺失"))?;
-                    if limit > 0 && total > limit {
-                        return Err(RuleError::bad_request("商品剩余数量不足"));
-                    }
+                        .get("availCount").and_then(Value::as_i64).or_internal("卫戍商店限购配置缺失")?;
+                    RuleError::reject_if(limit > 0 && total > limit, "商品剩余数量不足")?;
                     let price = checked_product(configured_price(good)?, count)?;
                     let reward = item_reward(package, required_value(good, "item")?, count)?;
                     let records = entry
@@ -91,20 +85,15 @@ pub fn execute(
                     (price, reward)
                 }
                 "PROGRESS" => {
-                    if count != 1 {
-                        return Err(RuleError::bad_request("阶梯商品每次只能购买一档"));
-                    }
+                    RuleError::reject_if(count != 1, "阶梯商品每次只能购买一档")?;
                     let progress_id = required_string(good, "progressGoodId")?;
                     let tiers = group
                         .get("progressGoods")
                         .and_then(|tiers| tiers.get(progress_id))
                         .and_then(Value::as_array)
-                        .filter(|tiers| !tiers.is_empty())
-                        .ok_or_else(|| RuleError::internal("卫戍商店阶梯配置缺失"))?;
+                        .filter(|tiers| !tiers.is_empty()).or_internal("卫戍商店阶梯配置缺失")?;
                     let (order, consumed) = progress_state(&entry, progress_id)?;
-                    if consumed != 0 {
-                        return Err(RuleError::bad_request("阶梯商品已售罄"));
-                    }
+                    RuleError::reject_if(consumed != 0, "阶梯商品已售罄")?;
                     let mut orders = BTreeSet::new();
                     for tier in tiers {
                         let order = positive_integer(tier, "order")?;
@@ -115,7 +104,7 @@ pub fn execute(
                     let tier = tiers
                         .iter()
                         .find(|tier| tier.get("order").and_then(Value::as_i64) == Some(order))
-                        .ok_or_else(|| RuleError::internal("卫戍商店当前阶梯配置缺失"))?;
+                        .or_internal("卫戍商店当前阶梯配置缺失")?;
                     let next_order = orders
                         .range((std::ops::Bound::Excluded(order), std::ops::Bound::Unbounded))
                         .next()
@@ -137,12 +126,10 @@ pub fn execute(
                 }
                 _ => return Err(RuleError::internal("卫戍商店商品类型不支持")),
             };
-            if permanent && owns_cosmetic(state, &reward) {
-                return Err(RuleError::bad_request("已拥有该商品"));
-            }
+            RuleError::reject_if(permanent && owns_cosmetic(state, &reward), "已拥有该商品")?;
             // 2.7.92 的两家商店各从自己的 curShop.coin 显示余额。
             let wallet_path = if permanent {
-                Some(wallet.ok_or_else(|| RuleError::bad_request("当前没有可用的卫戍认证"))?)
+                Some(wallet.or_bad_request("当前没有可用的卫戍认证")?)
             } else {
                 None
             };
@@ -150,14 +137,11 @@ pub fn execute(
                 Some(wallet) => stored_balance(state, &wallet)?,
                 None => entry["coin"].as_i64().expect("validated shop coin"),
             };
-            if coin < price {
-                return Err(RuleError::bad_request("卫戍商店认证不足"));
-            }
+            RuleError::reject_if(coin < price, "卫戍商店认证不足")?;
             let coin_used = entry["coinUsed"]
                 .as_i64()
                 .and_then(|used| used.checked_add(price))
-                .filter(|used| *used <= MAX_COUNT)
-                .ok_or_else(|| RuleError::bad_request("卫戍商店累计消费溢出"))?;
+                .filter(|used| *used <= MAX_COUNT).or_bad_request("卫戍商店累计消费溢出")?;
             let mut next = state.fork();
             let items = grant_rewards(&mut next, package, data, now, &[reward])?;
             entry.insert("coin".to_owned(), json!(coin - price));
@@ -180,8 +164,7 @@ pub fn execute(
         "recvAccumulativePrize" => {
             let prizes = shop
                 .get("accumulativePrizeGoods")
-                .and_then(Value::as_object)
-                .ok_or_else(|| RuleError::internal("卫戍商店累计消费奖励目录缺失"))?;
+                .and_then(Value::as_object).or_internal("卫戍商店累计消费奖励目录缺失")?;
             let used = entry["coinUsed"]
                 .as_i64()
                 .expect("validated shop coin used");
@@ -281,8 +264,7 @@ pub(crate) fn settle_authored_terminal_themes(
         targets.push((skin.to_owned(), threshold));
     }
     let Some(target) = targets.iter().map(|(_, threshold)| *threshold).max() else { return Ok(0); };
-    let groups = shop["shopGroup"].as_object()
-        .ok_or_else(|| RuleError::internal("卫戍商店分组目录缺失"))?;
+    let groups = shop["shopGroup"].as_object().or_internal("卫戍商店分组目录缺失")?;
     let mut offers = Vec::new();
     for (group_id, group) in groups {
         for (good_id, good) in group["shopGood"].as_object().into_iter().flatten() {
@@ -301,7 +283,7 @@ pub(crate) fn settle_authored_terminal_themes(
     let authored_merit = target.saturating_sub(starting_spend).saturating_sub(coin).max(0);
     if authored_merit > 0 {
         let funded = coin.checked_add(authored_merit).filter(|balance| *balance <= MAX_COUNT)
-            .ok_or_else(|| RuleError::internal("满配卫戍主题初始预算超限"))?;
+            .or_internal("满配卫戍主题初始预算超限")?;
         draft.set_i64(&season_balance_path(id), funded)?;
         sync_permanent_balance(&mut draft, data, now)?;
     }
@@ -357,9 +339,7 @@ fn stored_balance(state: &mut PlayerState, path: &[&str]) -> Result<i64, RuleErr
         return Ok(0);
     };
     value
-        .as_i64()
-        .filter(|balance| (0..=MAX_COUNT).contains(balance))
-        .ok_or_else(|| RuleError::internal("卫戍商店认证余额无效"))
+        .as_i64().filter(|balance| (0..=MAX_COUNT).contains(balance)).or_internal("卫戍商店认证余额无效")
 }
 
 fn owns_cosmetic(state: &mut PlayerState, reward: &RewardBundle) -> bool {
@@ -415,8 +395,7 @@ fn resolve_shop(
     }
     let versions = data
         .versions
-        .as_object()
-        .ok_or_else(|| RuleError::internal("卫戍版本目录无效"))?;
+        .as_object().or_internal("卫戍版本目录无效")?;
     let mut selected: Option<((i64, i64, &str), &Value)> = None;
     for (version_id, version) in versions {
         let Some(activity_id) = version.get("activityId").and_then(Value::as_str) else {
@@ -448,7 +427,7 @@ fn resolve_shop(
             selected = Some((order, shop));
         }
     }
-    let (_, shop) = selected.ok_or_else(|| RuleError::bad_request("未知或尚未开放的卫戍商店"))?;
+    let (_, shop) = selected.or_bad_request("未知或尚未开放的卫戍商店")?;
     // PC GetCurShop (RVA 0x28e96e0) passes shopId directly to seasonShop.TryGetValue.
     Ok((
         shop.clone(),
@@ -489,9 +468,7 @@ fn shop_entry(value: Option<Value>) -> Result<Map<String, Value>, RuleError> {
             entry.insert(name.to_owned(), default);
         }
     }
-    let info = entry["info"]
-        .as_array()
-        .ok_or_else(|| RuleError::internal("卫戍商店购买记录无效"))?;
+    let info = entry["info"].as_array().or_internal("卫戍商店购买记录无效")?;
     let mut ids = BTreeSet::new();
     for record in info {
         let id = required_string(record, "id")?;
@@ -504,12 +481,8 @@ fn shop_entry(value: Option<Value>) -> Result<Map<String, Value>, RuleError> {
             return Err(RuleError::internal("卫戍商店购买次数无效或重复"));
         }
     }
-    entry["progressInfo"]
-        .as_object()
-        .ok_or_else(|| RuleError::internal("卫戍商店阶梯记录无效"))?;
-    let received = entry["mainRewardRecv"]
-        .as_array()
-        .ok_or_else(|| RuleError::internal("卫戍商店累计领奖记录无效"))?;
+    entry["progressInfo"].as_object().or_internal("卫戍商店阶梯记录无效")?;
+    let received = entry["mainRewardRecv"].as_array().or_internal("卫戍商店累计领奖记录无效")?;
     if received
         .iter()
         .any(|value| value.as_str().map_or(true, str::is_empty))
@@ -523,10 +496,7 @@ fn find_good<'a>(
     shop: &'a Value,
     good_id: &str,
 ) -> Result<(&'a str, &'a Value, &'a Value), RuleError> {
-    let groups = shop
-        .get("shopGroup")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("卫戍商店分组目录缺失"))?;
+    let groups = shop.get("shopGroup").and_then(Value::as_object).or_internal("卫戍商店分组目录缺失")?;
     let mut found = None;
     for (group_id, group) in groups {
         if let Some(good) = group.get("shopGood").and_then(|goods| goods.get(good_id)) {
@@ -536,7 +506,7 @@ fn find_good<'a>(
             found = Some((group_id.as_str(), group, good));
         }
     }
-    found.ok_or_else(|| RuleError::bad_request("未知卫戍商店商品"))
+    found.or_bad_request("未知卫戍商店商品")
 }
 
 fn check_group(
@@ -556,38 +526,26 @@ fn check_group(
         return Ok(());
     };
     let group = shop
-        .get("shopGroup")
-        .and_then(|groups| groups.get(previous))
-        .ok_or_else(|| RuleError::internal("卫戍商店前置分组缺失"))?;
-    let goods = group
-        .get("shopGood")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("卫戍商店前置商品缺失"))?;
+        .get("shopGroup").and_then(|groups| groups.get(previous)).or_internal("卫戍商店前置分组缺失")?;
+    let goods = group.get("shopGood").and_then(Value::as_object).or_internal("卫戍商店前置商品缺失")?;
     for (id, good) in goods {
         let complete = if enum_name(package, good.get("goodType"), GOOD_TYPE)? == "PROGRESS" {
             let progress_id = required_string(good, "progressGoodId")?;
             let tiers = group
                 .get("progressGoods")
                 .and_then(|tiers| tiers.get(progress_id))
-                .and_then(Value::as_array)
-                .ok_or_else(|| RuleError::internal("卫戍商店前置阶梯缺失"))?;
+                .and_then(Value::as_array).or_internal("卫戍商店前置阶梯缺失")?;
             let last = tiers
                 .iter()
                 .filter_map(|tier| tier.get("order").and_then(Value::as_i64))
-                .max()
-                .ok_or_else(|| RuleError::internal("卫戍商店前置阶梯为空"))?;
+                .max().or_internal("卫戍商店前置阶梯为空")?;
             let (order, consumed) = progress_state(entry, progress_id)?;
             order == last && consumed == 1
         } else {
-            let limit = good
-                .get("availCount")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| RuleError::internal("卫戍商店前置限购缺失"))?;
+            let limit = good.get("availCount").and_then(Value::as_i64).or_internal("卫戍商店前置限购缺失")?;
             limit <= 0 || bought_count(entry, id) >= limit
         };
-        if !complete {
-            return Err(RuleError::bad_request("卫戍商店前置分组尚未兑换完毕"));
-        }
+        RuleError::reject_if(!complete, "卫戍商店前置分组尚未兑换完毕")?;
     }
     Ok(())
 }
@@ -611,8 +569,7 @@ fn progress_state(entry: &Map<String, Value>, id: &str) -> Result<(i64, i64), Ru
     let consumed = record
         .get("count")
         .and_then(Value::as_i64)
-        .filter(|count| (0..=1).contains(count))
-        .ok_or_else(|| RuleError::internal("卫戍商店阶梯购买状态无效"))?;
+        .filter(|count| (0..=1).contains(count)).or_internal("卫戍商店阶梯购买状态无效")?;
     Ok((order, consumed))
 }
 
@@ -630,8 +587,7 @@ fn grant_rewards(
         let skin = data
             .shared
             .get("skinDataDict")
-            .and_then(|skins| skins.get(&reward.id))
-            .ok_or_else(|| RuleError::internal("卫戍终端主题定义缺失"))?;
+            .and_then(|skins| skins.get(&reward.id)).or_internal("卫戍终端主题定义缺失")?;
         if reward.count != 1 || skin.get("id").and_then(Value::as_str) != Some(reward.id.as_str()) {
             return Err(RuleError::internal("卫戍终端主题奖励配置无效"));
         }
@@ -668,9 +624,7 @@ fn grant_rewards(
             if reward.count != 1 || configured_type != Some("EMOTICON_SET") {
                 return Err(RuleError::internal("卫戍商店表情套组配置无效"));
             }
-            if !crate::grant_reward(state, Some(package), now, reward)? {
-                return Err(RuleError::bad_request("已拥有该商品"));
-            }
+            RuleError::reject_if(!crate::grant_reward(state, Some(package), now, reward)?, "已拥有该商品")?;
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else {
             items.extend(crate::template_shop::grant_template_rewards(
@@ -713,8 +667,7 @@ fn enum_name<'a>(
     value: Option<&'a Value>,
     name: &str,
 ) -> Result<&'a str, RuleError> {
-    value.and_then(|v| package.enum_text(name, v))
-        .ok_or_else(|| RuleError::internal("卫戍商店枚举配置缺失或未知"))
+    value.and_then(|v| package.enum_text(name, v)).or_internal("卫戍商店枚举配置缺失或未知")
 }
 
 fn required_value<'a>(value: &'a Value, name: &str) -> Result<&'a Value, RuleError> {
@@ -754,8 +707,7 @@ fn configured_price(value: &Value) -> Result<i64, RuleError> {
 fn checked_product(value: i64, multiplier: i64) -> Result<i64, RuleError> {
     value
         .checked_mul(multiplier)
-        .filter(|value| (0..=MAX_COUNT).contains(value))
-        .ok_or_else(|| RuleError::bad_request("卫戍商店数量或总价溢出"))
+        .filter(|value| (0..=MAX_COUNT).contains(value)).or_bad_request("卫戍商店数量或总价溢出")
 }
 
 #[cfg(test)]

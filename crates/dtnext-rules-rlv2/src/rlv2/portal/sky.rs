@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use crate::rlv2::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -238,7 +239,7 @@ fn layout_kinds(
             let kind = if layout == Layout::Feishi && (x == 1 || x == width) {
                 TREASURE
             } else {
-                pending.next().ok_or_else(|| RuleError::internal("岁兽残识布局节点不足"))?
+                pending.next().or_internal("岁兽残识布局节点不足")?
             };
             kinds.insert(key, kind);
         }
@@ -297,9 +298,7 @@ fn next_zone_key(current: &Value, sky: &Value, zone_id: &str) -> Result<i64, Rul
             max_key = max_key.max(index);
         }
     }
-    max_key
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("岁兽残识区域索引溢出"))
+    max_key.checked_add(1).or_internal("岁兽残识区域索引溢出")
 }
 
 fn map_node(index: i64, kind: NodeKind, nodes: &BTreeMap<i64, NodeKind>) -> Value {
@@ -350,7 +349,7 @@ fn make_zones(
         let mut available: Vec<_> = ids
             .iter()
             .map(|id| format!("ro5_sv_{id}"))
-            .filter(|id| scrap::row(detail, "Stages", id).is_some())
+            .filter(|id| detail.dict_record("Stages", id).is_some())
             .collect();
         shuffled(&mut available, rng);
         available
@@ -380,7 +379,7 @@ fn make_zones(
                 Layout::Feishi => special.take().or_else(|| regular.next().cloned()),
                 Layout::Jinxi => regular.next().cloned(),
             }
-            .ok_or_else(|| RuleError::internal("岁兽残识关卡内容包缺失"))?;
+            .or_internal("岁兽残识关卡内容包缺失")?;
             map_node["stage"] = json!(stage);
         } else {
             let scene = match kind.name {
@@ -406,7 +405,7 @@ fn make_zones(
                 }
                 _ => None,
             };
-            if let Some(scene) = scene.filter(|scene| scrap::row(detail, "ChoiceScenes", scene).is_some()) {
+            if let Some(scene) = scene.filter(|scene| detail.dict_record("ChoiceScenes", scene).is_some()) {
                 scenes.insert(index.to_string(), json!(scene));
             }
         }
@@ -732,23 +731,17 @@ pub(in crate::rlv2) fn enter(
             _ => return Err(RuleError::internal("镇陵哨的岁兽残识入口配置无效")),
         }
     } else {
-        choice_zone(choice).ok_or_else(|| RuleError::bad_request("该选项不是岁兽残识入口"))?
+        choice_zone(choice).or_bad_request("该选项不是岁兽残识入口")?
     };
-    let return_cursor = player.get("cursor").cloned()
-        .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
-    let return_zone = return_cursor["zone"].as_i64()
-        .ok_or_else(|| RuleError::bad_request("当前来源区域无效"))?;
-    if is_zone(current, return_zone) {
-        return Err(RuleError::bad_request("当前已在岁兽残识"));
-    }
-    let sky = current.pointer("/module/sky")
-        .ok_or_else(|| RuleError::bad_request("当前对局没有岁兽残识模块"))?;
+    let return_cursor = player.get("cursor").cloned().or_bad_request("当前来源位置无效")?;
+    let return_zone = return_cursor["zone"].as_i64().or_bad_request("当前来源区域无效")?;
+    RuleError::reject_if(is_zone(current, return_zone), "当前已在岁兽残识")?;
+    let sky = current.pointer("/module/sky").or_bad_request("当前对局没有岁兽残识模块")?;
     let zone_key = next_zone_key(current, sky, zone_id)?;
     let key = zone_key.to_string();
     let module = pkg
         .record(RLV2_TABLE, RLV2_MODULES, "rogue_5")
-        .and_then(|record| record.table("Sky"))
-        .ok_or_else(|| RuleError::internal("岁兽残识模块数据缺失"))?;
+        .and_then(|record| record.table("Sky")).or_internal("岁兽残识模块数据缺失")?;
     let constants = module.table("ModuleConsts");
     let ap_item = constants.and_then(|record| record.str("SkyApItemId")).unwrap_or(AP_ITEM);
     let mut rng = SeededRng::new(seed(now, "rogue_5", &format!("sky|{choice}|{zone_id}|{zone_key}")));
@@ -768,7 +761,7 @@ pub(in crate::rlv2) fn enter(
             (zone, meta)
         }
     };
-    let origin = meta["origin"].as_i64().ok_or_else(|| RuleError::internal("岁兽残识起点缺失"))?;
+    let origin = meta["origin"].as_i64().or_internal("岁兽残识起点缺失")?;
     let revealed_before = current.pointer(&zone_path(zone_key)).map_or(0, revealed);
     let (bonus, reveal) = super::super::training_effects::sky_bonus(state, current);
     let ap = stored_ap(current, ap_item)
@@ -805,9 +798,7 @@ pub(in crate::rlv2) fn change_ap(current: &mut Value, player: &Value, amount: i6
         return Ok(false);
     };
     let amount = ap(current, zone).saturating_add(amount);
-    if amount < 0 {
-        return Err(RuleError::bad_request("岁兽残识烛火不足"));
-    }
+    RuleError::reject_if(amount < 0, "岁兽残识烛火不足")?;
     current["module"]["sky"]["zones"][zone.to_string()]["ap"] = json!(amount);
     Ok(true)
 }
@@ -823,8 +814,7 @@ pub(in crate::rlv2) fn visit(
         return Ok(());
     }
     let path = format!("{}/nodes/{index}", zone_path(zone));
-    let node = current.pointer(&path)
-        .ok_or_else(|| RuleError::bad_request("岁兽残识节点不存在"))?;
+    let node = current.pointer(&path).or_bad_request("岁兽残识节点不存在")?;
     let kind = node["type"].as_i64().unwrap_or_default();
     if node["state"].as_i64() != Some(SKY_UNLOCK) || kind == ORIGIN.value {
         return Err(RuleError::bad_request("岁兽残识节点当前不可进入"));
@@ -832,12 +822,8 @@ pub(in crate::rlv2) fn visit(
     let player = current["player"].clone();
     let position = &player["cursor"]["position"];
     let same = matches!((position["x"].as_i64(), position["y"].as_i64()), (Some(x), Some(y)) if node_key(x, y) == index);
-    if same && !(can_retry || is_repeatable(kind)) {
-        return Err(RuleError::bad_request("已经在该节点"));
-    }
-    if ap(current, zone) <= 0 {
-        return Err(RuleError::bad_request("岁兽残识烛火不足"));
-    }
+    RuleError::reject_if(same && !(can_retry || is_repeatable(kind)), "已经在该节点")?;
+    RuleError::reject_if(ap(current, zone) <= 0, "岁兽残识烛火不足")?;
     if kind == TRIAL_GATE.value {
         crate::ext::ext_set(state, &["rlv2", "run", "sky", "trialFrom"], position.clone())?;
     } else if !(can_retry && same) {
@@ -1008,8 +994,7 @@ pub(in crate::rlv2) fn leave(
     if !is_zone(current, zone) {
         return Ok(false);
     }
-    let cursor = crate::ext::ext_get(state, ENTRY)
-        .ok_or_else(|| RuleError::internal("岁兽残识返回位置缺失"))?;
+    let cursor = crate::ext::ext_get(state, ENTRY).or_internal("岁兽残识返回位置缺失")?;
     current["module"]["sky"]["zones"][zone.to_string()]["ap"] = json!(0);
     player["cursor"] = cursor;
     crate::ext::ext_remove(state, ENTRY)?;

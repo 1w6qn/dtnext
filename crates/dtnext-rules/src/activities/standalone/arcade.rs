@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
@@ -94,12 +94,9 @@ pub fn start(
     }
     let stage = activity
         .stages
-        .get(stage_id)
-        .ok_or_else(|| RuleError::bad_request("未知的视相博物馆关卡"))?;
+        .get(stage_id).or_bad_request("未知的视相博物馆关卡")?;
     let zone = &activity.zones[&stage.zone_id];
-    if !(zone.start..=zone.end).contains(&now) {
-        return Err(RuleError::bad_request("视相博物馆项目未开放"));
-    }
+    RuleError::reject_if(!(zone.start..=zone.end).contains(&now), "视相博物馆项目未开放")?;
     if let Some(previous) = zone
         .stages
         .iter()
@@ -114,9 +111,7 @@ pub fn start(
     validate_squad(state, squad, assist_friend, stage.max_slots)?;
 
     let sequence = ext_get_i64(state, &[EXT, "sequence"])
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("视相博物馆战斗序号已耗尽"))?;
+        .unwrap_or(0).checked_add(1).or_internal("视相博物馆战斗序号已耗尽")?;
     let battle = Battle {
         id: battle_id(uid, now, sequence),
         stage_id: stage_id.to_owned(),
@@ -135,9 +130,7 @@ fn validate_squad(
     assist: Option<&str>,
     max_slots: usize,
 ) -> Result<(), RuleError> {
-    let slots = squad
-        .get("slots")
-        .ok_or_else(|| RuleError::bad_request("视相博物馆编队缺少槽位"))?;
+    let slots = squad.get("slots").or_bad_request("视相博物馆编队缺少槽位")?;
     let mut instances = BTreeSet::new();
     let mut operators = BTreeSet::new();
     for slot in dtnext_rules_core::squad::parse_slots(slots)?.into_iter().flatten() {
@@ -145,24 +138,18 @@ fn validate_squad(
         let character = state
             .get(&["troop", "chars", &instance.to_string(), "charId"])
             .and_then(|value| value.as_str().map(str::to_owned))
-            .ok_or_else(|| RuleError::bad_request("视相博物馆编队包含未拥有的干员"))?;
-        if instance <= 0 || !instances.insert(instance) {
-            return Err(RuleError::bad_request("视相博物馆编队包含重复槽位"));
-        }
+            .or_bad_request("视相博物馆编队包含未拥有的干员")?;
+        RuleError::reject_if(instance <= 0 || !instances.insert(instance), "视相博物馆编队包含重复槽位")?;
         operators.insert(character);
     }
     let assist_count = if let Some(assist) = assist {
-        if assist.is_empty() || operators.contains(assist) {
-            return Err(RuleError::bad_request("视相博物馆助战干员无效"));
-        }
+        RuleError::reject_if(assist.is_empty() || operators.contains(assist), "视相博物馆助战干员无效")?;
         1
     } else {
         0
     };
     let count = instances.len() + assist_count;
-    if count == 0 || count > max_slots {
-        return Err(RuleError::bad_request("视相博物馆编队人数超出关卡限制"));
-    }
+    RuleError::reject_if(count == 0 || count > max_slots, "视相博物馆编队人数超出关卡限制")?;
     Ok(())
 }
 
@@ -218,8 +205,7 @@ pub fn finish(
     }
     let stage = activity
         .stages
-        .get(&battle.stage_id)
-        .ok_or_else(|| RuleError::internal("视相博物馆对局关卡缺少配置"))?;
+        .get(&battle.stage_id).or_internal("视相博物馆对局关卡缺少配置")?;
     let stats = BattleStats::read(&report)?;
     let score = stats.score.min(activity.score_limit);
     let score_path = [
@@ -322,12 +308,10 @@ fn settle_badges(
                 BadgeGoal::FirstStage(rank) | BadgeGoal::AllStages(rank) => {
                     let zone_id = badge
                         .zone_id
-                        .as_deref()
-                        .ok_or_else(|| RuleError::internal("单项荣誉珐琅缺少项目"))?;
+                        .as_deref().or_internal("单项荣誉珐琅缺少项目")?;
                     let zone = activity
                         .zones
-                        .get(zone_id)
-                        .ok_or_else(|| RuleError::internal("单项荣誉珐琅的项目不存在"))?;
+                        .get(zone_id).or_internal("单项荣誉珐琅的项目不存在")?;
                     let target = if matches!(tier.goal, BadgeGoal::FirstStage(_)) {
                         1
                     } else {

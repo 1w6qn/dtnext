@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::{Activity, Actor, Content, Operation};
 
@@ -106,7 +106,7 @@ fn open(
 ) -> Result<Activity, RuleError> {
     let activity = Activity::load(package, group_id)
         .filter(|activity| activity.id == ACTIVITY_ID && activity.topic_id == topic_id)
-        .ok_or_else(|| RuleError::bad_request("未知的旅行小记活动或主题"))?;
+        .or_bad_request("未知的旅行小记活动或主题")?;
     if !(activity.start_ts..=activity.end_ts).contains(&now)
         || !entered(state)
         || !stage_cleared(state, &activity.entry_stage_id)
@@ -118,7 +118,7 @@ fn open(
 }
 
 fn content(package: &Package, topic: &str) -> Result<Content, RuleError> {
-    Content::load(package, topic).ok_or_else(|| RuleError::internal("旅行小记内容不可用"))
+    Content::load(package, topic).or_internal("旅行小记内容不可用")
 }
 
 pub fn save_position(
@@ -130,9 +130,7 @@ pub fn save_position(
     position: [f64; 3],
 ) -> Result<(), RuleError> {
     open(state, package, now, group_id, topic_id)?;
-    if position.iter().any(|value| !(*value as f32).is_finite()) {
-        return Err(RuleError::bad_request("旅行小记坐标无效"));
-    }
+    RuleError::reject_if(position.iter().any(|value| !(*value as f32).is_finite()), "旅行小记坐标无效")?;
     let [x, y, z] = position;
     state.set_value(
         &[ROOT, "topics", topic_id, "position"],
@@ -211,8 +209,7 @@ pub fn interact(
     let content = content(package, topic_id)?;
     let actor = content
         .actors
-        .get(actor_id)
-        .ok_or_else(|| RuleError::bad_request("未知的旅行小记场景角色"))?;
+        .get(actor_id).or_bad_request("未知的旅行小记场景角色")?;
     let (template, param_key, param) = match (avg_id, award_id) {
         (Some(avg), None) => ("SubmitArkodcAVG", "avgId", avg),
         (None, Some(award)) => ("ReceiveArkodcAward", "awardId", award),
@@ -226,8 +223,7 @@ pub fn interact(
         return Err(RuleError::bad_request("旅行小记互动与场景配置不匹配"));
     }
 
-    let effects = story::interaction_effects(actor_id)
-        .ok_or_else(|| RuleError::internal("缺少旅行小记互动规则"))?;
+    let effects = story::interaction_effects(actor_id).or_internal("缺少旅行小记互动规则")?;
     let claimed = award_id.is_some_and(|award| has_reward(state, topic_id, award));
     if !visible(state, topic_id, actor) {
         let effects_applied = effects
@@ -239,16 +235,13 @@ pub fn interact(
         return Err(RuleError::bad_request("旅行小记互动条件未满足"));
     }
     if let Some(stage) = story::reward_stage(actor_id) {
-        if stage_state(state, stage) < 3 {
-            return Err(RuleError::bad_request("物资箱需三星通关对应的剧情作战"));
-        }
+        RuleError::reject_if(stage_state(state, stage) < 3, "物资箱需三星通关对应的剧情作战")?;
     }
     let rewards = award_id
         .map(|award| {
             content
                 .rewards
-                .get(award)
-                .ok_or_else(|| RuleError::internal("旅行小记奖励组缺失"))
+                .get(award).or_internal("旅行小记奖励组缺失")
         })
         .transpose()?;
     set_variables(state, topic_id, &content, effects)?;
@@ -297,8 +290,7 @@ pub fn restart(
 }
 
 pub fn finish_guide(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    let activity = Activity::load(package, ACTIVITY_ID)
-        .ok_or_else(|| RuleError::internal("旅行小记活动内容不可用"))?;
+    let activity = Activity::load(package, ACTIVITY_ID).or_internal("旅行小记活动内容不可用")?;
     let topic_id = &activity.topic_id;
     open(state, package, now, ACTIVITY_ID, topic_id)?;
     if variable(state, topic_id, "bool_end_guide_done") > 0 {
@@ -307,11 +299,8 @@ pub fn finish_guide(state: &mut PlayerState, package: &Package, now: i64) -> Res
     let content = content(package, topic_id)?;
     let tutorial = content
         .actors
-        .get("logic_game_end_p1")
-        .ok_or_else(|| RuleError::internal("旅行小记教程配置缺失"))?;
-    if !visible(state, topic_id, tutorial) {
-        return Err(RuleError::bad_request("旅行小记教程尚未解锁"));
-    }
+        .get("logic_game_end_p1").or_internal("旅行小记教程配置缺失")?;
+    RuleError::reject_if(!visible(state, topic_id, tutorial), "旅行小记教程尚未解锁")?;
     set_variables(state, topic_id, &content, &[("bool_end_guide_done", 1)])
 }
 
@@ -325,9 +314,7 @@ pub fn start_battle(
     stage_id: &str,
 ) -> Result<String, RuleError> {
     let activity = open(state, package, now, group_id, topic_id)?;
-    if !activity.battle_stage_ids.iter().any(|id| id == stage_id) {
-        return Err(RuleError::bad_request("未知的旅行小记战斗关卡"));
-    }
+    RuleError::reject_if(!activity.battle_stage_ids.iter().any(|id| id == stage_id), "未知的旅行小记战斗关卡")?;
     let content = content(package, topic_id)?;
     let mut origins = Vec::new();
     for (actor_id, actor) in &content.actors {
@@ -349,13 +336,9 @@ pub fn start_battle(
             }
         }
     }
-    if origins.is_empty() {
-        return Err(RuleError::bad_request("旅行小记战斗尚未解锁"));
-    }
+    RuleError::reject_if(origins.is_empty(), "旅行小记战斗尚未解锁")?;
     let sequence = ext_get_i64(state, &[ROOT, "sequence"])
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("旅行小记战斗序号已耗尽"))?;
+        .unwrap_or(0).checked_add(1).or_internal("旅行小记战斗序号已耗尽")?;
     let mut hasher = DefaultHasher::new();
     (ROOT, uid, topic_id, now, sequence).hash(&mut hasher);
     let low = hasher.finish();
@@ -444,18 +427,14 @@ pub fn finish_battle(
         return Err(RuleError::bad_request("旅行小记战报与待结算对局不匹配"));
     };
     let activity = Activity::load(package, &battle.group_id)
-        .filter(|activity| activity.topic_id == battle.topic_id)
-        .ok_or_else(|| RuleError::internal("旅行小记战斗内容不可用"))?;
-    if now < battle.started_at || now > activity.reward_end_ts {
-        return Err(RuleError::bad_request("旅行小记战斗结算已结束"));
-    }
+        .filter(|activity| activity.topic_id == battle.topic_id).or_internal("旅行小记战斗内容不可用")?;
+    RuleError::reject_if(now < battle.started_at || now > activity.reward_end_ts, "旅行小记战斗结算已结束")?;
     let origin = battle_origin(&battle, actor_id, operation_id)
-        .ok_or_else(|| RuleError::bad_request("旅行小记战报与场景操作不匹配"))?;
+        .or_bad_request("旅行小记战报与场景操作不匹配")?;
     let rank = report
         .get("completeState")
         .and_then(Value::as_i64)
-        .filter(|rank| (1..=3).contains(rank))
-        .ok_or_else(|| RuleError::bad_request("旅行小记战报缺少结算评级"))?;
+        .filter(|rank| (1..=3).contains(rank)).or_bad_request("旅行小记战报缺少结算评级")?;
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report.get(key).is_some_and(|flag| {
             flag.as_bool() == Some(true) || flag.as_i64().is_some_and(|value| value != 0)

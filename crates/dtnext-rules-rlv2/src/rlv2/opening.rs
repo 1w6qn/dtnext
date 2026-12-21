@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
 use super::random::{pick_pool_n, pool_index};
@@ -261,8 +261,7 @@ pub(super) fn finish_mapped_opening(
     let mut candidate = state.fork();
     let pushes = if event["type"] == "GAME_INIT_TEAM" {
         let path = ["rlv2", "run", "mappedCharacter"];
-        let character = crate::ext::ext_get(&mut candidate, &path)
-            .ok_or_else(|| RuleError::bad_request("没有待加入的映射对象"))?;
+        let character = crate::ext::ext_get(&mut candidate, &path).or_bad_request("没有待加入的映射对象")?;
         current["troop"]["chars"]["1"] = character;
         crate::ext::ext_remove(&mut candidate, &path)?;
         candidate.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
@@ -293,9 +292,7 @@ pub(super) fn grant_mode_relics(
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, theme)
         .ok_or_else(|| RuleError::internal(format!("缺少集成战略主题内容 {theme}")))?;
-    let items = event["content"]["initModeRelic"]["items"]
-        .as_array()
-        .ok_or_else(|| RuleError::internal("开局藏品列表缺失"))?;
+    let items = event["content"]["initModeRelic"]["items"].as_array().or_internal("开局藏品列表缺失")?;
     let mut pushes = Vec::new();
     let mut grant = |id: &str, count: i64| -> Result<(), RuleError> {
         pushes.extend(super::battle_reward::grant_reward_item(
@@ -304,8 +301,7 @@ pub(super) fn grant_mode_relics(
         Ok(())
     };
     for item in items {
-        let id = item.as_str().filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("开局藏品编号缺失"))?;
+        let id = item.as_str().filter(|id| !id.is_empty()).or_internal("开局藏品编号缺失")?;
         grant(id, 1)?;
         if theme == "rogue_2" {
             for buff in relic_buffs(pkg, theme, id)

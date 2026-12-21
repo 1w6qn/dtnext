@@ -7,7 +7,7 @@ use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_state::PlayerState;
 
 use super::content::{catalog, BattleCounters, Floor, KillScope, Stage, FAMILY, ID};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 enum Objective<'a> {
     Clear {
@@ -99,7 +99,7 @@ fn sync_missions(
     progress: impl Fn(&Objective<'_>) -> i64,
 ) -> Result<(), RuleError> {
     let (group, missions) =
-        activity_missions(pkg, ID).ok_or_else(|| RuleError::internal("罗德岛防御协议缺少活动任务配置"))?;
+        activity_missions(pkg, ID).or_internal("罗德岛防御协议缺少活动任务配置")?;
     if !group_unlocked(state, &group) {
         return Ok(());
     }

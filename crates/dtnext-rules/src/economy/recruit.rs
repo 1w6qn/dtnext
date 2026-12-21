@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::char_grant::{grant_public_recruit, CharGetOutcome};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod slot_rules;
 
@@ -109,9 +109,7 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
     let mut rarity_table = BTreeMap::new();
     let mut special_table = BTreeMap::new();
     let mut recruitable = BTreeMap::new();
-    let root = package
-        .root_record(GACHA_TABLE, GACHA_CLASS)
-        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募配置"))?;
+    let root = package.root_record(GACHA_TABLE, GACHA_CLASS).or_bad_request("内容包缺少公开招募配置")?;
     if let Some(tags) = root.list(GACHA_TAGS) {
         for index in 0..tags.len() {
             let Some(tag) = tags.table(index) else {
@@ -334,9 +332,7 @@ fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Result<Vec<i64>, RuleError
     if tags.len() < TAG_COUNT {
         tags.extend(data.candidate_tags.iter().copied());
     }
-    if tags.len() < TAG_COUNT {
-        return Err(RuleError::bad_request("可公开招募标签不足五个"));
-    }
+    RuleError::reject_if(tags.len() < TAG_COUNT, "可公开招募标签不足五个")?;
     let pool: Vec<i64> = tags.into_iter().collect();
     let mut picked = rng.sample(&pool, TAG_COUNT);
     picked.sort();
@@ -350,9 +346,7 @@ fn rarity_range(
 ) -> Result<(i64, i64), RuleError> {
     let range = data
         .rarity_table
-        .get(&minutes)
-        .copied()
-        .ok_or_else(|| RuleError::bad_request("内容包缺少该招募时长的稀有度配置"))?;
+        .get(&minutes).copied().or_bad_request("内容包缺少该招募时长的稀有度配置")?;
     let special_rarity = selected
         .iter()
         .filter_map(|tag| {
@@ -409,8 +403,7 @@ fn generate_valid_tags(
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, candidates)| !candidates.is_empty())
-        .ok_or_else(|| RuleError::bad_request("内容包缺少该时长可招募的干员"))?;
+        .find(|(_, candidates)| !candidates.is_empty()).or_bad_request("内容包缺少该时长可招募的干员")?;
     let char_index = if hits == 0 {
         // 无保留标签时仍按普通无词条的稀有度权重选取。
         let weights = [5.0, 15.0, 77.0, 2.0, 1.0, 1.0];
@@ -595,9 +588,7 @@ pub fn cancel_normal_gacha(
         complete_normal_slot(state, slot_id)?;
         return Ok(read_slot_tags(state, slot_id));
     }
-    if finish_at < 0 || now < 0 {
-        return Err(RuleError::bad_request("招募槽位时间无效"));
-    }
+    RuleError::reject_if(finish_at < 0 || now < 0, "招募槽位时间无效")?;
     if finish_at <= now {
         complete_normal_slot(state, slot_id)?;
         return Ok(read_slot_tags(state, slot_id));
@@ -721,37 +712,24 @@ fn check_recruit_balance(
 fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> Result<i64, RuleError> {
     let pool = package
         .root_record(GACHA_TABLE, GACHA_CLASS)
-        .and_then(|root| root.table("RecruitPool"))
-        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募配置"))?;
-    let constants = pool
-        .table("RecruitConstants")
-        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募常量"))?;
+        .and_then(|root| root.table("RecruitPool")).or_bad_request("内容包缺少公开招募配置")?;
+    let constants = pool.table("RecruitConstants").or_bad_request("内容包缺少公开招募常量")?;
     let max_minutes = constants.i64("MaxRecruitTime").unwrap_or(0);
     if duration < MIN_RECRUIT_SECONDS || duration % 60 != 0 || duration / 60 > max_minutes {
         return Err(RuleError::bad_request("公开招募时长不在允许范围内"));
     }
-    let times = pool
-        .list("RecruitTimeTable")
-        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募时间档位"))?;
+    let times = pool.list("RecruitTimeTable").or_bad_request("内容包缺少公开招募时间档位")?;
     let time_price = (0..times.len())
         .filter_map(|index| times.table(index))
         .find(|entry| entry.i64("TimeLength") == Some(duration / 60))
-        .map(|entry| entry.i64("RecruitPrice").unwrap_or(0))
-        .ok_or_else(|| RuleError::bad_request("公开招募时长不在允许档位内"))?;
-    let prices = constants
-        .list("TagPriceList")
-        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募标签价格"))?;
+        .map(|entry| entry.i64("RecruitPrice").unwrap_or(0)).or_bad_request("公开招募时长不在允许档位内")?;
+    let prices = constants.list("TagPriceList").or_bad_request("内容包缺少公开招募标签价格")?;
     let tag_price = (0..prices.len())
         .filter_map(|index| prices.table(index))
         .find(|entry| entry.i64("Key").unwrap_or(0) == tag_count as i64)
-        .map(|entry| entry.i64("Value").unwrap_or(0))
-        .ok_or_else(|| RuleError::bad_request("内容包缺少该标签数的招募价格"))?;
-    if time_price < 0 || tag_price < 0 {
-        return Err(RuleError::bad_request("公开招募价格配置无效"));
-    }
-    time_price
-        .checked_add(tag_price)
-        .ok_or_else(|| RuleError::bad_request("公开招募价格溢出"))
+        .map(|entry| entry.i64("Value").unwrap_or(0)).or_bad_request("内容包缺少该标签数的招募价格")?;
+    RuleError::reject_if(time_price < 0 || tag_price < 0, "公开招募价格配置无效")?;
+    time_price.checked_add(tag_price).or_bad_request("公开招募价格溢出")
 }
 
 pub fn normal_gacha(
@@ -770,13 +748,9 @@ pub fn normal_gacha(
         return Err(RuleError::bad_request("公开招募最多选择三个不重复标签"));
     }
     let available = read_slot_tags(state, slot_id);
-    if tag_list.iter().any(|tag| !available.contains(tag)) {
-        return Err(RuleError::bad_request("所选标签不属于当前招募槽位"));
-    }
+    RuleError::reject_if(tag_list.iter().any(|tag| !available.contains(tag)), "所选标签不属于当前招募槽位")?;
     let gold = normal_recruit_price(package, duration, tag_list.len())?;
-    if now < 0 || now.checked_add(duration).is_none() {
-        return Err(RuleError::bad_request("公开招募时间无效"));
-    }
+    RuleError::reject_if(now < 0 || now.checked_add(duration).is_none(), "公开招募时间无效")?;
     check_recruit_balance(state, "recruitLicense", 1, "招聘许可")?;
     check_recruit_balance(state, "gold", gold, "龙门币")?;
     let data = load(package)?;
@@ -817,9 +791,7 @@ pub fn boost_normal_gacha(
 ) -> Result<(), RuleError> {
     check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
-    if finish_at < 0 || now < 0 {
-        return Err(RuleError::bad_request("招募槽位为空或招募未开始"));
-    }
+    RuleError::reject_if(finish_at < 0 || now < 0, "招募槽位为空或招募未开始")?;
     // 不要求客户端先调用 sync；已经自然完成或已加急的招募不能重复扣许可。
     if finish_at <= now {
         complete_normal_slot(state, slot_id)?;
@@ -856,9 +828,7 @@ pub fn finish_normal_gacha(
     let start_ts = read_slot_i64(state, slot_id, "startTs").unwrap_or(-1);
     let duration = read_slot_i64(state, slot_id, "durationInSec").unwrap_or(-1);
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
-    if start_ts < 0 || duration < 0 || finish_at < 0 {
-        return Err(RuleError::bad_request("招募槽位为空或招募未开始"));
-    }
+    RuleError::reject_if(start_ts < 0 || duration < 0 || finish_at < 0, "招募槽位为空或招募未开始")?;
     if finish_at > now {
         return Err(RuleError::bad_request(
             "招募尚未完成（请等待或用加急许可加速）",

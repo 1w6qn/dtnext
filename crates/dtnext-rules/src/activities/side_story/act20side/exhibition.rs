@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 use super::{
     content, empty_car, installed, items_response, owned, require_workshop, validate_car, EXT,
@@ -137,8 +137,7 @@ pub(super) fn judge(
     let pairs = if let Some(pairs) = ext_get(state, &stored) {
         pairs
     } else {
-        let detail = content::residents(package, id)
-            .ok_or_else(|| RuleError::internal("缺少理想城居民配置"))?;
+        let detail = content::residents(package, id).or_internal("缺少理想城居民配置")?;
         let mut residents: Vec<_> = content::dict(detail, "ResidentCartDatas")
             .map(|(key, _)| key)
             .collect();
@@ -199,15 +198,10 @@ pub(super) fn pick(
     require_workshop(state, package, now, id, false)?;
     refresh_day(state, id, now)?;
     let current = current(state, id);
-    if current >= DAILY_VOTES || !(0..=1).contains(&picked) {
-        return Err(RuleError::bad_request("无效的自走车评选"));
-    }
-    let pairs = ext_get(state, &[EXT, id, "versus"])
-        .ok_or_else(|| RuleError::bad_request("请先开始自走车评选"))?;
+    RuleError::reject_if(current >= DAILY_VOTES || !(0..=1).contains(&picked), "无效的自走车评选")?;
+    let pairs = ext_get(state, &[EXT, id, "versus"]).or_bad_request("请先开始自走车评选")?;
     let candidate = &pairs[current][picked as usize];
-    if candidate.is_null() {
-        return Err(RuleError::bad_request("自走车评选候选项不存在"));
-    }
+    RuleError::reject_if(candidate.is_null(), "自走车评选候选项不存在")?;
     let mut rewards = vec![RewardBundle::new("4001", 2_000, "GOLD")];
     if current == 0 || rng.gen_bool(0.5) {
         let mut parts = installed(&candidate["car"]);

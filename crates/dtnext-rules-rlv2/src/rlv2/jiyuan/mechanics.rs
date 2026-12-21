@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -148,9 +149,7 @@ pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, cho
 
 pub(in crate::rlv2) fn borrow_candle(state: &mut PlayerState) -> Result<(), RuleError> {
     let key = ["rlv2", "run", "jiyuanBorrowed"];
-    if crate::ext::ext_get_i64(state, &key).is_some() {
-        return Err(RuleError::bad_request("本次探索已借用司岁台库存"));
-    }
+    RuleError::reject_if(crate::ext::ext_get_i64(state, &key).is_some(), "本次探索已借用司岁台库存")?;
     crate::ext::ext_set_i64(state, &key, 1).map(drop)
 }
 
@@ -467,8 +466,7 @@ pub(in crate::rlv2) fn ending_boss_choice(
                 .into_iter()
                 .flatten()
                 .find(|buff| buff.key == "change_stage" && buff.text("from").as_deref() == Some("ro5_b_10"))
-                .and_then(|buff| buff.text("to"))
-                .ok_or_else(|| RuleError::internal("来去处支线缺少关卡替换规则"))?;
+                .and_then(|buff| buff.text("to")).or_internal("来去处支线缺少关卡替换规则")?;
             (8, stage)
         }
         _ => return Ok(None),
@@ -540,8 +538,7 @@ pub(in crate::rlv2) fn choice_stage(
             let id_list = pkg
                 .record(RLV2_TABLE, RLV2_MODULES, THEME)
                 .and_then(|row| row.table("Candle"))
-                .and_then(|row| row.list("CandleBattleStageIdList"))
-                .ok_or_else(|| RuleError::internal("明烛试炼关卡配置缺失"))?;
+                .and_then(|row| row.list("CandleBattleStageIdList")).or_internal("明烛试炼关卡配置缺失")?;
             let double = current
                 .pointer("/player/cursor/zone")
                 .and_then(Value::as_i64)
@@ -819,7 +816,7 @@ pub(in crate::rlv2) fn upgrade_shop_relics(
     }) {
         return;
     }
-    let rarity = |id: &str| scrap::row(detail, "Items", id).and_then(|item| item.i64("Rarity"));
+    let rarity = |id: &str| detail.dict_record("Items", id).and_then(|item| item.i64("Rarity"));
     let mut remaining: Vec<_> = pool.iter()
         .filter(|id| !specs.iter().any(|(item, _)| item == *id))
         .cloned().collect();
@@ -852,7 +849,7 @@ pub(in crate::rlv2) fn discount_shop(
     for (index, good) in goods.iter_mut().enumerate() {
         let Some(base) = good["origCost"].as_i64().filter(|cost| *cost > 0) else { continue };
         let Some(rarity) = good["itemId"].as_str()
-            .and_then(|id| scrap::row(detail, "Items", id))
+            .and_then(|id| detail.dict_record("Items", id))
             .and_then(|row| row.i64("Rarity"))
             .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
         else { continue };
@@ -939,8 +936,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     )?;
     let hp = detail.table("GameConst")
         .and_then(|row| row.str("HpItemId"))
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("界园内容包缺少生命支付物品"))?;
+        .filter(|id| !id.is_empty()).or_internal("界园内容包缺少生命支付物品")?;
     let mut goods = Vec::new();
     let good = |index: &str, item: &str, price: i64| {
         json!({
@@ -1031,27 +1027,20 @@ pub(in crate::rlv2) fn expedition_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> Result<(), RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容包缺失")?;
     let mut player = current["player"].clone();
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+    let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
     let id = pending
         .first()
         .filter(|event| event["type"].as_str() == Some("EXPEDITION"))
         .and_then(|event| event.pointer("/content/expedition/_choiceId"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?
+        .and_then(Value::as_str).or_bad_request("没有待处理的先行一步")?
         .to_owned();
-    let (kind, cost) = expedition_spec(&id)
-        .ok_or_else(|| RuleError::bad_request("无效的先行一步选项"))?;
+    let (kind, cost) = expedition_spec(&id).or_bad_request("无效的先行一步选项")?;
     pending.remove(0);
     if !leave {
         let inst = choice
-            .filter(|inst| can_dispatch(&current, inst, kind))
-            .ok_or_else(|| RuleError::bad_request("无法派遣该干员"))?;
+            .filter(|inst| can_dispatch(&current, inst, kind)).or_bad_request("无法派遣该干员")?;
         if pending.first().and_then(|event| event["type"].as_str()) != Some("SCENE") {
             return Err(RuleError::internal("先行一步续幕缺失"));
         }
@@ -1062,20 +1051,14 @@ pub(in crate::rlv2) fn expedition_choice(
         };
         if cost > 0 {
             let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
-            if hp <= cost {
-                return Err(RuleError::bad_request("目标生命不足"));
-            }
+            RuleError::reject_if(hp <= cost, "目标生命不足")?;
             player["property"]["hp"]["current"] = json!(hp - cost);
         }
-        current["troop"]["expedition"]
-            .as_array_mut()
-            .ok_or_else(|| RuleError::internal("先行一步队列无效"))?
+        current["troop"]["expedition"].as_array_mut().or_internal("先行一步队列无效")?
             .push(json!(inst));
         current["troop"]["expeditionDetails"][inst] = json!(ty);
-        let row = scrap::row(&detail, "Choices", &id)
-            .ok_or_else(|| RuleError::internal("先行一步选项缺失"))?;
-        let scene = row.str("NextSceneId").filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("先行一步续幕未配置"))?;
+        let row = detail.dict_record("Choices", &id).or_internal("先行一步选项缺失")?;
+        let scene = row.str("NextSceneId").filter(|id| !id.is_empty()).or_internal("先行一步续幕未配置")?;
         let seq = next_event_index(state)?;
         player["pending"][0] =
             super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq);
@@ -1128,10 +1111,7 @@ pub(in crate::rlv2) fn final_roster(
     current: &mut Value,
     choice: &str,
 ) -> Result<(), RuleError> {
-    let chars = current
-        .pointer("/troop/chars")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("当前队伍缺失"))?;
+    let chars = current.pointer("/troop/chars").and_then(Value::as_object).or_internal("当前队伍缺失")?;
     let mut guided = Vec::new();
     let mut removed = Vec::new();
     let mut details = Map::new();
@@ -1187,7 +1167,7 @@ pub(in crate::rlv2) fn entry_ap(detail: &Record<'_>, feature: &str) -> Option<(S
     if !feature.starts_with("rogue_5_feature_ap_") {
         return None;
     }
-    let row = scrap::row(detail, "Relics", feature)?;
+    let row = detail.dict_record("Relics", feature)?;
     let buffs = row.list("Buffs")?;
     for i in 0..buffs.len() {
         let Some(buff) = buffs.table(i) else {
@@ -1301,8 +1281,7 @@ pub(in crate::rlv2) fn on_new_floor(
         );
     }
     if !rewards.is_empty() {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容包缺失")?;
         for reward in &mut rewards {
             let before = player["property"]["gold"].as_i64().unwrap_or_default();
             grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;

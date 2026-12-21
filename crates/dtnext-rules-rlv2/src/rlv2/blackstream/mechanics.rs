@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::blackstream_difficulty::{self as difficulty, DifficultyEffects};
 use super::super::blackstream_effects::{
     self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,
@@ -120,24 +121,14 @@ pub(in crate::rlv2) fn after_action(
     {
         return Ok(returned || map_changed);
     }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
-    let (stage, boss) = hunt_stage(&detail, current, zone, now)
-        .ok_or_else(|| RuleError::internal("当前区域缺少追猎关卡"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
+    let (stage, boss) = hunt_stage(&detail, current, zone, now).or_internal("当前区域缺少追猎关卡")?;
     let position = &player["cursor"]["position"];
-    let x = position
-        .get("x")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::internal("追猎缺少当前位置"))?;
-    let y = position
-        .get("y")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::internal("追猎缺少当前位置"))?;
+    let x = position.get("x").and_then(Value::as_i64).or_internal("追猎缺少当前位置")?;
+    let y = position.get("y").and_then(Value::as_i64).or_internal("追猎缺少当前位置")?;
     let node_id = (x * 100 + y).to_string();
     let node = current
-        .pointer_mut(&format!("/map/zones/{zone}/nodes/{node_id}"))
-        .ok_or_else(|| RuleError::internal("追猎当前位置不在地图中"))?;
+        .pointer_mut(&format!("/map/zones/{zone}/nodes/{node_id}")).or_internal("追猎当前位置不在地图中")?;
     let seq = next_event_index(state)?;
     let event = format!("e_{seq}");
     // 客户端从当前焦点节点装载关卡。临时投影追猎关卡，规则不按该节点触发效果。
@@ -165,21 +156,14 @@ pub(in crate::rlv2) fn start_hunt(
     requested: &str,
     id_override: Option<&str>,
 ) -> Result<String, RuleError> {
-    let hunt = crate::ext::ext_get(state, HUNT)
-        .ok_or_else(|| RuleError::bad_request("没有待启动的追猎"))?;
+    let hunt = crate::ext::ext_get(state, HUNT).or_bad_request("没有待启动的追猎")?;
     let stage = hunt
         .get("stage")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if requested != stage || stage.is_empty() {
-        return Err(RuleError::bad_request("请求关卡与当前追猎不匹配"));
-    }
-    let mut player = state
-        .get(&["rlv2", "current", "player"])
-        .ok_or_else(|| RuleError::internal("缺少玩家状态"))?;
-    let event = player
-        .pointer_mut("/pending/0")
-        .ok_or_else(|| RuleError::bad_request("追猎尚未就绪"))?;
+    RuleError::reject_if(requested != stage || stage.is_empty(), "请求关卡与当前追猎不匹配")?;
+    let mut player = state.get(&["rlv2", "current", "player"]).or_internal("缺少玩家状态")?;
+    let event = player.pointer_mut("/pending/0").or_bad_request("追猎尚未就绪")?;
     if event.get("index") != hunt.get("event")
         || event
             .pointer("/content/battle/state")
@@ -190,9 +174,7 @@ pub(in crate::rlv2) fn start_hunt(
     }
     let zone = hunt["zone"].as_i64().unwrap_or_default();
     let node_id = hunt["node"]
-        .as_str()
-        .and_then(|id| id.parse::<i64>().ok())
-        .ok_or_else(|| RuleError::internal("追猎节点状态无效"))?;
+        .as_str().and_then(|id| id.parse::<i64>().ok()).or_internal("追猎节点状态无效")?;
     let id = id_override.map(str::to_owned).unwrap_or_else(|| {
         let salt = format!("hunt|{zone}|{node_id}|{}", hunt["event"]);
         battle_id_for(
@@ -237,14 +219,10 @@ pub(in crate::rlv2) fn finish_hunt(
 ) -> Result<Vec<Value>, RuleError> {
     let mut pushes = Vec::new();
     let hunt =
-        crate::ext::ext_get(state, HUNT).ok_or_else(|| RuleError::internal("追猎上下文缺失"))?;
-    let zone = hunt["zone"]
-        .as_i64()
-        .ok_or_else(|| RuleError::internal("追猎区域缺失"))?;
+        crate::ext::ext_get(state, HUNT).or_internal("追猎上下文缺失")?;
+    let zone = hunt["zone"].as_i64().or_internal("追猎区域缺失")?;
     let zone_key = zone.to_string();
-    let node = hunt["node"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("追猎节点缺失"))?;
+    let node = hunt["node"].as_str().or_internal("追猎节点缺失")?;
     let original = &hunt["original"];
     if original.get("stage").is_none() {
         state.remove_value_with_delta(&[
@@ -259,12 +237,9 @@ pub(in crate::rlv2) fn finish_hunt(
     if victory {
         crate::ext::ext_set_i64(state, HUNT_CLEARED, zone)?;
         run_counter_add(state, &["huntWins"], 1);
-        let mut current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("追猎对局缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).or_internal("追猎对局缺失")?;
         if !has_relic(&current, HUNT_MEDAL) {
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
             pushes.extend(super::super::blackstream_relics::gain(state, pkg, &detail, &mut current, player, HUNT_MEDAL, now)?);
             state.set_value(
                 &["rlv2", "current", "inventory", "relic"],
@@ -289,7 +264,7 @@ pub(in crate::rlv2) fn hunt_reward(detail: &Record<'_>, now: i64, stage: &str) -
     ]
     .into_iter()
     .map(|class| format!("{THEME}_recruit_ticket_{class}"))
-    .filter(|id| scrap::row(detail, "Items", id).is_some())
+    .filter(|id| detail.dict_record("Items", id).is_some())
     .collect::<Vec<_>>();
     let mut rng = SeededRng::new(seed(now, THEME, &format!("hunt-ticket|{stage}")));
     tickets
@@ -405,9 +380,7 @@ pub(in crate::rlv2) fn enter_floor(
             scout_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_9"),
         },
     )?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     if let Some(config) = active_pool_config(state, THEME)? {
         layout.apply_stage_pool_config(&detail, map_seed, &config);
     }
@@ -416,13 +389,11 @@ pub(in crate::rlv2) fn enter_floor(
     if recalled {
         invalidate_floor(state, current, &layout.map, &key)?;
     }
-    let grid_key = layout.map["zones"][&key]["id"].as_str()
-        .ok_or_else(|| RuleError::internal("黑流树海区域缺少 ID"))?.to_owned();
+    let grid_key = layout.map["zones"][&key]["id"].as_str().or_internal("黑流树海区域缺少 ID")?.to_owned();
     let nodes = layout
         .map
         .pointer_mut(&format!("/zones/{zone}/nodes"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::internal("黑流树海区域地图缺失"))?;
+        .and_then(Value::as_object_mut).or_internal("黑流树海区域地图缺失")?;
     story::register_island(state, &key, &layout.island_nodes)?;
     if let Some(id) = layout.island_story.as_deref() {
         crate::ext::ext_set(state, &["rlv2", "portal", "pinnedScenes", &key, id], json!(FateScene::RedButton.id()))?;
@@ -491,9 +462,7 @@ pub(in crate::rlv2) fn enter_floor(
             crate::ext::ext_remove(state, &["rlv2", "run", branch, &key])?;
         }
     }
-    let module = current
-        .get_mut("module")
-        .ok_or_else(|| RuleError::internal("黑流树海模块缺失"))?;
+    let module = current.get_mut("module").or_internal("黑流树海模块缺失")?;
     module["weather"] = json!(weather);
     let start = layout.start;
     let projected: Map<String, Value> = nodes
@@ -564,8 +533,7 @@ fn invalidate_floor(
     generated: &Value,
     key: &str,
 ) -> Result<(), RuleError> {
-    let grid_key = current["map"]["zones"][key]["id"].as_str()
-        .ok_or_else(|| RuleError::internal("追忆区域缺少 ID"))?;
+    let grid_key = current["map"]["zones"][key]["id"].as_str().or_internal("追忆区域缺少 ID")?;
     if generated["zones"][key]["id"].as_str() != Some(grid_key) {
         state.remove_value_with_delta(&["rlv2", "current", "module", "gridZone", "zones", grid_key])?;
     }
@@ -574,8 +542,7 @@ fn invalidate_floor(
         .and_then(Value::as_object);
     let next = generated
         .pointer(&format!("/zones/{key}/nodes"))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("追忆重建地图缺失"))?;
+        .and_then(Value::as_object).or_internal("追忆重建地图缺失")?;
     if let Some(old) = old {
         for (id, node) in old {
             let base = ["rlv2", "current", "map", "zones", key, "nodes", id];
@@ -652,9 +619,7 @@ pub(in crate::rlv2) fn mark_fate(
     let Some((id, buoy)) = fate.marker(false, true) else {
         return Ok(false);
     };
-    let node = current
-        .pointer_mut(&format!("/map/zones/1004/nodes/{id}"))
-        .ok_or_else(|| RuleError::internal("目标命运节点缺失"))?;
+    let node = current.pointer_mut(&format!("/map/zones/1004/nodes/{id}")).or_internal("目标命运节点缺失")?;
     if node["attach"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag.as_str() == Some(buoy))) {
         return Ok(false);
     }
@@ -723,9 +688,7 @@ pub(in crate::rlv2) fn clear_weather(
     for id in &covered {
         state.remove_value_with_delta(&["rlv2", "current", "module", "weather", "effectArea", id])?;
     }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     let buffs = relics(&current)
         .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
         .filter(|buff| buff.key == "immediate_reward_on_weather_clear")

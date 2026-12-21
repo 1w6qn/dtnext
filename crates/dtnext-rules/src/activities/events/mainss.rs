@@ -8,7 +8,7 @@ use dtnext_rules_core::tables::RETRO_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 const TYPE: &str = "TYPE_MAINSS";
 pub(crate) const ENTRY: &str = "main_03-08";
@@ -325,8 +325,7 @@ fn sync_wallet(
         .unwrap_or_default()
         .checked_add(inventory)
         .and_then(|balance| balance.checked_add(gain))
-        .filter(|&balance| balance >= 0)
-        .ok_or_else(|| RuleError::internal("主线活动代币余额无效"))?;
+        .filter(|&balance| balance >= 0).or_internal("主线活动代币余额无效")?;
     for path in [&activity_coin[..2], &activity_coin[..3], &shop_coin[..2]] {
         if state.get(path) == Some(Value::Null) {
             state.set_value(path, json!({}))?;

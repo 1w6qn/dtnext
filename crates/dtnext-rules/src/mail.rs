@@ -384,7 +384,7 @@ fn attachment_expiry(
     kind: &str,
     count: i64,
 ) -> Result<Option<i64>, crate::RuleError> {
-    use crate::RuleError;
+    use crate::{RuleError, RuleOptionExt};
     if id.trim().is_empty() || count <= 0 || matches!(kind.trim(), "" | "NONE") {
         return Err(RuleError::internal("邮件附件的物品定义或数量无效"));
     }
@@ -396,8 +396,7 @@ fn attachment_expiry(
         if catalog_type != Some(kind) {
             return Err(RuleError::internal("邮件附件的寻访券类型与内容包不符"));
         }
-        let expiry = ticket_expiry(package, id, kind)
-            .ok_or_else(|| RuleError::internal("邮件附件的寻访券缺少有效配置或期限"))?;
+        let expiry = ticket_expiry(package, id, kind).or_internal("邮件附件的寻访券缺少有效配置或期限")?;
         return Ok(Some(expiry));
     }
     // 信件有效期不能当作理智药时长。次生预案专用包会直接展开，不生成消耗品实例。
@@ -444,9 +443,7 @@ pub fn grant_claim_rewards(
         if let Some(expiry) =
             attachment_expiry(package, &reward.id, &reward.item_type, reward.count)?
         {
-            if now >= expiry {
-                return Err(RuleError::bad_request("邮件内的寻访券已过期"));
-            }
+            RuleError::reject_if(now >= expiry, "邮件内的寻访券已过期")?;
             consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
             merge_item(
                 &mut out.items,

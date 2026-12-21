@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_rules_core::character::{
     profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
@@ -60,7 +61,7 @@ pub(super) fn check_restrictions(
                         .as_array()
                         .and_then(|entries| entries.iter().find(|row| row["key"] == "value"))
                         .and_then(|row| row["value"].as_u64())
-                        .ok_or_else(|| RuleError::internal("危机合约 V2 编队人数指标缺少上限"))?;
+                        .or_internal("危机合约 V2 编队人数指标缺少上限")?;
                     if actors.clone().count() as u64 > limit {
                         return Err(RuleError::bad_request("危机合约 V2 编队超出指标人数上限"));
                     }
@@ -81,10 +82,8 @@ pub(super) fn check_restrictions(
                     for actor in actors.clone() {
                         let profession = profile_id(actor)
                             .and_then(|id| professions.actors.get(id))
-                            .ok_or_else(|| RuleError::bad_request("危机合约 V2 无法确认出战职业"))?;
-                        if profession & mask != 0 {
-                            return Err(RuleError::bad_request("危机合约 V2 编队包含指标禁用职业"));
-                        }
+                            .or_bad_request("危机合约 V2 无法确认出战职业")?;
+                        RuleError::reject_if(profession & mask != 0, "危机合约 V2 编队包含指标禁用职业")?;
                     }
                 }
                 _ => {}
@@ -105,8 +104,7 @@ pub(super) fn capture(
     for slot in slots.into_iter().flatten() {
         let char = state
             .get(&["troop", "chars", &slot.char_inst_id.to_string()])
-            .filter(Value::is_object)
-            .ok_or_else(|| RuleError::bad_request("危机合约 V2 编队干员不属于玩家"))?;
+            .filter(Value::is_object).or_bad_request("危机合约 V2 编队干员不属于玩家")?;
         let id = json_str(&char, "charId");
         if id.is_empty() || id == json_str(assist, "charId") || !seen.insert(id.to_owned()) {
             return Err(RuleError::bad_request("危机合约 V2 编队干员重复或无效"));
@@ -135,13 +133,11 @@ pub(super) fn capture(
         shared["favorPoint"] = json!(favor_point);
 
         if let Some(id) = active {
-            let template = child(&char["tmpl"], id)
-                .ok_or_else(|| RuleError::bad_request("危机合约 V2 未拥有该干员形态"))?;
+            let template = child(&char["tmpl"], id).or_bad_request("危机合约 V2 未拥有该干员形态")?;
             let chosen = slot
                 .tmpl
                 .as_ref()
-                .and_then(|templates| templates.get(id))
-                .ok_or_else(|| RuleError::bad_request("危机合约 V2 缺少干员形态配置"))?;
+                .and_then(|templates| templates.get(id)).or_bad_request("危机合约 V2 缺少干员形态配置")?;
             shared["tmpl"] = json!({
                 id: profile(template, json_i64(chosen, "skillIndex"), chosen["currentEquip"].as_str(), true)?
             });
@@ -154,9 +150,7 @@ pub(super) fn capture(
         }
         result.push(shared);
     }
-    if result.is_empty() {
-        return Err(RuleError::bad_request("危机合约 V2 编队不能为空"));
-    }
+    RuleError::reject_if(result.is_empty(), "危机合约 V2 编队不能为空")?;
     Ok(result)
 }
 

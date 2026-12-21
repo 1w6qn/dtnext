@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
@@ -167,9 +167,7 @@ fn grant_permanent_voucher(
         .record(ITEM_TABLE, ITEMS_CONTAINER, item)
         .and_then(|row| row.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-    let timed_items = package
-        .keys(ITEM_TABLE, "ItemTimeLimit")
-        .ok_or_else(|| RuleError::internal("物品期限索引未加载"))?;
+    let timed_items = package.keys(ITEM_TABLE, "ItemTimeLimit").or_internal("物品期限索引未加载")?;
     if item != "voucher_recruitR5_pick2"
         || item_type != Some("VOUCHER_PICK")
         || package.record(ITEM_TABLE, "CharVoucherItems", item).is_none()

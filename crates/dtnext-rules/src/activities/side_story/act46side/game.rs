@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{random::next_u64, RuleError};
+use crate::{random::next_u64, RuleError, RuleOptionExt};
 
 use super::{Action, Activity, Stage, TurnOutcome};
 
@@ -294,9 +294,7 @@ impl Game {
         {
             return Err(RuleError::internal("重建路线与内容配置不一致"));
         }
-        if self.turn >= stage.max_turn {
-            return Err(RuleError::bad_request("重建回合已结束，请结算"));
-        }
+        RuleError::reject_if(self.turn >= stage.max_turn, "重建回合已结束，请结算")?;
         let before = self.task.ids();
         let (progressed, combo) = match action {
             Action::Move(index) => (self.advance(stage, run, index)?, false),
@@ -318,8 +316,7 @@ impl Game {
         usize::try_from(index)
             .ok()
             .and_then(|index| self.card_list.get_mut(index))
-            .filter(|point| (1..=5).contains(*point))
-            .ok_or_else(|| RuleError::bad_request("修缮规划已使用或索引无效"))
+            .filter(|point| (1..=5).contains(*point)).or_bad_request("修缮规划已使用或索引无效")
     }
 
     fn advance(
@@ -369,9 +366,7 @@ impl Game {
             ));
         }
         let node = &self.node_list[self.step % self.node_list.len()];
-        if node.is_node_lock || node.resource_id.is_empty() {
-            return Err(RuleError::bad_request("当前位置无法采集"));
-        }
+        RuleError::reject_if(node.is_node_lock || node.resource_id.is_empty(), "当前位置无法采集")?;
         let resource = node.resource_id.clone();
         let amount = node.resource_basic_count * node.buff_rate * points;
         *self.card(index)? = 0;

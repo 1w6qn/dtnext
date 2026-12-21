@@ -7,7 +7,7 @@ use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
@@ -100,41 +100,28 @@ pub fn unlock_fog(
     stage: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    let index = fog_index(stage).ok_or_else(|| RuleError::bad_request("未知的秘密区块关卡"))?;
+    let index = fog_index(stage).or_bad_request("未知的秘密区块关卡")?;
     let edition = edition_at(package, now, false)
         .filter(|_| {
             stage_open(package, stage, now) == Some(true) && stage_clear(state, ENTRY_STAGE)
-        })
-        .ok_or_else(|| RuleError::bad_request("孤星秘密区块未开放"))?;
+        }).or_bad_request("孤星秘密区块未开放")?;
     let row = package
         .record(
             STAGE_TABLE,
             "StageFogInfo",
             &format!("{edition}_lock{index}"),
         )
-        .filter(|row| row.str("StageId") == Some(stage))
-        .ok_or_else(|| RuleError::internal("孤星秘密区块配置缺失"))?;
+        .filter(|row| row.str("StageId") == Some(stage)).or_internal("孤星秘密区块配置缺失")?;
     let path = ["dungeon", "stages", stage];
     if state.contains(&path) {
         return Ok(());
     }
-    let required = row
-        .str("PreposedStageId")
-        .ok_or_else(|| RuleError::internal("孤星秘密区块前置缺失"))?;
-    if !stage_clear(state, required) {
-        return Err(RuleError::bad_request("秘密区块的前置关卡尚未通关"));
-    }
-    let item = row
-        .str("UnlockItemId")
-        .ok_or_else(|| RuleError::internal("孤星秘密区块许可缺失"))?;
-    let cost = row
-        .i64("UnlockItemNum")
-        .filter(|count| *count > 0)
-        .ok_or_else(|| RuleError::internal("孤星秘密区块许可数量无效"))?;
+    let required = row.str("PreposedStageId").or_internal("孤星秘密区块前置缺失")?;
+    RuleError::reject_if(!stage_clear(state, required), "秘密区块的前置关卡尚未通关")?;
+    let item = row.str("UnlockItemId").or_internal("孤星秘密区块许可缺失")?;
+    let cost = row.i64("UnlockItemNum").filter(|count| *count > 0).or_internal("孤星秘密区块许可数量无效")?;
     let balance = state.inventory_count(item);
-    if balance < cost {
-        return Err(RuleError::bad_request("特殊作战许可不足"));
-    }
+    RuleError::reject_if(balance < cost, "特殊作战许可不足")?;
     state.inventory_set(item, balance - cost)?;
     state.seed_dungeon_stage(stage)?;
     Ok(())

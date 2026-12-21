@@ -16,7 +16,7 @@ use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
 
@@ -266,9 +266,7 @@ pub fn settle(
     }
     let paper = activity
         .papers
-        .iter()
-        .find(|paper| paper.id == newspaper_id)
-        .ok_or_else(|| RuleError::bad_request("未知的报纸版面"))?;
+        .iter().find(|paper| paper.id == newspaper_id).or_bad_request("未知的报纸版面")?;
     let score = score(paper, card_list)?;
     let unlocks = refresh_activity(state, package, &activity, now)?;
     let outer = ["activity", TYPE, activity_id, "outerOpen"];
@@ -325,19 +323,14 @@ pub fn settle(
 }
 
 fn score(paper: &Paper, cards: &[String]) -> Result<i64, RuleError> {
-    if cards.len() != paper.slots {
-        return Err(RuleError::bad_request("请填满报纸的所有空栏"));
-    }
+    RuleError::reject_if(cards.len() != paper.slots, "请填满报纸的所有空栏")?;
     let mut used = BTreeSet::new();
     let mut total = 0;
     for id in cards {
-        if !used.insert(id) {
-            return Err(RuleError::bad_request("同一份稿件不能重复使用"));
-        }
+        RuleError::reject_if(!used.insert(id), "同一份稿件不能重复使用")?;
         total += paper
             .card_scores
-            .get(id)
-            .ok_or_else(|| RuleError::bad_request("该报纸无法使用这份稿件"))?;
+            .get(id).or_bad_request("该报纸无法使用这份稿件")?;
     }
     Ok(total)
 }

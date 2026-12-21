@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -48,16 +49,11 @@ pub fn v2_battle_start_live(
     assist: &Value,
     battle_id: &str,
 ) -> Result<(), RuleError> {
-    let info = tables
-        .v2_info()
-        .ok_or_else(|| RuleError::bad_request("危机合约 V2 赛季目录缺失"))?;
-    let permanent = map_stage_type(info, map_id)
-        .ok_or_else(|| RuleError::bad_request("危机合约 V2 地图不属于当前赛季"))?
+    let info = tables.v2_info().or_bad_request("危机合约 V2 赛季目录缺失")?;
+    let permanent = map_stage_type(info, map_id).or_bad_request("危机合约 V2 地图不属于当前赛季")?
         == "PERMANENT";
     let schedule = &tables.v2_schedule;
-    if !schedule.map_open(&info["mapStageDataMap"][map_id], now) {
-        return Err(RuleError::bad_request("危机合约 V2 地图未开放"));
-    }
+    RuleError::reject_if(!schedule.map_open(&info["mapStageDataMap"][map_id], now), "危机合约 V2 地图未开放")?;
 
     let mut draft = state.fork();
     v2_refresh(&mut draft, tables, now)?;
@@ -70,9 +66,7 @@ pub fn v2_battle_start_live(
     }
     let login_time = dtnext_rules_core::report::login_time_of(&mut draft);
     if let Some(active) = ext_get(&mut draft, &["crisis", "v2Pending"]) {
-        if json_i64(&active, "loginTime") == login_time {
-            return Err(RuleError::bad_request("已有未结束的危机合约 V2 战斗"));
-        }
+        RuleError::reject_if(json_i64(&active, "loginTime") == login_time, "已有未结束的危机合约 V2 战斗")?;
     }
 
     let season_id = json_str(info, "seasonId");
@@ -102,12 +96,8 @@ pub fn v2_battle_start_live(
 fn report(data: &str, battle_id: &str, login_time: i64) -> Result<Value, RuleError> {
     let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("危机合约 V2 战斗数据解密失败"))?;
-    if report["battleId"].as_str() != Some(battle_id) {
-        return Err(RuleError::bad_request("危机合约 V2 战斗号不匹配"));
-    }
-    if !matches!(report["completeState"].as_i64(), Some(1..=3)) {
-        return Err(RuleError::bad_request("危机合约 V2 战斗结果非法"));
-    }
+    RuleError::reject_if(report["battleId"].as_str() != Some(battle_id), "危机合约 V2 战斗号不匹配")?;
+    RuleError::reject_if(!matches!(report["completeState"].as_i64(), Some(1..=3)), "危机合约 V2 战斗结果非法")?;
     Ok(report)
 }
 
@@ -119,9 +109,7 @@ pub fn v2_battle_finish(
     data: &str,
     battle_data: Option<&Value>,
 ) -> Result<CrisisV2Finish, RuleError> {
-    if data.is_empty() {
-        return Err(RuleError::bad_request("危机合约 V2 战斗数据缺失"));
-    }
+    RuleError::reject_if(data.is_empty(), "危机合约 V2 战斗数据缺失")?;
     let active = crate::ext::ext_read::<Pending>(state, &["crisis", "v2Pending"])?;
     if let Some(last) = ext_get(state, &["crisis", "v2LastFinish"]) {
         if active
@@ -140,7 +128,7 @@ pub fn v2_battle_finish(
     }
     let pending = active
         .filter(|pending| valid_pending(tables, now, pending))
-        .ok_or_else(|| RuleError::bad_request("危机合约 V2 战斗凭证已失效"))?;
+        .or_bad_request("危机合约 V2 战斗凭证已失效")?;
     let mut report = report(data, &pending.battle_id, pending.login_time)?;
     dtnext_rules_core::report::merge_activity_battle_stats(&mut report, battle_data);
     let stats = report.pointer("/battleData/stats");
@@ -167,12 +155,9 @@ fn settle(
     report: &Value,
     stats: Option<&Value>,
 ) -> Result<CrisisV2Finish, RuleError> {
-    let info = tables
-        .v2_info()
-        .ok_or_else(|| RuleError::internal("危机合约 V2 赛季目录缺失"))?;
+    let info = tables.v2_info().or_internal("危机合约 V2 赛季目录缺失")?;
     let map_id = &pending.map_id;
-    let detail = child(&info["mapDetailDataMap"], map_id)
-        .ok_or_else(|| RuleError::bad_request("危机合约 V2 地图详情缺失"))?;
+    let detail = child(&info["mapDetailDataMap"], map_id).or_bad_request("危机合约 V2 地图详情缺失")?;
     let stage = &info["mapStageDataMap"][map_id];
     if report["stageId"]
         .as_str()

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use dtnext_rules_core::reward::{RewardBundle};
 
@@ -73,8 +74,7 @@ fn initial_missions(
     let mut list = Vec::new();
     let mut excluded = Vec::new();
     for class in [3, 2, 1, 1] {
-        let slot = draw_task(detail, class, &excluded, rng)
-            .ok_or_else(|| RuleError::internal("集成战略委托池不足"))?;
+        let slot = draw_task(detail, class, &excluded, rng).or_internal("集成战略委托池不足")?;
         excluded.push(
             slot["mission"]["id"]
                 .as_str()
@@ -317,7 +317,7 @@ pub(crate) fn settle_missions(
 }
 
 fn month_squad<'a>(detail: &Record<'a>, id: &str) -> Option<Record<'a>> {
-    scrap::row(detail, "MonthSquad", id)
+    detail.dict_record("MonthSquad", id)
 }
 
 pub(super) fn practitioner<'a>(

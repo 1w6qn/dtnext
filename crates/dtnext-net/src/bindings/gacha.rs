@@ -5,24 +5,14 @@ use super::PlayerResponse;
 use crate::server::PostContext;
 
 crate::bindings::player_commands! {
-    advanced_gacha(req: request::AdvancedGachaRequest) =>
-        player_ops::gacha::GachaAdvanced {
-            pool_id: req.pool_id,
-            use_tkt: req.use_tkt,
-            item_id: req.item_id,
-        };
+    advanced_gacha(request::AdvancedGachaRequest => player_ops::gacha::GachaAdvanced { pool_id, use_tkt, item_id });
     get_pool_detail(req: request::GetDetailGachaRequest) =>
         player_ops::gacha::GachaPoolDetail {
             pool_id: req.pool_id,
             group_type: req.gacha_obj_group_type,
         };
-    choose_pool_up(req: request::ChoosePoolUpRequest) =>
-        player_ops::gacha::GachaChoosePoolUp {
-            pool_id: req.pool_id,
-            choose_char: req.choose_char,
-        };
-    get_free_char(req: request::GetFreeCharRequest) =>
-        player_ops::gacha::GachaFreeChar { pool_id: req.pool_id };
+    choose_pool_up(request::ChoosePoolUpRequest => player_ops::gacha::GachaChoosePoolUp { pool_id, choose_char });
+    get_free_char(request::GetFreeCharRequest => player_ops::gacha::GachaFreeChar { pool_id });
 }
 
 pub(crate) async fn ten_advanced_gacha(

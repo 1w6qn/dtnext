@@ -29,12 +29,8 @@ pub(in crate::rlv2) fn check_entry(
         || highest_clear(&outer).is_some_and(|cleared| grade <= cleared.saturating_add(1))
         || state.get_i64(&["rlv2", "outer", THEME, "collect", "modeGrade", "NORMAL", &grade.to_string(), "state"])
             .is_some_and(|s| s > 0);
-    if !common::difficulty_open(detail, "NORMAL", grade, now) {
-        return Err(RuleError::bad_request("该保密等级尚未开放"));
-    }
-    if !unlocked {
-        return Err(RuleError::bad_request("请先通关上一级保密等级"));
-    }
+    RuleError::reject_if(!common::difficulty_open(detail, "NORMAL", grade, now), "该保密等级尚未开放")?;
+    RuleError::reject_if(!unlocked, "请先通关上一级保密等级")?;
     Ok(())
 }
 
@@ -154,7 +150,7 @@ fn open_clear_bands(
     outer: &mut Value, detail: &Record<'_>, now: i64, endings: &BTreeMap<String, EndingClear>,
 ) {
     let release =
-        scrap::row(detail, "Enrolls", "rogue_6_enroll_1").and_then(|row| row.i64("EnrollTime"));
+        detail.dict_record("Enrolls", "rogue_6_enroll_1").and_then(|row| row.i64("EnrollTime"));
     if release.is_some_and(|release| now >= release && completed_since(endings, release)) {
         for id in ["rogue_6_band_23", "rogue_6_band_24"] {
             if !unlocked_band(outer, id) {
@@ -350,7 +346,7 @@ pub(crate) fn settle(
     let band = brief["band"].as_str().unwrap_or_default();
     let ending = brief["ending"].as_str().unwrap_or_default();
     if success {
-        if scrap::row(&detail, "Endings", ending).is_none() {
+        if detail.dict_record("Endings", ending).is_none() {
             return Err(RuleError::internal("黑流树海结算缺少有效结局"));
         }
         let mut clears = ending_clears(state, outer, mode);

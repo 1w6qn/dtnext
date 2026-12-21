@@ -13,7 +13,7 @@ use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) mod tendency;
 pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDENCY_SCOPE};
@@ -970,8 +970,7 @@ fn fast_forward_clue_serial(
         return Ok(serial);
     }
     let key = ["clue", "fastForwardDrawSerial"];
-    let serial = ext_get_i64(state, &key).unwrap_or(0).max(0).checked_add(1)
-        .ok_or_else(|| RuleError::internal("线索序号溢出"))?;
+    let serial = ext_get_i64(state, &key).unwrap_or(0).max(0).checked_add(1).or_internal("线索序号溢出")?;
     ext_set_i64(state, &key, serial)?;
     if full {
         ext_set_i64(state, &held_key, serial)?;
@@ -1535,9 +1534,7 @@ fn clue_uid(value: &Value) -> Option<String> {
 
 /// 校验跨玩家投递对象；不以库存数量或裸 clue id 推测接收上限／全局唯一性。
 fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Result<(), RuleError> {
-    if !gift.is_object() || !giftable_clue(gift, now) {
-        return Err(RuleError::bad_request("线索不存在、已过期或正在使用"));
-    }
+    RuleError::reject_if(!gift.is_object() || !giftable_clue(gift, now), "线索不存在、已过期或正在使用")?;
     let faction = gift.get("type").and_then(Value::as_str);
     if !constants
         .factions
@@ -1620,24 +1617,17 @@ pub fn prepare_clue_gift(
     count_mission: bool,
 ) -> Result<Value, RuleError> {
     let source_uid = state
-        .get(&["status", "uid"])
-        .and_then(|value| clue_uid(&value))
-        .ok_or_else(|| RuleError::bad_request("线索赠送来源账号无效"))?;
+        .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索赠送来源账号无效")?;
     if clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid {
         return Err(RuleError::bad_request("线索赠送目标无效"));
     }
     let (slot_id, old) =
-        load_meeting(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+        load_meeting(state).or_bad_request("会客室不存在")?;
     let mut room = old.clone();
-    let own = room
-        .get_mut("ownStock")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
-    let index = find_clue(own, clue_id).ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
+    let own = room.get_mut("ownStock").and_then(Value::as_array_mut).or_bad_request("自有线索库存不存在")?;
+    let index = find_clue(own, clue_id).or_bad_request("自有线索不存在")?;
     validate_clue_gift(constants, &own[index], now)?;
-    if proven_received_clue(state, &own[index], &source_uid) {
-        return Err(RuleError::bad_request("好友赠送的线索不能再次赠送"));
-    }
+    RuleError::reject_if(proven_received_clue(state, &own[index], &source_uid), "好友赠送的线索不能再次赠送")?;
     let mut gift = own.remove(index);
     gift["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
     commit_room(state, &slot_id, &old, &room)?;
@@ -1660,14 +1650,12 @@ pub fn accept_clue_gift(
 ) -> Result<(), RuleError> {
     validate_clue_gift(constants, gift, now)?;
     let receiver_uid = state
-        .get(&["status", "uid"])
-        .and_then(|value| clue_uid(&value))
-        .ok_or_else(|| RuleError::bad_request("线索接收账号无效"))?;
+        .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索接收账号无效")?;
     if gift.get("uid").and_then(clue_uid).as_deref() == Some(receiver_uid.as_str()) {
         return Err(RuleError::bad_request("不能接收自己的赠送线索"));
     }
     let (slot_id, old) =
-        load_meeting(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+        load_meeting(state).or_bad_request("会客室不存在")?;
     let mut room = old.clone();
     match room.get_mut("receiveStock") {
         None | Some(Value::Null) => room["receiveStock"] = Value::Array(vec![gift.clone()]),

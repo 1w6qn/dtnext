@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT35SIDE";
 
@@ -75,7 +75,7 @@ struct Schedule {
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule =
-        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的宝石铭刻活动"))?;
+        schedule(package, id).or_bad_request("未知的宝石铭刻活动")?;
     details(package)
         .find_map(|(key, row)| (key == id).then_some(row))
         .and_then(|row| read_activity(package, id, schedule, row))

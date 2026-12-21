@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome, CharPotent};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 use standard::uni_collection_contents;
 
 pub use dtnext_rules_core::reward::{
@@ -99,10 +99,8 @@ pub(crate) fn grant_activity_potential(
 ) -> Result<Value, RuleError> {
     let mapping = package
         .record(ITEM_TABLE, "ActivityPotentialCharacters", &reward.id)
-        .ok_or_else(|| RuleError::internal("活动文件夹缺少干员映射"))?;
-    let char_id = mapping
-        .str("CharId")
-        .ok_or_else(|| RuleError::internal("活动文件夹缺少干员"))?;
+        .or_internal("活动文件夹缺少干员映射")?;
+    let char_id = mapping.str("CharId").or_internal("活动文件夹缺少干员")?;
     let owned_inst = state
         .object_keys(&["troop", "chars"])
         .unwrap_or_default()
@@ -323,9 +321,7 @@ pub(crate) fn grant_activity_rewards(
             .ok_or_else(|| {
                 RuleError::internal(format!("活动 {activity_id} 奖励缺少有效期：{}", reward.id))
             })?;
-        if expiry > 0 && now > expiry {
-            return Err(RuleError::bad_request("活动奖励中的限时道具已过期"));
-        }
+        RuleError::reject_if(expiry > 0 && now > expiry, "活动奖励中的限时道具已过期")?;
         consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
         merge_item(&mut items, granted_item(reward));
     }

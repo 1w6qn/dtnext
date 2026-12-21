@@ -351,16 +351,6 @@ impl RespKind {
             RespKind::Delta => "&[u8]",
         }
     }
-
-    fn part(self) -> &'static str {
-        match self {
-            RespKind::I64 => "Part::I64",
-            RespKind::Bool => "Part::Bool",
-            RespKind::Json => "Part::Json",
-            RespKind::OptionalJson => "Part::OptionalJson",
-            RespKind::Delta => "Part::Delta",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,15 +371,6 @@ impl GenBodyMode {
             "strict-object" => Ok(Self::StrictObject),
             "json-object" => Ok(Self::JsonObject),
             other => bail!("unsupported body mode: {other}"),
-        }
-    }
-    fn rust(self) -> &'static str {
-        match self {
-            Self::Lenient => "BodyMode::Lenient",
-            Self::NullableObject => "BodyMode::NullableObject",
-            Self::OptionalObject => "BodyMode::OptionalObject",
-            Self::StrictObject => "BodyMode::StrictObject",
-            Self::JsonObject => "BodyMode::JsonObject",
         }
     }
 }

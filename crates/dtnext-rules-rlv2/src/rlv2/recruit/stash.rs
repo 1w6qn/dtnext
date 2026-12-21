@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 fn stash_recruit_pool(detail: &Record<'_>, theme: &str, pool_id: &str) -> Vec<String> {
@@ -136,12 +137,11 @@ pub fn stash_recruit_ticket(
         let Some(ticket) = inventory["recruit"].get(ticket_index) else {
             return Ok(false);
         };
-        let status = ticket["state"].as_i64()
-            .ok_or_else(|| RuleError::internal("招募券状态缺失或无效"))?;
+        let status = ticket["state"].as_i64().or_internal("招募券状态缺失或无效")?;
         if status >= 2 || matches!(ticket["from"].as_str(), Some("initial" | "stash")) {
             return Ok(false);
         }
-        let id = ticket["id"].as_str().ok_or_else(|| RuleError::internal("招募券编号缺失"))?;
+        let id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
         let Some(stashed_id) = stashed_ticket_id(&detail, id)? else {
             return Ok(false);
         };
@@ -190,7 +190,7 @@ pub fn use_stashed_ticket(
                 return Ok(true);
             }
             let count = events[0]["content"]["useStashedTicket"]["count"].as_i64()
-                .ok_or_else(|| RuleError::internal("暂存招募券使用次数缺失"))?;
+                .or_internal("暂存招募券使用次数缺失")?;
             if count <= 0 {
                 return Ok(false);
             }

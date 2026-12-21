@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::random::next_u64;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::content::Activity;
 
@@ -147,17 +147,12 @@ impl Game {
         if matches!(self.state, CHOICE_END | BEFORE_SINGLE_RESULT) {
             return Ok(());
         }
-        if self.state != CHOICE {
-            return Err(RuleError::bad_request("当前阶段无法选择相谈策略"));
-        }
+        RuleError::reject_if(self.state != CHOICE, "当前阶段无法选择相谈策略")?;
         let id = usize::try_from(index)
-            .ok()
-            .and_then(|index| self.trade_info.choices.get(index))
-            .ok_or_else(|| RuleError::bad_request("相谈策略下标无效"))?;
+            .ok().and_then(|index| self.trade_info.choices.get(index)).or_bad_request("相谈策略下标无效")?;
         let choice = activity
             .choices
-            .get(id)
-            .ok_or_else(|| RuleError::internal("相谈策略已不在内容包中"))?;
+            .get(id).or_internal("相谈策略已不在内容包中")?;
         let news = self.news_id.as_str();
         self.trade_info.trust += adjust_gain(choice.trust, news, "news_06");
         self.trade_info.attention += adjust_gain(choice.attention, news, "news_05");
@@ -184,13 +179,9 @@ impl Game {
     }
 
     pub fn use_insight(&mut self) -> Result<(), RuleError> {
-        if self.state != CHOICE {
-            return Err(RuleError::bad_request("当前阶段无法望气"));
-        }
+        RuleError::reject_if(self.state != CHOICE, "当前阶段无法望气")?;
         if self.insight.is_none() {
-            if self.insight_times <= 0 {
-                return Err(RuleError::bad_request("今日望气次数已用完"));
-            }
+            RuleError::reject_if(self.insight_times <= 0, "今日望气次数已用完")?;
             self.insight = Some(self.thresholds()?);
             self.insight_times -= 1;
         }
@@ -254,8 +245,7 @@ impl Game {
             self.trade_info.choices = pair
                 .into_iter()
                 .map(|id| activity.choices.get_key_value(id).map(|(id, _)| id.clone()))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| RuleError::internal("缺少试营业相谈策略"))?;
+                .collect::<Option<Vec<_>>>().or_internal("缺少试营业相谈策略")?;
         } else {
             let first = options.swap_remove(sample(rng, options.len()));
             self.trade_info.choices = vec![first.clone(), (*pick(rng, &options)).clone()];

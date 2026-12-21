@@ -2,7 +2,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const TYPE: &str = "TYPE_ACT12SIDE";
 pub(super) const ORIGINAL: &str = "act12side";
@@ -62,8 +62,7 @@ pub(super) fn milestones<'a>(
     id: &str,
 ) -> Result<Vec<Milestone<'a>>, RuleError> {
     let rows = detail(package, id)
-        .and_then(|row| row.list("MileStoneInfoList"))
-        .ok_or_else(|| RuleError::internal("多索雷斯假日缺少荣誉陈列区配置"))?;
+        .and_then(|row| row.list("MileStoneInfoList")).or_internal("多索雷斯假日缺少荣誉陈列区配置")?;
     let mut result: Vec<_> = (0..rows.len())
         .map(|index| {
             let parse = || {
@@ -76,7 +75,7 @@ pub(super) fn milestones<'a>(
                     reward,
                 })
             };
-            parse().ok_or_else(|| RuleError::internal("多索雷斯假日里程碑配置无效"))
+            parse().or_internal("多索雷斯假日里程碑配置无效")
         })
         .collect::<Result<_, _>>()?;
     result.sort_unstable_by_key(|row| (row.order, row.id));

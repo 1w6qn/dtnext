@@ -7,7 +7,7 @@ use crate::activities::shared::currency::credit_shop_coin;
 use super::{ORIGINAL, RERUN, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL_COIN: &str = "act21side_token_permesso";
 pub(crate) const RERUN_COIN: &str = "act21side_token_permesso_rep_1";
@@ -119,21 +119,16 @@ pub(crate) fn replicate_furniture(
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
     let entries = dtnext_rules_core::reward::replication_entries(package, RERUN)
-        .ok_or_else(|| RuleError::internal("缺少叙拉古人复刻家具转换表"))?;
+        .or_internal("缺少叙拉古人复刻家具转换表")?;
     let (entry, item) = dtnext_rules_core::reward::matching_replication_items(entries, &reward.id)
-        .next()
-        .ok_or_else(|| RuleError::internal("缺少叙拉古人复刻家具转换定义"))?;
-    let limit = item
-        .i64("Count")
-        .filter(|count| *count > 0)
-        .ok_or_else(|| RuleError::internal("叙拉古人复刻家具数量上限无效"))?;
+        .next().or_internal("缺少叙拉古人复刻家具转换定义")?;
+    let limit = item.i64("Count").filter(|count| *count > 0).or_internal("叙拉古人复刻家具数量上限无效")?;
     dtnext_rules_core::reward::split_furniture(state, reward, limit, |duplicates| {
         entry
             .table("ReplicateTokenItem")
             .filter(|item| item.str("Id") == Some("REP_COIN"))
             .and_then(|item| item.i64("Count"))
             .and_then(|count| count.checked_mul(duplicates))
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::internal("叙拉古人复刻家具转换数量无效"))
+            .filter(|count| *count > 0).or_internal("叙拉古人复刻家具转换数量无效")
     })
 }

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_2";
@@ -218,7 +219,7 @@ pub(in crate::rlv2) fn prepare_floor(
         .max()
         .unwrap_or(0);
     for (scene, from_tail) in scenes {
-        if scrap::row(detail, "ChoiceScenes", scene).is_none() {
+        if detail.dict_record("ChoiceScenes", scene).is_none() {
             continue;
         }
         let Some((index, node)) = nodes.iter_mut().find(|(_, node)| {
@@ -236,7 +237,7 @@ pub(in crate::rlv2) fn prepare_floor(
         )?;
     }
     if let Some(stage) = boss_stage(current, zone) {
-        if scrap::row(detail, "Stages", stage).is_none() {
+        if detail.dict_record("Stages", stage).is_none() {
             return Err(RuleError::internal("水月与深蓝之树结局关卡缺失"));
         }
         for node in nodes
@@ -457,10 +458,8 @@ pub(crate) fn record_clear(
     now: i64,
 ) -> Result<(), RuleError> {
     let ending = brief["ending"]
-        .as_str()
-        .filter(|id| ENDINGS.contains(id))
-        .ok_or_else(|| RuleError::internal("水月与深蓝之树结算缺少有效结局"))?;
-    if scrap::row(detail, "Endings", ending).is_none() {
+        .as_str().filter(|id| ENDINGS.contains(id)).or_internal("水月与深蓝之树结算缺少有效结局")?;
+    if detail.dict_record("Endings", ending).is_none() {
         return Err(RuleError::internal("水月与深蓝之树结局不在内容包中"));
     }
     let mode = brief["mode"].as_str().unwrap_or_default();
@@ -469,7 +468,7 @@ pub(crate) fn record_clear(
     *count = json!(count.as_i64().unwrap_or(0).saturating_add(1));
     if mode == "NORMAL" {
         if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
-            let band = scrap::row(detail, "BandRef", band)
+            let band = detail.dict_record("BandRef", band)
                 .and_then(|row| row.str("NormalBandId").map(str::to_owned))
                 .filter(|id| !id.is_empty())
                 .unwrap_or_else(|| band.to_owned());
@@ -511,14 +510,14 @@ pub(crate) fn record_clear(
             };
             let enroll = detail
                 .table("ArchiveUnlockCond")
-                .and_then(|config| scrap::row(&config, "Enroll", id))
+                .and_then(|config| config.dict_record("Enroll", id))
                 .and_then(|entry| entry.str("EnrollId").map(str::to_owned));
             let enrolled = enroll
                 .as_deref()
                 .or_else(|| item.str("EnrollId"))
                 .filter(|enroll| !enroll.is_empty())
                 .is_none_or(|id| {
-                    scrap::row(detail, "Enrolls", id)
+                    detail.dict_record("Enrolls", id)
                         .and_then(|row| row.i64("EnrollTime"))
                         .is_some_and(|start| now >= start)
                 });

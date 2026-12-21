@@ -14,7 +14,7 @@ use crate::grant::grant_rewards;
 use crate::random::splitmix64;
 use crate::shop::ShopTables;
 use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good};
-use crate::{ConfigBlobs, RuleError};
+use crate::{ConfigBlobs, RuleError, RuleOptionExt};
 
 const FILE_PRODUCTS: &str = "AllProductList.json";
 pub const STATUS_CREATED: &str = "created";
@@ -246,7 +246,7 @@ pub fn confirm_order(
     }
     let good_id = &order.good_id;
     if order.external.is_none() {
-        let tables = tables.ok_or_else(|| RuleError::internal("支付商品表未加载"))?;
+        let tables = tables.or_internal("支付商品表未加载")?;
         if !tables.product(order.store_id).is_some_and(|product| {
             product.on_sale && product.product_id == *good_id && product.price == order.amount
         }) {

@@ -1,4 +1,5 @@
 //! 投影理想域战斗效果；禁出战名单以本场编队与战报的交集结算。
+use crate::RuleOptionExt;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -246,11 +247,8 @@ pub(in crate::rlv2) fn prepare(
     pkg: &Package,
     squad: &Value,
 ) -> Result<(), RuleError> {
-    let mut snapshot = crate::ext::ext_get(state, BATTLE)
-        .ok_or_else(|| RuleError::internal("理想域缺少开战状态"))?;
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+    let mut snapshot = crate::ext::ext_get(state, BATTLE).or_internal("理想域缺少开战状态")?;
+    let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
     if let Some(away) = current["troop"]["expedition"].as_array() {
         let selected = squad_instances(squad);
         if away.iter().filter_map(Value::as_str).any(|id| selected.contains(id)) {
@@ -293,8 +291,7 @@ pub(in crate::rlv2) fn prepare(
         let mut player = current["player"].clone();
         let buffs = player
             .pointer_mut("/pending/0/content/battle/unKeepBuff")
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| RuleError::internal("理想域战斗效果投影缺失"))?;
+            .and_then(Value::as_array_mut).or_internal("理想域战斗效果投影缺失")?;
         buffs.append(&mut runes);
         state.set_value(&["rlv2", "current", "player"], player)?;
     }
@@ -307,7 +304,7 @@ pub(in crate::rlv2) fn prepare(
             .is_some_and(|id| id.starts_with("ro6_duel_"))
     {
         let marker =
-            disable_marker(pkg).ok_or_else(|| RuleError::internal("缺少乌托邦禁出战标识"))?;
+            disable_marker(pkg).or_internal("缺少乌托邦禁出战标识")?;
         let mut selected = Vec::new();
         let chars = &current["troop"]["chars"];
         for inst in squad_instances(squad) {
@@ -336,7 +333,7 @@ pub(in crate::rlv2) fn lock_deployed(
     let Some(squad) = snapshot["duelSquad"].as_array() else {
         return Ok(());
     };
-    let marker = disable_marker(pkg).ok_or_else(|| RuleError::internal("缺少乌托邦禁出战标识"))?;
+    let marker = disable_marker(pkg).or_internal("缺少乌托邦禁出战标识")?;
     for inst in squad.iter().filter_map(Value::as_str) {
         let Some(ch) = state.get(&["rlv2", "current", "troop", "chars", inst]) else {
             continue;

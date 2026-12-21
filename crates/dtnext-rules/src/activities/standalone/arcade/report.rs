@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const GACHA: &str = "trap_187_arcgacha";
 const GACHA_SKILL: &str = "sktok_arcgacha";
@@ -21,9 +21,7 @@ impl BattleStats {
         let stats = &report["battleData"]["stats"];
         let score = stats
             .pointer("/extraBattleInfo/gamecity_score")
-            .and_then(number)
-            .filter(|value| *value >= 0)
-            .ok_or_else(|| RuleError::bad_request("视相博物馆战报缺少有效得分"))?;
+            .and_then(number).filter(|value| *value >= 0).or_bad_request("视相博物馆战报缺少有效得分")?;
         // 演化的每关扭蛋池都有无限库存，自动触发一次技能即获得一张道具卡。
         let gacha = count(stats, "skillTrigStats", |key| {
             field(key, "charId") == GACHA && field(key, "skillId") == GACHA_SKILL

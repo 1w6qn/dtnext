@@ -5,7 +5,7 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, ext};
+use crate::{RuleError, RuleOptionExt, ext};
 
 use super::super::{
     multiplay_battle::{MULTI_RECEIPT, recent_partner},
@@ -34,17 +34,12 @@ pub(super) fn set_squads(
     ] {
         let slots = args[field]
             .as_array()
-            .filter(|slots| slots.len() <= limit)
-            .ok_or_else(|| RuleError::bad_request("罗德岛促融共竞编队人数超出上限"))?;
+            .filter(|slots| slots.len() <= limit).or_bad_request("罗德岛促融共竞编队人数超出上限")?;
         let mut selected = Vec::with_capacity(slots.len());
         for slot in slots {
             let member = multiplay_squad::select(state, package, slot)?;
-            if i32::try_from(member.instance).is_err() {
-                return Err(RuleError::bad_request("无效的罗德岛促融共竞编队干员"));
-            }
-            if !seen.insert(member.char_id) {
-                return Err(RuleError::bad_request("罗德岛促融共竞编队包含重复干员"));
-            }
+            RuleError::reject_if(i32::try_from(member.instance).is_err(), "无效的罗德岛促融共竞编队干员")?;
+            RuleError::reject_if(!seen.insert(member.char_id), "罗德岛促融共竞编队包含重复干员")?;
             let mut templates = json!({});
             if let Some(patches) = slot["tmpl"].as_object() {
                 for (id, choice) in patches {
@@ -125,15 +120,11 @@ pub(super) fn admission(
         mode_difficulty.insert(id, difficulty);
         mode_squad_max.insert(id, mode.squad_max);
     }
-    if stages.is_empty() {
-        return Err(RuleError::bad_request("没有可参与的罗德岛促融共竞项目"));
-    }
+    RuleError::reject_if(stages.is_empty(), "没有可参与的罗德岛促融共竞项目")?;
     let mut response = json!({"result": 0});
     if action == Action::StartMatch {
         let option = &args["option"];
-        let modes = option["modeList"]
-            .as_array()
-            .ok_or_else(|| RuleError::bad_request("缺少匹配项目"))?;
+        let modes = option["modeList"].as_array().or_bad_request("缺少匹配项目")?;
         let mentor = option["beMentor"].as_i64().unwrap_or(0);
         if modes.is_empty()
             || modes.iter().any(|mode| {
@@ -162,9 +153,7 @@ pub(super) fn admission(
                             .count()
                             == 4
                 });
-            if !eligible {
-                return Err(RuleError::bad_request("兼任教练资格尚未解锁"));
-            }
+            RuleError::reject_if(!eligible, "兼任教练资格尚未解锁")?;
         }
     }
     let mut profile = crate::social_profile(state, uid);
@@ -219,7 +208,7 @@ pub(super) fn report(
     let reasons = args["reasons"]
         .as_array()
         .filter(|values| !values.is_empty() && values.len() <= data.const_data.report_max_num)
-        .ok_or_else(|| RuleError::bad_request("无效的举报原因"))?;
+        .or_bad_request("无效的举报原因")?;
     let unique: BTreeSet<_> = reasons.iter().filter_map(Value::as_str).collect();
     if unique.len() != reasons.len()
         || !unique

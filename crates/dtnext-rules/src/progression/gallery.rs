@@ -9,7 +9,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::grant::gallery::{grant_bundles, rewards_from_list};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 // 官方模板中的 f32 缩放包含 1.000008 等量化误差，不能按精确十进制边界拒绝。
 const SCALE_EPSILON: f64 = 0.0001;
@@ -43,9 +43,7 @@ fn owned_leaf(
 fn type_name(package: &Package, value: &Value) -> Result<String, RuleError> {
     if let Some(raw) = value.as_i64() {
         return package
-            .enum_name(ITEM_TYPE_ENUM, raw)
-            .map(str::to_string)
-            .ok_or_else(|| RuleError::bad_request("未知版面元素类型"));
+            .enum_name(ITEM_TYPE_ENUM, raw).map(str::to_string).or_bad_request("未知版面元素类型");
     }
     let name = value.as_str().unwrap_or("");
     if matches!(
@@ -192,9 +190,7 @@ fn validate_sub(record: Record<'_>, ty: &str, sub: i64) -> Result<(), RuleError>
         _ => 1,
     }
     .max(1);
-    if sub < 0 || sub >= count {
-        return Err(RuleError::bad_request("版面元素的子模板编号越界"));
-    }
+    RuleError::reject_if(sub < 0 || sub >= count, "版面元素的子模板编号越界")?;
     Ok(())
 }
 
@@ -222,14 +218,11 @@ fn validate_element(
     let sub = element
         .get("sub")
         .and_then(Value::as_i64)
-        .filter(|v| i32::try_from(*v).is_ok())
-        .ok_or_else(|| RuleError::bad_request("版面元素 sub 必须是整数"))?;
+        .filter(|v| i32::try_from(*v).is_ok()).or_bad_request("版面元素 sub 必须是整数")?;
     validate_sub(definition, &ty, sub)?;
     let pos = element
         .get("pos")
-        .and_then(Value::as_array)
-        .filter(|v| v.len() == 2)
-        .ok_or_else(|| RuleError::bad_request("版面元素 pos 必须有两个坐标"))?;
+        .and_then(Value::as_array).filter(|v| v.len() == 2).or_bad_request("版面元素 pos 必须有两个坐标")?;
     for value in pos {
         if !value
             .as_f64()
@@ -242,17 +235,11 @@ fn validate_element(
         .get("scale")
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && (*v as f32).is_finite() && *v > 0.0)
-        .ok_or_else(|| RuleError::bad_request("版面元素缩放必须为正的有限数值"))?;
+        .or_bad_request("版面元素缩放必须为正的有限数值")?;
     let limits = magazine_data(package)?.dict_record("LeafDecorTypeMap", &ty)
-        .ok_or_else(|| RuleError::internal("内容包缺少版面素材缩放限制"))?;
-    let min = limits
-        .f32("MinScale")
-        .map(f64::from)
-        .ok_or_else(|| RuleError::internal("版面素材最小缩放无效"))?;
-    let max = limits
-        .f32("MaxScale")
-        .map(f64::from)
-        .ok_or_else(|| RuleError::internal("版面素材最大缩放无效"))?;
+        .or_internal("内容包缺少版面素材缩放限制")?;
+    let min = limits.f32("MinScale").map(f64::from).or_internal("版面素材最小缩放无效")?;
+    let max = limits.f32("MaxScale").map(f64::from).or_internal("版面素材最大缩放无效")?;
     if !min.is_finite() || !max.is_finite() || min <= 0.0 || max < min {
         return Err(RuleError::internal("版面素材缩放配置无效"));
     }
@@ -282,8 +269,7 @@ pub fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> Re
     }
     let list = magazine_data(package)?
         .table("ConstData")
-        .and_then(|data| data.list("SysUnlockRewards"))
-        .ok_or_else(|| RuleError::internal("内容包缺少形艺系统首次奖励"))?;
+        .and_then(|data| data.list("SysUnlockRewards")).or_internal("内容包缺少形艺系统首次奖励")?;
     let rewards = rewards_from_list(package, list)?;
     let granted = grant_bundles(state, package, now, &rewards)?;
     state.set_value(&["gallery", "firstRewards"], json!(true))?;
@@ -296,25 +282,17 @@ pub fn change_squad(
     now: i64,
     squad: Option<&[Option<String>]>,
 ) -> Result<Value, RuleError> {
-    let squad = squad.ok_or_else(|| RuleError::bad_request("squad 必须是数组"))?;
+    let squad = squad.or_bad_request("squad 必须是数组")?;
     let maximum = magazine_data(package)?
         .table("ConstData")
         .and_then(|data| data.i64("LeafDisplayMaxNum"))
         .and_then(|value| usize::try_from(value).ok())
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("内容包缺少特辑展示数量上限"))?;
-    if squad.len() > maximum {
-        return Err(RuleError::bad_request("展示特辑数量超过上限"));
-    }
+        .filter(|value| *value > 0).or_internal("内容包缺少特辑展示数量上限")?;
+    RuleError::reject_if(squad.len() > maximum, "展示特辑数量超过上限")?;
     let mut seen = BTreeSet::new();
     for value in squad {
-        let id = value
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("展示特辑 id 无效"))?;
-        if !seen.insert(id) {
-            return Err(RuleError::bad_request("展示特辑不能重复"));
-        }
+        let id = value.as_deref().filter(|id| !id.is_empty()).or_bad_request("展示特辑 id 无效")?;
+        RuleError::reject_if(!seen.insert(id), "展示特辑不能重复")?;
         owned_leaf(state, package, id, now)?;
     }
     state.set_value(&["gallery", "magazineSquad"], json!(squad))?;
@@ -392,27 +370,19 @@ pub fn save_magazine<'a>(
     now: i64,
     magazine: &'a Value,
 ) -> Result<&'a str, RuleError> {
-    if !magazine.is_object() {
-        return Err(RuleError::bad_request("magazine 必须是对象"));
-    }
+    RuleError::reject_if(!magazine.is_object(), "magazine 必须是对象")?;
     let id = string(magazine, "leafId")?;
     let current = owned_leaf(state, package, id, now)?;
     let leaf = leaf_definition(package, id, now)?;
-    let decor = magazine
-        .get("decorList")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("decorList 必须是数组"))?;
+    let decor = magazine.get("decorList").and_then(Value::as_array).or_bad_request("decorList 必须是数组")?;
     let mut counts = BTreeMap::<String, i64>::new();
     let mut canonical = Vec::with_capacity(decor.len());
     for element in decor {
         let (element, ty) = validate_element(state, package, now, element, false)?;
-        let limit = leaf_decor_limit(leaf, &ty)
-            .ok_or_else(|| RuleError::bad_request("该封面不支持此类型装饰"))?;
+        let limit = leaf_decor_limit(leaf, &ty).or_bad_request("该封面不支持此类型装饰")?;
         let count = counts.entry(ty).or_default();
         *count += 1;
-        if *count > limit {
-            return Err(RuleError::bad_request("版面装饰数量超过官方上限"));
-        }
+        RuleError::reject_if(*count > limit, "版面装饰数量超过官方上限")?;
         canonical.push(element);
     }
     let skin = match magazine.get("charSkin") {
@@ -425,7 +395,7 @@ pub fn save_magazine<'a>(
         .unwrap_or(0)
         .checked_add(1)
         .filter(|value| *value > 0 && *value <= i32::MAX as i64)
-        .ok_or_else(|| RuleError::internal("特辑缩略图版本已超出客户端范围"))?;
+        .or_internal("特辑缩略图版本已超出客户端范围")?;
     let get_ts = current.get("getTs").and_then(Value::as_i64).unwrap_or(now);
     state.set_value(&["gallery", "leafMap", id], json!({
         "leafId": id, "decorList": canonical, "charSkin": skin, "getTs": get_ts, "version": version,
@@ -442,17 +412,12 @@ pub fn collection_rewards(
 ) -> Result<Value, RuleError> {
     let set_id = nonempty(set_id, "setId")?;
     let mission_id = nonempty(mission_id, "missionId")?;
-    let collection = meta(package)?
-        .table("ArtGalleryCollectData")
-        .ok_or_else(|| RuleError::internal("内容包缺少形艺收藏套组"))?;
-    let set = collection.dict_record("CollectionSets", set_id)
-        .ok_or_else(|| RuleError::bad_request("未知形艺收藏套组"))?;
-    if set.i64("StartTime").unwrap_or(0) > now {
-        return Err(RuleError::bad_request("形艺收藏套组尚未开放"));
-    }
+    let collection = meta(package)?.table("ArtGalleryCollectData").or_internal("内容包缺少形艺收藏套组")?;
+    let set = collection.dict_record("CollectionSets", set_id).or_bad_request("未知形艺收藏套组")?;
+    RuleError::reject_if(set.i64("StartTime").unwrap_or(0) > now, "形艺收藏套组尚未开放")?;
     // CompleteTime 尚无“领奖截止”的客户端/抓包证据；不据此清除既有领奖资格。
     let mission = set.dict_record("MissionList", mission_id)
-        .ok_or_else(|| RuleError::bad_request("该任务不属于请求的形艺收藏套组"))?;
+        .or_bad_request("该任务不属于请求的形艺收藏套组")?;
     if state
         .get(&["gallery", "collectionRewards", mission_id])
         .as_ref()
@@ -462,26 +427,16 @@ pub fn collection_rewards(
         return Ok(json!({"rewards": []}));
     }
     let required = mission
-        .i64("RequireItemCount")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("形艺收藏任务阈值无效"))?;
-    let items = set
-        .list("Items")
-        .ok_or_else(|| RuleError::internal("收藏套组缺少物品清单"))?;
+        .i64("RequireItemCount").filter(|value| *value > 0).or_internal("形艺收藏任务阈值无效")?;
+    let items = set.list("Items").or_internal("收藏套组缺少物品清单")?;
     let mut seen = BTreeSet::new();
     let mut count = 0_i64;
     for index in 0..items.len() {
-        let item = items
-            .table(index)
-            .ok_or_else(|| RuleError::internal("收藏套组物品损坏"))?;
-        let id = item
-            .str("ItemId")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("收藏套组物品 id 缺失"))?;
+        let item = items.table(index).or_internal("收藏套组物品损坏")?;
+        let id = item.str("ItemId").filter(|id| !id.is_empty()).or_internal("收藏套组物品 id 缺失")?;
         let ty = item
             .i64("ItemType")
-            .and_then(|raw| package.enum_name(ITEM_TYPE_ENUM, raw))
-            .ok_or_else(|| RuleError::internal("收藏套组物品类型缺失"))?;
+            .and_then(|raw| package.enum_name(ITEM_TYPE_ENUM, raw)).or_internal("收藏套组物品类型缺失")?;
         if !matches!(
             ty,
             "CHAR_SKIN" | "PLAYER_AVATAR" | "HOME_BACKGROUND" | "HOME_THEME" | "NAME_CARD_SKIN"
@@ -498,12 +453,8 @@ pub fn collection_rewards(
             count += 1;
         }
     }
-    if count < required {
-        return Err(RuleError::bad_request("收藏套组拥有数量未达到领奖条件"));
-    }
-    let list = mission
-        .list("RewardList")
-        .ok_or_else(|| RuleError::internal("形艺收藏任务缺少奖励"))?;
+    RuleError::reject_if(count < required, "收藏套组拥有数量未达到领奖条件")?;
+    let list = mission.list("RewardList").or_internal("形艺收藏任务缺少奖励")?;
     let rewards = rewards_from_list(package, list)?;
     let granted = grant_bundles(state, package, now, &rewards)?;
     state.set_value(&["gallery", "collectionRewards", mission_id], json!(true))?;

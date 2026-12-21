@@ -4,15 +4,13 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{achievements, dict, entry, fun_data, grant, text};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const USER: [&str; 2] = ["aprilFool", "act6fun"];
 const PASS: i64 = 2;
 
 fn data(package: &Package) -> Result<Record<'_>, RuleError> {
-    fun_data(package)?
-        .table("Act6FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act6FunData"))
+    fun_data(package)?.table("Act6FunData").or_internal("缺少 Act6FunData")
 }
 
 pub(super) fn unlocked(
@@ -25,9 +23,7 @@ pub(super) fn unlocked(
         return Ok(false);
     }
     let default = data
-        .table("ConstData")
-        .and_then(|row| row.str("DefaultStage"))
-        .ok_or_else(|| RuleError::internal("缺少侧视活动初始关卡"))?;
+        .table("ConstData").and_then(|row| row.str("DefaultStage")).or_internal("缺少侧视活动初始关卡")?;
     if stage == default {
         return Ok(true);
     }
@@ -58,8 +54,7 @@ pub(super) fn finish(
     let elapsed_ms = report
         .pointer("/battleData/completeTime")
         .and_then(Value::as_i64)
-        .filter(|n| (0..=i64::from(i32::MAX) * 1000).contains(n))
-        .ok_or_else(|| RuleError::bad_request("战报缺少合法耗时"))?;
+        .filter(|n| (0..=i64::from(i32::MAX) * 1000).contains(n)).or_bad_request("战报缺少合法耗时")?;
     // 客户端通过 ParseTimemmSS(int timeInSec) 展示响应耗时和存档最佳耗时。
     let pass_sec = elapsed_ms / 1000;
     let stats = &report["battleData"]["stats"];
@@ -94,8 +89,7 @@ pub(super) fn receive_reward(
 ) -> Result<Value, RuleError> {
     let id = text(args, "rewardId")?;
     let data = data(package)?;
-    let reward = dict(data, "AchievementRewardList", id)
-        .ok_or_else(|| RuleError::bad_request("未知成就奖励"))?;
+    let reward = dict(data, "AchievementRewardList", id).or_bad_request("未知成就奖励")?;
     let received_path = &[USER[0], USER[1], "recvList"];
     let mut received = state
         .get(received_path)
@@ -124,16 +118,9 @@ pub(super) fn receive_reward(
             })
             .count() as i64;
     }
-    let threshold = reward
-        .i64("AchievementCount")
-        .filter(|n| *n > 0)
-        .ok_or_else(|| RuleError::internal("成就奖励门槛缺失"))?;
-    if count < threshold {
-        return Err(RuleError::bad_request("成就数量未达到领奖要求"));
-    }
-    let bundle = reward
-        .table("Reward")
-        .ok_or_else(|| RuleError::internal("成就奖励配置缺失"))?;
+    let threshold = reward.i64("AchievementCount").filter(|n| *n > 0).or_internal("成就奖励门槛缺失")?;
+    RuleError::reject_if(count < threshold, "成就数量未达到领奖要求")?;
+    let bundle = reward.table("Reward").or_internal("成就奖励配置缺失")?;
     let items = grant(
         state,
         package,

@@ -110,21 +110,14 @@ async fn finish_quest(
 }
 
 crate::bindings::player_commands! {
-    char_build_addon_battle_start(req: request::AddonStageBattleStartRequest) =>
-        player_ops::battle::CharBuildAddonBattleStart {
-            char_id: req.char_id,
-            stage_id: req.stage_id,
-            squad: req.squad,
-        };
-    char_build_addon_battle_finish(req: request::AddonStageBattleFinishRequest) =>
-        player_ops::battle::CharBuildAddonBattleFinish { data: req.data };
-    quest_get_battle_replay(req: request::LoadBattleReplayRequest) =>
-        player_ops::battle::QuestGetBattleReplay { stage_id: req.stage_id };
-    quest_save_battle_replay(req: request::SaveBattleReplayRequest) =>
-        player_ops::battle::QuestSaveBattleReplay {
-            battle_id: req.battle_id,
-            battle_replay: req.battle_replay,
-        };
+    char_build_addon_battle_start(request::AddonStageBattleStartRequest =>
+        player_ops::battle::CharBuildAddonBattleStart { char_id, stage_id, squad });
+    char_build_addon_battle_finish(request::AddonStageBattleFinishRequest =>
+        player_ops::battle::CharBuildAddonBattleFinish { data });
+    quest_get_battle_replay(request::LoadBattleReplayRequest =>
+        player_ops::battle::QuestGetBattleReplay { stage_id });
+    quest_save_battle_replay(request::SaveBattleReplayRequest =>
+        player_ops::battle::QuestSaveBattleReplay { battle_id, battle_replay });
 }
 
 pub(crate) async fn campaign_v2_battle_start(
@@ -158,8 +151,8 @@ pub(crate) async fn campaign_v2_battle_finish(
 }
 
 crate::bindings::player_commands! {
-    training_ground_battle_start(req: request::TrainingCampStartBattleRequest) =>
-        player_ops::battle::TrainingGroundBattleStart { stage_id: req.stage_id };
+    training_ground_battle_start(request::TrainingCampStartBattleRequest =>
+        player_ops::battle::TrainingGroundBattleStart { stage_id });
 }
 
 pub(crate) async fn training_ground_battle_finish(

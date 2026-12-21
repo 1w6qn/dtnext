@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{AutoChessData, season::state_path};
 use crate::grant::grant_rewards_with_chars;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const SHARED: &str = "autochessSeason";
 const BUCKET: &str = "ACTIVITY";
@@ -168,12 +168,9 @@ pub(super) fn refresh(
 }
 
 fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Result<(), RuleError> {
-    let rows = season["modeDataDict"]
-        .as_object()
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史模式配置"))?;
+    let rows = season["modeDataDict"].as_object().or_internal("卫戍协议缺少历史模式配置")?;
     let training_id = season["constData"]["trainingModeId"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史教程配置"))?;
+        .as_str().or_internal("卫戍协议缺少历史教程配置")?;
     let training_cleared = state
         .get_i64(&[SHARED, "trainingModeFin", training_id])
         .unwrap_or(0)
@@ -229,9 +226,7 @@ fn refresh_bands(
     activity: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    let rows = season["bandDataListDict"]
-        .as_object()
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史策略配置"))?;
+    let rows = season["bandDataListDict"].as_object().or_internal("卫戍协议缺少历史策略配置")?;
     for (id, row) in rows {
         if row["updateTime"].as_i64().is_some_and(|start| now < start) {
             continue;
@@ -286,9 +281,7 @@ pub(super) fn settle(
         return Ok(result);
     }
     let mode = &season["modeDataDict"][facts.mode_id];
-    let difficulty = mode["modeDifficulty"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("无效的卫戍协议历史模式难度"))?;
+    let difficulty = mode["modeDifficulty"].as_str().or_internal("无效的卫戍协议历史模式难度")?;
     if difficulty == "TRAINING" {
         return Ok(result);
     }
@@ -384,10 +377,7 @@ fn score(
     let round = i64::from(facts.pass_round.min(14));
     let reward = season["baseRewardDataList"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["round"] == round)
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史回合奖励"))?;
+        .into_iter().flatten().find(|row| row["round"] == round).or_internal("卫戍协议缺少历史回合奖励")?;
     let mode_type = mode["modeType"].as_str().unwrap_or_default();
     let difficulty = mode["modeDifficulty"].as_str().unwrap_or_default();
     let mode_factor = if activity == "act1autochess"
@@ -408,7 +398,7 @@ fn score(
         let base = value
             .as_i64()
             .filter(|base| (0..=i64::from(i32::MAX)).contains(base))
-            .ok_or_else(|| RuleError::internal("无效的卫戍协议历史回合奖励"))?;
+            .or_internal("无效的卫戍协议历史回合奖励")?;
         Ok(base * mode_factor * difficulty_factor * band_factor / 1_000_000)
     };
     Ok((
@@ -421,8 +411,7 @@ fn percent(value: &Value) -> Result<i64, RuleError> {
     value
         .as_f64()
         .filter(|factor| (0.0..=10.0).contains(factor))
-        .map(|factor| (factor * 100.0).round() as i64)
-        .ok_or_else(|| RuleError::internal("无效的卫戍协议历史奖励倍率"))
+        .map(|factor| (factor * 100.0).round() as i64).or_internal("无效的卫戍协议历史奖励倍率")
 }
 
 fn advance_daily(
@@ -444,9 +433,7 @@ fn advance_daily(
         return Ok((0, 0));
     }
     let target = season["constData"]["dailyMissionParam"]
-        .as_i64()
-        .filter(|target| *target > 0)
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史每日防卫目标"))?;
+        .as_i64().filter(|target| *target > 0).or_internal("卫戍协议缺少历史每日防卫目标")?;
     let previous = mission["process"].as_i64().unwrap_or(0).clamp(0, target);
     let process = previous.saturating_add(amount).min(target);
     let claimed = process >= target;
@@ -505,15 +492,10 @@ pub fn claim_milestones(
     let (active, version) = data
         .reward_version(now)
         .filter(|_| data.is_legacy())
-        .filter(|(active, _)| *active == activity)
-        .ok_or_else(|| RuleError::bad_request("卫戍协议功勋兑换处未开放"))?;
+        .filter(|(active, _)| *active == activity).or_bad_request("卫戍协议功勋兑换处未开放")?;
     super::season::check_entry(state, active)?;
-    let season = data
-        .season(active, version)
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史赛季配置"))?;
-    let rows = season["milestoneList"]
-        .as_array()
-        .ok_or_else(|| RuleError::internal("卫戍协议缺少历史功勋奖励"))?;
+    let season = data.season(active, version).or_internal("卫戍协议缺少历史赛季配置")?;
+    let rows = season["milestoneList"].as_array().or_internal("卫戍协议缺少历史功勋奖励")?;
     let point = state
         .get_i64(&state_path(activity, &["milestone", "point"]))
         .unwrap_or(0);
@@ -526,9 +508,7 @@ pub fn claim_milestones(
     let mut rewards = Vec::new();
     let mut matched = milestone_id.is_none();
     for row in rows {
-        let id = row["milestoneId"]
-            .as_str()
-            .ok_or_else(|| RuleError::internal("卫戍协议缺少历史功勋奖励档位编号"))?;
+        let id = row["milestoneId"].as_str().or_internal("卫戍协议缺少历史功勋奖励档位编号")?;
         if milestone_id.is_some_and(|wanted| id != wanted)
             || row["availableTime"]
                 .as_i64()

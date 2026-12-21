@@ -32,8 +32,7 @@ good_lists! {
 }
 
 crate::bindings::player_commands! {
-    good_purchase_state(request: request::GetGoodPurchaseStateRequest) =>
-        player_ops::shop::ShopPurchaseState { good_id_map: request.good_id_map };
+    good_purchase_state(request::GetGoodPurchaseStateRequest => player_ops::shop::ShopPurchaseState { good_id_map });
     cash_purchase_result(_: request::ShopCashGoodPurchaseRequest) =>
         player_ops::shop::ShopCashPurchaseResult {};
     check_forbidden(_: request::PlayerSyncParam) =>
@@ -48,11 +47,6 @@ crate::bindings::player_commands! {
             classic: true,
             char_inst_ids: request.char_inst_id_list,
         };
-    use_voucher_skin(request: request::VoucherSkinUseRequest) =>
-        player_ops::shop::ShopUseVoucherSkin {
-            good_id: request.good_id,
-            skin_id: request.skin_id,
-            item_id: request.item_id,
-            inst_id: request.inst_id,
-        };
+    use_voucher_skin(request::VoucherSkinUseRequest =>
+        player_ops::shop::ShopUseVoucherSkin { good_id, skin_id, item_id, inst_id });
 }

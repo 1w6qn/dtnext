@@ -980,7 +980,7 @@ pub(in crate::rlv2) fn invite_available(
 ) -> bool {
     sami_modes::investigation(current).is_none()
         && super::super::sami_story::expansion_open(detail, 2, now)
-        && scrap::row(detail, "Enrolls", "rogue_3_enroll_2")
+        && detail.dict_record("Enrolls", "rogue_3_enroll_2")
             .and_then(|row| row.i64("EnrollTime"))
             .is_some_and(|release| super::super::sami_progress::has_clear_since(state, release))
         && !has_relic(current, "rogue_3_relic_boss_4a")

@@ -12,7 +12,7 @@ use dtnext_state::PlayerState;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use crate::reset::game_day_key;
@@ -267,23 +267,18 @@ pub fn synthesise(
     orche_id: &str,
 ) -> Result<String, RuleError> {
     let activity = ready(state, package, now, act_id)?;
-    if fragments.len() != 3 {
-        return Err(RuleError::bad_request("联结术式需要三枚情绪节符"));
-    }
+    RuleError::reject_if(fragments.len() != 3, "联结术式需要三枚情绪节符")?;
     let mut sorted = fragments.to_vec();
     sorted.sort_unstable();
     let recipe = activity
         .recipes
-        .values()
-        .find(|recipe| recipe.fragments == sorted)
-        .ok_or_else(|| RuleError::bad_request("未知的情绪节符组合"))?;
+        .values().find(|recipe| recipe.fragments == sorted).or_bad_request("未知的情绪节符组合")?;
     let product = if orche_id.is_empty() {
         &recipe.unarranged_product
     } else {
         recipe
             .products
-            .get(orche_id)
-            .ok_or_else(|| RuleError::bad_request("未知的欲念之途"))?
+            .get(orche_id).or_bad_request("未知的欲念之途")?
     };
     let mut costs = BTreeMap::<_, i64>::new();
     for fragment in fragments {
@@ -294,9 +289,7 @@ pub fn synthesise(
         let count = state
             .get_i64(&["activity", TYPE, act_id, "fragmentBag", fragment])
             .unwrap_or(0);
-        if count < cost {
-            return Err(RuleError::bad_request("情绪节符不足"));
-        }
+        RuleError::reject_if(count < cost, "情绪节符不足")?;
         balances.push((fragment, count - cost));
     }
     let history = state
@@ -349,9 +342,7 @@ pub fn start_major(
         return Ok(());
     }
     let next = next_major(state, &activity);
-    if next.is_empty() {
-        return Err(RuleError::bad_request("密令查访已全部完成"));
-    }
+    RuleError::reject_if(next.is_empty(), "密令查访已全部完成")?;
     if state
         .get_i64(&["activity", TYPE, act_id, "accessToken"])
         .unwrap_or(0)
@@ -375,8 +366,7 @@ pub fn commit_melody(
     let activity = ready(state, package, now, act_id)?;
     let investigation = activity
         .investigations
-        .get(npc_id)
-        .ok_or_else(|| RuleError::bad_request("未知的查访对象"))?;
+        .get(npc_id).or_bad_request("未知的查访对象")?;
     let board = ["activity", TYPE, act_id];
     let mut path = board.to_vec();
     let daily_visits = state.get(&["activity", TYPE, act_id, "dailyNPC", "slot"]);
@@ -389,9 +379,7 @@ pub fn commit_melody(
                     slots
                         .iter()
                         .find(|(_, visit)| visit["npc"].as_str() == Some(npc_id))
-                })
-                .map(|(slot, _)| slot.as_str())
-                .ok_or_else(|| RuleError::bad_request("查访对象不在今日名单"))?;
+                }).map(|(slot, _)| slot.as_str()).or_bad_request("查访对象不在今日名单")?;
             path.extend(["dailyNPC", "slot", slot]);
         }
         InvestigationKind::Major => {
@@ -414,16 +402,14 @@ pub fn commit_melody(
     let progress = state
         .get(&path)
         .filter(|row| row["npc"].as_str() == Some(npc_id) && row["hasRecv"] != true)
-        .ok_or_else(|| RuleError::bad_request("查访尚未开启或已经完成"))?;
+        .or_bad_request("查访尚未开启或已经完成")?;
     let bag = ["activity", TYPE, act_id, "melodyBag", melody_id];
     let owned = state.get_i64(&bag).unwrap_or(0);
     let melody = activity
         .products
-        .get(melody_id)
-        .filter(|_| owned > 0)
-        .ok_or_else(|| RuleError::bad_request("术法集谱中没有这份心扉之乐"))?;
+        .get(melody_id).filter(|_| owned > 0).or_bad_request("术法集谱中没有这份心扉之乐")?;
     let target =
-        answers::answer(npc_id).ok_or_else(|| RuleError::internal("循心觅迹查访答案缺失"))?;
+        answers::answer(npc_id).or_internal("循心觅迹查访答案缺失")?;
     let tries = progress["tryTimes"].as_i64().unwrap_or(0);
     let mut out = InvestOutcome {
         try_times: tries,

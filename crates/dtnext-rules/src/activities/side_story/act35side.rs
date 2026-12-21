@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::{Activity, Challenge, Milestone, ACTIVITY_TYPE};
 use course::{Course, Phase};
@@ -189,7 +189,7 @@ pub fn apply(
         return Ok(Outcome::Updated);
     }
 
-    let mut course = saved.ok_or_else(|| RuleError::bad_request("没有正在进行的铭刻课程"))?;
+    let mut course = saved.or_bad_request("没有正在进行的铭刻课程")?;
     let challenge = challenge(&activity, &course.id)?;
     if matches!(action, Action::Settle) {
         return settle(state, package, now, &activity, course).map(Outcome::Settled);
@@ -235,17 +235,13 @@ pub fn apply(
         }
         Action::BuySlot => {
             course.require(Phase::Buy)?;
-            if course.slot_cnt >= activity.max_slots {
-                return Err(RuleError::bad_request("操作台已达到槽位上限"));
-            }
+            RuleError::reject_if(course.slot_cnt >= activity.max_slots, "操作台已达到槽位上限")?;
             course.shop.buy_slot(&mut course.slot_cnt)?;
         }
         Action::ToProcess => {
             if !course.in_phase(Phase::Process) {
                 course.require(Phase::Buy)?;
-                if course.shop.free_card_cnt > 0 {
-                    return Err(RuleError::bad_request("请先用完免费工艺次数"));
-                }
+                RuleError::reject_if(course.shop.free_card_cnt > 0, "请先用完免费工艺次数")?;
                 course.state = Phase::Process as i64;
             }
         }
@@ -375,8 +371,7 @@ fn record(state: &mut PlayerState, activity_id: &str, challenge_id: &str) -> i64
 fn challenge<'a>(activity: &'a Activity, id: &str) -> Result<&'a Challenge, RuleError> {
     activity
         .challenges
-        .get(id)
-        .ok_or_else(|| RuleError::bad_request("未知的铭刻课程"))
+        .get(id).or_bad_request("未知的铭刻课程")
 }
 
 fn read_course(state: &mut PlayerState, activity_id: &str) -> Result<Option<Course>, RuleError> {
@@ -414,8 +409,7 @@ fn settle(
     let point_after = point_before
         .checked_add(point_stage)
         .and_then(|value| value.checked_add(point_round))
-        .filter(|&value| i32::try_from(value).is_ok())
-        .ok_or_else(|| RuleError::internal("宝石铭刻结课经验超过客户端字段范围"))?;
+        .filter(|&value| i32::try_from(value).is_ok()).or_internal("宝石铭刻结课经验超过客户端字段范围")?;
     if new_round > old_round {
         state.set_value(
             &["activity", ACTIVITY_TYPE, activity_id, "record", &course.id],

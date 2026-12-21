@@ -1,10 +1,11 @@
+use crate::RuleOptionExt;
 use super::*;
 use crate::ext::{ext_get, ext_set};
 
 const FAMILY: &str = "CHECKIN_VS";
 
 fn config<'a>(package: &'a Package, id: &str) -> Result<Record<'a>, RuleError> {
-    detail(package, "VersusCheckInData", id).ok_or_else(|| RuleError::bad_request("活动没有签到对决配置"))
+    detail(package, "VersusCheckInData", id).or_bad_request("活动没有签到对决配置")
 }
 
 fn counter(activity: &Map<String, Value>, key: &str) -> i64 {
@@ -77,8 +78,7 @@ pub(super) fn sign(
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, FAMILY)?;
     let choice = taste_choice
-        .filter(|choice| matches!(choice, 0..=2))
-        .ok_or_else(|| RuleError::bad_request("tasteChoice 必须为 0、1 或 2"))?;
+        .filter(|choice| matches!(choice, 0..=2)).or_bad_request("tasteChoice 必须为 0、1 或 2")?;
     refresh(state, package, now, id, totals)?;
     let config = config(package, id)?;
     let mut activity = activity_state(state, FAMILY, id)?;
@@ -86,13 +86,10 @@ pub(super) fn sign(
         return Ok(response_field("items", &[]));
     }
     let can_vote = activity["canVote"].as_bool() == Some(true);
-    if can_vote != (choice != 0) {
-        return Err(RuleError::bad_request("当前签到阶段不接受该助威选项"));
-    }
+    RuleError::reject_if(can_vote != (choice != 0), "当前签到阶段不接受该助威选项")?;
     let next = counter(&activity, "signedCnt") + 1;
     let row = dict_int_entry(config, "CheckInDict", next)
-        .and_then(|row| row.table("Value"))
-        .ok_or_else(|| RuleError::internal("签到对决档位无效"))?;
+        .and_then(|row| row.table("Value")).or_internal("签到对决档位无效")?;
     let mut rewards = rewards_from_record(package, row, "RewardList")?;
     if choice != 0 {
         let key = if choice == 1 {
@@ -129,8 +126,7 @@ pub(super) fn sign(
         };
         let reward = dict_int_entry(config, "TasteRewardDict", taste)
             .and_then(|entry| entry.table("Value"))
-            .and_then(|row| row.table("RewardItem"))
-            .ok_or_else(|| RuleError::internal("签到对决助威家具配置缺失"))?;
+            .and_then(|row| row.table("RewardItem")).or_internal("签到对决助威家具配置缺失")?;
         rewards.push(reward_from_record(package, reward)?);
         activity.insert("voteRewardState".into(), Value::from(2));
     }

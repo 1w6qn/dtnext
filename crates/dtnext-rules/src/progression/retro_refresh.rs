@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use std::sync::{Arc, Weak};
 
 use super::retro::RETRO_TRAIL_LIST;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const RETRO_TYPE: &str = "enum__Torappu_RetroType";
 const MAX_COIN: i64 = i32::MAX as i64;
@@ -39,19 +39,13 @@ struct Constants {
 
 impl Constants {
     fn load(pkg: &Package) -> Result<Self, RuleError> {
-        let root = pkg
-            .root_record(RETRO_TABLE, RETRO_ROOT_CLASS)
-            .ok_or_else(|| RuleError::internal("回溯内容缺少根记录"))?;
+        let root = pkg.root_record(RETRO_TABLE, RETRO_ROOT_CLASS).or_internal("回溯内容缺少根记录")?;
         let initial = content_count(root.i64("InitRetroCoin"), "InitRetroCoin")?;
         let per_week = content_count(root.i64("RetroCoinPerWeek"), "RetroCoinPerWeek")?;
-        let levels = root
-            .list("RetroCoinMaxOfLevels")
-            .ok_or_else(|| RuleError::internal("回溯内容缺少等级上限"))?;
+        let levels = root.list("RetroCoinMaxOfLevels").or_internal("回溯内容缺少等级上限")?;
         let mut caps = Vec::with_capacity(levels.len());
         for index in 0..levels.len() {
-            let level = levels
-                .table(index)
-                .ok_or_else(|| RuleError::internal("回溯等级上限记录损坏"))?;
+            let level = levels.table(index).or_internal("回溯等级上限记录损坏")?;
             // FlatBuffers 的默认 Key=0 可省略；不能用标量字典索引漏掉这一档。
             let key = level.i64("Key").unwrap_or(0);
             let cap = content_count(level.i64("Value"), "RetroCoinMaxOfLevels.Value")?;
@@ -91,9 +85,7 @@ fn content_count(value: Option<i64>, label: &str) -> Result<i64, RuleError> {
 }
 
 fn week(now: i64) -> Result<i64, RuleError> {
-    if now < 0 {
-        return Err(RuleError::bad_request("回溯刷新时间不能早于 Unix epoch"));
-    }
+    RuleError::reject_if(now < 0, "回溯刷新时间不能早于 Unix epoch")?;
     Ok(crate::reset::game_week_key(now))
 }
 
@@ -152,8 +144,7 @@ struct RetroActivity {
 
 impl RetroActivities {
     fn load(pkg: &Package) -> Result<Self, RuleError> {
-        let mut ids = pkg.keys(RETRO_TABLE, RETRO_ACT_LIST)
-            .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
+        let mut ids = pkg.keys(RETRO_TABLE, RETRO_ACT_LIST).or_internal("回溯内容缺少活动清单")?;
         ids.sort_unstable();
         let mut activities = Vec::with_capacity(ids.len());
         for id in ids {
@@ -256,9 +247,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     let stored_week = marker
         .get("refreshWeek")
         .map(|value| {
-            value
-                .as_i64()
-                .ok_or_else(|| RuleError::internal("回溯周刷新锚非法"))
+            value.as_i64().or_internal("回溯周刷新锚非法")
         })
         .transpose()?;
     if stored_week.is_some_and(|stored| stored > current_week) {
@@ -282,7 +271,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     let activities = pkg.cached_projection(|| RetroActivities::load(pkg));
     let RetroActivities(records) = activities.as_ref().as_ref().map_err(Clone::clone)?;
     for activity in records {
-        let activity = activity.as_ref().ok_or_else(|| RuleError::internal("回溯活动记录损坏"))?;
+        let activity = activity.as_ref().or_internal("回溯活动记录损坏")?;
         if activity.start < 0 {
             continue;
         }
@@ -304,7 +293,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
             .and_then(Value::as_bool) == Some(true)
         {
             let block = blocks.get_mut(id).and_then(Value::as_object_mut)
-                .ok_or_else(|| RuleError::internal("回溯存档结构损坏：retro.block.<retroId>"))?;
+                .or_internal("回溯存档结构损坏：retro.block.<retroId>")?;
             if stored_flag(block.get("open"), "retro.block.<retroId>.open")? != Some(true) {
                 block.insert("locked".into(), Value::Bool(false));
                 block.insert("open".into(), Value::Bool(true));
@@ -325,7 +314,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
             retro_changed = true;
         }
         let rewards = trails.get_mut(id).and_then(Value::as_object_mut)
-            .ok_or_else(|| RuleError::internal("回溯存档结构损坏：retro.trail.<retroId>"))?;
+            .or_internal("回溯存档结构损坏：retro.trail.<retroId>")?;
         for reward in reward_ids {
             if !rewards.contains_key(reward) {
                 rewards.insert(reward.clone(), Value::Bool(false));

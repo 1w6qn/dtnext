@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{catalog, field, stage_unlocked, Action, FAMILY, ID};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 const SQUAD_COUNT: usize = 6;
@@ -79,8 +79,7 @@ pub(super) fn edit(
         let index = args["index"]
             .as_u64()
             .and_then(|value| usize::try_from(value).ok())
-            .filter(|index| *index < SQUAD_COUNT)
-            .ok_or_else(|| RuleError::bad_request("多维合作编队编号无效"))?;
+            .filter(|index| *index < SQUAD_COUNT).or_bad_request("多维合作编队编号无效")?;
         if !squads[index].is_object() {
             squads[index] = defaults[index].clone();
         }

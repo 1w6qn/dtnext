@@ -1,4 +1,5 @@
 // 仅为新建满档模拟有限库存兑换。补充活动币与成功购买须同时生效。
+use crate::RuleOptionExt;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -130,8 +131,7 @@ fn remaining_exchange(
         }
         let count = limit - bought;
         let price = configured_price(good)?
-            .checked_mul(count)
-            .ok_or_else(|| RuleError::internal("Authored activity exchange cost overflow"))?;
+            .checked_mul(count).or_internal("Authored activity exchange cost overflow")?;
         return Ok(Some((count, price)));
     }
     let Some(id) = good["progressGoodId"].as_str() else {

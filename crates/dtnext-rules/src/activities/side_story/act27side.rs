@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::activities::shared::milestone;
 
 pub use event::stage_belongs;
@@ -236,9 +236,7 @@ pub fn apply(
         return Err(RuleError::bad_request("汐斯塔风情街当前未营业"));
     }
     let data = MarketData::load(package, id)?;
-    if !passed(state, data.entry_stage) {
-        return Err(RuleError::bad_request("请先完成 SL-ST-1"));
-    }
+    RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
     initialize(state, id, &data, now)?;
     let market = &mut load_market(state, id)?;
     let day_path = ["activity", TYPE, id, "day"];
@@ -272,9 +270,7 @@ pub fn apply(
             return Ok(None);
         }
         Action::Start => {
-            if !signed_in || day <= 0 {
-                return Err(RuleError::bad_request("请先开启营业日"));
-            }
+            RuleError::reject_if(!signed_in || day <= 0, "请先开启营业日")?;
             if matches!(
                 market.state,
                 Phase::Purchase | Phase::Sell | Phase::BeforeSettle
@@ -286,9 +282,7 @@ pub fn apply(
             let launch = data
                 .launches
                 .iter()
-                .rev()
-                .find(|launch| launch.available(state, now))
-                .ok_or_else(|| RuleError::internal("没有可营业的商品组"))?;
+                .rev().find(|launch| launch.available(state, now)).or_internal("没有可营业的商品组")?;
             let seed = market_seed(state, id, day, now);
             market.start(
                 &data.offer(launch.id)?,
@@ -304,9 +298,7 @@ pub fn apply(
         _ => {}
     }
 
-    let group = market
-        .group_id()
-        .ok_or_else(|| RuleError::bad_request("请先开始营业"))?;
+    let group = market.group_id().or_bad_request("请先开始营业")?;
     let offer = data.offer(group)?;
     let seed = state
         .get(&seed_path)
@@ -338,9 +330,7 @@ pub fn apply(
                     rewards: vec![supply_json()],
                 }));
             }
-            let profit = market
-                .settle(&offer)?
-                .ok_or_else(|| RuleError::bad_request("请先完成本日营业"))?;
+            let profit = market.settle(&offer)?.or_bad_request("请先完成本日营业")?;
             let previous = points(state, id);
             state.set_i64(
                 &["activity", TYPE, id, "milestone", "point"],
@@ -389,9 +379,7 @@ pub fn claim(
         return Err(RuleError::bad_request("风情街营业奖励当前未开放"));
     }
     let data = MarketData::load(package, id)?;
-    if !passed(state, data.entry_stage) {
-        return Err(RuleError::bad_request("请先完成 SL-ST-1"));
-    }
+    RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
     let points = points(state, id);
     let path = ["activity", TYPE, id, "milestone", "got"];
     let claimed = state

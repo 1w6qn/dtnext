@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{ID, STABLE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const FAMILY: &str = "ROGUELIKE";
 const ACTIVITY: &[&str] = &["activity", FAMILY, ID];
@@ -125,9 +125,7 @@ pub(super) fn refresh(
 
 pub(super) fn start(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     let last = state.get_i64(LAST_TS).unwrap_or_default();
-    if now < last.saturating_add(history().re_open_cool_down) {
-        return Err(RuleError::bad_request("请等待灰蕈迷境开局冷却结束"));
-    }
+    RuleError::reject_if(now < last.saturating_add(history().re_open_cool_down), "请等待灰蕈迷境开局冷却结束")?;
     state.set_i64(LAST_TS, now)?;
     Ok(())
 }
@@ -175,20 +173,16 @@ pub(super) fn settle(
 pub(super) fn upgrade(state: &mut PlayerState, buff_id: &str) -> Result<Value, RuleError> {
     let costs = history()
         .out_buff_costs
-        .get(buff_id)
-        .ok_or_else(|| RuleError::bad_request("灰蕈迷境强化项目不存在"))?;
+        .get(buff_id).or_bad_request("灰蕈迷境强化项目不存在")?;
     let level_path = [STABLE[0], STABLE[1], "outBuff", buff_id];
     let level = state.get_i64(&level_path).unwrap_or_default();
     let next_level = usize::try_from(level.saturating_add(1))
         .ok()
         .filter(|level| *level > 0)
-        .filter(|level| *level < costs.len())
-        .ok_or_else(|| RuleError::bad_request("灰蕈迷境强化已达最高等级或等级无效"))?;
+        .filter(|level| *level < costs.len()).or_bad_request("灰蕈迷境强化已达最高等级或等级无效")?;
     let cost = costs[next_level];
     let balance = state.get_i64(BUFF_TOKEN).unwrap_or_default();
-    if balance < cost {
-        return Err(RuleError::bad_request("灰蕈迷境蘑菇不足"));
-    }
+    RuleError::reject_if(balance < cost, "灰蕈迷境蘑菇不足")?;
 
     state.set_i64(&level_path, next_level as i64)?;
     state.set_i64(BUFF_TOKEN, balance - cost)?;
@@ -207,12 +201,8 @@ pub(super) fn claim(
     if let Some(mid) = mid {
         let milestone = table
             .milestone
-            .iter()
-            .find(|row| row.mile_stone_id == mid)
-            .ok_or_else(|| RuleError::bad_request("灰蕈迷境奖励档位不存在"))?;
-        if token < milestone.token_num {
-            return Err(RuleError::bad_request("灰蕈迷境蜜饼不足"));
-        }
+            .iter().find(|row| row.mile_stone_id == mid).or_bad_request("灰蕈迷境奖励档位不存在")?;
+        RuleError::reject_if(token < milestone.token_num, "灰蕈迷境蜜饼不足")?;
     }
 
     let mut items = Vec::new();

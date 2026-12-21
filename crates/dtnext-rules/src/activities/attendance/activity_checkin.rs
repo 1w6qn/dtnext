@@ -26,7 +26,7 @@ use crate::activities::shared::tables::{detail_entries, first_detail as detail};
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const MAX_CHECKIN_INDEX: i64 = 366;
 
@@ -40,10 +40,8 @@ fn require_string<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, Ru
 }
 
 fn checkin_index(index: Option<i64>) -> Result<i64, RuleError> {
-    let index = index.ok_or_else(|| RuleError::bad_request("index 必须是整数"))?;
-    if !(0..MAX_CHECKIN_INDEX).contains(&index) {
-        return Err(RuleError::bad_request("index 超出签到配置范围"));
-    }
+    let index = index.or_bad_request("index 必须是整数")?;
+    RuleError::reject_if(!(0..MAX_CHECKIN_INDEX).contains(&index), "index 超出签到配置范围")?;
     Ok(index)
 }
 
@@ -120,9 +118,7 @@ fn reward_list(
 ) -> Result<Vec<RewardBundle>, RuleError> {
     let mut rewards = Vec::with_capacity(list.len());
     for index in 0..list.len() {
-        let item = list
-            .table(index)
-            .ok_or_else(|| RuleError::internal("活动奖励列表包含无效条目"))?;
+        let item = list.table(index).or_internal("活动奖励列表包含无效条目")?;
         rewards.push(reward_from_record(package, item)?);
     }
     if rewards.is_empty() {
@@ -193,9 +189,7 @@ fn required_field<'a>(value: &'a Value, field: &str) -> Result<&'a Value, RuleEr
 }
 
 fn json_rewards(package: &Package, value: &Value) -> Result<Vec<RewardBundle>, RuleError> {
-    let rows = value
-        .as_array()
-        .ok_or_else(|| RuleError::internal("动态活动奖励不是列表"))?;
+    let rows = value.as_array().or_internal("动态活动奖励不是列表")?;
     if rows.is_empty() {
         return Err(RuleError::internal("动态活动奖励列表为空"));
     }
@@ -203,10 +197,7 @@ fn json_rewards(package: &Package, value: &Value) -> Result<Vec<RewardBundle>, R
 }
 
 fn json_reward(package: &Package, item: &Value) -> Result<RewardBundle, RuleError> {
-    let id = item["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("动态活动奖励缺少物品 ID"))?;
+    let id = item["id"].as_str().filter(|id| !id.is_empty()).or_internal("动态活动奖励缺少物品 ID")?;
     let count = item["count"]
         .as_i64()
         .filter(|count| *count > 0)
@@ -255,9 +246,7 @@ fn advance_history(
     let last = activity.get("lastTs").and_then(Value::as_i64).unwrap_or(0);
     let last_day = game_day_key(last);
     let today = game_day_key(now);
-    if last_day > today {
-        return Err(RuleError::bad_request("当前游戏日早于存档中的签到时间"));
-    }
+    RuleError::reject_if(last_day > today, "当前游戏日早于存档中的签到时间")?;
     if now <= end && today > last_day {
         if history.len() < max {
             history.push(Value::from(1));
@@ -326,18 +315,14 @@ fn dynamic_option<'a>(
         .filter_map(|row| row.table("Value"))
         .find(|value| value.i64("ShowDay").unwrap_or(0) == day && value.str("PreOption") == Some(previous));
     let Some(question) = question else {
-        if option.is_some() {
-            return Err(RuleError::bad_request("该档位没有可用的动态选项"));
-        }
+        RuleError::reject_if(option.is_some(), "该档位没有可用的动态选项")?;
         return Ok(None);
     };
-    let choices = question
-        .list("OptionList")
-        .ok_or_else(|| RuleError::internal("签到选项列表缺失"))?;
+    let choices = question.list("OptionList").or_internal("签到选项列表缺失")?;
     let option = option
         .or_else(|| (choices.len() == 1).then(|| choices.str(0)).flatten())
         .filter(|option| (0..choices.len()).any(|i| choices.str(i) == Some(*option)))
-        .ok_or_else(|| RuleError::bad_request("动态签到选项与已选路线不符"))?;
+        .or_bad_request("动态签到选项与已选路线不符")?;
     options.push(Value::from(option));
     Ok(Some((config, option.to_owned())))
 }
@@ -366,16 +351,14 @@ fn checkin_claim(
         _ => return Err(RuleError::bad_request("该签到档位尚未开放")),
     }
     let daily = dict_int_entry(config, "CheckInList", index)
-        .and_then(|row| row.table("Value"))
-        .ok_or_else(|| RuleError::bad_request("签到档位不存在"))?;
+        .and_then(|row| row.table("Value")).or_bad_request("签到档位不存在")?;
     let dynamic = dynamic_option(config, &mut activity, index, option)?;
     let rewards = if daily.bool("IsDynItem") == Some(true) {
-        let (dynamic, option) = dynamic.ok_or_else(|| RuleError::bad_request("该签到档位需要选择动态选项"))?;
+        let (dynamic, option) = dynamic.or_bad_request("该签到档位需要选择动态选项")?;
         let rows = dynamic.records("DynItemDict")
             .find_map(|row| {
                 row.str("Key")?.eq_ignore_ascii_case(&option).then(|| row.list("Value"))?
-            })
-            .ok_or_else(|| RuleError::internal("动态签到奖励配置缺失"))?;
+            }).or_internal("动态签到奖励配置缺失")?;
         reward_list(package, rows)?
     } else {
         rewards_from_record(package, daily, "ItemList")?
@@ -443,16 +426,12 @@ fn refresh_switch(
     now: i64,
     releases: Option<&BTreeMap<String, i64>>,
 ) -> Result<(), RuleError> {
-    let list = config
-        .list("Rewards")
-        .ok_or_else(|| RuleError::internal("开关签到奖励配置缺失"))?;
+    let list = config.list("Rewards").or_internal("开关签到奖励配置缺失")?;
     let mut activity = activity_state(state, "SWITCH_ONLY", id)?;
     let mut flags = state_object(activity.remove("rewards"), "开关签到奖励状态")?;
     for index in 0..list.len() {
         let reward_id = list
-            .table(index)
-            .and_then(|row| row.str("Key"))
-            .ok_or_else(|| RuleError::internal("开关签到奖励 ID 缺失"))?;
+            .table(index).and_then(|row| row.str("Key")).or_internal("开关签到奖励 ID 缺失")?;
         let old = activity.remove(reward_id).and_then(|value| value.as_i64());
         let flag = flags.entry(reward_id).or_insert(Value::Null);
         if flag.as_i64().is_none() {
@@ -484,8 +463,7 @@ fn switch_claim(
         .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有开关签到配置")))?;
     let list = config.list("Rewards")
         .and_then(|list| list.find_by_str("Key", reward_id))
-        .and_then(|row| row.list("Value"))
-        .ok_or_else(|| RuleError::bad_request("开关签到奖励不存在"))?;
+        .and_then(|row| row.list("Value")).or_bad_request("开关签到奖励不存在")?;
     let path = ["activity", "SWITCH_ONLY", id, "rewards", reward_id];
     refresh_switch(state, config, id, now, releases)?;
     match state.get_i64(&path) {
@@ -517,13 +495,12 @@ fn access_state(
         .get("dayCount")
         .and_then(Value::as_i64)
         .or_else(|| config["constData"]["dayCount"].as_i64())
-        .filter(|days| (1..=MAX_CHECKIN_INDEX).contains(days))
-        .ok_or_else(|| RuleError::internal("解锁日签天数配置无效"))?;
+        .filter(|days| (1..=MAX_CHECKIN_INDEX).contains(days)).or_internal("解锁日签天数配置无效")?;
     let mut activity = activity_state(state, "CHECKIN_ACCESS", id)?;
     let last = activity.entry("lastTs").or_insert(Value::from(0)).as_i64()
-        .ok_or_else(|| RuleError::internal("解锁日签上次签到时间无效"))?;
+        .or_internal("解锁日签上次签到时间无效")?;
     let count = activity.entry("rewardsCount").or_insert(Value::from(0)).as_i64()
-        .ok_or_else(|| RuleError::internal("解锁日签领奖次数无效"))?;
+        .or_internal("解锁日签领奖次数无效")?;
     let ready = now <= end && game_day_key(now) > game_day_key(last) && count < max;
     activity.insert("currentStatus".into(), Value::from(i64::from(ready)));
     Ok((activity, ready.then_some(count)))
@@ -812,7 +789,7 @@ pub fn claim(
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }
         OpenServerMilestone { levels } => {
-            let levels = levels.as_deref().ok_or_else(|| RuleError::bad_request("levels 必须是整数列表"))?;
+            let levels = levels.as_deref().or_bad_request("levels 必须是整数列表")?;
             let outcome = crate::open_server::v3::milestone_reward(state, package, now, levels)?;
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }

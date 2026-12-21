@@ -9,7 +9,7 @@ use dtnext_rules_core::{
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::{RuleError, act9d0, autochess, mission};
+use crate::{RuleError, RuleOptionExt, act9d0, autochess, mission};
 
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
@@ -88,8 +88,7 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Resu
             continue;
         }
         native_points = native_points
-            .checked_add(reward.count)
-            .ok_or_else(|| RuleError::internal("AutoChess activity point overflow"))?;
+            .checked_add(reward.count).or_internal("AutoChess activity point overflow")?;
         set_node(state, &meta, MISSION_STATE_ACTIVE, target, target)?;
         ids.push(meta.id);
     }

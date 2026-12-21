@@ -11,7 +11,7 @@ use crate::rlv2::map::rogue6::{
     position as template_position, rogue6_portal_templates, Rogue6Construction,
 };
 use dtnext_rules_core::random::{SeededRng, RandomSource};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -210,10 +210,7 @@ fn pick_template(
     rng: &mut SeededRng,
 ) -> Result<&'static Rogue6Construction, RuleError> {
     let candidates = rogue6_portal_templates(family as u8).collect::<Vec<_>>();
-    candidates
-        .get(random_index(rng, candidates.len()))
-        .copied()
-        .ok_or_else(|| RuleError::internal("黑潭构造模板缺失"))
+    candidates.get(random_index(rng, candidates.len())).copied().or_internal("黑潭构造模板缺失")
 }
 
 fn pick_variation(
@@ -239,7 +236,7 @@ fn pick_variation(
 }
 
 fn blind_spot_types(detail: &Record<'_>, zone_id: &str) -> Vec<i64> {
-    crate::rlv2::scrap::row(detail, "RollNodeData", zone_id)
+    detail.dict_record("RollNodeData", zone_id)
         .and_then(|row| row.list("Groups"))
         .map(|rows| {
             (0..rows.len())
@@ -577,16 +574,11 @@ pub(in crate::rlv2) fn enter(
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("黑潭仅适用于 rogue_6"));
     }
-    let (zone_id, family) = resolve_target(detail, choice)
-        .ok_or_else(|| RuleError::bad_request("该选项不是黑潭入口"))?;
-    if !(3000..3900).contains(&zone_key) {
-        return Err(RuleError::bad_request("黑潭区域索引无效"));
-    }
+    let (zone_id, family) = resolve_target(detail, choice).or_bad_request("该选项不是黑潭入口")?;
+    RuleError::reject_if(!(3000..3900).contains(&zone_key), "黑潭区域索引无效")?;
     let zone_key_str = zone_key.to_string();
     let module_key = zone_id.clone();
-    let grid = current
-        .pointer("/module/gridZone")
-        .ok_or_else(|| RuleError::bad_request("当前对局没有网格区域模块"))?;
+    let grid = current.pointer("/module/gridZone").or_bad_request("当前对局没有网格区域模块")?;
     if grid.get("zones").and_then(Value::as_object).is_none()
         || current
             .pointer("/map/zones")
@@ -595,9 +587,7 @@ pub(in crate::rlv2) fn enter(
     {
         return Err(RuleError::bad_request("当前网格区域数据无效"));
     }
-    if crate::ext::ext_get(state, PORTAL_PATH).is_some() {
-        return Err(RuleError::bad_request("当前已在黑潭中"));
-    }
+    RuleError::reject_if(crate::ext::ext_get(state, PORTAL_PATH).is_some(), "当前已在黑潭中")?;
     if grid.pointer(&format!("/zones/{module_key}")).is_some()
         || current
             .pointer(&format!("/map/zones/{zone_key_str}"))
@@ -606,33 +596,18 @@ pub(in crate::rlv2) fn enter(
         return Err(RuleError::bad_request("黑潭区域索引已占用"));
     }
 
-    let cursor = player
-        .pointer("/cursor")
-        .ok_or_else(|| RuleError::bad_request("当前玩家位置无效"))?;
-    let return_zone = cursor
-        .get("zone")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::bad_request("当前玩家区域无效"))?;
-    if !portal_family_available(family, return_zone) {
-        return Err(RuleError::bad_request("该乌托邦不会出现在当前层"));
-    }
-    let position = cursor
-        .get("position")
-        .ok_or_else(|| RuleError::bad_request("当前玩家位置无效"))?;
+    let cursor = player.pointer("/cursor").or_bad_request("当前玩家位置无效")?;
+    let return_zone = cursor.get("zone").and_then(Value::as_i64).or_bad_request("当前玩家区域无效")?;
+    RuleError::reject_if(!portal_family_available(family, return_zone), "该乌托邦不会出现在当前层")?;
+    let position = cursor.get("position").or_bad_request("当前玩家位置无效")?;
     let return_x = position
-        .get("x")
-        .and_then(Value::as_i64)
-        .filter(|value| *value >= 0)
-        .ok_or_else(|| RuleError::bad_request("当前玩家坐标无效"))?;
+        .get("x").and_then(Value::as_i64).filter(|value| *value >= 0).or_bad_request("当前玩家坐标无效")?;
     let return_y = position
         .get("y")
         .and_then(Value::as_i64)
-        .filter(|value| (0..100).contains(value))
-        .ok_or_else(|| RuleError::bad_request("当前玩家坐标无效"))?;
+        .filter(|value| (0..100).contains(value)).or_bad_request("当前玩家坐标无效")?;
     let return_node = return_x
-        .checked_mul(100)
-        .and_then(|value| value.checked_add(return_y))
-        .ok_or_else(|| RuleError::bad_request("当前玩家坐标溢出"))?;
+        .checked_mul(100).and_then(|value| value.checked_add(return_y)).or_bad_request("当前玩家坐标溢出")?;
     if current["map"]["zones"][return_zone.to_string()]["nodes"][return_node.to_string()]["type"].as_i64() != Some(PORTAL) {
         return Err(RuleError::bad_request("当前节点不是黑潭入口"));
     }
@@ -685,16 +660,14 @@ pub(in crate::rlv2) fn enter(
         dynamics::initialize_zone_dynamics(state, pkg, detail, &mut current_candidate, zone_key, (start_x, start_y), now, false)?;
     }
     let return_id = current["map"]["zones"][return_zone.to_string()]["id"].as_str()
-        .ok_or_else(|| RuleError::internal("黑潭返回区域缺少 ID"))?;
+        .or_internal("黑潭返回区域缺少 ID")?;
     if let Some(source_node) = current_candidate.pointer_mut(&format!(
         "/module/gridZone/zones/{return_id}/nodes/{return_node}"
     )) {
         source_node["state"] = json!(2);
     }
     let cursor = player_candidate
-        .pointer_mut("/cursor")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request("当前玩家位置无效"))?;
+        .pointer_mut("/cursor").and_then(Value::as_object_mut).or_bad_request("当前玩家位置无效")?;
     cursor.insert("zone".into(), json!(zone_key));
     cursor.insert("position".into(), json!({ "x": start_x, "y": start_y }));
     reveal_walkable_from_cursor(state, &mut current_candidate, &player_candidate["cursor"]);
@@ -754,22 +727,16 @@ pub(in crate::rlv2) fn leave(
     else {
         return Ok(false);
     };
-    let return_zone = portal
-        .get("returnZone")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::internal("黑潭返回区域缺失"))?;
+    let return_zone = portal.get("returnZone").and_then(Value::as_i64).or_internal("黑潭返回区域缺失")?;
     let return_node = portal
         .get("returnNode")
-        .and_then(Value::as_i64)
-        .filter(|value| *value >= 0)
-        .ok_or_else(|| RuleError::internal("黑潭返回节点无效"))?;
+        .and_then(Value::as_i64).filter(|value| *value >= 0).or_internal("黑潭返回节点无效")?;
     let return_step_remain = portal
         .get("returnStepRemain")
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let zone_key = zone.to_string();
-    let module_key = current["map"]["zones"][&zone_key]["id"].as_str()
-        .ok_or_else(|| RuleError::internal("黑潭区域缺少 ID"))?;
+    let module_key = current["map"]["zones"][&zone_key]["id"].as_str().or_internal("黑潭区域缺少 ID")?;
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();
 
@@ -788,9 +755,7 @@ pub(in crate::rlv2) fn leave(
     current_candidate["module"]["gridZone"]["stepRemain"] = json!(return_step_remain);
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
     let cursor = player_candidate
-        .pointer_mut("/cursor")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request("当前玩家位置无效"))?;
+        .pointer_mut("/cursor").and_then(Value::as_object_mut).or_bad_request("当前玩家位置无效")?;
     cursor.insert("zone".into(), json!(return_zone));
     cursor.insert(
         "position".into(),
@@ -825,15 +790,11 @@ pub(in crate::rlv2) fn leave(
 
 fn route_nodes(route: &Value) -> Result<Vec<String>, RuleError> {
     let nodes = route
-        .as_array()
-        .filter(|nodes| !nodes.is_empty() && nodes.len() <= 256)
-        .ok_or_else(|| RuleError::bad_request("网格路线无效"))?;
+        .as_array().filter(|nodes| !nodes.is_empty() && nodes.len() <= 256).or_bad_request("网格路线无效")?;
     nodes
         .iter()
         .map(|node| {
-            let id = node
-                .as_str()
-                .ok_or_else(|| RuleError::bad_request("网格节点索引无效"))?;
+            let id = node.as_str().or_bad_request("网格节点索引无效")?;
             if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
                 return Err(RuleError::bad_request("网格节点索引无效"));
             }
@@ -878,14 +839,14 @@ fn refresh_blind_spot(
         return Ok(());
     }
     let return_zone = crate::ext::ext_get_i64(state, &["rlv2", "run", "gridPortal", "returnZone"])
-        .ok_or_else(|| RuleError::internal("全知者盲区缺少返回层"))?;
+        .or_internal("全知者盲区缺少返回层")?;
     let stages = stage_ids(detail, return_zone);
     let step_path = ["rlv2", "run", "gridPortal", "steps"];
     let step = crate::ext::ext_get_i64(state, &step_path).unwrap_or(0).saturating_add(1);
     let mut rng = SeededRng::new(seed(now, "rogue_6", &format!("blind-spot|{}|{step}", plan.zone)));
-    let nodes = zone["nodes"].as_object_mut().ok_or_else(|| RuleError::internal("黑潭网格缺失"))?;
+    let nodes = zone["nodes"].as_object_mut().or_internal("黑潭网格缺失")?;
     let grid = module["gridZone"]["zones"][&plan.module_key]["nodes"]
-        .as_object_mut().ok_or_else(|| RuleError::internal("黑潭节点缺失"))?;
+        .as_object_mut().or_internal("黑潭节点缺失")?;
     for (id, cell) in nodes {
         let cell_state = &mut grid[id];
         let old_kind = node_kind(cell, cell_state).unwrap_or(EMPTY_GLADE);
@@ -1009,23 +970,18 @@ fn plan_vehicle(
     }
     let inst_id = active
         .get("instId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::bad_request("当前载具实例无效"))?;
+        .and_then(Value::as_str).filter(|id| !id.is_empty()).or_bad_request("当前载具实例无效")?;
     let item = current["module"]["scrap"]["inventory"]
-        .get(inst_id)
-        .ok_or_else(|| RuleError::bad_request("当前载具已不在零件箱中"))?;
+        .get(inst_id).or_bad_request("当前载具已不在零件箱中")?;
     let definition = item
         .get("id")
         .and_then(Value::as_str)
-        .and_then(|id| scrap::move_definition(pkg, id))
-        .ok_or_else(|| RuleError::bad_request("当前加工品不能用于移动"))?;
+        .and_then(|id| scrap::move_definition(pkg, id)).or_bad_request("当前加工品不能用于移动")?;
     let count = definition.i64("Count").unwrap_or(0);
     let used = item
         .get("useCnt")
         .and_then(Value::as_i64)
-        .filter(|used| (0..count).contains(used))
-        .ok_or_else(|| RuleError::bad_request("当前加工品没有可用次数"))?;
+        .filter(|used| (0..count).contains(used)).or_bad_request("当前加工品没有可用次数")?;
     let cost = definition.i64("Step").unwrap_or(0);
     if cost < 0 {
         return Err(RuleError::internal("加工品行动力配置无效"));
@@ -1040,21 +996,17 @@ fn plan_vehicle(
     let range_type = definition.i64("RangeType").unwrap_or_default();
     let offsets = match range_type {
         0 => {
-            let module = scrap::module_definition(pkg)
-                .ok_or_else(|| RuleError::internal("零件模块配置缺失"))?;
+            let module = scrap::module_definition(pkg).or_internal("零件模块配置缺失")?;
             let grids = definition
                 .str("Range")
-                .and_then(|id| scrap::row(&module, "MoveScrapRangeData", id))
-                .and_then(|range| range.list("Grids"))
-                .ok_or_else(|| RuleError::internal("加工品移动范围配置无效"))?;
+                .and_then(|id| module.dict_record("MoveScrapRangeData", id))
+                .and_then(|range| range.list("Grids")).or_internal("加工品移动范围配置无效")?;
             Some(grids)
         }
         1 | 2 => None, // FULL_MAP / FULL_ROW_COL
         _ => return Err(RuleError::internal("未知加工品移动范围")),
     };
-    let filters = definition
-        .list("Node")
-        .ok_or_else(|| RuleError::internal("加工品落点类型配置缺失"))?;
+    let filters = definition.list("Node").or_internal("加工品落点类型配置缺失")?;
     let origin_x = position["x"].as_i64().expect("validated grid position");
     let origin_y = position["y"].as_i64().expect("validated grid position");
     let available = |id: &str, node: &Value| {
@@ -1101,9 +1053,7 @@ fn plan_vehicle(
             .filter(|(id, node)| available(id, node))
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        if candidates.is_empty() {
-            return Err(RuleError::bad_request("当前加工品没有可到达的节点"));
-        }
+        RuleError::reject_if(candidates.is_empty(), "当前加工品没有可到达的节点")?;
         candidates.sort_unstable();
         let mut rng = SeededRng::new(seed(
             now,
@@ -1118,9 +1068,7 @@ fn plan_vehicle(
             [start, id] if start == origin => id,
             _ => return Err(RuleError::bad_request("加工品移动只能选择一个落点")),
         };
-        if !available(id, &map_nodes[id]) {
-            return Err(RuleError::bad_request("目标不在加工品的可移动范围内"));
-        }
+        RuleError::reject_if(!available(id, &map_nodes[id]), "目标不在加工品的可移动范围内")?;
         id.clone()
     };
     Ok(Some(VehicleMove {
@@ -1142,50 +1090,31 @@ fn prepare_route(
     route: &Value,
 ) -> Result<MovePlan, RuleError> {
     let ids = route_nodes(route)?;
-    let player = current
-        .get("player")
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    let player = current.get("player").or_bad_request("当前没有进行中的集成战略对局")?;
     if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") || has_pending(player) {
         return Err(RuleError::bad_request("当前不处于网格移动状态"));
     }
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }
-    if scrap::overloaded(current) {
-        return Err(RuleError::bad_request("零件箱超载，无法移动"));
-    }
+    RuleError::reject_if(scrap::overloaded(current), "零件箱超载，无法移动")?;
     let zone = player
         .pointer("/cursor/zone")
-        .and_then(Value::as_i64)
-        .filter(|zone| *zone > 0)
-        .ok_or_else(|| RuleError::bad_request("当前区域无效"))?;
-    let position = player
-        .pointer("/cursor/position")
-        .ok_or_else(|| RuleError::bad_request("当前网格位置无效"))?;
-    let origin = node_index(position)
-        .ok_or_else(|| RuleError::bad_request("当前网格位置无效"))?
+        .and_then(Value::as_i64).filter(|zone| *zone > 0).or_bad_request("当前区域无效")?;
+    let position = player.pointer("/cursor/position").or_bad_request("当前网格位置无效")?;
+    let origin = node_index(position).or_bad_request("当前网格位置无效")?
         .to_string();
     let zones = current
-        .pointer("/map/zones")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前网格地图不存在"))?;
+        .pointer("/map/zones").and_then(Value::as_object).or_bad_request("当前网格地图不存在")?;
     let map_key = zone.to_string();
-    let zone_map = zones
-        .get(&map_key)
-        .ok_or_else(|| RuleError::bad_request("当前网格地图不存在"))?;
-    let module_key = zone_map["id"].as_str()
-        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?.to_owned();
+    let zone_map = zones.get(&map_key).or_bad_request("当前网格地图不存在")?;
+    let module_key = zone_map["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
     let module_zone = current
-        .pointer(&format!("/module/gridZone/zones/{module_key}"))
-        .ok_or_else(|| RuleError::bad_request("当前网格节点状态不存在"))?;
+        .pointer(&format!("/module/gridZone/zones/{module_key}")).or_bad_request("当前网格节点状态不存在")?;
     let grid_nodes = module_zone
-        .pointer("/nodes")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前网格节点状态无效"))?;
+        .pointer("/nodes").and_then(Value::as_object).or_bad_request("当前网格节点状态无效")?;
     let map_nodes = zone_map
-        .pointer("/nodes")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前网格地图节点无效"))?;
+        .pointer("/nodes").and_then(Value::as_object).or_bad_request("当前网格地图节点无效")?;
     let occupied = dynamics::bandits(state, &map_key);
     if !map_nodes
         .get(&origin)
@@ -1195,19 +1124,15 @@ fn prepare_route(
         return Err(RuleError::bad_request("当前网格节点不存在"));
     }
     for id in &ids {
-        let map_node = map_nodes
-            .get(id)
-            .ok_or_else(|| RuleError::bad_request("路线包含不存在的网格节点"))?;
+        let map_node = map_nodes.get(id).or_bad_request("路线包含不存在的网格节点")?;
         if !grid_nodes.get(id).is_some_and(Value::is_object) || !has_node_index(id, map_node) {
             return Err(RuleError::bad_request("路线包含无效网格节点"));
         }
     }
     let requested = ids.last().expect("validated grid route");
     let requested_kind = node_kind(&map_nodes[requested], &grid_nodes[requested])
-        .ok_or_else(|| RuleError::bad_request("目标网格节点类型无效"))?;
-    if !can_land(&grid_nodes[requested], requested_kind) {
-        return Err(RuleError::bad_request("不能再次进入已解决的网格节点"));
-    }
+        .or_bad_request("目标网格节点类型无效")?;
+    RuleError::reject_if(!can_land(&grid_nodes[requested], requested_kind), "不能再次进入已解决的网格节点")?;
 
     let mut vehicle = plan_vehicle(
         pkg, current, now, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
@@ -1220,9 +1145,7 @@ fn prepare_route(
         (ids, cost)
     };
     let last = route.last().expect("validated grid route");
-    let map_node = map_nodes
-        .get(last)
-        .ok_or_else(|| RuleError::internal("移动计划的落点不在网格地图中"))?;
+    let map_node = map_nodes.get(last).or_internal("移动计划的落点不在网格地图中")?;
     let grid_node = &grid_nodes[last];
     let resident_stage = occupied.get(last);
     if resident_stage.is_some() {
@@ -1233,8 +1156,7 @@ fn prepare_route(
     let base_kind = vehicle
         .as_ref()
         .and_then(|vehicle| vehicle.change_kind)
-        .or_else(|| node_kind(map_node, grid_node))
-        .ok_or_else(|| RuleError::bad_request("目标网格节点类型无效"))?;
+        .or_else(|| node_kind(map_node, grid_node)).or_bad_request("目标网格节点类型无效")?;
     if vehicle.as_ref().is_some_and(|move_| move_.change_kind.is_some())
         && crate::rlv2::blackstream_mechanics::active_weather(current, zone).is_eye(last)
     {
@@ -1245,9 +1167,7 @@ fn prepare_route(
     } else {
         base_kind
     };
-    if last == &origin && kind != EMPTY_GLADE {
-        return Err(RuleError::bad_request("已经在该节点"));
-    }
+    RuleError::reject_if(last == &origin && kind != EMPTY_GLADE, "已经在该节点")?;
     let tunnel_exit = if kind == TUNNEL {
         dynamics::tunnel_exit(map_nodes, grid_nodes, last)
     } else {
@@ -1269,9 +1189,7 @@ fn prepare_route(
     };
     let remaining_ap = current
         .pointer("/module/gridZone/stepRemain")
-        .and_then(Value::as_i64)
-        .filter(|ap| cost >= 0 && *ap >= cost)
-        .ok_or_else(|| RuleError::bad_request("网格行动力不足"))?
+        .and_then(Value::as_i64).filter(|ap| cost >= 0 && *ap >= cost).or_bad_request("网格行动力不足")?
         - cost;
     Ok(MovePlan {
         route,
@@ -1319,9 +1237,7 @@ fn validate_walk(
     for (index, id) in route.iter().enumerate() {
         let target = &map_nodes[id]["pos"];
         if id == previous {
-            if route.len() != 1 {
-                return Err(RuleError::bad_request("网格路线包含重复空步"));
-            }
+            RuleError::reject_if(route.len() != 1, "网格路线包含重复空步")?;
         } else if !map_nodes[previous]
             .get("next")
             .and_then(Value::as_array)
@@ -1331,12 +1247,8 @@ fn validate_walk(
         }
         let grid_node = &grid_nodes[id];
         if index + 1 < route.len() {
-            if occupied.contains_key(id) {
-                return Err(RuleError::bad_request("不能越过流窜居民占领的节点"));
-            }
-            if !walk_through(&map_nodes[id], grid_node) {
-                return Err(RuleError::bad_request("网格路线经过尚未解锁的节点"));
-            }
+            RuleError::reject_if(occupied.contains_key(id), "不能越过流窜居民占领的节点")?;
+            RuleError::reject_if(!walk_through(&map_nodes[id], grid_node), "网格路线经过尚未解锁的节点")?;
         }
         previous = id;
     }
@@ -1435,16 +1347,11 @@ fn enable_temporary_edge(
     state: &mut PlayerState,
     plan: &MovePlan,
 ) -> Result<TemporaryEdge, RuleError> {
-    let mut map = state
-        .get(&["rlv2", "current", "map"])
-        .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
+    let mut map = state.get(&["rlv2", "current", "map"]).or_bad_request("当前地图缺失")?;
     let nodes = map
         .pointer_mut(&format!("/zones/{}/nodes", plan.map_key))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request("当前网格地图节点无效"))?;
-    let target = nodes
-        .get_mut(plan.destination_id())
-        .ok_or_else(|| RuleError::bad_request("目标网格节点不存在"))?;
+        .and_then(Value::as_object_mut).or_bad_request("当前网格地图节点无效")?;
+    let target = nodes.get_mut(plan.destination_id()).or_bad_request("目标网格节点不存在")?;
     let covered_stage = target.get("stage").cloned();
     // 通用终点处理读取地图投影；网格实时节点类型和关卡才是本次落点依据。
     target["type"] = json!(plan.kind);
@@ -1460,9 +1367,7 @@ fn enable_temporary_edge(
             target.remove("stage");
         }
     }
-    let from = nodes
-        .get_mut(&plan.origin)
-        .ok_or_else(|| RuleError::bad_request("当前网格节点不存在"))?;
+    let from = nodes.get_mut(&plan.origin).or_bad_request("当前网格节点不存在")?;
     let original = from.get("next").cloned().unwrap_or_else(|| json!([]));
     // 此边只供通用终点处理读取，实际移动已在计划里校验过。
     from["next"] = json!([plan.destination]);
@@ -1483,10 +1388,7 @@ fn finish_grid_route(
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前对局状态缺失"));
     };
-    let mut map = current
-        .get("map")
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
+    let mut map = current.get("map").cloned().or_bad_request("当前地图缺失")?;
     let map_key = &plan.map_key;
     let module_key = &plan.module_key;
     let zone = plan.zone;
@@ -1498,7 +1400,7 @@ fn finish_grid_route(
     if let Some(temporary) = temporary {
         let node = map
             .pointer_mut(&format!("/zones/{map_key}/nodes/{}", plan.origin))
-            .ok_or_else(|| RuleError::internal("移动后原网格节点缺失"))?;
+            .or_internal("移动后原网格节点缺失")?;
         node["next"] = temporary.next;
         if plan.wandering_resident {
             let target = &mut map["zones"][map_key]["nodes"][last];
@@ -1657,7 +1559,7 @@ fn finish_grid_route(
         )?;
         if !ordinary_zone {
             let detail = pkg.record(crate::rlv2::RLV2_TABLE, crate::rlv2::RLV2_DETAILS, "rogue_6")
-                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+                .or_internal("黑流树海主题缺失")?;
             refresh_blind_spot(state, &detail, plan, &mut map, &mut current["module"], now, &mut changed)?;
         }
     }
@@ -1744,7 +1646,7 @@ fn finish_grid_route(
                 crate::rlv2::RLV2_DETAILS,
                 "rogue_6",
             )
-            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            .or_internal("黑流树海主题缺失")?;
         super::super::shop::sync_rl06_merchant_shelf(pkg, &detail, &current, shop);
         super::super::shop::sync_rl06_scrap_recycle(shop, &current, &detail);
         super::super::shop::project_rl06_shelf(&mut current, map_key, last, shop);
@@ -1827,9 +1729,7 @@ fn execute_route(
     route: &Value,
     terminal: Terminal<'_>,
 ) -> Result<Vec<Value>, RuleError> {
-    let current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前对局状态缺失"))?;
+    let current = state.get(&["rlv2", "current"]).or_bad_request("当前对局状态缺失")?;
     let plan = prepare_route(state, pkg, &current, now, route)?;
     terminal.validate(&plan)?;
 
@@ -1878,7 +1778,7 @@ fn execute_route(
                     &plan.destination,
                 )?;
                 let mut battle = crate::ext::ext_get(&mut candidate, &["rlv2", "battle"])
-                    .ok_or_else(|| RuleError::internal("网格战斗启动后缺少战斗状态"))?;
+                    .or_internal("网格战斗启动后缺少战斗状态")?;
                 battle["battleId"] = json!(battle_id);
                 crate::ext::ext_set(&mut candidate, &["rlv2", "battle"], battle)?;
                 super::super::mercenary::record_squad(&mut candidate, squad)?;
@@ -1950,16 +1850,12 @@ fn reopen_current_merchant(
     else {
         return Ok(None);
     };
-    if scrap::overloaded(&current) {
-        return Err(RuleError::bad_request("零件箱超载，无法移动"));
-    }
+    RuleError::reject_if(scrap::overloaded(&current), "零件箱超载，无法移动")?;
     let remaining = current["module"]["gridZone"]["stepRemain"]
-        .as_i64()
-        .filter(|&remain| remain > 0)
-        .ok_or_else(|| RuleError::bad_request("网格行动力不足"))?;
+        .as_i64().filter(|&remain| remain > 0).or_bad_request("网格行动力不足")?;
     let detail = pkg
         .record(super::super::RLV2_TABLE, super::super::RLV2_DETAILS, "rogue_6")
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        .or_internal("黑流树海主题缺失")?;
 
     let mut candidate = state.fork();
     let event = super::super::next_event_index(&mut candidate)?;
@@ -2022,29 +1918,20 @@ pub fn empty_step(
     pkg: &Package,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
-    let mut player = current
-        .get("player")
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("当前玩家状态缺失"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut player = current.get("player").cloned().or_bad_request("当前玩家状态缺失")?;
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }
     if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") || has_pending(&player) {
         return Err(RuleError::bad_request("当前不能消耗网格空步"));
     }
-    if scrap::overloaded(&current) {
-        return Err(RuleError::bad_request("零件箱超载，无法消耗网格空步"));
-    }
+    RuleError::reject_if(scrap::overloaded(&current), "零件箱超载，无法消耗网格空步")?;
     let remain = current
         .pointer("/module/gridZone/stepRemain")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if remain <= 0 {
-        return Err(RuleError::bad_request("网格行动力不足"));
-    }
+    RuleError::reject_if(remain <= 0, "网格行动力不足")?;
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
     let mut candidate = state.fork();
     super::super::run_counter_add(&mut candidate, &["emptySteps"], 1);
@@ -2065,13 +1952,8 @@ pub fn read_step_zero(
     pkg: &Package,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
-    let player = current
-        .get("player")
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("当前玩家状态缺失"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    let player = current.get("player").cloned().or_bad_request("当前玩家状态缺失")?;
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }

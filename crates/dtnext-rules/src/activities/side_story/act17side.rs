@@ -18,7 +18,7 @@ use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL: &str = "act17side";
 pub(crate) const REISSUE: &str = "act17sre";
@@ -367,9 +367,7 @@ fn mirror_node_ready(
 fn place_zone<'a>(group: &Group<'a>, place: &str) -> Result<&'a str, RuleError> {
     group
         .places
-        .get(place)
-        .and_then(|row| row.str("ZoneId"))
-        .ok_or_else(|| RuleError::bad_request("愚人号地点不存在"))
+        .get(place).and_then(|row| row.str("ZoneId")).or_bad_request("愚人号地点不存在")
 }
 
 fn require_node(
@@ -384,9 +382,7 @@ fn require_node(
     let row = group
         .nodes
         .get(node)
-        .copied()
-        .filter(|row| row.str("PlaceId") == Some(place))
-        .ok_or_else(|| RuleError::bad_request("愚人号节点与地点不匹配"))?;
+        .copied().filter(|row| row.str("PlaceId") == Some(place)).or_bad_request("愚人号节点与地点不匹配")?;
     if !zone_ready(state, group, package, now, zone)
         || step(state, "places", place) != DONE
         || !node_unlockable(state, group, node, row)
@@ -649,15 +645,10 @@ fn select_choice(
 ) -> Result<(), RuleError> {
     let row = *group
         .choices
-        .get(node)
-        .ok_or_else(|| RuleError::bad_request("愚人号抉择不存在"))?;
+        .get(node).or_bad_request("愚人号抉择不存在")?;
     let options: Vec<_> = options(row).collect();
-    let option = options
-        .get(index)
-        .ok_or_else(|| RuleError::bad_request("愚人号抉择选项不存在"))?;
-    if !choice_open(state, *option) {
-        return Err(RuleError::bad_request("愚人号抉择选项尚未解锁"));
-    }
+    let option = options.get(index).or_bad_request("愚人号抉择选项不存在")?;
+    RuleError::reject_if(!choice_open(state, *option), "愚人号抉择选项尚未解锁")?;
     let mut selection = choice_status(state, node);
     selection.resize(options.len(), json!(AVAILABLE));
     if selection[index].as_i64() == Some(DONE) {
@@ -686,9 +677,7 @@ fn read_event(
     node: Option<&str>,
     event: &str,
 ) -> Result<(), RuleError> {
-    if !group.events.contains_key(event) {
-        return Err(RuleError::bad_request("愚人号事件不存在"));
-    }
+    RuleError::reject_if(!group.events.contains_key(event), "愚人号事件不存在")?;
     if step(state, "events", event) >= READ {
         return Ok(());
     }
@@ -794,20 +783,16 @@ fn open_treasure(
     node: &str,
     treasure: &str,
 ) -> Result<Vec<Value>, RuleError> {
-    let row = *group.treasures.get(node)
-        .ok_or_else(|| RuleError::bad_request("愚人号宝箱与节点不匹配"))?;
+    let row = *group.treasures.get(node).or_bad_request("愚人号宝箱与节点不匹配")?;
     let treasure = Treasure::from_row(group.id, row)
-        .filter(|entry| entry.id == treasure)
-        .ok_or_else(|| RuleError::bad_request("愚人号宝箱与节点不匹配"))?;
+        .filter(|entry| entry.id == treasure).or_bad_request("愚人号宝箱与节点不匹配")?;
     if group.nodes.get(node).and_then(|row| row.str("PlaceId")) != Some(place) {
         return Err(RuleError::bad_request("愚人号宝箱与地点不匹配"));
     }
     if treasure.opened(state) {
         return Ok(Vec::new());
     }
-    if !missions_ready(state, package, group, row) {
-        return Err(RuleError::bad_request("愚人号宝箱任务尚未完成"));
-    }
+    RuleError::reject_if(!missions_ready(state, package, group, row), "愚人号宝箱任务尚未完成")?;
     if matches!(group.source, Source::Activity { end, .. } if now > end) {
         if step(state, "places", place) != DONE || step(state, "nodes", node) < AVAILABLE {
             return Err(RuleError::bad_request("愚人号宝箱尚未发现"));
@@ -817,9 +802,7 @@ fn open_treasure(
     }
     let mut rewards = Vec::new();
     if matches!(group.source, Source::Activity { .. }) {
-        let list = row
-            .list("RewardList")
-            .ok_or_else(|| RuleError::internal("愚人号宝箱缺少奖励"))?;
+        let list = row.list("RewardList").or_internal("愚人号宝箱缺少奖励")?;
         rewards = RewardBundle::from_list(package, list)
             .iter()
             .flat_map(|reward| convert_repeat_reward(state, package, group.id, reward))
@@ -841,7 +824,7 @@ pub fn apply(
     group_id: &str,
     action: Action,
 ) -> Result<Outcome, RuleError> {
-    let group = Group::load(package, group_id)?.ok_or_else(|| RuleError::bad_request("愚人号入口不存在"))?;
+    let group = Group::load(package, group_id)?.or_bad_request("愚人号入口不存在")?;
     let claiming = matches!(action, Action::Treasure { .. });
     let advances_medals = matches!(
         action,
@@ -909,7 +892,7 @@ pub fn apply(
                 .tech_nodes
                 .get(node.as_str())
                 .filter(|row| row.str("TechTreeId") == Some(tech.as_str()))
-                .ok_or_else(|| RuleError::bad_request("小帮手组件与节点不匹配"))?;
+                .or_bad_request("小帮手组件与节点不匹配")?;
             if step(state, "events", group.tech_tree_unlock_event) < READ
                 || !missions_ready(state, package, &group, row)
             {
@@ -930,18 +913,13 @@ pub fn apply(
         Action::ActivateTech { tech } => {
             let row = group
                 .tech_trees
-                .get(tech.as_str())
-                .ok_or_else(|| RuleError::bad_request("小帮手组件不存在"))?;
+                .get(tech.as_str()).or_bad_request("小帮手组件不存在")?;
             let progress = state
                 .get_i64(&[SAVE, "techTrees", &tech, "state"])
                 .unwrap_or_default();
-            if progress < AVAILABLE {
-                return Err(RuleError::bad_request("小帮手组件尚未解锁"));
-            }
+            RuleError::reject_if(progress < AVAILABLE, "小帮手组件尚未解锁")?;
             if progress == AVAILABLE {
-                let branch = row
-                    .str("DefaultBranchId")
-                    .ok_or_else(|| RuleError::internal("小帮手缺少默认配置"))?;
+                let branch = row.str("DefaultBranchId").or_internal("小帮手缺少默认配置")?;
                 state.set_value(
                     &[SAVE, "techTrees", &tech],
                     json!({"state": DONE, "branch": branch}),

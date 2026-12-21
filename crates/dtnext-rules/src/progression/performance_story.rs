@@ -53,9 +53,7 @@ pub fn start_story(
     story_id: &str,
 ) -> Result<bool, RuleError> {
     let id = story_id.trim();
-    if id.is_empty() {
-        return Err(RuleError::bad_request("未知演出剧情：(空)"));
-    }
+    RuleError::reject_if(id.is_empty(), "未知演出剧情：(空)")?;
     if !performance_story_ids(package)
         .iter()
         .any(|known| known == id)

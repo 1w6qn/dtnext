@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::economy::Economy;
 use super::effects::{EffectContext, EffectState};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const SLUG_TRAINING: &str = "enemyeffect_5_1";
 // 规程联合轮选首席按 PRTS 的 30 秒计，模式表只提供后续席位的时长。
@@ -80,9 +80,7 @@ pub struct BountyEffect {
 impl SpecialPreparation {
     pub(super) fn pick_seconds(season: &Value, mode_id: &str) -> Result<i64, RuleError> {
         season["modeDataDict"][mode_id]["specialPhaseTime"]
-            .as_i64()
-            .filter(|duration| *duration > 0)
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议机变时限"))
+            .as_i64().filter(|duration| *duration > 0).or_internal("缺少卫戍协议机变时限")
     }
 
     pub(super) fn round_robin(season: &Value, id: &str) -> bool {
@@ -232,18 +230,13 @@ impl SpecialPreparation {
         effects: Option<&mut EffectState>,
         slot_id: u8,
     ) -> Result<Option<BountyEffect>, RuleError> {
-        if self.curr_queue_index != 0 {
-            return Err(RuleError::bad_request("卫戍协议机变选择已结束"));
-        }
+        RuleError::reject_if(self.curr_queue_index != 0, "卫戍协议机变选择已结束")?;
         let choice_player = self
             .players_queue
-            .first_mut()
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议机变席位"))?;
+            .first_mut().or_internal("缺少卫戍协议机变席位")?;
         let option = self
             .options
-            .iter()
-            .find(|option| option.slot_id == slot_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议机变选项不存在"))?;
+            .iter().find(|option| option.slot_id == slot_id).or_bad_request("卫戍协议机变选项不存在")?;
         let season = context.season;
         let id = &option.unit_id;
         let bounty = if !season["trapChessDataDict"][id].is_null() {
@@ -420,18 +413,16 @@ pub(super) fn apply_tactic(
     let (season, mode_id) = (context.season, context.mode_id);
     let rows = &season["effectBuffInfoDataDict"][id];
     if let Some(tactic) = BattleTactic::read(rows) {
-        effects.ok_or_else(|| RuleError::internal("缺少卫戍协议战斗战术状态"))?
+        effects.or_internal("缺少卫戍协议战斗战术状态")?
             .battle_tactics.insert(id.to_owned(), tactic);
         return Ok(());
     }
     let tactic = &rows[0];
-    let count = board_integer(tactic, "count")
-        .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
+    let count = board_integer(tactic, "count").or_internal("无效的卫戍协议战术决策数值")?;
     match tactic["key"].as_str() {
         Some("single_special_choice_gain_bond_chess") if count > 0 => {
-            let bond = recruit_bond(tactic)
-                .ok_or_else(|| RuleError::internal("缺少卫戍协议驰援盟约"))?;
-            effects.ok_or_else(|| RuleError::internal("缺少卫戍协议驰援效果状态"))?
+            let bond = recruit_bond(tactic).or_internal("缺少卫戍协议驰援盟约")?;
+            effects.or_internal("缺少卫戍协议驰援效果状态")?
                 .grant_reinforcements(context, economy, bond, count)
         }
         Some("single_special_choice_gloden_char_chess") => {
@@ -443,9 +434,8 @@ pub(super) fn apply_tactic(
             Ok(())
         }
         Some("global_special_choice_gain_equip") => {
-            let effects = effects.ok_or_else(|| RuleError::internal("缺少卫戍协议列装效果状态"))?;
-            let mut pool = tactic_equipment(season, tactic)
-                .ok_or_else(|| RuleError::internal("未知的卫戍协议列装装备池"))?;
+            let effects = effects.or_internal("缺少卫戍协议列装效果状态")?;
+            let mut pool = tactic_equipment(season, tactic).or_internal("未知的卫戍协议列装装备池")?;
             pool.sort_unstable();
             for _ in 0..count {
                 let Some(index) = economy.sample_equipment(season, pool.iter().copied(), false) else {
@@ -462,8 +452,7 @@ pub(super) fn apply_tactic(
             economy.grant_free_refreshes(count.min((i32::from(i8::MAX) - economy.free_refresh_cnt).max(0)))
         }
         Some("global_special_choice_bond_addlayer") => {
-            let ids = tactic_bonds(tactic)
-                .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?;
+            let ids = tactic_bonds(tactic).or_internal("缺少卫戍协议战术决策盟约")?;
             economy.grant_bond_layers(context.data, season, mode_id, ids, count)?;
             if let Some(effects) = effects {
                 effects.settle_shop_bonds(context, economy)?;

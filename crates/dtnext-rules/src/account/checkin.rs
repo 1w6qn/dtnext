@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
 pub const CHECKIN_ROOT_CLASS: &str = "clz_Torappu_CheckInTable";
@@ -94,16 +94,12 @@ pub(crate) fn subscription_rewards(
     if start <= 0 || end <= 0 || now < start || now > end {
         return Ok(Vec::new());
     }
-    let root = package
-        .root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS)
-        .ok_or_else(|| RuleError::internal("签到内容缺少月卡配置"))?;
-    let current_id = root
-        .str("CurrentMonthlySubId")
-        .ok_or_else(|| RuleError::internal("签到内容缺少当前月卡档位"))?;
+    let root = package.root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS).or_internal("签到内容缺少月卡配置")?;
+    let current_id = root.str("CurrentMonthlySubId").or_internal("签到内容缺少当前月卡档位")?;
     // 过期内容包不能回退到最后一档，否则仍会发出月卡奖励。
     let groups = package
         .record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
-        .ok_or_else(|| RuleError::internal("签到内容缺少月卡奖励列表"))?;
+        .or_internal("签到内容缺少月卡奖励列表")?;
     for group in groups.records() {
         let start = group.i64("StartTime").unwrap_or(0);
         let end = group.i64("EndTime").unwrap_or(0);
@@ -130,9 +126,7 @@ fn prepare_day(
     let mut map = read_partition(state);
     let stored_day = refresh_day(state);
     let day = crate::reset::game_day_key(now);
-    if stored_day.is_some_and(|stored| stored > day) {
-        return Err(RuleError::bad_request("签到时间早于已记录的游戏日"));
-    }
+    RuleError::reject_if(stored_day.is_some_and(|stored| stored > day), "签到时间早于已记录的游戏日")?;
     let stored_group = map.get("checkInGroupId").and_then(Value::as_str);
     let new_group = stored_group != Some(group_id);
     if new_group {
@@ -182,7 +176,7 @@ pub fn check_in(
     now: i64,
 ) -> Result<CheckInOutcome, RuleError> {
     let (group_id, group) = current_group(package, now)
-        .ok_or_else(|| RuleError::internal("签到内容未覆盖当前时间，请更新内容包"))?;
+        .or_internal("签到内容未覆盖当前时间，请更新内容包")?;
     let (mut map, day, changed) = prepare_day(state, package, now, &group_id)?;
 
     if int_of(&map, "canCheckIn") != 1 {
@@ -204,15 +198,14 @@ pub fn check_in(
             let count = item.i64("Count").filter(|count| *count > 0)?;
             let ty = package.enum_name(ITEM_TYPE_ENUM, item.i64("ItemType")?).filter(|ty| *ty != "NONE")?;
             Some(RewardBundle::new(id, count, ty))
-        })
-        .ok_or_else(|| RuleError::internal("签到奖励档位无效"))?;
+        }).or_internal("签到奖励档位无效")?;
     let subscription = subscription_rewards(state, package, now)?;
     let show_count = int_of(&map, "showCount").max(0).saturating_add(1);
     set_int(&mut map, "showCount", show_count);
     set_int(&mut map, "checkInRewardIndex", index);
     set_int(&mut map, "canCheckIn", 0);
     map.entry("checkInHistory").or_insert_with(|| Value::Array(Vec::new()))
-        .as_array_mut().ok_or_else(|| RuleError::internal("签到历史必须是数组"))?
+        .as_array_mut().or_internal("签到历史必须是数组")?
         .push(Value::from(0));
 
     let mut prepared = state.fork();
@@ -237,9 +230,7 @@ pub fn long_term_check_in_reward(
     group_id: &str,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let group_id = group_id.trim();
-    if group_id.is_empty() {
-        return Err(RuleError::bad_request("缺少累计签到档位"));
-    }
+    RuleError::reject_if(group_id.is_empty(), "缺少累计签到档位")?;
     let Some(data) = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
         .and_then(|root| root.table("LongTermCheckInData"))
     else {
@@ -286,11 +277,9 @@ pub fn team_collection_reward(
     else {
         return Ok(Vec::new());
     };
-    let need = mission.i64("FavorPoint")
-        .ok_or_else(|| RuleError::internal("团队收集任务缺少信赖要求"))?;
-    let power_id = mission.str("PowerId").filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("团队收集任务缺少阵营"))?;
-    let item = mission.table("Item").ok_or_else(|| RuleError::internal("团队收集奖励配置缺失"))?;
+    let need = mission.i64("FavorPoint").or_internal("团队收集任务缺少信赖要求")?;
+    let power_id = mission.str("PowerId").filter(|id| !id.is_empty()).or_internal("团队收集任务缺少阵营")?;
+    let item = mission.table("Item").or_internal("团队收集奖励配置缺失")?;
     let reward = RewardBundle::try_from_record(package, item, |id| !id.is_empty())
         .map_err(|_| RuleError::internal("团队收集奖励配置无效"))?;
 

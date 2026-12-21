@@ -1,5 +1,13 @@
 // 同形操作直接绑定到领域处理函数，字段由调用方在所属模块构造。
 macro_rules! player_operation {
+    (|$uid:ident, $now:ident| $(
+        $(#[$doc:meta])* $name:ident $fields:tt $periods:tt => $method:ident($($arg:expr),* $(,)?);
+    )+) => {
+        $(player_operation! {
+            $(#[$doc])* $name $fields $periods
+            |worker, $uid, $now| worker.$method($uid, $now $(, $arg)*)
+        })+
+    };
     (impl $command:ty [$periods:ident] |$worker:ident, $uid:ident, $now:ident, $value:ident| $body:expr) => {
         impl $crate::execution::Operation for $command {
             type Output = $crate::ShardReply;

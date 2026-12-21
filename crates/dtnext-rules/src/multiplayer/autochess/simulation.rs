@@ -17,7 +17,7 @@ use super::{
     special_preparation::{BountyEffect, SpecialPreparation},
     AutoChessData,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[path = "opening_bonds.rs"]
 mod opening_bonds;
@@ -297,11 +297,8 @@ impl Run {
     }
 
     fn season<'a>(&self, data: &'a AutoChessData) -> Result<&'a Value, RuleError> {
-        if self.content_hash != data.content_hash {
-            return Err(RuleError::bad_request("卫戍协议模拟所需内容版本不可用"));
-        }
-        data.season(&self.activity_id, &self.version_id)
-            .ok_or_else(|| RuleError::internal("missing AutoChess simulation season"))
+        RuleError::reject_if(self.content_hash != data.content_hash, "卫戍协议模拟所需内容版本不可用")?;
+        data.season(&self.activity_id, &self.version_id).or_internal("missing AutoChess simulation season")
     }
 
     fn stale_lobby(&self, data: &AutoChessData, version: &str) -> bool {
@@ -487,14 +484,13 @@ fn random_row<'a>(
         let weight = int(row, "weight").max(0) as u64;
         if weight > 0 {
             total = total
-                .checked_add(weight)
-                .ok_or_else(|| RuleError::internal("AutoChess selection weight overflow"))?;
+                .checked_add(weight).or_internal("AutoChess selection weight overflow")?;
             if rng.gen_range(0..total) < weight {
                 selected = Some(row);
             }
         }
     }
-    selected.ok_or_else(|| RuleError::internal("empty AutoChess selection"))
+    selected.or_internal("empty AutoChess selection")
 }
 
 fn rows<'a>(data: &'a Value, key: &str) -> Result<&'a serde_json::Map<String, Value>, RuleError> {
@@ -538,9 +534,7 @@ fn schedule(
         let Some(levels) = levels.get(&key).and_then(Value::as_array) else {
             break;
         };
-        let turn = turns
-            .get(&key)
-            .ok_or_else(|| RuleError::internal("missing AutoChess round timing"))?;
+        let turn = turns.get(&key).or_internal("missing AutoChess round timing")?;
         let level = if levels.len() == 1 {
             &levels[0]
         } else {
@@ -553,7 +547,7 @@ fn schedule(
             levels
                 .iter()
                 .find(|level| text(level, "bossId") == text(boss, "bossId"))
-                .ok_or_else(|| RuleError::internal("missing AutoChess boss level"))?
+                .or_internal("missing AutoChess boss level")?
         };
         let level_id = text(level, "levelId");
         if level_id.is_empty() || int(turn, "normalPhaseTime") <= 0 {
@@ -606,7 +600,7 @@ fn regulation_solo_reload_seconds(package: &Package, version: &str) -> Result<i6
     let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
         .get(version)
         .filter(|policy| !policy.source.trim().is_empty())
-        .ok_or_else(|| RuleError::internal("missing audited Stronghold solo reload rule"))?;
+        .or_internal("missing audited Stronghold solo reload rule")?;
     Ok(i64::from(policy.reload_seconds.get()))
 }
 
@@ -620,9 +614,7 @@ pub fn create_team(
     identity: RunIdentity,
 ) -> Result<Value, RuleError> {
     let (activity, version) = season::active_version(data, now)?;
-    if text(args, "activityId") != activity {
-        return Err(RuleError::bad_request("卫戍协议序列不可用"));
-    }
+    RuleError::reject_if(text(args, "activityId") != activity, "卫戍协议序列不可用")?;
     season::check_entry(state, activity)?;
     season::refresh(state, package, data, now)?;
     let mode = text(args, "modeId");
@@ -638,12 +630,8 @@ pub fn create_team(
         }
         return Ok(json!({"result": 1, "team": empty_team()}));
     }
-    let season = data
-        .season(activity, version)
-        .ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
-    let config = rows(season, "modeDataDict")?
-        .get(mode)
-        .ok_or_else(|| RuleError::bad_request("无效的卫戍协议模式"))?;
+    let season = data.season(activity, version).or_internal("missing AutoChess season")?;
+    let config = rows(season, "modeDataDict")?.get(mode).or_bad_request("无效的卫戍协议模式")?;
     let modes = state
         .get(&season::state_path(activity, &["mode", mode]))
         .unwrap_or_default();
@@ -659,9 +647,7 @@ pub fn create_team(
         return Ok(json!({"result": 3, "team": empty_team()}));
     }
     let mode_range = int(args, "matchOpt");
-    if !(0..=1).contains(&mode_range) || address.is_empty() {
-        return Err(RuleError::bad_request("卫戍协议队伍配置无效"));
-    }
+    RuleError::reject_if(!(0..=1).contains(&mode_range) || address.is_empty(), "卫戍协议队伍配置无效")?;
     let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
     let protect = super::data::is_regulation_version(version)
         .then(|| season::state_path(activity, &["protectTs"]));
@@ -673,7 +659,7 @@ pub fn create_team(
     let protect = protect.map(|path| -> Result<_, RuleError> {
         let seconds = regulation_solo_reload_seconds(package, version)?;
         let deadline = phase_now.checked_add(seconds)
-            .ok_or_else(|| RuleError::internal("Stronghold solo reload deadline overflow"))?;
+            .or_internal("Stronghold solo reload deadline overflow")?;
         Ok((path, deadline))
     }).transpose()?;
     let mut run = compose_run(
@@ -761,24 +747,20 @@ fn compose_run(
             let weight = int(row, "weight").max(0) as u64;
             if weight > 0 {
                 total = total
-                    .checked_add(weight)
-                    .ok_or_else(|| RuleError::internal("AutoChess enemy weight overflow"))?;
+                    .checked_add(weight).or_internal("AutoChess enemy weight overflow")?;
                 if rng.gen_range(0..total) < weight {
                     selected = Some(id);
                 }
             }
         }
         enemy_types.push(
-            selected
-                .ok_or_else(|| RuleError::internal("missing AutoChess random enemy type"))?
+            selected.or_internal("missing AutoChess random enemy type")?
                 .clone(),
         );
     }
     let mut squad = state
-        .get(&season::state_path(activity, &["chessSquad"]))
-        .ok_or_else(|| RuleError::internal("missing AutoChess squad"))?;
-    let squad_slots = squad.as_object_mut()
-        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?;
+        .get(&season::state_path(activity, &["chessSquad"])).or_internal("missing AutoChess squad")?;
+    let squad_slots = squad.as_object_mut().or_internal("invalid AutoChess squad")?;
     if data.is_legacy() {
         squad_slots.retain(|_, slot| !text(slot, "charId").is_empty());
     }
@@ -968,7 +950,7 @@ fn choose_strategy(
     } else {
         choices.get_key_value(band).filter(|(id, row)| allowed(id, row))
     }
-    .ok_or_else(|| RuleError::bad_request("卫戍协议策略不可用"))?;
+    .or_bad_request("卫戍协议策略不可用")?;
     run.band_id = selected.0.clone();
     if let Some(draft) = &mut run.opening_bonds {
         let mode = &season["modeDataDict"][&run.mode_id];
@@ -998,14 +980,10 @@ fn band_allowed(run: &Run, id: &str, row: &Value) -> bool {
 }
 
 fn select_diy(run: &mut Run, season: &Value, ids: &Value) -> Result<(), RuleError> {
-    let ids = ids
-        .as_array()
-        .filter(|ids| ids.len() <= 4)
-        .ok_or_else(|| RuleError::bad_request("无效的卫戍协议自选编队"))?;
+    let ids = ids.as_array().filter(|ids| ids.len() <= 4).or_bad_request("无效的卫戍协议自选编队")?;
     let squad = run
         .squad
-        .as_object()
-        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?;
+        .as_object().or_internal("invalid AutoChess squad")?;
     let options = rows(season, "diyChessDict")?;
     let chess = rows(season, "charChessDataDict")?;
     let mut selected = BTreeSet::new();
@@ -1014,8 +992,7 @@ fn select_diy(run: &mut Run, season: &Value, ids: &Value) -> Result<(), RuleErro
         let id = id
             .as_i64()
             .and_then(|id| i16::try_from(id).ok())
-            .filter(|id| selected.insert(*id))
-            .ok_or_else(|| RuleError::bad_request("无效或重复的卫戍协议自选干员"))?;
+            .filter(|id| selected.insert(*id)).or_bad_request("无效或重复的卫戍协议自选干员")?;
         let tier = options
             .keys()
             .find(|key| {
@@ -1025,16 +1002,13 @@ fn select_diy(run: &mut Run, season: &Value, ids: &Value) -> Result<(), RuleErro
                         .is_some_and(|row| int(row, "identifier") == i64::from(id))
             })
             .and_then(|key| season["charShopChessDatas"].get(key))
-            .and_then(|row| row["chessLevel"].as_i64())
-            .ok_or_else(|| RuleError::bad_request("卫戍协议自选干员未配置"))?;
+            .and_then(|row| row["chessLevel"].as_i64()).or_bad_request("卫戍协议自选干员未配置")?;
         let count = tier_counts.entry(tier).or_default();
         let limit = int(
             &season["constData"]["diyCharLimitForLevels"],
             &tier.to_string(),
         );
-        if *count >= limit {
-            return Err(RuleError::bad_request("该调度阶段自选干员已达上限"));
-        }
+        RuleError::reject_if(*count >= limit, "该调度阶段自选干员已达上限")?;
         *count += 1;
     }
     run.diy = selected.into_iter().collect();
@@ -1073,8 +1047,7 @@ fn prepare_round_economy(
 ) -> Result<(), RuleError> {
     let round = run
         .rounds
-        .get(&run.round)
-        .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
+        .get(&run.round).or_internal("missing AutoChess round")?;
     run.solo_battle_start = None;
     // The pinned content has round timings and strategy effects but no ordinary income table.
     let base_income = (3 + i32::from(run.round)).min(12);
@@ -1226,8 +1199,7 @@ fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: b
             !p.source.trim().is_empty()
                 && usize::from(p.fast_ordinary_rounds.get()) <= p.ordinary_round_seconds.len()
                 && p.ordinary_round_seconds.len() <= usize::from(u8::MAX)
-        })
-        .ok_or_else(|| RuleError::internal("missing or invalid audited Stronghold solo combat rule"))?;
+        }).or_internal("missing or invalid audited Stronghold solo combat rule")?;
     if boss {
         return Ok(Some(i64::from(policy.boss_normal_seconds.get())));
     }
@@ -1267,8 +1239,7 @@ fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
 }
 
 fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
-    let round = run.rounds.get_mut(&run.round)
-        .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
+    let round = run.rounds.get_mut(&run.round).or_internal("missing AutoChess round")?;
     let combat_seconds = regulation_solo_combat_seconds(
         package, season, &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
     )?;
@@ -1284,8 +1255,7 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
         let hp = season["bossInfoDict"][&round.boss_id]["bloodDataDict"][&run.mode_id]
             .as_i64()
             .and_then(|value| i32::try_from(value).ok())
-            .filter(|hp| *hp > 0)
-            .ok_or_else(|| RuleError::internal("missing AutoChess boss health"))?;
+            .filter(|hp| *hp > 0).or_internal("missing AutoChess boss health")?;
         let mut spawns = Vec::new();
         let mut next_id = 1_i32;
         for enemy in run
@@ -1301,9 +1271,7 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
             }
             next_id += i32::from(enemy.count);
         }
-        if spawns.is_empty() {
-            return Err(RuleError::bad_request("卫戍协议领袖敌波为空"));
-        }
+        RuleError::reject_if(spawns.is_empty(), "卫戍协议领袖敌波为空")?;
         let mut simulation = BossSimulation::new(
             hp,
             run.hp as i16,
@@ -1414,8 +1382,7 @@ fn complete_special(
 ) -> Result<(), RuleError> {
     let special = run
         .special_preparation
-        .as_mut()
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议特殊休整"))?;
+        .as_mut().or_internal("缺少卫戍协议特殊休整")?;
     let effects = super::data::is_regulation_version(&run.version_id).then_some(&mut run.effects);
     let context = EffectContext {
         data, season, mode_id: &run.mode_id, squad: &run.squad, band_id: &run.band_id, round: run.round,
@@ -1564,8 +1531,7 @@ fn remaining_life(hp: i64, life_loss: i64) -> i64 {
 
 // 战报只按客户端负载去重，不把重连时变化的时钟、观战视角或聊天游标算进去。
 fn battle_report_key(args: &Value) -> Result<String, RuleError> {
-    let round = args["round"].as_u64().filter(|&n| n > 0)
-        .ok_or_else(|| RuleError::bad_request("卫戍协议战报回合不匹配"))?;
+    let round = args["round"].as_u64().filter(|&n| n > 0).or_bad_request("卫戍协议战报回合不匹配")?;
     Ok(dtnext_data::resources::sha256(&serde_json::to_vec(&(
         round, &args["fromRejoin"], &args["escaped"], &args["escapedTokens"],
         &args["killed"], &args["characters"],
@@ -1603,18 +1569,14 @@ fn end_round(
 ) -> Result<bool, RuleError> {
     let now = time.phase;
     let round = u8::try_from(int(args, "round"))
-        .ok()
-        .filter(|round| *round == run.round)
-        .ok_or_else(|| RuleError::bad_request("卫戍协议战报回合不匹配"))?;
+        .ok().filter(|round| *round == run.round).or_bad_request("卫戍协议战报回合不匹配")?;
     let count: i64 = run
         .enemy_plan
         .iter()
         .filter(|spawn| spawn.round == round)
         .map(|spawn| i64::from(spawn.count))
         .sum();
-    let escaped = args["escaped"]
-        .as_array()
-        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议战报"))?;
+    let escaped = args["escaped"].as_array().or_bad_request("缺少卫戍协议战报")?;
     let mut unique = BTreeSet::new();
     if escaped.iter().any(|id| {
         id.as_i64()
@@ -1654,8 +1616,7 @@ fn end_round(
     }
     run.pass_round = round;
     run.round = round
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("AutoChess round overflow"))?;
+        .checked_add(1).or_internal("AutoChess round overflow")?;
     begin_round(run, data, season, now)?;
     Ok(perfect)
 }
@@ -1735,9 +1696,7 @@ fn tick(
 fn run_for_ticket(state: &mut PlayerState, args: &Value) -> Result<(Run, bool), RuleError> {
     let server_id = text(args, "serverId");
     let server_token = text(args, "serverToken");
-    if server_id.is_empty() || server_token.is_empty() {
-        return Err(RuleError::bad_request("卫戍协议票据无效"));
-    }
+    RuleError::reject_if(server_id.is_empty() || server_token.is_empty(), "卫戍协议票据无效")?;
     for activity in state.object_keys(&ROOT).unwrap_or_default() {
         let Some(run) = Run::read(state, &activity)? else {
             continue;
@@ -1766,9 +1725,7 @@ pub fn socket_command(
     let time = RunTime::socket(args, now);
     let (mut run, team) = run_for_ticket(state, args)?;
     run.refresh_equipment_stock(EquipmentStock::default());
-    if !team && run.phase.is_lobby() {
-        return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
-    }
+    RuleError::reject_if(!team && run.phase.is_lobby(), "卫戍协议场景尚未开启")?;
     let season = run.season(data)?;
     run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
@@ -1820,7 +1777,7 @@ pub fn socket_command(
         }
         (true, "changeBondGroup", Phase::Briefing) => {
             let id = args["optionId"].as_u64().filter(|id| *id < 2)
-                .ok_or_else(|| RuleError::bad_request("invalid Regulation bond group"))? as usize;
+                .or_bad_request("invalid Regulation bond group")? as usize;
             let Some(draft) = &mut run.opening_bonds else { return Ok(run.view(team, data)); };
             let changed = draft.selected != id;
             draft.selected = id;
@@ -1886,9 +1843,7 @@ pub fn socket_command(
         (false, "pause", Phase::Preparation) => {
             if data.is_legacy() {
                 let timeout = int(&data.shared["constData"], "singleReconnectTime");
-                if timeout <= 0 {
-                    return Err(RuleError::bad_request("该卫戍协议赛季不可暂离"));
-                }
+                RuleError::reject_if(timeout <= 0, "该卫戍协议赛季不可暂离")?;
                 run.legacy_reconnect_until = Some(now.saturating_add(timeout));
             }
             run.pause_remaining = if run.deadline == 0 {
@@ -1906,7 +1861,7 @@ pub fn socket_command(
         {
             let special = run.special_preparation.as_mut().filter(|special| {
                 !special.is_coop_selection && special.curr_queue_index == 0
-            }).ok_or_else(|| RuleError::bad_request("没有待选择的卫戍协议机变"))?;
+            }).or_bad_request("没有待选择的卫戍协议机变")?;
             // Regulation solo choices have no timer and must not be regenerated.
             special.fin_ts = 0;
             run.pause_remaining = -1;
@@ -2162,9 +2117,7 @@ fn operate_economy(
             }
             return Err(RuleError::bad_request("重复卫戍购买请求不一致"));
         }
-        if run.purchases.len() >= 256 {
-            return Err(RuleError::bad_request("本回合卫戍协议购买次数超过限制"));
-        }
+        RuleError::reject_if(run.purchases.len() >= 256, "本回合卫戍协议购买次数超过限制")?;
         if data.is_legacy() {
             let goods = if purchase.is_special { &run.economy.special_goods } else { &run.economy.goods };
             if let Some(good) = goods.get(&i32::from(purchase.slot_id)) {
@@ -2322,8 +2275,7 @@ pub fn http_command(
         .get("activityId")
         .or_else(|| args.get("actId"))
         .and_then(Value::as_str)
-        .filter(|activity| !activity.is_empty())
-        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
+        .filter(|activity| !activity.is_empty()).or_bad_request("缺少卫戍协议活动 ID")?;
     let receipt = ["dnExt", "autochess", "settlements", activity];
     let cached = state.get(&receipt);
     let time = RunTime::http(args, now);
@@ -2470,7 +2422,7 @@ pub fn http_command(
 fn validate_finish_report(run: &Run, args: &Value) -> Result<(), RuleError> {
     let login_time = run
         .login_time
-        .ok_or_else(|| RuleError::bad_request("卫戍协议战斗尚未开始"))?;
+        .or_bad_request("卫戍协议战斗尚未开始")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(text(args, "data"), login_time)
         .map_err(|_| RuleError::bad_request("卫戍协议战报解密失败"))?;
     if report["battleId"].as_str() != Some(&run.battle_id)

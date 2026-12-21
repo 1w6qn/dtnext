@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{entries, strings, Content, Progress};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const UNRESTRICTED_ASSIST: &str = "node_4_5";
 const ASSIST_SLOT_NODES: [&str; 3] = ["node_4_1", "node_4_2", UNRESTRICTED_ASSIST];
@@ -25,8 +25,7 @@ pub(super) fn assist_slots(tech: &Tech, content: &Content<'_>) -> Result<usize, 
     let base = content
         .constants
         .i64("AssistBaseNum")
-        .filter(|base| (0..=4).contains(base))
-        .ok_or_else(|| RuleError::internal("次生预案助战初始槽位配置无效"))?;
+        .filter(|base| (0..=4).contains(base)).or_internal("次生预案助战初始槽位配置无效")?;
     let bonus = ASSIST_SLOT_NODES
         .iter()
         .filter(|node| tech.has(node))
@@ -58,19 +57,15 @@ pub(super) fn unlock(
     content: &Content<'_>,
     node: &str,
 ) -> Result<(Value, BTreeMap<String, i64>), RuleError> {
-    let config = content.detail.dict_record("TechTreeData", node)
-        .ok_or_else(|| RuleError::bad_request("营建策略节点不存在"))?;
-    if progress.tech.has(node) {
-        return Err(RuleError::bad_request("营建策略节点已点亮"));
-    }
+    let config = content.detail.dict_record("TechTreeData", node).or_bad_request("营建策略节点不存在")?;
+    RuleError::reject_if(progress.tech.has(node), "营建策略节点已点亮")?;
     if strings(config.list("PrevNodeId")).any(|id| !progress.tech.has(id)) {
         return Err(RuleError::bad_request("请先点亮所有前置营建策略节点"));
     }
     let cost_key = content
         .constants
         .str("TechCostItemId")
-        .and_then(|id| content.item_key(id))
-        .ok_or_else(|| RuleError::internal("次生预案缺少营建策略消耗道具"))?;
+        .and_then(|id| content.item_key(id)).or_internal("次生预案缺少营建策略消耗道具")?;
     let cost = config.i64("TokenCost").unwrap_or_default();
     if cost < 0 {
         return Err(RuleError::internal("次生预案营建策略消耗配置无效"));
@@ -80,23 +75,18 @@ pub(super) fn unlock(
         .get(cost_key)
         .copied()
         .unwrap_or_default();
-    if stock < cost {
-        return Err(RuleError::bad_request("策略信标不足"));
-    }
+    RuleError::reject_if(stock < cost, "策略信标不足")?;
 
     let reward = item_reward(node)
         .map(|(id, count)| {
-            let key = content
-                .item_key(id)
-                .ok_or_else(|| RuleError::internal("次生预案缺少营建策略奖励道具"))?;
+            let key = content.item_key(id).or_internal("次生预案缺少营建策略奖励道具")?;
             let stock_after_cost = if key == cost_key {
                 stock - cost
             } else {
                 progress.inventory.get(key).copied().unwrap_or_default()
             };
             let total = stock_after_cost
-                .checked_add(count)
-                .ok_or_else(|| RuleError::internal("次生预案营建策略奖励超出库存范围"))?;
+                .checked_add(count).or_internal("次生预案营建策略奖励超出库存范围")?;
             Ok::<_, RuleError>((key, count, total))
         })
         .transpose()?;

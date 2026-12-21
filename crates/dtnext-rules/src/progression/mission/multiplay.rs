@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use crate::multiplay::{claim_progress, mission_reward_activity, ID};
 
@@ -11,8 +12,7 @@ pub(super) fn claim(
     if mission_reward_activity(state, now).is_none() {
         return Ok(out);
     }
-    let (group, missions) = activity_missions(pkg, ID)
-        .ok_or_else(|| RuleError::internal("罗德岛防御协议缺少活动任务配置"))?;
+    let (group, missions) = activity_missions(pkg, ID).or_internal("罗德岛防御协议缺少活动任务配置")?;
     for meta in requested_missions(ID, request, &group, &missions, DuplicateIds::Keep) {
         claim_one(state, pkg, now, meta, &group, &mut out)?;
     }

@@ -3,6 +3,7 @@
 pub mod body;
 pub mod encode;
 pub mod generated;
+mod messages;
 #[cfg(feature = "routes")]
 pub mod query;
 pub mod time_response;

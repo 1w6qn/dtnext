@@ -9,10 +9,8 @@ crate::bindings::player_commands! {
         tower: req.tower,
         is_hard: req.is_hard.unwrap_or(false),
     };
-    init_god_card(req: request::ClimbTowerInitGodCardRequest) =>
-        player_ops::tower::TowerInitGodCard { god_card_id: req.god_card_id };
-    init_game(req: request::ClimbTowerInitGameRequest) =>
-        player_ops::tower::TowerInitGame { strategy: req.strategy, tactical: req.tactical };
+    init_god_card(request::ClimbTowerInitGodCardRequest => player_ops::tower::TowerInitGodCard { god_card_id });
+    init_game(request::ClimbTowerInitGameRequest => player_ops::tower::TowerInitGame { strategy, tactical });
 }
 
 pub(crate) async fn init_card(
@@ -36,21 +34,19 @@ pub(crate) async fn init_card(
 }
 
 crate::bindings::player_commands! {
-    battle_start(req: request::ClimbTowerBattleStartRequest) =>
-        player_ops::tower::TowerBattleStart { stage_id: req.stage_id };
-    battle_finish(req: request::ClimbTowerBattleFinishRequest) =>
-        player_ops::tower::TowerBattleFinish { data: req.data };
+    battle_start(request::ClimbTowerBattleStartRequest => player_ops::tower::TowerBattleStart { stage_id });
+    battle_finish(request::ClimbTowerBattleFinishRequest => player_ops::tower::TowerBattleFinish { data });
     halftime_recruit(req: request::ClimbTowerHalftimeRecruitRequest) =>
         player_ops::tower::TowerRecruit {
             group_id: req.group_id.unwrap_or_default(),
             char_id: req.char_id.unwrap_or_default(),
             give_up: req.give_up.unwrap_or(false),
         };
-    recrute_sub_god_card(req: request::ClimbTowerRecruitSubGodCardRequest) =>
-        player_ops::tower::TowerChooseSubGodCard { sub_god_card_id: req.sub_god_card_id };
+    recrute_sub_god_card(request::ClimbTowerRecruitSubGodCardRequest =>
+        player_ops::tower::TowerChooseSubGodCard { sub_god_card_id });
     settle_game(_: ()) => player_ops::tower::TowerSettleGame {};
-    layer_reward(req: request::ClimbTowerLayerFirstPassRewardRequest) =>
-        player_ops::tower::TowerLayerReward { tower: req.tower, layers: req.layers };
+    layer_reward(request::ClimbTowerLayerFirstPassRewardRequest =>
+        player_ops::tower::TowerLayerReward { tower, layers });
 }
 
 pub(crate) async fn season_missons_award(

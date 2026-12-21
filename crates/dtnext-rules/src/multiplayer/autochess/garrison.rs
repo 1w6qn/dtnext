@@ -8,7 +8,7 @@ use super::effect_shop::{character_tier, reward_tier};
 use super::{
     add_activated_bond_layer, no_stack, Buff, EffectContext, EffectState, MAX_BOND_LAYERS,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) fn preparation_bonds(
     season: &Value,
@@ -324,9 +324,7 @@ fn promote_equipped(
             continue;
         }
         let identifier = table[upgrade]["identifier"]
-            .as_i64()
-            .and_then(|value| i32::try_from(value).ok())
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议进阶装备"))?;
+            .as_i64().and_then(|value| i32::try_from(value).ok()).or_internal("缺少卫戍协议进阶装备")?;
         let item = economy.equipment.get_mut(id).expect("checked equipped item");
         item.chess_id = upgrade.to_owned();
         item.chess_identifier = identifier;

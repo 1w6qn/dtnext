@@ -4,7 +4,7 @@ use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::Value;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 pub use crate::reward::ITEM_TYPE_ENUM;
 
 mod ap;
@@ -145,19 +145,14 @@ impl<'a> Resource<'a> {
     }
 
     pub fn credit(self, state: &mut PlayerState, count: i64) -> Result<i64, RuleError> {
-        if count < 0 {
-            return Err(RuleError::bad_request("到账数量不能为负"));
-        }
-        let next = self.balance(state).checked_add(count)
-            .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
+        RuleError::reject_if(count < 0, "到账数量不能为负")?;
+        let next = self.balance(state).checked_add(count).or_bad_request("物品数量溢出")?;
         self.set(state, next)?;
         Ok(next)
     }
 
     pub fn check(self, state: &mut PlayerState, name: &str, count: i64) -> Result<i64, RuleError> {
-        if count <= 0 {
-            return Err(RuleError::bad_request("数量必须为正整数"));
-        }
+        RuleError::reject_if(count <= 0, "数量必须为正整数")?;
         let balance = self.balance(state);
         if balance < count {
             return Err(insufficient(name));
@@ -210,7 +205,7 @@ pub fn pay_materials<'a>(
     costs: impl Iterator<Item = (&'a str, bool, i64)>,
 ) -> Result<(), RuleError> {
     let costs = costs.map(|(id, gold, count)| (Resource::material(id, gold), count));
-    let totals = Resource::totals(costs).ok_or_else(|| RuleError::bad_request("材料消耗溢出"))?;
+    let totals = Resource::totals(costs).or_bad_request("材料消耗溢出")?;
     for (&resource, &count) in &totals {
         resource.check(state, "材料", count)?;
     }
@@ -313,9 +308,7 @@ pub fn pack_content(
     uses: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let invalid = || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
-    if uses <= 0 {
-        return Err(RuleError::bad_request("数量必须为正整数"));
-    }
+    RuleError::reject_if(uses <= 0, "数量必须为正整数")?;
     let list = pkg
         .record(ITEM_TABLE, "ItemPackInfos", item_id)
         .and_then(|pack| pack.list("Content"))
@@ -341,9 +334,7 @@ pub fn pack_content(
         let count = bundle
             .i64("Count")
             .filter(|count| *count > 0)
-            .ok_or_else(invalid)?
-            .checked_mul(uses)
-            .ok_or_else(|| RuleError::bad_request("礼包产出数量溢出"))?;
+            .ok_or_else(invalid)?.checked_mul(uses).or_bad_request("礼包产出数量溢出")?;
         out.push(GrantedItem {
             id: id.to_string(),
             count,

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use roster::{Recruit, Troop};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -70,8 +70,7 @@ impl<'a> Content<'a> {
 
     fn milestone_id(&self) -> Result<&'a str, RuleError> {
         self.constants
-            .str("MilestoneId")
-            .ok_or_else(|| RuleError::internal("次生预案缺少建设促进计划点数配置"))
+            .str("MilestoneId").or_internal("次生预案缺少建设促进计划点数配置")
     }
 
     fn item_key(&self, id: &str) -> Option<&'a str> {
@@ -257,12 +256,10 @@ pub fn apply(
 ) -> Result<Value, RuleError> {
     let content = Content::load(package)
         .filter(|content| is_activity(activity_id) && content.rewarding(now) && entered(state))
-        .ok_or_else(|| RuleError::bad_request("次生预案未开放"))?;
+        .or_bad_request("次生预案未开放")?;
     let mut progress = load(state)?;
     initialize(state, package, &content, &mut progress)?;
-    if progress.global_ban {
-        return Err(RuleError::bad_request("次生预案玩法已受限"));
-    }
+    RuleError::reject_if(progress.global_ban, "次生预案玩法已受限")?;
     if !content.playing(now) && matches!(action, Action::Start { .. }) {
         return Err(RuleError::bad_request("支点建设已结束"));
     }
@@ -312,8 +309,7 @@ pub fn apply(
             let settlement = progress
                 .settle_info
                 .take()
-                .filter(|settlement| &settlement.stage_id == stage)
-                .ok_or_else(|| RuleError::bad_request("支点没有待确认的产线"))?;
+                .filter(|settlement| &settlement.stage_id == stage).or_bad_request("支点没有待确认的产线")?;
             if *replace {
                 progress.stage.entry(stage.clone()).or_default().rate = Some(settlement.rate);
                 production::sync_rate(&content, &mut progress);
@@ -497,8 +493,7 @@ pub fn claim(
     milestone: Option<&str>,
 ) -> Result<Claim, RuleError> {
     let content = Content::load(package)
-        .filter(|content| content.rewarding(now) && entered(state))
-        .ok_or_else(|| RuleError::bad_request("建设促进计划未开放"))?;
+        .filter(|content| content.rewarding(now) && entered(state)).or_bad_request("建设促进计划未开放")?;
     let mut progress = load(state)?;
     initialize(state, package, &content, &mut progress)?;
     let mut milestones = Vec::new();
@@ -520,14 +515,12 @@ pub fn claim(
             .table("Reward")
             .map(|reward| RewardBundle::from_record(package, reward))
             .filter(|reward| !reward.id.is_empty() && reward.count > 0)
-            .ok_or_else(|| RuleError::internal("建设促进计划奖励配置无效"))?;
+            .or_internal("建设促进计划奖励配置无效")?;
         progress.milestone.got.push(id.to_owned());
         milestones.push(id.to_owned());
         rewards.push(bundle);
     }
-    if milestone.is_some() && rewards.is_empty() {
-        return Err(RuleError::bad_request("建设促进计划奖励无法领取"));
-    }
+    RuleError::reject_if(milestone.is_some() && rewards.is_empty(), "建设促进计划奖励无法领取")?;
     save(state, &progress)?;
     let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     missions::sync(state, package, now)?;

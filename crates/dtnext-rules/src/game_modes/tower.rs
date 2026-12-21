@@ -1,6 +1,7 @@
 mod rewards;
 mod roster;
 
+use dtnext_rules_core::str_list;
 use rewards::{advance_battle_missions, advance_recruit_mission, ensure_period};
 pub(crate) use rewards::seed_template_milestones;
 pub use rewards::{layer_reward, refresh_period, season_mission_award, settle_game, sweep_game};
@@ -21,7 +22,7 @@ use std::sync::Arc;
 
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const TOWER_CLASS: &str = "clz_Torappu_ClimbTowerTable";
 const TOWERS: &str = "Towers";
@@ -233,18 +234,12 @@ fn tower_record<'a>(package: Option<&'a Package>, tower_id: &str) -> Option<Reco
     package?.record(TOWER_TABLE, TOWERS, tower_id)
 }
 
-fn list_strings(record: Record<'_>, field: &str) -> Vec<String> {
-    dtnext_data::record::strings(record.list(field))
-        .map(str::to_owned)
-        .collect()
-}
-
 fn tower_levels(package: Option<&Package>, tower_id: &str, is_hard: bool) -> Vec<String> {
     let Some(record) = tower_record(package, tower_id) else {
         return Vec::new();
     };
     let field = if is_hard { "HardLevels" } else { "Levels" };
-    list_strings(record, field)
+    str_list(&record, field)
 }
 
 fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
@@ -308,7 +303,7 @@ fn season_infos(package: &Package) -> TowerSeasons {
                 let record = package.record(TOWER_TABLE, MISSION_DATA, id)?;
                 let def = MissionDef {
                     template: record.str("Template")?.to_owned(),
-                    param: list_strings(record, "Param"),
+                    param: str_list(&record, "Param"),
                     rewards: tower_rewards(package, record),
                 };
                 Some((id.to_owned(), def))
@@ -318,9 +313,9 @@ fn season_infos(package: &Package) -> TowerSeasons {
             id: key,
             start: record.i64("StartTs").unwrap_or(0),
             end: record.i64("EndTs").unwrap_or(0),
-            towers: list_strings(record, "Towers"),
-            replicated_towers: list_strings(record, "ReplicatedTowers"),
-            cards: list_strings(record, "SeasonCards"),
+            towers: str_list(&record, "Towers"),
+            replicated_towers: str_list(&record, "ReplicatedTowers"),
+            cards: str_list(&record, "SeasonCards"),
             missions,
         }));
     }
@@ -897,9 +892,7 @@ pub fn create_game(
         return Ok(false);
     }
     ensure_period(state, package, &mut root, now)?;
-    if current_state(&root) != STATE_NONE {
-        return Err(RuleError::bad_request("已有进行中的保全派驻对局，请先结算"));
-    }
+    RuleError::reject_if(current_state(&root) != STATE_NONE, "已有进行中的保全派驻对局，请先结算")?;
     let layer: Vec<Value> = levels
         .iter()
         .map(|level| json!({ "id": level, "try": 0, "pass": false }))
@@ -966,10 +959,8 @@ pub fn init_game(
     let mut root = read_tower(state);
     ensure_period(state, package, &mut root, now)?;
     require_state(&root, "INIT_BUFF")?;
-    if !matches!(strategy, "NONE" | "OPTIMIZE") {
-        return Err(RuleError::bad_request("未知干员调配策略"));
-    }
-    let pkg = package.ok_or_else(|| RuleError::internal("缺少保全派驻内容包"))?;
+    RuleError::reject_if(!matches!(strategy, "NONE" | "OPTIMIZE"), "未知干员调配策略")?;
+    let pkg = package.or_internal("缺少保全派驻内容包")?;
     let Some(map) = tactical.as_object() else {
         return Err(RuleError::bad_request(
             "tactical 必须是职业到战术 buff 的对象",
@@ -1030,11 +1021,8 @@ pub fn battle_start(
     let stage = current["layer"]
         .get(coord)
         .filter(|entry| !layer_passed(entry))
-        .map(|entry| at_str(entry, "id").to_owned())
-        .ok_or_else(|| RuleError::bad_request("当前没有待作战的保全派驻层"))?;
-    if !same_stage(package, &stage, stage_id) {
-        return Err(RuleError::bad_request("只能开始当前保全派驻层"));
-    }
+        .map(|entry| at_str(entry, "id").to_owned()).or_bad_request("当前没有待作战的保全派驻层")?;
+    RuleError::reject_if(!same_stage(package, &stage, stage_id), "只能开始当前保全派驻层")?;
     let tries = at_i64(&current["layer"][coord], "try");
     current["layer"][coord]["try"] = json!(tries.saturating_add(1));
     refresh_owned_cards(state, current);
@@ -1085,8 +1073,7 @@ pub fn battle_finish(
     now: i64,
 ) -> Result<BattleFinishOutcome, RuleError> {
     let pending = ext_get(state, &["tower", PENDING_BATTLE])
-        .filter(|pending| !at_str(pending, "battleId").is_empty())
-        .ok_or_else(|| RuleError::bad_request("缺少保全派驻战斗凭证"))?;
+        .filter(|pending| !at_str(pending, "battleId").is_empty()).or_bad_request("缺少保全派驻战斗凭证")?;
     let login_time = pending["loginTime"].as_i64().unwrap_or(login_time);
     let Ok(report) = decrypt_battle_data(data, login_time) else {
         return Ok(BattleFinishOutcome {
@@ -1098,17 +1085,12 @@ pub fn battle_finish(
     let season = ensure_period(state, package, &mut root, now)?;
     require_state(&root, "STANDBY")?;
     let coord = at_i64(&root["current"]["status"], "coord").max(0) as usize;
-    let layer = root["current"]["layer"]
-        .as_array()
-        .ok_or_else(|| RuleError::bad_request("当前没有可结算的保全派驻层"))?;
+    let layer = root["current"]["layer"].as_array().or_bad_request("当前没有可结算的保全派驻层")?;
     let stage = layer
         .get(coord)
         .filter(|entry| !layer_passed(entry))
-        .map(|entry| at_str(entry, "id").to_owned())
-        .ok_or_else(|| RuleError::bad_request("当前没有可结算的保全派驻层"))?;
-    let complete_state = report["completeState"]
-        .as_i64()
-        .ok_or_else(|| RuleError::bad_request("保全派驻战报缺少作战结果"))?;
+        .map(|entry| at_str(entry, "id").to_owned()).or_bad_request("当前没有可结算的保全派驻层")?;
+    let complete_state = report["completeState"].as_i64().or_bad_request("保全派驻战报缺少作战结果")?;
     if at_str(&pending, "stageId") != stage
         || at_str(&report, "battleId") != at_str(&pending, "battleId")
         || report["stageId"]
@@ -1214,7 +1196,7 @@ pub fn choose_sub_god_card(
     let main_card = package.and_then(|pkg| pkg.record(TOWER_TABLE, MAIN_CARDS, &god_card));
     if sub_card.and_then(|card| card.str("MainCardId")) != Some(god_card.as_str())
         || !main_card.is_some_and(|card| {
-            list_strings(card, "SubCardIds")
+            str_list(&card, "SubCardIds")
                 .iter()
                 .any(|id| id == sub_god_card_id)
         })

@@ -4,7 +4,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub fn confirm_share_mission(
     state: &mut PlayerState,
@@ -12,20 +12,15 @@ pub fn confirm_share_mission(
     now: i64,
     mission_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
-    if mission_id.is_empty() {
-        return Err(RuleError::bad_request("分享任务 ID 不能为空"));
-    }
+    RuleError::reject_if(mission_id.is_empty(), "分享任务 ID 不能为空")?;
     let row = package
-        .record("mission_table", "CrossAppShareMissions", mission_id)
-        .ok_or_else(|| RuleError::bad_request("未知分享任务"))?;
+        .record("mission_table", "CrossAppShareMissions", mission_id).or_bad_request("未知分享任务")?;
     if row.str("ShareMissionId") != Some(mission_id) {
         return Err(RuleError::internal("分享任务配置主键不一致"));
     }
     let start = row.i64("StartTime").unwrap_or(0);
     let end = row.i64("EndTime").unwrap_or(0);
-    if now < start || (end >= 0 && now > end) {
-        return Err(RuleError::bad_request("分享任务不在开放时间内"));
-    }
+    RuleError::reject_if(now < start || (end >= 0 && now > end), "分享任务不在开放时间内")?;
     // 现有内容包没有条件模板。未知条件不能被当作无条件发奖。
     if row.str("CondTemplate").is_some_and(|name| !name.is_empty())
         || row.list("CondParam").is_some_and(|list| list.len() != 0)
@@ -42,8 +37,7 @@ pub fn confirm_share_mission(
         None => 0,
         Some(value) => value
             .as_i64()
-            .filter(|count| (0..=i64::from(i32::MAX)).contains(count))
-            .ok_or_else(|| RuleError::internal("分享任务次数无效"))?,
+            .filter(|count| (0..=i64::from(i32::MAX)).contains(count)).or_internal("分享任务次数无效")?,
     };
     if (limit > 0 && count >= limit) || count == i64::from(i32::MAX) {
         return Ok(Vec::new());

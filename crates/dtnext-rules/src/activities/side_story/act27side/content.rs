@@ -7,7 +7,7 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::milestone::Milestone;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::market::{Good, Offer};
 use super::{ORIGINAL, RERUN, TYPE};
@@ -122,9 +122,7 @@ impl<'a> MarketData<'a> {
     pub fn offer(&self, group: &str) -> Result<Offer<'_>, RuleError> {
         let launch = self
             .launches
-            .iter()
-            .find(|launch| launch.id == group)
-            .ok_or_else(|| RuleError::internal("找不到本轮营业的商品组"))?;
+            .iter().find(|launch| launch.id == group).or_internal("找不到本轮营业的商品组")?;
         Ok(Offer {
             group_id: launch.id,
             goods: launch.goods.map(|id| &self.goods[id]),

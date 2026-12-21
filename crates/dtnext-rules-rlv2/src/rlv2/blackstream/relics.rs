@@ -89,7 +89,7 @@ pub(in crate::rlv2) fn random_pool(
                 && unlocked.as_ref().is_none_or(|set| set.contains(id))
         })
         .filter(|id| {
-            super::super::scrap::row(detail, "Items", id).is_some_and(|item| item.i64("Type") == Some(9))
+            detail.dict_record("Items", id).is_some_and(|item| item.i64("Type") == Some(9))
         })
         .map(str::to_owned)
         .collect();
@@ -284,7 +284,7 @@ pub(in crate::rlv2) fn gain(
             "rand_gain_char_buff" => {
                 let Some(marker) = effect
                     .text("char_buff_list")
-                    .filter(|id| scrap::row(detail, "CharBuffData", id).is_some())
+                    .filter(|id| detail.dict_record("CharBuffData", id).is_some())
                 else {
                     continue;
                 };
@@ -505,7 +505,7 @@ pub(in crate::rlv2) fn reward_bonus(pkg: &Package, current: &Value, item: &str) 
 }
 
 pub(in crate::rlv2) fn rarity(detail: &Record<'_>, id: &str) -> i64 {
-    scrap::row(detail, "Items", base_id(id))
+    detail.dict_record("Items", base_id(id))
         .and_then(|row| row.i64("Rarity"))
         .unwrap_or(2)
 }

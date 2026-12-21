@@ -214,9 +214,7 @@ fn grant_first_clear_reward(
     // A clamped balance must not be counted as a complete first-clear grant.
     if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
         let held = draft.get_i64(&["status", field]).unwrap_or(0);
-        if held.checked_add(reward.count).is_none() {
-            return Err(RuleError::bad_request("训练场奖励超过余额上限"));
-        }
+        RuleError::reject_if(held.checked_add(reward.count).is_none(), "训练场奖励超过余额上限")?;
     }
     grant_rewards(draft, None, now, std::slice::from_ref(reward))
 }

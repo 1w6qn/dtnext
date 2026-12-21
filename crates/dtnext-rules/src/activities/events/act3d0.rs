@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::GoodReward;
 
@@ -63,7 +63,7 @@ fn available<'a>(
     if !within_reward_window(package, now, id) || !accessible(state) {
         return Err(RuleError::bad_request("火蓝之心尚未解锁或领奖已结束"));
     }
-    content::detail(package, id).ok_or_else(|| RuleError::internal("缺少火蓝之心活动配置"))
+    content::detail(package, id).or_internal("缺少火蓝之心活动配置")
 }
 
 fn init(state: &mut PlayerState, detail: Record<'_>, id: &str) -> Result<(), RuleError> {
@@ -145,9 +145,7 @@ pub fn select_faction(
         return Err(RuleError::bad_request("未知的火蓝之心阵营"));
     }
     let selected = faction(state, id);
-    if !selected.is_empty() && selected != selection {
-        return Err(RuleError::bad_request("火蓝之心阵营已经选定"));
-    }
+    RuleError::reject_if(!selected.is_empty() && selected != selection, "火蓝之心阵营已经选定")?;
     init(state, detail, id)?;
     state.set_value(&["activity", TYPE, id, "faction"], json!(selection))?;
     open_box(state, id, FIRST_BOX)?;
@@ -183,25 +181,17 @@ pub fn claim_milestone(
 ) -> Result<Value, RuleError> {
     let detail = available(state, package, now, id)?;
     let milestone = content::milestones(detail)
-        .find(|row| row.str("MileStoneId") == Some(reward_id))
-        .ok_or_else(|| RuleError::bad_request("未知的火蓝之心里程碑"))?;
+        .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的火蓝之心里程碑")?;
     let mark = ["activity", TYPE, id, "milestone", "rewards", reward_id];
-    if state.contains(&mark) {
-        return Err(RuleError::bad_request("该里程碑已经领取"));
-    }
+    RuleError::reject_if(state.contains(&mark), "该里程碑已经领取")?;
     let points = state
         .get_i64(&["activity", TYPE, id, "milestone", "point"])
         .unwrap_or(0);
     let target = milestone
-        .i64("TokenNum")
-        .filter(|&value| value > 0)
-        .ok_or_else(|| RuleError::internal("缺少火蓝之心里程碑目标"))?;
-    if points < target {
-        return Err(RuleError::bad_request("汐斯塔的黑曜石数量不足"));
-    }
+        .i64("TokenNum").filter(|&value| value > 0).or_internal("缺少火蓝之心里程碑目标")?;
+    RuleError::reject_if(points < target, "汐斯塔的黑曜石数量不足")?;
     let bundle = content::milestone_item(milestone, &faction(state, id))
-        .and_then(|row| content::reward(package, row))
-        .ok_or_else(|| RuleError::bad_request("该里程碑的奖励不可领取"))?;
+        .and_then(|row| content::reward(package, row)).or_bad_request("该里程碑的奖励不可领取")?;
     let rewards = convert_reward(state, package, id, &bundle, 0);
     if rewards.len() != 1 {
         return Err(RuleError::internal("火蓝之心里程碑奖励不能分批转换"));
@@ -209,9 +199,7 @@ pub fn claim_milestone(
     init(state, detail, id)?;
     let item = grant_rewards_with_chars(state, package, now, &rewards)?
         .reward_items
-        .into_iter()
-        .next()
-        .ok_or_else(|| RuleError::internal("火蓝之心里程碑奖励未入账"))?;
+        .into_iter().next().or_internal("火蓝之心里程碑奖励未入账")?;
     state.set_i64(&mark, 1)?;
     Ok(item)
 }
@@ -250,9 +238,7 @@ pub fn draw(
     count: i64,
     mut seed: u64,
 ) -> Result<DrawOutcome, RuleError> {
-    if !(1..=10).contains(&count) {
-        return Err(RuleError::bad_request("火蓝之心单次最多抽取十次"));
-    }
+    RuleError::reject_if(!(1..=10).contains(&count), "火蓝之心单次最多抽取十次")?;
     let detail = available(state, package, now, id)?;
     let faction = faction(state, id);
     if !content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == faction) {
@@ -266,18 +252,14 @@ pub fn draw(
         return Err(RuleError::bad_request("该扭蛋池尚未解锁"));
     }
     let row = content::boxes(detail)
-        .find(|row| row.str("GachaBoxId") == Some(pool_id))
-        .ok_or_else(|| RuleError::bad_request("未知的火蓝之心扭蛋池"))?;
+        .find(|row| row.str("GachaBoxId") == Some(pool_id)).or_bad_request("未知的火蓝之心扭蛋池")?;
     let config = content::box_config(package, detail, row, &faction)?;
     let coin_path = ["activity", TYPE, id, "gachaCoin"];
     let balance = state.get_i64(&coin_path).unwrap_or(0);
     let price = config
         .price
-        .checked_mul(count)
-        .ok_or_else(|| RuleError::internal("火蓝之心扭蛋价格溢出"))?;
-    if balance < price {
-        return Err(RuleError::bad_request("黑曜石节抽奖代币不足"));
-    }
+        .checked_mul(count).or_internal("火蓝之心扭蛋价格溢出")?;
+    RuleError::reject_if(balance < price, "黑曜石节抽奖代币不足")?;
     let mut stock: Vec<_> = config
         .goods
         .iter()
@@ -289,9 +271,7 @@ pub fn draw(
             }
         })
         .collect();
-    if !config.infinite && stock.iter().sum::<i64>() < count {
-        return Err(RuleError::bad_request("火蓝之心扭蛋池剩余物品不足"));
-    }
+    RuleError::reject_if(!config.infinite && stock.iter().sum::<i64>() < count, "火蓝之心扭蛋池剩余物品不足")?;
     let percentages = content::percentages(detail, pool_id);
     let categories: Vec<_> = percentages.keys().collect();
     let category_weights: Vec<_> = percentages.values().copied().collect();
@@ -314,8 +294,7 @@ pub fn draw(
                 }
             })
             .collect();
-        let index = select_weighted(&weights, &mut seed)
-            .ok_or_else(|| RuleError::internal("火蓝之心扭蛋池没有可抽取的物品"))?;
+        let index = select_weighted(&weights, &mut seed).or_internal("火蓝之心扭蛋池没有可抽取的物品")?;
         picked.push(index);
         if !config.infinite {
             stock[index] -= 1;
@@ -442,9 +421,7 @@ pub(crate) fn ticket(state: &mut PlayerState, activity_id: &str) -> i64 {
 
 fn add_ticket(state: &mut PlayerState, id: &str, quantity: i64) -> Result<(), RuleError> {
     let next = ticket(state, id)
-        .checked_add(quantity)
-        .filter(|&next| next >= 0)
-        .ok_or_else(|| RuleError::bad_request("黑曜石节门票不足"))?;
+        .checked_add(quantity).filter(|&next| next >= 0).or_bad_request("黑曜石节门票不足")?;
     state.set_i64(&["activity", TYPE, id, "ticket"], next)?;
     Ok(())
 }

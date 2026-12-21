@@ -11,7 +11,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_read, ext_remove, ext_set};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -196,10 +196,8 @@ fn validate_squad(
         let char_id = state
             .get_str(&["troop", "chars", &inst, "charId"])
             .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("纷争演绎编队包含未拥有的干员"))?;
-        if !chars.insert(char_id) {
-            return Err(RuleError::bad_request("纷争演绎编队包含重复干员"));
-        }
+            .or_bad_request("纷争演绎编队包含未拥有的干员")?;
+        RuleError::reject_if(!chars.insert(char_id), "纷争演绎编队包含重复干员")?;
         if let Some(tmpl) = slot.current_tmpl {
             if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
                 || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
@@ -208,9 +206,7 @@ fn validate_squad(
             }
         }
     }
-    if chars.is_empty() {
-        return Err(RuleError::bad_request("纷争演绎编队为空"));
-    }
+    RuleError::reject_if(chars.is_empty(), "纷争演绎编队为空")?;
     Ok(())
 }
 
@@ -272,9 +268,7 @@ pub fn finish(
     data: &str,
     battle_data: &Value,
 ) -> Result<Finish, RuleError> {
-    let activity = activities(package)
-        .find(|a| a.id == activity_id)
-        .ok_or_else(|| RuleError::bad_request("纷争演绎活动不存在"))?;
+    let activity = activities(package).find(|a| a.id == activity_id).or_bad_request("纷争演绎活动不存在")?;
     let pending = [EXT, activity.id, "pending"];
     let receipt = [
         EXT,
@@ -290,8 +284,7 @@ pub fn finish(
     else {
         return ext_read::<Receipt>(state, &receipt)?
             .filter(|receipt| battle_report(&receipt.battle, challenge, data).is_some())
-            .map(|receipt| receipt.outcome)
-            .ok_or_else(|| RuleError::bad_request("纷争演绎战报与开战记录不匹配"));
+            .map(|receipt| receipt.outcome).or_bad_request("纷争演绎战报与开战记录不匹配");
     };
     if !(activity.start..=activity.end).contains(&battle.started_at)
         || !(battle.started_at..=activity.reward_end).contains(&now)
@@ -361,8 +354,7 @@ pub fn claim(
 ) -> Result<Claim, RuleError> {
     let activity = activities(package)
         .find(|a| a.id == activity_id && (a.start..=a.reward_end).contains(&now))
-        .filter(|_| unlocked(state))
-        .ok_or_else(|| RuleError::bad_request("思维下潜未开放"))?;
+        .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
     let points = state
         .get_i64(&["activity", TYPE, activity.id, "milestone"])
         .unwrap_or(0);
@@ -377,9 +369,7 @@ pub fn claim(
         .filter_map(|row| Some((row.str("MilestoneId")?, row)))
         .filter(|(id, _)| requested.contains(id))
         .collect();
-    if selected.len() != requested.len() {
-        return Err(RuleError::bad_request("思维下潜奖励不存在"));
-    }
+    RuleError::reject_if(selected.len() != requested.len(), "思维下潜奖励不存在")?;
     selected.sort_by_key(|(id, row)| (row.i64("OrderId").unwrap_or(0), *id));
     let mut bundles = Vec::new();
     for (id, row) in selected {
@@ -396,7 +386,7 @@ pub fn claim(
             .table("Item")
             .map(|item| RewardBundle::from_record(package, item))
             .filter(|bundle| !bundle.id.is_empty() && bundle.count > 0)
-            .ok_or_else(|| RuleError::internal("思维下潜奖励配置无效"))?;
+            .or_internal("思维下潜奖励配置无效")?;
         bundles.push(bundle);
         got.push(json!(id));
     }

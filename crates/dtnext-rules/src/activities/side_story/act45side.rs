@@ -7,7 +7,7 @@ use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const ID: &str = "act45side";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -183,10 +183,7 @@ pub fn refresh(
     let balance = balance(state)?;
     write_currency(state, balance)?;
     if !state.contains(&["activity", TYPE, ID, "favorList"]) {
-        let favor = data
-            .list("CharData")
-            .and_then(ordered_rows)
-            .ok_or_else(|| RuleError::internal("无忧梦呓信赖干员内容缺失"))?;
+        let favor = data.list("CharData").and_then(ordered_rows).or_internal("无忧梦呓信赖干员内容缺失")?;
         let favor: Vec<_> = favor
             .into_iter()
             .filter_map(|row| row.str("CharId"))
@@ -227,9 +224,7 @@ pub fn apply(
     let data = detail(package).ok_or_else(invalid)?;
     let initialized = state.contains(&PLATFORM_PATH);
     let messages = refresh_hall(state, data, now)?;
-    if state.get(&PLATFORM_PATH) != Some(Value::Bool(true)) {
-        return Err(RuleError::bad_request("演出大厅需通关 SS-1"));
-    }
+    RuleError::reject_if(state.get(&PLATFORM_PATH) != Some(Value::Bool(true)), "演出大厅需通关 SS-1")?;
     let (field, key, kind) = match action {
         Action::ConfirmChar => ("CharData", "CharId", "charState"),
         Action::ConfirmMail => ("MailData", "MailId", "mailState"),

@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::random::{pool_index, pool_pick_indices, rng_below};
 use super::{
@@ -611,16 +611,14 @@ pub(super) fn build_scene_content(
                 .is_some_and(|n| portal::portal_family_available(usize::from(n - b'0'), zone))
         });
     }
-    if scenes.is_empty() {
-        return Err(RuleError::bad_request("该主题没有可用的场景事件"));
-    }
+    RuleError::reject_if(scenes.is_empty(), "该主题没有可用的场景事件")?;
     let mut rng = SeededRng::new(seed(
         now,
         theme,
         &format!("scene|{node_type}|{event_index}"),
     ));
     let index = pool_index(&mut rng, &scenes, pool_config, PoolKind::Scene)
-        .ok_or_else(|| RuleError::bad_request("场景池没有启用的候选"))?;
+        .or_bad_request("场景池没有启用的候选")?;
     let scene_id = scenes[index].clone();
     let stem = scene_id
         .strip_prefix("scene_")

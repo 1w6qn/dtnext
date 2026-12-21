@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use content::{Activity, IDS, RERUN, TYPE};
 
@@ -171,15 +171,12 @@ pub fn eat(
     let activity = unlocked_activity(state, package, id, now, false)?;
     let meal = activity
         .meals
-        .get(meal_id)
-        .ok_or_else(|| RuleError::bad_request("未知的套餐"))?;
+        .get(meal_id).or_bad_request("未知的套餐")?;
     let chance = state
         .get_i64(&["activity", TYPE, id, "meal", "chance"])
         .unwrap_or_default();
     let digested = meal_digested(state, id);
-    if chance <= 0 || !digested {
-        return Err(RuleError::bad_request("当前无法再次用餐"));
-    }
+    RuleError::reject_if(chance <= 0 || !digested, "当前无法再次用餐")?;
     let gold = state.get_i64(&["status", "gold"]).unwrap_or_default();
     if gold < meal.cost {
         return Ok(1);
@@ -246,8 +243,7 @@ pub fn alchemy(
     let activity = unlocked_activity(state, package, id, now, true)?;
     let pool = activity
         .boxes
-        .get(gacha_box)
-        .ok_or_else(|| RuleError::bad_request("未知的炼金术"))?;
+        .get(gacha_box).or_bad_request("未知的炼金术")?;
     let price_path = ["activity", TYPE, id, "alchemy", "price"];
     let carried = state.get_i64(&price_path).unwrap_or_default().max(0);
     let mut total = carried;
@@ -256,23 +252,17 @@ pub fn alchemy(
         let count = i64::from(count);
         let price = activity
             .melding_prices
-            .get(item.as_str())
-            .filter(|_| count > 0)
-            .ok_or_else(|| RuleError::bad_request("无效的炼金素材或数量"))?;
+            .get(item.as_str()).filter(|_| count > 0).or_bad_request("无效的炼金素材或数量")?;
         let held = state
             .get_i64(&["activity", TYPE, id, "alchemy", "item", item])
             .unwrap_or_default();
-        if held < count {
-            return Err(RuleError::bad_request("炼金素材不足"));
-        }
+        RuleError::reject_if(held < count, "炼金素材不足")?;
         total = total.saturating_add(count.saturating_mul(*price));
         costs.push((item, held - count));
     }
     let cap = pool.cost.saturating_mul(pool.limit.saturating_add(1)) - 1;
     let draws = (total / pool.cost).min(pool.limit);
-    if draws == 0 || total > cap.max(carried) {
-        return Err(RuleError::bad_request("炼金值低于门槛或超过单次上限"));
-    }
+    RuleError::reject_if(draws == 0 || total > cap.max(carried), "炼金值低于门槛或超过单次上限")?;
 
     let mut stock: Vec<_> = pool
         .goods
@@ -323,17 +313,13 @@ pub fn alchemy(
             .scan(0u64, |sum, weight| {
                 *sum = sum.saturating_add(weight);
                 Some(*sum)
-            })
-            .position(|upper| roll < upper)
-            .ok_or_else(|| RuleError::internal("炼金奖池权重无效"))?;
+            }).position(|upper| roll < upper).or_internal("炼金奖池权重无效")?;
         let (good, count) = &mut stock[selected];
         *count = count.saturating_add(1);
         drawn.insert(selected);
         rewards.push(convert_repeat(state, package, id, &good.reward)?);
     }
-    if rewards.is_empty() {
-        return Err(RuleError::bad_request("此炼金术的报酬已经领完"));
-    }
+    RuleError::reject_if(rewards.is_empty(), "此炼金术的报酬已经领完")?;
     for (item, balance) in costs {
         state.set_i64(&["activity", TYPE, id, "alchemy", "item", item], balance)?;
     }
@@ -394,7 +380,7 @@ pub(crate) fn grant_activity_item(
     } else if reward.id.starts_with("act50side_monster_clue_")
         || reward.id == "act50side_special_level_unlock"
     {
-        let package = package.ok_or_else(|| RuleError::internal("狩猎活动内容包缺失"))?;
+        let package = package.or_internal("狩猎活动内容包缺失")?;
         let activity = content::load(package, COLLAB_SEQUEL)?;
         if let Some((&enemy, _)) = activity.hunt_entries.iter().find(|(_, item)| **item == reward.id) {
             let path = ["activity", TYPE, COLLAB_SEQUEL, "hunt", "infoBook", enemy];

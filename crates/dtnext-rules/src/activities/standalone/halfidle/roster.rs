@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::{entries, rows, strings, Content, Progress, Upgrade};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::random::next_u64;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const AMIYA: &str = "char_002_amiya";
 const PITY: &[&str] = &["halfidle", "normalPity"];
@@ -163,10 +163,7 @@ fn add_operator(
     let inst_id = chars
         .values()
         .map(|operator| operator.inst_id)
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("次生预案干员实例编号超限"))?;
+        .max().unwrap_or(0).checked_add(1).or_internal("次生预案干员实例编号超限")?;
     chars.insert(
         inst_id.to_string(),
         Operator {
@@ -219,8 +216,7 @@ fn cost_for_pool(pool: Record<'_>, used: i64, count: i64) -> Result<i64, RuleErr
         .collect::<Vec<_>>();
     tiers.sort_unstable_by_key(|(times, _)| *times);
     let &(_, last) = tiers
-        .last()
-        .ok_or_else(|| RuleError::internal("次生预案缺少任命消耗配置"))?;
+        .last().or_internal("次生预案缺少任命消耗配置")?;
     let cost = (1..=count)
         .map(|draw| {
             tiers
@@ -250,8 +246,7 @@ fn spend_balance(
 }
 
 fn pool_item(pool: Record<'_>) -> Result<&str, RuleError> {
-    pool.str("ItemId")
-        .ok_or_else(|| RuleError::internal("次生预案缺少任命道具配置"))
+    pool.str("ItemId").or_internal("次生预案缺少任命道具配置")
 }
 
 fn upcoming_draws(progress: &Progress, pool: &str) -> i64 {
@@ -343,13 +338,10 @@ pub(super) fn recruit_normal(
     count: i64,
     mut seed: u64,
 ) -> Result<Value, RuleError> {
-    let pool = content.detail.dict_record("GachaPoolData", pool_id)
-        .ok_or_else(|| RuleError::bad_request("次生预案任命池不存在"))?;
+    let pool = content.detail.dict_record("GachaPoolData", pool_id).or_bad_request("次生预案任命池不存在")?;
     let kind = PoolKind::read(pool)
-        .filter(|kind| *kind != PoolKind::Direct)
-        .ok_or_else(|| RuleError::bad_request("该任命池不支持随机任命"))?;
-    let max = content.constants.i64("GachaNumMax")
-        .ok_or_else(|| RuleError::internal("次生预案缺少任命次数上限"))?;
+        .filter(|kind| *kind != PoolKind::Direct).or_bad_request("该任命池不支持随机任命")?;
+    let max = content.constants.i64("GachaNumMax").or_internal("次生预案缺少任命次数上限")?;
     if !(1..=max).contains(&count) || (kind == PoolKind::Pack && count != 1) {
         return Err(RuleError::bad_request("次生预案任命次数无效"));
     }
@@ -366,7 +358,7 @@ pub(super) fn recruit_normal(
             let candidates = normal_candidates(content, &owned(player), package);
             for _ in 0..count {
                 let (rank, id) = roll_normal(&candidates, pity, &mut seed)
-                    .ok_or_else(|| RuleError::internal("次生预案随机任命池为空"))?;
+                    .or_internal("次生预案随机任命池为空")?;
                 pity = if rank == 3 { 0 } else { pity + 1 };
                 targets.push((id, [1, 1, 5, 10][rank]));
             }
@@ -375,18 +367,14 @@ pub(super) fn recruit_normal(
             let mut remaining: Vec<_> = strings(pool.list("CharData"))
                 .filter(|id| !appointed(&troop, &recruit, id))
                 .collect();
-            if remaining.len() < count as usize {
-                return Err(RuleError::bad_request("专项任命池中的剩余干员不足"));
-            }
+            RuleError::reject_if(remaining.len() < count as usize, "专项任命池中的剩余干员不足")?;
             for _ in 0..count {
                 let index = (next_u64(&mut seed) % remaining.len() as u64) as usize;
                 targets.push((remaining.remove(index), 0));
             }
         }
         PoolKind::Pack => {
-            if used != 0 {
-                return Err(RuleError::bad_request("该机动密令已使用"));
-            }
+            RuleError::reject_if(used != 0, "该机动密令已使用")?;
             targets.extend(strings(pool.list("CharData")).map(|id| (id, 0)));
             if targets.is_empty() {
                 return Err(RuleError::internal("机动密令的干员名单为空"));
@@ -414,14 +402,11 @@ pub(super) fn recruit_normal(
         }
     }
     let rebate = if tickets > 0 {
-        let ticket = ticket_item(content)
-            .ok_or_else(|| RuleError::internal("次生预案缺少特约邀请函配置"))?;
+        let ticket = ticket_item(content).or_internal("次生预案缺少特约邀请函配置")?;
         let stock = progress.inventory.get(ticket).copied().unwrap_or(0);
         Some((
             ticket,
-            stock
-                .checked_add(tickets)
-                .ok_or_else(|| RuleError::internal("次生预案特约邀请函数量超限"))?,
+            stock.checked_add(tickets).or_internal("次生预案特约邀请函数量超限")?,
         ))
     } else {
         None
@@ -458,7 +443,7 @@ pub(super) fn recruit_direct(
 ) -> Result<Value, RuleError> {
     let pool = content.detail.dict_record("GachaPoolData", pool_id)
         .filter(|pool| PoolKind::read(*pool) == Some(PoolKind::Direct))
-        .ok_or_else(|| RuleError::bad_request("次生预案特约任命池不存在"))?;
+        .or_bad_request("次生预案特约任命池不存在")?;
     if !strings(pool.list("CharData")).any(|id| id == char_id)
         || rarity(package, char_id) != Some(5)
         || !content.detail.dict_record("GachaCharData", char_id)
@@ -596,8 +581,7 @@ fn discounted_cost(content: &Content<'_>, full: i64, eligible: i64) -> Result<i6
         .and_then(|ratio| Some((ratio.i64(0)?, ratio.i64(1)?)))
         .filter(|(numerator, denominator)| {
             *denominator > 0 && (0..=*denominator).contains(numerator)
-        })
-        .ok_or_else(|| RuleError::internal("次生预案缺少培训折扣配置"))?;
+        }).or_internal("次生预案缺少培训折扣配置")?;
     Ok(full - eligible + eligible * ratio.0 / ratio.1)
 }
 
@@ -608,7 +592,7 @@ fn level_cost(
     discount: &TrainingDiscount,
 ) -> Result<i64, RuleError> {
     let phase = content.detail.dict_record("CharRankData", &phase_key(operator.evolve_phase))
-        .ok_or_else(|| RuleError::internal("次生预案缺少等级培训表"))?;
+        .or_internal("次生预案缺少等级培训表")?;
     let list = phase.list("ExpData");
     // 等级档表示从该级升到下一级，最高等级本身没有经验档。
     let total_to = |level| {
@@ -638,7 +622,7 @@ fn skill_cost(
     discount: &TrainingDiscount,
 ) -> Result<i64, RuleError> {
     let tier = content.detail.dict_record("CharSkillRankData", &tier(rank))
-        .ok_or_else(|| RuleError::internal("次生预案缺少技能培训表"))?;
+        .or_internal("次生预案缺少技能培训表")?;
     let list = tier.list("SkillRankData");
     let total_to = |level| {
         if level <= 1 {
@@ -681,17 +665,10 @@ fn evolve(
     {
         return Err(RuleError::bad_request("干员尚未满足本次精英化条件"));
     }
-    let profession = character
-        .i64("Profession")
-        .ok_or_else(|| RuleError::internal("次生预案缺少干员职业配置"))?;
-    let row = evolve_row(content, rank, profession, dest)
-        .ok_or_else(|| RuleError::internal("次生预案缺少精英化消耗配置"))?;
-    let item = row
-        .str("ItemId")
-        .ok_or_else(|| RuleError::internal("次生预案缺少精英化道具配置"))?;
-    let full = row
-        .i64("ItemCount")
-        .ok_or_else(|| RuleError::internal("次生预案缺少精英化道具数量配置"))?;
+    let profession = character.i64("Profession").or_internal("次生预案缺少干员职业配置")?;
+    let row = evolve_row(content, rank, profession, dest).or_internal("次生预案缺少精英化消耗配置")?;
+    let item = row.str("ItemId").or_internal("次生预案缺少精英化道具配置")?;
+    let full = row.i64("ItemCount").or_internal("次生预案缺少精英化道具数量配置")?;
     let eligible = if discount.phase.is_some_and(|phase| phase >= dest) {
         full
     } else {
@@ -707,9 +684,7 @@ fn evolve(
             } else {
                 progress.inventory.get(id).copied().unwrap_or(0)
             };
-            let balance = stock
-                .checked_add(count)
-                .ok_or_else(|| RuleError::internal("次生预案精英化奖励数量超限"))?;
+            let balance = stock.checked_add(count).or_internal("次生预案精英化奖励数量超限")?;
             Ok::<_, RuleError>((id, balance))
         })
         .transpose()?;
@@ -742,14 +717,11 @@ pub(super) fn upgrade(
         .iter()
         .find(|(_, operator)| {
             operator.char_id == char_id && can_deploy(&owned, progress, operator)
-        })
-        .map(|(key, operator)| (key.clone(), operator.clone()))
-        .ok_or_else(|| RuleError::bad_request("干员尚未加入战备"))?;
+        }).map(|(key, operator)| (key.clone(), operator.clone())).or_bad_request("干员尚未加入战备")?;
     let character =
-        character(package, char_id).ok_or_else(|| RuleError::internal("次生预案缺少干员配置"))?;
+        character(package, char_id).or_internal("次生预案缺少干员配置")?;
     let rank = character.i64("Rarity").unwrap_or(0);
-    let cap = rank_cap(content, rank, operator.evolve_phase)
-        .ok_or_else(|| RuleError::internal("次生预案缺少干员培训上限配置"))?;
+    let cap = rank_cap(content, rank, operator.evolve_phase).or_internal("次生预案缺少干员培训上限配置")?;
     let profile = owned.get(char_id).and_then(|inst| player.get(&["troop", "chars", inst]));
     let discount = TrainingDiscount::for_operator(
         content,
@@ -758,9 +730,7 @@ pub(super) fn upgrade(
     );
     let (item_field, cost) = match kind {
         Upgrade::Level => {
-            if dest <= operator.level || dest > cap.level {
-                return Err(RuleError::bad_request("次生预案目标培训等级无效"));
-            }
+            RuleError::reject_if(dest <= operator.level || dest > cap.level, "次生预案目标培训等级无效")?;
             let cost = level_cost(content, &operator, dest, &discount)?;
             operator.level = dest;
             ("LevelExpItemId", cost)
@@ -790,8 +760,7 @@ pub(super) fn upgrade(
     };
     let item = content
         .constants
-        .str(item_field)
-        .ok_or_else(|| RuleError::internal("次生预案缺少培训道具配置"))?;
+        .str(item_field).or_internal("次生预案缺少培训道具配置")?;
     let balance = spend_balance(&progress.inventory, item, cost)?;
     progress.inventory.insert(item.to_owned(), balance);
     progress.troop.chars.insert(key, operator);
@@ -842,15 +811,12 @@ pub(super) fn set_assist(
 ) -> Result<Value, RuleError> {
     let slots = super::tech::assist_slots(&progress.tech, content)?;
     let index = usize::try_from(index)
-        .ok()
-        .filter(|index| *index < slots)
-        .ok_or_else(|| RuleError::bad_request("次生预案助战槽位尚未解锁"))?;
+        .ok().filter(|index| *index < slots).or_bad_request("次生预案助战槽位尚未解锁")?;
     let selected = if assist_friend.is_null() {
         None
     } else {
         let assist = &assist_friend["assistChar"];
-        let id = assist_id(assist)
-            .ok_or_else(|| RuleError::bad_request("次生预案助战干员缺少编号"))?;
+        let id = assist_id(assist).or_bad_request("次生预案助战干员缺少编号")?;
         Some((id, assist))
     };
     let owned = owned(player);

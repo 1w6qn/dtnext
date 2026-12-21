@@ -1,7 +1,7 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
 use dtnext_data::record::key_values;
 use super::progress::{self, EndingClear};
-use super::super::{RLV2_DETAILS, RLV2_TABLE, common, scrap};
+use super::super::{RLV2_DETAILS, RLV2_TABLE, common};
 use crate::RuleError;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
 use dtnext_data::{Package, Record};
@@ -21,7 +21,7 @@ const UNATTAINED: i64 = 1;
 const ATTAINED: i64 = 2;
 
 fn enroll_time(detail: Record<'_>, id: &str) -> Option<i64> {
-    scrap::row(&detail, "Enrolls", id)?.i64("EnrollTime")
+    detail.dict_record("Enrolls", id)?.i64("EnrollTime")
 }
 
 struct RelicRule {
@@ -448,7 +448,7 @@ pub(in crate::rlv2) fn mark_attained(
         .variants()
         .find(|(variant, _)| *variant == id)
         .map_or(id, |(_, base)| base);
-    let Some(entry) = scrap::row(&archive.entries, "Relic", base) else {
+    let Some(entry) = archive.entries.dict_record("Relic", base) else {
         return Ok(());
     };
     if archive.start(entry).is_none_or(|start| now < start) {

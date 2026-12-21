@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -44,21 +44,16 @@ pub(super) fn stationed_slot(
     state: &mut PlayerState,
     slot: &Value,
 ) -> Result<(String, Value), RuleError> {
-    let inst = slot
-        .get("charInstId")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::bad_request("驻防槽位缺少干员实例"))?;
+    let inst = slot.get("charInstId").and_then(Value::as_i64).or_bad_request("驻防槽位缺少干员实例")?;
     let char =
-        owned_char(state, inst).ok_or_else(|| RuleError::bad_request("驻防干员不属于玩家"))?;
-    let char_id = text(&char, "charId").ok_or_else(|| RuleError::bad_request("驻防干员无效"))?;
+        owned_char(state, inst).or_bad_request("驻防干员不属于玩家")?;
+    let char_id = text(&char, "charId").or_bad_request("驻防干员无效")?;
     let template = match slot.get("currentTmpl") {
         None | Some(Value::Null) => None,
         Some(Value::String(id)) => (!id.is_empty()).then_some(id.as_str()),
         _ => return Err(RuleError::bad_request("驻防干员职业格式无效")),
     };
-    if char_profile(&char, char_id, template).is_none() {
-        return Err(RuleError::bad_request("驻防干员职业未拥有"));
-    }
+    RuleError::reject_if(char_profile(&char, char_id, template).is_none(), "驻防干员职业未拥有")?;
     Ok((
         base_identity(char_id).to_owned(),
         json!({ "charInstId": inst, "currentTmpl": template }),
@@ -72,9 +67,7 @@ pub(super) fn player_squad(
     excluded: &BTreeSet<String>,
     limit: usize,
 ) -> Result<(Vec<Value>, Vec<Value>), RuleError> {
-    let model = squad
-        .as_object()
-        .ok_or_else(|| RuleError::bad_request("矢量突破编队格式无效"))?;
+    let model = squad.as_object().or_bad_request("矢量突破编队格式无效")?;
     for field in ["squadId", "name"] {
         if model
             .get(field)
@@ -87,26 +80,22 @@ pub(super) fn player_squad(
         return Err(RuleError::bad_request("矢量突破编队缺少槽位"));
     };
     let slots = squad::parse_slots(raw_slots)?;
-    if slots.iter().flatten().count() > limit {
-        return Err(RuleError::bad_request("矢量突破编队人数超过上限"));
-    }
+    RuleError::reject_if(slots.iter().flatten().count() > limit, "矢量突破编队人数超过上限")?;
 
     let mut identities = BTreeSet::new();
     let mut defend_slots = Vec::new();
     let mut record_chars = Vec::new();
     for slot in slots.iter().flatten() {
         let inst = slot.char_inst_id;
-        let char = owned_char(state, inst)
-            .ok_or_else(|| RuleError::bad_request("编队包含不属于玩家的干员"))?;
+        let char = owned_char(state, inst).or_bad_request("编队包含不属于玩家的干员")?;
         let char_id =
-            text(&char, "charId").ok_or_else(|| RuleError::bad_request("编队干员无效"))?;
+            text(&char, "charId").or_bad_request("编队干员无效")?;
         let identity = base_identity(char_id);
         if excluded.contains(identity) || !identities.insert(identity.to_owned()) {
             return Err(RuleError::bad_request("编队包含重复或已驻防的干员"));
         }
         let template = slot.current_tmpl.as_deref();
-        let profile = char_profile(&char, char_id, template)
-            .ok_or_else(|| RuleError::bad_request("编队干员职业未拥有"))?;
+        let profile = char_profile(&char, char_id, template).or_bad_request("编队干员职业未拥有")?;
         let options = template.and_then(|id| slot.tmpl.as_ref()?.get(id));
         let skill_index = options
             .and_then(|option| option.get("skillIndex").and_then(Value::as_i64))
@@ -132,7 +121,7 @@ pub(super) fn assist_snapshot(
     if assist.is_null() {
         return Ok(Value::Null);
     }
-    let char_id = text(assist, "charId").ok_or_else(|| RuleError::bad_request("助战干员无效"))?;
+    let char_id = text(assist, "charId").or_bad_request("助战干员无效")?;
     let identity = base_identity(char_id);
     if excluded.contains(identity)
         || squad
@@ -142,8 +131,7 @@ pub(super) fn assist_snapshot(
         return Err(RuleError::bad_request("助战干员与编队或驻防干员重复"));
     }
     let template = text(assist, "currentTmpl");
-    let profile = char_profile(assist, char_id, template)
-        .ok_or_else(|| RuleError::bad_request("助战干员职业无效"))?;
+    let profile = char_profile(assist, char_id, template).or_bad_request("助战干员职业无效")?;
     let skill_index = profile
         .get("overrideSkillIndex")
         .and_then(Value::as_i64)
@@ -173,8 +161,7 @@ fn skill_record(profile: &Value, index: i64) -> Result<Value, RuleError> {
         .filter(|skill| skill.is_object())
         .filter(|skill| {
             !matches!(skill.get("unlock"), Some(flag) if flag.as_i64() == Some(0) || flag.as_bool() == Some(false))
-        })
-        .ok_or_else(|| RuleError::bad_request("矢量突破所选技能未解锁"))?;
+        }).or_bad_request("矢量突破所选技能未解锁")?;
     Ok(json!({
         "skillIndex": index,
         "specializeLevel": skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0),
@@ -192,8 +179,7 @@ fn equip_record(profile: &Value, id: Option<&str>) -> Result<Value, RuleError> {
         .filter(|entry| entry.is_object())
         .filter(|entry| {
             !matches!(entry.get("locked"), Some(flag) if flag.as_i64().is_some_and(|n| n != 0) || flag.as_bool() == Some(true))
-        })
-        .ok_or_else(|| RuleError::bad_request("矢量突破所选模组未解锁"))?;
+        }).or_bad_request("矢量突破所选模组未解锁")?;
     Ok(json!({ "id": id, "level": data.get("level").and_then(Value::as_i64).unwrap_or(1) }))
 }
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::content::{Activity, Challenge, Round};
 use super::processing::{self, Processing};
 use super::shop::Shop;
-use crate::{random::next_u64, RuleError};
+use crate::{random::next_u64, RuleError, RuleOptionExt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -128,8 +128,7 @@ impl Course {
         self.require(Phase::Next)?;
         let next = self
             .round
-            .checked_add(1)
-            .ok_or_else(|| RuleError::internal("课程轮次无效"))?;
+            .checked_add(1).or_internal("课程轮次无效")?;
         let round = round_data(activity, challenge, next)?;
         self.round = next;
         self.round_coin_add = -1;
@@ -209,8 +208,7 @@ fn round_data<'a>(
         .ok()
         .and_then(|number| number.checked_sub(1))
         .and_then(|index| challenge.round_ids.get(index))
-        .and_then(|id| activity.rounds.get(id))
-        .ok_or_else(|| RuleError::internal("课程轮次缺少配置"))
+        .and_then(|id| activity.rounds.get(id)).or_internal("课程轮次缺少配置")
 }
 
 fn round_material(round: &Round, rng: &mut u64) -> BTreeMap<String, i64> {

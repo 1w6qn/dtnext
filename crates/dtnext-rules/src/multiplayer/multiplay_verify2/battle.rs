@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -38,7 +39,7 @@ pub(super) fn start(
     let stage = string(args, "stageId")?;
     let (mode_id, mode) = stage_mode(data, stage)?;
     let window =
-        content::window(package).ok_or_else(|| RuleError::bad_request("罗德岛促融共竞未开放"))?;
+        content::window(package).or_bad_request("罗德岛促融共竞未开放")?;
     if !(window.start..=window.end).contains(&now)
         || !entered(state)
         || !data.stage_open(package, stage, now)
@@ -83,12 +84,10 @@ pub(super) fn start(
 fn stage_mode<'a>(data: &'a Content, stage: &str) -> Result<(&'a str, &'a Mode), RuleError> {
     let entry = data
         .map_datas
-        .get(stage)
-        .ok_or_else(|| RuleError::bad_request("未知的促融共竞关卡"))?;
+        .get(stage).or_bad_request("未知的促融共竞关卡")?;
     let mode = data
         .map_type_datas
-        .get(&entry.mode_id)
-        .ok_or_else(|| RuleError::internal("促融共竞关卡缺少项目配置"))?;
+        .get(&entry.mode_id).or_internal("促融共竞关卡缺少项目配置")?;
     Ok((&entry.mode_id, mode))
 }
 
@@ -109,10 +108,8 @@ pub(super) fn finish_training(
     let pending_path = [EXT, GUIDE_PENDING];
     let pending = pending_finish(ext_get(state, &pending_path), package, now)?;
     let report = multiplay_battle::matching_report(&pending, encrypted)
-        .ok_or_else(|| RuleError::bad_request("促融共竞教学战报与开局记录不符"))?;
-    if multiplay_battle::has_cheat_flag(&report, args) {
-        return Err(RuleError::bad_request("促融共竞教学战报校验失败"));
-    }
+        .or_bad_request("促融共竞教学战报与开局记录不符")?;
+    RuleError::reject_if(multiplay_battle::has_cheat_flag(&report, args), "促融共竞教学战报校验失败")?;
 
     let stage = string(&pending, "stageId")?;
     let (_, mode) = stage_mode(data, stage)?;
@@ -177,15 +174,12 @@ pub(super) fn finish_multi(
     let notices = crate::system_push::RequestNotices::capture(state);
     let pending = pending_finish(pending, package, now)?;
     let scene = scene
-        .filter(|scene| pending["sceneId"] == *scene)
-        .ok_or_else(|| RuleError::bad_request("促融共竞结算与对局不符"))?;
+        .filter(|scene| pending["sceneId"] == *scene).or_bad_request("促融共竞结算与对局不符")?;
     let stage = string(&pending, "stageId")?;
     let (_, mode) = stage_mode(data, stage)?;
     let outcome = &args["outcome"];
     let gave_up = outcome["earlyQuit"] == true;
-    if !outcome["win"].is_boolean() {
-        return Err(RuleError::bad_request("无效的促融共竞对局结果"));
-    }
+    RuleError::reject_if(!outcome["win"].is_boolean(), "无效的促融共竞对局结果")?;
     let result = Score::read(data, mode, &outcome["resultInfo"], gave_up)?;
     let previous = stage_score(state, stage);
     let award = if mode.project == Project::Normal {
@@ -243,7 +237,7 @@ pub(super) fn finish_multi(
 
 fn pending_finish(pending: Option<Value>, package: &Package, now: i64) -> Result<Value, RuleError> {
     let window =
-        content::window(package).ok_or_else(|| RuleError::bad_request("罗德岛促融共竞未开放"))?;
+        content::window(package).or_bad_request("罗德岛促融共竞未开放")?;
     pending
         .filter(|pending| {
             pending["startTs"].as_i64().is_some_and(|start| {
@@ -251,8 +245,7 @@ fn pending_finish(pending: Option<Value>, package: &Package, now: i64) -> Result
                     && start <= now
                     && now <= window.reward_end
             })
-        })
-        .ok_or_else(|| RuleError::bad_request("没有待结算的促融共竞比赛"))
+        }).or_bad_request("没有待结算的促融共竞比赛")
 }
 
 fn save_stage(state: &mut PlayerState, stage: &str, score: i64) -> Result<(), RuleError> {
@@ -414,8 +407,7 @@ impl Score {
 fn goal_value(value: &Value) -> Result<i64, RuleError> {
     value
         .as_i64()
-        .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
-        .ok_or_else(|| RuleError::bad_request("无效的促融共竞进球数"))
+        .filter(|value| (0..=i64::from(i32::MAX)).contains(value)).or_bad_request("无效的促融共竞进球数")
 }
 
 fn progress_value(value: &Value) -> Option<(String, f64)> {

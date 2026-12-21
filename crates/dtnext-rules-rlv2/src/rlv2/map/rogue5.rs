@@ -1,4 +1,5 @@
 //! 界园层结构依据 PRTS「区域」，关卡 ID 和区域变体依据国服 2.7.91 内容包。
+use crate::RuleOptionExt;
 use super::*;
 
 const CAMP: i64 = 524_288;
@@ -155,8 +156,7 @@ pub(super) fn generate(
                 BATTLE_NORMAL => Some(draw_stage(&normal, &mut normal_left, &mut rng)?),
                 BATTLE_ELITE => Some(draw_stage(&elite, &mut elite_left, &mut rng)?),
                 BATTLE_BOSS => Some(
-                    boss.clone()
-                        .ok_or_else(|| RuleError::internal("界园区域缺少险路恶敌"))?,
+                    boss.clone().or_internal("界园区域缺少险路恶敌")?,
                 ),
                 _ => None,
             };

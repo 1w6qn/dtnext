@@ -8,7 +8,7 @@ use super::economy::{BondStatus, Character, Economy, ShopGood};
 use super::special_preparation::BattleTactic;
 #[cfg(test)]
 use super::AutoChessData;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const MAX_BOND_LAYERS: i32 = 999;
 const MAX_COIN: i32 = u8::MAX as i32;
@@ -220,8 +220,7 @@ impl EffectState {
                 continue;
             }
             let pool = buff.text("pool")?;
-            let tier = effect_shop::reward_tier(pool)
-                .ok_or_else(|| RuleError::internal("卫戍协议干员奖励池无效"))?;
+            let tier = effect_shop::reward_tier(pool).or_internal("卫戍协议干员奖励池无效")?;
             if kind != "char" || count <= 0 {
                 return Err(RuleError::internal("卫戍协议回合奖励无效"));
             }
@@ -439,9 +438,7 @@ impl EffectState {
         sequence: i16,
         changes: &[BondLayerChange],
     ) -> Result<bool, RuleError> {
-        if sequence <= 0 || changes.is_empty() {
-            return Err(RuleError::bad_request("卫戍协议盟约回报序号或内容无效"));
-        }
+        RuleError::reject_if(sequence <= 0 || changes.is_empty(), "卫戍协议盟约回报序号或内容无效")?;
         let receipt = BondReceipt {
             source,
             changes: changes.to_vec(),
@@ -533,8 +530,7 @@ fn characters_by_tier<'a>(
             .as_str()
             .unwrap_or(&unit.chess_id);
         let tier = season["charShopChessDatas"][normal_id]["chessLevel"]
-            .as_i64()
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议调度干员等阶"))?;
+            .as_i64().or_internal("缺少卫戍协议调度干员等阶")?;
         by_tier.entry(tier).or_default().push(unit);
     }
     Ok(by_tier)
@@ -556,15 +552,12 @@ fn shop_level_effect<'a>(
             .as_array()
             .and_then(|values| values.first())
             .and_then(Value::as_str)
-            .and_then(|value| value.parse::<i32>().ok())
-            .ok_or_else(|| RuleError::internal("无效的卫戍协议策略升级等级"))?;
+            .and_then(|value| value.parse::<i32>().ok()).or_internal("无效的卫戍协议策略升级等级")?;
         if level < required {
             return Ok(effect);
         }
         effect = skill["unlockEffectId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("未配置卫戍协议策略升级效果"))?;
+            .as_str().filter(|id| !id.is_empty()).or_internal("未配置卫戍协议策略升级效果")?;
     }
     Err(RuleError::internal("卫戍协议策略升级循环"))
 }
@@ -582,8 +575,7 @@ fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {
 pub(super) fn harmony_bonus(season: &Value) -> Result<i32, RuleError> {
     let effect = season["bondInfoDict"]["maniShip"]["effectId"].as_str().unwrap_or("");
     buffs(season, effect)
-        .find(|buff| buff.key == "other_bond_add_trigger_cnt")
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议调和人数加成"))?
+        .find(|buff| buff.key == "other_bond_add_trigger_cnt").or_internal("缺少卫戍协议调和人数加成")?
         .number("count")
 }
 
@@ -801,9 +793,7 @@ impl<'a> Buff<'a> {
 
 pub(super) fn add_coin(coin: i32, adjustment: i32) -> Result<i32, RuleError> {
     coin.checked_add(adjustment)
-        .filter(|value| *value >= 0)
-        .map(|value| value.min(MAX_COIN))
-        .ok_or_else(|| RuleError::internal("无效的卫戍协议资金效果"))
+        .filter(|value| *value >= 0).map(|value| value.min(MAX_COIN)).or_internal("无效的卫戍协议资金效果")
 }
 
 #[cfg(test)]

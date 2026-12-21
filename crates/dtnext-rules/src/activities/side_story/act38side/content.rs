@@ -7,7 +7,7 @@ use dtnext_state::PlayerState;
 use crate::activities::shared::currency::ShopCoin;
 
 use super::{Board, Cell, Mask, PlateSlot, ACTIVITY_TYPE, ORIGINAL, RERUN};
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
@@ -35,13 +35,11 @@ pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
 
 fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> Result<(), RuleError> {
     let (shop, _) =
-        shop_currency(edition).ok_or_else(|| RuleError::internal("狂欢夜集市期次无效"))?;
+        shop_currency(edition).or_internal("狂欢夜集市期次无效")?;
     let wallet = ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]);
     let balance = wallet
         .balance(state)
-        .checked_add(count)
-        .filter(|&balance| balance >= 0)
-        .ok_or_else(|| RuleError::internal("狂欢夜集市余额无效"))?;
+        .checked_add(count).filter(|&balance| balance >= 0).or_internal("狂欢夜集市余额无效")?;
     wallet.sync_existing_activity(state, balance, true)
 }
 

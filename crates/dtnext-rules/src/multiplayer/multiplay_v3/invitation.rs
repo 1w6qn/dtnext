@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -48,8 +49,7 @@ pub(super) fn execute(
             let index = ext_get_i64(state, &[EXT, id, "inviteIndex"])
                 .unwrap_or(0)
                 .checked_add(1)
-                .filter(|index| *index <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("促融共竞邀请序号超限"))?;
+                .filter(|index| *index <= i64::from(i32::MAX)).or_internal("促融共竞邀请序号超限")?;
             inbox.retain(|row| row["uid"] != from);
             if inbox.len() >= INBOX_LIMIT {
                 return Ok(json!({"result":2}));
@@ -60,8 +60,7 @@ pub(super) fn execute(
         }
         Action::InviteProcess => {
             let from = string(args, "fromUid")?;
-            let index = args["fromIdx"].as_i64()
-                .ok_or_else(|| RuleError::bad_request("缺少邀请序号"))?;
+            let index = args["fromIdx"].as_i64().or_bad_request("缺少邀请序号")?;
             let accept = operation(args)?;
             if let Some(offset) = inbox
                 .iter()

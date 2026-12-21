@@ -10,7 +10,7 @@ use super::{
     require_type, response_checkin, rewards_from_record, state_object,
     write_activity,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub const ACTIVITY_ID: &str = "act1checkin";
 const BUCKET: &str = "CHECKIN_ALL_PLAYER";
@@ -27,19 +27,12 @@ fn config<'a>(package: &'a Package, activity_id: &str, now: i64) -> Result<Recor
 }
 
 fn public_behaviors(config: Record<'_>) -> Result<BTreeMap<&str, Record<'_>>, RuleError> {
-    let rows = config
-        .list("PubBhvs")
-        .ok_or_else(|| RuleError::internal("全服签到配置缺少 PubBhvs"))?;
+    let rows = config.list("PubBhvs").or_internal("全服签到配置缺少 PubBhvs")?;
     let mut behaviors = BTreeMap::new();
     for index in 0..rows.len() {
-        let row = rows
-            .table(index)
-            .and_then(|row| row.table("Value"))
-            .ok_or_else(|| RuleError::internal("全服行为配置无效"))?;
+        let row = rows.table(index).and_then(|row| row.table("Value")).or_internal("全服行为配置无效")?;
         let id = row
-            .str("AllBehaviorId")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("全服行为缺少 AllBehaviorId"))?;
+            .str("AllBehaviorId").filter(|id| !id.is_empty()).or_internal("全服行为缺少 AllBehaviorId")?;
         if behaviors.insert(id, row).is_some() {
             return Err(RuleError::internal(format!("全服行为重复: {id}")));
         }
@@ -48,9 +41,7 @@ fn public_behaviors(config: Record<'_>) -> Result<BTreeMap<&str, Record<'_>>, Ru
 }
 
 fn threshold(row: Record<'_>) -> Result<i64, RuleError> {
-    row.i64("RequiringValue")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("全服行为门槛无效"))
+    row.i64("RequiringValue").filter(|value| *value > 0).or_internal("全服行为门槛无效")
 }
 
 fn status(statuses: &Map<String, Value>, id: &str) -> Result<i64, RuleError> {
@@ -119,10 +110,7 @@ pub(super) fn claim(
 ) -> Result<Map<String, Value>, RuleError> {
     let config = config(package, activity_id, now)?;
     let behaviors = public_behaviors(config)?;
-    let row = behaviors
-        .get(all_behavior_id)
-        .copied()
-        .ok_or_else(|| RuleError::bad_request("未知全服签到行为"))?;
+    let row = behaviors.get(all_behavior_id).copied().or_bad_request("未知全服签到行为")?;
     let mut activity = activity_state(state, BUCKET, activity_id)?;
     let mut statuses = state_object(activity.get("allRewardStatus").cloned(), "全服行为奖励")?;
     match status(&statuses, all_behavior_id)? {

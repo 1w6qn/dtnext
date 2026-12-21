@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::{wire_bool, Activity, Mode, ModeKind, EXT, TYPE};
 
@@ -86,8 +86,7 @@ fn invalid_result() -> RuleError {
 fn integer_multiplier(row: Record<'_>, field: &str) -> Result<i64, RuleError> {
     row.f32(field)
         .filter(|value| value.is_finite() && *value >= 0.0)
-        .map(|value| (f64::from(value) * 1000.0).round() as i64)
-        .ok_or_else(|| RuleError::internal("争锋频道缺少贡献积分倍率"))
+        .map(|value| (f64::from(value) * 1000.0).round() as i64).or_internal("争锋频道缺少贡献积分倍率")
 }
 
 fn assign_ranks(ranks: &mut [Rank]) {
@@ -320,9 +319,7 @@ fn contribution(
     result: &ResultData,
 ) -> Result<i64, RuleError> {
     let scores = activity
-        .basic_scores()
-        .filter(|scores| !scores.is_empty())
-        .ok_or_else(|| RuleError::internal("争锋频道缺少基础贡献积分"))?;
+        .basic_scores().filter(|scores| !scores.is_empty()).or_internal("争锋频道缺少基础贡献积分")?;
     let base = |i: usize| {
         let index = result.round_indices.get(i).copied().unwrap_or(i);
         scores[index.min(scores.len() - 1)]
@@ -434,15 +431,12 @@ pub(super) fn apply(
     let bp = contribution(activity, mode, progress)?.saturating_add(extra);
     let target = activity
         .constants
-        .i64("DailyMissionParam")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("争锋频道缺少每日活跃目标"))?;
+        .i64("DailyMissionParam").filter(|value| *value > 0).or_internal("争锋频道缺少每日活跃目标")?;
     let daily_reward = activity
         .constants
         .table("DailyMissionReward")
         .and_then(|reward| reward.i64("Count"))
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal("争锋频道缺少每日活跃奖励"))?;
+        .filter(|value| *value > 0).or_internal("争锋频道缺少每日活跃奖励")?;
     let daily_path = ["activity", TYPE, activity.id, "dailyMission"];
     let old_daily = state.get(&daily_path).unwrap_or(Value::Null);
     let previous_process = old_daily
@@ -459,9 +453,7 @@ pub(super) fn apply(
     let process = previous_process + daily_add;
     let earned_daily = !claimed && process >= target;
     let reward = if earned_daily { daily_reward } else { 0 };
-    let max_points = activity
-        .milestones(package)
-        .ok_or_else(|| RuleError::internal("争锋频道缺少计划奖励配置"))?
+    let max_points = activity.milestones(package).or_internal("争锋频道缺少计划奖励配置")?
         .into_iter()
         .filter(|row| row.available_at <= now)
         .map(|row| row.points)

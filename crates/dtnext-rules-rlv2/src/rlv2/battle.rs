@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::exploration::{
     check_reachable, node_pos_x, node_position_is, recompute_fog, spend_route_key, truth_node, RouteKeySpend,
     HIDE_BATTLE,
@@ -10,7 +11,7 @@ pub(super) fn roll_chests(
     detail: &Record<'_>, stage: &str, rng: &mut SeededRng, boost: f64, guaranteed: Option<usize>,
 ) -> Value {
     let Some(constants) = detail.table("GameConst") else { return json!({}) };
-    let slots = scrap::row(detail, "Stages", stage).and_then(|row| row.list("BoxProb"));
+    let slots = detail.dict_record("Stages", stage).and_then(|row| row.list("BoxProb"));
     let count = guaranteed.unwrap_or_else(|| slots.as_ref().map_or(0, |slots| {
         (0..slots.len()).filter(|&i| slots.f64(i).is_some_and(|p| rng_chance(rng, (p * boost).min(1.0)))).count()
     }));
@@ -137,8 +138,7 @@ pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> Res
 }
 
 fn zone_nodes<'a>(map: &'a Value, zone: &str) -> Result<&'a Map<String, Value>, RuleError> {
-    map["zones"][zone]["nodes"].as_object()
-        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))
+    map["zones"][zone]["nodes"].as_object().or_bad_request("当前层地图不存在")
 }
 
 pub(super) fn start_battle_at_node(
@@ -154,12 +154,8 @@ pub(super) fn start_battle_at_node(
         return Err(RuleError::bad_request("当前不处于可移动状态"));
     }
     let pending = common::pending_slice(&player);
-    if !pending.is_empty() {
-        return Err(RuleError::bad_request("当前还有未处理的事件"));
-    }
-    let zone = player["cursor"]["zone"].as_i64()
-        .filter(|&zone| zone > 0)
-        .ok_or_else(|| RuleError::bad_request("当前不在地图层"))?;
+    RuleError::reject_if(!pending.is_empty(), "当前还有未处理的事件")?;
+    let zone = player["cursor"]["zone"].as_i64().filter(|&zone| zone > 0).or_bad_request("当前不在地图层")?;
     let (Some(x), Some(y)) = (
         to.get("x").and_then(Value::as_i64),
         to.get("y").and_then(Value::as_i64),
@@ -167,13 +163,11 @@ pub(super) fn start_battle_at_node(
         return Err(RuleError::bad_request("目标坐标不完整"));
     };
     let mut current = common::require_current(state)?;
-    let mut map = current.get("map").cloned()
-        .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+    let mut map = current.get("map").cloned().or_bad_request("当前没有地图")?;
     let zone_key = zone.to_string();
     let nodes = zone_nodes(&map, &zone_key)?;
     let (node_index, node) = nodes.iter()
-        .find(|(_, node)| node_position_is(node, x, y))
-        .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+        .find(|(_, node)| node_position_is(node, x, y)).or_bad_request("目标节点不存在")?;
     let node_index = node_index.clone();
     let public_type = node["type"].as_i64().unwrap_or(0);
     let public_stage = node["stage"].as_str().map(str::to_owned);
@@ -187,9 +181,7 @@ pub(super) fn start_battle_at_node(
             && (node_type == 262_144 || public_type == 262_144))
         || (theme == "rogue_6" && (node_type == 134_217_728 || public_type == 134_217_728))
         || visibility == Some(HIDE_BATTLE);
-    if !is_battle {
-        return Err(RuleError::bad_request("目标节点不是战斗节点"));
-    }
+    RuleError::reject_if(!is_battle, "目标节点不是战斗节点")?;
     let detail = common::theme_detail(pkg, &theme)?;
     let stage_zone = if map["zones"][&zone_key]["type"] == "SP" {
         super::portal::sky_origin_zone(state)
@@ -203,7 +195,7 @@ pub(super) fn start_battle_at_node(
     };
     let story_stage = if theme == "rogue_2" && node_type == 4 && (5..=6).contains(&zone) {
         Some(super::caerula_story::boss_stage(&current, zone)
-            .ok_or_else(|| RuleError::bad_request("尚未解锁该层结局关卡"))?.to_owned())
+            .or_bad_request("尚未解锁该层结局关卡")?.to_owned())
     } else {
         None
     };
@@ -215,9 +207,7 @@ pub(super) fn start_battle_at_node(
             } else {
                 public_type
             };
-            if ty & 0b111 == 0 {
-                return Err(RuleError::bad_request("迷雾节点缺少关卡信息，请先进入该层"));
-            }
+            RuleError::reject_if(ty & 0b111 == 0, "迷雾节点缺少关卡信息，请先进入该层")?;
             pick_battle_stage(
                 &detail,
                 &theme,
@@ -278,8 +268,7 @@ pub(super) fn start_battle_at_node(
             .get_mut("zones")
             .and_then(|zones| zones.get_mut(&zone_key))
             .and_then(|z| z.get_mut("nodes"))
-            .and_then(|nodes| nodes.get_mut(&node_index))
-            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+            .and_then(|nodes| nodes.get_mut(&node_index)).or_bad_request("目标节点不存在")?;
         node["stage"] = json!(stage_id);
         node["fts"] = json!(now);
         if node.get("visibility").is_some() {
@@ -489,29 +478,15 @@ fn start_queued_battle_inner(
     else {
         return Err(RuleError::bad_request("当前没有待启动的战斗事件"));
     };
-    if event_index != 0 {
-        return Err(RuleError::bad_request("当前还有未处理的事件"));
-    }
+    RuleError::reject_if(event_index != 0, "当前还有未处理的事件")?;
     let battle = pending[event_index]
-        .get("content")
-        .and_then(|content| content.get("battle"))
-        .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
-    if battle.get("state").and_then(Value::as_i64) != Some(0) {
-        return Err(RuleError::bad_request("当前战斗事件已启动"));
-    }
+        .get("content").and_then(|content| content.get("battle")).or_bad_request("战斗事件数据无效")?;
+    RuleError::reject_if(battle.get("state").and_then(Value::as_i64) != Some(0), "当前战斗事件已启动")?;
 
-    let cursor = player
-        .get("cursor")
-        .ok_or_else(|| RuleError::bad_request("当前游标不存在"))?;
+    let cursor = player.get("cursor").or_bad_request("当前游标不存在")?;
     let zone = cursor
-        .get("zone")
-        .and_then(Value::as_i64)
-        .filter(|zone| *zone > 0)
-        .ok_or_else(|| RuleError::bad_request("当前不在地图层"))?;
-    let position = cursor
-        .get("position")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前游标位置无效"))?;
+        .get("zone").and_then(Value::as_i64).filter(|zone| *zone > 0).or_bad_request("当前不在地图层")?;
+    let position = cursor.get("position").and_then(Value::as_object).or_bad_request("当前游标位置无效")?;
     let (Some(x), Some(y)) = (
         position.get("x").and_then(Value::as_i64),
         position.get("y").and_then(Value::as_i64),
@@ -528,9 +503,7 @@ fn start_queued_battle_inner(
     let hunt_mark = story_battle
         && crate::ext::ext_get(state, super::blackstream_relics::HUNT_MARK_EVENT)
         .is_some_and(|index| index.as_str() == pending[event_index]["index"].as_str());
-    let mut map = state
-        .get(&["rlv2", "current", "map"])
-        .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+    let mut map = state.get(&["rlv2", "current", "map"]).or_bad_request("当前没有地图")?;
     let zone_key = zone.to_string();
     let (node_index, node_stage) = zone_nodes(&map, &zone_key)?
         .iter()
@@ -562,8 +535,7 @@ fn start_queued_battle_inner(
                     .filter(|stage| !stage.is_empty())
                     .map(str::to_string),
             )
-        })
-        .ok_or_else(|| RuleError::bad_request("当前游标不在待战节点"))?;
+        }).or_bad_request("当前游标不在待战节点")?;
     let stage_missing = node_stage.is_none();
     let stage = match (node_stage, stage_id.is_empty()) {
         (Some(stage), false) if stage != stage_id => {
@@ -581,9 +553,7 @@ fn start_queued_battle_inner(
             stages.table(index).and_then(|entry| entry.str("Key")) == Some(stage.as_str())
         })
     });
-    if !stage_exists {
-        return Err(RuleError::bad_request("当前遭遇战关卡不属于该主题"));
-    }
+    RuleError::reject_if(!stage_exists, "当前遭遇战关卡不属于该主题")?;
 
     if stage_missing {
         if let Some(node) = map
@@ -603,15 +573,14 @@ fn start_queued_battle_inner(
     let battle = pending[event_index]
         .get_mut("content")
         .and_then(|content| content.get_mut("battle"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
+        .and_then(Value::as_object_mut).or_bad_request("战斗事件数据无效")?;
     battle.insert("state".to_string(), json!(1));
     if theme == "rogue_2" {
-        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         if super::caerula_combat::update_battle_layers(pkg, &mut current, None) {
             state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
         }
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("水月主题配置缺失")?;
         let (dice, boxes) = super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage, zone, now, 0);
         let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
         super::caerula_commission::runes(&player, &mut runes);
@@ -673,9 +642,7 @@ fn start_queued_battle_inner(
         battle.entry(key.to_string()).or_insert(value);
     }
     if theme == "rogue_3" {
-        let current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         let boxes = super::sami_chaos::battle_boxes(&detail, &current, &stage, &battle_id);
         if let Some(id) = super::sami_modes::investigation(&current) {
             let kind = map["zones"][&zone_key]["nodes"][&node_index]["type"].as_i64().unwrap_or(0);
@@ -961,15 +928,12 @@ fn battle_finish_inner(
             .and_then(|current| super::caerula_story::stage_ending(&current, zone, stage))
             .map(str::to_owned),
         super::sami_story::THEME => {
-            let current = state.get(&["rlv2", "current"])
-                .ok_or_else(|| RuleError::internal("萨米对局状态缺失"))?;
+            let current = state.get(&["rlv2", "current"]).or_internal("萨米对局状态缺失")?;
             super::sami_story::stage_ending(stage, zone, &current).map(str::to_owned)
         }
         "rogue_5" => super::training::jiyuan_ending(pkg, stage),
         "rogue_6" => {
-            let current = state
-                .get(&["rlv2", "current"])
-                .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+            let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
             super::blackstream_story::stage_ending(stage, zone, &current).map(str::to_owned)
         }
         _ => None,
@@ -1042,7 +1006,7 @@ fn battle_finish_inner(
     let mut battle_damage = (0_i64, 0_i64);
     let mut caerula_battle = super::caerula_combat::PostBattle::default();
     if theme == "rogue_2" {
-        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         super::caerula_commission::battle_dice(pkg, &mut current, &mut player, &pending[position], outcome);
         caerula_battle = super::caerula_combat::finish(
             state, pkg, &mut current, &mut player, zone, outcome,
@@ -1132,9 +1096,7 @@ fn battle_finish_inner(
     if theme == "rogue_3" && !outcome.interrupt
         && (!outcome.give_up || state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("CHALLENGE"))
     {
-        let mut current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         if let Some(left) = outcome.blackstream_hp_left {
             let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
             let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
@@ -1164,12 +1126,10 @@ fn battle_finish_inner(
         }
         // 撤退和终局都不进入常规胜利奖励，但调查熟练度仍按本场击杀结算。
         if (!victory || final_battle) && super::sami_modes::investigation(&current).is_some() {
-            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
-                .ok_or_else(|| RuleError::internal("缺少萨米主题内容"))?;
-            let rows = super::sami_modes::level_table(&detail, &current)
-                .ok_or_else(|| RuleError::internal("缺少调查等级表"))?;
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("缺少萨米主题内容")?;
+            let rows = super::sami_modes::level_table(&detail, &current).or_internal("缺少调查等级表")?;
             let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome, victory, stage)
-                .ok_or_else(|| RuleError::internal("缺少调查击杀熟练度配置"))?;
+                .or_internal("缺少调查击杀熟练度配置")?;
             let exp = super::sami_progress::battle_exp(state, pkg, &current, exp);
             let bonuses = super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_3_exp");
             let before = player["property"]["level"].as_i64().unwrap_or(1);
@@ -1211,8 +1171,7 @@ fn battle_finish_inner(
         }
     }
     let blackstream_current = if theme == "rogue_6" {
-        let mut current = state.get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         if !duel && !outcome.give_up && !outcome.interrupt && outcome.blackstream_dog_exits > 0
         {
             let before = current["module"]["gridZone"]["stepRemain"].clone();
@@ -1352,9 +1311,7 @@ fn battle_finish_inner(
         }
     }
     if victory && matches!(theme.as_str(), "rogue_5" | "rogue_6") {
-        let current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         super::training::victory(
             state,
             &current,
@@ -1391,9 +1348,7 @@ fn battle_finish_inner(
         }
     }
     if theme == "rogue_6" && !outcome.give_up && !outcome.interrupt {
-        let mut current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         let before = current["inventory"].clone();
         push_messages.extend(super::blackstream_relics::triggers::battle_layers(
             state,
@@ -1569,9 +1524,7 @@ fn battle_finish_inner(
             }
             let before = property["level"].as_i64().unwrap_or(1);
             let sami_exp = if theme == "rogue_3" {
-                let current = state
-                    .get(&["rlv2", "current"])
-                    .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+                let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
                 let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome, victory, stage)
                     .unwrap_or_else(|| super::sami_chaos::battle_exp(&current, zone, node_type, stage));
                 exp_bonus.extend(super::phantom_battle::relic_modifiers(pkg, &current, "up_reward", "rogue_3_exp"));
@@ -1810,11 +1763,10 @@ fn battle_finish_inner(
                     }
                     rewards
                 } else if theme == "rogue_2" {
-                    let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+                    let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
                     super::caerula_combat::rewards(state, pkg, &detail, &current, &snapshot, node_type, zone, now, outcome)?
                 } else if sky_battle {
-                    let current = state.get(&["rlv2", "current"])
-                        .ok_or_else(|| RuleError::internal("岁兽残识对局缺失"))?;
+                    let current = state.get(&["rlv2", "current"]).or_internal("岁兽残识对局缺失")?;
                     let mut rewards = super::portal::sky_battle_rewards(
                         state, &detail,
                         &current,
@@ -1867,8 +1819,7 @@ fn battle_finish_inner(
                             }
                         }
                         if elite {
-                            let current = state.get(&["rlv2", "current"])
-                                .ok_or_else(|| RuleError::internal("界园对局缺失"))?;
+                            let current = state.get(&["rlv2", "current"]).or_internal("界园对局缺失")?;
                             let pool = super::jiyuan_mechanics::relic_pool(state, &detail, &current, false);
                             let config = active_pool_config(state, &theme)?;
                             if let Some(index) = pool_index(&mut rng, &pool, config.as_ref(), PoolKind::ItemRelic) {
@@ -1897,7 +1848,7 @@ fn battle_finish_inner(
                     }
                     let mut ordinary_rewards = true;
                     if theme == "rogue_3" {
-                        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+                        let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
                         let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
                         let levels = player["property"]["level"].as_i64().unwrap_or(before_level) - before_level;
                         super::sami_modes::level_rewards(&detail, &current, battle_id, now, levels, &mut rewards);
@@ -2005,16 +1956,13 @@ fn battle_finish_inner(
         summary.save_brief(state)?;
         event
     };
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("战斗结算时待办队列缺失"))?;
+    let pending = player["pending"].as_array_mut().or_internal("战斗结算时待办队列缺失")?;
     let position = pending
         .iter()
         .position(|event| {
             event["type"].as_str() == Some("BATTLE")
                 && event["index"].as_str() == battle_event.as_deref()
-        })
-        .ok_or_else(|| RuleError::internal("战斗结算时待办事件缺失"))?;
+        }).or_internal("战斗结算时待办事件缺失")?;
     pending[position] = event;
     player["state"] = json!("PENDING");
     if duel {
@@ -2210,9 +2158,7 @@ fn pick_battle_stage(
     };
     let prefix = format!("ro{num}_{kind}_{zone}_");
     let pool = stage_pool(detail, &prefix);
-    if pool.is_empty() {
-        return Err(RuleError::bad_request("该节点没有可用的战斗关卡"));
-    }
+    RuleError::reject_if(pool.is_empty(), "该节点没有可用的战斗关卡")?;
     let rng_seed = seed(now, theme, &format!("battle-stage|{zone}|{x}|{y}"));
     let mut rng = SeededRng::new(rng_seed);
     let kind = match kind {

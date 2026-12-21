@@ -8,7 +8,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 /// 缺省值来自 messageLeaveBoardConstData 及会客室信用配置。
 pub const DEFAULT_VISITOR_BONUS: i64 = 30;
@@ -325,31 +325,18 @@ pub fn start_info_share_session(
         crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
     }
     accrue_info_share(state, Some(package), now)?;
-    let slot = meeting_slot(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
-    let room = state
-        .get(&["building", "rooms", "MEETING", &slot])
-        .ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+    let slot = meeting_slot(state).or_bad_request("会客室不存在")?;
+    let room = state.get(&["building", "rooms", "MEETING", &slot]).or_bad_request("会客室不存在")?;
     let share = room.get("infoShare").unwrap_or(&Value::Null);
-    if share.get("ts").and_then(Value::as_i64).unwrap_or(0) > now {
-        return Err(RuleError::bad_request("情报分享仍在进行"));
-    }
+    RuleError::reject_if(share.get("ts").and_then(Value::as_i64).unwrap_or(0) > now, "情报分享仍在进行")?;
     if share.get("reward").and_then(Value::as_i64).unwrap_or(0) > 0 {
         return Err(RuleError::bad_request("请先领取上次情报分享奖励"));
     }
-    let board = room
-        .get("board")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("情报线索尚未集齐"))?;
-    let stock = room
-        .get("ownStock")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
+    let board = room.get("board").and_then(Value::as_object).or_bad_request("情报线索尚未集齐")?;
+    let stock = room.get("ownStock").and_then(Value::as_array).or_bad_request("自有线索库存不存在")?;
     let mut consumed = std::collections::BTreeSet::new();
     for faction in &constants.factions {
-        let id = board
-            .get(faction)
-            .and_then(Value::as_str)
-            .ok_or_else(|| RuleError::bad_request("情报线索尚未集齐"))?;
+        let id = board.get(faction).and_then(Value::as_str).or_bad_request("情报线索尚未集齐")?;
         if !consumed.insert(id.to_string())
             || !stock.iter().any(|clue| {
                 clue.get("id").and_then(Value::as_str) == Some(id)

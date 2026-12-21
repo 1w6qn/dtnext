@@ -5,7 +5,7 @@ use super::{
     buy_cash_good, buy_furni_good, buy_furni_group, buy_gacha_skin_good, buy_gp_good,
     buy_gp_good_with_ticket, buy_skin_good, buy_store_good, BuyOutcome,
 };
-use crate::{GachaTables, PlayerEdit, RuleError, ShopListKind, ShopTables};
+use crate::{GachaTables, PlayerEdit, RuleError, RuleOptionExt, ShopListKind, ShopTables};
 
 #[derive(Debug, Clone)]
 pub enum ShopPurchase {
@@ -88,7 +88,7 @@ pub fn purchase_shop_good(
         }
         ShopPurchase::Skin { good_id } => buy_skin_good(state, package, now, shop, good_id),
         ShopPurchase::GachaSkin { good_id } => {
-            let seed = gacha_skin_seed.ok_or_else(|| RuleError::internal("缺少盲盒抽取种子"))?;
+            let seed = gacha_skin_seed.or_internal("缺少盲盒抽取种子")?;
             buy_gacha_skin_good(state, package, shop, now, good_id, seed)
         }
         ShopPurchase::Cash { good_id } => {

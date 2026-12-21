@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 fn explorer_constants(pkg: &Package) -> Option<Record<'_>> {
@@ -102,9 +103,7 @@ pub(in crate::rlv2) fn after_battle(
     let Some(constants) = explorer_constants(pkg) else {
         return Ok(Vec::new());
     };
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
     if !has_relic(&current, PILGRIMAGE) || has_relic(&current, PACT) {
         return Ok(Vec::new());
     }
@@ -126,8 +125,7 @@ pub(in crate::rlv2) fn after_battle(
         && explorer_available(state, &current)
     {
         let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
         pushes.extend(crate::rlv2::blackstream_relics::gain(state, pkg, &detail, &mut current, player, id, now)?);
         state.set_value(
             &["rlv2", "current", "inventory"],

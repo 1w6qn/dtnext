@@ -4740,19941 +4740,4678 @@ pub mod results {
 }
 
 pub mod request {
-    use crate::body::{Body, BodyError, BodyMode};
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct LoginRequest {
-        pub token: Option<String>,
-        pub client_version: Option<String>,
-        pub assets_version: Option<String>,
-    }
-
-    impl LoginRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-                client_version: body.project_string(&["clientVersion"]),
-                assets_version: body.project_string(&["assetsVersion"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act25sideBattleFinishRequest {
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub complete_time: Option<i64>,
-        pub is_cheat: Option<String>,
-    }
-
-    impl Act25sideBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                complete_time: body.i64(&["completeTime"])?,
-                is_cheat: body.string(&["isCheat"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act25sideBattleStartRequest {
-        pub stage_id: Option<String>,
-        pub use_practice_ticket: Option<bool>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-        pub is_replay: Option<bool>,
-        pub start_ts: Option<i64>,
-        pub pry: Option<i64>,
-        pub battle_type: Option<i64>,
-        pub is_retro: Option<bool>,
-        pub extra: serde_json::Value,
-    }
-
-    impl Act25sideBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.string(&["stageId"])?,
-                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-                is_replay: body.bool(&["isReplay"])?,
-                start_ts: body.i64(&["startTs"])?,
-                pry: body.i64(&["pry"])?,
-                battle_type: body.i64(&["battleType"])?,
-                is_retro: body.bool(&["isRetro"])?,
-                extra: body.json(&["extra"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act25sideDailyRefreshRequest {
-        pub act_id: String,
-    }
-
-    impl Act25sideDailyRefreshRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act25sideFinishInvestigationRequest {
-        pub act_id: String,
-        pub area_id: String,
-    }
-
-    impl Act25sideFinishInvestigationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                area_id: body.required_string(&["areaId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act25sideDailyHarvestRequest {
-        pub act_id: String,
-    }
-
-    impl Act25sideDailyHarvestRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act25sideResearchRequest {
-        pub act_id: String,
-        pub area_id: String,
-    }
-
-    impl Act25sideResearchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                area_id: body.required_string(&["areaId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TuningChatCommitRequest {
-        pub act_id: String,
-        pub melody_id: String,
-        pub npc: String,
-    }
-
-    impl TuningChatCommitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                melody_id: body.required_string(&["melodyId"])?,
-                npc: body.required_string(&["npc"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TuningStartMajorInvestRequest {
-        pub act_id: String,
-    }
-
-    impl TuningStartMajorInvestRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TuningProductMusicRequest {
-        pub act_id: String,
-        pub fragments: Vec<String>,
-        pub orche_id: Option<String>,
-    }
-
-    impl TuningProductMusicRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                fragments: body.required_string_list(&["fragments"])?,
-                orche_id: body.string(&["orcheId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FoodHandbookClaimCollectRewardRequest {
-        pub activity_id: String,
-    }
-
-    impl FoodHandbookClaimCollectRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityCheckInVsRootSignRequest {
-        pub act_id: Option<String>,
-        pub taste_choice: Option<i64>,
-    }
-
-    impl ActivityCheckInVsRootSignRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.project_string(&["actId"]),
-                taste_choice: body.project_i64(&["tasteChoice"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideClearFlagRequest {
-        pub activity_id: String,
-        pub flag: String,
-    }
-
-    impl Act13SideClearFlagRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                flag: body.required_string(&["flag"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideDailyMissionAcceptRequest {
-        pub activity_id: String,
-        pub pool_idx: i64,
-    }
-
-    impl Act13SideDailyMissionAcceptRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pool_idx: body.required_i64(&["poolIdx"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideDailyMissionCancelRequest {
-        pub activity_id: String,
-        pub board_idx: i64,
-    }
-
-    impl Act13SideDailyMissionCancelRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                board_idx: body.required_i64(&["boardIdx"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideDailyMissionCommitRequest {
-        pub activity_id: String,
-        pub board_idx: i64,
-    }
-
-    impl Act13SideDailyMissionCommitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                board_idx: body.required_i64(&["boardIdx"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideDailyMissionSearchRequest {
-        pub activity_id: String,
-        pub org_id: Option<String>,
-        pub reward: serde_json::Value,
-    }
-
-    impl Act13SideDailyMissionSearchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                org_id: body.string(&["orgId"])?,
-                reward: body.json(&["reward"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideDailyMissionReplaceRequest {
-        pub activity_id: String,
-        pub board_idxs: Vec<i64>,
-        pub pool_idx: i64,
-    }
-
-    impl Act13SideDailyMissionReplaceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                board_idxs: body.required_i64_list(&["boardIdxs"])?,
-                pool_idx: body.required_i64(&["poolIdx"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideLongTermMissionCommitRequest {
-        pub activity_id: String,
-        pub mission_id: String,
-    }
-
-    impl Act13SideLongTermMissionCommitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mission_id: body.required_string(&["missionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act13SideLongTermMissionAllCommitRequest {
-        pub activity_id: String,
-        pub group_id: String,
-    }
-
-    impl Act13SideLongTermMissionAllCommitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                group_id: body.required_string(&["groupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActVasebreakerBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-        pub starting_squad: Option<Vec<String>>,
-        pub one_click_activation: serde_json::Value,
-        pub trap_status: serde_json::Value,
-    }
-
-    impl ActVasebreakerBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-                starting_squad: body.string_list(&["startingSquad"])?,
-                one_click_activation: body.json(&["oneClickActivation"])?,
-                trap_status: body.json(&["trapStatus"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActVasebreakerBattleStartRequest {
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl ActVasebreakerBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleBattleFinishRequest {
-        pub activity_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-        pub halfidle_data: serde_json::Value,
-    }
-
-    impl Act1VHalfIdleBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-                halfidle_data: body.required_json(&["halfidleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub slots: serde_json::Value,
-        pub traps: Vec<String>,
-    }
-
-    impl Act1VHalfIdleBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                slots: body.required_json(&["slots"])?,
-                traps: body.required_string_list(&["traps"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleCharUpgradeEliteRequest {
-        pub activity_id: String,
-        pub char_id: String,
-        pub dest_evolve_phase: i64,
-    }
-
-    impl Act1VHalfIdleCharUpgradeEliteRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                char_id: body.required_string(&["charId"])?,
-                dest_evolve_phase: body.required_i64(&["destEvolvePhase"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleHarvestRequest {
-        pub activity_id: String,
-    }
-
-    impl Act1VHalfIdleHarvestRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleRecruitDirectRequest {
-        pub activity_id: String,
-        pub pool_id: String,
-        pub char_id: String,
-    }
-
-    impl Act1VHalfIdleRecruitDirectRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pool_id: body.required_string(&["poolId"])?,
-                char_id: body.required_string(&["charId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleRecruitNormalRequest {
-        pub activity_id: String,
-        pub pool_id: String,
-        pub count: i64,
-    }
-
-    impl Act1VHalfIdleRecruitNormalRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pool_id: body.required_string(&["poolId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleRefreshRequest {
-        pub activity_id: String,
-    }
-
-    impl Act1VHalfIdleRefreshRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleReplaceIncomeRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub replace: i64,
-    }
-
-    impl Act1VHalfIdleReplaceIncomeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                replace: body.required_i64(&["replace"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleSetAssistRequest {
-        pub activity_id: String,
-        pub index: i64,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl Act1VHalfIdleSetAssistRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleUnlockTechRequest {
-        pub activity_id: String,
-        pub tech_id: String,
-    }
-
-    impl Act1VHalfIdleUnlockTechRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                tech_id: body.required_string(&["techId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleCharUpgradeLevelRequest {
-        pub activity_id: String,
-        pub char_id: String,
-        pub dest_lvl: i64,
-    }
-
-    impl Act1VHalfIdleCharUpgradeLevelRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                char_id: body.required_string(&["charId"])?,
-                dest_lvl: body.required_i64(&["destLvl"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VHalfIdleCharUpgradeSkillRequest {
-        pub activity_id: String,
-        pub char_id: String,
-        pub dest_lvl: i64,
-    }
-
-    impl Act1VHalfIdleCharUpgradeSkillRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                char_id: body.required_string(&["charId"])?,
-                dest_lvl: body.required_i64(&["destLvl"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act24SideAlchemyRequest {
-        pub activity_id: String,
-        pub gacha_box: String,
-        pub items: serde_json::Value,
-    }
-
-    impl Act24SideAlchemyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                gacha_box: body.required_string(&["gachaBox"])?,
-                items: body.required_json(&["items"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act24sideBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act24sideBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act24sideBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub use_practice_ticket: Option<bool>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-        pub is_replay: Option<bool>,
-        pub start_ts: Option<i64>,
-        pub pry: Option<i64>,
-        pub battle_type: Option<i64>,
-        pub is_retro: Option<bool>,
-        pub multiple: serde_json::Value,
-        pub extra: serde_json::Value,
-    }
-
-    impl Act24sideBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-                is_replay: body.bool(&["isReplay"])?,
-                start_ts: body.i64(&["startTs"])?,
-                pry: body.i64(&["pry"])?,
-                battle_type: body.i64(&["battleType"])?,
-                is_retro: body.bool(&["isRetro"])?,
-                multiple: body.json(&["multiple"])?,
-                extra: body.json(&["extra"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act24SideEatRequest {
-        pub activity_id: String,
-        pub meal: String,
-    }
-
-    impl Act24SideEatRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                meal: body.required_string(&["meal"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act24sideGetHuntWikiRewardRequest {
-        pub activity_id: String,
-    }
-
-    impl Act24sideGetHuntWikiRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act24SideSetToolRequest {
-        pub activity_id: String,
-        pub tools: Vec<String>,
-    }
-
-    impl Act24SideSetToolRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                tools: body.required_string_list(&["tools"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GroceryOrderInquireRequest {
-        pub activity_id: String,
-        pub good_id: String,
-        pub shop_id: String,
-    }
-
-    impl GroceryOrderInquireRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                shop_id: body.required_string(&["shopId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GrocerySellInquireRequest {
-        pub activity_id: String,
-    }
-
-    impl GrocerySellInquireRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GroceryNextDayRequest {
-        pub activity_id: String,
-    }
-
-    impl GroceryNextDayRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GroceryOrderPurchaseRequest {
-        pub activity_id: String,
-        pub strategy_ids: Vec<i64>,
-    }
-
-    impl GroceryOrderPurchaseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                strategy_ids: body.required_i64_list(&["strategyIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GrocerySaleSettleRequest {
-        pub activity_id: String,
-    }
-
-    impl GrocerySaleSettleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GroceryStartSaleRequest {
-        pub activity_id: String,
-    }
-
-    impl GroceryStartSaleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GrocerySellRequest {
-        pub activity_id: String,
-        pub price: i64,
-    }
-
-    impl GrocerySellRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                price: body.required_i64(&["price"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingShopBuyCardRequest {
-        pub activity_id: String,
-        pub slot: i64,
-    }
-
-    impl CarvingShopBuyCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                slot: body.required_i64(&["slot"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingShopBuySlotRequest {
-        pub activity_id: String,
-    }
-
-    impl CarvingShopBuySlotRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingCreateGameRequest {
-        pub activity_id: String,
-        pub challenge_id: String,
-    }
-
-    impl CarvingCreateGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                challenge_id: body.required_string(&["challengeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingNextRoundRequest {
-        pub activity_id: String,
-    }
-
-    impl CarvingNextRoundRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingProcessRequest {
-        pub activity_id: String,
-        pub cards: Vec<String>,
-    }
-
-    impl CarvingProcessRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                cards: body.required_string_list(&["cards"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingRefreshShopRequest {
-        pub activity_id: String,
-    }
-
-    impl CarvingRefreshShopRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingSettleRequest {
-        pub activity_id: String,
-    }
-
-    impl CarvingSettleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingShopToBuyRequest {
-        pub activity_id: String,
-    }
-
-    impl CarvingShopToBuyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarvingShopToProcessRequest {
-        pub activity_id: String,
-    }
-
-    impl CarvingShopToProcessRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FireworkCompletePuzzleRequest {
-        pub activity_id: String,
-        pub puzzle_id: String,
-        pub solution_list: serde_json::Value,
-    }
-
-    impl FireworkCompletePuzzleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                puzzle_id: body.required_string(&["puzzleId"])?,
-                solution_list: body.required_json(&["solutionList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FireworkPuzzleGetInfoRequest {
-        pub activity_id: String,
-    }
-
-    impl FireworkPuzzleGetInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FireworkUseHintRequest {
-        pub activity_id: String,
-        pub puzzle_id: String,
-        pub solution_list: serde_json::Value,
-    }
-
-    impl FireworkUseHintRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                puzzle_id: body.required_string(&["puzzleId"])?,
-                solution_list: body.required_json(&["solutionList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42D0NormalBattleFinishRequest {
-        pub act_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act42D0NormalBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42D0NormalBattleStartRequest {
-        pub act_id: String,
-        pub stage_id: String,
-        pub buffs: Option<Vec<String>>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl Act42D0NormalBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                buffs: body.string_list(&["buffs"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42D0ChallengeBattleFinishRequest {
-        pub act_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act42D0ChallengeBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42D0ChallengeBattleStartRequest {
-        pub act_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl Act42D0ChallengeBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42D0RecvMilestoneRequest {
-        pub act_id: String,
-        pub milestones: Vec<String>,
-    }
-
-    impl Act42D0RecvMilestoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                milestones: body.required_string_list(&["milestones"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42sideAcceptTaskRequest {
-        pub activity_id: String,
-        pub task_id: String,
-    }
-
-    impl Act42sideAcceptTaskRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                task_id: body.required_string(&["taskId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42sideSubmitTaskRequest {
-        pub activity_id: String,
-        pub task_id: String,
-    }
-
-    impl Act42sideSubmitTaskRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                task_id: body.required_string(&["taskId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42sideDailyRewardRequest {
-        pub activity_id: String,
-    }
-
-    impl Act42sideDailyRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act42sideTrustTokenRequest {
-        pub activity_id: String,
-    }
-
-    impl Act42sideTrustTokenRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InformantNextStateRequest {
-        pub activity_id: String,
-        pub state: i64,
-    }
-
-    impl InformantNextStateRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                state: body.required_i64(&["state"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InformantSelectChoiceRequest {
-        pub activity_id: String,
-        pub index: i64,
-    }
-
-    impl InformantSelectChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InformantStartGameRequest {
-        pub activity_id: String,
-    }
-
-    impl InformantStartGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InformantUseInsightRequest {
-        pub activity_id: String,
-    }
-
-    impl InformantUseInsightRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act45SideConfirmCharRequest {
-        pub activity_id: String,
-    }
-
-    impl Act45SideConfirmCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act45SideConfirmMailRequest {
-        pub activity_id: String,
-    }
-
-    impl Act45SideConfirmMailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MonopolyEndRoundRequest {
-        pub activity_id: String,
-    }
-
-    impl MonopolyEndRoundRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MonopolyMiningRequest {
-        pub activity_id: String,
-        pub index: i64,
-    }
-
-    impl MonopolyMiningRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MonopolyMoveRequest {
-        pub activity_id: String,
-        pub index: i64,
-    }
-
-    impl MonopolyMoveRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MonopolySettleGameRequest {
-        pub activity_id: String,
-    }
-
-    impl MonopolySettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MonopolyStartGameRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-    }
-
-    impl MonopolyStartGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act54SideGetCollectionRewardRequest {
-        pub activity_id: String,
-    }
-
-    impl Act54SideGetCollectionRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act54SideDivineRequest {
-        pub activity_id: String,
-        pub spread_id: String,
-    }
-
-    impl Act54SideDivineRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                spread_id: body.required_string(&["spreadId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act55SideSettleGameRequest {
-        pub activity_id: String,
-        pub newspaper_id: String,
-        pub card_list: Vec<String>,
-    }
-
-    impl Act55SideSettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                newspaper_id: body.required_string(&["newspaperId"])?,
-                card_list: body.required_string_list(&["cardList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityBlessingFestivalCharRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-        pub new_char: Option<String>,
-    }
-
-    impl ActivityBlessingFestivalCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-                new_char: body.project_string(&["newChar"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityBlessingCheckInRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-        pub is_festival: Option<i64>,
-    }
-
-    impl ActivityBlessingCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-                is_festival: body.project_i64(&["isFestival"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityAccessCheckInRequest {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityAccessCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityCheckInVsSignRequest {
-        pub act_id: Option<String>,
-        pub taste_choice: Option<i64>,
-    }
-
-    impl ActivityCheckInVsSignRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.project_string(&["actId"]),
-                taste_choice: body.project_i64(&["tasteChoice"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityFlipGetGrandRewardRequest {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityFlipGetGrandRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityFlipRaffleRequest {
-        pub activity_id: Option<String>,
-        pub position: Option<i64>,
-    }
-
-    impl ActivityFlipRaffleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                position: body.project_i64(&["position"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MainlineBpRewardAllRequest {
-        pub activity_id: String,
-        pub inf_milestone_cnt: i64,
-    }
-
-    impl MainlineBpRewardAllRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                inf_milestone_cnt: body.required_i64(&["infMilestoneCnt"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MainlineBpRewardInfRequest {
-        pub activity_id: String,
-        pub inf_milestone_cnt: i64,
-    }
-
-    impl MainlineBpRewardInfRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                inf_milestone_cnt: body.required_i64(&["infMilestoneCnt"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MainlineBpRewardMilestoneRequest {
-        pub activity_id: String,
-        pub milestone_id: String,
-    }
-
-    impl MainlineBpRewardMilestoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                milestone_id: body.required_string(&["milestoneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityRewardOnlyGetRewardRequest {
-        pub activity_id: Option<String>,
-        pub pool_id: Option<String>,
-    }
-
-    impl ActivityRewardOnlyGetRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                pool_id: body.project_string(&["poolId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityRewardOnlySetChoiceRequest {
-        pub activity_id: Option<String>,
-        pub pool_id: Option<String>,
-    }
-
-    impl ActivityRewardOnlySetChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                pool_id: body.project_string(&["poolId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArcadeFinishBattleRequest {
-        pub activity_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl ArcadeFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArcadeStartBattleRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl ArcadeStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubEnterHallRequest {
-        pub activity_id: String,
-        pub create_hall: Option<bool>,
-    }
-
-    impl ActArkhubEnterHallRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                create_hall: body.bool(&["createHall"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubGetFriendUidListRequest {
-        pub activity_id: String,
-    }
-
-    impl ActArkhubGetFriendUidListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubGetPixelArtRequest {
-        pub activity_id: String,
-        pub pixel_art_ids: serde_json::Value,
-    }
-
-    impl ActArkhubGetPixelArtRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pixel_art_ids: body.required_json(&["pixelArtIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityReportPlayerRequest {
-        pub activity_id: String,
-        pub uid: String,
-        pub reasons: Vec<String>,
-    }
-
-    impl ActivityReportPlayerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                uid: body.required_string(&["uid"])?,
-                reasons: body.required_string_list(&["reasons"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubSavePixelArtRequest {
-        pub brief: serde_json::Value,
-    }
-
-    impl ActArkhubSavePixelArtRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                brief: body.required_json(&["brief"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubSetSecretaryRequest {
-        pub activity_id: String,
-        pub secretary: String,
-        pub secretary_skin_id: String,
-        pub secretary_skin_sp: Option<bool>,
-    }
-
-    impl ActArkhubSetSecretaryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                secretary: body.required_string(&["secretary"])?,
-                secretary_skin_id: body.required_string(&["secretarySkinId"])?,
-                secretary_skin_sp: body.bool(&["secretarySkinSp"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubSetSquadRequest {
-        pub activity_id: String,
-        pub index: Option<i64>,
-        pub slots: serde_json::Value,
-    }
-
-    impl ActArkhubSetSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.i64(&["index"])?,
-                slots: body.required_json(&["slots"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubSyncInfoRequest {
-        pub activity_id: String,
-    }
-
-    impl ActArkhubSyncInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessBattleFinishRequest {
-        pub act_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act1VAutoChessBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessBattleStartRequest {
-        pub act_id: String,
-    }
-
-    impl Act1VAutoChessBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessBuyRequest {
-        pub act_id: String,
-        pub store_slot_type: i64,
-        pub slot_id: i64,
-        pub game_info: serde_json::Value,
-    }
-
-    impl AutoChessBuyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                store_slot_type: body.required_i64(&["storeSlotType"])?,
-                slot_id: body.required_i64(&["slotId"])?,
-                game_info: body.json(&["gameInfo"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessChooseBandRequest {
-        pub act_id: String,
-        pub band_id: String,
-    }
-
-    impl Act1VAutoChessChooseBandRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                band_id: body.required_string(&["bandId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessChooseTalentRequest {
-        pub act_id: String,
-        pub effect_id: String,
-    }
-
-    impl AutoChessChooseTalentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                effect_id: body.required_string(&["effectId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessFreezeStoreRequest {
-        pub act_id: String,
-        pub opt: i64,
-    }
-
-    impl AutoChessFreezeStoreRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                opt: body.required_i64(&["opt"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessGetFriendAssistListRequest {
-        pub act_id: String,
-        pub char_id: String,
-    }
-
-    impl Act1VAutoChessGetFriendAssistListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                char_id: body.required_string(&["charId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessRefreshStoreRequest {
-        pub act_id: String,
-    }
-
-    impl AutoChessRefreshStoreRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessRemoveChessPoolCharRequest {
-        pub act_id: String,
-        pub chess_id: String,
-    }
-
-    impl Act1VAutoChessRemoveChessPoolCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                chess_id: body.required_string(&["chessId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessRoundBattleFinishRequest {
-        pub act_id: String,
-        pub data: String,
-    }
-
-    impl AutoChessRoundBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                data: body.required_string(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessRoundBattleStartRequest {
-        pub act_id: String,
-        pub dispatch_char_chess: Vec<i64>,
-        pub game_info: serde_json::Value,
-    }
-
-    impl AutoChessRoundBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                dispatch_char_chess: body.required_i64_list(&["dispatchCharChess"])?,
-                game_info: body.json(&["gameInfo"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessSaleRequest {
-        pub act_id: String,
-        pub inst_id: i64,
-    }
-
-    impl AutoChessSaleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                inst_id: body.required_i64(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessSetFriendAssistRequest {
-        pub act_id: String,
-        pub assist_chess_id: String,
-        pub assist_uid: String,
-    }
-
-    impl Act1VAutoChessSetFriendAssistRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                assist_chess_id: body.required_string(&["assistChessId"])?,
-                assist_uid: body.required_string(&["assistUid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessSetChessPoolDeployRequest {
-        pub act_id: String,
-        pub chess_pool: serde_json::Value,
-    }
-
-    impl Act1VAutoChessSetChessPoolDeployRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                chess_pool: body.required_json(&["chessPool"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessSetChessPoolDiyCharRequest {
-        pub act_id: String,
-        pub diy_chess_pool: serde_json::Value,
-    }
-
-    impl Act1VAutoChessSetChessPoolDiyCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                diy_chess_pool: body.required_json(&["diyChessPool"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessSettleGameRequest {
-        pub act_id: String,
-        pub quite_battle: i64,
-    }
-
-    impl Act1VAutoChessSettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                quite_battle: body.required_i64(&["quiteBattle"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessStartGameRequest {
-        pub act_id: String,
-        pub mode_id: String,
-    }
-
-    impl Act1VAutoChessStartGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                mode_id: body.required_string(&["modeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1VAutoChessSyncChessPoolRequest {
-        pub act_id: String,
-    }
-
-    impl Act1VAutoChessSyncChessPoolRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessUpdateStoreRequest {
-        pub act_id: String,
-    }
-
-    impl AutoChessUpdateStoreRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessUseSpellRequest {
-        pub act_id: String,
-        pub inst_id: i64,
-        pub char_chess_insts: Vec<i64>,
-        pub game_info: serde_json::Value,
-    }
-
-    impl AutoChessUseSpellRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                inst_id: body.required_i64(&["instId"])?,
-                char_chess_insts: body.required_i64_list(&["charChessInsts"])?,
-                game_info: body.json(&["gameInfo"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessWearEquipmentRequest {
-        pub act_id: String,
-        pub char_inst: i64,
-        pub equip_inst: i64,
-        pub unload_inst: i64,
-        pub change_equip: i64,
-    }
-
-    impl AutoChessWearEquipmentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                char_inst: body.required_i64(&["charInst"])?,
-                equip_inst: body.required_i64(&["equipInst"])?,
-                unload_inst: body.required_i64(&["unloadInst"])?,
-                change_equip: body.required_i64(&["changeEquip"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessQuitSingleGameRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-    }
-
-    impl AutoChessQuitSingleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BossRushFinishBattleRequest {
-        pub activity_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl BossRushFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BossRushStartBattleRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub team_id: Option<String>,
-        pub own_slots: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl BossRushStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                team_id: body.string(&["teamId"])?,
-                own_slots: body.required_json(&["ownSlots"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BossRushRelicSelectRequest {
-        pub activity_id: String,
-        pub relic_id: String,
-    }
-
-    impl BossRushRelicSelectRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                relic_id: body.required_string(&["relicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BossRushRelicUpgradeRequest {
-        pub activity_id: String,
-        pub relic_id: String,
-    }
-
-    impl BossRushRelicUpgradeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                relic_id: body.required_string(&["relicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityFestivalCharRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-        pub new_char: Option<String>,
-    }
-
-    impl ActivityFestivalCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-                new_char: body.project_string(&["newChar"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityAllPlayerCheckInRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-    }
-
-    impl ActivityAllPlayerCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityAllPlayerBehaviorRewardRequest {
-        pub activity_id: Option<String>,
-        pub all_behavior_id: Option<String>,
-    }
-
-    impl ActivityAllPlayerBehaviorRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                all_behavior_id: body.project_string(&["allBehaviorId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityAllPlayerBehaviorSyncRequest {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityAllPlayerBehaviorSyncRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityConfirmMissionRequest {
-        pub mission_id: String,
-        pub activity_id: String,
-    }
-
-    impl ActivityConfirmMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_id: body.required_string(&["missionId"])?,
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityConfirmMissionGroupRequest {
-        pub group_id: String,
-        pub activity_id: String,
-    }
-
-    impl ActivityConfirmMissionGroupRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityMissionCheckRequest {
-        pub mission_ids: Vec<String>,
-        pub activity_id: String,
-    }
-
-    impl ActivityMissionCheckRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_ids: body.required_string_list(&["missionIds"])?,
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelCreateTeamRequest {
-        pub activity_id: String,
-        pub mode_id: String,
-    }
-
-    impl EnemyDuelCreateTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode_id: body.required_string(&["modeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelJoinTeamRequest {
-        pub activity_id: String,
-        pub team_id: String,
-    }
-
-    impl EnemyDuelJoinTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                team_id: body.required_string(&["teamId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelMultiBattleFinishRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub survive_units: serde_json::Value,
-        pub born_units: serde_json::Value,
-    }
-
-    impl EnemyDuelMultiBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                survive_units: body.json(&["surviveUnits"])?,
-                born_units: body.json(&["bornUnits"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelMultiBattleStartRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-    }
-
-    impl EnemyDuelMultiBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelQueryMatchRequest {
-        pub activity_id: String,
-        pub need_leave: Option<bool>,
-    }
-
-    impl EnemyDuelQueryMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                need_leave: body.bool(&["needLeave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelSingleBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub settle: serde_json::Value,
-        pub survive_units: serde_json::Value,
-        pub born_units: serde_json::Value,
-    }
-
-    impl EnemyDuelSingleBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                settle: body.required_json(&["settle"])?,
-                survive_units: body.json(&["surviveUnits"])?,
-                born_units: body.json(&["bornUnits"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelSingleBattleStartRequest {
-        pub activity_id: String,
-        pub mode_id: String,
-    }
-
-    impl EnemyDuelSingleBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode_id: body.required_string(&["modeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EnemyDuelStartMatchRequest {
-        pub activity_id: String,
-        pub mode_id: String,
-    }
-
-    impl EnemyDuelStartMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode_id: body.required_string(&["modeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityFirstExchangeShopRequest {
-        pub activity_id: String,
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl ActivityFirstExchangeShopRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityFloatParadeRaffleRequest {
-        pub activity_id: String,
-        pub strategy: i64,
-    }
-
-    impl ActivityFloatParadeRaffleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                strategy: body.required_i64(&["strategy"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FootballBattleFinishRequest {
-        pub activity_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl FootballBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FootballBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl FootballBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityCheckInRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-        pub dyn_opt: Option<String>,
-    }
-
-    impl ActivityCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-                dyn_opt: body.project_string(&["dynOpt"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityCheckInVideoRewardRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-    }
-
-    impl ActivityCheckInVideoRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityGetCollectionRewardRequest {
-        pub index: i64,
-        pub activity_id: String,
-    }
-
-    impl ActivityGetCollectionRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_i64(&["index"])?,
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityGetShopListRequest {
-        pub activity_id: String,
-    }
-
-    impl ActivityGetShopListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetChainLogInFinalRewardsRequest {
-    }
-
-    impl GetChainLogInFinalRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetChainLogInRewardRequest {
-        pub index: i64,
-    }
-
-    impl GetChainLogInRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityCheckInAccessRequest {
-        pub activity_id: Option<String>,
-        pub index: Option<i64>,
-        pub is_festival: Option<i64>,
-    }
-
-    impl ActivityCheckInAccessRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                index: body.project_i64(&["index"]),
-                is_festival: body.project_i64(&["isFestival"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetOpenServerCheckInRewardRequest {
-        pub index: i64,
-    }
-
-    impl GetOpenServerCheckInRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivitySwitchCheckInRequest {
-        pub activity_id: Option<String>,
-        pub reward: Option<String>,
-    }
-
-    impl ActivitySwitchCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                reward: body.project_string(&["reward"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityGridGachaRequest {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityGridGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityGridGachaV2Request {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityGridGachaV2Request {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockInterlockBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act1LockInterlockBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockInterlockBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub use_special: Option<bool>,
-    }
-
-    impl Act1LockInterlockBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                use_special: body.bool(&["useSpecial"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockFinalBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act1LockFinalBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockFinalBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub use_special: Option<bool>,
-        pub use_practice_ticket: Option<bool>,
-        pub is_replay: Option<bool>,
-    }
-
-    impl Act1LockFinalBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                use_special: body.bool(&["useSpecial"])?,
-                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
-                is_replay: body.bool(&["isReplay"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockGetMilestoneRequest {
-        pub activity_id: String,
-        pub mid: String,
-    }
-
-    impl Act1LockGetMilestoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mid: body.required_string(&["mid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockGetMilestoneBatchRequest {
-        pub activity_id: String,
-    }
-
-    impl Act1LockGetMilestoneBatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockRefreshSquadRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-    }
-
-    impl Act1LockRefreshSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockSetDefendRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub is_defend: bool,
-    }
-
-    impl Act1LockSetDefendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                is_defend: body.required_bool(&["isDefend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1LockSetSquadRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-    }
-
-    impl Act1LockSetSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityLoginOnlyRewardRequest {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityLoginOnlyRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityLoginOnlyUniqueRewardRequest {
-        pub activity_id: Option<String>,
-    }
-
-    impl ActivityLoginOnlyUniqueRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1BattleFinishRequest {
-        pub activity_id: String,
-    }
-
-    impl Act17D1BattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1BattleStartRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-    }
-
-    impl Act17D1BattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1CopySquadRequest {
-        pub activity_id: String,
-        pub stage_group_id: String,
-    }
-
-    impl Act17D1CopySquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_group_id: body.required_string(&["stageGroupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1CreateTeamRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub pos: i64,
-        pub is_public: i64,
-    }
-
-    impl Act17D1CreateTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                pos: body.required_i64(&["pos"])?,
-                is_public: body.required_i64(&["isPublic"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1GetForbiddenStatusRequest {
-        pub activity_id: String,
-    }
-
-    impl Act17D1GetForbiddenStatusRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1GetFriendTeamListRequest {
-        pub activity_id: String,
-    }
-
-    impl Act17D1GetFriendTeamListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1JoinTeamRequest {
-        pub activity_id: String,
-        pub team_id: String,
-    }
-
-    impl Act17D1JoinTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                team_id: body.required_string(&["teamId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UploadLogRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-        pub data: String,
-    }
-
-    impl UploadLogRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-                data: body.required_string(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct QueryMatchRequest {
-        pub activity_id: String,
-        pub need_leave: Option<i64>,
-    }
-
-    impl QueryMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                need_leave: body.i64(&["needLeave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1RenameSquadRequest {
-        pub activity_id: String,
-        pub stage_group_id: String,
-        pub index: i64,
-        pub name: String,
-    }
-
-    impl Act17D1RenameSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_group_id: body.required_string(&["stageGroupId"])?,
-                index: body.required_i64(&["index"])?,
-                name: body.required_string(&["name"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act17D1EditSquadRequest {
-        pub activity_id: String,
-        pub stage_group_id: String,
-        pub index: i64,
-        pub slots: serde_json::Value,
-    }
-
-    impl Act17D1EditSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_group_id: body.required_string(&["stageGroupId"])?,
-                index: body.required_i64(&["index"])?,
-                slots: body.required_json(&["slots"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct StartMatchRequest {
-        pub activity_id: String,
-        pub match_pair_list: serde_json::Value,
-    }
-
-    impl StartMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                match_pair_list: body.required_json(&["matchPairList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiBattleFinishRequest {
-        pub activity_id: String,
-    }
-
-    impl Act2VMultiBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiBattleStartRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-    }
-
-    impl Act2VMultiBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiCreateTeamRequest {
-        pub activity_id: String,
-    }
-
-    impl Act2VMultiCreateTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiQueryGetInfoRequest {
-        pub activity_id: String,
-    }
-
-    impl Act2VMultiQueryGetInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiGuideBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub give_up: Option<bool>,
-        pub normal: serde_json::Value,
-        pub football: serde_json::Value,
-        pub defence: serde_json::Value,
-    }
-
-    impl Act2VMultiGuideBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                give_up: body.bool(&["giveUp"])?,
-                normal: body.json(&["normal"])?,
-                football: body.json(&["football"])?,
-                defence: body.json(&["defence"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiGuideBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-    }
-
-    impl Act2VMultiGuideBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiJoinTeamRequest {
-        pub activity_id: String,
-        pub team_id: String,
-    }
-
-    impl Act2VMultiJoinTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                team_id: body.required_string(&["teamId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiQueryMatchRequest {
-        pub activity_id: String,
-        pub need_leave: Option<i64>,
-    }
-
-    impl Act2VMultiQueryMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                need_leave: crate::body::require_i64_in_opt("needLeave", body.i64(&["needLeave"])?, Some(0i64), Some(1i64))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiReportRequest {
-        pub activity_id: String,
-        pub reasons: Vec<String>,
-    }
-
-    impl Act2VMultiReportRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reasons: body.required_string_list(&["reasons"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiSetSquadsRequest {
-        pub activity_id: String,
-        pub prefer_slots: serde_json::Value,
-        pub backup_slots: serde_json::Value,
-    }
-
-    impl Act2VMultiSetSquadsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                prefer_slots: body.required_json(&["preferSlots"])?,
-                backup_slots: body.required_json(&["backupSlots"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act2VMultiStartMatchRequest {
-        pub activity_id: String,
-        pub option: serde_json::Value,
-    }
-
-    impl Act2VMultiStartMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                option: body.required_json(&["option"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3BattleFinishRequest {
-        pub activity_id: String,
-    }
-
-    impl ActMultiV3BattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3BattleStartRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-    }
-
-    impl ActMultiV3BattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3ChangePhotoRequest {
-        pub activity_id: String,
-        pub week_reward_id: String,
-        pub template_id: String,
-        pub photo_inst_id: String,
-    }
-
-    impl ActMultiV3ChangePhotoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                week_reward_id: body.required_string(&["weekRewardId"])?,
-                template_id: body.required_string(&["templateId"])?,
-                photo_inst_id: body.required_string(&["photoInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3ChangeTitleRequest {
-        pub activity_id: String,
-        pub select: Vec<String>,
-    }
-
-    impl ActMultiV3ChangeTitleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                select: body.required_string_list(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3CommitAlbumRequest {
-        pub activity_id: String,
-        pub week_reward_id: String,
-    }
-
-    impl ActMultiV3CommitAlbumRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                week_reward_id: body.required_string(&["weekRewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3CreateTeamRequest {
-        pub activity_id: String,
-    }
-
-    impl ActMultiV3CreateTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3QueryGetInfoRequest {
-        pub activity_id: String,
-    }
-
-    impl ActMultiV3QueryGetInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3GuideBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub give_up: Option<bool>,
-        pub normal: serde_json::Value,
-        pub football: serde_json::Value,
-        pub defence: serde_json::Value,
-        pub raft: serde_json::Value,
-    }
-
-    impl ActMultiV3GuideBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                give_up: body.bool(&["giveUp"])?,
-                normal: body.json(&["normal"])?,
-                football: body.json(&["football"])?,
-                defence: body.json(&["defence"])?,
-                raft: body.json(&["raft"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3GuideBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-    }
-
-    impl ActMultiV3GuideBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3JoinTeamRequest {
-        pub activity_id: String,
-        pub team_id: String,
-    }
-
-    impl ActMultiV3JoinTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                team_id: body.required_string(&["teamId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3QueryMatchRequest {
-        pub activity_id: String,
-        pub need_leave: Option<i64>,
-    }
-
-    impl ActMultiV3QueryMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                need_leave: body.i64(&["needLeave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3ReportPartnerRequest {
-        pub activity_id: String,
-        pub reasons: Vec<String>,
-    }
-
-    impl ActMultiV3ReportPartnerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reasons: body.required_string_list(&["reasons"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3SetSquadEffectRequest {
-        pub activity_id: String,
-        pub mode_type: String,
-        pub buff_id: String,
-    }
-
-    impl ActMultiV3SetSquadEffectRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode_type: body.required_string(&["modeType"])?,
-                buff_id: body.required_string(&["buffId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3SetSquadRequest {
-        pub activity_id: String,
-        pub mode_type: String,
-        pub prefer: serde_json::Value,
-        pub backup: serde_json::Value,
-    }
-
-    impl ActMultiV3SetSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode_type: body.required_string(&["modeType"])?,
-                prefer: body.required_json(&["prefer"])?,
-                backup: body.required_json(&["backup"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3LikePartnerRequest {
-        pub activity_id: String,
-    }
-
-    impl ActMultiV3LikePartnerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3StartMatchRequest {
-        pub activity_id: String,
-        pub option: serde_json::Value,
-    }
-
-    impl ActMultiV3StartMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                option: body.required_json(&["option"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActMultiV3UnlockSquadEffectRequest {
-        pub activity_id: String,
-        pub buff_id: String,
-    }
-
-    impl ActMultiV3UnlockSquadEffectRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                buff_id: body.required_string(&["buffId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityPrayOnlyRewardRequest {
-        pub activity_id: Option<String>,
-        pub pray_array: Option<Vec<Option<i64>>>,
-    }
-
-    impl ActivityPrayOnlyRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.project_string(&["activityId"]),
-                pray_array: body.project_i64_items(&["prayArray"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RecycleCharmsRequest {
-        pub activity_id: String,
-    }
-
-    impl RecycleCharmsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityRewardAllMilestoneRequest {
-        pub activity_id: String,
-    }
-
-    impl ActivityRewardAllMilestoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityRewardMilestoneRequest {
-        pub activity_id: String,
-        pub milestone_id: String,
-    }
-
-    impl ActivityRewardMilestoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                milestone_id: body.required_string(&["milestoneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act12D6CreateGameRequest {
-        pub activity_id: String,
-        pub mode: String,
-    }
-
-    impl Act12D6CreateGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode: body.required_string(&["mode"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act12D6FinishGameRequest {
-        pub activity_id: String,
-    }
-
-    impl Act12D6FinishGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act12D6GiveUpGameRequest {
-        pub activity_id: String,
-    }
-
-    impl Act12D6GiveUpGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act12D6MileStoneRewardRequest {
-        pub activity_id: String,
-        pub mid: String,
-    }
-
-    impl Act12D6MileStoneRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mid: body.required_string(&["mid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act12D6MileStoneRewardTryBestRequest {
-        pub activity_id: String,
-    }
-
-    impl Act12D6MileStoneRewardTryBestRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act12D6UpgradeOutBuffRequest {
-        pub activity_id: String,
-        pub buff_id: String,
-    }
-
-    impl Act12D6UpgradeOutBuffRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                buff_id: body.required_string(&["buffId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TeamQuestConfirmMissionListRequest {
-        pub activity_id: String,
-        pub mission_ids: Vec<String>,
-    }
-
-    impl TeamQuestConfirmMissionListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mission_ids: body.required_string_list(&["missionIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TeamQuestJoinTeamRequest {
-        pub activity_id: String,
-        pub team_id: String,
-    }
-
-    impl TeamQuestJoinTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                team_id: body.required_string(&["teamId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TeamQuestLeaveTeamRequest {
-        pub activity_id: String,
-        pub operate: i64,
-    }
-
-    impl TeamQuestLeaveTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                operate: body.required_i64(&["operate"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TeamQuestRefreshInfoRequest {
-        pub activity_id: String,
-    }
-
-    impl TeamQuestRefreshInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetCharmFirstRewardRequest {
-        pub activity_id: String,
-    }
-
-    impl GetCharmFirstRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarCompetitionFinishRequest {
-        pub activity_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl CarCompetitionFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarCompetitionStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub car: serde_json::Value,
-    }
-
-    impl CarCompetitionStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                car: body.required_json(&["car"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExhibitionCarConfirmRequest {
-        pub activity_id: String,
-        pub car: serde_json::Value,
-    }
-
-    impl ExhibitionCarConfirmRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                car: body.required_json(&["car"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarExhibitionJudgeRequest {
-        pub activity_id: String,
-    }
-
-    impl CarExhibitionJudgeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarExhibitionPickRequest {
-        pub activity_id: String,
-        pub picked: i64,
-    }
-
-    impl CarExhibitionPickRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                picked: body.required_i64(&["picked"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClaimMilestoneAwardRequest {
-        pub activity_id: String,
-    }
-
-    impl ClaimMilestoneAwardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RecycleExtraPartsRequest {
-        pub activity_id: String,
-    }
-
-    impl RecycleExtraPartsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act3D0GachaRequest {
-        pub activity_id: String,
-        pub pool_id: String,
-        pub count: i64,
-    }
-
-    impl Act3D0GachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pool_id: body.required_string(&["poolId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act3D0GachaInfoRequest {
-        pub activity_id: String,
-    }
-
-    impl Act3D0GachaInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act3D0MileStoneRequest {
-        pub activity_id: String,
-        pub reward_id: String,
-    }
-
-    impl Act3D0MileStoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act3D0SelectFactionRequest {
-        pub activity_id: String,
-        pub faction: String,
-    }
-
-    impl Act3D0SelectFactionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                faction: body.required_string(&["faction"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4D0FinishStoryRequest {
-        pub activity_id: String,
-        pub story_id: String,
-    }
-
-    impl Act4D0FinishStoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                story_id: body.required_string(&["storyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4D0MileStoneRequest {
-        pub activity_id: String,
-        pub reward_id: String,
-    }
-
-    impl Act4D0MileStoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4D0UnlockStoryRequest {
-        pub activity_id: String,
-        pub reward_id: String,
-    }
-
-    impl Act4D0UnlockStoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5D0MileStoneRequest {
-        pub activity_id: String,
-        pub reward_id: String,
-    }
-
-    impl Act5D0MileStoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5D1BuyGoodsRequest {
-        pub activity_id: String,
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl Act5D1BuyGoodsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5D1BuyRuneRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub rune_id: String,
-    }
-
-    impl Act5D1BuyRuneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                rune_id: body.required_string(&["runeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5D1GetGoodsListRequest {
-        pub activity_id: String,
-    }
-
-    impl Act5D1GetGoodsListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5D1GetDetailRequest {
-        pub activity_id: String,
-        pub keys: Option<Vec<String>>,
-    }
-
-    impl Act5D1GetDetailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                keys: body.string_list(&["keys"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act9D0ReadNewsRequest {
-        pub activity_id: String,
-        pub news_ids: Vec<String>,
-    }
-
-    impl Act9D0ReadNewsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                news_ids: body.required_string_list(&["newsIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakFinishBattleRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl VecBreakFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakStartBattleRequest {
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl VecBreakStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakSetDefendRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad_slots: serde_json::Value,
-    }
-
-    impl VecBreakSetDefendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad_slots: body.json(&["squadSlots"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2OffenseFinishBattleRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl VecBreakV2OffenseFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2OffenseStartBattleRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl VecBreakV2OffenseStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2ChangeBuffRequest {
-        pub activity_id: String,
-        pub buff_list: Vec<String>,
-    }
-
-    impl VecBreakV2ChangeBuffRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                buff_list: body.required_string_list(&["buffList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2DefendFinishBattleRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl VecBreakV2DefendFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2DefendStartBattleRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-    }
-
-    impl VecBreakV2DefendStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2SetDefendRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-        pub squad_slots: serde_json::Value,
-    }
-
-    impl VecBreakV2SetDefendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad_slots: body.required_json(&["squadSlots"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act1MainSSGetInfRewardRequest {
-        pub activity_id: String,
-        pub reward_count: i64,
-    }
-
-    impl Act1MainSSGetInfRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reward_count: body.required_i64(&["rewardCount"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CheatRequest {
-        pub cmd: Option<String>,
-    }
-
-    impl CheatRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                cmd: body.string(&["cmd"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act3FunBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act3FunBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act3FunBattleStartRequst {
-        pub stage_id: String,
-    }
-
-    impl Act3FunBattleStartRequst {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4FunBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act4FunBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4FunBattleStartRequst {
-        pub stage_id: String,
-    }
-
-    impl Act4FunBattleStartRequst {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4FunLiveSettleRequest {
-        pub live_id: String,
-        pub process: serde_json::Value,
-    }
-
-    impl Act4FunLiveSettleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                live_id: body.required_string(&["liveId"])?,
-                process: body.required_json(&["process"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act4FunReceiveMissionRequest {
-    }
-
-    impl Act4FunReceiveMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5FunBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act5FunBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act5FunBattleStartRequst {
-        pub stage_id: String,
-    }
-
-    impl Act5FunBattleStartRequst {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act6FunBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act6FunBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act6FunBattleStartRequest {
-        pub stage_id: String,
-    }
-
-    impl Act6FunBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act6FunReceiveRewardsRequest {
-        pub reward_id: String,
-    }
-
-    impl Act6FunReceiveRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act7FunBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl Act7FunBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Act7FunBattleStartRequst {
-        pub stage_id: String,
-    }
-
-    impl Act7FunBattleStartRequst {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArkOdcBattleFinishRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-        pub operation_id: Option<String>,
-        pub actor_id: Option<String>,
-    }
-
-    impl ArkOdcBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-                operation_id: body.string(&["operationId"])?,
-                actor_id: body.string(&["actorId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArkOdcBattleStartRequest {
-        pub group_id: String,
-        pub topic_id: String,
-        pub stage_id: String,
-    }
-
-    impl ArkOdcBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                topic_id: body.required_string(&["topicId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArkOdcTaskRestartRequest {
-        pub group_id: String,
-        pub topic_id: String,
-    }
-
-    impl ArkOdcTaskRestartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArkOdcTaskSavePositionRequest {
-        pub group_id: String,
-        pub topic_id: String,
-        pub x: serde_json::Value,
-        pub y: serde_json::Value,
-        pub z: serde_json::Value,
-    }
-
-    impl ArkOdcTaskSavePositionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                topic_id: body.required_string(&["topicId"])?,
-                x: body.required_json(&["x"])?,
-                y: body.required_json(&["y"])?,
-                z: body.required_json(&["z"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArkOdcTriggerActionRequest {
-        pub group_id: String,
-        pub topic_id: String,
-        pub operation_id: Option<String>,
-        pub actor_id: Option<String>,
-        pub avg_id: Option<String>,
-        pub award_id: Option<String>,
-    }
-
-    impl ArkOdcTriggerActionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                topic_id: body.required_string(&["topicId"])?,
-                operation_id: body.string(&["operationId"])?,
-                actor_id: body.string(&["actorId"])?,
-                avg_id: body.string(&["avgId"])?,
-                award_id: body.string(&["awardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TemplateBuyGoodRequest {
-        pub shop_id: String,
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl TemplateBuyGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                shop_id: body.required_string(&["shopId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessChooseSkinRequest {
-        pub skin_id: String,
-    }
-
-    impl AutoChessChooseSkinRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                skin_id: body.required_string(&["skinId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessChooseSkinVoiceRequest {
-        pub skin_id: String,
-        pub voice_lan: String,
-    }
-
-    impl AutoChessChooseSkinVoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                skin_id: body.required_string(&["skinId"])?,
-                voice_lan: body.required_string_or_integer(&["voiceLan"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessCreateTeamRequest {
-        pub activity_id: String,
-        pub mode_id: String,
-        pub match_opt: i64,
-        pub match_flag: bool,
-    }
-
-    impl AutoChessCreateTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                mode_id: body.required_string(&["modeId"])?,
-                match_opt: body.required_i64(&["matchOpt"])?,
-                match_flag: body.required_bool(&["matchFlag"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessTrainingBattleFinishRequest {
-        pub activity_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl AutoChessTrainingBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessGetFriendAssistListRequest {
-        pub act_id: String,
-        pub char_id: String,
-    }
-
-    impl AutoChessGetFriendAssistListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                char_id: body.required_string(&["charId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TemplateGetGoodListRequest {
-        pub shop_id: String,
-    }
-
-    impl TemplateGetGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                shop_id: body.required_string(&["shopId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActAutoChessGetSceneInfoRequest {
-        pub act_id: String,
-        pub game_id: String,
-    }
-
-    impl ActAutoChessGetSceneInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                game_id: body.required_string(&["gameId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessJoinTeamRequest {
-        pub activity_id: String,
-        pub team_id: String,
-    }
-
-    impl AutoChessJoinTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                team_id: body.required_string(&["teamId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessMultiBattleFinishRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl AutoChessMultiBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessMultiBattleStartRequest {
-        pub activity_id: String,
-        pub scene_id: String,
-    }
-
-    impl AutoChessMultiBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                scene_id: body.required_string(&["sceneId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessQueryMatchRequest {
-        pub activity_id: String,
-        pub need_leave: i64,
-    }
-
-    impl AutoChessQueryMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                need_leave: body.required_i64(&["needLeave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessQuitGameRequest {
-        pub activity_id: String,
-        pub game_id: String,
-    }
-
-    impl AutoChessQuitGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                game_id: body.required_string(&["gameId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TemplateRecvAccumulativePrizeRequest {
-        pub shop_id: String,
-    }
-
-    impl TemplateRecvAccumulativePrizeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                shop_id: body.required_string(&["shopId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessRemoveChessPoolCharRequest {
-        pub act_id: String,
-        pub chess_id: String,
-    }
-
-    impl AutoChessRemoveChessPoolCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                chess_id: body.required_string(&["chessId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessSetFriendAssistRequest {
-        pub act_id: String,
-        pub assist_chess_id: String,
-        pub assist_uid: String,
-    }
-
-    impl AutoChessSetFriendAssistRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                assist_chess_id: body.required_string(&["assistChessId"])?,
-                assist_uid: body.required_string(&["assistUid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessSetChessPoolDeployRequest {
-        pub act_id: String,
-        pub chess_pool: serde_json::Value,
-    }
-
-    impl AutoChessSetChessPoolDeployRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                chess_pool: body.required_json(&["chessPool"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessSetChessPoolDiyCharRequest {
-        pub act_id: String,
-        pub diy_chess_pool: serde_json::Value,
-    }
-
-    impl AutoChessSetChessPoolDiyCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                diy_chess_pool: body.required_json(&["diyChessPool"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessSettleGameRequest {
-        pub activity_id: String,
-        pub quit_battle: bool,
-    }
-
-    impl AutoChessSettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                quit_battle: body.required_bool(&["quitBattle"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessSettleLikeRequest {
-        pub activity_id: String,
-        pub uid: String,
-    }
-
-    impl AutoChessSettleLikeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                uid: body.required_string(&["uid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessTrainingBattleStartRequest {
-        pub activity_id: String,
-        pub stage_id: String,
-    }
-
-    impl AutoChessTrainingBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoChessStartMatchRequest {
-        pub activity_id: String,
-        pub option: serde_json::Value,
-    }
-
-    impl AutoChessStartMatchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                option: body.required_json(&["option"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActAutoChessSyncInfoRequest {
-        pub act_id: String,
-    }
-
-    impl ActAutoChessSyncInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowClaimRequest {
-        pub kind: String,
-        pub id: Option<String>,
-        pub index: Option<i64>,
-    }
-
-    impl BackflowClaimRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                kind: body.required_string(&["kind"])?,
-                id: body.string(&["id"])?,
-                index: body.i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowV2AutoGetRewardRequest {
-    }
-
-    impl BackflowV2AutoGetRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowV2GetDisposableRewardRequest {
-    }
-
-    impl BackflowV2GetDisposableRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowV2GetMissionRewardRequest {
-        pub group_id: String,
-    }
-
-    impl BackflowV2GetMissionRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowV2GetPointRewardRequest {
-    }
-
-    impl BackflowV2GetPointRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowV2GetShowDetailRequest {
-        pub shop_id_list: Vec<String>,
-    }
-
-    impl BackflowV2GetShowDetailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                shop_id_list: body.required_string_list(&["shopIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BackflowV2GetSignInRewardRequest {
-        pub index: i64,
-    }
-
-    impl BackflowV2GetSignInRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetBackgroundRequest {
-        pub bg_id: String,
-    }
-
-    impl SetBackgroundRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                bg_id: body.required_string(&["bgID", "bgId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingTradingLaborAccelRequest {
-        pub slot_id: String,
-        pub order_id: Option<i64>,
-        pub cost: Option<i64>,
-    }
-
-    impl BuildingTradingLaborAccelRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_string(&["slotId"])?,
-                order_id: body.i64(&["orderId"])?,
-                cost: body.i64(&["cost"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingManufactLaborAccelRequest {
-        pub slot_id: String,
-        pub cost: Option<i64>,
-    }
-
-    impl BuildingManufactLaborAccelRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_string(&["slotId"])?,
-                cost: body.i64(&["cost"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingAddPresetQueueRequest {
-        pub slot_id: Option<String>,
-        pub char_inst_ids: Option<Vec<i64>>,
-    }
-
-    impl BuildingAddPresetQueueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.string(&["slotId", "roomSlotId"])?,
-                char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingAssignCharRequest {
-        pub room_slot_id: String,
-        pub char_inst_ids: Vec<i64>,
-    }
-
-    impl BuildingAssignCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                char_inst_ids: body.required_i64_list(&["charInstIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingBatchChangeWorkCharRequest {
-        pub room_slot_id: Option<String>,
-        pub char_inst_ids: Option<Vec<i64>>,
-    }
-
-    impl BuildingBatchChangeWorkCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.string(&["roomSlotId", "slotId"])?,
-                char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingBatchChangeRestCharRequest {
-        pub char_inst_ids: Option<Vec<i64>>,
-    }
-
-    impl BuildingBatchChangeRestCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingBoostRecycleRequest {
-        pub room_slot_id: String,
-        pub cost_item_list: serde_json::Value,
-    }
-
-    impl BuildingBoostRecycleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                cost_item_list: body.required_json(&["costItemList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingBuildRoomRequest {
-        pub room_slot_id: String,
-        pub room_id: String,
-    }
-
-    impl BuildingBuildRoomRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                room_id: body.required_string(&["roomId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingBuyLaborRequest {
-        pub buy_count: Option<i64>,
-        pub cost_ap: Option<i64>,
-        pub ts: Option<i64>,
-    }
-
-    impl BuildingBuyLaborRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                buy_count: body.i64(&["buyCount"])?,
-                cost_ap: body.i64(&["costAp"])?,
-                ts: body.i64(&["ts"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingChangeBGMRequest {
-        pub music_id: String,
-    }
-
-    impl BuildingChangeBGMRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                music_id: body.required_string(&["musicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingDIYChangeDIYSolutionRequest {
-        pub room_slot_id: String,
-        pub solution: serde_json::Value,
-    }
-
-    impl BuildingDIYChangeDIYSolutionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                solution: body.required_json(&["solution"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingChangeManufactRequest {
-        pub room_slot_id: String,
-        pub target_formula_id: String,
-        pub solution_count: i64,
-    }
-
-    impl BuildingChangeManufactRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                target_formula_id: body.required_string(&["targetFormulaId"])?,
-                solution_count: body.required_i64(&["solutionCount"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingDIYRenamePresetSolutionRequest {
-        pub solution_id: Option<i64>,
-        pub name: Option<String>,
-        pub slot_id: Option<String>,
-        pub preset_name: Option<String>,
-    }
-
-    impl BuildingDIYRenamePresetSolutionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                solution_id: body.i64(&["solutionId"])?,
-                name: body.string(&["name"])?,
-                slot_id: body.string(&["slotId", "roomSlotId"])?,
-                preset_name: body.string(&["presetName"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingChangeShopRequest {
-        pub room_slot_id: String,
-        pub stock_index: Option<i64>,
-        pub target_formula_id: Option<String>,
-        pub solution_count: Option<i64>,
-    }
-
-    impl BuildingChangeShopRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                stock_index: body.i64(&["stockIndex"])?,
-                target_formula_id: body.string(&["targetFormulaId"])?,
-                solution_count: body.i64(&["solutionCount"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingTradingChangeStrategyRequest {
-        pub slot_id: String,
-        pub strategy: String,
-    }
-
-    impl BuildingTradingChangeStrategyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_string(&["slotId"])?,
-                strategy: body.required_string(&["strategy"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingCleanRoomRequest {
-        pub room_slot_id: String,
-    }
-
-    impl BuildingCleanRoomRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingUpgradeCompleteRoomRequest {
-        pub room_slot_id: String,
-        pub target_level: i64,
-    }
-
-    impl BuildingUpgradeCompleteRoomRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                target_level: body.required_i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CompleteUpgradeSpecializationRequest {
-    }
-
-    impl CompleteUpgradeSpecializationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingPayloadConfirmMessageBoardRewardRequest {
-    }
-
-    impl BuildingPayloadConfirmMessageBoardRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingPayloadConfirmPrivateDormIntimacyRequest {
-        pub char_inst_id: i64,
-    }
-
-    impl BuildingPayloadConfirmPrivateDormIntimacyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingDegradeRoomRequest {
-        pub room_slot_id: String,
-        pub target_level: Option<i64>,
-    }
-
-    impl BuildingDegradeRoomRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                target_level: body.i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingTradingDeleteOrderRequest {
-        pub slot_id: String,
-        pub order_id: i64,
-    }
-
-    impl BuildingTradingDeleteOrderRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_string(&["slotId"])?,
-                order_id: body.required_i64(&["orderId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueDeleteOwnClueRequest {
-        pub clue_id: Option<String>,
-        pub id: Option<String>,
-    }
-
-    impl BuildingMeetingClueDeleteOwnClueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                clue_id: body.string(&["clueId"])?,
-                id: body.string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingDeletePresetQueueRequest {
-        pub slot_id: Option<String>,
-        pub index: Option<i64>,
-    }
-
-    impl BuildingDeletePresetQueueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.string(&["slotId", "roomSlotId"])?,
-                index: body.i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueDeleteReceiveClueRequest {
-        pub clue_id: Option<String>,
-        pub id: Option<String>,
-    }
-
-    impl BuildingMeetingClueDeleteReceiveClueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                clue_id: body.string(&["clueId"])?,
-                id: body.string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingDeliveryBatchOrderRequest {
-        pub slot_list: Vec<String>,
-    }
-
-    impl BuildingDeliveryBatchOrderRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_list: body.required_string_list(&["slotList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingTradingDeliveryRequest {
-        pub slot_id: String,
-        pub order_id: Option<i64>,
-    }
-
-    impl BuildingTradingDeliveryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_string(&["slotId"])?,
-                order_id: body.i64(&["orderId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingSaveDormLockRequest {
-        pub lock_pos: serde_json::Value,
-        pub slot_id: Option<String>,
-        pub locked: Option<bool>,
-    }
-
-    impl BuildingSaveDormLockRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                lock_pos: body.json(&["lockPos"])?,
-                slot_id: body.string(&["slotId", "roomSlotId"])?,
-                locked: body.bool(&["locked"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingEditPresetQueueRequest {
-        pub slot_id: Option<String>,
-        pub index: Option<i64>,
-        pub queue: Option<Vec<i64>>,
-    }
-
-    impl BuildingEditPresetQueueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.string(&["slotId", "roomSlotId"])?,
-                index: body.i64(&["index"])?,
-                queue: body.i64_list(&["queue", "charInstIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGainAllIntimacyRequest {
-    }
-
-    impl BuildingGainAllIntimacyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharBuildIncAssistIntimacyRequest {
-        pub char_inst_id: i64,
-    }
-
-    impl CharBuildIncAssistIntimacyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharBuildIncIntimacyRequest {
-        pub char_inst_id: i64,
-    }
-
-    impl CharBuildIncIntimacyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetAssistReportRequest {
-    }
-
-    impl BuildingGetAssistReportRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetClueBoxRequest {
-    }
-
-    impl BuildingGetClueBoxRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetClueFriendListRequest {
-    }
-
-    impl BuildingGetClueFriendListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueGetDailyClueRequest {
-    }
-
-    impl BuildingMeetingClueGetDailyClueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueGetInfoShareRewardRequest {
-    }
-
-    impl BuildingMeetingClueGetInfoShareRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetInfoShareVisitorsNumRequest {
-    }
-
-    impl BuildingGetInfoShareVisitorsNumRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetMeetingroomRewardRequest {
-    }
-
-    impl BuildingGetMeetingroomRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingPayloadGetMessageBoardContentRequest {
-        pub uid: Option<String>,
-        pub friend_id: Option<String>,
-    }
-
-    impl BuildingPayloadGetMessageBoardContentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                uid: body.string(&["uid"])?,
-                friend_id: body.string(&["friendId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingPayloadGetOthersMessageBoardContentRequest {
-        pub uid: Option<String>,
-        pub friend_id: Option<String>,
-    }
-
-    impl BuildingPayloadGetOthersMessageBoardContentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                uid: body.string(&["uid"])?,
-                friend_id: body.string(&["friendId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetRecentVisitorsRequest {
-    }
-
-    impl BuildingGetRecentVisitorsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingGetThumbnailUrlRequest {
-        pub solution_ids: Option<Vec<i64>>,
-    }
-
-    impl BuildingGetThumbnailUrlRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                solution_ids: body.i64_list(&["solutionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingCluePutClueToTheBoardRequest {
-        pub clue_id: Option<String>,
-        pub id: Option<String>,
-    }
-
-    impl BuildingMeetingCluePutClueToTheBoardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                clue_id: body.string(&["clueId"])?,
-                id: body.string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueAutoEquipCluesRequest {
-    }
-
-    impl BuildingMeetingClueAutoEquipCluesRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueReceiveClueToStockRequest {
-        pub clues: Option<Vec<String>>,
-        pub id: Option<String>,
-    }
-
-    impl BuildingMeetingClueReceiveClueToStockRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                clues: body.string_list(&["clues"])?,
-                id: body.string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingDIYSavePresetSolutionRequest {
-        pub solution_id: Option<i64>,
-        pub room_type: Option<String>,
-        pub name: Option<String>,
-        pub thumbnail: Option<String>,
-        pub solution: serde_json::Value,
-    }
-
-    impl BuildingDIYSavePresetSolutionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                solution_id: body.i64(&["solutionId"])?,
-                room_type: body.string(&["roomType"])?,
-                name: body.string(&["name"])?,
-                thumbnail: body.string(&["thumbnail"])?,
-                solution: body.required_json(&["solution"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueAutoSendClueRequest {
-        pub friend_id: Option<String>,
-        pub clue_id: Option<String>,
-        pub id: Option<String>,
-    }
-
-    impl BuildingMeetingClueAutoSendClueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.string(&["friendId"])?,
-                clue_id: body.string(&["clueId"])?,
-                id: body.string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueSendClueAutoRequest {
-    }
-
-    impl BuildingMeetingClueSendClueAutoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingSendEmojiRequest {
-        pub friend_id: String,
-        pub emoji: String,
-    }
-
-    impl BuildingSendEmojiRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.required_string(&["friendId"])?,
-                emoji: body.required_string(&["emoji"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingSetAssistRequest {
-        pub slot_type: i64,
-        pub char_inst_id: i64,
-    }
-
-    impl BuildingSetAssistRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_type: body.required_i64(&["type"])?,
-                char_inst_id: body.required_i64(&["charInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingPayloadSetPrivateDormOwnerRequest {
-        pub slot_id: String,
-        pub char_ins_id: Option<i64>,
-        pub char_inst_id: Option<i64>,
-    }
-
-    impl BuildingPayloadSetPrivateDormOwnerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_string(&["slotId"])?,
-                char_ins_id: body.i64(&["charInsId"])?,
-                char_inst_id: body.i64(&["charInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingSettleManufactRequest {
-        pub room_slot_ids: Option<Vec<String>>,
-        pub supplement: Option<i64>,
-    }
-
-    impl BuildingSettleManufactRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::NullableObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_ids: body.string_list(&["roomSlotIdList"])?,
-                supplement: body.i64(&["supplement"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingSettleRecycleRequest {
-        pub room_slot_id_list: Vec<String>,
-    }
-
-    impl BuildingSettleRecycleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id_list: body.required_string_list(&["roomSlotIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingSettleSaleRequest {
-        pub room_slot_id_list: Option<Vec<String>>,
-    }
-
-    impl BuildingSettleSaleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id_list: body.string_list(&["roomSlotIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueStartInfoShareRequest {
-    }
-
-    impl BuildingMeetingClueStartInfoShareRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingMeetingClueTakeClueFromBoardRequest {
-        pub ty: String,
-    }
-
-    impl BuildingMeetingClueTakeClueFromBoardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ty: body.required_string(&["type"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingUpgradeDiyLevelRequest {
-    }
-
-    impl BuildingUpgradeDiyLevelRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingUpgradeRoomRequest {
-        pub room_slot_id: String,
-        pub target_level: i64,
-    }
-
-    impl BuildingUpgradeRoomRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                room_slot_id: body.required_string(&["roomSlotId"])?,
-                target_level: body.required_i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UpgradeSpecializationRequest {
-        pub char_inst_id: Option<i64>,
-        pub skill_index: Option<i64>,
-        pub target_level: Option<i64>,
-    }
-
-    impl UpgradeSpecializationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.i64(&["charInstId"])?,
-                skill_index: body.i64(&["skillIndex"])?,
-                target_level: body.i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingUsePresetQueueRequest {
-        pub slot_id: Option<String>,
-        pub index: Option<i64>,
-    }
-
-    impl BuildingUsePresetQueueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.string(&["slotId", "roomSlotId"])?,
-                index: body.i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingVisitBuildingRequest {
-        pub friend_id: String,
-    }
-
-    impl BuildingVisitBuildingRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.required_string(&["friendId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingWorkshopDecompositionRequest {
-        pub furni_id: String,
-        pub times: i64,
-    }
-
-    impl BuildingWorkshopDecompositionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                furni_id: body.required_string(&["furniId"])?,
-                times: body.required_i64(&["times"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingWorkshopSynthesisRequest {
-        pub formula_id: String,
-        pub times: i64,
-    }
-
-    impl BuildingWorkshopSynthesisRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                formula_id: body.required_string(&["formulaId"])?,
-                times: body.required_i64(&["times"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EditNameCardRequest {
-        pub flag: Option<i64>,
-        pub content: serde_json::Value,
-    }
-
-    impl EditNameCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                flag: body.i64(&["flag"])?,
-                content: body.json(&["content"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetOtherPlayerNameCardRequest {
-        pub uid: String,
-    }
-
-    impl GetOtherPlayerNameCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                uid: body.required_string(&["uid", "id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CampaignFinishBattleRequest {
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub complete_time: Option<i64>,
-        pub is_cheat: Option<String>,
-    }
-
-    impl CampaignFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                complete_time: body.i64(&["completeTime"])?,
-                is_cheat: body.string(&["isCheat"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CampaignStartBattleRequest {
-        pub stage_id: Option<String>,
-        pub use_practice_ticket: Option<bool>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-        pub is_replay: Option<bool>,
-        pub start_ts: Option<i64>,
-    }
-
-    impl CampaignStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.string(&["stageId"])?,
-                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-                is_replay: body.bool(&["isReplay"])?,
-                start_ts: body.i64(&["startTs"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CampaignSweepRequest {
-        pub stage_id: String,
-        pub item_id: Option<String>,
-        pub inst_id: Option<i64>,
-    }
-
-    impl CampaignSweepRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-                item_id: body.string(&["itemId"])?,
-                inst_id: body.i64(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CampaignConfirmBreakRewardRequest {
-        pub stage_id: String,
-        pub index_list: Option<Vec<i64>>,
-    }
-
-    impl CampaignConfirmBreakRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-                index_list: body.i64_list(&["indexList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CampaignGetCommonMissionRewardRequest {
-        pub id: String,
-    }
-
-    impl CampaignGetCommonMissionRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CarConfirmRequest {
-        pub car: serde_json::Value,
-    }
-
-    impl CarConfirmRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                car: body.required_json(&["car"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CGGalleryAddFavouriteRequest {
-        pub cg_id: String,
-    }
-
-    impl CGGalleryAddFavouriteRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                cg_id: body.required_string(&["cgId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CGGalleryGetFavouriteRequest {
-    }
-
-    impl CGGalleryGetFavouriteRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CGGalleryRemoveFavouriteRequest {
-        pub cg_id: String,
-    }
-
-    impl CGGalleryRemoveFavouriteRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                cg_id: body.required_string(&["cgId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeMarkStarRequest {
-        pub set: serde_json::Value,
-    }
-
-    impl ChangeMarkStarRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                set: body.required_json(&["set", "chrIdDict"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AddonStageBattleFinishRequest {
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl AddonStageBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AddonStageBattleStartRequest {
-        pub char_id: String,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-        pub stage_type: Option<String>,
-    }
-
-    impl AddonStageBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_id: body.required_string(&["charId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-                stage_type: body.string(&["stageType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct HandBookUnlockStoryCharBuildRequest {
-        pub char_id: String,
-        pub story_id: String,
-    }
-
-    impl HandBookUnlockStoryCharBuildRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_id: body.required_string(&["charId"])?,
-                story_id: body.required_string(&["storyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BatchSetCharVoiceLanRequest {
-        pub voice_lan: String,
-    }
-
-    impl BatchSetCharVoiceLanRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                voice_lan: body.required_string(&["voiceLan"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BoostPotentialRequest {
-        pub char_inst_id: i64,
-        pub item_id: String,
-        pub target_rank: i64,
-    }
-
-    impl BoostPotentialRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                target_rank: body.required_i64(&["targetRank"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeCharSkinRequest {
-        pub char_inst_id: i64,
-        pub skin_id: String,
-    }
-
-    impl ChangeCharSkinRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                skin_id: body.required_string(&["skinId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeCharTemplateRequest {
-        pub char_inst_id: i64,
-        pub template_id: String,
-    }
-
-    impl ChangeCharTemplateRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                template_id: body.required_string(&["templateId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeCharSkinSpStateRequest {
-        pub skin_id: String,
-        pub is_special: bool,
-    }
-
-    impl ChangeCharSkinSpStateRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                skin_id: body.required_string(&["skinId"])?,
-                is_special: body.required_bool(&["isSpecial"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharBuildCompleteUpgradeSpecializationRequest {
-    }
-
-    impl CharBuildCompleteUpgradeSpecializationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EvolveCharRequest {
-        pub char_inst_id: i64,
-        pub dest_evolve_phase: i64,
-    }
-
-    impl EvolveCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                dest_evolve_phase: body.required_i64(&["destEvolvePhase", "evolvePhase"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EvolveCharUseItemRequest {
-        pub char_inst_id: i64,
-        pub item_id: String,
-        pub inst_id: Option<String>,
-    }
-
-    impl EvolveCharUseItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetSpCharMissionRewardRequest {
-        pub char_id: String,
-        pub mission_id: String,
-    }
-
-    impl GetSpCharMissionRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_id: body.required_string(&["charId"])?,
-                mission_id: body.required_string(&["missionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct LockCharRequest {
-        pub char_inst_ids: Option<Vec<i64>>,
-    }
-
-    impl LockCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_ids: body.i64_list(&["charInstIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SellCharRequest {
-        pub char_inst_ids: Option<Vec<i64>>,
-    }
-
-    impl SellCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_ids: body.i64_list(&["charInstIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetCharVoiceLanRequest {
-        pub char_list: Vec<i64>,
-        pub voice_lan: String,
-    }
-
-    impl SetCharVoiceLanRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_list: body.required_i64_list(&["charList"])?,
-                voice_lan: body.required_string(&["voiceLan"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetDefaultSkillRequest {
-        pub char_inst_id: i64,
-        pub default_skill_index: i64,
-    }
-
-    impl SetDefaultSkillRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                default_skill_index: body.required_i64(&["defaultSkillIndex"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetEquipmentRequest {
-        pub char_inst_id: i64,
-        pub template_id: Option<String>,
-        pub equip_id: String,
-    }
-
-    impl SetEquipmentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                template_id: body.string(&["templateId"])?,
-                equip_id: body.required_string(&["equipId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UnlockEquipmentRequest {
-        pub char_inst_id: i64,
-        pub template_id: Option<String>,
-        pub equip_id: String,
-    }
-
-    impl UnlockEquipmentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                template_id: body.string(&["templateId"])?,
-                equip_id: body.required_string(&["equipId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UpgradeCharRequest {
-        pub char_inst_id: i64,
-        pub exp_mats: serde_json::Value,
-    }
-
-    impl UpgradeCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                exp_mats: body.json(&["expMats"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UpgradeCharLevelMaxUseItemRequest {
-        pub char_inst_id: i64,
-        pub item_id: String,
-        pub inst_id: Option<String>,
-    }
-
-    impl UpgradeCharLevelMaxUseItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInsId", "charInstId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["itemInsId", "instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UpgradeEquipmentRequest {
-        pub char_inst_id: i64,
-        pub template_id: Option<String>,
-        pub equip_id: String,
-        pub target_level: i64,
-    }
-
-    impl UpgradeEquipmentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                template_id: body.string(&["templateId"])?,
-                equip_id: body.required_string(&["equipId"])?,
-                target_level: body.required_i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UpgradeSkillRequest {
-        pub char_inst_id: i64,
-        pub target_level: i64,
-    }
-
-    impl UpgradeSkillRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                target_level: body.required_i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharBuildUpgradeSpecializationRequest {
-        pub char_inst_id: Option<i64>,
-        pub skill_index: Option<i64>,
-        pub target_level: Option<i64>,
-    }
-
-    impl CharBuildUpgradeSpecializationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.i64(&["charInstId"])?,
-                skill_index: body.i64(&["skillIndex"])?,
-                target_level: body.i64(&["targetLevel"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UpgradeSpecializedSkillUseItemRequest {
-        pub char_inst_id: i64,
-        pub item_id: String,
-        pub skill_index: i64,
-        pub inst_id: Option<String>,
-    }
-
-    impl UpgradeSpecializedSkillUseItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInsId", "charInstId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                skill_index: body.required_i64(&["skillIndex"])?,
-                inst_id: body.string_or_number(&["itemInsId", "instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharRotationCreatePresetRequest {
-    }
-
-    impl CharRotationCreatePresetRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharRotationDeletePresetRequest {
-        pub inst_id: String,
-    }
-
-    impl CharRotationDeletePresetRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharRotationSetCurrentRequest {
-        pub inst_id: String,
-    }
-
-    impl CharRotationSetCurrentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharRotationSetPresetRandomizedRequest {
-        pub enabled: bool,
-        pub inst_id: Option<String>,
-    }
-
-    impl CharRotationSetPresetRandomizedRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                enabled: body.required_bool(&["enabled"])?,
-                inst_id: body.string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharRotationUpdatePresetRequest {
-        pub inst_id: String,
-        pub flag: i64,
-        pub data: serde_json::Value,
-    }
-
-    impl CharRotationUpdatePresetRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                inst_id: body.required_string(&["instId"])?,
-                flag: body.required_i64(&["flag"])?,
-                data: body.required_json(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CharmSetSquadRequest {
-        pub squad: Vec<String>,
-    }
-
-    impl CharmSetSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                squad: body.required_string_list(&["squad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1BattleFinishRequest {
-        pub data: Option<String>,
-    }
-
-    impl CrisisV1BattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1BattleStartRequest {
-        pub stage_id: String,
-        pub rune: Vec<String>,
-        pub stage_type: serde_json::Value,
-        pub start_ts: Option<i64>,
-        pub seed: Option<String>,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl CrisisV1BattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-                rune: body.required_string_list(&["rune"])?,
-                stage_type: body.json(&["stageType"])?,
-                start_ts: body.i64(&["startTs"])?,
-                seed: body.string(&["seed"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1BuyGoodsRequest {
-        pub good_id: String,
-        pub count: i64,
-        pub perm: Option<i64>,
-    }
-
-    impl CrisisV1BuyGoodsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-                perm: body.i64(&["perm"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1ChallengeRewardAllRequest {
-        pub season_id: Option<String>,
-        pub stage_type: serde_json::Value,
-    }
-
-    impl CrisisV1ChallengeRewardAllRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                season_id: body.string(&["seasonId"])?,
-                stage_type: body.json(&["cType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1ChallengeRewardPointRequest {
-        pub season_id: Option<String>,
-        pub point_id: Option<String>,
-        pub point: Option<i64>,
-        pub stage_type: serde_json::Value,
-    }
-
-    impl CrisisV1ChallengeRewardPointRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                season_id: body.string(&["seasonId"])?,
-                point_id: body.string(&["pointId"])?,
-                point: body.i64(&["point"])?,
-                stage_type: body.json(&["cType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1ChallengeRewardTaskRequest {
-        pub season_id: Option<String>,
-        pub task_id: String,
-        pub stage_type: serde_json::Value,
-    }
-
-    impl CrisisV1ChallengeRewardTaskRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                season_id: body.string(&["seasonId"])?,
-                task_id: body.required_string(&["taskId"])?,
-                stage_type: body.json(&["cType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1GetAllItemsRequest {
-    }
-
-    impl CrisisV1GetAllItemsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1GetGoodListRequest {
-    }
-
-    impl CrisisV1GetGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1GetInfoRequest {
-        pub keys: Option<Vec<String>>,
-    }
-
-    impl CrisisV1GetInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                keys: body.string_list(&["keys"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1UnlockMapRankRequest {
-        pub map_id: String,
-        pub level: Option<i64>,
-    }
-
-    impl CrisisV1UnlockMapRankRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                map_id: body.required_string(&["mapId"])?,
-                level: body.i64(&["lv"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV1UnlockRuneRequest {
-        pub season_id: String,
-        pub rune_id: serde_json::Value,
-        pub stage_id: Option<String>,
-    }
-
-    impl CrisisV1UnlockRuneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                season_id: body.required_string(&["seasonId"])?,
-                rune_id: body.required_json(&["runeId"])?,
-                stage_id: body.string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2BattleFinishRequest {
-        pub battle_log: Option<String>,
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl CrisisV2BattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                battle_log: body.string(&["battleLog"])?,
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2BattleStartRequest {
-        pub map_id: String,
-        pub rune_slots: Vec<String>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl CrisisV2BattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                map_id: body.required_string(&["mapId"])?,
-                rune_slots: body.required_string_list(&["runeSlots"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2BuyGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-        pub perm: Option<i64>,
-    }
-
-    impl CrisisV2BuyGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-                perm: body.i64(&["perm"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2GetMissionRewardsRequest {
-        pub map_id: Option<String>,
-        pub missions: serde_json::Value,
-    }
-
-    impl CrisisV2GetMissionRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                map_id: body.string(&["mapId"])?,
-                missions: body.json(&["missions"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2GetGoodListRequest {
-    }
-
-    impl CrisisV2GetGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2GetInfoRequest {
-    }
-
-    impl CrisisV2GetInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CrisisV2GetSnapshotRequest {
-    }
-
-    impl CrisisV2GetSnapshotRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaChangeTechBranchRequest {
-        pub group_id: String,
-        pub branches: serde_json::Value,
-    }
-
-    impl DeepSeaChangeTechBranchRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                branches: body.required_json(&["branches"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaSelectChoiceRequest {
-        pub group_id: String,
-        pub place_id: String,
-        pub node_id: String,
-        pub choice_idx: i64,
-    }
-
-    impl DeepSeaSelectChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.required_string(&["placeId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                choice_idx: crate::body::require_i64_in("choiceIdx", body.required_i64(&["choiceIdx"])?, Some(-2147483648i64), Some(2147483647i64))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaReadEventRequest {
-        pub group_id: String,
-        pub place_id: Option<String>,
-        pub node_id: Option<String>,
-        pub event_id: String,
-    }
-
-    impl DeepSeaReadEventRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.string(&["placeId"])?,
-                node_id: body.string(&["nodeId"])?,
-                event_id: body.required_string(&["eventId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaActivateNodeRequest {
-        pub group_id: String,
-        pub place_id: String,
-        pub node_id: String,
-    }
-
-    impl DeepSeaActivateNodeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.required_string(&["placeId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaDiscoverPlaceRequest {
-        pub group_id: String,
-        pub place_id: String,
-    }
-
-    impl DeepSeaDiscoverPlaceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.required_string(&["placeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaCompleteStoryRequest {
-        pub group_id: String,
-        pub place_id: String,
-        pub node_id: String,
-        pub story_key: String,
-    }
-
-    impl DeepSeaCompleteStoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.required_string(&["placeId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                story_key: body.required_string(&["storyKey"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaActiveTechTreeRequest {
-        pub group_id: String,
-        pub tech_tree_id: String,
-    }
-
-    impl DeepSeaActiveTechTreeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                tech_tree_id: body.required_string(&["techTreeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaUnlockTechTreeRequest {
-        pub group_id: String,
-        pub place_id: String,
-        pub node_id: String,
-        pub tech_tree_id: String,
-    }
-
-    impl DeepSeaUnlockTechTreeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.required_string(&["placeId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                tech_tree_id: body.required_string(&["techTreeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeepSeaOpenTreasureRequest {
-        pub group_id: String,
-        pub place_id: String,
-        pub node_id: String,
-        pub treasure_id: String,
-    }
-
-    impl DeepSeaOpenTreasureRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                place_id: body.required_string(&["placeId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                treasure_id: body.required_string(&["treasureId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VoucherCharDetailRequest {
-        pub item_id: String,
-    }
-
-    impl VoucherCharDetailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VoucherItemDetailRequest {
-        pub item_id: String,
-    }
-
-    impl VoucherItemDetailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetVoucherDetailRequest {
-        pub item_id: String,
-        pub inst_id: Option<String>,
-    }
-
-    impl GetVoucherDetailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseCharGachaVoucherRequest {
-        pub item_id: String,
-        pub inst_id: Option<String>,
-    }
-
-    impl UseCharGachaVoucherRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseFullPotentialItemRequest {
-        pub item_id: String,
-        pub char_inst_id: Option<i64>,
-        pub target_rank: Option<i64>,
-    }
-
-    impl UseFullPotentialItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                char_inst_id: body.i64(&["charInstId"])?,
-                target_rank: body.i64(&["targetRank"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseMaterialVoucherRequest {
-        pub item_id: String,
-        pub inst_id: Option<String>,
-        pub count: Option<i64>,
-    }
-
-    impl UseMaterialVoucherRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-                count: body.i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseOptionalVoucherRequest {
-        pub item_id: String,
-        pub inst_id: Option<String>,
-        pub voucher_count: Option<i64>,
-        pub choices: serde_json::Value,
-    }
-
-    impl UseOptionalVoucherRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-                voucher_count: body.i64(&["voucherCount"])?,
-                choices: body.json(&["choices"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VoucherGachaDetailRequest {
-        pub item_id: String,
-        pub inst_id: Option<String>,
-        pub char_id: String,
-    }
-
-    impl VoucherGachaDetailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-                char_id: body.required_string(&["charId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreClaimSingleMissionRequest {
-        pub id: String,
-    }
-
-    impl ExploreClaimSingleMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreClaimAllMissionRequest {
-        pub id_list: Vec<String>,
-    }
-
-    impl ExploreClaimAllMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.required_string_list(&["idList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreConfirmPassTargetRequest {
-    }
-
-    impl ExploreConfirmPassTargetRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreGiveUpGameRequest {
-    }
-
-    impl ExploreGiveUpGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreSelectEventOptionRequest {
-        pub index: i64,
-    }
-
-    impl ExploreSelectEventOptionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: crate::body::require_i64_in("index", body.required_i64(&["index"])?, Some(0i64), Some(2147483647i64))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreSelectInitGroupRequest {
-        pub group_id: String,
-        pub heritage: bool,
-    }
-
-    impl ExploreSelectInitGroupRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                heritage: body.required_bool(&["heritage"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreSelectTargetOptionRequest {
-        pub index: i64,
-    }
-
-    impl ExploreSelectTargetOptionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: crate::body::require_i64_in("index", body.required_i64(&["index"])?, Some(0i64), Some(2147483647i64))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExploreSettleGameRequest {
-    }
-
-    impl ExploreSettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FireworkChangeAnimalRequest {
-        pub animal: String,
-        pub group_id: Option<String>,
-    }
-
-    impl FireworkChangeAnimalRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                animal: body.required_string(&["animal"])?,
-                group_id: body.string(&["groupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FireworkSavePlateSlotRequest {
-        pub group_id: Option<String>,
-        pub slots: serde_json::Value,
-    }
-
-    impl FireworkSavePlateSlotRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.string(&["groupId"])?,
-                slots: body.required_json(&["slots"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AdvancedGachaRequest {
-        pub pool_id: String,
-        pub use_tkt: i64,
-        pub item_id: Option<String>,
-    }
-
-    impl AdvancedGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                pool_id: body.required_string(&["poolId"])?,
-                use_tkt: body.required_i64(&["useTkt"])?,
-                item_id: body.string(&["itemId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BoostNormalGachaRequest {
-        pub slot_id: i64,
-        pub buy: Option<i64>,
-    }
-
-    impl BoostNormalGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_i64(&["slotId"])?,
-                buy: body.i64(&["buy"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyRecruitSlotRequest {
-        pub slot_id: i64,
-    }
-
-    impl BuyRecruitSlotRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_i64(&["slotId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CancelNormalGachaRequest {
-        pub slot_id: i64,
-    }
-
-    impl CancelNormalGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_i64(&["slotId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChoosePoolUpRequest {
-        pub pool_id: String,
-        pub choose_char: serde_json::Value,
-    }
-
-    impl ChoosePoolUpRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                pool_id: body.required_string(&["poolId"])?,
-                choose_char: body.required_json(&["chooseChar"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FinishNormalGachaRequest {
-        pub slot_id: i64,
-    }
-
-    impl FinishNormalGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_i64(&["slotId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetFreeCharRequest {
-        pub pool_id: String,
-    }
-
-    impl GetFreeCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                pool_id: body.required_string(&["poolId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetDetailGachaRequest {
-        pub pool_id: String,
-        pub gacha_obj_group_type: Option<i64>,
-    }
-
-    impl GetDetailGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                pool_id: body.required_string(&["poolId"])?,
-                gacha_obj_group_type: body.i64(&["gachaObjGroupType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct NormalGachaRequest {
-        pub slot_id: i64,
-        pub tag_list: Vec<i64>,
-        pub special_tag_id: Option<i64>,
-        pub duration: i64,
-    }
-
-    impl NormalGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_i64(&["slotId"])?,
-                tag_list: body.required_i64_list(&["tagList"])?,
-                special_tag_id: body.i64(&["specialTagId"])?,
-                duration: body.required_i64(&["duration"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RefreshTagsGachaRequest {
-        pub slot_id: i64,
-    }
-
-    impl RefreshTagsGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slot_id: body.required_i64(&["slotId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SyncNormalGachaRequest {
-    }
-
-    impl SyncNormalGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TenAdvancedGachaRequest {
-        pub pool_id: String,
-        pub use_tkt: i64,
-        pub item_list: serde_json::Value,
-    }
-
-    impl TenAdvancedGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                pool_id: body.required_string(&["poolId"])?,
-                use_tkt: body.required_i64(&["useTkt"])?,
-                item_list: body.json(&["itemList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArtMagazineChangeMagazineSquadRequest {
-        pub squad: Option<Vec<Option<String>>>,
-    }
-
-    impl ArtMagazineChangeMagazineSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                squad: body.project_string_items(&["squad"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArtMagazineGetCollectionRewardsRequest {
-        pub set_id: Option<String>,
-        pub mission_id: Option<String>,
-    }
-
-    impl ArtMagazineGetCollectionRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                set_id: body.project_string(&["setId"]),
-                mission_id: body.project_string(&["missionId"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArtMagazineGetFirstRewardsRequest {
-    }
-
-    impl ArtMagazineGetFirstRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArtMagazineGetThumbnailUrlRequest {
-        pub id_list: Vec<String>,
-    }
-
-    impl ArtMagazineGetThumbnailUrlRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.required_string_list(&["idList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArtMagazineSaveDiyMagazineV1Request {
-        pub magazine: serde_json::Value,
-        pub thumbnail: String,
-    }
-
-    impl ArtMagazineSaveDiyMagazineV1Request {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                magazine: body.json(&["magazine"])?,
-                thumbnail: body.required_string(&["thumbnail"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ArtMagazineSaveDiyMagazineV2Request {
-        pub magazine: serde_json::Value,
-    }
-
-    impl ArtMagazineSaveDiyMagazineV2Request {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                magazine: body.required_json(&["magazine"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct HomeThemeChangeRequest {
-        pub theme_id: String,
-    }
-
-    impl HomeThemeChangeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                theme_id: body.required_string(&["themeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ProcessInviteRequest {
-        pub invite_id: Option<String>,
-        pub invite_type: Option<String>,
-        pub from_uid: Option<String>,
-        pub from_idx: Option<i64>,
-        pub operate: Option<i64>,
-    }
-
-    impl ProcessInviteRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string_or_number(&["inviteType"])?,
-                from_uid: body.string(&["fromUid"])?,
-                from_idx: body.i64(&["fromIdx"])?,
-                operate: body.i64(&["operate"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InvitedRefreshRequest {
-        pub invite_id: Option<String>,
-        pub invite_type: Option<String>,
-    }
-
-    impl InvitedRefreshRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string_or_number(&["inviteType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InviteRequest {
-        pub invite_id: Option<String>,
-        pub invite_type: Option<String>,
-        pub to_uid: Option<String>,
-    }
-
-    impl InviteRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string_or_number(&["inviteType"])?,
-                to_uid: body.string(&["toUid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct InvitedSettingRequest {
-        pub invite_id: Option<String>,
-        pub invite_type: Option<String>,
-        pub operate: Option<i64>,
-    }
-
-    impl InvitedSettingRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string_or_number(&["inviteType"])?,
-                operate: body.i64(&["operate"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetMetaInfoListRequest {
-        pub from: Option<i64>,
-    }
-
-    impl GetMetaInfoListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                from: body.i64(&["from"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ListMailBoxRequest {
-        pub mail_id_list: Option<Vec<i64>>,
-        pub sys_mail_id_list: Option<Vec<i64>>,
-        pub survey_mail_id_list: Option<Vec<String>>,
-    }
-
-    impl ListMailBoxRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mail_id_list: body.i64_list(&["mailIdList"])?,
-                sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
-                survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReceiveAllMailRequest {
-        pub mail_id_list: Option<Vec<i64>>,
-        pub sys_mail_id_list: Option<Vec<i64>>,
-        pub survey_mail_id_list: Option<Vec<String>>,
-    }
-
-    impl ReceiveAllMailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mail_id_list: body.i64_list(&["mailIdList"])?,
-                sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
-                survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReceiveMailRequest {
-        pub mail_id: i64,
-        pub mail_type: serde_json::Value,
-    }
-
-    impl ReceiveMailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mail_id: body.required_i64(&["mailId"])?,
-                mail_type: body.json(&["type"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RemoveAllRecievedMailRequest {
-        pub mail_id_list: Option<Vec<i64>>,
-        pub sys_mail_id_list: Option<Vec<i64>>,
-        pub survey_mail_id_list: Option<Vec<String>>,
-    }
-
-    impl RemoveAllRecievedMailRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mail_id_list: body.i64_list(&["mailIdList"])?,
-                sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
-                survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MailCollectionGetListRequest {
-    }
-
-    impl MailCollectionGetListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MissionArchiveClaimNodeRewardRequest {
-        pub topic_id: String,
-        pub node_id: String,
-    }
-
-    impl MissionArchiveClaimNodeRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MissionArchiveClaimEntryRewardRequest {
-        pub topic_id: String,
-    }
-
-    impl MissionArchiveClaimEntryRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Anniv7thGetRewardsRequest {
-        pub ids: Vec<String>,
-    }
-
-    impl Anniv7thGetRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ids: body.required_string_list(&["ids"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Anniv7thReadClueRequest {
-        pub id: String,
-    }
-
-    impl Anniv7thReadClueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Anniv7thUnlockClueRequest {
-        pub id: String,
-    }
-
-    impl Anniv7thUnlockClueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetRewardMedalRequest {
-        pub medal_id: String,
-        pub group: String,
-    }
-
-    impl GetRewardMedalRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                medal_id: body.required_string(&["medalId"])?,
-                group: body.required_string(&["group"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MedalSetCustomDataRequest {
-        pub index: Option<String>,
-        pub data: serde_json::Value,
-    }
-
-    impl MedalSetCustomDataRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.string(&["index"])?,
-                data: body.json(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct AutoConfirmMissionsRequest {
-        pub mission_type: String,
-    }
-
-    impl AutoConfirmMissionsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_type: body.required_string(&["type"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ConfirmMissionRequest {
-        pub mission_id: String,
-    }
-
-    impl ConfirmMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_id: body.required_string(&["missionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ConfirmMissionGroupRequest {
-        pub mission_group_id: String,
-    }
-
-    impl ConfirmMissionGroupRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_group_id: body.required_string(&["missionGroupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ConfirmMissionListRequest {
-        pub mission_ids: Option<Vec<String>>,
-    }
-
-    impl ConfirmMissionListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_ids: body.string_list(&["missionIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TemplateActivityConfirmMissionRequest {
-        pub mission_ids: Option<Vec<String>>,
-        pub mission_group_ids: Option<Vec<String>>,
-    }
-
-    impl TemplateActivityConfirmMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_ids: body.string_list(&["missionIds"])?,
-                mission_group_ids: body.string_list(&["missionGroupIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExchangeMissionRewardsRequest {
-        pub target_rewards_id: String,
-    }
-
-    impl ExchangeMissionRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                target_rewards_id: body.required_string(&["targetRewardsId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct NpcAudioChangeLanRequest {
-        pub id: String,
-        pub voice_lan: String,
-    }
-
-    impl NpcAudioChangeLanRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-                voice_lan: body.required_string(&["voiceLan"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct OnlineLoginoutRequest {
-        pub token: String,
-        pub transition: i64,
-    }
-
-    impl OnlineLoginoutRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.required_string(&["token"])?,
-                transition: body.required_i64(&["type"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct OpenServerV3GetCheckInRewardRequest {
-        pub index: Option<i64>,
-    }
-
-    impl OpenServerV3GetCheckInRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.project_i64(&["index"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct OpenServerV3GetMilestoneRewardRequest {
-        pub levels: Option<Vec<i64>>,
-    }
-
-    impl OpenServerV3GetMilestoneRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                levels: body.project_i64_list(&["levels"]),
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayConfirmOrderRequest {
-        pub order_id: String,
-        pub enter_ts: Option<i64>,
-    }
-
-    impl PayConfirmOrderRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                order_id: body.required_string(&["orderId"])?,
-                enter_ts: body.i64(&["enterTs"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayConfirmOrderAppstoreRequest {
-    }
-
-    impl PayConfirmOrderAppstoreRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayConfirmOrderAppstoreNewRequest {
-    }
-
-    impl PayConfirmOrderAppstoreNewRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayCreateOrderRequest {
-        pub store_id: i64,
-        pub good_id: String,
-        pub channel: Option<String>,
-        pub request_id: Option<String>,
-    }
-
-    impl PayCreateOrderRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                store_id: body.required_i64(&["storeId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                channel: body.string(&["channel"])?,
-                request_id: body.string(&["requestId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayCreateOrderAppstoreRequest {
-    }
-
-    impl PayCreateOrderAppstoreRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayCreateOrderV2Request {
-        pub store_id: i64,
-        pub good_id: String,
-        pub channel: Option<String>,
-        pub request_id: Option<String>,
-    }
-
-    impl PayCreateOrderV2Request {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                store_id: body.required_i64(&["storeId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                channel: body.string(&["channel"])?,
-                request_id: body.string(&["requestId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayGetUnconfirmedOrderIdListRequest {
-    }
-
-    impl PayGetUnconfirmedOrderIdListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PayPollUnconfirmedOrdersRequest {
-    }
-
-    impl PayPollUnconfirmedOrdersRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PerformanceStoryRequest {
-        pub story_id: String,
-    }
-
-    impl PerformanceStoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                story_id: body.required_string(&["storyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActArkhubReviewPixelArtRequest {
-        pub items: serde_json::Value,
-    }
-
-    impl ActArkhubReviewPixelArtRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                items: body.required_json(&["items"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct QuestBattleContinueRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl QuestBattleContinueRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DefaultFinishBattleRequest {
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub complete_time: Option<i64>,
-        pub is_cheat: Option<String>,
-    }
-
-    impl DefaultFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                complete_time: body.i64(&["completeTime"])?,
-                is_cheat: body.string(&["isCheat"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DefaultStartBattleRequest {
-        pub stage_id: Option<String>,
-        pub use_practice_ticket: Option<bool>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-        pub is_replay: Option<bool>,
-        pub start_ts: Option<i64>,
-        pub pry: Option<i64>,
-        pub battle_type: Option<i64>,
-        pub continuous: serde_json::Value,
-        pub multiple: serde_json::Value,
-        pub is_retro: Option<bool>,
-        pub extra: serde_json::Value,
-    }
-
-    impl DefaultStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.string(&["stageId"])?,
-                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-                is_replay: body.bool(&["isReplay"])?,
-                start_ts: body.i64(&["startTs"])?,
-                pry: body.i64(&["pry"])?,
-                battle_type: body.i64(&["battleType"])?,
-                continuous: body.json(&["continuous"])?,
-                multiple: body.json(&["multiple"])?,
-                is_retro: body.bool(&["isRetro"])?,
-                extra: body.json(&["extra"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SquadRenameRequest {
-        pub squad_id: Option<String>,
-        pub name: String,
-    }
-
-    impl SquadRenameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                squad_id: body.string_or_number(&["squadId"])?,
-                name: crate::body::require_string("name", body.required_string(&["name"])?, true, Some(32usize))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ConfirmSixStarRewardRequest {
-        pub group_id: String,
-        pub reward_ids: Vec<String>,
-    }
-
-    impl ConfirmSixStarRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                reward_ids: body.required_string_list(&["rewardIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct EditStageSixStarTagRequest {
-        pub stage_id: String,
-        pub selected: Vec<String>,
-    }
-
-    impl EditStageSixStarTagRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-                selected: body.required_string_list(&["selected"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SpecialStoryStageRewardRequest {
-        pub stage_id: String,
-    }
-
-    impl SpecialStoryStageRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetFriendAssistCharListRequest {
-        pub profession: String,
-        pub ask_refresh: Option<bool>,
-        pub curr_squad_id: Option<String>,
-    }
-
-    impl GetFriendAssistCharListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                profession: body.required_string(&["profession"])?,
-                ask_refresh: body.bool(&["askRefresh"])?,
-                curr_squad_id: body.string(&["currSquadId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct LoadBattleReplayRequest {
-        pub stage_id: String,
-    }
-
-    impl LoadBattleReplayRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetMainlineCacheRequest {
-    }
-
-    impl GetMainlineCacheRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ZoneRecordRewardRequest {
-        pub stage_id: Vec<String>,
-    }
-
-    impl ZoneRecordRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string_list(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SaveBattleReplayRequest {
-        pub battle_id: String,
-        pub battle_replay: String,
-    }
-
-    impl SaveBattleReplayRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                battle_id: body.required_string(&["battleId"])?,
-                battle_replay: body.required_string(&["battleReplay"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SquadFormationRequest {
-        pub squad_id: Option<String>,
-        pub slots: serde_json::Value,
-        pub change_skill: Option<bool>,
-    }
-
-    impl SquadFormationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                squad_id: body.string_or_number(&["squadId"])?,
-                slots: body.required_json(&["slots"])?,
-                change_skill: body.bool(&["changeSkill"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct HiddenStageUnlockRequest {
-        pub stage_id: String,
-    }
-
-    impl HiddenStageUnlockRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UnlockStageFog {
-        pub stage_id: String,
-    }
-
-    impl UnlockStageFog {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: crate::body::require_string("stageId", body.required_string(&["stageId"])?, true, None)?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RecalRuneBattleFinishRequest {
-        pub data: Option<String>,
-    }
-
-    impl RecalRuneBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RecalRuneBattleStartRequest {
-        pub season_id: String,
-        pub stage_id: String,
-        pub runes: Vec<String>,
-    }
-
-    impl RecalRuneBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                season_id: body.required_string(&["seasonId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                runes: body.required_string_list(&["runes"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RecalRuneSeasonRewardRequest {
-        pub season_id: String,
-        pub reward_type: i64,
-    }
-
-    impl RecalRuneSeasonRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                season_id: body.required_string(&["seasonId"])?,
-                reward_type: body.required_i64(&["rewardType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReslockLockConsumableRequest {
-        pub item_id: String,
-        pub inst_id: String,
-        pub count: i64,
-    }
-
-    impl ReslockLockConsumableRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.required_string(&["instId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReslockLockInventoryRequest {
-        pub item_id: String,
-        pub count: i64,
-    }
-
-    impl ReslockLockInventoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReslockUnlockConsumableRequest {
-        pub item_id: String,
-        pub inst_id: String,
-        pub count: i64,
-    }
-
-    impl ReslockUnlockConsumableRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.required_string(&["instId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReslockUnlockInventoryRequest {
-        pub item_id: String,
-        pub count: i64,
-    }
-
-    impl ReslockUnlockInventoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RetroGetPassRewardRequest {
-        pub retro_id: String,
-        pub activity_id: String,
-    }
-
-    impl RetroGetPassRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                retro_id: body.required_string(&["retroId"])?,
-                activity_id: body.required_string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RetroTrailRewardRequest {
-        pub retro_id: String,
-        pub reward_id: String,
-    }
-
-    impl RetroTrailRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                retro_id: body.required_string(&["retroId"])?,
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RetroCarCompetitionFinishRequest {
-        pub retro_id: String,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl RetroCarCompetitionFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                retro_id: body.required_string(&["retroId"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RetroCarCompetitionStartRequest {
-        pub retro_id: String,
-        pub stage_id: String,
-        pub car: serde_json::Value,
-    }
-
-    impl RetroCarCompetitionStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                retro_id: body.required_string(&["retroId"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                car: body.required_json(&["car"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RetroUnlockRetroBlockRequest {
-        pub retro_id: String,
-    }
-
-    impl RetroUnlockRetroBlockRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                retro_id: body.required_string(&["retroId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Rlv2ActivateTicketRequest {
-        pub id: String,
-    }
-
-    impl Rlv2ActivateTicketRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RL04StartAlchemyRequest {
-        pub fragment_index: Option<Vec<String>>,
-        pub leave: bool,
-    }
-
-    impl RL04StartAlchemyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                fragment_index: body.string_list(&["fragmentIndex"])?,
-                leave: body.required_bool(&["leave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RL04ClaimAlchemyRewardRequest {
-        pub index: i64,
-    }
-
-    impl RL04ClaimAlchemyRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeBankWithdrawRequest {
-        pub count: Option<i64>,
-    }
-
-    impl RoguelikeBankWithdrawRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                count: body.i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Rlv2FinishBattleRequest {
-        pub battle_log: Option<String>,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-        pub rlv2_data: serde_json::Value,
-    }
-
-    impl Rlv2FinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                battle_log: body.string(&["battleLog"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                rlv2_data: body.json(&["rlv2Data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicBattlePassPurchaseRequest {
-        pub theme: String,
-        pub reward: String,
-        pub cost: i64,
-    }
-
-    impl RoguelikeTopicBattlePassPurchaseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                theme: body.required_string(&["theme"])?,
-                reward: body.required_string(&["reward"])?,
-                cost: body.required_i64(&["cost"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicBpGetRewardRequest {
-        pub theme: String,
-        pub rewards: Vec<String>,
-    }
-
-    impl RoguelikeTopicBpGetRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                theme: body.required_string(&["theme"])?,
-                rewards: body.required_string_list(&["rewards"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeShopBuyGoodsRequest {
-        pub select: Vec<String>,
-        pub leave: Option<i64>,
-    }
-
-    impl RoguelikeShopBuyGoodsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_string_list(&["select"])?,
-                leave: body.i64(&["leave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Rlv2SelectRewardRequest {
-        pub index: i64,
-        pub sub: i64,
-    }
-
-    impl Rlv2SelectRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_i64(&["index"])?,
-                sub: body.required_i64(&["sub"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectInitialExploreToolRequest {
-        pub select: String,
-    }
-
-    impl RoguelikeSelectInitialExploreToolRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_string(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectInitialRecruitSetRequest {
-        pub select: String,
-    }
-
-    impl RoguelikeSelectInitialRecruitSetRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_string(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectInitialRelicRequest {
-        pub select: String,
-    }
-
-    impl RoguelikeSelectInitialRelicRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_string(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeCloseTicketRequest {
-        pub id: String,
-    }
-
-    impl RoguelikeCloseTicketRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeConfirmPredictRequest {
-    }
-
-    impl RoguelikeConfirmPredictRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeZoneRewardRequest {
-        pub item_type: String,
-    }
-
-    impl RoguelikeZoneRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_type: body.required_string(&["itemType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeChangeCopperRequest {
-        pub index: Option<String>,
-    }
-
-    impl RoguelikeChangeCopperRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.string(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeConfirmDrawCopperRequest {
-    }
-
-    impl RoguelikeConfirmDrawCopperRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeGildRequest {
-        pub choice: Option<String>,
-        pub leave: Option<bool>,
-    }
-
-    impl RoguelikeGildRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                choice: body.string(&["choice"])?,
-                leave: body.bool(&["leave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeRedrawCopperRequest {
-        pub freeze_indexes: Option<Vec<String>>,
-    }
-
-    impl RoguelikeRedrawCopperRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                freeze_indexes: body.string_list(&["freezeIndexes"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicCreateGameRequest {
-        pub theme: String,
-        pub mode: String,
-        pub mode_grade: i64,
-        pub predefined_id: Option<String>,
-        pub activity_id: Option<String>,
-    }
-
-    impl RoguelikeTopicCreateGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                theme: body.required_string(&["theme"])?,
-                mode: body.required_string(&["mode"])?,
-                mode_grade: body.required_i64(&["modeGrade"])?,
-                predefined_id: body.string(&["predefinedId"])?,
-                activity_id: body.string(&["activityId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeDiceChoiceRequest {
-        pub choice: String,
-    }
-
-    impl RoguelikeDiceChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                choice: body.required_string(&["choice"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeExpeditionRequest {
-        pub choice: Option<String>,
-        pub leave: Option<bool>,
-    }
-
-    impl RoguelikeExpeditionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                choice: body.string(&["choice"])?,
-                leave: body.bool(&["leave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeFinishRewardRequest {
-    }
-
-    impl RoguelikeFinishRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeFinishEventRequest {
-    }
-
-    impl RoguelikeFinishEventRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeExpedReturnRequest {
-    }
-
-    impl RoguelikeExpedReturnRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicGameSettleRequest {
-    }
-
-    impl RoguelikeTopicGameSettleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeGetTicketAssistListRequest {
-        pub ticket_index: String,
-        pub profession: String,
-    }
-
-    impl RoguelikeGetTicketAssistListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ticket_index: body.required_string(&["ticketIndex"])?,
-                profession: body.required_string(&["profession"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicGiveUpGameRequest {
-    }
-
-    impl RoguelikeTopicGiveUpGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeEmptyStepRequest {
-    }
-
-    impl RoguelikeEmptyStepRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeStepMoveToAndStartBattleRequest {
-        pub route: Vec<String>,
-        pub stage_id: String,
-        pub squad: serde_json::Value,
-    }
-
-    impl RoguelikeStepMoveToAndStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                route: body.required_string_list(&["route"])?,
-                stage_id: body.required_string(&["stageId"])?,
-                squad: body.required_json(&["squad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeStepMoveToRequest {
-        pub route: Vec<String>,
-    }
-
-    impl RoguelikeStepMoveToRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                route: body.required_string_list(&["route"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeReadStepZeroRequest {
-    }
-
-    impl RoguelikeReadStepZeroRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RL04LoseFragmentRequest {
-        pub fragment_index: String,
-    }
-
-    impl RL04LoseFragmentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                fragment_index: body.required_string(&["fragmentIndex"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeStartBattleRequest {
-        pub to: serde_json::Value,
-        pub stage_id: Option<String>,
-        pub squad: serde_json::Value,
-    }
-
-    impl RoguelikeStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                to: body.json(&["to"])?,
-                stage_id: body.string(&["stageId"])?,
-                squad: body.json(&["squad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeMoveToRequest {
-        pub to: serde_json::Value,
-    }
-
-    impl RoguelikeMoveToRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                to: body.required_json(&["to"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeReadMissionTipRequest {
-    }
-
-    impl RoguelikeReadMissionTipRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeConfirmNodeMissionRequest {
-    }
-
-    impl RoguelikeConfirmNodeMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeGiveUpNodeMissionRequest {
-    }
-
-    impl RoguelikeGiveUpNodeMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicRefreshMissionRequest {
-        pub theme: String,
-        pub index: i64,
-    }
-
-    impl RoguelikeTopicRefreshMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                theme: body.required_string(&["theme"])?,
-                index: body.required_i64(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeTopicUnlockBuffRequest {
-        pub theme: String,
-        pub buff: String,
-    }
-
-    impl RoguelikeTopicUnlockBuffRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                theme: body.required_string(&["theme"])?,
-                buff: body.required_string(&["buff"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeReadEndingChangeRequest {
-    }
-
-    impl RoguelikeReadEndingChangeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeRecruitAssistCharRequest {
-        pub ticket_index: String,
-        pub profession: String,
-        pub assist_uid: String,
-        pub assist_char_id: String,
-    }
-
-    impl RoguelikeRecruitAssistCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ticket_index: body.required_string(&["ticketIndex"])?,
-                profession: body.required_string(&["profession"])?,
-                assist_uid: body.required_string(&["assistUid"])?,
-                assist_char_id: body.required_string(&["assistCharId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct Rlv2RecruitCharRequest {
-        pub ticket_index: String,
-        pub option_id: String,
-    }
-
-    impl Rlv2RecruitCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ticket_index: body.required_string(&["ticketIndex"])?,
-                option_id: body.required_string(&["optionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeRollNodeRequest {
-        pub node_index: String,
-    }
-
-    impl RoguelikeRollNodeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                node_index: body.required_string(&["nodeIndex"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSacrificeRequest {
-        pub choice: Option<String>,
-        pub leave: Option<bool>,
-    }
-
-    impl RoguelikeSacrificeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                choice: body.string(&["choice"])?,
-                leave: body.bool(&["leave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeChangeVehicleRequest {
-        pub scrap_inst_id: Option<String>,
-        pub to_walk: bool,
-    }
-
-    impl RoguelikeChangeVehicleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                scrap_inst_id: body.string(&["scrapInstId"])?,
-                to_walk: body.required_bool(&["toWalk"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSeedIdentifyRequest {
-        pub count: i64,
-    }
-
-    impl RoguelikeSeedIdentifyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeDiscardScrapRequest {
-        pub inst_id: String,
-    }
-
-    impl RoguelikeDiscardScrapRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectChoiceRequest {
-        pub choice: String,
-    }
-
-    impl RoguelikeSelectChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                choice: body.required_string(&["choice"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikePinTopicRequest {
-        pub id: Option<String>,
-    }
-
-    impl RoguelikePinTopicRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_nullable_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RL04SetFragmentCharRequest {
-        pub troop_carry: Vec<String>,
-    }
-
-    impl RL04SetFragmentCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                troop_carry: body.required_string_list(&["troopCarry"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeShopActionRequest {
-        pub buy: Option<Vec<String>>,
-        pub recycle: Option<Vec<String>>,
-        pub leave: Option<i64>,
-    }
-
-    impl RoguelikeShopActionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                buy: body.string_list(&["buy"])?,
-                recycle: body.string_list(&["recycle"])?,
-                leave: body.i64(&["leave"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeShopBattleRequest {
-    }
-
-    impl RoguelikeShopBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSpecialZoneLeaveRequest {
-    }
-
-    impl RoguelikeSpecialZoneLeaveRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeStashTicketRequest {
-        pub index: String,
-    }
-
-    impl RoguelikeStashTicketRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                index: body.required_string(&["index"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeUpgradeNodeRequest {
-        pub node_type: String,
-    }
-
-    impl RoguelikeUpgradeNodeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                node_type: body.required_string(&["nodeType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RL04UseInspirationRequest {
-        pub fragment_index: String,
-    }
-
-    impl RL04UseInspirationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                fragment_index: body.required_string(&["fragmentIndex"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeStashedTicketUseRequest {
-        pub id: String,
-    }
-
-    impl RoguelikeStashedTicketUseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RL03UseTotemRequest {
-        pub totem_index: Vec<String>,
-        pub node_index: Option<Vec<String>>,
-    }
-
-    impl RL03UseTotemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                totem_index: body.required_string_list(&["totemIndex"])?,
-                node_index: body.string_list(&["nodeIndex"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeActivateTicketRequest {
-        pub ticket_index: String,
-    }
-
-    impl RoguelikeActivateTicketRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ticket_index: body.required_string(&["ticketIndex"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeFinishBattleRequest {
-        pub data: String,
-        pub battle_data: serde_json::Value,
-        pub battle_log: Option<String>,
-    }
-
-    impl RoguelikeFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-                battle_data: body.required_json(&["battleData"])?,
-                battle_log: body.string(&["battleLog"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeBuyGoodsRequest {
-        pub select: Vec<String>,
-    }
-
-    impl RoguelikeBuyGoodsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_string_list(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectInitialRecruitRequest {
-        pub select: String,
-    }
-
-    impl RoguelikeSelectInitialRecruitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_string(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectInitialChoiceRequest {
-        pub choice_id: String,
-    }
-
-    impl RoguelikeSelectInitialChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                choice_id: body.required_string(&["choiceId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeFinishNodeRequest {
-    }
-
-    impl RoguelikeFinishNodeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeRecruitCharRequest {
-        pub ticket_index: String,
-        pub inst_id: String,
-    }
-
-    impl RoguelikeRecruitCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ticket_index: body.required_string(&["ticketIndex"])?,
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeSelectRewardRequest {
-        pub select: serde_json::Value,
-    }
-
-    impl RoguelikeSelectRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                select: body.required_json(&["select"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RoguelikeUpgradeCharRequest {
-        pub ticket_index: String,
-        pub inst_id: String,
-    }
-
-    impl RoguelikeUpgradeCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                ticket_index: body.required_string(&["ticketIndex"])?,
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RuneFinishBattleRequest {
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub battle_log: Option<String>,
-    }
-
-    impl RuneFinishBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                battle_log: body.string(&["battleLog"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RuneStartBattleRequest {
-        pub use_practice_ticket: Option<bool>,
-        pub stage_id: Option<String>,
-        pub squad: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-        pub is_replay: Option<bool>,
-        pub start_ts: Option<i64>,
-        pub rune: Option<Vec<String>>,
-        pub is_practice: Option<bool>,
-    }
-
-    impl RuneStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
-                stage_id: body.string(&["stageId"])?,
-                squad: body.json(&["squad"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-                is_replay: body.bool(&["isReplay"])?,
-                start_ts: body.i64(&["startTs"])?,
-                rune: body.string_list(&["rune"])?,
-                is_practice: body.bool(&["isPractice"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxPermChangeTopicRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxPermChangeTopicRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxPermPinTopicRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxPermPinTopicRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2AlchemyRequest {
-        pub topic_id: String,
-        pub recipe_id: String,
-        pub count: i64,
-    }
-
-    impl SandboxV2AlchemyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                recipe_id: body.required_string(&["recipeId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2BasementUpgradeRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2BasementUpgradeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2BattleFinishRequest {
-        pub topic_id: String,
-        pub sandbox_v2_data: serde_json::Value,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl SandboxV2BattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                sandbox_v2_data: body.required_json(&["sandboxV2Data"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2BattleStartRequest {
-        pub topic_id: String,
-        pub node_id: String,
-        pub squad_idx: i64,
-    }
-
-    impl SandboxV2BattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                squad_idx: body.required_i64(&["squadIdx"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2CraftRequest {
-        pub topic_id: String,
-        pub item_id: String,
-        pub count: i64,
-        pub auto_squad: serde_json::Value,
-    }
-
-    impl SandboxV2CraftRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                count: body.required_i64(&["count"])?,
-                auto_squad: body.json(&["autoSquad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2CookFoodRequest {
-        pub topic_id: String,
-        pub main: Option<Vec<String>>,
-        pub sub: Option<Vec<String>>,
-        pub count: i64,
-    }
-
-    impl SandboxV2CookFoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                main: body.string_list(&["main"])?,
-                sub: body.string_list(&["sub"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2CreateGameRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2CreateGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2DiscardApRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2DiscardApRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2DineRequest {
-        pub topic_id: String,
-        pub char_inst_id: i64,
-        pub food_inst_id: String,
-    }
-
-    impl SandboxV2DineRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                food_inst_id: body.required_string(&["foodInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2StartChallengeRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2StartChallengeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2EventChoiceRequest {
-        pub topic_id: String,
-        pub node_id: String,
-        pub event_id: String,
-        pub choice_id: String,
-    }
-
-    impl SandboxV2EventChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                event_id: body.required_string(&["eventId"])?,
-                choice_id: body.required_string(&["choiceId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ChallengeExitRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2ChallengeExitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2CookDrinkRequest {
-        pub topic_id: String,
-        pub material: serde_json::Value,
-        pub food: serde_json::Value,
-    }
-
-    impl SandboxV2CookDrinkRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                material: body.json(&["material"])?,
-                food: body.json(&["food"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2GetChallengeRewardRequest {
-        pub topic_id: String,
-        pub reward_ids: Vec<String>,
-    }
-
-    impl SandboxV2GetChallengeRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                reward_ids: body.required_string_list(&["rewardIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2GuideLoadRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2GuideLoadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ConstructOperationRequest {
-        pub topic_id: String,
-        pub node_id: String,
-        pub operation: serde_json::Value,
-        pub catched_animals: serde_json::Value,
-    }
-
-    impl SandboxV2ConstructOperationRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                operation: body.required_json(&["operation"])?,
-                catched_animals: body.json(&["catchedAnimals"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ReadArchiveRequest {
-        pub topic_id: String,
-        pub day: i64,
-    }
-
-    impl SandboxV2ReadArchiveRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                day: body.required_i64(&["day"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2MonthBattleStartRequest {
-        pub topic_id: String,
-        pub squad_idx: i64,
-        pub month_rush_id: String,
-    }
-
-    impl SandboxV2MonthBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                squad_idx: body.required_i64(&["squadIdx"])?,
-                month_rush_id: body.required_string(&["monthRushId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2NextDayRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2NextDayRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RacingBattleFinishRequest {
-        pub topic_id: String,
-        pub racing_data: serde_json::Value,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl SandboxV2RacingBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                racing_data: body.required_json(&["racingData"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RacingBattleStartRequest {
-        pub topic_id: String,
-        pub node_id: String,
-        pub inst_id: String,
-    }
-
-    impl SandboxV2RacingBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RacingLearnTalentRequest {
-        pub topic_id: String,
-        pub inst_id: String,
-    }
-
-    impl SandboxV2RacingLearnTalentRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RacingRegisterRequest {
-        pub topic_id: String,
-        pub inst_id: String,
-    }
-
-    impl SandboxV2RacingRegisterRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                inst_id: body.required_string(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RacingReleaseRequest {
-        pub topic_id: String,
-        pub inst_ids: Vec<String>,
-        pub tmp: bool,
-    }
-
-    impl SandboxV2RacingReleaseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                inst_ids: body.required_string_list(&["instIds"])?,
-                tmp: body.required_bool(&["tmp"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RacingSaveMarkRequest {
-        pub topic_id: String,
-        pub inst_id: String,
-        pub mark: bool,
-    }
-
-    impl SandboxV2RacingSaveMarkRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                inst_id: body.required_string(&["instId"])?,
-                mark: body.required_bool(&["mark"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RemoveSupplyRequest {
-        pub topic_id: String,
-        pub char_inst_id: i64,
-    }
-
-    impl SandboxV2RemoveSupplyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                char_inst_id: body.required_i64(&["charInstId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RiftCloseRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2RiftCloseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RiftCreateRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2RiftCreateRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RiftSetDifficultyRequest {
-        pub topic_id: String,
-        pub difficulty: String,
-    }
-
-    impl SandboxV2RiftSetDifficultyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                difficulty: body.required_string(&["difficulty"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RiftSetTeamRequest {
-        pub topic_id: String,
-        pub team: String,
-    }
-
-    impl SandboxV2RiftSetTeamRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                team: body.required_string(&["team"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2RiftSettleRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2RiftSettleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2SetSquadRequest {
-        pub topic_id: String,
-        pub index: i64,
-        pub slots: serde_json::Value,
-        pub tools: Vec<String>,
-    }
-
-    impl SandboxV2SetSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                index: body.required_i64(&["index"])?,
-                slots: body.required_json(&["slots"])?,
-                tools: body.required_string_list(&["tools"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2SetSupplyRequest {
-        pub topic_id: String,
-        pub char_list: Vec<i64>,
-    }
-
-    impl SandboxV2SetSupplyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                char_list: body.required_i64_list(&["charList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ChallengeSettleRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2ChallengeSettleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2SettleDayRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2SettleDayRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2SettleGameRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2SettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ShopBuyRequest {
-        pub topic_id: String,
-        pub index: i64,
-        pub count: i64,
-    }
-
-    impl SandboxV2ShopBuyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                index: body.required_i64(&["index"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ExpeditionRequest {
-        pub topic_id: String,
-        pub node_id: String,
-        pub event_id: String,
-        pub choice_id: String,
-        pub char_list: Vec<i64>,
-    }
-
-    impl SandboxV2ExpeditionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                event_id: body.required_string(&["eventId"])?,
-                choice_id: body.required_string(&["choiceId"])?,
-                char_list: body.required_i64_list(&["charList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ExploreModeRequest {
-        pub topic_id: String,
-        pub mode: i64,
-    }
-
-    impl SandboxV2ExploreModeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                mode: body.required_i64(&["mode"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2LoadArchiveRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV2LoadArchiveRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV2ScienceUnlockRequest {
-        pub topic_id: String,
-        pub tech_id: String,
-    }
-
-    impl SandboxV2ScienceUnlockRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                tech_id: body.required_string(&["techId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3BattleFinishRequest {
-        pub topic_id: String,
-        pub sandbox_v3_data: serde_json::Value,
-        pub data: String,
-        pub battle_data: serde_json::Value,
-    }
-
-    impl SandboxV3BattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                sandbox_v3_data: body.required_json(&["sandboxV3Data"])?,
-                data: body.required_string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3BattleStartRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3BattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3ChangeDefendRequest {
-        pub topic_id: String,
-        pub zone_id: String,
-        pub operate: i64,
-        pub chars: Option<Vec<i64>>,
-    }
-
-    impl SandboxV3ChangeDefendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                zone_id: body.required_string(&["zoneId"])?,
-                operate: body.required_i64(&["operate"])?,
-                chars: body.i64_list(&["chars"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3ChooseBandRequest {
-        pub topic_id: String,
-        pub band_id: String,
-    }
-
-    impl SandboxV3ChooseBandRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                band_id: body.required_string(&["bandId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3CreateGameRequest {
-        pub topic_id: String,
-        pub node_id: String,
-        pub difficulty_id: Option<String>,
-    }
-
-    impl SandboxV3CreateGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-                difficulty_id: body.string(&["difficultyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3DayPassRecruitRequest {
-        pub topic_id: String,
-        pub own_char: serde_json::Value,
-        pub third_char: serde_json::Value,
-    }
-
-    impl SandboxV3DayPassRecruitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                own_char: body.json(&["ownChar"])?,
-                third_char: body.json(&["thirdChar"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3EatFoodRequest {
-        pub topic_id: String,
-        pub char_inst_id: i64,
-        pub cookbook: String,
-        pub sub: Option<Vec<String>>,
-    }
-
-    impl SandboxV3EatFoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                cookbook: body.required_string(&["cookbook"])?,
-                sub: body.string_list(&["sub"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3EventChoiceRequest {
-        pub topic_id: String,
-        pub choice_id: String,
-        pub char_list: Option<Vec<i64>>,
-    }
-
-    impl SandboxV3EventChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                choice_id: body.required_string(&["choiceId"])?,
-                char_list: body.i64_list(&["charList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3GetDayPassRecruitListRequest {
-        pub topic_id: String,
-        pub refresh: bool,
-    }
-
-    impl SandboxV3GetDayPassRecruitListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                refresh: body.required_bool(&["refresh"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3GiveUpGameRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3GiveUpGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3EnterBaseRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3EnterBaseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3BuildOut {
-        pub topic_id: String,
-        pub operation: serde_json::Value,
-        pub catched_animals: serde_json::Value,
-        pub derived_item: serde_json::Value,
-        pub place_score: serde_json::Value,
-        pub npc_output: serde_json::Value,
-    }
-
-    impl SandboxV3BuildOut {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                operation: body.required_json(&["operation"])?,
-                catched_animals: body.required_json(&["catchedAnimals"])?,
-                derived_item: body.json(&["derivedItem"])?,
-                place_score: body.json(&["placeScore"])?,
-                npc_output: body.json(&["npcOutput"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3BaseShopBuyRequest {
-        pub topic_id: String,
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl SandboxV3BaseShopBuyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3BaseShopSellRequest {
-        pub topic_id: String,
-        pub item_id: String,
-        pub count: i64,
-    }
-
-    impl SandboxV3BaseShopSellRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3HomeUpgradeRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3HomeUpgradeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3InitRecruitRequest {
-        pub topic_id: String,
-        pub own_chars: serde_json::Value,
-        pub assist_friend: serde_json::Value,
-    }
-
-    impl SandboxV3InitRecruitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                own_chars: body.json(&["ownChars"])?,
-                assist_friend: body.json(&["assistFriend"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3NextDayRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3NextDayRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3HarvestRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3HarvestRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3RefreshHarvestRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3RefreshHarvestRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3SettleGameRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3SettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3ShopBuyRequest {
-        pub topic_id: String,
-        pub index: i64,
-        pub count: i64,
-    }
-
-    impl SandboxV3ShopBuyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                index: body.required_i64(&["index"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3ShopBuyRecruitRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3ShopBuyRecruitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3ShopRefreshRequest {
-        pub topic_id: String,
-    }
-
-    impl SandboxV3ShopRefreshRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3ShopSellRequest {
-        pub topic_id: String,
-        pub item_id: String,
-        pub count: i64,
-    }
-
-    impl SandboxV3ShopSellRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                item_id: body.required_string(&["itemId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3SwitchModeRequest {
-        pub topic_id: String,
-        pub mode_id: String,
-    }
-
-    impl SandboxV3SwitchModeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                mode_id: body.required_string(&["modeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SandboxV3UnlockTechRequest {
-        pub topic_id: String,
-        pub tech_id: String,
-    }
-
-    impl SandboxV3UnlockTechRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                topic_id: body.required_string(&["topicId"])?,
-                tech_id: body.required_string(&["techId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetFriendPrivateRequest {
-        pub new_value: i64,
-    }
-
-    impl SetFriendPrivateRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                new_value: crate::body::require_i64_in("newValue", body.required_i64(&["newValue"])?, Some(0i64), Some(1i64))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetLowPowerRequest {
-        pub new_value: i64,
-    }
-
-    impl SetLowPowerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                new_value: crate::body::require_i64_in("newValue", body.required_i64(&["newValue"])?, Some(0i64), Some(1i64))?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ConfirmShareMissionRequest {
-        pub share_mission_id: String,
-    }
-
-    impl ConfirmShareMissionRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                share_mission_id: body.required_string(&["shareMissionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyCashGoodRequest {
-        pub good_id: String,
-    }
-
-    impl BuyCashGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyClassicGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyClassicGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyEPGSGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyEPGSGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyExtraGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyExtraGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuildingBuyFurnitureGoodRequest {
-        pub good_id: String,
-        pub buy_count: i64,
-        pub cost_type: Option<String>,
-    }
-
-    impl BuildingBuyFurnitureGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                buy_count: body.required_i64(&["buyCount"])?,
-                cost_type: body.string(&["costType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyFurnGroupRequest {
-        pub group_id: Option<String>,
-        pub goods: serde_json::Value,
-        pub cost_type: Option<String>,
-    }
-
-    impl BuyFurnGroupRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.string(&["groupId"])?,
-                goods: body.json(&["goods"])?,
-                cost_type: body.string(&["costType"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyGPGoodRequest {
-        pub good_id: String,
-        pub enter_ts: Option<i64>,
-    }
-
-    impl BuyGPGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                enter_ts: body.i64(&["enterTs"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyGpGoodWithTicketRequest {
-        pub good_id: String,
-        pub ticket_id: String,
-    }
-
-    impl BuyGpGoodWithTicketRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                ticket_id: body.required_string(&["ticketId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyBlindboxRequest {
-        pub good_id: String,
-    }
-
-    impl BuyBlindboxRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyHighGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyHighGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyLMTGSGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyLMTGSGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyLowGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyLowGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyREPGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuyREPGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuySkinGoodRequest {
-        pub good_id: String,
-        pub is_special: serde_json::Value,
-        pub enter_ts: Option<i64>,
-    }
-
-    impl BuySkinGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                is_special: body.json(&["isSpecial"])?,
-                enter_ts: body.i64(&["enterTs"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuySocialGoodRequest {
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl BuySocialGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct PlayerSyncParam {
-    }
-
-    impl PlayerSyncParam {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DecomposeClassicPotentialItemRequest {
-        pub char_inst_id_list: Vec<String>,
-    }
-
-    impl DecomposeClassicPotentialItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id_list: body.required_string_list(&["charInstIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DecomposePotentialItemRequest {
-        pub char_inst_id_list: Vec<String>,
-    }
-
-    impl DecomposePotentialItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id_list: body.required_string_list(&["charInstIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetCashGoodListRequest {
-    }
-
-    impl GetCashGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ShopCashGoodPurchaseRequest {
-    }
-
-    impl ShopCashGoodPurchaseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetClassicGoodListRequest {
-    }
-
-    impl GetClassicGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetEPGSGoodListRequest {
-    }
-
-    impl GetEPGSGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetExtraGoodListRequest {
-    }
-
-    impl GetExtraGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetFurniGoodListRequest {
-    }
-
-    impl GetFurniGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetGPGoodListRequest {
-    }
-
-    impl GetGPGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetGoodPurchaseStateRequest {
-        pub good_id_map: serde_json::Value,
-    }
-
-    impl GetGoodPurchaseStateRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id_map: body.json(&["goodIdMap"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetHighGoodListRequest {
-    }
-
-    impl GetHighGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetLMTGSGoodListRequest {
-    }
-
-    impl GetLMTGSGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetLowGoodListRequest {
-    }
-
-    impl GetLowGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetREPGoodListRequest {
-    }
-
-    impl GetREPGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetSkinGoodListRequest {
-        pub char_id_list: Option<Vec<String>>,
-    }
-
-    impl GetSkinGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_id_list: body.string_list(&["charIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetSocialGoodListRequest {
-    }
-
-    impl GetSocialGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetVoucherSkinGoodListRequest {
-    }
-
-    impl GetVoucherSkinGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VoucherSkinUseRequest {
-        pub good_id: String,
-        pub skin_id: Option<String>,
-        pub item_id: Option<String>,
-        pub inst_id: Option<i64>,
-    }
-
-    impl VoucherSkinUseRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                good_id: body.required_string(&["goodId"])?,
-                skin_id: body.string(&["skinId"])?,
-                item_id: body.string(&["itemId"])?,
-                inst_id: body.i64(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SiracusaMapAvgItemCardGainRequest {
-        pub group_id: String,
-        pub task_id: String,
-        pub item_card_id: String,
-    }
-
-    impl SiracusaMapAvgItemCardGainRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                task_id: body.required_string(&["taskId"])?,
-                item_card_id: body.required_string(&["itemCardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SiracusaMapAvgOptionSelectRequest {
-        pub group_id: String,
-        pub task_id: String,
-        pub option_id: String,
-    }
-
-    impl SiracusaMapAvgOptionSelectRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                task_id: body.required_string(&["taskId"])?,
-                option_id: body.required_string(&["optionId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SiracusaMapAvgTaskFinishRequest {
-        pub group_id: String,
-        pub task_id: String,
-    }
-
-    impl SiracusaMapAvgTaskFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                task_id: body.required_string(&["taskId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SiracusaMapCharCardSelectRequest {
-        pub group_id: String,
-        pub card_id: Option<String>,
-    }
-
-    impl SiracusaMapCharCardSelectRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                card_id: body.required_nullable_string(&["cardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SiracusaMapOperaCommentLikeRequest {
-        pub group_id: String,
-        pub opera_id: String,
-        pub comment_id: String,
-    }
-
-    impl SiracusaMapOperaCommentLikeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                opera_id: body.required_string(&["operaId"])?,
-                comment_id: body.required_string(&["commentId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SiracusaTaskRingGainRewardRequest {
-        pub group_id: String,
-        pub task_ring_id: String,
-    }
-
-    impl SiracusaTaskRingGainRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                task_ring_id: body.required_string(&["taskRingId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DeleteFriendRequest {
-        pub friend_id: Option<String>,
-    }
-
-    impl DeleteFriendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.string(&["friendId", "id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetFriendAndRequestSendListRequest {
-    }
-
-    impl GetFriendAndRequestSendListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetFriendListRequest {
-        pub id_list: Option<Vec<String>>,
-    }
-
-    impl GetFriendListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.string_list(&["idList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetFriendRequestListRequest {
-        pub id_list: Option<Vec<String>>,
-    }
-
-    impl GetFriendRequestListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.string_list(&["idList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetNameCardWithStatusRequest {
-        pub uid: String,
-    }
-
-    impl GetNameCardWithStatusRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                uid: body.required_string(&["uid"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GetSortListInfoRequest {
-        pub service_type: i64,
-        pub sort_key_list: Option<Vec<String>>,
-        pub param: serde_json::Value,
-    }
-
-    impl GetSortListInfoRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                service_type: body.required_i64(&["type"])?,
-                sort_key_list: body.string_list(&["sortKeyList"])?,
-                param: body.json(&["param"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ProcessFriendRequest {
-        pub friend_id: String,
-        pub action: i64,
-    }
-
-    impl ProcessFriendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.required_string(&["friendId"])?,
-                action: body.required_i64(&["action"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReceiveSocialPointRequest {
-    }
-
-    impl ReceiveSocialPointRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SearchPlayerRequest {
-        pub id_list: Option<Vec<String>>,
-    }
-
-    impl SearchPlayerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.string_list(&["idList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SendFriendRequest {
-        pub friend_id: Option<String>,
-    }
-
-    impl SendFriendRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.string(&["friendId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetAssistCharListRequest {
-        pub assist_char_list: serde_json::Value,
-    }
-
-    impl SetAssistCharListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                assist_char_list: body.required_json(&["assistCharList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetCardShowMedalRequest {
-        pub medal_board_list: serde_json::Value,
-        pub board_type: Option<String>,
-        pub custom_index: Option<String>,
-        pub template_group: Option<String>,
-    }
-
-    impl SetCardShowMedalRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                medal_board_list: body.json(&["medalBoardList"])?,
-                board_type: body.string(&["type"])?,
-                custom_index: body.string(&["customIndex"])?,
-                template_group: body.string(&["templateGroup"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetFriendAliasRequest {
-        pub friend_id: Option<String>,
-        pub alias: Option<String>,
-    }
-
-    impl SetFriendAliasRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                friend_id: body.string(&["friendId"])?,
-                alias: body.string(&["alias"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetStarFriendListRequest {
-        pub id_list: Option<Vec<String>>,
-    }
-
-    impl SetStarFriendListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.string_list(&["idList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct FinishStoryRequest {
-        pub story_id: String,
-    }
-
-    impl FinishStoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                story_id: body.required_string(&["storyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MarkStoryAcceKnownRequest {
-    }
-
-    impl MarkStoryAcceKnownRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReadStoryRequest {
-        pub story_id: String,
-    }
-
-    impl ReadStoryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                story_id: body.required_string(&["storyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct StoryReviewRewardRequest {
-        pub group_id: String,
-    }
-
-    impl StoryReviewRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct StoryReviewGetTrialRewardRequest {
-        pub group_id: String,
-        pub reward_id_list: Vec<String>,
-    }
-
-    impl StoryReviewGetTrialRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-                reward_id_list: body.required_string_list(&["rewardIdList"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UnlockReviewByCoinRequest {
-        pub story_id: String,
-    }
-
-    impl UnlockReviewByCoinRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                story_id: body.required_string(&["storyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct StartSurveyRequest {
-        pub survey_id: String,
-    }
-
-    impl StartSurveyRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                survey_id: body.required_string(&["surveyId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SetTemplateTrapRequest {
-        pub trap_domain_id: Option<String>,
-        pub trap_squad: Option<Vec<String>>,
-    }
-
-    impl SetTemplateTrapRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                trap_domain_id: body.string(&["trapDomainId"])?,
-                trap_squad: body.string_list(&["trapSquad"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerBattleFinishRequest {
-        pub data: String,
-    }
-
-    impl ClimbTowerBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.required_string(&["data"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerBattleStartRequest {
-        pub stage_id: String,
-    }
-
-    impl ClimbTowerBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.required_string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerRecruitSubGodCardRequest {
-        pub sub_god_card_id: String,
-    }
-
-    impl ClimbTowerRecruitSubGodCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                sub_god_card_id: body.required_string(&["subGodCardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerCreateGameRequest {
-        pub tower: String,
-        pub is_hard: Option<bool>,
-    }
-
-    impl ClimbTowerCreateGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                tower: body.required_string(&["tower"])?,
-                is_hard: body.bool(&["isHard"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerInitSquadRequest {
-        pub slots: serde_json::Value,
-        pub assist: serde_json::Value,
-    }
-
-    impl ClimbTowerInitSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                slots: body.required_json(&["slots"])?,
-                assist: body.json(&["assist"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerInitGameRequest {
-        pub strategy: String,
-        pub tactical: serde_json::Value,
-    }
-
-    impl ClimbTowerInitGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                strategy: body.required_string(&["strategy"])?,
-                tactical: body.required_json(&["tactical"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerInitGodCardRequest {
-        pub god_card_id: String,
-    }
-
-    impl ClimbTowerInitGodCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                god_card_id: body.required_string(&["godCardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerLayerFirstPassRewardRequest {
-        pub tower: Option<String>,
-        pub layers: serde_json::Value,
-    }
-
-    impl ClimbTowerLayerFirstPassRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                tower: body.string(&["tower"])?,
-                layers: body.json(&["layers"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerHalftimeRecruitRequest {
-        pub group_id: Option<String>,
-        pub char_id: Option<String>,
-        pub give_up: Option<bool>,
-    }
-
-    impl ClimbTowerHalftimeRecruitRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.string(&["groupId"])?,
-                char_id: body.string(&["charId"])?,
-                give_up: body.bool(&["giveUp"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerSeasonMissionAwardRequest {
-        pub mission_ids: serde_json::Value,
-    }
-
-    impl ClimbTowerSeasonMissionAwardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                mission_ids: body.json(&["missionIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerSettleGameRequest {
-    }
-
-    impl ClimbTowerSettleGameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ClimbTowerSweepRequest {
-        pub tower: Option<String>,
-        pub is_hard: Option<bool>,
-        pub item_id: Option<String>,
-        pub inst_ids: serde_json::Value,
-    }
-
-    impl ClimbTowerSweepRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                tower: body.string(&["tower"])?,
-                is_hard: body.bool(&["isHard"])?,
-                item_id: body.string(&["itemId"])?,
-                inst_ids: body.json(&["instIds"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TrainingCampBattleFinishRequest {
-        pub data: Option<String>,
-        pub battle_data: serde_json::Value,
-        pub is_cheat: Option<String>,
-        pub complete_time: Option<i64>,
-    }
-
-    impl TrainingCampBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                data: body.string(&["data"])?,
-                battle_data: body.json(&["battleData"])?,
-                is_cheat: body.string(&["isCheat"])?,
-                complete_time: body.i64(&["completeTime"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TrainingCampStartBattleRequest {
-        pub stage_id: Option<String>,
-    }
-
-    impl TrainingCampStartBattleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                stage_id: body.string(&["stageId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct SpecialOperatorBoardUnlockNodeRequest {
-        pub inst_id: String,
-        pub node_id: String,
-    }
-
-    impl SpecialOperatorBoardUnlockNodeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                inst_id: body.required_string(&["instId"])?,
-                node_id: body.required_string(&["nodeId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangePinnedSpecialOperatorRequest {
-        pub inst_id: String,
-    }
-
-    impl ChangePinnedSpecialOperatorRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                inst_id: body.required_string_or_integer(&["instId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserAuthRequest {
-        pub token: Option<String>,
-    }
-
-    impl UserAuthRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserAuthenticateIdentityRequest {
-        pub token: Option<String>,
-        pub name: Option<String>,
-        pub id_card_num: Option<String>,
-        pub captcha: Option<String>,
-    }
-
-    impl UserAuthenticateIdentityRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-                name: body.string(&["name"])?,
-                id_card_num: body.string(&["idCardNum"])?,
-                captcha: body.string(&["captcha"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BirthdaySettingRequest {
-        pub month: i64,
-        pub day: i64,
-    }
-
-    impl BirthdaySettingRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                month: body.required_i64(&["month"])?,
-                day: body.required_i64(&["day"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BindNickNameRequest {
-        pub nick_name: String,
-    }
-
-    impl BindNickNameRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                nick_name: body.required_string(&["nickName"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct BuyApRequest {
-    }
-
-    impl BuyApRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeAvatarRequest {
-        pub avatar_type: String,
-        pub avatar_id: String,
-    }
-
-    impl ChangeAvatarRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                avatar_type: body.required_string(&["type"])?,
-                avatar_id: body.required_string(&["id"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserChangePasswordRequest {
-        pub token: Option<String>,
-        pub new_password: Option<String>,
-        pub phone_code: Option<String>,
-    }
-
-    impl UserChangePasswordRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-                new_password: body.string(&["newPassword"])?,
-                phone_code: body.string(&["phoneCode"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserChangePhoneRequest {
-        pub token: Option<String>,
-        pub phone_code: Option<String>,
-        pub new_phone: Option<String>,
-        pub new_phone_code: Option<String>,
-    }
-
-    impl UserChangePhoneRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-                phone_code: body.string(&["phoneCode"])?,
-                new_phone: body.string(&["newPhone"])?,
-                new_phone_code: body.string(&["newPhoneCode"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserChangePhoneCheckRequest {
-        pub token: Option<String>,
-    }
-
-    impl UserChangePhoneCheckRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeResumeRequest {
-        pub resume: String,
-    }
-
-    impl ChangeResumeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                resume: body.required_string(&["resume"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChangeSecretaryRequest {
-        pub char_inst_id: i64,
-        pub skin_id: String,
-    }
-
-    impl ChangeSecretaryRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                char_inst_id: body.required_i64(&["charInstId"])?,
-                skin_id: body.required_string(&["skinId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserCheckIdCardRequest {
-        pub token: Option<String>,
-        pub id_card_num: Option<String>,
-    }
-
-    impl UserCheckIdCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-                id_card_num: body.string(&["idCardNum"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct CheckInRequest {
-    }
-
-    impl CheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ExchangeDiamondShardRequest {
-        pub count: i64,
-    }
-
-    impl ExchangeDiamondShardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                count: body.required_i64(&["count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserLoginRequest {
-        pub account: Option<String>,
-        pub password: Option<String>,
-        pub device_id: Option<String>,
-        pub platform: Option<String>,
-        pub captcha: Option<String>,
-    }
-
-    impl UserLoginRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                account: body.string(&["account"])?,
-                password: body.string(&["password"])?,
-                device_id: body.string(&["deviceId"])?,
-                platform: body.string_or_integer(&["platform"])?,
-                captcha: body.string(&["captcha"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserLoginBySmsRequest {
-        pub account: Option<String>,
-        pub sms_code: Option<String>,
-        pub device_id: Option<String>,
-        pub platform: Option<String>,
-        pub captcha: Option<String>,
-    }
-
-    impl UserLoginBySmsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                account: body.string(&["account"])?,
-                sms_code: body.string(&["smsCode"])?,
-                device_id: body.string(&["deviceId"])?,
-                platform: body.string_or_integer(&["platform"])?,
-                captcha: body.string(&["captcha"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReceiveTeamCollectionRewardRequest {
-        pub reward_id: String,
-    }
-
-    impl ReceiveTeamCollectionRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                reward_id: body.required_string(&["rewardId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ReceiveLongTermCheckInRewardRequest {
-        pub group_id: String,
-    }
-
-    impl ReceiveLongTermCheckInRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                group_id: body.required_string(&["groupId"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserRegisterRequest {
-        pub account: Option<String>,
-        pub password: Option<String>,
-        pub sms_code: Option<String>,
-        pub platform: Option<String>,
-        pub device_id: Option<String>,
-        pub captcha: Option<String>,
-    }
-
-    impl UserRegisterRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                account: body.string(&["account"])?,
-                password: body.string(&["password"])?,
-                sms_code: body.string(&["smsCode"])?,
-                platform: body.string_or_integer(&["platform"])?,
-                device_id: body.string(&["deviceId"])?,
-                captcha: body.string(&["captcha"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserSendSmsCodeRequest {
-        pub account: Option<String>,
-        pub sms_type: Option<i64>,
-        pub captcha: Option<String>,
-    }
-
-    impl UserSendSmsCodeRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                account: body.string(&["account"])?,
-                sms_type: body.i64(&["type"])?,
-                captcha: body.string(&["captcha"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserUpdateAgreementRequest {
-        pub token: Option<String>,
-    }
-
-    impl UserUpdateAgreementRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                token: body.string(&["token"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseItemRequest {
-        pub item_id: String,
-        pub inst_id: Option<String>,
-        pub count: i64,
-    }
-
-    impl UseItemRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.string_or_number(&["instId"])?,
-                count: body.required_i64(&["cnt", "count"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseItemsRequest {
-        pub items: serde_json::Value,
-    }
-
-    impl UseItemsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                items: body.required_json(&["items"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UseRenameCardRequest {
-        pub item_id: String,
-        pub inst_id: Option<i64>,
-        pub nick_name: String,
-    }
-
-    impl UseRenameCardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                item_id: body.required_string(&["itemId"])?,
-                inst_id: body.i64(&["instId"])?,
-                nick_name: body.required_string(&["nickName"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct UserGuestLoginRequest {
-        pub device_id: Option<String>,
-        pub captcha: Option<String>,
-    }
-
-    impl UserGuestLoginRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                device_id: body.string(&["deviceId"])?,
-                captcha: body.string(&["captcha"])?,
-            })
-        }
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct VecBreakV2SeasonRecordRequest {
-    }
-
-    impl VecBreakV2SeasonRecordRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
-        }
-    }
+    use crate::messages::request;
+
+    request!(LoginRequest, Lenient, body {
+        token: Option<String> = body.string(&["token"])?,
+        client_version: Option<String> = body.project_string(&["clientVersion"]),
+        assets_version: Option<String> = body.project_string(&["assetsVersion"]),
+    });
+    request!(Act25sideBattleFinishRequest, OptionalObject, body {
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        complete_time: Option<i64> = body.i64(&["completeTime"])?,
+        is_cheat: Option<String> = body.string(&["isCheat"])?,
+    });
+    request!(Act25sideBattleStartRequest, OptionalObject, body {
+        stage_id: Option<String> = body.string(&["stageId"])?,
+        use_practice_ticket: Option<bool> = body.bool(&["usePracticeTicket"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+        is_replay: Option<bool> = body.bool(&["isReplay"])?,
+        start_ts: Option<i64> = body.i64(&["startTs"])?,
+        pry: Option<i64> = body.i64(&["pry"])?,
+        battle_type: Option<i64> = body.i64(&["battleType"])?,
+        is_retro: Option<bool> = body.bool(&["isRetro"])?,
+        extra: serde_json::Value = body.json(&["extra"])?,
+    });
+    request!(Act25sideDailyRefreshRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(Act25sideFinishInvestigationRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        area_id: String = body.required_string(&["areaId"])?,
+    });
+    request!(Act25sideDailyHarvestRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(Act25sideResearchRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        area_id: String = body.required_string(&["areaId"])?,
+    });
+    request!(TuningChatCommitRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        melody_id: String = body.required_string(&["melodyId"])?,
+        npc: String = body.required_string(&["npc"])?,
+    });
+    request!(TuningStartMajorInvestRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(TuningProductMusicRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        fragments: Vec<String> = body.required_string_list(&["fragments"])?,
+        orche_id: Option<String> = body.string(&["orcheId"])?,
+    });
+    request!(FoodHandbookClaimCollectRewardRequest, StrictObject, body { activity_id: String = body.required_string(&["actId"])? });
+    request!(ActivityCheckInVsRootSignRequest, JsonObject, body {
+        act_id: Option<String> = body.project_string(&["actId"]),
+        taste_choice: Option<i64> = body.project_i64(&["tasteChoice"]),
+    });
+    request!(Act13SideClearFlagRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        flag: String = body.required_string(&["flag"])?,
+    });
+    request!(Act13SideDailyMissionAcceptRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        pool_idx: i64 = body.required_i64(&["poolIdx"])?,
+    });
+    request!(Act13SideDailyMissionCancelRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        board_idx: i64 = body.required_i64(&["boardIdx"])?,
+    });
+    request!(Act13SideDailyMissionCommitRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        board_idx: i64 = body.required_i64(&["boardIdx"])?,
+    });
+    request!(Act13SideDailyMissionSearchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        org_id: Option<String> = body.string(&["orgId"])?,
+        reward: serde_json::Value = body.json(&["reward"])?,
+    });
+    request!(Act13SideDailyMissionReplaceRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        board_idxs: Vec<i64> = body.required_i64_list(&["boardIdxs"])?,
+        pool_idx: i64 = body.required_i64(&["poolIdx"])?,
+    });
+    request!(Act13SideLongTermMissionCommitRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mission_id: String = body.required_string(&["missionId"])?,
+    });
+    request!(Act13SideLongTermMissionAllCommitRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        group_id: String = body.required_string(&["groupId"])?,
+    });
+    request!(ActVasebreakerBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+        starting_squad: Option<Vec<String>> = body.string_list(&["startingSquad"])?,
+        one_click_activation: serde_json::Value = body.json(&["oneClickActivation"])?,
+        trap_status: serde_json::Value = body.json(&["trapStatus"])?,
+    });
+    request!(ActVasebreakerBattleStartRequest, StrictObject, body {
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(Act1VHalfIdleBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+        halfidle_data: serde_json::Value = body.required_json(&["halfidleData"])?,
+    });
+    request!(Act1VHalfIdleBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+        traps: Vec<String> = body.required_string_list(&["traps"])?,
+    });
+    request!(Act1VHalfIdleCharUpgradeEliteRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+        dest_evolve_phase: i64 = body.required_i64(&["destEvolvePhase"])?,
+    });
+    request!(Act1VHalfIdleHarvestRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act1VHalfIdleRecruitDirectRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        pool_id: String = body.required_string(&["poolId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+    });
+    request!(Act1VHalfIdleRecruitNormalRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        pool_id: String = body.required_string(&["poolId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(Act1VHalfIdleRefreshRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act1VHalfIdleReplaceIncomeRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        replace: i64 = body.required_i64(&["replace"])?,
+    });
+    request!(Act1VHalfIdleSetAssistRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(Act1VHalfIdleUnlockTechRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        tech_id: String = body.required_string(&["techId"])?,
+    });
+    request!(Act1VHalfIdleCharUpgradeLevelRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+        dest_lvl: i64 = body.required_i64(&["destLvl"])?,
+    });
+    request!(Act1VHalfIdleCharUpgradeSkillRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+        dest_lvl: i64 = body.required_i64(&["destLvl"])?,
+    });
+    request!(Act24SideAlchemyRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        gacha_box: String = body.required_string(&["gachaBox"])?,
+        items: serde_json::Value = body.required_json(&["items"])?,
+    });
+    request!(Act24sideBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(Act24sideBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        use_practice_ticket: Option<bool> = body.bool(&["usePracticeTicket"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+        is_replay: Option<bool> = body.bool(&["isReplay"])?,
+        start_ts: Option<i64> = body.i64(&["startTs"])?,
+        pry: Option<i64> = body.i64(&["pry"])?,
+        battle_type: Option<i64> = body.i64(&["battleType"])?,
+        is_retro: Option<bool> = body.bool(&["isRetro"])?,
+        multiple: serde_json::Value = body.json(&["multiple"])?,
+        extra: serde_json::Value = body.json(&["extra"])?,
+    });
+    request!(Act24SideEatRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        meal: String = body.required_string(&["meal"])?,
+    });
+    request!(Act24sideGetHuntWikiRewardRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act24SideSetToolRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        tools: Vec<String> = body.required_string_list(&["tools"])?,
+    });
+    request!(GroceryOrderInquireRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        shop_id: String = body.required_string(&["shopId"])?,
+    });
+    request!(GrocerySellInquireRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(GroceryNextDayRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(GroceryOrderPurchaseRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        strategy_ids: Vec<i64> = body.required_i64_list(&["strategyIds"])?,
+    });
+    request!(GrocerySaleSettleRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(GroceryStartSaleRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(GrocerySellRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        price: i64 = body.required_i64(&["price"])?,
+    });
+    request!(CarvingShopBuyCardRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        slot: i64 = body.required_i64(&["slot"])?,
+    });
+    request!(CarvingShopBuySlotRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarvingCreateGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        challenge_id: String = body.required_string(&["challengeId"])?,
+    });
+    request!(CarvingNextRoundRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarvingProcessRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        cards: Vec<String> = body.required_string_list(&["cards"])?,
+    });
+    request!(CarvingRefreshShopRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarvingSettleRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarvingShopToBuyRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarvingShopToProcessRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(FireworkCompletePuzzleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        puzzle_id: String = body.required_string(&["puzzleId"])?,
+        solution_list: serde_json::Value = body.required_json(&["solutionList"])?,
+    });
+    request!(FireworkPuzzleGetInfoRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(FireworkUseHintRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        puzzle_id: String = body.required_string(&["puzzleId"])?,
+        solution_list: serde_json::Value = body.required_json(&["solutionList"])?,
+    });
+    request!(Act42D0NormalBattleFinishRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act42D0NormalBattleStartRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        buffs: Option<Vec<String>> = body.string_list(&["buffs"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(Act42D0ChallengeBattleFinishRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act42D0ChallengeBattleStartRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(Act42D0RecvMilestoneRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        milestones: Vec<String> = body.required_string_list(&["milestones"])?,
+    });
+    request!(Act42sideAcceptTaskRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        task_id: String = body.required_string(&["taskId"])?,
+    });
+    request!(Act42sideSubmitTaskRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        task_id: String = body.required_string(&["taskId"])?,
+    });
+    request!(Act42sideDailyRewardRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act42sideTrustTokenRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(InformantNextStateRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        state: i64 = body.required_i64(&["state"])?,
+    });
+    request!(InformantSelectChoiceRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+    });
+    request!(InformantStartGameRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(InformantUseInsightRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act45SideConfirmCharRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act45SideConfirmMailRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(MonopolyEndRoundRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(MonopolyMiningRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+    });
+    request!(MonopolyMoveRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+    });
+    request!(MonopolySettleGameRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(MonopolyStartGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+    });
+    request!(Act54SideGetCollectionRewardRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act54SideDivineRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        spread_id: String = body.required_string(&["spreadId"])?,
+    });
+    request!(Act55SideSettleGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        newspaper_id: String = body.required_string(&["newspaperId"])?,
+        card_list: Vec<String> = body.required_string_list(&["cardList"])?,
+    });
+    request!(ActivityBlessingFestivalCharRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+        new_char: Option<String> = body.project_string(&["newChar"]),
+    });
+    request!(ActivityBlessingCheckInRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+        is_festival: Option<i64> = body.project_i64(&["isFestival"]),
+    });
+    request!(ActivityAccessCheckInRequest, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(ActivityCheckInVsSignRequest, JsonObject, body {
+        act_id: Option<String> = body.project_string(&["actId"]),
+        taste_choice: Option<i64> = body.project_i64(&["tasteChoice"]),
+    });
+    request!(ActivityFlipGetGrandRewardRequest, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(ActivityFlipRaffleRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        position: Option<i64> = body.project_i64(&["position"]),
+    });
+    request!(MainlineBpRewardAllRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        inf_milestone_cnt: i64 = body.required_i64(&["infMilestoneCnt"])?,
+    });
+    request!(MainlineBpRewardInfRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        inf_milestone_cnt: i64 = body.required_i64(&["infMilestoneCnt"])?,
+    });
+    request!(MainlineBpRewardMilestoneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        milestone_id: String = body.required_string(&["milestoneId"])?,
+    });
+    request!(ActivityRewardOnlyGetRewardRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        pool_id: Option<String> = body.project_string(&["poolId"]),
+    });
+    request!(ActivityRewardOnlySetChoiceRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        pool_id: Option<String> = body.project_string(&["poolId"]),
+    });
+    request!(ArcadeFinishBattleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(ArcadeStartBattleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(ActArkhubEnterHallRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        create_hall: Option<bool> = body.bool(&["createHall"])?,
+    });
+    request!(ActArkhubGetFriendUidListRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActArkhubGetPixelArtRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        pixel_art_ids: serde_json::Value = body.required_json(&["pixelArtIds"])?,
+    });
+    request!(ActivityReportPlayerRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        uid: String = body.required_string(&["uid"])?,
+        reasons: Vec<String> = body.required_string_list(&["reasons"])?,
+    });
+    request!(ActArkhubSavePixelArtRequest, StrictObject, body { brief: serde_json::Value = body.required_json(&["brief"])? });
+    request!(ActArkhubSetSecretaryRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        secretary: String = body.required_string(&["secretary"])?,
+        secretary_skin_id: String = body.required_string(&["secretarySkinId"])?,
+        secretary_skin_sp: Option<bool> = body.bool(&["secretarySkinSp"])?,
+    });
+    request!(ActArkhubSetSquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        index: Option<i64> = body.i64(&["index"])?,
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+    });
+    request!(ActArkhubSyncInfoRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act1VAutoChessBattleFinishRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(Act1VAutoChessBattleStartRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(AutoChessBuyRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        store_slot_type: i64 = body.required_i64(&["storeSlotType"])?,
+        slot_id: i64 = body.required_i64(&["slotId"])?,
+        game_info: serde_json::Value = body.json(&["gameInfo"])?,
+    });
+    request!(Act1VAutoChessChooseBandRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        band_id: String = body.required_string(&["bandId"])?,
+    });
+    request!(AutoChessChooseTalentRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        effect_id: String = body.required_string(&["effectId"])?,
+    });
+    request!(AutoChessFreezeStoreRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        opt: i64 = body.required_i64(&["opt"])?,
+    });
+    request!(Act1VAutoChessGetFriendAssistListRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+    });
+    request!(AutoChessRefreshStoreRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(Act1VAutoChessRemoveChessPoolCharRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        chess_id: String = body.required_string(&["chessId"])?,
+    });
+    request!(AutoChessRoundBattleFinishRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        data: String = body.required_string(&["data"])?,
+    });
+    request!(AutoChessRoundBattleStartRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        dispatch_char_chess: Vec<i64> = body.required_i64_list(&["dispatchCharChess"])?,
+        game_info: serde_json::Value = body.json(&["gameInfo"])?,
+    });
+    request!(AutoChessSaleRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        inst_id: i64 = body.required_i64(&["instId"])?,
+    });
+    request!(Act1VAutoChessSetFriendAssistRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        assist_chess_id: String = body.required_string(&["assistChessId"])?,
+        assist_uid: String = body.required_string(&["assistUid"])?,
+    });
+    request!(Act1VAutoChessSetChessPoolDeployRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        chess_pool: serde_json::Value = body.required_json(&["chessPool"])?,
+    });
+    request!(Act1VAutoChessSetChessPoolDiyCharRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        diy_chess_pool: serde_json::Value = body.required_json(&["diyChessPool"])?,
+    });
+    request!(Act1VAutoChessSettleGameRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        quite_battle: i64 = body.required_i64(&["quiteBattle"])?,
+    });
+    request!(Act1VAutoChessStartGameRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        mode_id: String = body.required_string(&["modeId"])?,
+    });
+    request!(Act1VAutoChessSyncChessPoolRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(AutoChessUpdateStoreRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(AutoChessUseSpellRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        inst_id: i64 = body.required_i64(&["instId"])?,
+        char_chess_insts: Vec<i64> = body.required_i64_list(&["charChessInsts"])?,
+        game_info: serde_json::Value = body.json(&["gameInfo"])?,
+    });
+    request!(AutoChessWearEquipmentRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        char_inst: i64 = body.required_i64(&["charInst"])?,
+        equip_inst: i64 = body.required_i64(&["equipInst"])?,
+        unload_inst: i64 = body.required_i64(&["unloadInst"])?,
+        change_equip: i64 = body.required_i64(&["changeEquip"])?,
+    });
+    request!(AutoChessQuitSingleGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+    });
+    request!(BossRushFinishBattleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(BossRushStartBattleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        team_id: Option<String> = body.string(&["teamId"])?,
+        own_slots: serde_json::Value = body.required_json(&["ownSlots"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(BossRushRelicSelectRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        relic_id: String = body.required_string(&["relicId"])?,
+    });
+    request!(BossRushRelicUpgradeRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        relic_id: String = body.required_string(&["relicId"])?,
+    });
+    request!(ActivityFestivalCharRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+        new_char: Option<String> = body.project_string(&["newChar"]),
+    });
+    request!(ActivityAllPlayerCheckInRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+    });
+    request!(ActivityAllPlayerBehaviorRewardRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        all_behavior_id: Option<String> = body.project_string(&["allBehaviorId"]),
+    });
+    request!(ActivityAllPlayerBehaviorSyncRequest, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(ActivityConfirmMissionRequest, StrictObject, body {
+        mission_id: String = body.required_string(&["missionId"])?,
+        activity_id: String = body.required_string(&["activityId"])?,
+    });
+    request!(ActivityConfirmMissionGroupRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        activity_id: String = body.required_string(&["activityId"])?,
+    });
+    request!(ActivityMissionCheckRequest, StrictObject, body {
+        mission_ids: Vec<String> = body.required_string_list(&["missionIds"])?,
+        activity_id: String = body.required_string(&["activityId"])?,
+    });
+    request!(EnemyDuelCreateTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode_id: String = body.required_string(&["modeId"])?,
+    });
+    request!(EnemyDuelJoinTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        team_id: String = body.required_string(&["teamId"])?,
+    });
+    request!(EnemyDuelMultiBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        survive_units: serde_json::Value = body.json(&["surviveUnits"])?,
+        born_units: serde_json::Value = body.json(&["bornUnits"])?,
+    });
+    request!(EnemyDuelMultiBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+    });
+    request!(EnemyDuelQueryMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        need_leave: Option<bool> = body.bool(&["needLeave"])?,
+    });
+    request!(EnemyDuelSingleBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        settle: serde_json::Value = body.required_json(&["settle"])?,
+        survive_units: serde_json::Value = body.json(&["surviveUnits"])?,
+        born_units: serde_json::Value = body.json(&["bornUnits"])?,
+    });
+    request!(EnemyDuelSingleBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode_id: String = body.required_string(&["modeId"])?,
+    });
+    request!(EnemyDuelStartMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode_id: String = body.required_string(&["modeId"])?,
+    });
+    request!(ActivityFirstExchangeShopRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(ActivityFloatParadeRaffleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        strategy: i64 = body.required_i64(&["strategy"])?,
+    });
+    request!(FootballBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(FootballBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(ActivityCheckInRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+        dyn_opt: Option<String> = body.project_string(&["dynOpt"]),
+    });
+    request!(ActivityCheckInVideoRewardRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+    });
+    request!(ActivityGetCollectionRewardRequest, StrictObject, body {
+        index: i64 = body.required_i64(&["index"])?,
+        activity_id: String = body.required_string(&["activityId"])?,
+    });
+    request!(ActivityGetShopListRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(GetChainLogInFinalRewardsRequest, OptionalObject, _body {});
+    request!(GetChainLogInRewardRequest, OptionalObject, body { index: i64 = body.required_i64(&["index"])? });
+    request!(ActivityCheckInAccessRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        index: Option<i64> = body.project_i64(&["index"]),
+        is_festival: Option<i64> = body.project_i64(&["isFestival"]),
+    });
+    request!(GetOpenServerCheckInRewardRequest, OptionalObject, body { index: i64 = body.required_i64(&["index"])? });
+    request!(ActivitySwitchCheckInRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        reward: Option<String> = body.project_string(&["reward"]),
+    });
+    request!(ActivityGridGachaRequest, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(ActivityGridGachaV2Request, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(Act1LockInterlockBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(Act1LockInterlockBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        use_special: Option<bool> = body.bool(&["useSpecial"])?,
+    });
+    request!(Act1LockFinalBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(Act1LockFinalBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        use_special: Option<bool> = body.bool(&["useSpecial"])?,
+        use_practice_ticket: Option<bool> = body.bool(&["usePracticeTicket"])?,
+        is_replay: Option<bool> = body.bool(&["isReplay"])?,
+    });
+    request!(Act1LockGetMilestoneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mid: String = body.required_string(&["mid"])?,
+    });
+    request!(Act1LockGetMilestoneBatchRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act1LockRefreshSquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+    });
+    request!(Act1LockSetDefendRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        is_defend: bool = body.required_bool(&["isDefend"])?,
+    });
+    request!(Act1LockSetSquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+    });
+    request!(ActivityLoginOnlyRewardRequest, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(ActivityLoginOnlyUniqueRewardRequest, JsonObject, body { activity_id: Option<String> = body.project_string(&["activityId"]) });
+    request!(Act17D1BattleFinishRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act17D1BattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+    });
+    request!(Act17D1CopySquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_group_id: String = body.required_string(&["stageGroupId"])?,
+    });
+    request!(Act17D1CreateTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        pos: i64 = body.required_i64(&["pos"])?,
+        is_public: i64 = body.required_i64(&["isPublic"])?,
+    });
+    request!(Act17D1GetForbiddenStatusRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act17D1GetFriendTeamListRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act17D1JoinTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        team_id: String = body.required_string(&["teamId"])?,
+    });
+    request!(UploadLogRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+        data: String = body.required_string(&["data"])?,
+    });
+    request!(QueryMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        need_leave: Option<i64> = body.i64(&["needLeave"])?,
+    });
+    request!(Act17D1RenameSquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_group_id: String = body.required_string(&["stageGroupId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+        name: String = body.required_string(&["name"])?,
+    });
+    request!(Act17D1EditSquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_group_id: String = body.required_string(&["stageGroupId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+    });
+    request!(StartMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        match_pair_list: serde_json::Value = body.required_json(&["matchPairList"])?,
+    });
+    request!(Act2VMultiBattleFinishRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act2VMultiBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+    });
+    request!(Act2VMultiCreateTeamRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act2VMultiQueryGetInfoRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act2VMultiGuideBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        give_up: Option<bool> = body.bool(&["giveUp"])?,
+        normal: serde_json::Value = body.json(&["normal"])?,
+        football: serde_json::Value = body.json(&["football"])?,
+        defence: serde_json::Value = body.json(&["defence"])?,
+    });
+    request!(Act2VMultiGuideBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+    });
+    request!(Act2VMultiJoinTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        team_id: String = body.required_string(&["teamId"])?,
+    });
+    request!(Act2VMultiQueryMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        need_leave: Option<i64> = crate::body::require_i64_in_opt("needLeave", body.i64(&["needLeave"])?, Some(0i64), Some(1i64))?,
+    });
+    request!(Act2VMultiReportRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reasons: Vec<String> = body.required_string_list(&["reasons"])?,
+    });
+    request!(Act2VMultiSetSquadsRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        prefer_slots: serde_json::Value = body.required_json(&["preferSlots"])?,
+        backup_slots: serde_json::Value = body.required_json(&["backupSlots"])?,
+    });
+    request!(Act2VMultiStartMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        option: serde_json::Value = body.required_json(&["option"])?,
+    });
+    request!(ActMultiV3BattleFinishRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActMultiV3BattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+    });
+    request!(ActMultiV3ChangePhotoRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        week_reward_id: String = body.required_string(&["weekRewardId"])?,
+        template_id: String = body.required_string(&["templateId"])?,
+        photo_inst_id: String = body.required_string(&["photoInstId"])?,
+    });
+    request!(ActMultiV3ChangeTitleRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        select: Vec<String> = body.required_string_list(&["select"])?,
+    });
+    request!(ActMultiV3CommitAlbumRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        week_reward_id: String = body.required_string(&["weekRewardId"])?,
+    });
+    request!(ActMultiV3CreateTeamRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActMultiV3QueryGetInfoRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActMultiV3GuideBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        give_up: Option<bool> = body.bool(&["giveUp"])?,
+        normal: serde_json::Value = body.json(&["normal"])?,
+        football: serde_json::Value = body.json(&["football"])?,
+        defence: serde_json::Value = body.json(&["defence"])?,
+        raft: serde_json::Value = body.json(&["raft"])?,
+    });
+    request!(ActMultiV3GuideBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+    });
+    request!(ActMultiV3JoinTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        team_id: String = body.required_string(&["teamId"])?,
+    });
+    request!(ActMultiV3QueryMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        need_leave: Option<i64> = body.i64(&["needLeave"])?,
+    });
+    request!(ActMultiV3ReportPartnerRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reasons: Vec<String> = body.required_string_list(&["reasons"])?,
+    });
+    request!(ActMultiV3SetSquadEffectRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode_type: String = body.required_string(&["modeType"])?,
+        buff_id: String = body.required_string(&["buffId"])?,
+    });
+    request!(ActMultiV3SetSquadRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode_type: String = body.required_string(&["modeType"])?,
+        prefer: serde_json::Value = body.required_json(&["prefer"])?,
+        backup: serde_json::Value = body.required_json(&["backup"])?,
+    });
+    request!(ActMultiV3LikePartnerRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActMultiV3StartMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        option: serde_json::Value = body.required_json(&["option"])?,
+    });
+    request!(ActMultiV3UnlockSquadEffectRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        buff_id: String = body.required_string(&["buffId"])?,
+    });
+    request!(ActivityPrayOnlyRewardRequest, JsonObject, body {
+        activity_id: Option<String> = body.project_string(&["activityId"]),
+        pray_array: Option<Vec<Option<i64>>> = body.project_i64_items(&["prayArray"]),
+    });
+    request!(RecycleCharmsRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActivityRewardAllMilestoneRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(ActivityRewardMilestoneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        milestone_id: String = body.required_string(&["milestoneId"])?,
+    });
+    request!(Act12D6CreateGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode: String = body.required_string(&["mode"])?,
+    });
+    request!(Act12D6FinishGameRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act12D6GiveUpGameRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act12D6MileStoneRewardRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mid: String = body.required_string(&["mid"])?,
+    });
+    request!(Act12D6MileStoneRewardTryBestRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act12D6UpgradeOutBuffRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        buff_id: String = body.required_string(&["buffId"])?,
+    });
+    request!(TeamQuestConfirmMissionListRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mission_ids: Vec<String> = body.required_string_list(&["missionIds"])?,
+    });
+    request!(TeamQuestJoinTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        team_id: String = body.required_string(&["teamId"])?,
+    });
+    request!(TeamQuestLeaveTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        operate: i64 = body.required_i64(&["operate"])?,
+    });
+    request!(TeamQuestRefreshInfoRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(GetCharmFirstRewardRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarCompetitionFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(CarCompetitionStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        car: serde_json::Value = body.required_json(&["car"])?,
+    });
+    request!(ExhibitionCarConfirmRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        car: serde_json::Value = body.required_json(&["car"])?,
+    });
+    request!(CarExhibitionJudgeRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(CarExhibitionPickRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        picked: i64 = body.required_i64(&["picked"])?,
+    });
+    request!(ClaimMilestoneAwardRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(RecycleExtraPartsRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act3D0GachaRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        pool_id: String = body.required_string(&["poolId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(Act3D0GachaInfoRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act3D0MileStoneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reward_id: String = body.required_string(&["rewardId"])?,
+    });
+    request!(Act3D0SelectFactionRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        faction: String = body.required_string(&["faction"])?,
+    });
+    request!(Act4D0FinishStoryRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        story_id: String = body.required_string(&["storyId"])?,
+    });
+    request!(Act4D0MileStoneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reward_id: String = body.required_string(&["rewardId"])?,
+    });
+    request!(Act4D0UnlockStoryRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reward_id: String = body.required_string(&["rewardId"])?,
+    });
+    request!(Act5D0MileStoneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reward_id: String = body.required_string(&["rewardId"])?,
+    });
+    request!(Act5D1BuyGoodsRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(Act5D1BuyRuneRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        rune_id: String = body.required_string(&["runeId"])?,
+    });
+    request!(Act5D1GetGoodsListRequest, StrictObject, body { activity_id: String = body.required_string(&["activityId"])? });
+    request!(Act5D1GetDetailRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        keys: Option<Vec<String>> = body.string_list(&["keys"])?,
+    });
+    request!(Act9D0ReadNewsRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        news_ids: Vec<String> = body.required_string_list(&["newsIds"])?,
+    });
+    request!(VecBreakFinishBattleRequest, OptionalObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(VecBreakStartBattleRequest, OptionalObject, body {
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(VecBreakSetDefendRequest, OptionalObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad_slots: serde_json::Value = body.json(&["squadSlots"])?,
+    });
+    request!(VecBreakV2OffenseFinishBattleRequest, OptionalObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(VecBreakV2OffenseStartBattleRequest, OptionalObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(VecBreakV2ChangeBuffRequest, OptionalObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        buff_list: Vec<String> = body.required_string_list(&["buffList"])?,
+    });
+    request!(VecBreakV2DefendFinishBattleRequest, OptionalObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(VecBreakV2DefendStartBattleRequest, OptionalObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+    });
+    request!(VecBreakV2SetDefendRequest, OptionalObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad_slots: serde_json::Value = body.required_json(&["squadSlots"])?,
+    });
+    request!(Act1MainSSGetInfRewardRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        reward_count: i64 = body.required_i64(&["rewardCount"])?,
+    });
+    request!(CheatRequest, OptionalObject, body { cmd: Option<String> = body.string(&["cmd"])? });
+    request!(Act3FunBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act3FunBattleStartRequst, StrictObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(Act4FunBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act4FunBattleStartRequst, StrictObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(Act4FunLiveSettleRequest, StrictObject, body {
+        live_id: String = body.required_string(&["liveId"])?,
+        process: serde_json::Value = body.required_json(&["process"])?,
+    });
+    request!(Act4FunReceiveMissionRequest, StrictObject, _body {});
+    request!(Act5FunBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act5FunBattleStartRequst, StrictObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(Act6FunBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act6FunBattleStartRequest, StrictObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(Act6FunReceiveRewardsRequest, StrictObject, body { reward_id: String = body.required_string(&["rewardId"])? });
+    request!(Act7FunBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(Act7FunBattleStartRequst, StrictObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(ArkOdcBattleFinishRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+        operation_id: Option<String> = body.string(&["operationId"])?,
+        actor_id: Option<String> = body.string(&["actorId"])?,
+    });
+    request!(ArkOdcBattleStartRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        topic_id: String = body.required_string(&["topicId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+    });
+    request!(ArkOdcTaskRestartRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        topic_id: String = body.required_string(&["topicId"])?,
+    });
+    request!(ArkOdcTaskSavePositionRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        topic_id: String = body.required_string(&["topicId"])?,
+        x: serde_json::Value = body.required_json(&["x"])?,
+        y: serde_json::Value = body.required_json(&["y"])?,
+        z: serde_json::Value = body.required_json(&["z"])?,
+    });
+    request!(ArkOdcTriggerActionRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        topic_id: String = body.required_string(&["topicId"])?,
+        operation_id: Option<String> = body.string(&["operationId"])?,
+        actor_id: Option<String> = body.string(&["actorId"])?,
+        avg_id: Option<String> = body.string(&["avgId"])?,
+        award_id: Option<String> = body.string(&["awardId"])?,
+    });
+    request!(TemplateBuyGoodRequest, OptionalObject, body {
+        shop_id: String = body.required_string(&["shopId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(AutoChessChooseSkinRequest, StrictObject, body { skin_id: String = body.required_string(&["skinId"])? });
+    request!(AutoChessChooseSkinVoiceRequest, StrictObject, body {
+        skin_id: String = body.required_string(&["skinId"])?,
+        voice_lan: String = body.required_string_or_integer(&["voiceLan"])?,
+    });
+    request!(AutoChessCreateTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        mode_id: String = body.required_string(&["modeId"])?,
+        match_opt: i64 = body.required_i64(&["matchOpt"])?,
+        match_flag: bool = body.required_bool(&["matchFlag"])?,
+    });
+    request!(AutoChessTrainingBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(AutoChessGetFriendAssistListRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+    });
+    request!(TemplateGetGoodListRequest, OptionalObject, body { shop_id: String = body.required_string(&["shopId"])? });
+    request!(ActAutoChessGetSceneInfoRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        game_id: String = body.required_string(&["gameId"])?,
+    });
+    request!(AutoChessJoinTeamRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        team_id: String = body.required_string(&["teamId"])?,
+    });
+    request!(AutoChessMultiBattleFinishRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(AutoChessMultiBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        scene_id: String = body.required_string(&["sceneId"])?,
+    });
+    request!(AutoChessQueryMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        need_leave: i64 = body.required_i64(&["needLeave"])?,
+    });
+    request!(AutoChessQuitGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        game_id: String = body.required_string(&["gameId"])?,
+    });
+    request!(TemplateRecvAccumulativePrizeRequest, StrictObject, body { shop_id: String = body.required_string(&["shopId"])? });
+    request!(AutoChessRemoveChessPoolCharRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        chess_id: String = body.required_string(&["chessId"])?,
+    });
+    request!(AutoChessSetFriendAssistRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        assist_chess_id: String = body.required_string(&["assistChessId"])?,
+        assist_uid: String = body.required_string(&["assistUid"])?,
+    });
+    request!(AutoChessSetChessPoolDeployRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        chess_pool: serde_json::Value = body.required_json(&["chessPool"])?,
+    });
+    request!(AutoChessSetChessPoolDiyCharRequest, StrictObject, body {
+        act_id: String = body.required_string(&["actId"])?,
+        diy_chess_pool: serde_json::Value = body.required_json(&["diyChessPool"])?,
+    });
+    request!(AutoChessSettleGameRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        quit_battle: bool = body.required_bool(&["quitBattle"])?,
+    });
+    request!(AutoChessSettleLikeRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        uid: String = body.required_string(&["uid"])?,
+    });
+    request!(AutoChessTrainingBattleStartRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+    });
+    request!(AutoChessStartMatchRequest, StrictObject, body {
+        activity_id: String = body.required_string(&["activityId"])?,
+        option: serde_json::Value = body.required_json(&["option"])?,
+    });
+    request!(ActAutoChessSyncInfoRequest, StrictObject, body { act_id: String = body.required_string(&["actId"])? });
+    request!(BackflowClaimRequest, StrictObject, body {
+        kind: String = body.required_string(&["kind"])?,
+        id: Option<String> = body.string(&["id"])?,
+        index: Option<i64> = body.i64(&["index"])?,
+    });
+    request!(BackflowV2AutoGetRewardRequest, OptionalObject, _body {});
+    request!(BackflowV2GetDisposableRewardRequest, OptionalObject, _body {});
+    request!(BackflowV2GetMissionRewardRequest, StrictObject, body { group_id: String = body.required_string(&["groupId"])? });
+    request!(BackflowV2GetPointRewardRequest, OptionalObject, _body {});
+    request!(BackflowV2GetShowDetailRequest, StrictObject, body {
+        shop_id_list: Vec<String> = body.required_string_list(&["shopIdList"])?,
+    });
+    request!(BackflowV2GetSignInRewardRequest, StrictObject, body { index: i64 = body.required_i64(&["index"])? });
+    request!(SetBackgroundRequest, OptionalObject, body { bg_id: String = body.required_string(&["bgID", "bgId"])? });
+    request!(BuildingTradingLaborAccelRequest, StrictObject, body {
+        slot_id: String = body.required_string(&["slotId"])?,
+        order_id: Option<i64> = body.i64(&["orderId"])?,
+        cost: Option<i64> = body.i64(&["cost"])?,
+    });
+    request!(BuildingManufactLaborAccelRequest, StrictObject, body {
+        slot_id: String = body.required_string(&["slotId"])?,
+        cost: Option<i64> = body.i64(&["cost"])?,
+    });
+    request!(BuildingAddPresetQueueRequest, OptionalObject, body {
+        slot_id: Option<String> = body.string(&["slotId", "roomSlotId"])?,
+        char_inst_ids: Option<Vec<i64>> = body.i64_list(&["charInstIdList", "charInstIds"])?,
+    });
+    request!(BuildingAssignCharRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        char_inst_ids: Vec<i64> = body.required_i64_list(&["charInstIdList"])?,
+    });
+    request!(BuildingBatchChangeWorkCharRequest, OptionalObject, body {
+        room_slot_id: Option<String> = body.string(&["roomSlotId", "slotId"])?,
+        char_inst_ids: Option<Vec<i64>> = body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
+    });
+    request!(BuildingBatchChangeRestCharRequest, OptionalObject, body {
+        char_inst_ids: Option<Vec<i64>> = body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
+    });
+    request!(BuildingBoostRecycleRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        cost_item_list: serde_json::Value = body.required_json(&["costItemList"])?,
+    });
+    request!(BuildingBuildRoomRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        room_id: String = body.required_string(&["roomId"])?,
+    });
+    request!(BuildingBuyLaborRequest, OptionalObject, body {
+        buy_count: Option<i64> = body.i64(&["buyCount"])?,
+        cost_ap: Option<i64> = body.i64(&["costAp"])?,
+        ts: Option<i64> = body.i64(&["ts"])?,
+    });
+    request!(BuildingChangeBGMRequest, StrictObject, body { music_id: String = body.required_string(&["musicId"])? });
+    request!(BuildingDIYChangeDIYSolutionRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        solution: serde_json::Value = body.required_json(&["solution"])?,
+    });
+    request!(BuildingChangeManufactRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        target_formula_id: String = body.required_string(&["targetFormulaId"])?,
+        solution_count: i64 = body.required_i64(&["solutionCount"])?,
+    });
+    request!(BuildingDIYRenamePresetSolutionRequest, OptionalObject, body {
+        solution_id: Option<i64> = body.i64(&["solutionId"])?,
+        name: Option<String> = body.string(&["name"])?,
+        slot_id: Option<String> = body.string(&["slotId", "roomSlotId"])?,
+        preset_name: Option<String> = body.string(&["presetName"])?,
+    });
+    request!(BuildingChangeShopRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        stock_index: Option<i64> = body.i64(&["stockIndex"])?,
+        target_formula_id: Option<String> = body.string(&["targetFormulaId"])?,
+        solution_count: Option<i64> = body.i64(&["solutionCount"])?,
+    });
+    request!(BuildingTradingChangeStrategyRequest, StrictObject, body {
+        slot_id: String = body.required_string(&["slotId"])?,
+        strategy: String = body.required_string(&["strategy"])?,
+    });
+    request!(BuildingCleanRoomRequest, StrictObject, body { room_slot_id: String = body.required_string(&["roomSlotId"])? });
+    request!(BuildingUpgradeCompleteRoomRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        target_level: i64 = body.required_i64(&["targetLevel"])?,
+    });
+    request!(CompleteUpgradeSpecializationRequest, OptionalObject, _body {});
+    request!(BuildingPayloadConfirmMessageBoardRewardRequest, OptionalObject, _body {});
+    request!(BuildingPayloadConfirmPrivateDormIntimacyRequest, StrictObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+    });
+    request!(BuildingDegradeRoomRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        target_level: Option<i64> = body.i64(&["targetLevel"])?,
+    });
+    request!(BuildingTradingDeleteOrderRequest, StrictObject, body {
+        slot_id: String = body.required_string(&["slotId"])?,
+        order_id: i64 = body.required_i64(&["orderId"])?,
+    });
+    request!(BuildingMeetingClueDeleteOwnClueRequest, OptionalObject, body {
+        clue_id: Option<String> = body.string(&["clueId"])?,
+        id: Option<String> = body.string(&["id"])?,
+    });
+    request!(BuildingDeletePresetQueueRequest, OptionalObject, body {
+        slot_id: Option<String> = body.string(&["slotId", "roomSlotId"])?,
+        index: Option<i64> = body.i64(&["index"])?,
+    });
+    request!(BuildingMeetingClueDeleteReceiveClueRequest, OptionalObject, body {
+        clue_id: Option<String> = body.string(&["clueId"])?,
+        id: Option<String> = body.string(&["id"])?,
+    });
+    request!(BuildingDeliveryBatchOrderRequest, StrictObject, body { slot_list: Vec<String> = body.required_string_list(&["slotList"])? });
+    request!(BuildingTradingDeliveryRequest, StrictObject, body {
+        slot_id: String = body.required_string(&["slotId"])?,
+        order_id: Option<i64> = body.i64(&["orderId"])?,
+    });
+    request!(BuildingSaveDormLockRequest, OptionalObject, body {
+        lock_pos: serde_json::Value = body.json(&["lockPos"])?,
+        slot_id: Option<String> = body.string(&["slotId", "roomSlotId"])?,
+        locked: Option<bool> = body.bool(&["locked"])?,
+    });
+    request!(BuildingEditPresetQueueRequest, OptionalObject, body {
+        slot_id: Option<String> = body.string(&["slotId", "roomSlotId"])?,
+        index: Option<i64> = body.i64(&["index"])?,
+        queue: Option<Vec<i64>> = body.i64_list(&["queue", "charInstIdList"])?,
+    });
+    request!(BuildingGainAllIntimacyRequest, OptionalObject, _body {});
+    request!(CharBuildIncAssistIntimacyRequest, StrictObject, body { char_inst_id: i64 = body.required_i64(&["charInstId"])? });
+    request!(CharBuildIncIntimacyRequest, StrictObject, body { char_inst_id: i64 = body.required_i64(&["charInstId"])? });
+    request!(BuildingGetAssistReportRequest, OptionalObject, _body {});
+    request!(BuildingGetClueBoxRequest, OptionalObject, _body {});
+    request!(BuildingGetClueFriendListRequest, OptionalObject, _body {});
+    request!(BuildingMeetingClueGetDailyClueRequest, OptionalObject, _body {});
+    request!(BuildingMeetingClueGetInfoShareRewardRequest, OptionalObject, _body {});
+    request!(BuildingGetInfoShareVisitorsNumRequest, OptionalObject, _body {});
+    request!(BuildingGetMeetingroomRewardRequest, OptionalObject, _body {});
+    request!(BuildingPayloadGetMessageBoardContentRequest, OptionalObject, body {
+        uid: Option<String> = body.string(&["uid"])?,
+        friend_id: Option<String> = body.string(&["friendId"])?,
+    });
+    request!(BuildingPayloadGetOthersMessageBoardContentRequest, OptionalObject, body {
+        uid: Option<String> = body.string(&["uid"])?,
+        friend_id: Option<String> = body.string(&["friendId"])?,
+    });
+    request!(BuildingGetRecentVisitorsRequest, OptionalObject, _body {});
+    request!(BuildingGetThumbnailUrlRequest, OptionalObject, body { solution_ids: Option<Vec<i64>> = body.i64_list(&["solutionId"])? });
+    request!(BuildingMeetingCluePutClueToTheBoardRequest, OptionalObject, body {
+        clue_id: Option<String> = body.string(&["clueId"])?,
+        id: Option<String> = body.string(&["id"])?,
+    });
+    request!(BuildingMeetingClueAutoEquipCluesRequest, OptionalObject, _body {});
+    request!(BuildingMeetingClueReceiveClueToStockRequest, OptionalObject, body {
+        clues: Option<Vec<String>> = body.string_list(&["clues"])?,
+        id: Option<String> = body.string(&["id"])?,
+    });
+    request!(BuildingDIYSavePresetSolutionRequest, StrictObject, body {
+        solution_id: Option<i64> = body.i64(&["solutionId"])?,
+        room_type: Option<String> = body.string(&["roomType"])?,
+        name: Option<String> = body.string(&["name"])?,
+        thumbnail: Option<String> = body.string(&["thumbnail"])?,
+        solution: serde_json::Value = body.required_json(&["solution"])?,
+    });
+    request!(BuildingMeetingClueAutoSendClueRequest, OptionalObject, body {
+        friend_id: Option<String> = body.string(&["friendId"])?,
+        clue_id: Option<String> = body.string(&["clueId"])?,
+        id: Option<String> = body.string(&["id"])?,
+    });
+    request!(BuildingMeetingClueSendClueAutoRequest, OptionalObject, _body {});
+    request!(BuildingSendEmojiRequest, OptionalObject, body {
+        friend_id: String = body.required_string(&["friendId"])?,
+        emoji: String = body.required_string(&["emoji"])?,
+    });
+    request!(BuildingSetAssistRequest, StrictObject, body {
+        slot_type: i64 = body.required_i64(&["type"])?,
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+    });
+    request!(BuildingPayloadSetPrivateDormOwnerRequest, StrictObject, body {
+        slot_id: String = body.required_string(&["slotId"])?,
+        char_ins_id: Option<i64> = body.i64(&["charInsId"])?,
+        char_inst_id: Option<i64> = body.i64(&["charInstId"])?,
+    });
+    request!(BuildingSettleManufactRequest, NullableObject, body {
+        room_slot_ids: Option<Vec<String>> = body.string_list(&["roomSlotIdList"])?,
+        supplement: Option<i64> = body.i64(&["supplement"])?,
+    });
+    request!(BuildingSettleRecycleRequest, StrictObject, body {
+        room_slot_id_list: Vec<String> = body.required_string_list(&["roomSlotIdList"])?,
+    });
+    request!(BuildingSettleSaleRequest, StrictObject, body {
+        room_slot_id_list: Option<Vec<String>> = body.string_list(&["roomSlotIdList"])?,
+    });
+    request!(BuildingMeetingClueStartInfoShareRequest, OptionalObject, _body {});
+    request!(BuildingMeetingClueTakeClueFromBoardRequest, StrictObject, body { ty: String = body.required_string(&["type"])? });
+    request!(BuildingUpgradeDiyLevelRequest, OptionalObject, _body {});
+    request!(BuildingUpgradeRoomRequest, StrictObject, body {
+        room_slot_id: String = body.required_string(&["roomSlotId"])?,
+        target_level: i64 = body.required_i64(&["targetLevel"])?,
+    });
+    request!(UpgradeSpecializationRequest, OptionalObject, body {
+        char_inst_id: Option<i64> = body.i64(&["charInstId"])?,
+        skill_index: Option<i64> = body.i64(&["skillIndex"])?,
+        target_level: Option<i64> = body.i64(&["targetLevel"])?,
+    });
+    request!(BuildingUsePresetQueueRequest, OptionalObject, body {
+        slot_id: Option<String> = body.string(&["slotId", "roomSlotId"])?,
+        index: Option<i64> = body.i64(&["index"])?,
+    });
+    request!(BuildingVisitBuildingRequest, OptionalObject, body { friend_id: String = body.required_string(&["friendId"])? });
+    request!(BuildingWorkshopDecompositionRequest, StrictObject, body {
+        furni_id: String = body.required_string(&["furniId"])?,
+        times: i64 = body.required_i64(&["times"])?,
+    });
+    request!(BuildingWorkshopSynthesisRequest, StrictObject, body {
+        formula_id: String = body.required_string(&["formulaId"])?,
+        times: i64 = body.required_i64(&["times"])?,
+    });
+    request!(EditNameCardRequest, OptionalObject, body {
+        flag: Option<i64> = body.i64(&["flag"])?,
+        content: serde_json::Value = body.json(&["content"])?,
+    });
+    request!(GetOtherPlayerNameCardRequest, OptionalObject, body { uid: String = body.required_string(&["uid", "id"])? });
+    request!(CampaignFinishBattleRequest, OptionalObject, body {
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        complete_time: Option<i64> = body.i64(&["completeTime"])?,
+        is_cheat: Option<String> = body.string(&["isCheat"])?,
+    });
+    request!(CampaignStartBattleRequest, OptionalObject, body {
+        stage_id: Option<String> = body.string(&["stageId"])?,
+        use_practice_ticket: Option<bool> = body.bool(&["usePracticeTicket"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+        is_replay: Option<bool> = body.bool(&["isReplay"])?,
+        start_ts: Option<i64> = body.i64(&["startTs"])?,
+    });
+    request!(CampaignSweepRequest, OptionalObject, body {
+        stage_id: String = body.required_string(&["stageId"])?,
+        item_id: Option<String> = body.string(&["itemId"])?,
+        inst_id: Option<i64> = body.i64(&["instId"])?,
+    });
+    request!(CampaignConfirmBreakRewardRequest, OptionalObject, body {
+        stage_id: String = body.required_string(&["stageId"])?,
+        index_list: Option<Vec<i64>> = body.i64_list(&["indexList"])?,
+    });
+    request!(CampaignGetCommonMissionRewardRequest, OptionalObject, body { id: String = body.required_string(&["id"])? });
+    request!(CarConfirmRequest, StrictObject, body { car: serde_json::Value = body.required_json(&["car"])? });
+    request!(CGGalleryAddFavouriteRequest, StrictObject, body { cg_id: String = body.required_string(&["cgId"])? });
+    request!(CGGalleryGetFavouriteRequest, OptionalObject, _body {});
+    request!(CGGalleryRemoveFavouriteRequest, StrictObject, body { cg_id: String = body.required_string(&["cgId"])? });
+    request!(ChangeMarkStarRequest, OptionalObject, body { set: serde_json::Value = body.required_json(&["set", "chrIdDict"])? });
+    request!(AddonStageBattleFinishRequest, OptionalObject, body {
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(AddonStageBattleStartRequest, OptionalObject, body {
+        char_id: String = body.required_string(&["charId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+        stage_type: Option<String> = body.string(&["stageType"])?,
+    });
+    request!(HandBookUnlockStoryCharBuildRequest, OptionalObject, body {
+        char_id: String = body.required_string(&["charId"])?,
+        story_id: String = body.required_string(&["storyId"])?,
+    });
+    request!(BatchSetCharVoiceLanRequest, OptionalObject, body { voice_lan: String = body.required_string(&["voiceLan"])? });
+    request!(BoostPotentialRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        target_rank: i64 = body.required_i64(&["targetRank"])?,
+    });
+    request!(ChangeCharSkinRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        skin_id: String = body.required_string(&["skinId"])?,
+    });
+    request!(ChangeCharTemplateRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        template_id: String = body.required_string(&["templateId"])?,
+    });
+    request!(ChangeCharSkinSpStateRequest, OptionalObject, body {
+        skin_id: String = body.required_string(&["skinId"])?,
+        is_special: bool = body.required_bool(&["isSpecial"])?,
+    });
+    request!(CharBuildCompleteUpgradeSpecializationRequest, OptionalObject, _body {});
+    request!(EvolveCharRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        dest_evolve_phase: i64 = body.required_i64(&["destEvolvePhase", "evolvePhase"])?,
+    });
+    request!(EvolveCharUseItemRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+    });
+    request!(GetSpCharMissionRewardRequest, OptionalObject, body {
+        char_id: String = body.required_string(&["charId"])?,
+        mission_id: String = body.required_string(&["missionId"])?,
+    });
+    request!(LockCharRequest, OptionalObject, body { char_inst_ids: Option<Vec<i64>> = body.i64_list(&["charInstIdList"])? });
+    request!(SellCharRequest, OptionalObject, body { char_inst_ids: Option<Vec<i64>> = body.i64_list(&["charInstIdList"])? });
+    request!(SetCharVoiceLanRequest, OptionalObject, body {
+        char_list: Vec<i64> = body.required_i64_list(&["charList"])?,
+        voice_lan: String = body.required_string(&["voiceLan"])?,
+    });
+    request!(SetDefaultSkillRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        default_skill_index: i64 = body.required_i64(&["defaultSkillIndex"])?,
+    });
+    request!(SetEquipmentRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        template_id: Option<String> = body.string(&["templateId"])?,
+        equip_id: String = body.required_string(&["equipId"])?,
+    });
+    request!(UnlockEquipmentRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        template_id: Option<String> = body.string(&["templateId"])?,
+        equip_id: String = body.required_string(&["equipId"])?,
+    });
+    request!(UpgradeCharRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        exp_mats: serde_json::Value = body.json(&["expMats"])?,
+    });
+    request!(UpgradeCharLevelMaxUseItemRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInsId", "charInstId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["itemInsId", "instId"])?,
+    });
+    request!(UpgradeEquipmentRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        template_id: Option<String> = body.string(&["templateId"])?,
+        equip_id: String = body.required_string(&["equipId"])?,
+        target_level: i64 = body.required_i64(&["targetLevel"])?,
+    });
+    request!(UpgradeSkillRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        target_level: i64 = body.required_i64(&["targetLevel"])?,
+    });
+    request!(CharBuildUpgradeSpecializationRequest, OptionalObject, body {
+        char_inst_id: Option<i64> = body.i64(&["charInstId"])?,
+        skill_index: Option<i64> = body.i64(&["skillIndex"])?,
+        target_level: Option<i64> = body.i64(&["targetLevel"])?,
+    });
+    request!(UpgradeSpecializedSkillUseItemRequest, OptionalObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInsId", "charInstId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        skill_index: i64 = body.required_i64(&["skillIndex"])?,
+        inst_id: Option<String> = body.string_or_number(&["itemInsId", "instId"])?,
+    });
+    request!(CharRotationCreatePresetRequest, OptionalObject, _body {});
+    request!(CharRotationDeletePresetRequest, OptionalObject, body { inst_id: String = body.required_string(&["instId"])? });
+    request!(CharRotationSetCurrentRequest, OptionalObject, body { inst_id: String = body.required_string(&["instId"])? });
+    request!(CharRotationSetPresetRandomizedRequest, StrictObject, body {
+        enabled: bool = body.required_bool(&["enabled"])?,
+        inst_id: Option<String> = body.string(&["instId"])?,
+    });
+    request!(CharRotationUpdatePresetRequest, OptionalObject, body {
+        inst_id: String = body.required_string(&["instId"])?,
+        flag: i64 = body.required_i64(&["flag"])?,
+        data: serde_json::Value = body.required_json(&["data"])?,
+    });
+    request!(CharmSetSquadRequest, StrictObject, body { squad: Vec<String> = body.required_string_list(&["squad"])? });
+    request!(CrisisV1BattleFinishRequest, OptionalObject, body { data: Option<String> = body.string(&["data"])? });
+    request!(CrisisV1BattleStartRequest, OptionalObject, body {
+        stage_id: String = body.required_string(&["stageId"])?,
+        rune: Vec<String> = body.required_string_list(&["rune"])?,
+        stage_type: serde_json::Value = body.json(&["stageType"])?,
+        start_ts: Option<i64> = body.i64(&["startTs"])?,
+        seed: Option<String> = body.string(&["seed"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(CrisisV1BuyGoodsRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+        perm: Option<i64> = body.i64(&["perm"])?,
+    });
+    request!(CrisisV1ChallengeRewardAllRequest, OptionalObject, body {
+        season_id: Option<String> = body.string(&["seasonId"])?,
+        stage_type: serde_json::Value = body.json(&["cType"])?,
+    });
+    request!(CrisisV1ChallengeRewardPointRequest, OptionalObject, body {
+        season_id: Option<String> = body.string(&["seasonId"])?,
+        point_id: Option<String> = body.string(&["pointId"])?,
+        point: Option<i64> = body.i64(&["point"])?,
+        stage_type: serde_json::Value = body.json(&["cType"])?,
+    });
+    request!(CrisisV1ChallengeRewardTaskRequest, OptionalObject, body {
+        season_id: Option<String> = body.string(&["seasonId"])?,
+        task_id: String = body.required_string(&["taskId"])?,
+        stage_type: serde_json::Value = body.json(&["cType"])?,
+    });
+    request!(CrisisV1GetAllItemsRequest, OptionalObject, _body {});
+    request!(CrisisV1GetGoodListRequest, OptionalObject, _body {});
+    request!(CrisisV1GetInfoRequest, OptionalObject, body { keys: Option<Vec<String>> = body.string_list(&["keys"])? });
+    request!(CrisisV1UnlockMapRankRequest, OptionalObject, body {
+        map_id: String = body.required_string(&["mapId"])?,
+        level: Option<i64> = body.i64(&["lv"])?,
+    });
+    request!(CrisisV1UnlockRuneRequest, OptionalObject, body {
+        season_id: String = body.required_string(&["seasonId"])?,
+        rune_id: serde_json::Value = body.required_json(&["runeId"])?,
+        stage_id: Option<String> = body.string(&["stageId"])?,
+    });
+    request!(CrisisV2BattleFinishRequest, OptionalObject, body {
+        battle_log: Option<String> = body.string(&["battleLog"])?,
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(CrisisV2BattleStartRequest, OptionalObject, body {
+        map_id: String = body.required_string(&["mapId"])?,
+        rune_slots: Vec<String> = body.required_string_list(&["runeSlots"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(CrisisV2BuyGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+        perm: Option<i64> = body.i64(&["perm"])?,
+    });
+    request!(CrisisV2GetMissionRewardsRequest, OptionalObject, body {
+        map_id: Option<String> = body.string(&["mapId"])?,
+        missions: serde_json::Value = body.json(&["missions"])?,
+    });
+    request!(CrisisV2GetGoodListRequest, OptionalObject, _body {});
+    request!(CrisisV2GetInfoRequest, OptionalObject, _body {});
+    request!(CrisisV2GetSnapshotRequest, OptionalObject, _body {});
+    request!(DeepSeaChangeTechBranchRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        branches: serde_json::Value = body.required_json(&["branches"])?,
+    });
+    request!(DeepSeaSelectChoiceRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: String = body.required_string(&["placeId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        choice_idx: i64 = crate::body::require_i64_in("choiceIdx", body.required_i64(&["choiceIdx"])?, Some(-2147483648i64), Some(2147483647i64))?,
+    });
+    request!(DeepSeaReadEventRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: Option<String> = body.string(&["placeId"])?,
+        node_id: Option<String> = body.string(&["nodeId"])?,
+        event_id: String = body.required_string(&["eventId"])?,
+    });
+    request!(DeepSeaActivateNodeRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: String = body.required_string(&["placeId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+    });
+    request!(DeepSeaDiscoverPlaceRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: String = body.required_string(&["placeId"])?,
+    });
+    request!(DeepSeaCompleteStoryRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: String = body.required_string(&["placeId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        story_key: String = body.required_string(&["storyKey"])?,
+    });
+    request!(DeepSeaActiveTechTreeRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        tech_tree_id: String = body.required_string(&["techTreeId"])?,
+    });
+    request!(DeepSeaUnlockTechTreeRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: String = body.required_string(&["placeId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        tech_tree_id: String = body.required_string(&["techTreeId"])?,
+    });
+    request!(DeepSeaOpenTreasureRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        place_id: String = body.required_string(&["placeId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        treasure_id: String = body.required_string(&["treasureId"])?,
+    });
+    request!(VoucherCharDetailRequest, OptionalObject, body { item_id: String = body.required_string(&["itemId"])? });
+    request!(VoucherItemDetailRequest, OptionalObject, body { item_id: String = body.required_string(&["itemId"])? });
+    request!(GetVoucherDetailRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+    });
+    request!(UseCharGachaVoucherRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+    });
+    request!(UseFullPotentialItemRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        char_inst_id: Option<i64> = body.i64(&["charInstId"])?,
+        target_rank: Option<i64> = body.i64(&["targetRank"])?,
+    });
+    request!(UseMaterialVoucherRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+        count: Option<i64> = body.i64(&["count"])?,
+    });
+    request!(UseOptionalVoucherRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+        voucher_count: Option<i64> = body.i64(&["voucherCount"])?,
+        choices: serde_json::Value = body.json(&["choices"])?,
+    });
+    request!(VoucherGachaDetailRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+        char_id: String = body.required_string(&["charId"])?,
+    });
+    request!(ExploreClaimSingleMissionRequest, StrictObject, body { id: String = body.required_string(&["id"])? });
+    request!(ExploreClaimAllMissionRequest, StrictObject, body { id_list: Vec<String> = body.required_string_list(&["idList"])? });
+    request!(ExploreConfirmPassTargetRequest, OptionalObject, _body {});
+    request!(ExploreGiveUpGameRequest, OptionalObject, _body {});
+    request!(ExploreSelectEventOptionRequest, StrictObject, body {
+        index: i64 = crate::body::require_i64_in("index", body.required_i64(&["index"])?, Some(0i64), Some(2147483647i64))?,
+    });
+    request!(ExploreSelectInitGroupRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        heritage: bool = body.required_bool(&["heritage"])?,
+    });
+    request!(ExploreSelectTargetOptionRequest, StrictObject, body {
+        index: i64 = crate::body::require_i64_in("index", body.required_i64(&["index"])?, Some(0i64), Some(2147483647i64))?,
+    });
+    request!(ExploreSettleGameRequest, OptionalObject, _body {});
+    request!(FireworkChangeAnimalRequest, StrictObject, body {
+        animal: String = body.required_string(&["animal"])?,
+        group_id: Option<String> = body.string(&["groupId"])?,
+    });
+    request!(FireworkSavePlateSlotRequest, StrictObject, body {
+        group_id: Option<String> = body.string(&["groupId"])?,
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+    });
+    request!(AdvancedGachaRequest, StrictObject, body {
+        pool_id: String = body.required_string(&["poolId"])?,
+        use_tkt: i64 = body.required_i64(&["useTkt"])?,
+        item_id: Option<String> = body.string(&["itemId"])?,
+    });
+    request!(BoostNormalGachaRequest, StrictObject, body {
+        slot_id: i64 = body.required_i64(&["slotId"])?,
+        buy: Option<i64> = body.i64(&["buy"])?,
+    });
+    request!(BuyRecruitSlotRequest, StrictObject, body { slot_id: i64 = body.required_i64(&["slotId"])? });
+    request!(CancelNormalGachaRequest, StrictObject, body { slot_id: i64 = body.required_i64(&["slotId"])? });
+    request!(ChoosePoolUpRequest, StrictObject, body {
+        pool_id: String = body.required_string(&["poolId"])?,
+        choose_char: serde_json::Value = body.required_json(&["chooseChar"])?,
+    });
+    request!(FinishNormalGachaRequest, StrictObject, body { slot_id: i64 = body.required_i64(&["slotId"])? });
+    request!(GetFreeCharRequest, StrictObject, body { pool_id: String = body.required_string(&["poolId"])? });
+    request!(GetDetailGachaRequest, StrictObject, body {
+        pool_id: String = body.required_string(&["poolId"])?,
+        gacha_obj_group_type: Option<i64> = body.i64(&["gachaObjGroupType"])?,
+    });
+    request!(NormalGachaRequest, StrictObject, body {
+        slot_id: i64 = body.required_i64(&["slotId"])?,
+        tag_list: Vec<i64> = body.required_i64_list(&["tagList"])?,
+        special_tag_id: Option<i64> = body.i64(&["specialTagId"])?,
+        duration: i64 = body.required_i64(&["duration"])?,
+    });
+    request!(RefreshTagsGachaRequest, StrictObject, body { slot_id: i64 = body.required_i64(&["slotId"])? });
+    request!(SyncNormalGachaRequest, StrictObject, _body {});
+    request!(TenAdvancedGachaRequest, StrictObject, body {
+        pool_id: String = body.required_string(&["poolId"])?,
+        use_tkt: i64 = body.required_i64(&["useTkt"])?,
+        item_list: serde_json::Value = body.json(&["itemList"])?,
+    });
+    request!(ArtMagazineChangeMagazineSquadRequest, JsonObject, body {
+        squad: Option<Vec<Option<String>>> = body.project_string_items(&["squad"]),
+    });
+    request!(ArtMagazineGetCollectionRewardsRequest, JsonObject, body {
+        set_id: Option<String> = body.project_string(&["setId"]),
+        mission_id: Option<String> = body.project_string(&["missionId"]),
+    });
+    request!(ArtMagazineGetFirstRewardsRequest, JsonObject, _body {});
+    request!(ArtMagazineGetThumbnailUrlRequest, JsonObject, body { id_list: Vec<String> = body.required_string_list(&["idList"])? });
+    request!(ArtMagazineSaveDiyMagazineV1Request, JsonObject, body {
+        magazine: serde_json::Value = body.json(&["magazine"])?,
+        thumbnail: String = body.required_string(&["thumbnail"])?,
+    });
+    request!(ArtMagazineSaveDiyMagazineV2Request, Lenient, body { magazine: serde_json::Value = body.required_json(&["magazine"])? });
+    request!(HomeThemeChangeRequest, OptionalObject, body { theme_id: String = body.required_string(&["themeId"])? });
+    request!(ProcessInviteRequest, OptionalObject, body {
+        invite_id: Option<String> = body.string(&["inviteId"])?,
+        invite_type: Option<String> = body.string_or_number(&["inviteType"])?,
+        from_uid: Option<String> = body.string(&["fromUid"])?,
+        from_idx: Option<i64> = body.i64(&["fromIdx"])?,
+        operate: Option<i64> = body.i64(&["operate"])?,
+    });
+    request!(InvitedRefreshRequest, OptionalObject, body {
+        invite_id: Option<String> = body.string(&["inviteId"])?,
+        invite_type: Option<String> = body.string_or_number(&["inviteType"])?,
+    });
+    request!(InviteRequest, OptionalObject, body {
+        invite_id: Option<String> = body.string(&["inviteId"])?,
+        invite_type: Option<String> = body.string_or_number(&["inviteType"])?,
+        to_uid: Option<String> = body.string(&["toUid"])?,
+    });
+    request!(InvitedSettingRequest, OptionalObject, body {
+        invite_id: Option<String> = body.string(&["inviteId"])?,
+        invite_type: Option<String> = body.string_or_number(&["inviteType"])?,
+        operate: Option<i64> = body.i64(&["operate"])?,
+    });
+    request!(GetMetaInfoListRequest, OptionalObject, body { from: Option<i64> = body.i64(&["from"])? });
+    request!(ListMailBoxRequest, OptionalObject, body {
+        mail_id_list: Option<Vec<i64>> = body.i64_list(&["mailIdList"])?,
+        sys_mail_id_list: Option<Vec<i64>> = body.i64_list(&["sysMailIdList"])?,
+        survey_mail_id_list: Option<Vec<String>> = body.string_list(&["surveyMailIdList"])?,
+    });
+    request!(ReceiveAllMailRequest, OptionalObject, body {
+        mail_id_list: Option<Vec<i64>> = body.i64_list(&["mailIdList"])?,
+        sys_mail_id_list: Option<Vec<i64>> = body.i64_list(&["sysMailIdList"])?,
+        survey_mail_id_list: Option<Vec<String>> = body.string_list(&["surveyMailIdList"])?,
+    });
+    request!(ReceiveMailRequest, OptionalObject, body {
+        mail_id: i64 = body.required_i64(&["mailId"])?,
+        mail_type: serde_json::Value = body.json(&["type"])?,
+    });
+    request!(RemoveAllRecievedMailRequest, OptionalObject, body {
+        mail_id_list: Option<Vec<i64>> = body.i64_list(&["mailIdList"])?,
+        sys_mail_id_list: Option<Vec<i64>> = body.i64_list(&["sysMailIdList"])?,
+        survey_mail_id_list: Option<Vec<String>> = body.string_list(&["surveyMailIdList"])?,
+    });
+    request!(MailCollectionGetListRequest, OptionalObject, _body {});
+    request!(MissionArchiveClaimNodeRewardRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+    });
+    request!(MissionArchiveClaimEntryRewardRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(Anniv7thGetRewardsRequest, StrictObject, body { ids: Vec<String> = body.required_string_list(&["ids"])? });
+    request!(Anniv7thReadClueRequest, StrictObject, body { id: String = body.required_string(&["id"])? });
+    request!(Anniv7thUnlockClueRequest, StrictObject, body { id: String = body.required_string(&["id"])? });
+    request!(GetRewardMedalRequest, OptionalObject, body {
+        medal_id: String = body.required_string(&["medalId"])?,
+        group: String = body.required_string(&["group"])?,
+    });
+    request!(MedalSetCustomDataRequest, OptionalObject, body {
+        index: Option<String> = body.string(&["index"])?,
+        data: serde_json::Value = body.json(&["data"])?,
+    });
+    request!(AutoConfirmMissionsRequest, OptionalObject, body { mission_type: String = body.required_string(&["type"])? });
+    request!(ConfirmMissionRequest, OptionalObject, body { mission_id: String = body.required_string(&["missionId"])? });
+    request!(ConfirmMissionGroupRequest, OptionalObject, body { mission_group_id: String = body.required_string(&["missionGroupId"])? });
+    request!(ConfirmMissionListRequest, OptionalObject, body { mission_ids: Option<Vec<String>> = body.string_list(&["missionIds"])? });
+    request!(TemplateActivityConfirmMissionRequest, OptionalObject, body {
+        mission_ids: Option<Vec<String>> = body.string_list(&["missionIds"])?,
+        mission_group_ids: Option<Vec<String>> = body.string_list(&["missionGroupIds"])?,
+    });
+    request!(ExchangeMissionRewardsRequest, OptionalObject, body {
+        target_rewards_id: String = body.required_string(&["targetRewardsId"])?,
+    });
+    request!(NpcAudioChangeLanRequest, OptionalObject, body {
+        id: String = body.required_string(&["id"])?,
+        voice_lan: String = body.required_string(&["voiceLan"])?,
+    });
+    request!(OnlineLoginoutRequest, StrictObject, body {
+        token: String = body.required_string(&["token"])?,
+        transition: i64 = body.required_i64(&["type"])?,
+    });
+    request!(OpenServerV3GetCheckInRewardRequest, JsonObject, body { index: Option<i64> = body.project_i64(&["index"]) });
+    request!(OpenServerV3GetMilestoneRewardRequest, JsonObject, body { levels: Option<Vec<i64>> = body.project_i64_list(&["levels"]) });
+    request!(PayConfirmOrderRequest, OptionalObject, body {
+        order_id: String = body.required_string(&["orderId"])?,
+        enter_ts: Option<i64> = body.i64(&["enterTs"])?,
+    });
+    request!(PayConfirmOrderAppstoreRequest, Lenient, _body {});
+    request!(PayConfirmOrderAppstoreNewRequest, Lenient, _body {});
+    request!(PayCreateOrderRequest, OptionalObject, body {
+        store_id: i64 = body.required_i64(&["storeId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        channel: Option<String> = body.string(&["channel"])?,
+        request_id: Option<String> = body.string(&["requestId"])?,
+    });
+    request!(PayCreateOrderAppstoreRequest, Lenient, _body {});
+    request!(PayCreateOrderV2Request, OptionalObject, body {
+        store_id: i64 = body.required_i64(&["storeId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        channel: Option<String> = body.string(&["channel"])?,
+        request_id: Option<String> = body.string(&["requestId"])?,
+    });
+    request!(PayGetUnconfirmedOrderIdListRequest, OptionalObject, _body {});
+    request!(PayPollUnconfirmedOrdersRequest, OptionalObject, _body {});
+    request!(PerformanceStoryRequest, OptionalObject, body { story_id: String = body.required_string(&["storyId"])? });
+    request!(ActArkhubReviewPixelArtRequest, StrictObject, body { items: serde_json::Value = body.required_json(&["items"])? });
+    request!(QuestBattleContinueRequest, StrictObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(DefaultFinishBattleRequest, OptionalObject, body {
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        complete_time: Option<i64> = body.i64(&["completeTime"])?,
+        is_cheat: Option<String> = body.string(&["isCheat"])?,
+    });
+    request!(DefaultStartBattleRequest, OptionalObject, body {
+        stage_id: Option<String> = body.string(&["stageId"])?,
+        use_practice_ticket: Option<bool> = body.bool(&["usePracticeTicket"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+        is_replay: Option<bool> = body.bool(&["isReplay"])?,
+        start_ts: Option<i64> = body.i64(&["startTs"])?,
+        pry: Option<i64> = body.i64(&["pry"])?,
+        battle_type: Option<i64> = body.i64(&["battleType"])?,
+        continuous: serde_json::Value = body.json(&["continuous"])?,
+        multiple: serde_json::Value = body.json(&["multiple"])?,
+        is_retro: Option<bool> = body.bool(&["isRetro"])?,
+        extra: serde_json::Value = body.json(&["extra"])?,
+    });
+    request!(SquadRenameRequest, StrictObject, body {
+        squad_id: Option<String> = body.string_or_number(&["squadId"])?,
+        name: String = crate::body::require_string("name", body.required_string(&["name"])?, true, Some(32usize))?,
+    });
+    request!(ConfirmSixStarRewardRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        reward_ids: Vec<String> = body.required_string_list(&["rewardIds"])?,
+    });
+    request!(EditStageSixStarTagRequest, StrictObject, body {
+        stage_id: String = body.required_string(&["stageId"])?,
+        selected: Vec<String> = body.required_string_list(&["selected"])?,
+    });
+    request!(SpecialStoryStageRewardRequest, OptionalObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(GetFriendAssistCharListRequest, OptionalObject, body {
+        profession: String = body.required_string(&["profession"])?,
+        ask_refresh: Option<bool> = body.bool(&["askRefresh"])?,
+        curr_squad_id: Option<String> = body.string(&["currSquadId"])?,
+    });
+    request!(LoadBattleReplayRequest, OptionalObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(GetMainlineCacheRequest, OptionalObject, _body {});
+    request!(ZoneRecordRewardRequest, OptionalObject, body { stage_id: Vec<String> = body.required_string_list(&["stageId"])? });
+    request!(SaveBattleReplayRequest, OptionalObject, body {
+        battle_id: String = body.required_string(&["battleId"])?,
+        battle_replay: String = body.required_string(&["battleReplay"])?,
+    });
+    request!(SquadFormationRequest, StrictObject, body {
+        squad_id: Option<String> = body.string_or_number(&["squadId"])?,
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+        change_skill: Option<bool> = body.bool(&["changeSkill"])?,
+    });
+    request!(HiddenStageUnlockRequest, OptionalObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(UnlockStageFog, StrictObject, body {
+        stage_id: String = crate::body::require_string("stageId", body.required_string(&["stageId"])?, true, None)?,
+    });
+    request!(RecalRuneBattleFinishRequest, OptionalObject, body { data: Option<String> = body.string(&["data"])? });
+    request!(RecalRuneBattleStartRequest, OptionalObject, body {
+        season_id: String = body.required_string(&["seasonId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        runes: Vec<String> = body.required_string_list(&["runes"])?,
+    });
+    request!(RecalRuneSeasonRewardRequest, OptionalObject, body {
+        season_id: String = body.required_string(&["seasonId"])?,
+        reward_type: i64 = body.required_i64(&["rewardType"])?,
+    });
+    request!(ReslockLockConsumableRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(ReslockLockInventoryRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(ReslockUnlockConsumableRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(ReslockUnlockInventoryRequest, OptionalObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(RetroGetPassRewardRequest, StrictObject, body {
+        retro_id: String = body.required_string(&["retroId"])?,
+        activity_id: String = body.required_string(&["activityId"])?,
+    });
+    request!(RetroTrailRewardRequest, OptionalObject, body {
+        retro_id: String = body.required_string(&["retroId"])?,
+        reward_id: String = body.required_string(&["rewardId"])?,
+    });
+    request!(RetroCarCompetitionFinishRequest, StrictObject, body {
+        retro_id: String = body.required_string(&["retroId"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+    });
+    request!(RetroCarCompetitionStartRequest, StrictObject, body {
+        retro_id: String = body.required_string(&["retroId"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        car: serde_json::Value = body.required_json(&["car"])?,
+    });
+    request!(RetroUnlockRetroBlockRequest, OptionalObject, body { retro_id: String = body.required_string(&["retroId"])? });
+    request!(Rlv2ActivateTicketRequest, OptionalObject, body { id: String = body.required_string(&["id"])? });
+    request!(RL04StartAlchemyRequest, StrictObject, body {
+        fragment_index: Option<Vec<String>> = body.string_list(&["fragmentIndex"])?,
+        leave: bool = body.required_bool(&["leave"])?,
+    });
+    request!(RL04ClaimAlchemyRewardRequest, StrictObject, body { index: i64 = body.required_i64(&["index"])? });
+    request!(RoguelikeBankWithdrawRequest, OptionalObject, body { count: Option<i64> = body.i64(&["count"])? });
+    request!(Rlv2FinishBattleRequest, OptionalObject, body {
+        battle_log: Option<String> = body.string(&["battleLog"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        rlv2_data: serde_json::Value = body.json(&["rlv2Data"])?,
+    });
+    request!(RoguelikeTopicBattlePassPurchaseRequest, StrictObject, body {
+        theme: String = body.required_string(&["theme"])?,
+        reward: String = body.required_string(&["reward"])?,
+        cost: i64 = body.required_i64(&["cost"])?,
+    });
+    request!(RoguelikeTopicBpGetRewardRequest, StrictObject, body {
+        theme: String = body.required_string(&["theme"])?,
+        rewards: Vec<String> = body.required_string_list(&["rewards"])?,
+    });
+    request!(RoguelikeShopBuyGoodsRequest, OptionalObject, body {
+        select: Vec<String> = body.required_string_list(&["select"])?,
+        leave: Option<i64> = body.i64(&["leave"])?,
+    });
+    request!(Rlv2SelectRewardRequest, OptionalObject, body {
+        index: i64 = body.required_i64(&["index"])?,
+        sub: i64 = body.required_i64(&["sub"])?,
+    });
+    request!(RoguelikeSelectInitialExploreToolRequest, OptionalObject, body { select: String = body.required_string(&["select"])? });
+    request!(RoguelikeSelectInitialRecruitSetRequest, OptionalObject, body { select: String = body.required_string(&["select"])? });
+    request!(RoguelikeSelectInitialRelicRequest, OptionalObject, body { select: String = body.required_string(&["select"])? });
+    request!(RoguelikeCloseTicketRequest, OptionalObject, body { id: String = body.required_string(&["id"])? });
+    request!(RoguelikeConfirmPredictRequest, OptionalObject, _body {});
+    request!(RoguelikeZoneRewardRequest, OptionalObject, body { item_type: String = body.required_string(&["itemType"])? });
+    request!(RoguelikeChangeCopperRequest, OptionalObject, body { index: Option<String> = body.string(&["index"])? });
+    request!(RoguelikeConfirmDrawCopperRequest, OptionalObject, _body {});
+    request!(RoguelikeGildRequest, OptionalObject, body {
+        choice: Option<String> = body.string(&["choice"])?,
+        leave: Option<bool> = body.bool(&["leave"])?,
+    });
+    request!(RoguelikeRedrawCopperRequest, OptionalObject, body {
+        freeze_indexes: Option<Vec<String>> = body.string_list(&["freezeIndexes"])?,
+    });
+    request!(RoguelikeTopicCreateGameRequest, OptionalObject, body {
+        theme: String = body.required_string(&["theme"])?,
+        mode: String = body.required_string(&["mode"])?,
+        mode_grade: i64 = body.required_i64(&["modeGrade"])?,
+        predefined_id: Option<String> = body.string(&["predefinedId"])?,
+        activity_id: Option<String> = body.string(&["activityId"])?,
+    });
+    request!(RoguelikeDiceChoiceRequest, OptionalObject, body { choice: String = body.required_string(&["choice"])? });
+    request!(RoguelikeExpeditionRequest, StrictObject, body {
+        choice: Option<String> = body.string(&["choice"])?,
+        leave: Option<bool> = body.bool(&["leave"])?,
+    });
+    request!(RoguelikeFinishRewardRequest, OptionalObject, _body {});
+    request!(RoguelikeFinishEventRequest, OptionalObject, _body {});
+    request!(RoguelikeExpedReturnRequest, OptionalObject, _body {});
+    request!(RoguelikeTopicGameSettleRequest, OptionalObject, _body {});
+    request!(RoguelikeGetTicketAssistListRequest, OptionalObject, body {
+        ticket_index: String = body.required_string(&["ticketIndex"])?,
+        profession: String = body.required_string(&["profession"])?,
+    });
+    request!(RoguelikeTopicGiveUpGameRequest, OptionalObject, _body {});
+    request!(RoguelikeEmptyStepRequest, OptionalObject, _body {});
+    request!(RoguelikeStepMoveToAndStartBattleRequest, OptionalObject, body {
+        route: Vec<String> = body.required_string_list(&["route"])?,
+        stage_id: String = body.required_string(&["stageId"])?,
+        squad: serde_json::Value = body.required_json(&["squad"])?,
+    });
+    request!(RoguelikeStepMoveToRequest, OptionalObject, body { route: Vec<String> = body.required_string_list(&["route"])? });
+    request!(RoguelikeReadStepZeroRequest, OptionalObject, _body {});
+    request!(RL04LoseFragmentRequest, StrictObject, body { fragment_index: String = body.required_string(&["fragmentIndex"])? });
+    request!(RoguelikeStartBattleRequest, OptionalObject, body {
+        to: serde_json::Value = body.json(&["to"])?,
+        stage_id: Option<String> = body.string(&["stageId"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+    });
+    request!(RoguelikeMoveToRequest, OptionalObject, body { to: serde_json::Value = body.required_json(&["to"])? });
+    request!(RoguelikeReadMissionTipRequest, OptionalObject, _body {});
+    request!(RoguelikeConfirmNodeMissionRequest, OptionalObject, _body {});
+    request!(RoguelikeGiveUpNodeMissionRequest, OptionalObject, _body {});
+    request!(RoguelikeTopicRefreshMissionRequest, StrictObject, body {
+        theme: String = body.required_string(&["theme"])?,
+        index: i64 = body.required_i64(&["index"])?,
+    });
+    request!(RoguelikeTopicUnlockBuffRequest, StrictObject, body {
+        theme: String = body.required_string(&["theme"])?,
+        buff: String = body.required_string(&["buff"])?,
+    });
+    request!(RoguelikeReadEndingChangeRequest, OptionalObject, _body {});
+    request!(RoguelikeRecruitAssistCharRequest, OptionalObject, body {
+        ticket_index: String = body.required_string(&["ticketIndex"])?,
+        profession: String = body.required_string(&["profession"])?,
+        assist_uid: String = body.required_string(&["assistUid"])?,
+        assist_char_id: String = body.required_string(&["assistCharId"])?,
+    });
+    request!(Rlv2RecruitCharRequest, OptionalObject, body {
+        ticket_index: String = body.required_string(&["ticketIndex"])?,
+        option_id: String = body.required_string(&["optionId"])?,
+    });
+    request!(RoguelikeRollNodeRequest, OptionalObject, body { node_index: String = body.required_string(&["nodeIndex"])? });
+    request!(RoguelikeSacrificeRequest, StrictObject, body {
+        choice: Option<String> = body.string(&["choice"])?,
+        leave: Option<bool> = body.bool(&["leave"])?,
+    });
+    request!(RoguelikeChangeVehicleRequest, StrictObject, body {
+        scrap_inst_id: Option<String> = body.string(&["scrapInstId"])?,
+        to_walk: bool = body.required_bool(&["toWalk"])?,
+    });
+    request!(RoguelikeSeedIdentifyRequest, StrictObject, body { count: i64 = body.required_i64(&["count"])? });
+    request!(RoguelikeDiscardScrapRequest, StrictObject, body { inst_id: String = body.required_string(&["instId"])? });
+    request!(RoguelikeSelectChoiceRequest, OptionalObject, body { choice: String = body.required_string(&["choice"])? });
+    request!(RoguelikePinTopicRequest, OptionalObject, body { id: Option<String> = body.required_nullable_string(&["id"])? });
+    request!(RL04SetFragmentCharRequest, StrictObject, body { troop_carry: Vec<String> = body.required_string_list(&["troopCarry"])? });
+    request!(RoguelikeShopActionRequest, OptionalObject, body {
+        buy: Option<Vec<String>> = body.string_list(&["buy"])?,
+        recycle: Option<Vec<String>> = body.string_list(&["recycle"])?,
+        leave: Option<i64> = body.i64(&["leave"])?,
+    });
+    request!(RoguelikeShopBattleRequest, OptionalObject, _body {});
+    request!(RoguelikeSpecialZoneLeaveRequest, OptionalObject, _body {});
+    request!(RoguelikeStashTicketRequest, OptionalObject, body { index: String = body.required_string(&["index"])? });
+    request!(RoguelikeUpgradeNodeRequest, StrictObject, body { node_type: String = body.required_string(&["nodeType"])? });
+    request!(RL04UseInspirationRequest, StrictObject, body { fragment_index: String = body.required_string(&["fragmentIndex"])? });
+    request!(RoguelikeStashedTicketUseRequest, OptionalObject, body { id: String = body.required_string(&["id"])? });
+    request!(RL03UseTotemRequest, StrictObject, body {
+        totem_index: Vec<String> = body.required_string_list(&["totemIndex"])?,
+        node_index: Option<Vec<String>> = body.string_list(&["nodeIndex"])?,
+    });
+    request!(RoguelikeActivateTicketRequest, OptionalObject, body { ticket_index: String = body.required_string(&["ticketIndex"])? });
+    request!(RoguelikeFinishBattleRequest, OptionalObject, body {
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.required_json(&["battleData"])?,
+        battle_log: Option<String> = body.string(&["battleLog"])?,
+    });
+    request!(RoguelikeBuyGoodsRequest, OptionalObject, body { select: Vec<String> = body.required_string_list(&["select"])? });
+    request!(RoguelikeSelectInitialRecruitRequest, OptionalObject, body { select: String = body.required_string(&["select"])? });
+    request!(RoguelikeSelectInitialChoiceRequest, OptionalObject, body { choice_id: String = body.required_string(&["choiceId"])? });
+    request!(RoguelikeFinishNodeRequest, OptionalObject, _body {});
+    request!(RoguelikeRecruitCharRequest, OptionalObject, body {
+        ticket_index: String = body.required_string(&["ticketIndex"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+    });
+    request!(RoguelikeSelectRewardRequest, OptionalObject, body { select: serde_json::Value = body.required_json(&["select"])? });
+    request!(RoguelikeUpgradeCharRequest, OptionalObject, body {
+        ticket_index: String = body.required_string(&["ticketIndex"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+    });
+    request!(RuneFinishBattleRequest, OptionalObject, body {
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        battle_log: Option<String> = body.string(&["battleLog"])?,
+    });
+    request!(RuneStartBattleRequest, OptionalObject, body {
+        use_practice_ticket: Option<bool> = body.bool(&["usePracticeTicket"])?,
+        stage_id: Option<String> = body.string(&["stageId"])?,
+        squad: serde_json::Value = body.json(&["squad"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+        is_replay: Option<bool> = body.bool(&["isReplay"])?,
+        start_ts: Option<i64> = body.i64(&["startTs"])?,
+        rune: Option<Vec<String>> = body.string_list(&["rune"])?,
+        is_practice: Option<bool> = body.bool(&["isPractice"])?,
+    });
+    request!(SandboxPermChangeTopicRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxPermPinTopicRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2AlchemyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        recipe_id: String = body.required_string(&["recipeId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV2BasementUpgradeRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2BattleFinishRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        sandbox_v2_data: serde_json::Value = body.required_json(&["sandboxV2Data"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(SandboxV2BattleStartRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        squad_idx: i64 = body.required_i64(&["squadIdx"])?,
+    });
+    request!(SandboxV2CraftRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+        auto_squad: serde_json::Value = body.json(&["autoSquad"])?,
+    });
+    request!(SandboxV2CookFoodRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        main: Option<Vec<String>> = body.string_list(&["main"])?,
+        sub: Option<Vec<String>> = body.string_list(&["sub"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV2CreateGameRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2DiscardApRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2DineRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        food_inst_id: String = body.required_string(&["foodInstId"])?,
+    });
+    request!(SandboxV2StartChallengeRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2EventChoiceRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        event_id: String = body.required_string(&["eventId"])?,
+        choice_id: String = body.required_string(&["choiceId"])?,
+    });
+    request!(SandboxV2ChallengeExitRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2CookDrinkRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        material: serde_json::Value = body.json(&["material"])?,
+        food: serde_json::Value = body.json(&["food"])?,
+    });
+    request!(SandboxV2GetChallengeRewardRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        reward_ids: Vec<String> = body.required_string_list(&["rewardIds"])?,
+    });
+    request!(SandboxV2GuideLoadRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2ConstructOperationRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        operation: serde_json::Value = body.required_json(&["operation"])?,
+        catched_animals: serde_json::Value = body.json(&["catchedAnimals"])?,
+    });
+    request!(SandboxV2ReadArchiveRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        day: i64 = body.required_i64(&["day"])?,
+    });
+    request!(SandboxV2MonthBattleStartRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        squad_idx: i64 = body.required_i64(&["squadIdx"])?,
+        month_rush_id: String = body.required_string(&["monthRushId"])?,
+    });
+    request!(SandboxV2NextDayRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2RacingBattleFinishRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        racing_data: serde_json::Value = body.required_json(&["racingData"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(SandboxV2RacingBattleStartRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+    });
+    request!(SandboxV2RacingLearnTalentRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+    });
+    request!(SandboxV2RacingRegisterRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+    });
+    request!(SandboxV2RacingReleaseRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        inst_ids: Vec<String> = body.required_string_list(&["instIds"])?,
+        tmp: bool = body.required_bool(&["tmp"])?,
+    });
+    request!(SandboxV2RacingSaveMarkRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        inst_id: String = body.required_string(&["instId"])?,
+        mark: bool = body.required_bool(&["mark"])?,
+    });
+    request!(SandboxV2RemoveSupplyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+    });
+    request!(SandboxV2RiftCloseRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2RiftCreateRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2RiftSetDifficultyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        difficulty: String = body.required_string(&["difficulty"])?,
+    });
+    request!(SandboxV2RiftSetTeamRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        team: String = body.required_string(&["team"])?,
+    });
+    request!(SandboxV2RiftSettleRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2SetSquadRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+        tools: Vec<String> = body.required_string_list(&["tools"])?,
+    });
+    request!(SandboxV2SetSupplyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        char_list: Vec<i64> = body.required_i64_list(&["charList"])?,
+    });
+    request!(SandboxV2ChallengeSettleRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2SettleDayRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2SettleGameRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2ShopBuyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV2ExpeditionRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        event_id: String = body.required_string(&["eventId"])?,
+        choice_id: String = body.required_string(&["choiceId"])?,
+        char_list: Vec<i64> = body.required_i64_list(&["charList"])?,
+    });
+    request!(SandboxV2ExploreModeRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        mode: i64 = body.required_i64(&["mode"])?,
+    });
+    request!(SandboxV2LoadArchiveRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV2ScienceUnlockRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        tech_id: String = body.required_string(&["techId"])?,
+    });
+    request!(SandboxV3BattleFinishRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        sandbox_v3_data: serde_json::Value = body.required_json(&["sandboxV3Data"])?,
+        data: String = body.required_string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+    });
+    request!(SandboxV3BattleStartRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3ChangeDefendRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        zone_id: String = body.required_string(&["zoneId"])?,
+        operate: i64 = body.required_i64(&["operate"])?,
+        chars: Option<Vec<i64>> = body.i64_list(&["chars"])?,
+    });
+    request!(SandboxV3ChooseBandRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        band_id: String = body.required_string(&["bandId"])?,
+    });
+    request!(SandboxV3CreateGameRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+        difficulty_id: Option<String> = body.string(&["difficultyId"])?,
+    });
+    request!(SandboxV3DayPassRecruitRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        own_char: serde_json::Value = body.json(&["ownChar"])?,
+        third_char: serde_json::Value = body.json(&["thirdChar"])?,
+    });
+    request!(SandboxV3EatFoodRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        cookbook: String = body.required_string(&["cookbook"])?,
+        sub: Option<Vec<String>> = body.string_list(&["sub"])?,
+    });
+    request!(SandboxV3EventChoiceRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        choice_id: String = body.required_string(&["choiceId"])?,
+        char_list: Option<Vec<i64>> = body.i64_list(&["charList"])?,
+    });
+    request!(SandboxV3GetDayPassRecruitListRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        refresh: bool = body.required_bool(&["refresh"])?,
+    });
+    request!(SandboxV3GiveUpGameRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3EnterBaseRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3BuildOut, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        operation: serde_json::Value = body.required_json(&["operation"])?,
+        catched_animals: serde_json::Value = body.required_json(&["catchedAnimals"])?,
+        derived_item: serde_json::Value = body.json(&["derivedItem"])?,
+        place_score: serde_json::Value = body.json(&["placeScore"])?,
+        npc_output: serde_json::Value = body.json(&["npcOutput"])?,
+    });
+    request!(SandboxV3BaseShopBuyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV3BaseShopSellRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV3HomeUpgradeRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3InitRecruitRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        own_chars: serde_json::Value = body.json(&["ownChars"])?,
+        assist_friend: serde_json::Value = body.json(&["assistFriend"])?,
+    });
+    request!(SandboxV3NextDayRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3HarvestRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3RefreshHarvestRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3SettleGameRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3ShopBuyRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        index: i64 = body.required_i64(&["index"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV3ShopBuyRecruitRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3ShopRefreshRequest, StrictObject, body { topic_id: String = body.required_string(&["topicId"])? });
+    request!(SandboxV3ShopSellRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        item_id: String = body.required_string(&["itemId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(SandboxV3SwitchModeRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        mode_id: String = body.required_string(&["modeId"])?,
+    });
+    request!(SandboxV3UnlockTechRequest, StrictObject, body {
+        topic_id: String = body.required_string(&["topicId"])?,
+        tech_id: String = body.required_string(&["techId"])?,
+    });
+    request!(SetFriendPrivateRequest, OptionalObject, body {
+        new_value: i64 = crate::body::require_i64_in("newValue", body.required_i64(&["newValue"])?, Some(0i64), Some(1i64))?,
+    });
+    request!(SetLowPowerRequest, OptionalObject, body {
+        new_value: i64 = crate::body::require_i64_in("newValue", body.required_i64(&["newValue"])?, Some(0i64), Some(1i64))?,
+    });
+    request!(ConfirmShareMissionRequest, OptionalObject, body { share_mission_id: String = body.required_string(&["shareMissionId"])? });
+    request!(BuyCashGoodRequest, OptionalObject, body { good_id: String = body.required_string(&["goodId"])? });
+    request!(BuyClassicGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuyEPGSGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuyExtraGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuildingBuyFurnitureGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        buy_count: i64 = body.required_i64(&["buyCount"])?,
+        cost_type: Option<String> = body.string(&["costType"])?,
+    });
+    request!(BuyFurnGroupRequest, OptionalObject, body {
+        group_id: Option<String> = body.string(&["groupId"])?,
+        goods: serde_json::Value = body.json(&["goods"])?,
+        cost_type: Option<String> = body.string(&["costType"])?,
+    });
+    request!(BuyGPGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        enter_ts: Option<i64> = body.i64(&["enterTs"])?,
+    });
+    request!(BuyGpGoodWithTicketRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        ticket_id: String = body.required_string(&["ticketId"])?,
+    });
+    request!(BuyBlindboxRequest, OptionalObject, body { good_id: String = body.required_string(&["goodId"])? });
+    request!(BuyHighGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuyLMTGSGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuyLowGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuyREPGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(BuySkinGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        is_special: serde_json::Value = body.json(&["isSpecial"])?,
+        enter_ts: Option<i64> = body.i64(&["enterTs"])?,
+    });
+    request!(BuySocialGoodRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        count: i64 = body.required_i64(&["count"])?,
+    });
+    request!(PlayerSyncParam, OptionalObject, _body {});
+    request!(DecomposeClassicPotentialItemRequest, OptionalObject, body {
+        char_inst_id_list: Vec<String> = body.required_string_list(&["charInstIdList"])?,
+    });
+    request!(DecomposePotentialItemRequest, OptionalObject, body {
+        char_inst_id_list: Vec<String> = body.required_string_list(&["charInstIdList"])?,
+    });
+    request!(GetCashGoodListRequest, OptionalObject, _body {});
+    request!(ShopCashGoodPurchaseRequest, OptionalObject, _body {});
+    request!(GetClassicGoodListRequest, OptionalObject, _body {});
+    request!(GetEPGSGoodListRequest, OptionalObject, _body {});
+    request!(GetExtraGoodListRequest, OptionalObject, _body {});
+    request!(GetFurniGoodListRequest, OptionalObject, _body {});
+    request!(GetGPGoodListRequest, OptionalObject, _body {});
+    request!(GetGoodPurchaseStateRequest, OptionalObject, body { good_id_map: serde_json::Value = body.json(&["goodIdMap"])? });
+    request!(GetHighGoodListRequest, OptionalObject, _body {});
+    request!(GetLMTGSGoodListRequest, OptionalObject, _body {});
+    request!(GetLowGoodListRequest, OptionalObject, _body {});
+    request!(GetREPGoodListRequest, OptionalObject, _body {});
+    request!(GetSkinGoodListRequest, OptionalObject, body { char_id_list: Option<Vec<String>> = body.string_list(&["charIdList"])? });
+    request!(GetSocialGoodListRequest, OptionalObject, _body {});
+    request!(GetVoucherSkinGoodListRequest, OptionalObject, _body {});
+    request!(VoucherSkinUseRequest, OptionalObject, body {
+        good_id: String = body.required_string(&["goodId"])?,
+        skin_id: Option<String> = body.string(&["skinId"])?,
+        item_id: Option<String> = body.string(&["itemId"])?,
+        inst_id: Option<i64> = body.i64(&["instId"])?,
+    });
+    request!(SiracusaMapAvgItemCardGainRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        task_id: String = body.required_string(&["taskId"])?,
+        item_card_id: String = body.required_string(&["itemCardId"])?,
+    });
+    request!(SiracusaMapAvgOptionSelectRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        task_id: String = body.required_string(&["taskId"])?,
+        option_id: String = body.required_string(&["optionId"])?,
+    });
+    request!(SiracusaMapAvgTaskFinishRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        task_id: String = body.required_string(&["taskId"])?,
+    });
+    request!(SiracusaMapCharCardSelectRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        card_id: Option<String> = body.required_nullable_string(&["cardId"])?,
+    });
+    request!(SiracusaMapOperaCommentLikeRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        opera_id: String = body.required_string(&["operaId"])?,
+        comment_id: String = body.required_string(&["commentId"])?,
+    });
+    request!(SiracusaTaskRingGainRewardRequest, StrictObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        task_ring_id: String = body.required_string(&["taskRingId"])?,
+    });
+    request!(DeleteFriendRequest, OptionalObject, body { friend_id: Option<String> = body.string(&["friendId", "id"])? });
+    request!(GetFriendAndRequestSendListRequest, OptionalObject, _body {});
+    request!(GetFriendListRequest, OptionalObject, body { id_list: Option<Vec<String>> = body.string_list(&["idList"])? });
+    request!(GetFriendRequestListRequest, OptionalObject, body { id_list: Option<Vec<String>> = body.string_list(&["idList"])? });
+    request!(GetNameCardWithStatusRequest, OptionalObject, body { uid: String = body.required_string(&["uid"])? });
+    request!(GetSortListInfoRequest, OptionalObject, body {
+        service_type: i64 = body.required_i64(&["type"])?,
+        sort_key_list: Option<Vec<String>> = body.string_list(&["sortKeyList"])?,
+        param: serde_json::Value = body.json(&["param"])?,
+    });
+    request!(ProcessFriendRequest, OptionalObject, body {
+        friend_id: String = body.required_string(&["friendId"])?,
+        action: i64 = body.required_i64(&["action"])?,
+    });
+    request!(ReceiveSocialPointRequest, OptionalObject, _body {});
+    request!(SearchPlayerRequest, OptionalObject, body { id_list: Option<Vec<String>> = body.string_list(&["idList"])? });
+    request!(SendFriendRequest, OptionalObject, body { friend_id: Option<String> = body.string(&["friendId"])? });
+    request!(SetAssistCharListRequest, OptionalObject, body {
+        assist_char_list: serde_json::Value = body.required_json(&["assistCharList"])?,
+    });
+    request!(SetCardShowMedalRequest, OptionalObject, body {
+        medal_board_list: serde_json::Value = body.json(&["medalBoardList"])?,
+        board_type: Option<String> = body.string(&["type"])?,
+        custom_index: Option<String> = body.string(&["customIndex"])?,
+        template_group: Option<String> = body.string(&["templateGroup"])?,
+    });
+    request!(SetFriendAliasRequest, OptionalObject, body {
+        friend_id: Option<String> = body.string(&["friendId"])?,
+        alias: Option<String> = body.string(&["alias"])?,
+    });
+    request!(SetStarFriendListRequest, OptionalObject, body { id_list: Option<Vec<String>> = body.string_list(&["idList"])? });
+    request!(FinishStoryRequest, OptionalObject, body { story_id: String = body.required_string(&["storyId"])? });
+    request!(MarkStoryAcceKnownRequest, OptionalObject, _body {});
+    request!(ReadStoryRequest, OptionalObject, body { story_id: String = body.required_string(&["storyId"])? });
+    request!(StoryReviewRewardRequest, OptionalObject, body { group_id: String = body.required_string(&["groupId"])? });
+    request!(StoryReviewGetTrialRewardRequest, OptionalObject, body {
+        group_id: String = body.required_string(&["groupId"])?,
+        reward_id_list: Vec<String> = body.required_string_list(&["rewardIdList"])?,
+    });
+    request!(UnlockReviewByCoinRequest, OptionalObject, body { story_id: String = body.required_string(&["storyId"])? });
+    request!(StartSurveyRequest, OptionalObject, body { survey_id: String = body.required_string(&["surveyId"])? });
+    request!(SetTemplateTrapRequest, OptionalObject, body {
+        trap_domain_id: Option<String> = body.string(&["trapDomainId"])?,
+        trap_squad: Option<Vec<String>> = body.string_list(&["trapSquad"])?,
+    });
+    request!(ClimbTowerBattleFinishRequest, OptionalObject, body { data: String = body.required_string(&["data"])? });
+    request!(ClimbTowerBattleStartRequest, OptionalObject, body { stage_id: String = body.required_string(&["stageId"])? });
+    request!(ClimbTowerRecruitSubGodCardRequest, OptionalObject, body {
+        sub_god_card_id: String = body.required_string(&["subGodCardId"])?,
+    });
+    request!(ClimbTowerCreateGameRequest, OptionalObject, body {
+        tower: String = body.required_string(&["tower"])?,
+        is_hard: Option<bool> = body.bool(&["isHard"])?,
+    });
+    request!(ClimbTowerInitSquadRequest, OptionalObject, body {
+        slots: serde_json::Value = body.required_json(&["slots"])?,
+        assist: serde_json::Value = body.json(&["assist"])?,
+    });
+    request!(ClimbTowerInitGameRequest, OptionalObject, body {
+        strategy: String = body.required_string(&["strategy"])?,
+        tactical: serde_json::Value = body.required_json(&["tactical"])?,
+    });
+    request!(ClimbTowerInitGodCardRequest, OptionalObject, body { god_card_id: String = body.required_string(&["godCardId"])? });
+    request!(ClimbTowerLayerFirstPassRewardRequest, OptionalObject, body {
+        tower: Option<String> = body.string(&["tower"])?,
+        layers: serde_json::Value = body.json(&["layers"])?,
+    });
+    request!(ClimbTowerHalftimeRecruitRequest, OptionalObject, body {
+        group_id: Option<String> = body.string(&["groupId"])?,
+        char_id: Option<String> = body.string(&["charId"])?,
+        give_up: Option<bool> = body.bool(&["giveUp"])?,
+    });
+    request!(ClimbTowerSeasonMissionAwardRequest, OptionalObject, body { mission_ids: serde_json::Value = body.json(&["missionIds"])? });
+    request!(ClimbTowerSettleGameRequest, OptionalObject, _body {});
+    request!(ClimbTowerSweepRequest, OptionalObject, body {
+        tower: Option<String> = body.string(&["tower"])?,
+        is_hard: Option<bool> = body.bool(&["isHard"])?,
+        item_id: Option<String> = body.string(&["itemId"])?,
+        inst_ids: serde_json::Value = body.json(&["instIds"])?,
+    });
+    request!(TrainingCampBattleFinishRequest, OptionalObject, body {
+        data: Option<String> = body.string(&["data"])?,
+        battle_data: serde_json::Value = body.json(&["battleData"])?,
+        is_cheat: Option<String> = body.string(&["isCheat"])?,
+        complete_time: Option<i64> = body.i64(&["completeTime"])?,
+    });
+    request!(TrainingCampStartBattleRequest, OptionalObject, body { stage_id: Option<String> = body.string(&["stageId"])? });
+    request!(SpecialOperatorBoardUnlockNodeRequest, StrictObject, body {
+        inst_id: String = body.required_string(&["instId"])?,
+        node_id: String = body.required_string(&["nodeId"])?,
+    });
+    request!(ChangePinnedSpecialOperatorRequest, StrictObject, body { inst_id: String = body.required_string_or_integer(&["instId"])? });
+    request!(UserAuthRequest, JsonObject, body { token: Option<String> = body.string(&["token"])? });
+    request!(UserAuthenticateIdentityRequest, JsonObject, body {
+        token: Option<String> = body.string(&["token"])?,
+        name: Option<String> = body.string(&["name"])?,
+        id_card_num: Option<String> = body.string(&["idCardNum"])?,
+        captcha: Option<String> = body.string(&["captcha"])?,
+    });
+    request!(BirthdaySettingRequest, JsonObject, body {
+        month: i64 = body.required_i64(&["month"])?,
+        day: i64 = body.required_i64(&["day"])?,
+    });
+    request!(BindNickNameRequest, JsonObject, body { nick_name: String = body.required_string(&["nickName"])? });
+    request!(BuyApRequest, JsonObject, _body {});
+    request!(ChangeAvatarRequest, JsonObject, body {
+        avatar_type: String = body.required_string(&["type"])?,
+        avatar_id: String = body.required_string(&["id"])?,
+    });
+    request!(UserChangePasswordRequest, JsonObject, body {
+        token: Option<String> = body.string(&["token"])?,
+        new_password: Option<String> = body.string(&["newPassword"])?,
+        phone_code: Option<String> = body.string(&["phoneCode"])?,
+    });
+    request!(UserChangePhoneRequest, JsonObject, body {
+        token: Option<String> = body.string(&["token"])?,
+        phone_code: Option<String> = body.string(&["phoneCode"])?,
+        new_phone: Option<String> = body.string(&["newPhone"])?,
+        new_phone_code: Option<String> = body.string(&["newPhoneCode"])?,
+    });
+    request!(UserChangePhoneCheckRequest, JsonObject, body { token: Option<String> = body.string(&["token"])? });
+    request!(ChangeResumeRequest, JsonObject, body { resume: String = body.required_string(&["resume"])? });
+    request!(ChangeSecretaryRequest, JsonObject, body {
+        char_inst_id: i64 = body.required_i64(&["charInstId"])?,
+        skin_id: String = body.required_string(&["skinId"])?,
+    });
+    request!(UserCheckIdCardRequest, JsonObject, body {
+        token: Option<String> = body.string(&["token"])?,
+        id_card_num: Option<String> = body.string(&["idCardNum"])?,
+    });
+    request!(CheckInRequest, JsonObject, _body {});
+    request!(ExchangeDiamondShardRequest, JsonObject, body { count: i64 = body.required_i64(&["count"])? });
+    request!(UserLoginRequest, JsonObject, body {
+        account: Option<String> = body.string(&["account"])?,
+        password: Option<String> = body.string(&["password"])?,
+        device_id: Option<String> = body.string(&["deviceId"])?,
+        platform: Option<String> = body.string_or_integer(&["platform"])?,
+        captcha: Option<String> = body.string(&["captcha"])?,
+    });
+    request!(UserLoginBySmsRequest, JsonObject, body {
+        account: Option<String> = body.string(&["account"])?,
+        sms_code: Option<String> = body.string(&["smsCode"])?,
+        device_id: Option<String> = body.string(&["deviceId"])?,
+        platform: Option<String> = body.string_or_integer(&["platform"])?,
+        captcha: Option<String> = body.string(&["captcha"])?,
+    });
+    request!(ReceiveTeamCollectionRewardRequest, JsonObject, body { reward_id: String = body.required_string(&["rewardId"])? });
+    request!(ReceiveLongTermCheckInRewardRequest, JsonObject, body { group_id: String = body.required_string(&["groupId"])? });
+    request!(UserRegisterRequest, JsonObject, body {
+        account: Option<String> = body.string(&["account"])?,
+        password: Option<String> = body.string(&["password"])?,
+        sms_code: Option<String> = body.string(&["smsCode"])?,
+        platform: Option<String> = body.string_or_integer(&["platform"])?,
+        device_id: Option<String> = body.string(&["deviceId"])?,
+        captcha: Option<String> = body.string(&["captcha"])?,
+    });
+    request!(UserSendSmsCodeRequest, JsonObject, body {
+        account: Option<String> = body.string(&["account"])?,
+        sms_type: Option<i64> = body.i64(&["type"])?,
+        captcha: Option<String> = body.string(&["captcha"])?,
+    });
+    request!(UserUpdateAgreementRequest, JsonObject, body { token: Option<String> = body.string(&["token"])? });
+    request!(UseItemRequest, JsonObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<String> = body.string_or_number(&["instId"])?,
+        count: i64 = body.required_i64(&["cnt", "count"])?,
+    });
+    request!(UseItemsRequest, JsonObject, body { items: serde_json::Value = body.required_json(&["items"])? });
+    request!(UseRenameCardRequest, JsonObject, body {
+        item_id: String = body.required_string(&["itemId"])?,
+        inst_id: Option<i64> = body.i64(&["instId"])?,
+        nick_name: String = body.required_string(&["nickName"])?,
+    });
+    request!(UserGuestLoginRequest, JsonObject, body {
+        device_id: Option<String> = body.string(&["deviceId"])?,
+        captcha: Option<String> = body.string(&["captcha"])?,
+    });
+    request!(VecBreakV2SeasonRecordRequest, OptionalObject, _body {});
 }
 
 pub mod response {
-    use crate::encode::{body, Part};
-
-    pub fn sync_push_message_body(now: i64, next: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("now", Part::I64(now)),
-            ("next", Part::I64(next)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn sync_status_body(ts: i64, result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("ts", Part::I64(ts)),
-            ("result", Part::Json(result)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act25side_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::OptionalJson(item_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act25side_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act25side_daily_refresh_body(token_delta: i64, reach_recv_max: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("tokenDelta", Part::I64(token_delta)),
-            ("reachRecvMax", Part::Bool(reach_recv_max)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act25side_finish_investigation_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act25side_harvest_body(items: &[u8], additional_items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("additionalItems", Part::Json(additional_items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act25side_investigate_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act29side_commit_melody_body(is_correct: bool, items: &[u8], last_major_npc: &[u8], try_times: i64, open_rare: bool, daily_answer: Option<&[u8]>, answer: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("isCorrect", Part::Bool(is_correct)),
-            ("items", Part::Json(items)),
-            ("lastMajorNPC", Part::Json(last_major_npc)),
-            ("tryTimes", Part::I64(try_times)),
-            ("openRare", Part::Bool(open_rare)),
-            ("dailyAnswer", Part::OptionalJson(daily_answer)),
-            ("answer", Part::OptionalJson(answer)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act29side_start_major_invest_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act29side_syncthesize_body(melody_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("melodyId", Part::Json(melody_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act36side_confirm_dex_nav_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_clear_flag_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_daily_mission_accept_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_daily_mission_cancel_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_daily_mission_commit_body(items: &[u8], prestige: &[u8], random: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("prestige", Part::Json(prestige)),
-            ("random", Part::Json(random)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_daily_mission_random_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_daily_mission_replace_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_long_mission_commit_body(items: &[u8], prestige: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("prestige", Part::Json(prestige)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act13side_long_mission_commit_batch_body(items: &[u8], prestige: &[u8], each: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("prestige", Part::Json(prestige)),
-            ("each", Part::Json(each)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act_dp_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], reward_pt: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("rewardPt", Part::I64(reward_pt)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act_dp_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_battle_finish_body(result: i64, gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], char_lv_up: &[u8], boss_state: i64, progress: i64, milestone_add: i64, items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("charLvUp", Part::Json(char_lv_up)),
-            ("bossState", Part::I64(boss_state)),
-            ("progress", Part::I64(progress)),
-            ("milestoneAdd", Part::I64(milestone_add)),
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_evolve_char_body(char_id: &[u8], current_evolve_phase: i64, item: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("charId", Part::Json(char_id)),
-            ("currentEvolvePhase", Part::I64(current_evolve_phase)),
-            ("item", Part::Json(item)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_harvest_body(milestone_add: i64, items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("milestoneAdd", Part::I64(milestone_add)),
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_recruit_direct_body(char_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("charId", Part::Json(char_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_recruit_normal_body(new_char: &[u8], old_char: &[u8], ticket_count: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("newChar", Part::Json(new_char)),
-            ("oldChar", Part::Json(old_char)),
-            ("ticketCount", Part::I64(ticket_count)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_refresh_product_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_replace_rate_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_set_assist_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_unlock_tech_body(items: &[u8], traps: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("traps", Part::Json(traps)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_upgrade_char_body(char_id: &[u8], current_lvl: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("charId", Part::Json(char_id)),
-            ("currentLvl", Part::I64(current_lvl)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn halfidle_upgrade_skill_body(char_id: &[u8], current_lvl: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("charId", Part::Json(char_id)),
-            ("currentLvl", Part::I64(current_lvl)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act24side_alchemy_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act24side_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, melding_rewards: &[u8], first_melding_rewards: &[u8], meal_melding_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::OptionalJson(item_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("meldingRewards", Part::Json(melding_rewards)),
-            ("firstMeldingRewards", Part::Json(first_melding_rewards)),
-            ("mealMeldingRewards", Part::Json(meal_melding_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act24side_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act24side_eat_body(status: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("status", Part::I64(status)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act24side_get_hunt_collect_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act24side_set_tool_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_inquire_purchase_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_inquire_sell_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_next_day_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_purchase_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_sale_settle_body(point_prev: i64, rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pointPrev", Part::I64(point_prev)),
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_sale_start_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act27side_sell_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act35side_process_body(score: i64, is_task_finished: bool, frames: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("score", Part::I64(score)),
-            ("isTaskFinished", Part::Bool(is_task_finished)),
-            ("frames", Part::Json(frames)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act35side_settle_body(challenge_id: &[u8], score: i64, old_round: i64, new_round: i64, point_stage: i64, point_round: i64, point_before: i64, point_after: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("challengeId", Part::Json(challenge_id)),
-            ("score", Part::I64(score)),
-            ("oldRound", Part::I64(old_round)),
-            ("newRound", Part::I64(new_round)),
-            ("pointStage", Part::I64(point_stage)),
-            ("pointRound", Part::I64(point_round)),
-            ("pointBefore", Part::I64(point_before)),
-            ("pointAfter", Part::I64(point_after)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act38side_complete_puzzle_body(reward_items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewardItems", Part::Json(reward_items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act38side_get_info_body(puzzle_data: &[u8], puzzle_info_map: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("puzzleData", Part::Json(puzzle_data)),
-            ("puzzleInfoMap", Part::Json(puzzle_info_map)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act38side_use_hint_body(solution: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("solution", Part::Json(solution)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42d0_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], stage_id: &[u8], rating_lv: i64, is_new: bool, milestone_got: i64, milestone_after: i64, buffs: &[u8], finish_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("stageId", Part::Json(stage_id)),
-            ("ratingLv", Part::I64(rating_lv)),
-            ("isNew", Part::Bool(is_new)),
-            ("milestoneGot", Part::I64(milestone_got)),
-            ("milestoneAfter", Part::I64(milestone_after)),
-            ("buffs", Part::Json(buffs)),
-            ("finishTs", Part::I64(finish_ts)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42d0_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42d0_challenge_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], stage_id: &[u8], progress: i64, is_new: bool, milestone_got: i64, milestone_after: i64, finish_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("stageId", Part::Json(stage_id)),
-            ("progress", Part::I64(progress)),
-            ("isNew", Part::Bool(is_new)),
-            ("milestoneGot", Part::I64(milestone_got)),
-            ("milestoneAfter", Part::I64(milestone_after)),
-            ("finishTs", Part::I64(finish_ts)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42d0_challenge_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42d0_recv_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42side_accept_task_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42side_confirm_task_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42side_get_daily_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act42side_get_daily_trusted_item_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act44side_next_state_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act44side_select_choice_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act44side_start_game_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act44side_use_insight_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act45side_confirm_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act45side_confirm_mail_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act46side_end_round_body(task_progressed: bool, combo: bool, before_task_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("taskProgressed", Part::Bool(task_progressed)),
-            ("combo", Part::Bool(combo)),
-            ("beforeTaskIdList", Part::Json(before_task_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act46side_mining_body(task_progressed: bool, combo: bool, before_task_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("taskProgressed", Part::Bool(task_progressed)),
-            ("combo", Part::Bool(combo)),
-            ("beforeTaskIdList", Part::Json(before_task_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act46side_move_body(task_progressed: bool, combo: bool, before_task_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("taskProgressed", Part::Bool(task_progressed)),
-            ("combo", Part::Bool(combo)),
-            ("beforeTaskIdList", Part::Json(before_task_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act46side_settle_game_body(stage_id: &[u8], resource: &[u8], score: i64, target: i64, is_high_score: bool, rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("stageId", Part::Json(stage_id)),
-            ("resource", Part::Json(resource)),
-            ("score", Part::I64(score)),
-            ("target", Part::I64(target)),
-            ("isHighScore", Part::Bool(is_high_score)),
-            ("rewards", Part::Json(rewards)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act46side_start_game_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act54side_get_final_reward_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act54side_reading_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act55side_settle_game_body(rewards: &[u8], score: i64, prev_state: i64, prev_score: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("score", Part::I64(score)),
-            ("prevState", Part::I64(prev_state)),
-            ("prevScore", Part::I64(prev_score)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn mainline_bp_reward_all_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn mainline_bp_reward_inf_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn mainline_bp_reward_milestone_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_arcade_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, prev_highest_score: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, unlock_badge_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("score", Part::I64(score)),
-            ("prevHighestScore", Part::I64(prev_highest_score)),
-            ("milestoneBefore", Part::I64(milestone_before)),
-            ("milestoneAdd", Part::I64(milestone_add)),
-            ("isMileStoneMax", Part::Bool(is_milestone_max)),
-            ("unlockBadgeList", Part::Json(unlock_badge_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_arcade_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_enter_hall_body(result: i64, endpoint: &[u8], port: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("endpoint", Part::Json(endpoint)),
-            ("port", Part::I64(port)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_get_friend_uid_list_body(friend_uid_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("friendUidList", Part::Json(friend_uid_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_get_pixel_art_body(pixel_arts: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pixelArts", Part::Json(pixel_arts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_report_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_save_pixel_art_body(pixel_art_id: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pixelArtId", Part::I64(pixel_art_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_set_secretary_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_set_squad_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_sync_info_body(arkhub_info: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("arkhubInfo", Part::Json(arkhub_info)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_buy_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_choose_band_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_choose_talent_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_freeze_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_get_friend_char_assist_list_body(assist_list: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("assistList", Part::Json(assist_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_refresh_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_remove_chess_pool_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_round_battle_finish_body(result: i64, round_complete_state: i64, our_side: &[u8], enemy_side: &[u8], message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("roundCompleteState", Part::I64(round_complete_state)),
-            ("ourSide", Part::Json(our_side)),
-            ("enemySide", Part::Json(enemy_side)),
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_round_battle_start_body(result: i64, battle_id: &[u8], message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_sale_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_set_chess_pool_assist_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_set_chess_pool_deploy_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_set_chess_pool_diy_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_settle_game_body(complete_state: i64, mode_id: &[u8], start_at: i64, finish_at: i64, rounds: i64, our_side: &[u8], enemy_side: &[u8], unlock_band: &[u8], on_stage_chars: &[u8], on_stage_equips: &[u8], normal: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("completeState", Part::I64(complete_state)),
-            ("modeId", Part::Json(mode_id)),
-            ("startAt", Part::I64(start_at)),
-            ("finishAt", Part::I64(finish_at)),
-            ("rounds", Part::I64(rounds)),
-            ("ourSide", Part::Json(our_side)),
-            ("enemySide", Part::Json(enemy_side)),
-            ("unlockBand", Part::Json(unlock_band)),
-            ("onStageChars", Part::Json(on_stage_chars)),
-            ("onStageEquips", Part::Json(on_stage_equips)),
-            ("normal", Part::Json(normal)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_start_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_sync_chess_pool_body(changed: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("changed", Part::Json(changed)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_update_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_use_spell_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_verify1_wear_equipment_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn auto_chess_quit_single_game_body(result: i64, battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleInfo", Part::Json(battle_info)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_season_report_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_season_sync_info_body(changed: &[u8], battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("changed", Part::Json(changed)),
-            ("battleInfo", Part::Json(battle_info)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn boss_rush_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, wave: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, token_add: i64, is_token_max: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("wave", Part::I64(wave)),
-            ("milestoneBefore", Part::I64(milestone_before)),
-            ("milestoneAdd", Part::I64(milestone_add)),
-            ("isMilestoneMax", Part::Bool(is_milestone_max)),
-            ("tokenAdd", Part::I64(token_add)),
-            ("isTokenMax", Part::Bool(is_token_max)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn boss_rush_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn boss_rush_relic_select_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn boss_rush_relic_upgrade_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_confirm_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_confirm_mission_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_create_team_body(result: i64, team: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_join_team_body(result: i64, team: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_multi_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, choice_cnt: &[u8], comment_id: &[u8], is_high_score: bool, rank_list: &[u8], daily_mission: &[u8], bp: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("choiceCnt", Part::Json(choice_cnt)),
-            ("commentId", Part::Json(comment_id)),
-            ("isHighScore", Part::Bool(is_high_score)),
-            ("rankList", Part::Json(rank_list)),
-            ("dailyMission", Part::Json(daily_mission)),
-            ("bp", Part::I64(bp)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_multi_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_query_match_body(result: i64, team: &[u8], info: Option<&[u8]>, player_cnt: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("info", Part::OptionalJson(info)),
-            ("playerCnt", Part::I64(player_cnt)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_single_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, choice_cnt: &[u8], comment_id: &[u8], is_high_score: bool, rank_list: &[u8], daily_mission: &[u8], bp: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("choiceCnt", Part::Json(choice_cnt)),
-            ("commentId", Part::Json(comment_id)),
-            ("isHighScore", Part::Bool(is_high_score)),
-            ("rankList", Part::Json(rank_list)),
-            ("dailyMission", Part::Json(daily_mission)),
-            ("bp", Part::I64(bp)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_single_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn enemy_duel_start_match_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn default_activity_exchange_shop_body(item: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("item", Part::Json(item)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_float_parade_raffle_body(awards: &[u8], zone_awards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("awards", Part::Json(awards)),
-            ("zoneAwards", Part::Json(zone_awards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], extra: Option<&[u8]>, enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
-            ("extra", Part::OptionalJson(extra)),
-            ("enemyScore", Part::I64(enemy_score)),
-            ("selfScore", Part::I64(self_score)),
-            ("isNewRecord", Part::Bool(is_new_record)),
-            ("milestoneBefore", Part::I64(milestone_before)),
-            ("milestoneAdd", Part::I64(milestone_add)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_football_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_get_collection_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn default_activity_shop_info_body(shop_list: &[u8]) -> Vec<u8> {
-        body(&[
-            ("shopList", Part::Json(shop_list)),
-        ])
-    }
-
-    pub fn activity_get_chain_log_in_final_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_get_chain_log_in_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_get_open_server_check_in_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::OptionalJson(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_final_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, basic_drop: i64, stage_key_drop_list: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::OptionalJson(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("basicDrop", Part::I64(basic_drop)),
-            ("stageKeyDropList", Part::Json(stage_key_drop_list)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_final_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_milestone_batch_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_refresh_squad_body(trim_defend: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("trimDefend", Part::Bool(trim_defend)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_set_defend_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn interlock_set_squad_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn multiplay_battle_finish_body(result: i64, is_friend: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("isFriend", Part::Bool(is_friend)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_battle_start_body(result: i64) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-        ])
-    }
-
-    pub fn multiplay_copy_squad_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_create_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_get_forbidden_status_body(frozen: i64, forbidden: i64, multiplayer_close: bool, multiplayer_match_close: bool, multiplayer_upload_log_close: bool) -> Vec<u8> {
-        body(&[
-            ("frozen", Part::I64(frozen)),
-            ("forbidden", Part::I64(forbidden)),
-            ("multiplayerClose", Part::Bool(multiplayer_close)),
-            ("multiplayerMatchClose", Part::Bool(multiplayer_match_close)),
-            ("multiplayerUploadLogClose", Part::Bool(multiplayer_upload_log_close)),
-        ])
-    }
-
-    pub fn multiplay_get_friend_team_list_body(list: &[u8]) -> Vec<u8> {
-        body(&[
-            ("list", Part::Json(list)),
-        ])
-    }
-
-    pub fn multiplay_join_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_upload_client_log_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_query_match_body(result: i64, team: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-        ])
-    }
-
-    pub fn multiplay_set_squad_name_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_squad_formation_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_start_match_body(result: i64, debug: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("debug", Part::OptionalJson(debug)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_battle_finish_body(data: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("data", Part::Json(data)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_create_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_get_info_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_guide_battle_finish_body(data: &[u8], result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("data", Part::Json(data)),
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_guide_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_join_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_query_match_body(result: i64, team: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-        ])
-    }
-
-    pub fn multiplay_verify2_report_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_set_squads_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_verify2_start_match_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_battle_finish_body(data: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("data", Part::Json(data)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_change_photo_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_change_title_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_commit_album_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_create_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_get_info_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_guide_battle_finish_body(data: &[u8], result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("data", Part::Json(data)),
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_guide_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_join_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_query_match_body(result: &[u8], team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("team", Part::Json(team)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_report_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_set_buff_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_set_squads_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_settle_like_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_start_match_body(result: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn multiplay_v3_unlock_buff_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn activity_recycle_charms_body(settles: &[u8], coin_got: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("settles", Part::Json(settles)),
-            ("coinGot", Part::Json(coin_got)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_reward_all_milestone_body(milestone_list: &[u8], items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("milestoneList", Part::Json(milestone_list)),
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_reward_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_create_game_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_finish_game_body(buff_token: i64, milestone_token: i64, unlock_relic_buff_token: i64, unlock_relic_milestone_token: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("buffToken", Part::I64(buff_token)),
-            ("milestoneToken", Part::I64(milestone_token)),
-            ("unlockRelicBuffToken", Part::I64(unlock_relic_buff_token)),
-            ("unlockRelicMilestoneToken", Part::I64(unlock_relic_milestone_token)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_give_up_game_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_milestone_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_milestone_reward_try_best_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_upgrade_out_buff_body(result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn team_quest_confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn team_quest_join_team_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn team_quest_leave_team_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn team_quest_refresh_info_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn activity_try_get_charm_first_reward_body(settles: &[u8], coin_got: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("settles", Part::Json(settles)),
-            ("coinGot", Part::Json(coin_got)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_competition_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, performance: i64, expression: i64, operation: i64, total: i64, level: &[u8], is_new: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("performance", Part::I64(performance)),
-            ("expression", Part::I64(expression)),
-            ("operation", Part::I64(operation)),
-            ("total", Part::I64(total)),
-            ("level", Part::Json(level)),
-            ("isNew", Part::Bool(is_new)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_competition_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_exhibition_car_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_judge_body(versus: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("versus", Part::Json(versus)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_pick_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_claim_packs_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_recycle_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act3d0_gacha_body(items: &[u8], unlock: &[u8], clues: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("unlock", Part::Json(unlock)),
-            ("clues", Part::Json(clues)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act3d0_get_gacha_info_body(info: &[u8]) -> Vec<u8> {
-        body(&[
-            ("info", Part::Json(info)),
-        ])
-    }
-
-    pub fn act3d0_get_milestone_reward_body(item: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("item", Part::Json(item)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act3d0_select_faction_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn story_collection_legacy_finish_story_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn story_collection_legacy_get_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn story_collection_legacy_unlock_story_body(story_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("storyId", Part::Json(story_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act5d0_get_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act5d1_buy_goods_body(item: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("item", Part::Json(item)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act5d1_buy_rune_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act5d1_get_goods_list_body(good_list: &[u8], progress_good_list: &[u8]) -> Vec<u8> {
-        body(&[
-            ("goodList", Part::Json(good_list)),
-            ("progressGoodList", Part::Json(progress_good_list)),
-        ])
-    }
-
-    pub fn act5d1_get_info_body(act_data: &[u8]) -> Vec<u8> {
-        body(&[
-            ("actData", Part::Json(act_data)),
-        ])
-    }
-
-    pub fn type_act9d0_read_news_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_original_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_original_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_original_set_defend_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("msBefore", Part::I64(ms_before)),
-            ("msAfter", Part::I64(ms_after)),
-            ("finTs", Part::I64(fin_ts)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_change_buff_list_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_defend_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("msBefore", Part::I64(ms_before)),
-            ("msAfter", Part::I64(ms_after)),
-            ("finTs", Part::I64(fin_ts)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_defend_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_set_defend_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act3_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], score: i64, in_rank: bool, score_item: &[u8], rank: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("score", Part::I64(score)),
-            ("inRank", Part::Bool(in_rank)),
-            ("scoreItem", Part::Json(score_item)),
-            ("rank", Part::Json(rank)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act3_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act4_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], live_id: &[u8], materials: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("liveId", Part::Json(live_id)),
-            ("materials", Part::Json(materials)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act4_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act4_live_settle_body(ending: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("ending", Part::Json(ending)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act4_recv_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act5_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], score: i64, is_high_score: bool, npc_result: &[u8], player_result: &[u8], reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("score", Part::I64(score)),
-            ("isHighScore", Part::Bool(is_high_score)),
-            ("npcResult", Part::Json(npc_result)),
-            ("playerResult", Part::Json(player_result)),
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act5_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act6_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], complete_state: i64, pass_sec: i64, new_record: bool, coin: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("completeState", Part::I64(complete_state)),
-            ("passSec", Part::I64(pass_sec)),
-            ("newRecord", Part::Bool(new_record)),
-            ("coin", Part::I64(coin)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act6_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act6_recv_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act7_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], complete_state: i64, unlocked_stages: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::Json(extra)),
-            ("completeState", Part::I64(complete_state)),
-            ("unlockedStages", Part::Json(unlocked_stages)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn april_fool_act7_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn ark_odc_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn ark_odc_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn ark_odc_trigger_interaction_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_buy_good_body(item_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("itemList", Part::Json(item_list)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_choose_skin_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_choose_skin_voice_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_create_team_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_finish_guide_battle_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_get_friend_char_assist_list_body(assist_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("assistList", Part::Json(assist_list)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_get_good_list_body(data: &[u8], next_sync_time: i64) -> Vec<u8> {
-        body(&[
-            ("data", Part::Json(data)),
-            ("nextSyncTime", Part::I64(next_sync_time)),
-        ])
-    }
-
-    pub fn auto_chess_get_scene_info_body(result: i64, scene_id: &[u8], address: &[u8], token: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("sceneId", Part::Json(scene_id)),
-            ("address", Part::Json(address)),
-            ("token", Part::Json(token)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_join_team_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_multi_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_multi_battle_start_body(result: i64, battle_id: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_query_match_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("team", Part::Json(team)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_quit_game_body(result: i64, battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleInfo", Part::Json(battle_info)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_recv_accumulative_prize_body(item_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("itemList", Part::Json(item_list)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_remove_chess_pool_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_set_chess_pool_assist_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_set_chess_pool_deploy_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_set_chess_pool_diy_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_settle_game_body(result: i64, game_settle_data: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("gameSettleData", Part::Json(game_settle_data)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_settle_like_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_start_guide_battle_body(result: i64, battle_id: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_start_match_body(result: i64, push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_chess_sync_info_body(changed: &[u8], diy_changed: &[u8], battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("changed", Part::Json(changed)),
-            ("diyChanged", Part::Json(diy_changed)),
-            ("battleInfo", Part::Json(battle_info)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn backflow_claim_body(result: i64, reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn backflow_v2_auto_get_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn backflow_v2_get_disposable_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn backflow_v2_get_mission_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn backflow_v2_get_point_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn backflow_v2_get_show_detail_body(result: i64, shop_info: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("shopInfo", Part::Json(shop_info)),
-        ])
-    }
-
-    pub fn backflow_v2_get_sign_in_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn accelerate_order_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn accelerate_solution_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn add_preset_queue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn assign_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn batch_change_work_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn batch_rest_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn boost_recycle_room_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn build_room_body(result: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::OptionalJson(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn buy_labor_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_bgm_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_diy_solution_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_manufacture_solution_body(change: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("change", Part::Bool(change)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_preset_name_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_sale_solution_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_strategy_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn clean_room_slot_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn complete_upgrade_room_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn complete_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_message_board_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_private_dorm_intimacy_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn degrade_room_body(payback: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("payback", Part::Json(payback)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delete_order_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delete_own_clue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delete_preset_queue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delete_receive_clue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delivery_batch_order_body(delivered: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("delivered", Part::Json(delivered)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delivery_order_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn edit_lock_queue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn edit_preset_queue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gain_all_intimacy_body(normal: i64, assist: i64, private_related: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("normal", Part::I64(normal)),
-            ("assist", Part::I64(assist)),
-            ("privateRelated", Part::I64(private_related)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn gain_assist_intimacy_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn gain_intimacy_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_assist_report_body(reports: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reports", Part::Json(reports)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_clue_box_body(clue_box: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("box", Part::Json(clue_box)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_clue_friend_list_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_daily_clue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_info_share_reward_body(list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("list", Part::Json(list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_info_share_visitors_num_body(num: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("num", Part::I64(num)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_meetingroom_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_message_board_content_body(this_week_visitors: &[u8], last_week_visitors: &[u8], today_visit: i64, weekly_visit: i64, last_week_visit: i64, last_week_sp_reward: i64, last_show_ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("thisWeekVisitors", Part::Json(this_week_visitors)),
-            ("lastWeekVisitors", Part::Json(last_week_visitors)),
-            ("todayVisit", Part::I64(today_visit)),
-            ("weeklyVisit", Part::I64(weekly_visit)),
-            ("lastWeekVisit", Part::I64(last_week_visit)),
-            ("lastWeekSpReward", Part::I64(last_week_sp_reward)),
-            ("lastShowTs", Part::I64(last_show_ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_others_message_board_content_body(this_week_visitors: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("thisWeekVisitors", Part::Json(this_week_visitors)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_recent_visitors_body(visitors: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("visitors", Part::Json(visitors)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_thumbnail_url_body(url: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("url", Part::Json(url)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn put_clue_to_the_board_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn put_clue_to_the_board_auto_body(count: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("count", Part::I64(count)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn receive_clue_to_stock_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn save_diy_preset_solution_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn send_clue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn send_clue_auto_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn send_emoji_body(next_ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("nextTs", Part::I64(next_ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_building_assist_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_private_dorm_owner_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn settle_manufacture_body(supplement: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("supplement", Part::I64(supplement)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn settle_recycle_room_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn settle_sale_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn start_info_share_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn building_sync_body(ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("ts", Part::I64(ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn take_clue_from_board_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_diy_level_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_room_body(result: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::OptionalJson(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_one_preset_queue_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn visit_building_body(snapshot: &[u8], visitor_list: &[u8], rewards: &[u8], notice: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("snapshot", Part::Json(snapshot)),
-            ("visitorList", Part::Json(visitor_list)),
-            ("rewards", Part::Json(rewards)),
-            ("notice", Part::I64(notice)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn workshop_decomposition_body(results: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("results", Part::Json(results)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn workshop_synthesis_body(results: &[u8], additional: &[u8], recover_cost: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("results", Part::Json(results)),
-            ("additional", Part::Json(additional)),
-            ("recoverCost", Part::I64(recover_cost)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn business_card_edit_name_card_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn business_card_get_other_player_name_card_body(name_card: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("nameCard", Part::Json(name_card)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn campaign_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], item_return: &[u8], override_rewards: &[u8], diamond_material_rewards: &[u8], current_fee_before: i64, current_fee_after: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
-            ("itemReturn", Part::Json(item_return)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("currentFeeBefore", Part::I64(current_fee_before)),
-            ("currentFeeAfter", Part::I64(current_fee_after)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn campaign_v2_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn battle_sweep_body(result: i64, ap_fail_return: i64, rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], diamond_material_rewards: &[u8], current_fee_before: i64, current_fee_after: i64, item_return: &[u8], override_rewards: &[u8], alert: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("currentFeeBefore", Part::I64(current_fee_before)),
-            ("currentFeeAfter", Part::I64(current_fee_after)),
-            ("itemReturn", Part::Json(item_return)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("alert", Part::Json(alert)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_break_reward_body(fee_add: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("feeAdd", Part::I64(fee_add)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_ex_mission_reward_body(fee_add: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("feeAdd", Part::I64(fee_add)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_battle_car_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn cg_add_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("cgList", Part::Json(cg_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn cg_get_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("cgList", Part::Json(cg_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn cg_remove_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("cgList", Part::Json(cg_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_mark_star_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_build_addon_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_build_addon_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_build_addon_story_unlock_body(rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn batch_set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn boost_potential_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_char_skin_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_char_template_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_skin_sp_state_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_build_complete_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn evolve_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn evolve_char_use_item_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_build_get_sp_char_mission_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn lock_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn sell_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_default_skill_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_equipment_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn unlock_equipment_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_char_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_char_level_max_use_item_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_equipment_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_skill_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_build_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn upgrade_specialized_skill_use_item_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_rotation_create_preset_body(inst_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("instId", Part::Json(inst_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_rotation_delete_preset_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_rotation_set_current_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_rotation_set_preset_random_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn char_rotation_update_preset_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn charm_set_squad_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_battle_finish_body(result: i64, score: i64, update_info: &[u8], ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("score", Part::I64(score)),
-            ("updateInfo", Part::Json(update_info)),
-            ("ts", Part::I64(ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_battle_start_body(result: i64, battle_id: &[u8], sign: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("sign", Part::Json(sign)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_buy_goods_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_challenge_reward_all_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_challenge_reward_point_body(point: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("point", Part::I64(point)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_challenge_reward_task_body(task_id: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("taskId", Part::Json(task_id)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_get_all_items_body(items: &[u8], shop: &[u8], boxes: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("shop", Part::Json(shop)),
-            ("box", Part::Json(boxes)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_get_good_list_body(permanent: &[u8], season: &[u8], progress_good_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("permanent", Part::Json(permanent)),
-            ("season", Part::Json(season)),
-            ("progressGoodList", Part::Json(progress_good_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_get_info_body(ts: i64, data: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("ts", Part::I64(ts)),
-            ("data", Part::Json(data)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_unlock_map_rank_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_unlock_rune_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_battle_finish_body(result: i64, map_id: &[u8], rune_ids: &[u8], is_new_record: bool, score_record: &[u8], score_current: &[u8], rune_count: &[u8], comment_new: &[u8], comment_old: &[u8], ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("mapId", Part::Json(map_id)),
-            ("runeIds", Part::Json(rune_ids)),
-            ("isNewRecord", Part::Bool(is_new_record)),
-            ("scoreRecord", Part::Json(score_record)),
-            ("scoreCurrent", Part::Json(score_current)),
-            ("runeCount", Part::Json(rune_count)),
-            ("commentNew", Part::Json(comment_new)),
-            ("commentOld", Part::Json(comment_old)),
-            ("ts", Part::I64(ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_buy_good_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_confirm_missions_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_get_good_list_body(permanent: &[u8], season: &[u8], progress_good_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("permanent", Part::Json(permanent)),
-            ("season", Part::Json(season)),
-            ("progressGoodList", Part::Json(progress_good_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_get_info_body(ts: i64, info: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("ts", Part::I64(ts)),
-            ("info", Part::Json(info)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn crisis_v2_get_snapshot_body(simple_data: &[u8], detail_data: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("simple", Part::Json(simple_data)),
-            ("detail", Part::Json(detail_data)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn deep_sea_treasure_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_char_gacha_voucher_body(char_get: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("charGet", Part::Json(char_get)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_full_potential_item_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_material_voucher_body(item_get: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("itemGet", Part::Json(item_get)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_option_voucher_body(item_get: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("itemGet", Part::Json(item_get)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn voucher_gacha_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_single_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_all_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_pass_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_give_up_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_event_body(success: bool, abilities_delta: &[u8], choice_chose: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("success", Part::Bool(success)),
-            ("abilitiesDelta", Part::Json(abilities_delta)),
-            ("choiceChose", Part::Json(choice_chose)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_init_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_target_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_explore_settle_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn firework_change_animal_body(animal: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("animal", Part::Json(animal)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn firework_save_plate_slots_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn advanced_gacha_body(result: i64, char_get: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("charGet", Part::Json(char_get)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn boost_normal_gacha_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn buy_recruit_slot_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn cancel_normal_gacha_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn choose_pool_up_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn finish_normal_gacha_body(result: i64, char_get: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("charGet", Part::Json(char_get)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_free_char_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_pool_detail_body(detail_info: &[u8], gacha_obj_group_type: i64, has_rate_up: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("detailInfo", Part::Json(detail_info)),
-            ("gachaObjGroupType", Part::I64(gacha_obj_group_type)),
-            ("hasRateUp", Part::Bool(has_rate_up)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn normal_gacha_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn refresh_tags_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn sync_normal_gacha_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn ten_advanced_gacha_body(result: i64, gacha_result_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("gachaResultList", Part::Json(gacha_result_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gallery_change_magazine_squad_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gallery_get_collection_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gallery_get_first_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gallery_get_thumbnail_url_body(url: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("url", Part::Json(url)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gallery_save_diy_magazine_v1_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn gallery_save_diy_magazine_v2_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn home_theme_change_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn invite_process_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn invite_refresh_list_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn invite_send_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn invite_switch_accept_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn list_mail_box_body(mail_list: &[u8], survey_mail_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("mailList", Part::Json(mail_list)),
-            ("surveyMailList", Part::Json(survey_mail_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn receive_all_mail_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn receive_mail_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn remove_all_received_mail_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_archive_claim_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn fifth_anniv_archive_enter_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn mainline_clue_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn mainline_clue_read_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn mainline_clue_unlock_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn medal_reward_medal_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn medal_set_custom_data_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_mission_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_mission_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_multi_group_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn exchange_mission_rewards_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn npc_audio_change_lan_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn pay_confirm_order_body(result: i64, good_id: &[u8], receive_items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("goodId", Part::Json(good_id)),
-            ("receiveItems", Part::Json(receive_items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn pay_confirm_order_appstore_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn pay_confirm_order_appstore_new_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn pay_create_order_body(result: i64, order_id: &[u8], extension: &[u8], order_id_list: &[u8], alert_minor: bool, err_msg: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("orderId", Part::Json(order_id)),
-            ("extension", Part::Json(extension)),
-            ("orderIdList", Part::Json(order_id_list)),
-            ("alertMinor", Part::Bool(alert_minor)),
-            ("errMsg", Part::Json(err_msg)),
-        ])
-    }
-
-    pub fn pay_create_order_appstore_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn pay_create_order_v2_body(result: i64, order_id: &[u8], sign_params: &[u8], order_id_list: &[u8], alert_minor: i64, err_msg: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("orderId", Part::Json(order_id)),
-            ("signParams", Part::Json(sign_params)),
-            ("orderIdList", Part::Json(order_id_list)),
-            ("alertMinor", Part::I64(alert_minor)),
-            ("errMsg", Part::Json(err_msg)),
-        ])
-    }
-
-    pub fn pay_get_unconfirmed_order_id_list_body(order_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("orderIdList", Part::Json(order_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn pay_poll_unconfirmed_orders_body(order_list: &[u8]) -> Vec<u8> {
-        body(&[
-            ("orderList", Part::Json(order_list)),
-        ])
-    }
-
-    pub fn performance_story_start_story_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn arkhub_review_pixel_art_body(code: i64, message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("code", Part::I64(code)),
-            ("message", Part::Json(message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_battle_continue_body(result: i64, battle_id: &[u8], ap_fail_return: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, extra: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::OptionalJson(item_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("extra", Part::OptionalJson(extra)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_change_squad_name_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_confirm_six_star_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_edit_stage_six_star_tag_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_finish_story_stage_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_get_assist_list_body(allow_ask_ts: &[u8], assist_list: &[u8], star_friend_assist_list: &[u8]) -> Vec<u8> {
-        body(&[
-            ("allowAskTs", Part::Json(allow_ask_ts)),
-            ("assistList", Part::Json(assist_list)),
-            ("starFriendAssistList", Part::Json(star_friend_assist_list)),
-        ])
-    }
-
-    pub fn quest_get_battle_replay_body(battle_replay: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("battleReplay", Part::Json(battle_replay)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_get_cow_level_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_get_mainline_cache_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_get_mainline_record_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_save_battle_replay_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_squad_formation_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_unlock_hide_stage_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn quest_unlock_stage_fog_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn recal_rune_battle_finish_body(season_id: &[u8], stage_id: &[u8], state: i64, score: i64, new_record: bool, runes: &[u8], hp: i64, ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("seasonId", Part::Json(season_id)),
-            ("stageId", Part::Json(stage_id)),
-            ("state", Part::I64(state)),
-            ("score", Part::I64(score)),
-            ("newRecord", Part::Bool(new_record)),
-            ("runes", Part::Json(runes)),
-            ("hp", Part::I64(hp)),
-            ("ts", Part::I64(ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn recal_rune_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn recal_rune_gain_season_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn reslock_lock_consumable_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn reslock_lock_inventory_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn reslock_unlock_consumable_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn reslock_unlock_inventory_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn retro_pass_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn retro_trail_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_retro_competition_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, performance: i64, expression: i64, operation: i64, total: i64, level: &[u8], is_new: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("expScale", Part::Json(exp_scale)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("overrideRewards", Part::Json(override_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("extra", Part::OptionalJson(extra)),
-            ("performance", Part::I64(performance)),
-            ("expression", Part::I64(expression)),
-            ("operation", Part::I64(operation)),
-            ("total", Part::I64(total)),
-            ("level", Part::Json(level)),
-            ("isNew", Part::Bool(is_new)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act20side_retro_competition_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn retro_unlock_block_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_active_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_alchemy_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_alchemy_reward_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_bank_put_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_bank_withdraw_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_battle_finish_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_purchase_levels_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_claim_samples_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_buy_goods_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_choose_battle_reward_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_choose_initial_explore_tool_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_choose_initial_recruit_set_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_choose_initial_relic_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_close_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_confirm_predict_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_confirm_trader_return_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_confirm_zone_reward_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_copper_change_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_copper_confirm_draw_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_copper_gild_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_copper_redraw_body(push_message: Option<&[u8]>, copper: &[u8], divine_event_id: &[u8], hit_reason: &[u8], exchange_info: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("copper", Part::Json(copper)),
-            ("divineEventId", Part::Json(divine_event_id)),
-            ("hitReason", Part::Json(hit_reason)),
-            ("exchangeInfo", Part::Json(exchange_info)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_create_game_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_dice_choice_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_expedition_choice_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn rlv2_finish_battle_reward_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_finish_event_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_confirm_expedition_return_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_game_settle_body(game: &[u8], outer: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("game", Part::Json(game)),
-            ("outer", Part::Json(outer)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn rlv2_get_ticket_assist_list_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_give_up_game_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_grid_zone_empty_step_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn rlv2_grid_zone_move_and_battle_start_body(push_message: &[u8], result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("isApProtect", Part::Bool(is_ap_protect)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_grid_zone_move_to_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_grid_zone_read_step_zero_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn rlv2_leave_shop_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_lose_fragment_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_move_and_battle_start_body(push_message: Option<&[u8]>, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("battleId", Part::Json(battle_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_move_to_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_node_mission_close_tip_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_node_mission_confirm_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_node_mission_give_up_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_refresh_month_mission_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_unlock_buff_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_read_ending_change_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_recruit_assist_char_body(chars: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("chars", Part::Json(chars)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn rlv2_recruit_char_body(chars: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("chars", Part::Json(chars)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn rlv2_refresh_shop_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_reroll_node_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_sacrifice_choice_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_scrap_change_vehicle_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_scrap_identify_body(scrap: &[u8], legacy: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("scrap", Part::Json(scrap)),
-            ("legacy", Part::Json(legacy)),
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_scrap_lose_scrap_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_select_choice_body(push_message: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_set_pinned_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_set_troop_carry_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_shop_action_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::Json(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_shop_battle_start_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_special_zone_leave_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_stash_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_upgrade_node_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_use_inspiration_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_use_stashed_ticket_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rlv2_use_totem_body(node_index: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("nodeIndex", Part::Json(node_index)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn act12d6_activate_ticket_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_battle_end_body(result: i64, ap_fail_return: i64, rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_battle_start_body(result: i64, battle_id: &[u8], chest_enemy: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("chestEnemy", Part::I64(chest_enemy)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_buy_goods_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_choose_initial_recruit_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_choose_initial_relic_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_choose_initial_scene_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_finish_node_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_move_to_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_recruit_char_body(chars: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("chars", Part::Json(chars)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_select_choice_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_select_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn act12d6_upgrade_char_body(chars: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("chars", Part::Json(chars)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rune_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, from: i64, to: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("itemReturn", Part::Json(item_return)),
-            ("rewards", Part::Json(rewards)),
-            ("unusualRewards", Part::Json(unusual_rewards)),
-            ("additionalRewards", Part::Json(additional_rewards)),
-            ("furnitureRewards", Part::Json(furniture_rewards)),
-            ("goldScale", Part::Json(gold_scale)),
-            ("expScale", Part::Json(exp_scale)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("unlockStages", Part::Json(unlock_stages)),
-            ("pryResult", Part::Json(pry_result)),
-            ("alert", Part::Json(alert)),
-            ("suggestFriend", Part::Bool(suggest_friend)),
-            ("score", Part::I64(score)),
-            ("from", Part::I64(from)),
-            ("to", Part::I64(to)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn rune_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn sandbox_v2_change_topic_body(result: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::OptionalJson(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_pin_topic_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_alchemy_body(item: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("item", Part::OptionalJson(item)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_base_upgrade_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_battle_finish_body(result: Option<&[u8]>, success: Option<&[u8]>, is_enemy_rush: Option<&[u8]>, enemy_rush_count: Option<&[u8]>, rewards: Option<&[u8]>, random_rewards: Option<&[u8]>, cost_items: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::OptionalJson(result)),
-            ("success", Part::OptionalJson(success)),
-            ("isEnemyRush", Part::OptionalJson(is_enemy_rush)),
-            ("enemyRushCount", Part::OptionalJson(enemy_rush_count)),
-            ("rewards", Part::OptionalJson(rewards)),
-            ("randomRewards", Part::OptionalJson(random_rewards)),
-            ("costItems", Part::OptionalJson(cost_items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_battle_start_body(battle_id: Option<&[u8]>, result: Option<&[u8]>, is_enemy_rush: Option<&[u8]>, extra_runes: Option<&[u8]>, lure_insect: Option<&[u8]>, shiny_animals: Option<&[u8]>, shiny_uni_enemy: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("battleId", Part::OptionalJson(battle_id)),
-            ("result", Part::OptionalJson(result)),
-            ("isEnemyRush", Part::OptionalJson(is_enemy_rush)),
-            ("extraRunes", Part::OptionalJson(extra_runes)),
-            ("lureInsect", Part::OptionalJson(lure_insect)),
-            ("shinyAnimals", Part::OptionalJson(shiny_animals)),
-            ("shinyUniEnemy", Part::OptionalJson(shiny_uni_enemy)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_build_body(item: Option<&[u8]>, to_squad: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("item", Part::OptionalJson(item)),
-            ("toSquad", Part::OptionalJson(to_squad)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_cook_body(inst_id: Option<&[u8]>, food: Option<&[u8]>, new_book: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("instId", Part::OptionalJson(inst_id)),
-            ("food", Part::OptionalJson(food)),
-            ("newBook", Part::OptionalJson(new_book)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_create_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_discard_ap_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_eat_food_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_enter_challenge_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_event_choice_body(success: Option<&[u8]>, items: Option<&[u8]>, finish: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("success", Part::OptionalJson(success)),
-            ("items", Part::OptionalJson(items)),
-            ("finish", Part::OptionalJson(finish)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_exit_challenge_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_extract_body(item: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("item", Part::OptionalJson(item)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_get_challenge_reward_body(items: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::OptionalJson(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_guide_load_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_home_build_save_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_load_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_month_battle_finish_body(result: Option<&[u8]>, success: Option<&[u8]>, enemy_rush_count: Option<&[u8]>, first_pass: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::OptionalJson(result)),
-            ("success", Part::OptionalJson(success)),
-            ("enemyRushCount", Part::OptionalJson(enemy_rush_count)),
-            ("firstPass", Part::OptionalJson(first_pass)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_month_battle_start_body(battle_id: Option<&[u8]>, result: Option<&[u8]>, extra_runes: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("battleId", Part::OptionalJson(battle_id)),
-            ("result", Part::OptionalJson(result)),
-            ("extraRunes", Part::OptionalJson(extra_runes)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_next_day_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_racing_battle_finish_body(result: Option<&[u8]>, give_up: Option<&[u8]>, my_racer: Option<&[u8]>, my_medal_id: Option<&[u8]>, rank_list: Option<&[u8]>, is_new_best: Option<&[u8]>, best_time: Option<&[u8]>, rewards: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::OptionalJson(result)),
-            ("giveUp", Part::OptionalJson(give_up)),
-            ("myRacer", Part::OptionalJson(my_racer)),
-            ("myMedalId", Part::OptionalJson(my_medal_id)),
-            ("rankList", Part::OptionalJson(rank_list)),
-            ("isNewBest", Part::OptionalJson(is_new_best)),
-            ("bestTime", Part::OptionalJson(best_time)),
-            ("rewards", Part::OptionalJson(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_racing_battle_start_body(battle_id: Option<&[u8]>, result: Option<&[u8]>, my_racer: Option<&[u8]>, racers: Option<&[u8]>, extra_runes: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("battleId", Part::OptionalJson(battle_id)),
-            ("result", Part::OptionalJson(result)),
-            ("myRacer", Part::OptionalJson(my_racer)),
-            ("racers", Part::OptionalJson(racers)),
-            ("extraRunes", Part::OptionalJson(extra_runes)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_racing_learn_talent_body(inst_id: Option<&[u8]>, talent: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("instId", Part::OptionalJson(inst_id)),
-            ("talent", Part::OptionalJson(talent)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_racing_register_body(name: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("name", Part::OptionalJson(name)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_racing_release_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_racing_save_mark_body(inst_id: Option<&[u8]>, mark: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("instId", Part::OptionalJson(inst_id)),
-            ("mark", Part::OptionalJson(mark)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_remove_supply_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_rift_close_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_rift_create_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_rift_set_difficulty_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_rift_set_team_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_rift_settle_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_set_squad_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_set_supply_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_settle_challenge_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_settle_day_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_settle_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_shop_buy_body(item: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("item", Part::OptionalJson(item)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_start_mission_body(finish: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("finish", Part::OptionalJson(finish)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_switch_mode_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_to_load_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v2_unlock_tech_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_battle_finish_body(result: i64, ap_fail_return: Option<&[u8]>, item_return: Option<&[u8]>, rewards: Option<&[u8]>, unusual_rewards: Option<&[u8]>, override_rewards: Option<&[u8]>, additional_rewards: Option<&[u8]>, diamond_material_rewards: Option<&[u8]>, furniture_rewards: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("apFailReturn", Part::OptionalJson(ap_fail_return)),
-            ("itemReturn", Part::OptionalJson(item_return)),
-            ("rewards", Part::OptionalJson(rewards)),
-            ("unusualRewards", Part::OptionalJson(unusual_rewards)),
-            ("overrideRewards", Part::OptionalJson(override_rewards)),
-            ("additionalRewards", Part::OptionalJson(additional_rewards)),
-            ("diamondMaterialRewards", Part::OptionalJson(diamond_material_rewards)),
-            ("furnitureRewards", Part::OptionalJson(furniture_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_battle_start_body(result: i64, battle_id: &[u8], battle_shop_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("battleShopId", Part::Json(battle_shop_id)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_change_defend_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_choose_band_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_create_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_daily_recruit_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_eat_food_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_event_choice_body(items: &[u8], finish: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("finish", Part::Bool(finish)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_get_daily_recruit_list_body(sub_profession_list: &[u8], temp_char_list: &[u8], rookie_char_list: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("subProfessionList", Part::Json(sub_profession_list)),
-            ("tempCharList", Part::Json(temp_char_list)),
-            ("rookieCharList", Part::Json(rookie_char_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_give_up_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_home_enter_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_home_save_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_home_shop_buy_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_home_shop_sell_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_home_upgrade_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_init_recruit_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_next_day_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_production_harvest_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_production_refresh_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_settle_game_body(score: &[u8], reward: &[u8], detail: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("score", Part::Json(score)),
-            ("reward", Part::Json(reward)),
-            ("detail", Part::Json(detail)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_shop_buy_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_shop_buy_recruit_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_shop_refresh_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_shop_sell_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_switch_mode_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn sandbox_v3_unlock_tech_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn set_friend_private_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_low_power_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn confirm_share_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_cash_good_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_classic_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_epgs_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_extra_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_furni_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_furni_group_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_gp_good_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_gp_good_with_ticket_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_gacha_skin_good_body(skin_id: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("skinId", Part::Json(skin_id)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_high_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_lmtgs_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_low_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_rep_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_skin_good_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_buy_social_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_decompose_classic_potential_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_decompose_potential_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn shop_use_voucher_skin_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn siracusa_map_avg_item_card_gain_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn siracusa_map_avg_option_select_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn siracusa_map_avg_task_finish_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn siracusa_map_card_select_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn siracusa_map_opera_comment_like_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn siracusa_map_task_ring_gain_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn delete_friend_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_friend_and_request_send_list_body(friends_list: &[u8], request_send_id_list: &[u8]) -> Vec<u8> {
-        body(&[
-            ("friendsList", Part::Json(friends_list)),
-            ("requestSendIdList", Part::Json(request_send_id_list)),
-        ])
-    }
-
-    pub fn get_friend_list_body(friends: &[u8], friend_alias: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("friends", Part::Json(friends)),
-            ("friendAlias", Part::Json(friend_alias)),
-            ("resultIdList", Part::Json(result_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_friend_request_list_body(request_list: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("requestList", Part::Json(request_list)),
-            ("resultIdList", Part::Json(result_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_name_card_with_status_body(friend_status: i64, name_card: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("friendStatus", Part::I64(friend_status)),
-            ("nameCard", Part::Json(name_card)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn get_sort_list_info_body(result: &[u8], star_friend_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("starFriendList", Part::Json(star_friend_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn process_friend_request_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn receive_social_point_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn search_player_body(players: &[u8], friend_status_list: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("players", Part::Json(players)),
-            ("friendStatusList", Part::Json(friend_status_list)),
-            ("resultIdList", Part::Json(result_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn send_friend_request_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_assist_char_list_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_card_show_medal_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_friend_alias_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn set_star_friend_list_body(result: &[u8], new_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::Json(result)),
-            ("newIdList", Part::Json(new_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn story_finish_story_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn storyreview_mark_acce_known_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn storyreview_read_story_body(read_count: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("readCount", Part::I64(read_count)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn storyreview_reward_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn storyreview_trail_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn storyreview_unlock_story_by_coin_body(unlock_ts: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("unlockTs", Part::I64(unlock_ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn survey_start_survey_body(url: &[u8]) -> Vec<u8> {
-        body(&[
-            ("url", Part::Json(url)),
-        ])
-    }
-
-    pub fn template_shop_buy_good_body(item_list: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("itemList", Part::Json(item_list)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn template_shop_get_good_list_body(data: &[u8], next_sync_time: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("data", Part::Json(data)),
-            ("nextSyncTime", Part::I64(next_sync_time)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], reward: &[u8], offer: &[u8], show: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("drop", Part::Json(drop)),
-            ("isNewRecord", Part::Bool(is_new_record)),
-            ("trap", Part::Json(trap)),
-            ("reward", Part::Json(reward)),
-            ("offer", Part::Json(offer)),
-            ("show", Part::Json(show)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn tower_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn tower_layer_reward_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn tower_season_missons_award_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn tower_settle_game_body(ts: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("ts", Part::I64(ts)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn tower_sweep_game_body(reward: &[u8], ts: i64, tower: &[u8], is_hard: bool, best: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
-        body(&[
-            ("reward", Part::Json(reward)),
-            ("ts", Part::I64(ts)),
-            ("tower", Part::Json(tower)),
-            ("isHard", Part::Bool(is_hard)),
-            ("best", Part::I64(best)),
-            ("playerDataDelta", Part::Delta(delta)),
-            ("pushMessage", Part::OptionalJson(push_message)),
-        ])
-    }
-
-    pub fn training_ground_battle_finish_body(result: i64, first_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("firstRewards", Part::Json(first_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn training_ground_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("battleId", Part::Json(battle_id)),
-            ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
-            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
-            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn troop_unlock_special_operator_node_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn troop_pin_special_operator_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn bind_birthday_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn buy_ap_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_avatar_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_resume_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn change_secretary_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn user_check_in_body(sign_in_rewards: &[u8], subscription_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("signInRewards", Part::Json(sign_in_rewards)),
-            ("subscriptionRewards", Part::Json(subscription_rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn exchange_diamond_shard_body(delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn user_receive_team_collection_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn user_recv_long_term_check_in_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("rewards", Part::Json(rewards)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_items_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("items", Part::Json(items)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn use_rename_card_body(result: i64, delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("result", Part::I64(result)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
-
-    pub fn vec_break_v2_get_season_record_body(seasons: &[u8], delta: &[u8]) -> Vec<u8> {
-        body(&[
-            ("seasons", Part::Json(seasons)),
-            ("playerDataDelta", Part::Delta(delta)),
-        ])
-    }
+    use crate::messages::response;
+
+    response!(sync_push_message_body {
+        now: i64 => I64("now"),
+        next: i64 => I64("next"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(sync_status_body {
+        ts: i64 => I64("ts"),
+        result: &[u8] => Json("result"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act25side_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: Option<&[u8]> => OptionalJson("itemReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        pry_result: &[u8] => Json("pryResult"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act25side_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        is_ap_protect: i64 => I64("isApProtect"),
+        in_ap_protect_period: bool => Bool("inApProtectPeriod"),
+        notify_power_score_not_enough_if_failed: bool => Bool("notifyPowerScoreNotEnoughIfFailed"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act25side_daily_refresh_body {
+        token_delta: i64 => I64("tokenDelta"),
+        reach_recv_max: bool => Bool("reachRecvMax"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act25side_finish_investigation_body { items: &[u8] => Json("items"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(act25side_harvest_body {
+        items: &[u8] => Json("items"),
+        additional_items: &[u8] => Json("additionalItems"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act25side_investigate_body { delta: &[u8] => Delta("playerDataDelta") });
+    response!(act29side_commit_melody_body {
+        is_correct: bool => Bool("isCorrect"),
+        items: &[u8] => Json("items"),
+        last_major_npc: &[u8] => Json("lastMajorNPC"),
+        try_times: i64 => I64("tryTimes"),
+        open_rare: bool => Bool("openRare"),
+        daily_answer: Option<&[u8]> => OptionalJson("dailyAnswer"),
+        answer: Option<&[u8]> => OptionalJson("answer"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as act29side_start_major_invest_body;
+    response!(act29side_syncthesize_body { melody_id: &[u8] => Json("melodyId"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(act36side_confirm_dex_nav_reward_body { reward: &[u8] => Json("reward"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as act13side_clear_flag_body;
+    pub use self::act25side_investigate_body as act13side_daily_mission_accept_body;
+    pub use self::act25side_investigate_body as act13side_daily_mission_cancel_body;
+    response!(act13side_daily_mission_commit_body {
+        items: &[u8] => Json("items"),
+        prestige: &[u8] => Json("prestige"),
+        random: &[u8] => Json("random"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as act13side_daily_mission_random_body;
+    pub use self::act25side_investigate_body as act13side_daily_mission_replace_body;
+    response!(act13side_long_mission_commit_body {
+        items: &[u8] => Json("items"),
+        prestige: &[u8] => Json("prestige"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act13side_long_mission_commit_batch_body {
+        items: &[u8] => Json("items"),
+        prestige: &[u8] => Json("prestige"),
+        each: &[u8] => Json("each"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act_dp_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        reward_pt: i64 => I64("rewardPt"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act_dp_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        is_ap_protect: bool => Bool("isApProtect"),
+        in_ap_protect_period: bool => Bool("inApProtectPeriod"),
+        notify_power_score_not_enough_if_failed: bool => Bool("notifyPowerScoreNotEnoughIfFailed"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(halfidle_battle_finish_body {
+        result: i64 => I64("result"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        char_lv_up: &[u8] => Json("charLvUp"),
+        boss_state: i64 => I64("bossState"),
+        progress: i64 => I64("progress"),
+        milestone_add: i64 => I64("milestoneAdd"),
+        items: &[u8] => Json("items"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(halfidle_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(halfidle_evolve_char_body {
+        char_id: &[u8] => Json("charId"),
+        current_evolve_phase: i64 => I64("currentEvolvePhase"),
+        item: &[u8] => Json("item"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(halfidle_harvest_body {
+        milestone_add: i64 => I64("milestoneAdd"),
+        items: &[u8] => Json("items"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(halfidle_recruit_direct_body { char_id: &[u8] => Json("charId"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(halfidle_recruit_normal_body {
+        new_char: &[u8] => Json("newChar"),
+        old_char: &[u8] => Json("oldChar"),
+        ticket_count: i64 => I64("ticketCount"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as halfidle_refresh_product_body;
+    response!(halfidle_replace_rate_body {
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as halfidle_set_assist_char_body;
+    response!(halfidle_unlock_tech_body {
+        items: &[u8] => Json("items"),
+        traps: &[u8] => Json("traps"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(halfidle_upgrade_char_body {
+        char_id: &[u8] => Json("charId"),
+        current_lvl: i64 => I64("currentLvl"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_upgrade_char_body as halfidle_upgrade_skill_body;
+    response!(act24side_alchemy_body { rewards: &[u8] => Json("rewards"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(act24side_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: Option<&[u8]> => OptionalJson("itemReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        pry_result: &[u8] => Json("pryResult"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        melding_rewards: &[u8] => Json("meldingRewards"),
+        first_melding_rewards: &[u8] => Json("firstMeldingRewards"),
+        meal_melding_rewards: &[u8] => Json("mealMeldingRewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act_dp_battle_start_body as act24side_battle_start_body;
+    response!(act24side_eat_body { status: i64 => I64("status"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act24side_alchemy_body as act24side_get_hunt_collect_rewards_body;
+    pub use self::act25side_investigate_body as act24side_set_tool_body;
+    pub use self::act25side_investigate_body as act27side_inquire_purchase_body;
+    pub use self::act25side_investigate_body as act27side_inquire_sell_body;
+    pub use self::act25side_investigate_body as act27side_next_day_body;
+    pub use self::act25side_investigate_body as act27side_purchase_body;
+    response!(act27side_sale_settle_body {
+        point_prev: i64 => I64("pointPrev"),
+        rewards: &[u8] => Json("rewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as act27side_sale_start_body;
+    pub use self::act25side_investigate_body as act27side_sell_body;
+    response!(act35side_process_body {
+        score: i64 => I64("score"),
+        is_task_finished: bool => Bool("isTaskFinished"),
+        frames: &[u8] => Json("frames"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act35side_settle_body {
+        challenge_id: &[u8] => Json("challengeId"),
+        score: i64 => I64("score"),
+        old_round: i64 => I64("oldRound"),
+        new_round: i64 => I64("newRound"),
+        point_stage: i64 => I64("pointStage"),
+        point_round: i64 => I64("pointRound"),
+        point_before: i64 => I64("pointBefore"),
+        point_after: i64 => I64("pointAfter"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act38side_complete_puzzle_body { reward_items: &[u8] => Json("rewardItems"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(act38side_get_info_body {
+        puzzle_data: &[u8] => Json("puzzleData"),
+        puzzle_info_map: &[u8] => Json("puzzleInfoMap"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act38side_use_hint_body { solution: &[u8] => Json("solution"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(act42d0_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        stage_id: &[u8] => Json("stageId"),
+        rating_lv: i64 => I64("ratingLv"),
+        is_new: bool => Bool("isNew"),
+        milestone_got: i64 => I64("milestoneGot"),
+        milestone_after: i64 => I64("milestoneAfter"),
+        buffs: &[u8] => Json("buffs"),
+        finish_ts: i64 => I64("finishTs"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as act42d0_battle_start_body;
+    response!(act42d0_challenge_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        stage_id: &[u8] => Json("stageId"),
+        progress: i64 => I64("progress"),
+        is_new: bool => Bool("isNew"),
+        milestone_got: i64 => I64("milestoneGot"),
+        milestone_after: i64 => I64("milestoneAfter"),
+        finish_ts: i64 => I64("finishTs"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as act42d0_challenge_start_body;
+    response!(act42d0_recv_milestone_body {
+        items: &[u8] => Json("items"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as act42side_accept_task_body;
+    response!(act42side_confirm_task_body {
+        rewards: &[u8] => Json("rewards"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act24side_alchemy_body as act42side_get_daily_rewards_body;
+    pub use self::act25side_investigate_body as act42side_get_daily_trusted_item_body;
+    pub use self::act25side_investigate_body as act44side_next_state_body;
+    pub use self::act25side_investigate_body as act44side_select_choice_body;
+    pub use self::act25side_investigate_body as act44side_start_game_body;
+    pub use self::act25side_investigate_body as act44side_use_insight_body;
+    pub use self::act25side_investigate_body as act45side_confirm_char_body;
+    pub use self::act24side_alchemy_body as act45side_confirm_mail_body;
+    response!(act46side_end_round_body {
+        task_progressed: bool => Bool("taskProgressed"),
+        combo: bool => Bool("combo"),
+        before_task_id_list: &[u8] => Json("beforeTaskIdList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act46side_end_round_body as act46side_mining_body;
+    pub use self::act46side_end_round_body as act46side_move_body;
+    response!(act46side_settle_game_body {
+        stage_id: &[u8] => Json("stageId"),
+        resource: &[u8] => Json("resource"),
+        score: i64 => I64("score"),
+        target: i64 => I64("target"),
+        is_high_score: bool => Bool("isHighScore"),
+        rewards: &[u8] => Json("rewards"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as act46side_start_game_body;
+    pub use self::act42side_confirm_task_body as act54side_get_final_reward_body;
+    pub use self::act42side_confirm_task_body as act54side_reading_body;
+    response!(act55side_settle_game_body {
+        rewards: &[u8] => Json("rewards"),
+        score: i64 => I64("score"),
+        prev_state: i64 => I64("prevState"),
+        prev_score: i64 => I64("prevScore"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act36side_confirm_dex_nav_reward_body as mainline_bp_reward_all_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as mainline_bp_reward_inf_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as mainline_bp_reward_milestone_body;
+    response!(activity_arcade_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        score: i64 => I64("score"),
+        prev_highest_score: i64 => I64("prevHighestScore"),
+        milestone_before: i64 => I64("milestoneBefore"),
+        milestone_add: i64 => I64("milestoneAdd"),
+        is_milestone_max: bool => Bool("isMileStoneMax"),
+        unlock_badge_list: &[u8] => Json("unlockBadgeList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as activity_arcade_battle_start_body;
+    response!(arkhub_enter_hall_body {
+        result: i64 => I64("result"),
+        endpoint: &[u8] => Json("endpoint"),
+        port: i64 => I64("port"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(arkhub_get_friend_uid_list_body {
+        friend_uid_list: &[u8] => Json("friendUidList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(arkhub_get_pixel_art_body { pixel_arts: &[u8] => Json("pixelArts"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as arkhub_report_body;
+    response!(arkhub_save_pixel_art_body { pixel_art_id: i64 => I64("pixelArtId"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(arkhub_set_secretary_body { result: i64 => I64("result"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as arkhub_set_squad_body;
+    response!(arkhub_sync_info_body { arkhub_info: &[u8] => Json("arkhubInfo"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(auto_chess_verify1_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(auto_chess_verify1_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(auto_chess_verify1_buy_body {
+        message: &[u8] => Json("message"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(auto_chess_verify1_choose_band_body {
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_choose_talent_body;
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_freeze_store_body;
+    response!(auto_chess_verify1_get_friend_char_assist_list_body {
+        assist_list: &[u8] => Json("assistList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_refresh_store_body;
+    pub use self::auto_chess_verify1_choose_band_body as auto_chess_verify1_remove_chess_pool_char_body;
+    response!(auto_chess_verify1_round_battle_finish_body {
+        result: i64 => I64("result"),
+        round_complete_state: i64 => I64("roundCompleteState"),
+        our_side: &[u8] => Json("ourSide"),
+        enemy_side: &[u8] => Json("enemySide"),
+        message: &[u8] => Json("message"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(auto_chess_verify1_round_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        message: &[u8] => Json("message"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_sale_body;
+    pub use self::auto_chess_verify1_choose_band_body as auto_chess_verify1_set_chess_pool_assist_body;
+    pub use self::auto_chess_verify1_choose_band_body as auto_chess_verify1_set_chess_pool_deploy_body;
+    pub use self::auto_chess_verify1_choose_band_body as auto_chess_verify1_set_chess_pool_diy_char_body;
+    response!(auto_chess_verify1_settle_game_body {
+        complete_state: i64 => I64("completeState"),
+        mode_id: &[u8] => Json("modeId"),
+        start_at: i64 => I64("startAt"),
+        finish_at: i64 => I64("finishAt"),
+        rounds: i64 => I64("rounds"),
+        our_side: &[u8] => Json("ourSide"),
+        enemy_side: &[u8] => Json("enemySide"),
+        unlock_band: &[u8] => Json("unlockBand"),
+        on_stage_chars: &[u8] => Json("onStageChars"),
+        on_stage_equips: &[u8] => Json("onStageEquips"),
+        normal: &[u8] => Json("normal"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as auto_chess_verify1_start_game_body;
+    response!(auto_chess_verify1_sync_chess_pool_body {
+        changed: &[u8] => Json("changed"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_update_store_body;
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_use_spell_body;
+    pub use self::auto_chess_verify1_buy_body as auto_chess_verify1_wear_equipment_body;
+    response!(auto_chess_quit_single_game_body {
+        result: i64 => I64("result"),
+        battle_info: &[u8] => Json("battleInfo"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(auto_chess_season_report_body { push_message: &[u8] => Json("pushMessage"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(auto_chess_season_sync_info_body {
+        changed: &[u8] => Json("changed"),
+        battle_info: &[u8] => Json("battleInfo"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(boss_rush_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        wave: i64 => I64("wave"),
+        milestone_before: i64 => I64("milestoneBefore"),
+        milestone_add: i64 => I64("milestoneAdd"),
+        is_milestone_max: bool => Bool("isMilestoneMax"),
+        token_add: i64 => I64("tokenAdd"),
+        is_token_max: bool => Bool("isTokenMax"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as boss_rush_battle_start_body;
+    pub use self::act25side_investigate_body as boss_rush_relic_select_body;
+    pub use self::act25side_investigate_body as boss_rush_relic_upgrade_body;
+    pub use self::act25side_finish_investigation_body as activity_confirm_mission_body;
+    pub use self::act25side_finish_investigation_body as activity_confirm_mission_group_body;
+    pub use self::act25side_finish_investigation_body as activity_confirm_mission_list_body;
+    response!(enemy_duel_create_team_body {
+        result: i64 => I64("result"),
+        team: &[u8] => Json("team"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::enemy_duel_create_team_body as enemy_duel_join_team_body;
+    response!(enemy_duel_multi_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        choice_cnt: &[u8] => Json("choiceCnt"),
+        comment_id: &[u8] => Json("commentId"),
+        is_high_score: bool => Bool("isHighScore"),
+        rank_list: &[u8] => Json("rankList"),
+        daily_mission: &[u8] => Json("dailyMission"),
+        bp: i64 => I64("bp"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as enemy_duel_multi_battle_start_body;
+    response!(enemy_duel_query_match_body {
+        result: i64 => I64("result"),
+        team: &[u8] => Json("team"),
+        info: Option<&[u8]> => OptionalJson("info"),
+        player_cnt: i64 => I64("playerCnt"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::enemy_duel_multi_battle_finish_body as enemy_duel_single_battle_finish_body;
+    pub use self::act25side_battle_start_body as enemy_duel_single_battle_start_body;
+    pub use self::arkhub_set_secretary_body as enemy_duel_start_match_body;
+    response!(default_activity_exchange_shop_body { item: &[u8] => Json("item"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(activity_float_parade_raffle_body {
+        awards: &[u8] => Json("awards"),
+        zone_awards: &[u8] => Json("zoneAwards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(activity_football_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        pry_result: &[u8] => Json("pryResult"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        enemy_score: i64 => I64("enemyScore"),
+        self_score: i64 => I64("selfScore"),
+        is_new_record: bool => Bool("isNewRecord"),
+        milestone_before: i64 => I64("milestoneBefore"),
+        milestone_add: i64 => I64("milestoneAdd"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act_dp_battle_start_body as activity_football_battle_start_body;
+    pub use self::act25side_finish_investigation_body as activity_get_collection_reward_body;
+    response!(default_activity_shop_info_body { shop_list: &[u8] => Json("shopList") });
+    pub use self::act24side_alchemy_body as activity_get_chain_log_in_final_rewards_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as activity_get_chain_log_in_reward_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as activity_get_open_server_check_in_reward_body;
+    response!(interlock_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: Option<&[u8]> => OptionalJson("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(interlock_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        is_ap_protect: bool => Bool("isApProtect"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        notify_power_score_not_enough_if_failed: bool => Bool("notifyPowerScoreNotEnoughIfFailed"),
+        in_ap_protect_period: bool => Bool("inApProtectPeriod"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(interlock_final_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: Option<&[u8]> => OptionalJson("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        basic_drop: i64 => I64("basicDrop"),
+        stage_key_drop_list: &[u8] => Json("stageKeyDropList"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::interlock_battle_start_body as interlock_final_battle_start_body;
+    pub use self::act42d0_recv_milestone_body as interlock_milestone_body;
+    pub use self::act42d0_recv_milestone_body as interlock_milestone_batch_body;
+    response!(interlock_refresh_squad_body {
+        trim_defend: bool => Bool("trimDefend"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_replace_rate_body as interlock_set_defend_body;
+    pub use self::halfidle_replace_rate_body as interlock_set_squad_body;
+    response!(multiplay_battle_finish_body {
+        result: i64 => I64("result"),
+        is_friend: bool => Bool("isFriend"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(multiplay_battle_start_body { result: i64 => I64("result") });
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_copy_squad_body;
+    response!(multiplay_create_team_body {
+        result: i64 => I64("result"),
+        team: &[u8] => Json("team"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(multiplay_get_forbidden_status_body {
+        frozen: i64 => I64("frozen"),
+        forbidden: i64 => I64("forbidden"),
+        multiplayer_close: bool => Bool("multiplayerClose"),
+        multiplayer_match_close: bool => Bool("multiplayerMatchClose"),
+        multiplayer_upload_log_close: bool => Bool("multiplayerUploadLogClose"),
+    });
+    response!(multiplay_get_friend_team_list_body { list: &[u8] => Json("list") });
+    pub use self::multiplay_create_team_body as multiplay_join_team_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_upload_client_log_body;
+    response!(multiplay_query_match_body { result: i64 => I64("result"), team: &[u8] => Json("team") });
+    response!(multiplay_set_squad_name_body {
+        result: i64 => I64("result"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_squad_formation_body;
+    response!(multiplay_start_match_body {
+        result: i64 => I64("result"),
+        debug: Option<&[u8]> => OptionalJson("debug"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(multiplay_verify2_battle_finish_body {
+        data: &[u8] => Json("data"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_battle_start_body as multiplay_verify2_battle_start_body;
+    pub use self::multiplay_create_team_body as multiplay_verify2_create_team_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_verify2_get_info_body;
+    response!(multiplay_verify2_guide_battle_finish_body {
+        data: &[u8] => Json("data"),
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_battle_start_body as multiplay_verify2_guide_battle_start_body;
+    pub use self::multiplay_create_team_body as multiplay_verify2_join_team_body;
+    pub use self::multiplay_query_match_body as multiplay_verify2_query_match_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_verify2_report_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_verify2_set_squads_body;
+    pub use self::multiplay_set_squad_name_body as multiplay_verify2_start_match_body;
+    pub use self::multiplay_verify2_battle_finish_body as multiplay_v3_battle_finish_body;
+    pub use self::auto_chess_verify1_battle_start_body as multiplay_v3_battle_start_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_change_photo_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_change_title_body;
+    response!(multiplay_v3_commit_album_body {
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::multiplay_create_team_body as multiplay_v3_create_team_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_get_info_body;
+    pub use self::multiplay_verify2_guide_battle_finish_body as multiplay_v3_guide_battle_finish_body;
+    pub use self::auto_chess_verify1_battle_start_body as multiplay_v3_guide_battle_start_body;
+    pub use self::multiplay_create_team_body as multiplay_v3_join_team_body;
+    response!(multiplay_v3_query_match_body {
+        result: &[u8] => Json("result"),
+        team: &[u8] => Json("team"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_report_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_set_buff_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_set_squads_body;
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_settle_like_body;
+    response!(multiplay_v3_start_match_body {
+        result: &[u8] => Json("result"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as multiplay_v3_unlock_buff_body;
+    response!(activity_recycle_charms_body {
+        settles: &[u8] => Json("settles"),
+        coin_got: &[u8] => Json("coinGot"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(activity_reward_all_milestone_body {
+        milestone_list: &[u8] => Json("milestoneList"),
+        items: &[u8] => Json("items"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act42d0_recv_milestone_body as activity_reward_milestone_body;
+    pub use self::halfidle_replace_rate_body as act12d6_create_game_body;
+    response!(act12d6_finish_game_body {
+        buff_token: i64 => I64("buffToken"),
+        milestone_token: i64 => I64("milestoneToken"),
+        unlock_relic_buff_token: i64 => I64("unlockRelicBuffToken"),
+        unlock_relic_milestone_token: i64 => I64("unlockRelicMilestoneToken"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_replace_rate_body as act12d6_give_up_game_body;
+    pub use self::act42d0_recv_milestone_body as act12d6_milestone_reward_body;
+    pub use self::act42d0_recv_milestone_body as act12d6_milestone_reward_try_best_body;
+    response!(act12d6_upgrade_out_buff_body {
+        result: &[u8] => Json("result"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_finish_investigation_body as team_quest_confirm_mission_list_body;
+    pub use self::arkhub_set_secretary_body as team_quest_join_team_body;
+    pub use self::arkhub_set_secretary_body as team_quest_leave_team_body;
+    pub use self::act25side_investigate_body as team_quest_refresh_info_body;
+    response!(activity_try_get_charm_first_reward_body {
+        settles: &[u8] => Json("settles"),
+        coin_got: &[u8] => Json("coinGot"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act20side_competition_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        performance: i64 => I64("performance"),
+        expression: i64 => I64("expression"),
+        operation: i64 => I64("operation"),
+        total: i64 => I64("total"),
+        level: &[u8] => Json("level"),
+        is_new: bool => Bool("isNew"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act_dp_battle_start_body as act20side_competition_start_body;
+    pub use self::act25side_investigate_body as act20side_exhibition_car_body;
+    response!(act20side_judge_body { versus: &[u8] => Json("versus"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_finish_investigation_body as act20side_pick_body;
+    pub use self::act25side_finish_investigation_body as act20side_claim_packs_body;
+    pub use self::act25side_finish_investigation_body as act20side_recycle_body;
+    response!(act3d0_gacha_body {
+        items: &[u8] => Json("items"),
+        unlock: &[u8] => Json("unlock"),
+        clues: &[u8] => Json("clues"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act3d0_get_gacha_info_body { info: &[u8] => Json("info") });
+    pub use self::default_activity_exchange_shop_body as act3d0_get_milestone_reward_body;
+    pub use self::act25side_investigate_body as act3d0_select_faction_body;
+    pub use self::act25side_investigate_body as story_collection_legacy_finish_story_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as story_collection_legacy_get_reward_body;
+    response!(story_collection_legacy_unlock_story_body { story_id: &[u8] => Json("storyId"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act36side_confirm_dex_nav_reward_body as act5d0_get_reward_body;
+    pub use self::default_activity_exchange_shop_body as act5d1_buy_goods_body;
+    pub use self::act25side_investigate_body as act5d1_buy_rune_body;
+    response!(act5d1_get_goods_list_body { good_list: &[u8] => Json("goodList"), progress_good_list: &[u8] => Json("progressGoodList") });
+    response!(act5d1_get_info_body { act_data: &[u8] => Json("actData") });
+    pub use self::act25side_investigate_body as type_act9d0_read_news_body;
+    response!(vec_break_original_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as vec_break_original_battle_start_body;
+    pub use self::act25side_investigate_body as vec_break_original_set_defend_body;
+    response!(vec_break_v2_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        ms_before: i64 => I64("msBefore"),
+        ms_after: i64 => I64("msAfter"),
+        fin_ts: i64 => I64("finTs"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as vec_break_v2_battle_start_body;
+    pub use self::act25side_investigate_body as vec_break_v2_change_buff_list_body;
+    pub use self::vec_break_v2_battle_finish_body as vec_break_v2_defend_finish_body;
+    pub use self::act25side_battle_start_body as vec_break_v2_defend_start_body;
+    pub use self::act25side_investigate_body as vec_break_v2_set_defend_body;
+    response!(april_fool_act3_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        score: i64 => I64("score"),
+        in_rank: bool => Bool("inRank"),
+        score_item: &[u8] => Json("scoreItem"),
+        rank: &[u8] => Json("rank"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(april_fool_act3_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        is_ap_protect: bool => Bool("isApProtect"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        notify_power_score_not_enough_if_failed: bool => Bool("notifyPowerScoreNotEnoughIfFailed"),
+        in_ap_protect_period: bool => Bool("inApProtectPeriod"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(april_fool_act4_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        live_id: &[u8] => Json("liveId"),
+        materials: &[u8] => Json("materials"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::april_fool_act3_battle_start_body as april_fool_act4_battle_start_body;
+    response!(april_fool_act4_live_settle_body { ending: &[u8] => Json("ending"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_finish_investigation_body as april_fool_act4_recv_mission_body;
+    response!(april_fool_act5_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        score: i64 => I64("score"),
+        is_high_score: bool => Bool("isHighScore"),
+        npc_result: &[u8] => Json("npcResult"),
+        player_result: &[u8] => Json("playerResult"),
+        reward: &[u8] => Json("reward"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::april_fool_act3_battle_start_body as april_fool_act5_battle_start_body;
+    response!(april_fool_act6_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        complete_state: i64 => I64("completeState"),
+        pass_sec: i64 => I64("passSec"),
+        new_record: bool => Bool("newRecord"),
+        coin: i64 => I64("coin"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as april_fool_act6_battle_start_body;
+    pub use self::act25side_finish_investigation_body as april_fool_act6_recv_reward_body;
+    response!(april_fool_act7_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        extra: &[u8] => Json("extra"),
+        complete_state: i64 => I64("completeState"),
+        unlocked_stages: &[u8] => Json("unlockedStages"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::april_fool_act3_battle_start_body as april_fool_act7_battle_start_body;
+    response!(ark_odc_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::april_fool_act3_battle_start_body as ark_odc_battle_start_body;
+    pub use self::act25side_finish_investigation_body as ark_odc_trigger_interaction_body;
+    response!(auto_chess_buy_good_body {
+        item_list: &[u8] => Json("itemList"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_season_report_body as auto_chess_choose_skin_body;
+    pub use self::auto_chess_season_report_body as auto_chess_choose_skin_voice_body;
+    response!(auto_chess_create_team_body {
+        result: i64 => I64("result"),
+        team: &[u8] => Json("team"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(auto_chess_finish_guide_battle_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(auto_chess_get_friend_char_assist_list_body {
+        assist_list: &[u8] => Json("assistList"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(auto_chess_get_good_list_body { data: &[u8] => Json("data"), next_sync_time: i64 => I64("nextSyncTime") });
+    response!(auto_chess_get_scene_info_body {
+        result: i64 => I64("result"),
+        scene_id: &[u8] => Json("sceneId"),
+        address: &[u8] => Json("address"),
+        token: &[u8] => Json("token"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_create_team_body as auto_chess_join_team_body;
+    pub use self::auto_chess_finish_guide_battle_body as auto_chess_multi_battle_finish_body;
+    response!(auto_chess_multi_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_create_team_body as auto_chess_query_match_body;
+    pub use self::auto_chess_quit_single_game_body as auto_chess_quit_game_body;
+    pub use self::auto_chess_buy_good_body as auto_chess_recv_accumulative_prize_body;
+    pub use self::auto_chess_season_report_body as auto_chess_remove_chess_pool_char_body;
+    pub use self::auto_chess_season_report_body as auto_chess_set_chess_pool_assist_body;
+    pub use self::auto_chess_season_report_body as auto_chess_set_chess_pool_deploy_body;
+    pub use self::auto_chess_season_report_body as auto_chess_set_chess_pool_diy_char_body;
+    response!(auto_chess_settle_game_body {
+        result: i64 => I64("result"),
+        game_settle_data: &[u8] => Json("gameSettleData"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_season_report_body as auto_chess_settle_like_body;
+    pub use self::auto_chess_multi_battle_start_body as auto_chess_start_guide_battle_body;
+    response!(auto_chess_start_match_body {
+        result: i64 => I64("result"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(auto_chess_sync_info_body {
+        changed: &[u8] => Json("changed"),
+        diy_changed: &[u8] => Json("diyChanged"),
+        battle_info: &[u8] => Json("battleInfo"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(backflow_claim_body {
+        result: i64 => I64("result"),
+        reward: &[u8] => Json("reward"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(backflow_v2_auto_get_reward_body {
+        result: i64 => I64("result"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::backflow_v2_auto_get_reward_body as backflow_v2_get_disposable_reward_body;
+    pub use self::backflow_v2_auto_get_reward_body as backflow_v2_get_mission_reward_body;
+    pub use self::backflow_v2_auto_get_reward_body as backflow_v2_get_point_reward_body;
+    response!(backflow_v2_get_show_detail_body { result: i64 => I64("result"), shop_info: &[u8] => Json("shopInfo") });
+    pub use self::backflow_v2_auto_get_reward_body as backflow_v2_get_sign_in_reward_body;
+    pub use self::act25side_investigate_body as set_background_body;
+    pub use self::arkhub_set_secretary_body as accelerate_order_body;
+    pub use self::act25side_investigate_body as accelerate_solution_body;
+    pub use self::act25side_investigate_body as add_preset_queue_body;
+    pub use self::act25side_investigate_body as assign_char_body;
+    pub use self::auto_chess_verify1_choose_band_body as batch_change_work_char_body;
+    pub use self::auto_chess_verify1_choose_band_body as batch_rest_char_body;
+    pub use self::act25side_investigate_body as boost_recycle_room_body;
+    response!(build_room_body { result: Option<&[u8]> => OptionalJson("result"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as buy_labor_body;
+    pub use self::act25side_investigate_body as change_bgm_body;
+    pub use self::act25side_investigate_body as change_diy_solution_body;
+    response!(change_manufacture_solution_body { change: bool => Bool("change"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as change_preset_name_body;
+    pub use self::act25side_investigate_body as change_sale_solution_body;
+    pub use self::act25side_investigate_body as change_strategy_body;
+    pub use self::arkhub_set_secretary_body as clean_room_slot_body;
+    pub use self::act25side_investigate_body as complete_upgrade_room_body;
+    pub use self::act25side_investigate_body as complete_upgrade_specialization_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as confirm_message_board_reward_body;
+    pub use self::act25side_investigate_body as confirm_private_dorm_intimacy_body;
+    response!(degrade_room_body { payback: &[u8] => Json("payback"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as delete_order_body;
+    pub use self::act25side_investigate_body as delete_own_clue_body;
+    pub use self::act25side_investigate_body as delete_preset_queue_body;
+    pub use self::act25side_investigate_body as delete_receive_clue_body;
+    response!(delivery_batch_order_body { delivered: &[u8] => Json("delivered"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as delivery_order_body;
+    pub use self::act25side_investigate_body as edit_lock_queue_body;
+    pub use self::act25side_investigate_body as edit_preset_queue_body;
+    response!(gain_all_intimacy_body {
+        normal: i64 => I64("normal"),
+        assist: i64 => I64("assist"),
+        private_related: i64 => I64("privateRelated"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as gain_assist_intimacy_body;
+    pub use self::act25side_investigate_body as gain_intimacy_body;
+    response!(get_assist_report_body { reports: &[u8] => Json("reports"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(get_clue_box_body { clue_box: &[u8] => Json("box"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(get_clue_friend_list_body { result: &[u8] => Json("result"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as get_daily_clue_body;
+    response!(get_info_share_reward_body { list: &[u8] => Json("list"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(get_info_share_visitors_num_body { num: i64 => I64("num"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act24side_alchemy_body as get_meetingroom_reward_body;
+    response!(get_message_board_content_body {
+        this_week_visitors: &[u8] => Json("thisWeekVisitors"),
+        last_week_visitors: &[u8] => Json("lastWeekVisitors"),
+        today_visit: i64 => I64("todayVisit"),
+        weekly_visit: i64 => I64("weeklyVisit"),
+        last_week_visit: i64 => I64("lastWeekVisit"),
+        last_week_sp_reward: i64 => I64("lastWeekSpReward"),
+        last_show_ts: i64 => I64("lastShowTs"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_others_message_board_content_body {
+        this_week_visitors: &[u8] => Json("thisWeekVisitors"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_recent_visitors_body { visitors: &[u8] => Json("visitors"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(get_thumbnail_url_body { url: &[u8] => Json("url"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as put_clue_to_the_board_body;
+    response!(put_clue_to_the_board_auto_body { count: i64 => I64("count"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as receive_clue_to_stock_body;
+    pub use self::act25side_investigate_body as save_diy_preset_solution_body;
+    pub use self::act25side_investigate_body as send_clue_body;
+    pub use self::act25side_investigate_body as send_clue_auto_body;
+    response!(send_emoji_body { next_ts: i64 => I64("nextTs"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as set_building_assist_body;
+    pub use self::act25side_investigate_body as set_private_dorm_owner_body;
+    response!(settle_manufacture_body { supplement: i64 => I64("supplement"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act24side_alchemy_body as settle_recycle_room_body;
+    pub use self::act25side_investigate_body as settle_sale_body;
+    pub use self::act25side_investigate_body as start_info_share_body;
+    response!(building_sync_body { ts: i64 => I64("ts"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as take_clue_from_board_body;
+    pub use self::act25side_investigate_body as upgrade_diy_level_body;
+    pub use self::build_room_body as upgrade_room_body;
+    pub use self::act25side_investigate_body as upgrade_specialization_body;
+    pub use self::act25side_investigate_body as use_one_preset_queue_body;
+    response!(visit_building_body {
+        snapshot: &[u8] => Json("snapshot"),
+        visitor_list: &[u8] => Json("visitorList"),
+        rewards: &[u8] => Json("rewards"),
+        notice: i64 => I64("notice"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(workshop_decomposition_body { results: &[u8] => Json("results"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(workshop_synthesis_body {
+        results: &[u8] => Json("results"),
+        additional: &[u8] => Json("additional"),
+        recover_cost: i64 => I64("recoverCost"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as business_card_edit_name_card_body;
+    response!(business_card_get_other_player_name_card_body {
+        name_card: &[u8] => Json("nameCard"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(campaign_v2_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        pry_result: &[u8] => Json("pryResult"),
+        item_return: &[u8] => Json("itemReturn"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        current_fee_before: i64 => I64("currentFeeBefore"),
+        current_fee_after: i64 => I64("currentFeeAfter"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as campaign_v2_battle_start_body;
+    response!(battle_sweep_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        current_fee_before: i64 => I64("currentFeeBefore"),
+        current_fee_after: i64 => I64("currentFeeAfter"),
+        item_return: &[u8] => Json("itemReturn"),
+        override_rewards: &[u8] => Json("overrideRewards"),
+        alert: &[u8] => Json("alert"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_break_reward_body {
+        fee_add: i64 => I64("feeAdd"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_ex_mission_reward_body { fee_add: i64 => I64("feeAdd"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as act20side_battle_car_body;
+    response!(cg_add_collection_body { cg_list: &[u8] => Json("cgList"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::cg_add_collection_body as cg_get_collection_body;
+    pub use self::cg_add_collection_body as cg_remove_collection_body;
+    pub use self::act25side_investigate_body as change_mark_star_body;
+    response!(char_build_addon_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        pry_result: &[u8] => Json("pryResult"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as char_build_addon_battle_start_body;
+    response!(char_build_addon_story_unlock_body {
+        rewards: &[u8] => Json("rewards"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as batch_set_char_voice_lan_body;
+    pub use self::arkhub_set_secretary_body as boost_potential_body;
+    pub use self::act25side_investigate_body as change_char_skin_body;
+    pub use self::act25side_investigate_body as change_char_template_body;
+    pub use self::act25side_investigate_body as change_skin_sp_state_body;
+    pub use self::act25side_investigate_body as char_build_complete_upgrade_specialization_body;
+    pub use self::act25side_investigate_body as evolve_char_body;
+    pub use self::act25side_investigate_body as evolve_char_use_item_body;
+    pub use self::act25side_finish_investigation_body as char_build_get_sp_char_mission_reward_body;
+    pub use self::act25side_investigate_body as lock_char_body;
+    pub use self::act25side_investigate_body as sell_char_body;
+    pub use self::act25side_investigate_body as set_char_voice_lan_body;
+    pub use self::act25side_investigate_body as set_default_skill_body;
+    pub use self::act25side_investigate_body as set_equipment_body;
+    pub use self::arkhub_set_secretary_body as unlock_equipment_body;
+    pub use self::act25side_investigate_body as upgrade_char_body;
+    pub use self::act25side_investigate_body as upgrade_char_level_max_use_item_body;
+    pub use self::arkhub_set_secretary_body as upgrade_equipment_body;
+    pub use self::act25side_investigate_body as upgrade_skill_body;
+    pub use self::act25side_investigate_body as char_build_upgrade_specialization_body;
+    pub use self::act25side_investigate_body as upgrade_specialized_skill_use_item_body;
+    response!(char_rotation_create_preset_body { inst_id: &[u8] => Json("instId"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as char_rotation_delete_preset_body;
+    pub use self::act25side_investigate_body as char_rotation_set_current_body;
+    pub use self::act25side_investigate_body as char_rotation_set_preset_random_body;
+    pub use self::arkhub_set_secretary_body as char_rotation_update_preset_body;
+    pub use self::act25side_investigate_body as charm_set_squad_body;
+    response!(crisis_battle_finish_body {
+        result: i64 => I64("result"),
+        score: i64 => I64("score"),
+        update_info: &[u8] => Json("updateInfo"),
+        ts: i64 => I64("ts"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(crisis_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        sign: &[u8] => Json("sign"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_finish_investigation_body as crisis_buy_goods_body;
+    pub use self::act25side_finish_investigation_body as crisis_challenge_reward_all_body;
+    response!(crisis_challenge_reward_point_body {
+        point: i64 => I64("point"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(crisis_challenge_reward_task_body {
+        task_id: &[u8] => Json("taskId"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(crisis_get_all_items_body {
+        items: &[u8] => Json("items"),
+        shop: &[u8] => Json("shop"),
+        boxes: &[u8] => Json("box"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(crisis_get_good_list_body {
+        permanent: &[u8] => Json("permanent"),
+        season: &[u8] => Json("season"),
+        progress_good_list: &[u8] => Json("progressGoodList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(crisis_get_info_body { ts: i64 => I64("ts"), data: &[u8] => Json("data"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_finish_investigation_body as crisis_unlock_map_rank_body;
+    pub use self::act25side_investigate_body as crisis_unlock_rune_body;
+    response!(crisis_v2_battle_finish_body {
+        result: i64 => I64("result"),
+        map_id: &[u8] => Json("mapId"),
+        rune_ids: &[u8] => Json("runeIds"),
+        is_new_record: bool => Bool("isNewRecord"),
+        score_record: &[u8] => Json("scoreRecord"),
+        score_current: &[u8] => Json("scoreCurrent"),
+        rune_count: &[u8] => Json("runeCount"),
+        comment_new: &[u8] => Json("commentNew"),
+        comment_old: &[u8] => Json("commentOld"),
+        ts: i64 => I64("ts"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as crisis_v2_battle_start_body;
+    pub use self::act25side_finish_investigation_body as crisis_v2_buy_good_body;
+    pub use self::act24side_alchemy_body as crisis_v2_confirm_missions_body;
+    pub use self::crisis_get_good_list_body as crisis_v2_get_good_list_body;
+    response!(crisis_v2_get_info_body { ts: i64 => I64("ts"), info: &[u8] => Json("info"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(crisis_v2_get_snapshot_body {
+        simple_data: &[u8] => Json("simple"),
+        detail_data: &[u8] => Json("detail"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_finish_investigation_body as deep_sea_treasure_body;
+    response!(use_char_gacha_voucher_body { char_get: &[u8] => Json("charGet"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as use_full_potential_item_body;
+    response!(use_material_voucher_body { item_get: &[u8] => Json("itemGet"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::use_material_voucher_body as use_option_voucher_body;
+    pub use self::act25side_finish_investigation_body as voucher_gacha_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as fifth_anniv_explore_single_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as fifth_anniv_explore_all_body;
+    pub use self::act25side_investigate_body as fifth_anniv_explore_pass_body;
+    pub use self::act25side_investigate_body as fifth_anniv_explore_give_up_body;
+    response!(fifth_anniv_explore_event_body {
+        success: bool => Bool("success"),
+        abilities_delta: &[u8] => Json("abilitiesDelta"),
+        choice_chose: &[u8] => Json("choiceChose"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as fifth_anniv_explore_init_body;
+    pub use self::act25side_investigate_body as fifth_anniv_explore_target_body;
+    pub use self::act25side_investigate_body as fifth_anniv_explore_settle_body;
+    response!(firework_change_animal_body { animal: &[u8] => Json("animal"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_investigate_body as firework_save_plate_slots_body;
+    response!(advanced_gacha_body {
+        result: i64 => I64("result"),
+        char_get: &[u8] => Json("charGet"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::arkhub_set_secretary_body as boost_normal_gacha_body;
+    pub use self::act25side_investigate_body as buy_recruit_slot_body;
+    pub use self::arkhub_set_secretary_body as cancel_normal_gacha_body;
+    pub use self::arkhub_set_secretary_body as choose_pool_up_body;
+    response!(finish_normal_gacha_body {
+        result: i64 => I64("result"),
+        char_get: &[u8] => Json("charGet"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::backflow_v2_auto_get_reward_body as get_free_char_body;
+    response!(get_pool_detail_body {
+        detail_info: &[u8] => Json("detailInfo"),
+        gacha_obj_group_type: i64 => I64("gachaObjGroupType"),
+        has_rate_up: bool => Bool("hasRateUp"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as normal_gacha_body;
+    pub use self::halfidle_replace_rate_body as refresh_tags_body;
+    pub use self::act25side_investigate_body as sync_normal_gacha_body;
+    response!(ten_advanced_gacha_body {
+        result: i64 => I64("result"),
+        gacha_result_list: &[u8] => Json("gachaResultList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as gallery_change_magazine_squad_body;
+    pub use self::act24side_alchemy_body as gallery_get_collection_rewards_body;
+    pub use self::act24side_alchemy_body as gallery_get_first_rewards_body;
+    pub use self::get_thumbnail_url_body as gallery_get_thumbnail_url_body;
+    pub use self::act25side_investigate_body as gallery_save_diy_magazine_v1_body;
+    pub use self::act25side_investigate_body as gallery_save_diy_magazine_v2_body;
+    pub use self::act25side_investigate_body as home_theme_change_body;
+    pub use self::arkhub_set_secretary_body as invite_process_body;
+    pub use self::act25side_investigate_body as invite_refresh_list_body;
+    pub use self::arkhub_set_secretary_body as invite_send_body;
+    pub use self::arkhub_set_secretary_body as invite_switch_accept_body;
+    response!(list_mail_box_body {
+        mail_list: &[u8] => Json("mailList"),
+        survey_mail_list: &[u8] => Json("surveyMailList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_finish_investigation_body as receive_all_mail_body;
+    pub use self::backflow_v2_auto_get_reward_body as receive_mail_body;
+    pub use self::act25side_investigate_body as remove_all_received_mail_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as fifth_anniv_archive_claim_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as fifth_anniv_archive_enter_body;
+    pub use self::act25side_finish_investigation_body as mainline_clue_rewards_body;
+    pub use self::act25side_investigate_body as mainline_clue_read_body;
+    pub use self::act25side_investigate_body as mainline_clue_unlock_body;
+    pub use self::act25side_finish_investigation_body as medal_reward_medal_body;
+    pub use self::act25side_investigate_body as medal_set_custom_data_body;
+    pub use self::act25side_finish_investigation_body as auto_confirm_missions_body;
+    pub use self::act25side_investigate_body as confirm_mission_body;
+    pub use self::act25side_finish_investigation_body as confirm_mission_group_body;
+    pub use self::act25side_finish_investigation_body as confirm_mission_list_body;
+    pub use self::act25side_finish_investigation_body as confirm_multi_group_mission_list_body;
+    pub use self::act25side_investigate_body as exchange_mission_rewards_body;
+    pub use self::arkhub_set_secretary_body as npc_audio_change_lan_body;
+    response!(pay_confirm_order_body {
+        result: i64 => I64("result"),
+        good_id: &[u8] => Json("goodId"),
+        receive_items: &[u8] => Json("receiveItems"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::arkhub_set_secretary_body as pay_confirm_order_appstore_body;
+    pub use self::arkhub_set_secretary_body as pay_confirm_order_appstore_new_body;
+    response!(pay_create_order_body {
+        result: i64 => I64("result"),
+        order_id: &[u8] => Json("orderId"),
+        extension: &[u8] => Json("extension"),
+        order_id_list: &[u8] => Json("orderIdList"),
+        alert_minor: bool => Bool("alertMinor"),
+        err_msg: &[u8] => Json("errMsg"),
+    });
+    pub use self::arkhub_set_secretary_body as pay_create_order_appstore_body;
+    response!(pay_create_order_v2_body {
+        result: i64 => I64("result"),
+        order_id: &[u8] => Json("orderId"),
+        sign_params: &[u8] => Json("signParams"),
+        order_id_list: &[u8] => Json("orderIdList"),
+        alert_minor: i64 => I64("alertMinor"),
+        err_msg: &[u8] => Json("errMsg"),
+    });
+    response!(pay_get_unconfirmed_order_id_list_body {
+        order_id_list: &[u8] => Json("orderIdList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(pay_poll_unconfirmed_orders_body { order_list: &[u8] => Json("orderList") });
+    pub use self::act25side_investigate_body as performance_story_start_story_body;
+    response!(arkhub_review_pixel_art_body {
+        code: i64 => I64("code"),
+        message: &[u8] => Json("message"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(quest_battle_continue_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(quest_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: Option<&[u8]> => OptionalJson("itemReturn"),
+        exp_scale: &[u8] => Json("expScale"),
+        gold_scale: &[u8] => Json("goldScale"),
+        rewards: &[u8] => Json("rewards"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        pry_result: &[u8] => Json("pryResult"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        extra: Option<&[u8]> => OptionalJson("extra"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as quest_battle_start_body;
+    pub use self::get_clue_friend_list_body as quest_change_squad_name_body;
+    pub use self::act25side_finish_investigation_body as quest_confirm_six_star_reward_body;
+    pub use self::act25side_investigate_body as quest_edit_stage_six_star_tag_body;
+    pub use self::act42side_confirm_task_body as quest_finish_story_stage_body;
+    response!(quest_get_assist_list_body {
+        allow_ask_ts: &[u8] => Json("allowAskTs"),
+        assist_list: &[u8] => Json("assistList"),
+        star_friend_assist_list: &[u8] => Json("starFriendAssistList"),
+    });
+    response!(quest_get_battle_replay_body { battle_replay: &[u8] => Json("battleReplay"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act24side_alchemy_body as quest_get_cow_level_reward_body;
+    pub use self::act25side_finish_investigation_body as quest_get_mainline_cache_body;
+    pub use self::act25side_finish_investigation_body as quest_get_mainline_record_rewards_body;
+    pub use self::act25side_investigate_body as quest_save_battle_replay_body;
+    pub use self::act25side_investigate_body as quest_squad_formation_body;
+    pub use self::act25side_investigate_body as quest_unlock_hide_stage_body;
+    pub use self::act25side_investigate_body as quest_unlock_stage_fog_body;
+    response!(recal_rune_battle_finish_body {
+        season_id: &[u8] => Json("seasonId"),
+        stage_id: &[u8] => Json("stageId"),
+        state: i64 => I64("state"),
+        score: i64 => I64("score"),
+        new_record: bool => Bool("newRecord"),
+        runes: &[u8] => Json("runes"),
+        hp: i64 => I64("hp"),
+        ts: i64 => I64("ts"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_battle_start_body as recal_rune_battle_start_body;
+    pub use self::act25side_finish_investigation_body as recal_rune_gain_season_reward_body;
+    pub use self::act25side_investigate_body as reslock_lock_consumable_body;
+    pub use self::act25side_investigate_body as reslock_lock_inventory_body;
+    pub use self::act25side_investigate_body as reslock_unlock_consumable_body;
+    pub use self::act25side_investigate_body as reslock_unlock_inventory_body;
+    pub use self::act25side_finish_investigation_body as retro_pass_reward_body;
+    pub use self::act42d0_recv_milestone_body as retro_trail_reward_body;
+    pub use self::act20side_competition_finish_body as act20side_retro_competition_finish_body;
+    pub use self::act_dp_battle_start_body as act20side_retro_competition_start_body;
+    pub use self::arkhub_set_secretary_body as retro_unlock_block_body;
+    pub use self::act25side_investigate_body as rlv2_active_recruit_ticket_body;
+    pub use self::halfidle_replace_rate_body as rlv2_alchemy_body;
+    pub use self::halfidle_replace_rate_body as rlv2_alchemy_reward_body;
+    pub use self::act25side_investigate_body as rlv2_bank_put_body;
+    pub use self::act25side_investigate_body as rlv2_bank_withdraw_body;
+    pub use self::auto_chess_season_report_body as rlv2_battle_finish_body;
+    pub use self::act25side_finish_investigation_body as rlv2_purchase_levels_body;
+    pub use self::act25side_finish_investigation_body as rlv2_claim_samples_body;
+    pub use self::act25side_investigate_body as rlv2_buy_goods_body;
+    pub use self::auto_chess_season_report_body as rlv2_choose_battle_reward_body;
+    pub use self::halfidle_replace_rate_body as rlv2_choose_initial_explore_tool_body;
+    pub use self::act25side_investigate_body as rlv2_choose_initial_recruit_set_body;
+    pub use self::halfidle_replace_rate_body as rlv2_choose_initial_relic_body;
+    pub use self::act25side_investigate_body as rlv2_close_recruit_ticket_body;
+    pub use self::act25side_investigate_body as rlv2_confirm_predict_body;
+    pub use self::act25side_investigate_body as rlv2_confirm_trader_return_body;
+    pub use self::halfidle_replace_rate_body as rlv2_confirm_zone_reward_body;
+    pub use self::halfidle_replace_rate_body as rlv2_copper_change_body;
+    pub use self::halfidle_replace_rate_body as rlv2_copper_confirm_draw_body;
+    pub use self::halfidle_replace_rate_body as rlv2_copper_gild_body;
+    response!(rlv2_copper_redraw_body {
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        copper: &[u8] => Json("copper"),
+        divine_event_id: &[u8] => Json("divineEventId"),
+        hit_reason: &[u8] => Json("hitReason"),
+        exchange_info: &[u8] => Json("exchangeInfo"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_season_report_body as rlv2_create_game_body;
+    pub use self::halfidle_replace_rate_body as rlv2_dice_choice_body;
+    pub use self::multiplay_set_squad_name_body as rlv2_expedition_choice_body;
+    pub use self::auto_chess_season_report_body as rlv2_finish_battle_reward_body;
+    pub use self::halfidle_replace_rate_body as rlv2_finish_event_body;
+    pub use self::halfidle_replace_rate_body as rlv2_confirm_expedition_return_body;
+    response!(rlv2_game_settle_body {
+        game: &[u8] => Json("game"),
+        outer: &[u8] => Json("outer"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::act25side_investigate_body as rlv2_get_ticket_assist_list_body;
+    pub use self::get_clue_friend_list_body as rlv2_give_up_game_body;
+    pub use self::auto_chess_verify1_choose_band_body as rlv2_grid_zone_empty_step_body;
+    response!(rlv2_grid_zone_move_and_battle_start_body {
+        push_message: &[u8] => Json("pushMessage"),
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        is_ap_protect: bool => Bool("isApProtect"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        notify_power_score_not_enough_if_failed: bool => Bool("notifyPowerScoreNotEnoughIfFailed"),
+        in_ap_protect_period: bool => Bool("inApProtectPeriod"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_season_report_body as rlv2_grid_zone_move_to_body;
+    pub use self::auto_chess_verify1_choose_band_body as rlv2_grid_zone_read_step_zero_body;
+    pub use self::act25side_investigate_body as rlv2_leave_shop_body;
+    pub use self::halfidle_replace_rate_body as rlv2_lose_fragment_body;
+    response!(rlv2_move_and_battle_start_body {
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        battle_id: &[u8] => Json("battleId"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::halfidle_replace_rate_body as rlv2_move_to_body;
+    pub use self::act25side_investigate_body as rlv2_node_mission_close_tip_body;
+    pub use self::act25side_investigate_body as rlv2_node_mission_confirm_body;
+    pub use self::act25side_investigate_body as rlv2_node_mission_give_up_body;
+    pub use self::act25side_investigate_body as rlv2_refresh_month_mission_body;
+    pub use self::act25side_investigate_body as rlv2_unlock_buff_body;
+    pub use self::act25side_investigate_body as rlv2_read_ending_change_body;
+    response!(rlv2_recruit_assist_char_body {
+        chars: &[u8] => Json("chars"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::rlv2_recruit_assist_char_body as rlv2_recruit_char_body;
+    pub use self::halfidle_replace_rate_body as rlv2_refresh_shop_body;
+    pub use self::act25side_investigate_body as rlv2_reroll_node_body;
+    pub use self::auto_chess_season_report_body as rlv2_sacrifice_choice_body;
+    pub use self::auto_chess_season_report_body as rlv2_scrap_change_vehicle_body;
+    response!(rlv2_scrap_identify_body {
+        scrap: &[u8] => Json("scrap"),
+        legacy: &[u8] => Json("legacy"),
+        push_message: &[u8] => Json("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::auto_chess_season_report_body as rlv2_scrap_lose_scrap_body;
+    response!(rlv2_select_choice_body {
+        push_message: &[u8] => Json("pushMessage"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as rlv2_set_pinned_body;
+    pub use self::halfidle_replace_rate_body as rlv2_set_troop_carry_body;
+    pub use self::auto_chess_season_report_body as rlv2_shop_action_body;
+    pub use self::act25side_investigate_body as rlv2_shop_battle_start_body;
+    pub use self::halfidle_replace_rate_body as rlv2_special_zone_leave_body;
+    pub use self::act25side_investigate_body as rlv2_stash_recruit_ticket_body;
+    pub use self::halfidle_replace_rate_body as rlv2_upgrade_node_body;
+    pub use self::halfidle_replace_rate_body as rlv2_use_inspiration_body;
+    pub use self::act25side_investigate_body as rlv2_use_stashed_ticket_body;
+    response!(rlv2_use_totem_body {
+        node_index: &[u8] => Json("nodeIndex"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::halfidle_replace_rate_body as act12d6_activate_ticket_body;
+    response!(act12d6_battle_end_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        diamond_material_rewards: &[u8] => Json("diamondMaterialRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(act12d6_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        chest_enemy: i64 => I64("chestEnemy"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act42d0_recv_milestone_body as act12d6_buy_goods_body;
+    pub use self::act42d0_recv_milestone_body as act12d6_choose_initial_recruit_body;
+    pub use self::act42d0_recv_milestone_body as act12d6_choose_initial_relic_body;
+    pub use self::act42d0_recv_milestone_body as act12d6_choose_initial_scene_body;
+    pub use self::halfidle_replace_rate_body as act12d6_finish_node_body;
+    pub use self::halfidle_replace_rate_body as act12d6_move_to_body;
+    response!(act12d6_recruit_char_body {
+        chars: &[u8] => Json("chars"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act42d0_recv_milestone_body as act12d6_select_choice_body;
+    pub use self::act42d0_recv_milestone_body as act12d6_select_reward_body;
+    pub use self::act12d6_recruit_char_body as act12d6_upgrade_char_body;
+    response!(rune_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        item_return: &[u8] => Json("itemReturn"),
+        rewards: &[u8] => Json("rewards"),
+        unusual_rewards: &[u8] => Json("unusualRewards"),
+        additional_rewards: &[u8] => Json("additionalRewards"),
+        furniture_rewards: &[u8] => Json("furnitureRewards"),
+        gold_scale: &[u8] => Json("goldScale"),
+        exp_scale: &[u8] => Json("expScale"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        unlock_stages: &[u8] => Json("unlockStages"),
+        pry_result: &[u8] => Json("pryResult"),
+        alert: &[u8] => Json("alert"),
+        suggest_friend: bool => Bool("suggestFriend"),
+        score: i64 => I64("score"),
+        from: i64 => I64("from"),
+        to: i64 => I64("to"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as rune_battle_start_body;
+    response!(sandbox_v2_change_topic_body {
+        result: Option<&[u8]> => OptionalJson("result"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_pin_topic_body;
+    response!(sandbox_v2_alchemy_body {
+        item: Option<&[u8]> => OptionalJson("item"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_base_upgrade_body;
+    response!(sandbox_v2_battle_finish_body {
+        result: Option<&[u8]> => OptionalJson("result"),
+        success: Option<&[u8]> => OptionalJson("success"),
+        is_enemy_rush: Option<&[u8]> => OptionalJson("isEnemyRush"),
+        enemy_rush_count: Option<&[u8]> => OptionalJson("enemyRushCount"),
+        rewards: Option<&[u8]> => OptionalJson("rewards"),
+        random_rewards: Option<&[u8]> => OptionalJson("randomRewards"),
+        cost_items: Option<&[u8]> => OptionalJson("costItems"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_battle_start_body {
+        battle_id: Option<&[u8]> => OptionalJson("battleId"),
+        result: Option<&[u8]> => OptionalJson("result"),
+        is_enemy_rush: Option<&[u8]> => OptionalJson("isEnemyRush"),
+        extra_runes: Option<&[u8]> => OptionalJson("extraRunes"),
+        lure_insect: Option<&[u8]> => OptionalJson("lureInsect"),
+        shiny_animals: Option<&[u8]> => OptionalJson("shinyAnimals"),
+        shiny_uni_enemy: Option<&[u8]> => OptionalJson("shinyUniEnemy"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_build_body {
+        item: Option<&[u8]> => OptionalJson("item"),
+        to_squad: Option<&[u8]> => OptionalJson("toSquad"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_cook_body {
+        inst_id: Option<&[u8]> => OptionalJson("instId"),
+        food: Option<&[u8]> => OptionalJson("food"),
+        new_book: Option<&[u8]> => OptionalJson("newBook"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_create_game_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_discard_ap_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_eat_food_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_enter_challenge_body;
+    response!(sandbox_v2_event_choice_body {
+        success: Option<&[u8]> => OptionalJson("success"),
+        items: Option<&[u8]> => OptionalJson("items"),
+        finish: Option<&[u8]> => OptionalJson("finish"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_exit_challenge_body;
+    pub use self::sandbox_v2_alchemy_body as sandbox_v2_extract_body;
+    response!(sandbox_v2_get_challenge_reward_body {
+        items: Option<&[u8]> => OptionalJson("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_guide_load_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_home_build_save_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_load_body;
+    response!(sandbox_v2_month_battle_finish_body {
+        result: Option<&[u8]> => OptionalJson("result"),
+        success: Option<&[u8]> => OptionalJson("success"),
+        enemy_rush_count: Option<&[u8]> => OptionalJson("enemyRushCount"),
+        first_pass: Option<&[u8]> => OptionalJson("firstPass"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_month_battle_start_body {
+        battle_id: Option<&[u8]> => OptionalJson("battleId"),
+        result: Option<&[u8]> => OptionalJson("result"),
+        extra_runes: Option<&[u8]> => OptionalJson("extraRunes"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_next_day_body;
+    response!(sandbox_v2_racing_battle_finish_body {
+        result: Option<&[u8]> => OptionalJson("result"),
+        give_up: Option<&[u8]> => OptionalJson("giveUp"),
+        my_racer: Option<&[u8]> => OptionalJson("myRacer"),
+        my_medal_id: Option<&[u8]> => OptionalJson("myMedalId"),
+        rank_list: Option<&[u8]> => OptionalJson("rankList"),
+        is_new_best: Option<&[u8]> => OptionalJson("isNewBest"),
+        best_time: Option<&[u8]> => OptionalJson("bestTime"),
+        rewards: Option<&[u8]> => OptionalJson("rewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_racing_battle_start_body {
+        battle_id: Option<&[u8]> => OptionalJson("battleId"),
+        result: Option<&[u8]> => OptionalJson("result"),
+        my_racer: Option<&[u8]> => OptionalJson("myRacer"),
+        racers: Option<&[u8]> => OptionalJson("racers"),
+        extra_runes: Option<&[u8]> => OptionalJson("extraRunes"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_racing_learn_talent_body {
+        inst_id: Option<&[u8]> => OptionalJson("instId"),
+        talent: Option<&[u8]> => OptionalJson("talent"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v2_racing_register_body {
+        name: Option<&[u8]> => OptionalJson("name"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_racing_release_body;
+    response!(sandbox_v2_racing_save_mark_body {
+        inst_id: Option<&[u8]> => OptionalJson("instId"),
+        mark: Option<&[u8]> => OptionalJson("mark"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_remove_supply_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_rift_close_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_rift_create_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_rift_set_difficulty_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_rift_set_team_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_rift_settle_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_set_squad_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_set_supply_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_settle_challenge_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_settle_day_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_settle_game_body;
+    pub use self::sandbox_v2_alchemy_body as sandbox_v2_shop_buy_body;
+    response!(sandbox_v2_start_mission_body {
+        finish: Option<&[u8]> => OptionalJson("finish"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_switch_mode_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_to_load_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v2_unlock_tech_body;
+    response!(sandbox_v3_battle_finish_body {
+        result: i64 => I64("result"),
+        ap_fail_return: Option<&[u8]> => OptionalJson("apFailReturn"),
+        item_return: Option<&[u8]> => OptionalJson("itemReturn"),
+        rewards: Option<&[u8]> => OptionalJson("rewards"),
+        unusual_rewards: Option<&[u8]> => OptionalJson("unusualRewards"),
+        override_rewards: Option<&[u8]> => OptionalJson("overrideRewards"),
+        additional_rewards: Option<&[u8]> => OptionalJson("additionalRewards"),
+        diamond_material_rewards: Option<&[u8]> => OptionalJson("diamondMaterialRewards"),
+        furniture_rewards: Option<&[u8]> => OptionalJson("furnitureRewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v3_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        battle_shop_id: &[u8] => Json("battleShopId"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_change_defend_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_choose_band_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_create_game_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_daily_recruit_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_eat_food_body;
+    response!(sandbox_v3_event_choice_body {
+        items: &[u8] => Json("items"),
+        finish: bool => Bool("finish"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(sandbox_v3_get_daily_recruit_list_body {
+        sub_profession_list: &[u8] => Json("subProfessionList"),
+        temp_char_list: &[u8] => Json("tempCharList"),
+        rookie_char_list: &[u8] => Json("rookieCharList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_give_up_game_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_home_enter_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_home_save_body;
+    pub use self::multiplay_v3_commit_album_body as sandbox_v3_home_shop_buy_body;
+    pub use self::multiplay_v3_commit_album_body as sandbox_v3_home_shop_sell_body;
+    pub use self::multiplay_v3_commit_album_body as sandbox_v3_home_upgrade_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_init_recruit_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_next_day_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_production_harvest_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_production_refresh_body;
+    response!(sandbox_v3_settle_game_body {
+        score: &[u8] => Json("score"),
+        reward: &[u8] => Json("reward"),
+        detail: &[u8] => Json("detail"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::multiplay_v3_commit_album_body as sandbox_v3_shop_buy_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_shop_buy_recruit_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_shop_refresh_body;
+    pub use self::multiplay_v3_commit_album_body as sandbox_v3_shop_sell_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_switch_mode_body;
+    pub use self::auto_chess_verify1_choose_band_body as sandbox_v3_unlock_tech_body;
+    pub use self::act25side_investigate_body as set_friend_private_body;
+    pub use self::act25side_investigate_body as set_low_power_body;
+    pub use self::act25side_finish_investigation_body as confirm_share_mission_body;
+    pub use self::act25side_finish_investigation_body as shop_buy_cash_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_classic_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_epgs_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_extra_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_furni_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_furni_group_body;
+    pub use self::act25side_finish_investigation_body as shop_buy_gp_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_gp_good_with_ticket_body;
+    response!(shop_buy_gacha_skin_good_body {
+        skin_id: &[u8] => Json("skinId"),
+        items: &[u8] => Json("items"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_high_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_lmtgs_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_low_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_rep_good_body;
+    pub use self::act25side_investigate_body as shop_buy_skin_good_body;
+    pub use self::backflow_v2_auto_get_reward_body as shop_buy_social_good_body;
+    pub use self::act25side_finish_investigation_body as shop_decompose_classic_potential_item_body;
+    pub use self::act25side_finish_investigation_body as shop_decompose_potential_item_body;
+    pub use self::act25side_investigate_body as shop_use_voucher_skin_body;
+    pub use self::act25side_investigate_body as siracusa_map_avg_item_card_gain_body;
+    pub use self::act25side_investigate_body as siracusa_map_avg_option_select_body;
+    pub use self::act25side_investigate_body as siracusa_map_avg_task_finish_body;
+    pub use self::act25side_investigate_body as siracusa_map_card_select_body;
+    pub use self::act25side_investigate_body as siracusa_map_opera_comment_like_body;
+    pub use self::act25side_finish_investigation_body as siracusa_map_task_ring_gain_reward_body;
+    pub use self::act25side_investigate_body as delete_friend_body;
+    response!(get_friend_and_request_send_list_body {
+        friends_list: &[u8] => Json("friendsList"),
+        request_send_id_list: &[u8] => Json("requestSendIdList"),
+    });
+    response!(get_friend_list_body {
+        friends: &[u8] => Json("friends"),
+        friend_alias: &[u8] => Json("friendAlias"),
+        result_id_list: &[u8] => Json("resultIdList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_friend_request_list_body {
+        request_list: &[u8] => Json("requestList"),
+        result_id_list: &[u8] => Json("resultIdList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_name_card_with_status_body {
+        friend_status: i64 => I64("friendStatus"),
+        name_card: &[u8] => Json("nameCard"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(get_sort_list_info_body {
+        result: &[u8] => Json("result"),
+        star_friend_list: &[u8] => Json("starFriendList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::arkhub_set_secretary_body as process_friend_request_body;
+    pub use self::act36side_confirm_dex_nav_reward_body as receive_social_point_body;
+    response!(search_player_body {
+        players: &[u8] => Json("players"),
+        friend_status_list: &[u8] => Json("friendStatusList"),
+        result_id_list: &[u8] => Json("resultIdList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::arkhub_set_secretary_body as send_friend_request_body;
+    pub use self::act25side_investigate_body as set_assist_char_list_body;
+    pub use self::act25side_investigate_body as set_card_show_medal_body;
+    pub use self::get_clue_friend_list_body as set_friend_alias_body;
+    response!(set_star_friend_list_body {
+        result: &[u8] => Json("result"),
+        new_id_list: &[u8] => Json("newIdList"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_finish_investigation_body as story_finish_story_body;
+    pub use self::act25side_investigate_body as storyreview_mark_acce_known_body;
+    response!(storyreview_read_story_body { read_count: i64 => I64("readCount"), delta: &[u8] => Delta("playerDataDelta") });
+    pub use self::act25side_finish_investigation_body as storyreview_reward_group_body;
+    pub use self::act42d0_recv_milestone_body as storyreview_trail_reward_body;
+    response!(storyreview_unlock_story_by_coin_body { unlock_ts: i64 => I64("unlockTs"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(survey_start_survey_body { url: &[u8] => Json("url") });
+    response!(template_shop_buy_good_body { item_list: &[u8] => Json("itemList"), delta: &[u8] => Delta("playerDataDelta") });
+    response!(template_shop_get_good_list_body {
+        data: &[u8] => Json("data"),
+        next_sync_time: i64 => I64("nextSyncTime"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    response!(tower_battle_finish_body {
+        drop: &[u8] => Json("drop"),
+        is_new_record: bool => Bool("isNewRecord"),
+        trap: &[u8] => Json("trap"),
+        reward: &[u8] => Json("reward"),
+        offer: &[u8] => Json("offer"),
+        show: &[u8] => Json("show"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(tower_battle_start_body {
+        result: i64 => I64("result"),
+        battle_id: &[u8] => Json("battleId"),
+        ap_fail_return: i64 => I64("apFailReturn"),
+        is_ap_protect: i64 => I64("isApProtect"),
+        in_ap_protect_period: bool => Bool("inApProtectPeriod"),
+        notify_power_score_not_enough_if_failed: bool => Bool("notifyPowerScoreNotEnoughIfFailed"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    pub use self::multiplay_v3_commit_album_body as tower_layer_reward_body;
+    pub use self::multiplay_v3_commit_album_body as tower_season_missons_award_body;
+    response!(tower_settle_game_body {
+        ts: i64 => I64("ts"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(tower_sweep_game_body {
+        reward: &[u8] => Json("reward"),
+        ts: i64 => I64("ts"),
+        tower: &[u8] => Json("tower"),
+        is_hard: bool => Bool("isHard"),
+        best: i64 => I64("best"),
+        delta: &[u8] => Delta("playerDataDelta"),
+        push_message: Option<&[u8]> => OptionalJson("pushMessage"),
+    });
+    response!(training_ground_battle_finish_body {
+        result: i64 => I64("result"),
+        first_rewards: &[u8] => Json("firstRewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_battle_start_body as training_ground_battle_start_body;
+    pub use self::act25side_investigate_body as troop_unlock_special_operator_node_body;
+    pub use self::act25side_investigate_body as troop_pin_special_operator_body;
+    pub use self::act25side_investigate_body as bind_birthday_body;
+    pub use self::arkhub_set_secretary_body as bind_nick_name_body;
+    pub use self::arkhub_set_secretary_body as buy_ap_body;
+    pub use self::act25side_investigate_body as change_avatar_body;
+    pub use self::arkhub_set_secretary_body as change_resume_body;
+    pub use self::act25side_investigate_body as change_secretary_body;
+    response!(user_check_in_body {
+        sign_in_rewards: &[u8] => Json("signInRewards"),
+        subscription_rewards: &[u8] => Json("subscriptionRewards"),
+        delta: &[u8] => Delta("playerDataDelta"),
+    });
+    pub use self::act25side_investigate_body as exchange_diamond_shard_body;
+    pub use self::act25side_finish_investigation_body as user_receive_team_collection_reward_body;
+    pub use self::act24side_alchemy_body as user_recv_long_term_check_in_reward_body;
+    pub use self::act25side_finish_investigation_body as use_item_body;
+    pub use self::act25side_finish_investigation_body as use_items_body;
+    pub use self::arkhub_set_secretary_body as use_rename_card_body;
+    response!(vec_break_v2_get_season_record_body { seasons: &[u8] => Json("seasons"), delta: &[u8] => Delta("playerDataDelta") });
 
     pub const RESPONSE_COUNT: usize = 717;
 }

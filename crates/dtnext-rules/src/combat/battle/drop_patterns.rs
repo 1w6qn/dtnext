@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use super::{seeded_stage_drop, StandardBattleStage, StageDropEntry};
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 type Groups = (Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>);
 type WindowKey = (i64, Option<i64>);
@@ -108,8 +108,7 @@ impl DropPatterns {
                 return Err(RuleError::internal("同一掉落时间窗的样本总数不一致"));
             }
             window.covered = window.covered.checked_add(row.quantity)
-                .filter(|covered| *covered <= window.times)
-                .ok_or_else(|| RuleError::internal("掉落模式次数超过总样本数"))?;
+                .filter(|covered| *covered <= window.times).or_internal("掉落模式次数超过总样本数")?;
             window.entries.push((window.covered, row.pattern.drops));
         }
         Ok(out)

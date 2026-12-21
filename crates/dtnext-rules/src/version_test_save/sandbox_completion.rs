@@ -5,7 +5,7 @@ use dtnext_rules_core::{reward::RewardBundle, tables::SANDBOX_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::{RuleError, sandbox_v2, sandbox_v3};
+use crate::{RuleError, RuleOptionExt, sandbox_v2, sandbox_v3};
 
 const ROOT: &str = "sandboxPerm";
 const V2: &str = "SANDBOX_V2";
@@ -139,10 +139,7 @@ fn seed_v3_base(
         let costs: Vec<_> = row
             .records("Items")
             .map(|entry| {
-                entry
-                    .str("Key")
-                    .zip(entry.i64("Value"))
-                    .ok_or_else(|| RuleError::internal("Invalid SandBox base cost"))
+                entry.str("Key").zip(entry.i64("Value")).or_internal("Invalid SandBox base cost")
             })
             .collect::<Result<_, _>>()?;
         if costs.iter().any(|(id, cost)| *id != gold || *cost < 0) {
@@ -235,8 +232,7 @@ fn technology_plan(data: Record<'_>, level: i64) -> Result<(i64, Vec<&str>), Rul
                 return Err(RuleError::internal("Invalid SandBox technology row"));
             }
             cost = cost
-                .checked_add(price)
-                .ok_or_else(|| RuleError::internal("SandBox technology cost overflow"))?;
+                .checked_add(price).or_internal("SandBox technology cost overflow")?;
             unlocked.insert(*id);
             order.push(*id);
         }

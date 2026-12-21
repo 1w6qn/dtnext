@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use crate::reset::{game_day_key, game_day_start_from_key, latest_game_day_start};
 use super::*;
 
@@ -165,8 +166,7 @@ pub(super) fn use_item(
         let uses = effect
             .uses
             .checked_mul(count)
-            .and_then(|uses| uses.checked_add(prior))
-            .ok_or_else(|| RuleError::bad_request("诱引剂次数超出上限"))?;
+            .and_then(|uses| uses.checked_add(prior)).or_bad_request("诱引剂次数超出上限")?;
         let limit = content
             .item(id)
             .and_then(|item| item.i64("MaxEffectCount"))
@@ -222,9 +222,7 @@ pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> Result<Value, Rul
         .iter()
         .map(id)
         .collect::<Result<BTreeSet<_>, _>>()?;
-    if ids.is_empty() {
-        return Err(RuleError::bad_request("无效的奇象生物列表"));
-    }
+    RuleError::reject_if(ids.is_empty(), "无效的奇象生物列表")?;
     for id in &ids {
         if !dex.creatures.contains_key(id) {
             return Err(missing_creature(*id));
@@ -260,9 +258,7 @@ pub(super) fn set_like(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> 
         .creatures
         .get_mut(&id)
         .ok_or_else(|| missing_creature(id))?;
-    creature.liked = args["liked"]
-        .as_bool()
-        .ok_or_else(|| RuleError::bad_request("缺少收藏状态"))?;
+    creature.liked = args["liked"].as_bool().or_bad_request("缺少收藏状态")?;
     Ok(json!({"code": OK, "alteredCreatures": [creature]}))
 }
 
@@ -285,38 +281,28 @@ pub(super) fn set_squads(
     let squads = array(args, "squads")?;
     let limit = content.limit("TeamSlots")?;
     let slots = content.limit("TeamSize")?;
-    if squads.len() > limit {
-        return Err(RuleError::bad_request("奇象编队数超出上限"));
-    }
+    RuleError::reject_if(squads.len() > limit, "奇象编队数超出上限")?;
     let mut updated = BTreeMap::new();
     for squad in squads {
         let index = integer(squad, "squadIdx")?;
         let position = usize::try_from(index)
-            .ok()
-            .filter(|index| *index < limit)
-            .ok_or_else(|| RuleError::bad_request("奇象编队编号无效"))?;
+            .ok().filter(|index| *index < limit).or_bad_request("奇象编队编号无效")?;
         let members = array(squad, "slot")?;
         let mut ids = BTreeSet::new();
         let mut positions = BTreeSet::new();
         let mut slot = Vec::new();
         for member in members {
             let index = usize::try_from(integer(member, "slotIdx")?)
-                .ok()
-                .filter(|index| *index < slots)
-                .ok_or_else(|| RuleError::bad_request("奇象编队位置无效"))?;
+                .ok().filter(|index| *index < slots).or_bad_request("奇象编队位置无效")?;
             let unique = id(&member["creatureUniqueId"])?;
-            if !positions.insert(index) {
-                return Err(RuleError::bad_request("重复的奇象编队位置"));
-            }
+            RuleError::reject_if(!positions.insert(index), "重复的奇象编队位置")?;
             if unique == 0 {
                 continue;
             }
             if !dex.creatures.contains_key(&unique) {
                 return Err(missing_creature(unique));
             }
-            if !ids.insert(unique) {
-                return Err(RuleError::bad_request("同一奇象生物重复编队"));
-            }
+            RuleError::reject_if(!ids.insert(unique), "同一奇象生物重复编队")?;
             slot.push(Slot {
                 slot_idx: index,
                 creature_unique_id: unique,
@@ -327,9 +313,7 @@ pub(super) fn set_squads(
             .filter_map(|slot| dex.creatures.get(&slot.creature_unique_id))
             .map(|creature| creature.rarity)
             .sum::<i64>();
-        if rarity > content.limit("MaxTeamRarityCount")? as i64 {
-            return Err(RuleError::bad_request("奇象编队珍奇度超出上限"));
-        }
+        RuleError::reject_if(rarity > content.limit("MaxTeamRarityCount")? as i64, "奇象编队珍奇度超出上限")?;
         if updated
             .insert(
                 position,
@@ -404,24 +388,18 @@ pub(super) fn join_duel(
     let Some(mode_config) = mode_config else {
         return Ok(json!({"code": 301}));
     };
-    let mode = mode_config
-        .i64("ModeNumId")
-        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少编号"))?;
+    let mode = mode_config.i64("ModeNumId").or_internal("奇象拟合模式缺少编号")?;
     let multiplayer = mode_config.bool("IsMultiplayer").unwrap_or_default();
     let sequence = dex
         .sequence
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("奇象对局编号耗尽"))?;
+        .checked_add(1).or_internal("奇象对局编号耗尽")?;
     let battle_id = sequence
-        .checked_add(INSTANCE_BASE)
-        .filter(|id| *id <= MAX_JSON_ID)
-        .ok_or_else(|| RuleError::internal("奇象对局编号耗尽"))?;
+        .checked_add(INSTANCE_BASE).filter(|id| *id <= MAX_JSON_ID).or_internal("奇象对局编号耗尽")?;
     let mut rng = request_rng(args, now, battle_id, uid)?;
     let stage = mode_config
         .list("StageIds")
         .filter(|list| list.len() > 0)
-        .and_then(|list| list.str(random_index(&mut rng, list.len())))
-        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少关卡"))?;
+        .and_then(|list| list.str(random_index(&mut rng, list.len()))).or_internal("奇象拟合模式缺少关卡")?;
     let npc_count = mode_config
         .i64("BattleNpcCount")
         .unwrap_or_default()
@@ -441,14 +419,12 @@ pub(super) fn join_duel(
                 }),
             ),
         }
-        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少对手"))?;
-        let npc_id = npc
-            .i64("NpcId")
-            .ok_or_else(|| RuleError::internal("奇象拟合对手缺少编号"))?;
+        .or_internal("奇象拟合模式缺少对手")?;
+        let npc_id = npc.i64("NpcId").or_internal("奇象拟合对手缺少编号")?;
         let group = npc
             .str("StrategyGroupId")
             .and_then(|group| string_entry(content.module, "NpcDuelStrategyData", group))
-            .ok_or_else(|| RuleError::internal("奇象拟合对手缺少策略组"))?;
+            .or_internal("奇象拟合对手缺少策略组")?;
         let strategy = weighted(
             &mut rng,
             values(group, "Value").filter_map(|row| {
@@ -456,7 +432,7 @@ pub(super) fn join_duel(
                 Some((weight, row.str("StrategyId")?))
             }),
         )
-        .ok_or_else(|| RuleError::internal("奇象拟合对手缺少策略"))?;
+        .or_internal("奇象拟合对手缺少策略")?;
         selected.insert(npc_id);
         opponents.push(json!({"npcId": npc_id, "strategyId": strategy}));
     }
@@ -478,13 +454,9 @@ pub(super) fn join_duel(
     let creatures = members.into_iter().map(brief).collect::<Vec<_>>();
     let seed = (rng.next_f64() * f64::from(i32::MAX)) as u32;
     let max_rounds = mode_config
-        .i64("MaxRoundNumber")
-        .filter(|&rounds| rounds > 0)
-        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少有效轮数"))?;
+        .i64("MaxRoundNumber").filter(|&rounds| rounds > 0).or_internal("奇象拟合模式缺少有效轮数")?;
     let character_limit = mode_config
-        .i64("CharacterLimit")
-        .filter(|&limit| limit >= 0)
-        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少有效上场人数"))?;
+        .i64("CharacterLimit").filter(|&limit| limit >= 0).or_internal("奇象拟合模式缺少有效上场人数")?;
     let loading_ms = millis(content.limit("MaxLoadingTime")? as i64);
     let prepare_ms = millis(content.limit("DeployPhaseTime")? as i64);
     let battle_ms = millis(content.limit("BattlePhaseTimeMax")? as i64);
@@ -516,9 +488,7 @@ pub(super) fn settle_duel(
 ) -> Result<(Value, Option<i64>), RuleError> {
     let battle_id = id(&args["battleId"])?;
     let mode = integer(args, "modeType")?;
-    let win = args["win"]
-        .as_bool()
-        .ok_or_else(|| RuleError::bad_request("缺少拟合对局结果"))?;
+    let win = args["win"].as_bool().or_bad_request("缺少拟合对局结果")?;
     if let Some(result) = dex
         .last_duel_settlement
         .as_ref()

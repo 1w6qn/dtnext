@@ -10,7 +10,7 @@ use super::{
     read_tower, require_state, store_tower, tower_seed, Rng, TowerSlot, ASSIST_USED,
     CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
 };
-use crate::{ext::ext_set, RuleError};
+use crate::{ext::ext_set, RuleError, RuleOptionExt};
 
 // 3★ 预备与 5★ 特派使用内容包中的对应角色，卫戍协议的同名角色有独立 ID。
 const RESERVE_OPERATORS: [&str; 5] = [
@@ -64,9 +64,7 @@ pub fn init_card(
             .get(&relation)
             .ok_or_else(|| RuleError::bad_request(format!("未知干员实例：{relation}")))?;
         let char_id = at_str(char, "charId");
-        if char_id.is_empty() || !seen.insert(char_id) {
-            return Err(RuleError::bad_request("保全派驻编队包含无效或重复干员"));
-        }
+        RuleError::reject_if(char_id.is_empty() || !seen.insert(char_id), "保全派驻编队包含无效或重复干员")?;
         let id = cards.len() + 1;
         let mut card = char_card_from(char, id, "CHAR", &relation);
         let mut memory = json!({
@@ -82,13 +80,12 @@ pub fn init_card(
                 .as_ref()
                 .and_then(Value::as_object)
                 .filter(|map| map.contains_key(template))
-                .ok_or_else(|| RuleError::bad_request("保全派驻所选形态缺少编队技能和模组"))?;
+                .or_bad_request("保全派驻所选形态缺少编队技能和模组")?;
             let mut patch_memory = Map::new();
             for (form, selection) in templates {
                 let profile = card["tmpl"]
                     .get_mut(form)
-                    .filter(|profile| profile.is_object())
-                    .ok_or_else(|| RuleError::bad_request("保全派驻所选干员形态未解锁"))?;
+                    .filter(|profile| profile.is_object()).or_bad_request("保全派驻所选干员形态未解锁")?;
                 let skill = selection["skillIndex"].as_i64();
                 let equip = selection["currentEquip"].as_str();
                 select_skill_equip(package, profile, char_id, form, skill, equip)?;
@@ -170,9 +167,7 @@ fn select_skill_equip(
                     row["unlock"].as_bool() != Some(false) && row["unlock"].as_i64() != Some(0)
                 })
         };
-        if !valid {
-            return Err(RuleError::bad_request("保全派驻所选技能未解锁"));
-        }
+        RuleError::reject_if(!valid, "保全派驻所选技能未解锁")?;
         profile["defaultSkillIndex"] = json!(index);
     }
     let equip = equip.filter(|id| !id.is_empty());
@@ -322,9 +317,7 @@ pub fn recruit(
     let current = &mut root["current"];
     repair_halftime(state, package, current);
     let rounds = at_i64(&current["halftime"], "count");
-    if rounds <= 0 {
-        return Err(RuleError::bad_request("当前没有保全派驻增调轮次"));
-    }
+    RuleError::reject_if(rounds <= 0, "当前没有保全派驻增调轮次")?;
     let mut profession = None;
     if !give_up {
         let mut card = current["halftime"]["candidate"]
@@ -334,11 +327,8 @@ pub fn recruit(
             .find(|candidate| at_str(candidate, "groupId") == group_id)
             .and_then(|candidate| candidate["cards"].as_array())
             .and_then(|cards| cards.iter().find(|card| at_str(card, "charId") == char_id))
-            .cloned()
-            .ok_or_else(|| RuleError::bad_request("干员不在本轮保全派驻候选中"))?;
-        let cards = current["cards"]
-            .as_object_mut()
-            .ok_or_else(|| RuleError::bad_request("保全派驻对局缺少卡组"))?;
+            .cloned().or_bad_request("干员不在本轮保全派驻候选中")?;
+        let cards = current["cards"].as_object_mut().or_bad_request("保全派驻对局缺少卡组")?;
         let next = cards
             .keys()
             .filter_map(|id| id.parse::<usize>().ok())

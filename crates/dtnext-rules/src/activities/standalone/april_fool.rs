@@ -16,15 +16,14 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const RAP_STAGE: &str = "act17d7_01";
 
 pub(crate) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
     package
         .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.table("ActFunData"))
-        .ok_or_else(|| RuleError::internal("内容包缺少愚人节活动定义"))
+        .and_then(|root| root.table("ActFunData")).or_internal("内容包缺少愚人节活动定义")
 }
 
 fn entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
@@ -76,9 +75,7 @@ fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> Resul
     {
         state.set_value(&["aprilFool", family], value)?;
     }
-    let stages = fun_data(package)?
-        .list("Stages")
-        .ok_or_else(|| RuleError::internal("内容包缺少愚人节关卡"))?;
+    let stages = fun_data(package)?.list("Stages").or_internal("内容包缺少愚人节关卡")?;
     let prefix = format!("{family}_");
     let field = stage_field(family);
     for index in 0..stages.len() {
@@ -157,12 +154,8 @@ fn unlocked(
 }
 
 fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> Result<bool, RuleError> {
-    let data = fun_data(package)?
-        .table("Act7FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act7FunData"))?;
-    let stages = data
-        .list("StageAdditionMap")
-        .ok_or_else(|| RuleError::internal("黑色博士坠落缺少关卡表"))?;
+    let data = fun_data(package)?.table("Act7FunData").or_internal("缺少 Act7FunData")?;
+    let stages = data.list("StageAdditionMap").or_internal("黑色博士坠落缺少关卡表")?;
     if dict(data, "StageAdditionMap", id).is_none() {
         return Ok(false);
     }
@@ -211,10 +204,8 @@ pub fn execute(
     args: &Value,
     battle_id: &str,
 ) -> Result<Value, RuleError> {
-    if !FAMILIES.contains(&family) || !args.is_object() {
-        return Err(RuleError::bad_request("无效的愚人节请求"));
-    }
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载"))?;
+    RuleError::reject_if(!FAMILIES.contains(&family) || !args.is_object(), "无效的愚人节请求")?;
+    let package = package.or_internal("内容包未加载")?;
     let reward = matches!(action, "recvReward" | "recvMission");
     if !family_open(package, family, now, ActivityPeriod::from_rewards(reward)) {
         return Err(RuleError::bad_request("愚人节活动未开放或已结束"));
@@ -240,11 +231,8 @@ fn start(
 ) -> Result<Value, RuleError> {
     let id = text(args, "stageId")?;
     let stage = dict(fun_data(package)?, "Stages", id)
-        .filter(|_| id.starts_with(&format!("{family}_")))
-        .ok_or_else(|| RuleError::bad_request("关卡不属于此愚人节活动"))?;
-    if !unlocked(state, package, family, id, stage)? {
-        return Err(RuleError::bad_request("关卡尚未解锁"));
-    }
+        .filter(|_| id.starts_with(&format!("{family}_"))).or_bad_request("关卡不属于此愚人节活动")?;
+    RuleError::reject_if(!unlocked(state, package, family, id, stage)?, "关卡尚未解锁")?;
     let login = dtnext_rules_core::report::login_time_of(state);
     state.set_value(
         &["dnExt", "aprilFool", "pending"],
@@ -257,8 +245,7 @@ fn start(
         .unwrap_or(0);
     state.set_i64(
         &["dnExt", "aprilFool", "sequence"],
-        seq.checked_add(1)
-            .ok_or_else(|| RuleError::internal("愚人节战斗序号耗尽"))?,
+        seq.checked_add(1).or_internal("愚人节战斗序号耗尽")?,
     )?;
     let mut result = json!({"result":0,"battleId":battle_id});
     if family != "act6fun" {
@@ -282,13 +269,11 @@ fn finish(
 ) -> Result<Value, RuleError> {
     let data = text(args, "data")?;
     let battle_data = args
-        .get("battleData")
-        .filter(|value| value.is_object())
-        .ok_or_else(|| RuleError::bad_request("battleData 必须是对象"))?;
+        .get("battleData").filter(|value| value.is_object()).or_bad_request("battleData 必须是对象")?;
     let pending = state
         .get(&["dnExt", "aprilFool", "pending"])
         .filter(|v| v.get("family").and_then(Value::as_str) == Some(family))
-        .ok_or_else(|| RuleError::bad_request("没有对应活动的待结算战斗"))?;
+        .or_bad_request("没有对应活动的待结算战斗")?;
     let battle_id = text(&pending, "battleId")?;
     let stage_id = text(&pending, "stageId")?;
     let login = integer(&pending, "loginTime")?;
@@ -303,9 +288,7 @@ fn finish(
         return Err(RuleError::bad_request("战报与开战凭证不符"));
     }
     let complete = integer(&report, "completeState")?;
-    if !(0..=3).contains(&complete) {
-        return Err(RuleError::bad_request("无效的通关状态"));
-    }
+    RuleError::reject_if(!(0..=3).contains(&complete), "无效的通关状态")?;
     dtnext_rules_core::report::merge_activity_battle_stats(&mut report, Some(battle_data));
     if !report["battleData"].is_object() {
         report["battleData"] = json!({});
@@ -410,24 +393,18 @@ pub(crate) fn grant(
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {
         let mapping = package
-            .record(ITEM_TABLE, "FavorCharacters", &reward.id)
-            .ok_or_else(|| RuleError::internal("信赖道具缺少干员映射"))?;
-        let char_id = mapping
-            .str("CharId")
-            .ok_or_else(|| RuleError::internal("信赖道具缺少干员"))?;
+            .record(ITEM_TABLE, "FavorCharacters", &reward.id).or_internal("信赖道具缺少干员映射")?;
+        let char_id = mapping.str("CharId").or_internal("信赖道具缺少干员")?;
         let add = mapping
             .i64("FavorAddAmt")
-            .filter(|n| *n > 0)
-            .and_then(|n| n.checked_mul(reward.count))
-            .ok_or_else(|| RuleError::internal("非法信赖增量"))?;
+            .filter(|n| *n > 0).and_then(|n| n.checked_mul(reward.count)).or_internal("非法信赖增量")?;
         let mut chars = state.object_keys(&["troop", "chars"]).unwrap_or_default();
         chars.sort();
         let key = chars
             .into_iter()
             .find(|key| {
                 state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
-            })
-            .ok_or_else(|| RuleError::bad_request("请先取得信赖道具对应的干员，再领取此奖励"))?;
+            }).or_bad_request("请先取得信赖道具对应的干员，再领取此奖励")?;
         dtnext_rules_core::favor::add_points(
             state, Some(package), &key, add as f64, Some(dtnext_rules_core::character::load_max_favor(package)),
         )?;

@@ -26,11 +26,10 @@ player_operation! {
     }
 }
 
-player_operation! {
-    ConfirmMissionList { mission_ids: Vec<String> }
-    [SocialOnly] |worker, uid, now|
-        worker.commit_current_mission_request(
-            uid, now, persist::OP_CONFIRM_MISSION_LIST, MISSING_MISSION_REWARDS,
+player_operation! { |uid, now|
+    ConfirmMissionList { mission_ids: Vec<String> } [SocialOnly] =>
+        commit_current_mission_request(
+            persist::OP_CONFIRM_MISSION_LIST, MISSING_MISSION_REWARDS,
             |player, package| {
                 let outcome = mission::confirm_mission_list(&mut player.player, package, now, &mission_ids)?;
                 tracing::info!(
@@ -39,14 +38,10 @@ player_operation! {
                 );
                 player.json_delta_reply(&outcome.items, response::confirm_mission_list_body)
             },
-        )
-}
-
-player_operation! {
-    AutoConfirmMissions { mission_type: String }
-    [SocialOnly] |worker, uid, now|
-        worker.commit_current_mission_request(
-            uid, now, persist::OP_AUTO_CONFIRM_MISSIONS, MISSING_MISSION_REWARDS,
+        );
+    AutoConfirmMissions { mission_type: String } [SocialOnly] =>
+        commit_current_mission_request(
+            persist::OP_AUTO_CONFIRM_MISSIONS, MISSING_MISSION_REWARDS,
             |player, package| {
                 let outcome = mission::auto_confirm_missions(&mut player.player, package, now, &mission_type)?;
                 tracing::info!(
@@ -55,14 +50,10 @@ player_operation! {
                 );
                 player.json_delta_reply(&outcome.items, response::auto_confirm_missions_body)
             },
-        )
-}
-
-player_operation! {
-    ConfirmMissionGroup { mission_group_id: String }
-    [SocialOnly] |worker, uid, now|
-        worker.commit_current_mission_request(
-            uid, now, persist::OP_CONFIRM_MISSION_GROUP, MISSING_GROUP_REWARDS,
+        );
+    ConfirmMissionGroup { mission_group_id: String } [SocialOnly] =>
+        commit_current_mission_request(
+            persist::OP_CONFIRM_MISSION_GROUP, MISSING_GROUP_REWARDS,
             |player, package| {
                 let outcome = mission::confirm_mission_group(&mut player.player, package, now, &mission_group_id)?;
                 tracing::info!(
@@ -72,15 +63,11 @@ player_operation! {
                 // 任务组回执须包含 MissionGroupRewards.charGet。
                 player.json_delta_reply(&outcome.group_rewards, response::confirm_mission_group_body)
             },
-        )
-}
-
-player_operation! {
+        );
     /// 客户端抓包 R-1786877191677-0085 使用 missionIds。任务与任务组分别按各自的 ID 领取。
-    ConfirmMultiGroupMissionList { mission_ids: Vec<String>, mission_group_ids: Vec<String> }
-    [SocialOnly] |worker, uid, now|
-        worker.commit_current_mission_request(
-            uid, now, persist::OP_CONFIRM_MULTI_GROUP_MISSION_LIST, MISSING_GROUP_REWARDS,
+    ConfirmMultiGroupMissionList { mission_ids: Vec<String>, mission_group_ids: Vec<String> } [SocialOnly] =>
+        commit_current_mission_request(
+            persist::OP_CONFIRM_MULTI_GROUP_MISSION_LIST, MISSING_GROUP_REWARDS,
             |player, package| {
                 let outcome = mission::confirm_multi_group_missions(
                     &mut player.player, package, now, &mission_ids, &mission_group_ids,
@@ -92,14 +79,10 @@ player_operation! {
                 );
                 player.json_delta_reply(&outcome.reward_items, response::confirm_multi_group_mission_list_body)
             },
-        )
-}
-
-player_operation! {
-    ExchangeMissionRewards { target_rewards_id: String }
-    [SocialOnly] |worker, uid, now|
-        worker.commit_current_mission_request(
-            uid, now, persist::OP_EXCHANGE_MISSION_REWARDS, "内容包未加载，无法兑换任务奖励",
+        );
+    ExchangeMissionRewards { target_rewards_id: String } [SocialOnly] =>
+        commit_current_mission_request(
+            persist::OP_EXCHANGE_MISSION_REWARDS, "内容包未加载，无法兑换任务奖励",
             |player, package| {
                 let outcome = mission::exchange_mission_rewards(&mut player.player, package, now, &target_rewards_id)?;
                 tracing::info!(
@@ -108,5 +91,5 @@ player_operation! {
                 );
                 Ok(player.delta_reply(response::exchange_mission_rewards_body))
             },
-        )
+        );
 }

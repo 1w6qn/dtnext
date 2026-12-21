@@ -12,7 +12,7 @@ use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_CLASS, ITEM_TABLE
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
 pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
@@ -263,9 +263,7 @@ pub fn change_char_template(
                     && matches!(trainee.and_then(|value| value.get("state")).and_then(Value::as_i64), Some(1 | 2))
             })
         });
-        if pending {
-            return Err(RuleError::bad_request("专精训练中或待领取时不能切换职业"));
-        }
+        RuleError::reject_if(pending, "专精训练中或待领取时不能切换职业")?;
     }
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验异格模板表"));
@@ -528,13 +526,12 @@ pub fn set_char_voice_lan(
     char_list: &[i64],
     voice_lan: &str,
 ) -> Result<CharOutcome, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验干员语音"))?;
+    let package = package.or_internal("内容包缺失，无法校验干员语音")?;
     validate_voice_language(package, voice_lan)?;
     for char_inst_id in char_list {
         let character = char_object(state, *char_inst_id)
             .ok_or_else(|| RuleError::bad_request(format!("干员实例不存在：{char_inst_id}")))?;
-        let char_id = char_id_of(&character)
-            .ok_or_else(|| RuleError::internal("干员实例缺少 charId"))?;
+        let char_id = char_id_of(&character).or_internal("干员实例缺少 charId")?;
         if !crate::home::npc_voice_available(package, &char_id, voice_lan) {
             return Err(RuleError::bad_request(format!("干员 {char_id} 不提供语种 {voice_lan}")));
         }
@@ -555,7 +552,7 @@ pub fn batch_set_char_voice_lan(
     package: Option<&Package>,
     voice_lan: &str,
 ) -> Result<CharOutcome, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验干员语音"))?;
+    let package = package.or_internal("内容包缺失，无法校验干员语音")?;
     validate_voice_language(package, voice_lan)?;
     let mut changed = false;
     let mut keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();

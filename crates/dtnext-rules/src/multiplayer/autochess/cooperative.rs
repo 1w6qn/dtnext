@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use super::super::titles;
 use std::collections::VecDeque;
@@ -412,22 +413,16 @@ fn admit(
 ) -> Result<Seat, RuleError> {
     let activity = text(args, "activityId");
     let mode = text(args, "modeId");
-    if !multi_mode(data, package, activity, mode, now) {
-        return Err(RuleError::bad_request("当前卫戍协议模式不可联合"));
-    }
+    RuleError::reject_if(!multi_mode(data, package, activity, mode, now), "当前卫戍协议模式不可联合")?;
     season::check_entry(state, activity)?;
     let (active, version) = season::active_version(data, now)?;
     if let Some(run) = Run::read(state, activity)? {
-        if !run.stale_lobby(data, version) {
-            return Err(RuleError::bad_request("请先结束当前卫戍协议个人模拟"));
-        }
+        RuleError::reject_if(!run.stale_lobby(data, version), "请先结束当前卫戍协议个人模拟")?;
         state.remove_value(&Run::path(activity))?;
         clear_team(state, activity)?;
     }
     season::refresh(state, package, data, now)?;
-    let content = data
-        .season(active, version)
-        .ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
+    let content = data.season(active, version).or_internal("missing AutoChess season")?;
     let config = &content["modeDataDict"][mode];
     let entry = state.get(&season::state_path(active, &["mode", mode])).unwrap_or_default();
     if !season::mode_open(data, config, &entry, now) || (!invited && entry["unlock"] != true) {
@@ -751,13 +746,10 @@ impl Room {
         let time = RunTime::socket(args, now);
         self.template().season(data)?;
         let seat = self.index(uid)?;
-        if self.token_scope(seat, args)? {
-            return Err(RuleError::bad_request("队伍票据不能读取领袖步进"));
-        }
+        RuleError::reject_if(self.token_scope(seat, args)?, "队伍票据不能读取领袖步进")?;
         let boss = self
             .boss
-            .as_mut()
-            .ok_or_else(|| RuleError::internal("卫戍协议领袖步进尚未开始"))?;
+            .as_mut().or_internal("卫戍协议领袖步进尚未开始")?;
         // 先结算当前帧，再向首个读取席位公开。较慢的席位只读取已记录的结果。
         let advanced = sequence >= boss.last_saved_step() && boss.timeout(sequence)?;
         if boss.finished() {
@@ -787,9 +779,7 @@ impl Room {
 
     fn index(&self, uid: &str) -> Result<usize, RuleError> {
         self.seats
-            .iter()
-            .position(|seat| seat.run.uid == uid)
-            .ok_or_else(|| RuleError::bad_request("玩家不在该卫戍协议队伍"))
+            .iter().position(|seat| seat.run.uid == uid).or_bad_request("玩家不在该卫戍协议队伍")
     }
 
     pub fn is_matchmaking(&self, now: i64) -> bool {
@@ -1084,7 +1074,7 @@ impl Room {
         if super::super::data::is_regulation_version(&run.version_id) {
             self.combat_limits = run.rounds.iter().map(|(&round, row)| {
                 let seconds = combat_limit(package, &run.version_id, false, round, !row.boss_id.is_empty())?
-                    .ok_or_else(|| RuleError::internal("缺少联合模拟回合作战时限"))?;
+                    .or_internal("缺少联合模拟回合作战时限")?;
                 Ok::<_, RuleError>((round, seconds))
             }).collect::<Result<_, _>>()?;
         }
@@ -1136,8 +1126,7 @@ impl Room {
                 self.strategy_cursor,
                 bands.iter().filter(|(id, row)| !used(id) && band_allowed(run, id, row)),
             )
-            .map(|(id, _)| id.as_str())
-            .ok_or_else(|| RuleError::internal("卫戍协议可选策略不足"))?
+            .map(|(id, _)| id.as_str()).or_internal("卫戍协议可选策略不足")?
         } else if used(band) {
             return Err(RuleError::bad_request("策略已被同盟成员选用"));
         } else {
@@ -1287,14 +1276,11 @@ impl Room {
         let peers: Vec<_> = self.seats.iter().enumerate()
             .filter_map(|(index, seat)| (index != sender && seat.alive()).then_some(index))
             .collect();
-        if peers.is_empty() {
-            return Err(RuleError::bad_request("信标没有仍在作战的队友"));
-        }
+        RuleError::reject_if(peers.is_empty(), "信标没有仍在作战的队友")?;
         let from = &self.seats[sender].run;
         let carrier = args["charChessInstId"].as_i64()
             .and_then(|id| i32::try_from(id).ok())
-            .and_then(|id| from.economy.characters.get(&id))
-            .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+            .and_then(|id| from.economy.characters.get(&id)).or_bad_request("卫戍协议干员实例不存在")?;
         let chess_id = carrier.chess_id.as_str();
         let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
         let a = &from.squad[normal];
@@ -1317,26 +1303,21 @@ impl Room {
         let due_round = from.round.checked_add(1)
             .filter(|round| from.rounds.contains_key(round)
                 && peers.iter().all(|&index| self.seats[index].run.rounds.contains_key(round)))
-            .ok_or_else(|| RuleError::bad_request("信标无法在最后一回合赠送"))?;
+            .or_bad_request("信标无法在最后一回合赠送")?;
         let (recipient, selection) = if let [only] = peers.as_slice() {
             (Some(*only), None)
         } else {
             // 目录要求匹配盟约人数最多，同数随机。多盟约的合并计数方式未确认。
             let bonds = from.economy.character_bond_ids(season, carrier);
-            if bonds.len() != 1 {
-                return Err(RuleError::bad_request("多个存活队友时，信标需使用单一盟约的干员"));
-            }
+            RuleError::reject_if(bonds.len() != 1, "多个存活队友时，信标需使用单一盟约的干员")?;
             let bond = bonds.into_iter().next().expect("one bond").to_owned();
             (None, Some(BeaconSelection { bond, seats: peers }))
         };
         let code = data.shared["broadcastList"].as_array().into_iter().flatten()
             .find(|row| row["id"] == "comment_char_gift" && row["type"] == 5)
             .and_then(|row| row["idCode"].as_i64())
-            .and_then(|code| i16::try_from(code).ok())
-            .ok_or_else(|| RuleError::bad_request("当前资源缺少信标赠送的客户端消息"))?;
-        if self.pending_beacon_gifts.len() >= 32 {
-            return Err(RuleError::bad_request("待发放的信标赠送已满"));
-        }
+            .and_then(|code| i16::try_from(code).ok()).or_bad_request("当前资源缺少信标赠送的客户端消息")?;
+        RuleError::reject_if(self.pending_beacon_gifts.len() >= 32, "待发放的信标赠送已满")?;
         let gift = BeaconGift {
             sender, recipient, selection, source_item, due_round, code, chess_id: chess_id.to_owned(),
         };
@@ -1432,25 +1413,19 @@ impl Room {
         let season = self.template().season(data)?;
         let queue = self
             .special_queue
-            .as_mut()
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议联合机变队列"))?;
+            .as_mut().or_internal("缺少卫戍协议联合机变队列")?;
         let cursor = usize::try_from(queue.curr_queue_index)
             .map_err(|_| RuleError::bad_request("卫戍协议联合机变已结束"))?;
         let index = queue.players_queue.get(cursor)
             .map(|entry| usize::from(entry.uid_index))
-            .filter(|&index| index < self.seats.len())
-            .ok_or_else(|| RuleError::internal("卫戍协议联合机变席位无效"))?;
-        if actor.is_some_and(|actor| actor != index) {
-            return Err(RuleError::bad_request("尚未轮到本席位选择机变"));
-        }
+            .filter(|&index| index < self.seats.len()).or_internal("卫戍协议联合机变席位无效")?;
+        RuleError::reject_if(actor.is_some_and(|actor| actor != index), "尚未轮到本席位选择机变")?;
         let taken: BTreeSet<_> = queue
             .players_queue
             .iter()
             .filter_map(|entry| u8::try_from(entry.choice).ok())
             .collect();
-        if slot.is_some_and(|slot| taken.contains(&slot)) {
-            return Err(RuleError::bad_request("机变选项已经被选走"));
-        }
+        RuleError::reject_if(slot.is_some_and(|slot| taken.contains(&slot)), "机变选项已经被选走")?;
         Self::refresh_equipment_stock(&mut self.seats, index);
         let seat = &mut self.seats[index];
         if seat.run.phase == Phase::SpecialPreparation {
@@ -1604,11 +1579,9 @@ impl Room {
                     &season["bossInfoDict"][&round.boss_id]["bloodDataDict"],
                     &seat.run.mode_id,
                 )
-                .try_into()
-                .ok().filter(|&hp| hp > 0)
-                .ok_or_else(|| RuleError::internal("联合领袖生命值无效"))?;
+                .try_into().ok().filter(|&hp| hp > 0).or_internal("联合领袖生命值无效")?;
                 boss_hp = if data.is_legacy() { base_hp } else {
-                    boss_hp.checked_add(base_hp).ok_or_else(|| RuleError::internal("联合领袖生命值溢出"))?
+                    boss_hp.checked_add(base_hp).or_internal("联合领袖生命值溢出")?
                 };
                 boss_reduce = self.combat_limits.get(&seat.run.round).copied().unwrap_or(round.boss_reduce_seconds);
                 let group = groups
@@ -1797,9 +1770,7 @@ impl Room {
         if !seat.alive() || round < i64::from(seat.run.round) {
             return Ok(false);
         }
-        if round != i64::from(seat.run.round) {
-            return Err(RuleError::bad_request("盟约重连回合不匹配"));
-        }
+        RuleError::reject_if(round != i64::from(seat.run.round), "盟约重连回合不匹配")?;
         match (action, self.phase) {
             ("selfBattleFinish", RoomPhase::Battle) if self.boss.is_none() => {
                 if let Some(report) = &seat.report {
@@ -1838,8 +1809,7 @@ impl Room {
     fn end_help(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
         let help = self
             .help
-            .take()
-            .ok_or_else(|| RuleError::internal("missing AutoChess help battle"))?;
+            .take().or_internal("missing AutoChess help battle")?;
         let report = help.defenders.iter().rev().find_map(|defender| {
             help.reports
                 .get(defender)
@@ -1919,8 +1889,7 @@ impl Room {
                 seat.run.round = seat
                     .run
                     .round
-                    .checked_add(1)
-                    .ok_or_else(|| RuleError::internal("AutoChess round overflow"))?;
+                    .checked_add(1).or_internal("AutoChess round overflow")?;
             }
         }
         self.prepare_round(data, time.phase)
@@ -1940,8 +1909,7 @@ impl Room {
             .enumerate()
             .filter(|(_, seat)| seat.alive() && seat.run.hp < hp)
             .map(|(index, seat)| (index, seat.run.hp))
-            .min_by_key(|&(index, hp)| (hp, index))
-            .ok_or_else(|| RuleError::bad_request("卫戍协议献身护卫没有可援护的席位"))?;
+            .min_by_key(|&(index, hp)| (hp, index)).or_bad_request("卫戍协议献身护卫没有可援护的席位")?;
         let (target_type, params) = skill_target(args)?;
         let run = &mut self.seats[index].run;
         let (context, effects, economy) = run.effect_parts(data, season);
@@ -2127,9 +2095,7 @@ impl Room {
             }
             (true, "changeMatchOption", RoomPhase::Building) if owner => {
                 self.match_range = u8::try_from(int(args, "option"))
-                    .ok()
-                    .filter(|range| *range <= 1)
-                    .ok_or_else(|| RuleError::bad_request("无效的卫戍协议搜寻范围"))?;
+                    .ok().filter(|range| *range <= 1).or_bad_request("无效的卫戍协议搜寻范围")?;
             }
             (true, "changeMatchFlag", RoomPhase::Building) if owner => {
                 self.match_open = args["matchFlag"] == true;
@@ -2161,14 +2127,11 @@ impl Room {
             }
             (true, "chooseStrategy", RoomPhase::Strategy) if self.strategy_cursor == index => {
                 if args["skip"] == true {
-                    if self.seats[index].passed_strategy {
-                        return Err(RuleError::bad_request("该席位已经让渡过策略选择"));
-                    }
+                    RuleError::reject_if(self.seats[index].passed_strategy, "该席位已经让渡过策略选择")?;
                     self.seats[index].passed_strategy = true;
                     self.strategy_cursor = self
                         .next_strategy()
-                        .filter(|&next| next != index)
-                        .ok_or_else(|| RuleError::bad_request("没有可接手的同盟成员"))?;
+                        .filter(|&next| next != index).or_bad_request("没有可接手的同盟成员")?;
                     self.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
                 } else if !text(args, "strategy").is_empty() {
                     self.choose_strategy(package, data, now, text(args, "strategy"))?;
@@ -2258,9 +2221,7 @@ impl Room {
                 if round < i64::from(seat.run.round) || seat.report.is_some() {
                     return Ok(current_view(self));
                 }
-                if round != i64::from(seat.run.round) {
-                    return Err(RuleError::bad_request("卫戍协议战报回合不匹配"));
-                }
+                RuleError::reject_if(round != i64::from(seat.run.round), "卫戍协议战报回合不匹配")?;
                 let max = spawn_ids(&seat.run, index).count() as i32;
                 let escaped = read_escaped(&args["escaped"], |id| (1..=max).contains(&id))?;
                 let tokens = escaped_tokens(data, args, index, escaped.len())?;
@@ -2422,9 +2383,7 @@ impl Room {
             return Ok(());
         }
         let activity = self.activity();
-        if !multi_mode(data, package, activity, mode, now) {
-            return Err(RuleError::bad_request("无效的卫戍协议联合模式"));
-        }
+        RuleError::reject_if(!multi_mode(data, package, activity, mode, now), "无效的卫戍协议联合模式")?;
         season::refresh(state, package, data, now)?;
         let season = self.template().season(data)?;
         let config = &season["modeDataDict"][mode];
@@ -2456,8 +2415,7 @@ impl Room {
         let season = self.template().season(data)?;
         let boss = self
             .boss
-            .as_ref()
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议联合领袖战状态"))?;
+            .as_ref().or_internal("缺少卫戍协议联合领袖战状态")?;
         let victory = boss.hp == 0;
         let hp = i64::from(boss.team_hp);
         let layers = self
@@ -2867,12 +2825,11 @@ impl HelpRound {
     fn read_escaped(&self, raw: &Value) -> Result<Vec<i32>, RuleError> {
         let mut ids = BTreeSet::new();
         for value in raw
-            .as_array()
-            .ok_or_else(|| RuleError::bad_request("缺少卫戍协议联防战报"))?
+            .as_array().or_bad_request("缺少卫戍协议联防战报")?
         {
             self.reported_enemy(value)
                 .filter(|enemy| ids.insert(enemy.instance_id))
-                .ok_or_else(|| RuleError::bad_request("无效的卫戍协议联防漏怪实例"))?;
+                .or_bad_request("无效的卫戍协议联防漏怪实例")?;
         }
         Ok(ids.into_iter().collect())
     }
@@ -3020,14 +2977,12 @@ pub(super) fn escaped_tokens(data: &AutoChessData, args: &Value, seat: usize, or
 
 fn read_escaped(raw: &Value, mut known: impl FnMut(i32) -> bool) -> Result<Vec<i32>, RuleError> {
     let mut ids = BTreeSet::new();
-    raw.as_array()
-        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议战报"))?
+    raw.as_array().or_bad_request("缺少卫戍协议战报")?
         .iter()
         .map(|value| {
             value.as_i64()
                 .and_then(|id| i32::try_from(id).ok())
-                .filter(|&id| known(id) && ids.insert(id))
-                .ok_or_else(|| RuleError::bad_request("无效的卫戍协议漏怪实例"))
+                .filter(|&id| known(id) && ids.insert(id)).or_bad_request("无效的卫戍协议漏怪实例")
         })
         .collect()
 }
@@ -3317,7 +3272,7 @@ impl Room {
         self.socket(state, package, data, uid, now, "shopBuy", &args)?;
         let economy = &self.seats[index].run.economy;
         let unit = economy.characters.values().find(|unit| unit.chess_id == offer.chess_id)
-            .ok_or_else(|| RuleError::internal("opening purchase did not enter the seat reserve"))?
+            .or_internal("opening purchase did not enter the seat reserve")?
             .clone();
         let pose = crate::autochess::economy::Position {
             inst_id: unit.inst_id, position: cell, direction: 0, chess_type: offer.chess_type,
@@ -3327,7 +3282,7 @@ impl Room {
         self.socket(state, package, data, uid, now, "changePosition", &args)?;
         let placed = *self.seats[index].run.economy.positions.get(&unit.inst_id)
             .filter(|position| position.position == cell)
-            .ok_or_else(|| RuleError::internal("opening purchase did not reach the selected cell"))?;
+            .or_internal("opening purchase did not reach the selected cell")?;
         Ok(Some((unit, placed)))
     }
 }

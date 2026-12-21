@@ -892,9 +892,7 @@ pub fn unlock_story_by_coin(
         {
             return Ok(None);
         }
-        if state.inventory_count(&cost.item_id) < cost.count {
-            return Err(RuleError::bad_request("事相碎片不足"));
-        }
+        RuleError::reject_if(state.inventory_count(&cost.item_id) < cost.count, "事相碎片不足")?;
         dtnext_rules_core::item::Resource::Inventory(&cost.item_id).debit(state, Some((package, now)), "事相碎片", cost.count)?;
         stories.push(json!({ "id": story_id, "uts": now, "rc": 0 }));
     }

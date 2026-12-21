@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use std::collections::BTreeMap;
 
@@ -349,7 +350,7 @@ pub(in crate::rlv2) fn update_battle_layers(
             .filter(|relic| relic["used"].as_bool() != Some(true))
             .filter_map(|relic| relic["id"].as_str())
         {
-            let Some(item) = scrap::row(&detail, "Items", id).filter(|item| item.i64("Type") == Some(9)) else {
+            let Some(item) = detail.dict_record("Items", id).filter(|item| item.i64("Type") == Some(9)) else {
                 continue;
             };
             if let Some(subtype) = item.i64("SubType")
@@ -456,8 +457,7 @@ pub(in crate::rlv2) fn finish_treasure_roll(
         .iter_mut()
         .find(|event| event["type"].as_str() == Some("BATTLE_REWARD"))
         .and_then(|event| event.pointer_mut("/content/battleReward/rewards"))
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| RuleError::bad_request("漂流秘匣的战斗奖励已关闭"))?;
+        .and_then(Value::as_array_mut).or_bad_request("漂流秘匣的战斗奖励已关闭")?;
     let (id, count) = match relic.as_str().filter(|id| !id.is_empty()) {
         Some(id) if result["diceRoll"].as_i64().unwrap_or(0) >= 5 => (id, 1),
         _ => ("rogue_2_gold", 2),

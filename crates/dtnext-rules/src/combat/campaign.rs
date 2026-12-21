@@ -1,5 +1,6 @@
 // BreakFeeAdd 提高周上限，不计入当周合成玉收益。训练场景不产出合成玉。
 
+use dtnext_rules_core::str_list;
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -10,7 +11,7 @@ use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
@@ -65,9 +66,7 @@ fn gain_ladders(
     kind: CampaignStageKind,
 ) -> Result<Vec<CampaignGain>, RuleError> {
     let data = campaign(package, stage_id)?;
-    let gains = data
-        .list("DropGains")
-        .ok_or_else(|| RuleError::bad_request("剿灭收益配置缺失"))?;
+    let gains = data.list("DropGains").or_bad_request("剿灭收益配置缺失")?;
     for index in 0..gains.len() {
         let Some(entry) = gains.table(index) else {
             continue;
@@ -138,9 +137,7 @@ pub fn campaign_max_kills(package: &Package, stage_id: &str) -> Result<i64, Rule
             max_kills = max_kills.max(gains.iter().map(|gain| gain.kill_cnt).max().unwrap_or(0));
         }
     }
-    if max_kills <= 0 {
-        return Err(RuleError::bad_request("剿灭歼灭数上限配置缺失"));
-    }
+    RuleError::reject_if(max_kills <= 0, "剿灭歼灭数上限配置缺失")?;
     Ok(max_kills)
 }
 
@@ -239,15 +236,6 @@ fn add_fee(root: &mut Value, package: &Package, gain: i64) -> i64 {
     gain
 }
 
-fn string_list(record: Record<'_>, field: &str) -> Vec<String> {
-    let Some(list) = record.list(field) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|index| list.str(index).map(str::to_string))
-        .collect()
-}
-
 #[derive(Clone, Copy)]
 struct ReturnTrainingWindow {
     start: i64,
@@ -329,17 +317,17 @@ fn refresh_root(
     return_window: Option<ReturnTrainingWindow>,
 ) -> Result<(), RuleError> {
     ensure_week(root, package, now);
-    let data = campaign_root(package).ok_or_else(|| RuleError::bad_request("剿灭开放配置缺失"))?;
+    let data = campaign_root(package).or_bad_request("剿灭开放配置缺失")?;
     let permanent = active_period(data, "CampaignGroups", now);
     let rotate = active_period(data, "CampaignRotateStageOpenTimes", now);
     let training = active_period(data, "CampaignTrainingStageOpenTimes", now);
     let all_open = active_period(data, "CampaignTrainingAllOpenTimes", now);
     let permanent_stages = permanent
-        .map(|entry| string_list(entry, "ActiveCamps"))
+        .map(|entry| str_list(&entry, "ActiveCamps"))
         .unwrap_or_default();
     let rotate_stage = rotate.and_then(|entry| entry.str("StageId")).unwrap_or("");
     let mut training_stages: std::collections::BTreeSet<String> = training
-        .map(|entry| string_list(entry, "Stages"))
+        .map(|entry| str_list(&entry, "Stages"))
         .unwrap_or_default()
         .into_iter()
         .collect();
@@ -519,8 +507,7 @@ fn check_campaign_unlock(
     stage_id: &str,
 ) -> Result<(), RuleError> {
     let constants = campaign_root(package)
-        .and_then(|root| root.table("CampaignConstTable"))
-        .ok_or_else(|| RuleError::bad_request("剿灭解锁配置缺失"))?;
+        .and_then(|root| root.table("CampaignConstTable")).or_bad_request("剿灭解锁配置缺失")?;
     let fields: &[&str] = if kind == CampaignStageKind::Permanent {
         &["SystemPreposedStage"]
     } else {
@@ -535,8 +522,7 @@ fn check_campaign_unlock(
         }
     }
     // 客户端以 dungeon.stages 的存在表示已解锁；服务端按真实条件判断，旧档缺键由刷新补齐。
-    let stage = crate::battle::resolve_stage(package, stage_id)
-        .ok_or_else(|| RuleError::bad_request("剿灭关卡配置缺失"))?;
+    let stage = crate::battle::resolve_stage(package, stage_id).or_bad_request("剿灭关卡配置缺失")?;
     if !crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
         return Err(RuleError::bad_request("剿灭关卡前置条件尚未完成"));
     }

@@ -197,9 +197,7 @@ impl BossSimulation {
         if group.is_none() || client_sequence < 0 || client_sequence >= step_sequence {
             return Err(RuleError::bad_request("卫戍协议领袖战帧序号或座位无效"));
         }
-        if actions.len() > 256 {
-            return Err(RuleError::bad_request("卫戍协议领袖战单帧动作过多"));
-        }
+        RuleError::reject_if(actions.len() > 256, "卫戍协议领袖战单帧动作过多")?;
         let group = group.expect("validated boss group");
         if let Some(received) = self.receipt(player_index, client_sequence) {
             return if received == actions {
@@ -209,9 +207,7 @@ impl BossSimulation {
             };
         }
         self.check_step(step_sequence)?;
-        if self.finished() {
-            return Err(RuleError::bad_request("卫戍协议领袖战已结束"));
-        }
+        RuleError::reject_if(self.finished(), "卫戍协议领袖战已结束")?;
         for action in actions {
             self.validate_action(action, group)?;
         }
@@ -327,9 +323,7 @@ impl BossSimulation {
     }
 
     fn check_step(&self, step_sequence: i32) -> Result<(), RuleError> {
-        if step_sequence < self.last_rule_step {
-            return Err(RuleError::bad_request("卫戍协议领袖战推送序号无效"));
-        }
+        RuleError::reject_if(step_sequence < self.last_rule_step, "卫戍协议领袖战推送序号无效")?;
         Ok(())
     }
 

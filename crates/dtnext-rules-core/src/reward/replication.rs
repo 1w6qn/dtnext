@@ -1,5 +1,5 @@
 use super::{RewardBundle, ITEM_TYPE_ENUM};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
@@ -85,12 +85,10 @@ pub fn replicate_furniture(
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
     let (entry, item) = furniture_conversion(package, activity_id, &reward.id)
-        .ok_or_else(|| RuleError::internal("缺少复刻家具转换定义"))?;
+        .or_internal("缺少复刻家具转换定义")?;
     let valid = 1..=i64::from(i32::MAX);
     let limit = item
-        .i64("Count")
-        .filter(|count| valid.contains(count))
-        .ok_or_else(|| RuleError::internal("复刻家具数量上限无效"))?;
+        .i64("Count").filter(|count| valid.contains(count)).or_internal("复刻家具数量上限无效")?;
     split_furniture(state, reward, limit, |duplicates| {
         entry
             .table("ReplicateTokenItem")
@@ -103,7 +101,6 @@ pub fn replicate_furniture(
             })
             .and_then(|token| token.i64("Count"))
             .and_then(|count| count.checked_mul(duplicates))
-            .filter(|count| valid.contains(count))
-            .ok_or_else(|| RuleError::internal("复刻家具转换数量无效"))
+            .filter(|count| valid.contains(count)).or_internal("复刻家具转换数量无效")
     })
 }

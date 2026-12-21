@@ -20,7 +20,7 @@ use super::{
 };
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[derive(Deserialize, Serialize)]
 struct Battle {
@@ -112,10 +112,8 @@ pub(super) fn start(
                 .chars
                 .get(&id)
                 .filter(|operator| roster::can_deploy(&owned, progress, operator))
-                .ok_or_else(|| RuleError::bad_request("编队包含未加入战备的干员"))?;
-            if !selected.insert(operator.char_id.as_str()) {
-                return Err(RuleError::bad_request("战备编队包含重复干员"));
-            }
+                .or_bad_request("编队包含未加入战备的干员")?;
+            RuleError::reject_if(!selected.insert(operator.char_id.as_str()), "战备编队包含重复干员")?;
             if let Some(form) = slot.current_tmpl.filter(|form| form != &operator.char_id) {
                 if operator.char_id != "char_002_amiya"
                     || operator.evolve_phase != 2
@@ -130,9 +128,7 @@ pub(super) fn start(
             forms.insert(operator.char_id.clone());
             operators.insert(id, operator.char_id.clone());
         }
-        if operators.is_empty() {
-            return Err(RuleError::bad_request("战备编队为空"));
-        }
+        RuleError::reject_if(operators.is_empty(), "战备编队为空")?;
         validate_traps(content, progress, stage, traps)?;
     }
     let battle = Battle {
@@ -159,8 +155,7 @@ fn validate_traps(
 ) -> Result<(), RuleError> {
     let invalid = || RuleError::bad_request("支点生产模块编队不合法");
     let max = content.constants.i64("MaxDeckCardNum")
-        .and_then(|limit| usize::try_from(limit).ok())
-        .ok_or_else(|| RuleError::internal("缺少有效的支点生产模块编队上限"))?;
+        .and_then(|limit| usize::try_from(limit).ok()).or_internal("缺少有效的支点生产模块编队上限")?;
     let selected: BTreeSet<_> = traps.iter().map(String::as_str).collect();
     if traps.len() > max || selected.len() != traps.len() {
         return Err(invalid());
@@ -241,9 +236,7 @@ pub(super) fn finish(
     {
         return Err(RuleError::bad_request("支点建设结算数据超出范围"));
     }
-    let stage = content
-        .stage(&battle.stage)
-        .ok_or_else(|| RuleError::internal("缺少支点产出配置"))?;
+    let stage = content.stage(&battle.stage).or_internal("缺少支点产出配置")?;
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report[key].as_bool() == Some(true) || report[key].as_i64().is_some_and(|n| n != 0)
     });
@@ -275,7 +268,7 @@ pub(super) fn finish(
             .filter(|operator| battle.operators.get(id) == Some(&operator.char_id));
         if let Some(operator) = operator {
             let cap = roster::battle_level_cap(package, content, operator)
-                .ok_or_else(|| RuleError::internal("次生预案缺少干员培训上限配置"))?;
+                .or_internal("次生预案缺少干员培训上限配置")?;
             let new_level = (*applied).min(cap);
             if new_level > operator.level {
                 operator.level = new_level;

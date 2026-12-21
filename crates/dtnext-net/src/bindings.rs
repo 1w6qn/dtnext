@@ -29,10 +29,17 @@ pub(crate) struct PlayerContext<'a> {
 }
 
 macro_rules! player_commands {
-    ($($name:ident($arg:tt: $input:ty) => $command:expr;)*) => {
-        $(pub(crate) async fn $name(ctx: PostContext<'_>, $arg: $input) -> PlayerResponse {
+    ($($name:ident($($args:tt)*) $(=> $command:expr)?;)+) => {
+        $($crate::bindings::player_commands!(@handler $name($($args)*) $(=> $command)?);)+
+    };
+    (@handler $name:ident($input:ty => $($op:ident)::+ { $($field:ident),+ })) => {
+        $crate::bindings::player_commands!(@handler $name(req: $input) =>
+            $($op)::+ { $($field: req.$field),+ });
+    };
+    (@handler $name:ident($arg:tt: $input:ty) => $command:expr) => {
+        pub(crate) async fn $name(ctx: PostContext<'_>, $arg: $input) -> PlayerResponse {
             ctx.player().execute($command).await
-        })*
+        }
     };
 }
 pub(crate) use player_commands;

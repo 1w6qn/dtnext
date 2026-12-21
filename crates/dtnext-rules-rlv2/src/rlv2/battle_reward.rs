@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::exploration::refresh_cursor_fog;
 use super::*;
 
@@ -715,7 +716,7 @@ pub(super) fn grant_reward_item(
             // 这两个主题将战术道具收录在收藏品图鉴，旧道具被替换后仍须结算。
             if matches!(theme, "rogue_4" | "rogue_5") && current["game"]["mode"] == "NORMAL"
                 && detail.table("ArchiveComp").and_then(|arc| arc.table("Relic"))
-                    .is_some_and(|arc| super::scrap::row(&arc, "Relic", id).is_some())
+                    .is_some_and(|arc| arc.dict_record("Relic", id).is_some())
             {
                 if theme == "rogue_4" {
                     run_counter_add(state, &["sarkaz", "relics", id], 1);
@@ -831,9 +832,7 @@ pub fn choose_battle_reward(
     else {
         return Ok((false, Vec::new()));
     };
-    if pos != 0 {
-        return Err(RuleError::bad_request("请先处理前序事件"));
-    }
+    RuleError::reject_if(pos != 0, "请先处理前序事件")?;
     let Some(rewards) = pending[pos]
         .get("content")
         .and_then(|c| c.get("battleReward"))
@@ -867,8 +866,7 @@ pub fn choose_battle_reward(
         let group = index.to_string();
         let path = ["rlv2", "run", "dramaRewards", &group];
         let actual = crate::ext::ext_get(state, &path)
-            .filter(Value::is_string)
-            .ok_or_else(|| RuleError::bad_request("当前剧目奖励已失效"))?;
+            .filter(Value::is_string).or_bad_request("当前剧目奖励已失效")?;
         item["_actual_id"] = actual;
         crate::ext::ext_remove(state, &path)?;
     }
@@ -880,9 +878,7 @@ pub fn choose_battle_reward(
             1 => current["module"]["dice"]["count"].as_i64().unwrap_or(0),
             _ => 1,
         };
-        if resources < 1 {
-            return Err(RuleError::bad_request("开启漂流秘匣所需资源不足"));
-        }
+        RuleError::reject_if(resources < 1, "开启漂流秘匣所需资源不足")?;
     }
     if let Some(group) = pending[pos]
         .get_mut("content")
@@ -1000,9 +996,7 @@ fn finish_battle_reward_inner(
     else {
         return Err(RuleError::bad_request("当前没有待领取的战斗奖励"));
     };
-    if pos != 0 {
-        return Err(RuleError::bad_request("当前还有未完成的奖励事件"));
-    }
+    RuleError::reject_if(pos != 0, "当前还有未完成的奖励事件")?;
     let event_index = pending[pos]
         .get("index")
         .and_then(Value::as_str)

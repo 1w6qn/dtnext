@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use self::content::Season;
 use super::{multiplay_battle::string, multiplay_squad};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub(crate) const FAMILY: &str = content::ACTIVITY_TYPE;
 const EXT: &str = "multiplayV3";
@@ -140,9 +140,7 @@ pub fn execute(
         | Action::InviteReceive => season.end,
         _ => season.reward_end,
     };
-    if now < season.start || now > until {
-        return Err(RuleError::bad_request("促融共竞当前时段不开放该操作"));
-    }
+    RuleError::reject_if(now < season.start || now > until, "促融共竞当前时段不开放该操作")?;
     season::check_entry(state)?;
     season::ensure(state, &season)?;
     season::refresh_daily(state, &season, now)?;
@@ -348,8 +346,7 @@ fn admission(
     let constants = &season.data["ConstData"];
     let required_stars = number(constants, "TeamUnlockParam");
     if required_stars > 0 {
-        let stage = constants["TeamUnlockStageId"].as_str()
-            .ok_or_else(|| RuleError::internal("促融共竞缺少入门训练关卡"))?;
+        let stage = constants["TeamUnlockStageId"].as_str().or_internal("促融共竞缺少入门训练关卡")?;
         if stage_value(state, id, stage, "star") < required_stars {
             return Err(RuleError::bad_request("请先完成促融共竞入门训练"));
         }
@@ -409,9 +406,7 @@ fn admission(
             }
         }
     }
-    if stages.is_empty() {
-        return Err(RuleError::bad_request("请为可参赛项目配置足够的干员"));
-    }
+    RuleError::reject_if(stages.is_empty(), "请为可参赛项目配置足够的干员")?;
     let reverse_unlocked = reverse_open(state, season);
     let mut response = json!({"result": 0});
     if action == Action::StartMatch {
@@ -429,9 +424,7 @@ fn admission(
         if !(0..=2).contains(&mentor) || !(0..=1).contains(&reverse) {
             return Err(RuleError::bad_request("无效的匹配身份或互选设置"));
         }
-        if mentor == 1 && !mentor_open(state, season) {
-            return Err(RuleError::bad_request("教练身份尚未解锁"));
-        }
+        RuleError::reject_if(mentor == 1 && !mentor_open(state, season), "教练身份尚未解锁")?;
         if reverse == 1 && !reverse_unlocked && !(id == "act2multi" && mentor == 2) {
             return Err(RuleError::bad_request("互选模式尚未解锁"));
         }

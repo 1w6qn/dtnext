@@ -18,8 +18,6 @@ crate::bindings::player_commands! {
         activity_id: req.activity_id,
         claim: ActivityMissionClaim::List(req.mission_ids),
     };
-    get_collection_reward(req: request::ActivityGetCollectionRewardRequest) => ClaimCollectionRewards {
-        activity_id: req.activity_id,
-        index: req.index,
-    };
+    get_collection_reward(request::ActivityGetCollectionRewardRequest =>
+        ClaimCollectionRewards { activity_id, index });
 }

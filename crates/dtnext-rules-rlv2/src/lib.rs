@@ -1,3 +1,4 @@
+use dtnext_rules_core::RuleOptionExt;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use dtnext_rules_core::{RuleError, ext, random, reward::{GrantOutcome, RewardBundle}};

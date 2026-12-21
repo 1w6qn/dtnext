@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{rows, strings, Content, Progress, EXT};
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const SECONDS_PER_HOUR: i64 = 3600;
 
@@ -36,14 +36,10 @@ pub(super) fn accrue(
 ) -> Result<(), RuleError> {
     let tick = content
         .constants
-        .i64("ProduceCd")
-        .filter(|tick| *tick > 0)
-        .ok_or_else(|| RuleError::internal("次生预案生产周期缺失"))?;
+        .i64("ProduceCd").filter(|tick| *tick > 0).or_internal("次生预案生产周期缺失")?;
     let max_age = content
         .constants
-        .i64("EfficiencyDurationMax")
-        .filter(|age| *age >= tick)
-        .ok_or_else(|| RuleError::internal("次生预案仓储上限缺失"))?;
+        .i64("EfficiencyDurationMax").filter(|age| *age >= tick).or_internal("次生预案仓储上限缺失")?;
     let stop = now.min(content.end.saturating_add(1));
     let mut clock = ext_get(state, &[EXT, "productionClock"])
         .map(serde_json::from_value::<ProductionClock>)

@@ -19,7 +19,7 @@ use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const EXT: &str = "vecBreak";
 
@@ -386,15 +386,13 @@ pub fn set_defend(
     slots: &Value,
 ) -> Result<(), RuleError> {
     let season = playable_season(state, package, version, activity_id, now)?;
-    let info = season
-        .defense(stage_id)
-        .ok_or_else(|| RuleError::bad_request("未知驻防点"))?;
+    let info = season.defense(stage_id).or_bad_request("未知驻防点")?;
     let mut node = read_season(state, &season);
     let slots = slots
         .as_array()
         .map(Vec::as_slice)
         .or_else(|| (version == Version::Original && slots.is_null()).then_some(&[]))
-        .ok_or_else(|| RuleError::bad_request("驻防编队必须为数组"))?;
+        .or_bad_request("驻防编队必须为数组")?;
     let slots: Vec<_> = slots
         .iter()
         .map(|slot| squad::stationed_slot(state, slot))
@@ -459,7 +457,7 @@ pub fn start_battle(
     let kind = season
         .kind(request.stage_id)
         .filter(|kind| (*kind == StageKind::Defense) == (request.mode == BattleMode::Defense))
-        .ok_or_else(|| RuleError::bad_request("关卡与矢量突破赛季或战斗类型不符"))?;
+        .or_bad_request("关卡与矢量突破赛季或战斗类型不符")?;
     if !stage_open(state, package, &season, &node, request.stage_id, kind, now) {
         return Err(RuleError::bad_request("矢量突破关卡未解锁或尚未开放"));
     }
@@ -530,8 +528,7 @@ pub fn start_original_battle(
     battle_id: &str,
 ) -> Result<(), RuleError> {
     let (activity_id, _) = stage_id
-        .split_once('_')
-        .ok_or_else(|| RuleError::bad_request("未知矢量突破关卡"))?;
+        .split_once('_').or_bad_request("未知矢量突破关卡")?;
     let season = find_season(package, activity_id)
         .filter(|season| season.version() == Version::Original)
         .ok_or_else(activity_error)?;
@@ -835,9 +832,7 @@ pub fn claim(
                 && milestone_id.is_none_or(|id| id == row.id)
         })
         .collect();
-    if milestone_id.is_some() && available.is_empty() {
-        return Err(RuleError::bad_request("突破里程碑尚未达成或奖励未开放"));
-    }
+    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "突破里程碑尚未达成或奖励未开放")?;
     let mut milestones = Vec::new();
     let mut rewards = Vec::new();
     for row in available {

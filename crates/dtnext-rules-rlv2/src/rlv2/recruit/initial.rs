@@ -339,7 +339,7 @@ fn show_blackstream_practitioner(
     let Some(team) = current.pointer("/game/predefined").and_then(Value::as_str) else {
         return;
     };
-    let Some(chars) = scrap::row(detail, "MonthSquad", team).and_then(|row| row.list("TeamChars"))
+    let Some(chars) = detail.dict_record("MonthSquad", team).and_then(|row| row.list("TeamChars"))
     else {
         return;
     };

@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::grant::grant_activity_rewards;
 use crate::mission::{ActivityClaim, MissionOutcome};
-use crate::{GrantedItem, RewardBundle, RuleError};
+use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 pub const ID: &str = "act1mainlinebp";
 const KIND: &str = "MAINLINE_BP";
@@ -414,13 +414,9 @@ pub(crate) fn claim_missions(
     now: i64,
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
-    if !active(package, now) {
-        return Err(RuleError::bad_request("战备支援已关闭"));
-    }
+    RuleError::reject_if(!active(package, now), "战备支援已关闭")?;
     let content = Content::load(package)?;
-    let period = content
-        .period(now)
-        .ok_or_else(|| RuleError::bad_request("战备支援未开放"))?;
+    let period = content.period(now).or_bad_request("战备支援未开放")?;
     let missions = content.missions(package, period)?;
     let mut prepared = state.fork();
     restore_activity(&mut prepared)?;
@@ -508,16 +504,10 @@ pub fn claim(
     activity_id: &str,
     claim: Claim<'_>,
 ) -> Result<Vec<GrantedItem>, RuleError> {
-    if activity_id != ID || !active(package, now) {
-        return Err(RuleError::bad_request("战备支援未开放"));
-    }
+    RuleError::reject_if(activity_id != ID || !active(package, now), "战备支援未开放")?;
     let content = Content::load(package)?;
-    let period = content
-        .period(now)
-        .ok_or_else(|| RuleError::bad_request("战备支援未开放"))?;
-    if !period.can_get_unlimit_bp {
-        return Err(RuleError::bad_request("战备支援里程碑尚未开放领取"));
-    }
+    let period = content.period(now).or_bad_request("战备支援未开放")?;
+    RuleError::reject_if(!period.can_get_unlimit_bp, "战备支援里程碑尚未开放领取")?;
     let mut prepared = state.fork();
     restore_activity(&mut prepared)?;
     refresh_milestones(&mut prepared, &content, period)?;
@@ -557,9 +547,7 @@ fn collect_honor_rewards(
     if count == 0 {
         return Ok(());
     }
-    if count < 0 {
-        return Err(RuleError::bad_request("战备支援荣耀奖励数量无效"));
-    }
+    RuleError::reject_if(count < 0, "战备支援荣耀奖励数量无效")?;
     if cycle.is_empty()
         || cycle
             .iter()
@@ -588,9 +576,7 @@ fn collect_honor_rewards(
             }
         }
     }
-    if cost > points {
-        return Err(RuleError::bad_request("战备支援荣耀奖励点数不足"));
-    }
+    RuleError::reject_if(cost > points, "战备支援荣耀奖励点数不足")?;
     state.set_i64(&path("unconfirmedInfPoints"), points - cost)?;
     state.set_i64(&path("nextRewardIndex"), (start + tail) % cycle_len)?;
     Ok(())

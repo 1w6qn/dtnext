@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GrantSource {
@@ -93,11 +93,9 @@ fn shop_instance_values(
 ) -> Result<(i32, i64), RuleError> {
     let count = state
         .get_i64(&["consumable", item, key, "count"])
-        .and_then(instance_count)
-        .ok_or_else(|| RuleError::bad_request("商店消耗品实例数量缺失或无效"))?;
+        .and_then(instance_count).or_bad_request("商店消耗品实例数量缺失或无效")?;
     let ts = state
-        .get_i64(&["consumable", item, key, "ts"])
-        .ok_or_else(|| RuleError::bad_request("商店消耗品实例期限缺失或无效"))?;
+        .get_i64(&["consumable", item, key, "ts"]).or_bad_request("商店消耗品实例期限缺失或无效")?;
     Ok((count, ts))
 }
 
@@ -125,8 +123,7 @@ fn next_instance_id(
             let cursor = value
                 .as_i64()
                 .and_then(|id| i32::try_from(id).ok())
-                .filter(|id| *id >= 0)
-                .ok_or_else(|| RuleError::internal("Invalid consumable instance cursor"))?;
+                .filter(|id| *id >= 0).or_internal("Invalid consumable instance cursor")?;
             maximum = maximum.max(cursor);
         }
     }
@@ -146,8 +143,7 @@ fn next_instance_id(
             maximum = maximum.max(id);
         }
     }
-    maximum.checked_add(1)
-        .ok_or_else(|| RuleError::internal("Consumable Int32 instance IDs exhausted"))
+    maximum.checked_add(1).or_internal("Consumable Int32 instance IDs exhausted")
 }
 
 /// 只指定物品而未指定实例的请求只能消耗永久实例。
@@ -184,9 +180,7 @@ pub fn debit_permanent(state: &mut PlayerState, item: &str, amount: i64) -> Resu
         next.set_i64(&["consumable", item, &key, "count"], count - take)?;
         remaining -= take;
     }
-    if remaining != 0 {
-        return Err(RuleError::bad_request("Insufficient permanent consumable quantity"));
-    }
+    RuleError::reject_if(remaining != 0, "Insufficient permanent consumable quantity")?;
     *state = next;
     Ok(())
 }
@@ -198,10 +192,7 @@ pub fn grant(
     expiry: i64,
     source: GrantSource,
 ) -> Result<(), RuleError> {
-    let amount = i32::try_from(amount)
-        .ok()
-        .filter(|amount| *amount > 0)
-        .ok_or_else(|| RuleError::internal("消耗品奖励数量无效"))?;
+    let amount = i32::try_from(amount).ok().filter(|amount| *amount > 0).or_internal("消耗品奖励数量无效")?;
     let ids = instance_ids(state, item, source)?;
     let matching = if source == GrantSource::Shop {
         // 商店须校验全部实例，但合并时只使用同期限的最小编号。
@@ -218,15 +209,13 @@ pub fn grant(
     {
         let count = state.get_i64(&["consumable", item, key, "count"])
             .or_else(|| (source == GrantSource::LimitedGacha).then_some(0))
-            .and_then(instance_count)
-            .ok_or_else(|| RuleError::internal("消耗品实例数量缺失、无效或溢出"))?;
+            .and_then(instance_count).or_internal("消耗品实例数量缺失、无效或溢出")?;
         Some((key, count))
     } else {
         None
     };
     if let Some((key, count)) = matching {
-        let next = count.checked_add(amount)
-            .ok_or_else(|| RuleError::internal("消耗品实例数量缺失、无效或溢出"))?;
+        let next = count.checked_add(amount).or_internal("消耗品实例数量缺失、无效或溢出")?;
         state.set_i64(&["consumable", item, key, "count"], i64::from(next))?;
         return Ok(());
     }
@@ -254,9 +243,7 @@ pub fn check_expiry(
     let expiry = state
         .get_i64(&["consumable", item_id, inst_id.unwrap_or(""), "ts"])
         .unwrap_or(0);
-    if expiry > 0 && expiry < now {
-        return Err(RuleError::bad_request("物品已过期"));
-    }
+    RuleError::reject_if(expiry > 0 && expiry < now, "物品已过期")?;
     Ok(())
 }
 

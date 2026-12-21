@@ -1,5 +1,5 @@
 use super::grant_reward;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 use dtnext_data::{List, Package};
 use dtnext_rules_core::gallery::{initialize, item_definition, leaf_definition};
 use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
@@ -44,8 +44,7 @@ fn expand_reward(
     for mut nested in rewards_from_list(package, contents)? {
         nested.count = nested
             .count
-            .checked_mul(reward.count)
-            .ok_or_else(|| RuleError::internal("形艺礼包内容数量溢出"))?;
+            .checked_mul(reward.count).or_internal("形艺礼包内容数量溢出")?;
         expand_reward(package, &nested, depth + 1, out)?;
     }
     Ok(())
@@ -98,7 +97,7 @@ fn grant_gallery_item(
     if reward.count != 1 {
         return Err(RuleError::internal("特辑封面和收藏贴是唯一物品"));
     }
-    let package = package.ok_or_else(|| RuleError::internal("形艺唯一物品发放缺少内容包"))?;
+    let package = package.or_internal("形艺唯一物品发放缺少内容包")?;
     let mut draft = state.fork();
     initialize(&mut draft)?;
     match reward.item_type.as_str() {

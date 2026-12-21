@@ -4,12 +4,10 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use super::content::{self, Season, ACTIVITY_TYPE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
-    if !entry_unlocked(state) {
-        return Err(RuleError::bad_request("促融共竞需要通关主线 3-8"));
-    }
+    RuleError::reject_if(!entry_unlocked(state), "促融共竞需要通关主线 3-8")?;
     Ok(())
 }
 
@@ -79,8 +77,7 @@ fn default_state(season: &Season) -> Result<Value, RuleError> {
         .into_iter()
         .flatten()
         .min_by_key(|effect| effect["SortId"].as_i64().unwrap_or(i64::MAX))
-        .and_then(|effect| effect["Id"].as_str())
-        .ok_or_else(|| RuleError::internal("缺少共竞初始比赛风格"))?;
+        .and_then(|effect| effect["Id"].as_str()).or_internal("缺少共竞初始比赛风格")?;
     let titles = season.data["ConstData"]["TrainPartnerTitleList"]
         .as_array()
         .filter(|titles| {
@@ -90,8 +87,7 @@ fn default_state(season: &Season) -> Result<Value, RuleError> {
                         .as_str()
                         .is_some_and(|id| season.data["TitleDataDict"].get(id).is_some())
                 })
-        })
-        .ok_or_else(|| RuleError::internal("缺少共竞初始称号"))?;
+        }).or_internal("缺少共竞初始称号")?;
     let templates: Map<String, Value> = season.data["PhotoTypeDataDict"]
         .as_object()
         .into_iter()

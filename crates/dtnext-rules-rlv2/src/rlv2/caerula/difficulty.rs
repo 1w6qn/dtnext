@@ -62,7 +62,7 @@ pub(in crate::rlv2) fn enter_floor(
     if zone != 3 || grade(current) < 2 {
         return Ok(Vec::new());
     }
-    let expansion = detail.as_ref().and_then(|detail| scrap::row(detail, "Enrolls", "rogue_2_enroll_2"))
+    let expansion = detail.as_ref().and_then(|detail| detail.dict_record("Enrolls", "rogue_2_enroll_2"))
         .and_then(|row| row.i64("EnrollTime")).is_some_and(|start| now >= start);
     let candidates: Vec<_> = (1..=6)
         .filter(|&n| n != 4 || expansion)
@@ -259,9 +259,9 @@ pub(in crate::rlv2) fn battle_dice_card(pkg: &Package, current: &Value) -> Optio
         .as_str()
         .unwrap_or("rogue_2_dice_1");
     let dice = pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?.table("Dice")?;
-    let card = scrap::row(&dice, "Dice", id)?.str("BattleDiceId")?;
+    let card = dice.dict_record("Dice", id)?.str("BattleDiceId")?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
-    scrap::row(&detail, "Traps", card)?
+    detail.dict_record("Traps", card)?
         .str("TrapId")
         .map(str::to_owned)
 }

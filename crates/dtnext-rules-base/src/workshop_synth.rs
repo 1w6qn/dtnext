@@ -12,7 +12,7 @@ use crate::mood::{
     BUILDING_AP_FIX, parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
 };
 use crate::workshop::to_buff_type;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
@@ -1045,7 +1045,7 @@ pub fn plan_workshop_synthesis(
     });
     let fee = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::Gold);
     let per_batch = crate::item::Resource::totals(inputs.chain([(fee, gold_cost_per)]))
-        .ok_or_else(|| RuleError::bad_request("加工成本溢出"))?;
+        .or_bad_request("加工成本溢出")?;
     for (resource, per) in per_batch {
         affordable = affordable.min(resource.balance(state).max(0) / per);
     }
@@ -1241,8 +1241,7 @@ pub fn apply_workshop_synthesis(
     now: i64,
     plan: &SynthesisPlan,
 ) -> Result<SynthesisOutcome, RuleError> {
-    let fee = plan.gold_cost_per.checked_mul(plan.applied)
-        .ok_or_else(|| RuleError::bad_request("加工手续费溢出"))?;
+    let fee = plan.gold_cost_per.checked_mul(plan.applied).or_bad_request("加工手续费溢出")?;
     let costs = plan.costs.iter().map(|(ty, id, total)| (id.as_str(), *ty == ITEM_TYPE_GOLD, *total));
     crate::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, fee)]))?;
     if let Some(inst) = plan.workshop_char {
@@ -1269,8 +1268,7 @@ pub fn apply_workshop_synthesis(
             }
         }
     }
-    let gained = plan.item_count.checked_mul(plan.applied)
-        .ok_or_else(|| RuleError::bad_request("加工产出溢出"))?;
+    let gained = plan.item_count.checked_mul(plan.applied).or_bad_request("加工产出溢出")?;
     if gained > 0 {
         crate::item::Resource::Inventory(&plan.item_id).credit(state, gained)?;
     }

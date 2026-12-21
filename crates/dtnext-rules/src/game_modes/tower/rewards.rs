@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
 
@@ -411,7 +412,7 @@ fn claim_layer_rewards(
     tower: &str,
     layers: impl IntoIterator<Item = i64>,
 ) -> Result<Vec<GrantedItem>, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("保全派驻奖励缺少内容包"))?;
+    let package = package.or_internal("保全派驻奖励缺少内容包")?;
     let Some(rows) = tower_record(Some(package), tower).and_then(|record| record.list("TaskInfo"))
     else {
         return Ok(Vec::new());

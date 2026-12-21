@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::battle_reward::grant_reward_item;
 use super::super::*;
 use dtnext_rules_core::reward::{RewardBundle};
@@ -54,7 +55,7 @@ fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
 }
 
 fn enroll_time(detail: &Record<'_>, id: &str) -> Option<i64> {
-    scrap::row(detail, "Enrolls", id)?.i64("EnrollTime")
+    detail.dict_record("Enrolls", id)?.i64("EnrollTime")
 }
 
 pub(in crate::rlv2) fn check_entry(
@@ -65,13 +66,9 @@ pub(in crate::rlv2) fn check_entry(
     mode: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    if current_theme(state).is_some() {
-        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
-    }
+    RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let outer = state.get(OUTER).unwrap_or_default();
-    let topic = pkg
-        .record(RLV2_TABLE, "Topics", THEME)
-        .ok_or_else(|| RuleError::internal("古堡主题内容缺失"))?;
+    let topic = pkg.record(RLV2_TABLE, "Topics", THEME).or_internal("古堡主题内容缺失")?;
     let cooldown_field = if mode == "MONTH_TEAM" {
         "MonthModeReOpenCoolDown"
     } else {
@@ -85,9 +82,7 @@ pub(in crate::rlv2) fn check_entry(
         .pointer("/record/last")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if previous > 0 && now < previous.saturating_add(cooldown) {
-        return Err(RuleError::bad_request("古堡尚在重新开局冷却中"));
-    }
+    RuleError::reject_if(previous > 0 && now < previous.saturating_add(cooldown), "古堡尚在重新开局冷却中")?;
     let id = args.predefined_id.as_deref().unwrap_or_default();
     let grade = args.mode_grade;
     match mode {
@@ -98,14 +93,11 @@ pub(in crate::rlv2) fn check_entry(
                 || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"]
                     .as_i64()
                     .is_some_and(|value| value > 0);
-            if !enabled {
-                return Err(RuleError::bad_request("请先通关相应难度的正式调查"));
-            }
+            RuleError::reject_if(!enabled, "请先通关相应难度的正式调查")?;
             Ok(())
         }
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
-            let row = scrap::row(detail, "MonthSquad", id)
-                .ok_or_else(|| RuleError::bad_request("未知月度小队"))?;
+            let row = detail.dict_record("MonthSquad", id).or_bad_request("未知月度小队")?;
             if topic.i64("FullStoredTime").is_some_and(|time| now >= time)
                 || (now >= row.i64("StartTime").unwrap_or(0)
                     && row.i64("EndTime").is_some_and(|end| now < end))
@@ -292,9 +284,8 @@ fn predefined_team(
     let id = game["predefined"].as_str().unwrap_or_default();
     let monthly = game["mode"] == "MONTH_TEAM";
     let members = if monthly {
-        scrap::row(detail, "MonthSquad", id)
-            .and_then(|row| row.list("TeamChars"))
-            .ok_or_else(|| RuleError::internal("月度小队干员数据缺失"))?
+        detail.dict_record("MonthSquad", id)
+            .and_then(|row| row.list("TeamChars")).or_internal("月度小队干员数据缺失")?
     } else if id == "rogue_1_challenge_01" {
         return [
             "char_508_aguard",
@@ -312,9 +303,7 @@ fn predefined_team(
     (0..members.len())
         .map(|index| {
             let id = members
-                .table(index)
-                .and_then(|row| row.str("TeamCharId"))
-                .ok_or_else(|| RuleError::internal("月度小队干员 ID 缺失"))?;
+                .table(index).and_then(|row| row.str("TeamCharId")).or_internal("月度小队干员 ID 缺失")?;
             fixed_character(pkg, id, index, true)
         })
         .collect()
@@ -327,7 +316,7 @@ fn fixed_character(
     monthly: bool,
 ) -> Result<Value, RuleError> {
     let mut character = mercenary::character(pkg, id, index as i64 + 1)
-        .ok_or_else(|| RuleError::internal("古堡预设干员养成数据缺失"))?;
+        .or_internal("古堡预设干员养成数据缺失")?;
     character["type"] = json!(if monthly { "MONTHLY" } else { "FREE" });
     character["potentialRank"] = json!(5);
     character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
@@ -527,8 +516,7 @@ pub(in crate::rlv2) fn choose_support(
             pool_config,
             PoolKind::ItemRelic,
         )
-        .pop()
-        .ok_or_else(|| RuleError::internal("古堡开局支援收藏品池为空"))
+        .pop().or_internal("古堡开局支援收藏品池为空")
     };
     let (id, count) = match choice {
         "choice_startbuff_1" => ("rogue_1_hp".into(), 3),
@@ -542,9 +530,7 @@ pub(in crate::rlv2) fn choose_support(
             let population = &mut player["property"]["population"];
             let max = population["max"].as_i64().unwrap_or(0);
             let used = population["cost"].as_i64().unwrap_or(0);
-            if max <= used {
-                return Err(RuleError::bad_request("希望不足"));
-            }
+            RuleError::reject_if(max <= used, "希望不足")?;
             population["max"] = json!(max - 1);
             (draw()?, 1)
         }
@@ -579,7 +565,7 @@ pub(in crate::rlv2) fn choose_support(
 }
 
 fn challenge_task<'a>(challenge: &Record<'a>) -> Option<Record<'a>> {
-    scrap::row(challenge, "ChallengeTasks", challenge.str("DefaultTaskId")?)
+    challenge.dict_record("ChallengeTasks", challenge.str("DefaultTaskId")?)
 }
 
 fn challenge_target(task: &Record<'_>) -> Option<i64> {
@@ -591,7 +577,7 @@ fn challenge_target(task: &Record<'_>) -> Option<i64> {
 }
 
 pub(in crate::rlv2) fn opening_mission(detail: &Record<'_>, id: &str) -> Option<Value> {
-    let task = challenge_task(&scrap::row(detail, "Challenges", id)?)?;
+    let task = challenge_task(&detail.dict_record("Challenges", id)?)?;
     Some(json!([{"tmpl":task.str("CompletionClass")?,"progress":[0,challenge_target(&task)?]}]))
 }
 
@@ -655,7 +641,7 @@ pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, p
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return;
     };
-    let Some(challenge) = scrap::row(&detail, "Challenges", id) else {
+    let Some(challenge) = detail.dict_record("Challenges", id) else {
         return;
     };
     if let Some((kind, current, target)) = challenge_progress(state, &challenge, player) {
@@ -711,7 +697,7 @@ pub(crate) fn settle_predefined(
     };
     let mode = current["game"]["mode"].as_str();
     if mode == Some("CHALLENGE") {
-        let Some(challenge) = scrap::row(&detail, "Challenges", id) else {
+        let Some(challenge) = detail.dict_record("Challenges", id) else {
             return Ok(None);
         };
         let Some((_, value, target)) = challenge_progress(state, &challenge, &current["player"])
@@ -747,7 +733,7 @@ pub(crate) fn settle_predefined(
     if mode != Some("MONTH_TEAM") {
         return Ok(None);
     }
-    let Some(row) = scrap::row(&detail, "MonthSquad", id) else {
+    let Some(row) = detail.dict_record("MonthSquad", id) else {
         return Ok(None);
     };
     let reached = current["player"]["cursor"]["zone"].as_i64().unwrap_or(0);

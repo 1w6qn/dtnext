@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 
@@ -76,9 +77,8 @@ pub(in crate::rlv2) fn accept(player: &mut Value, scene: &Value, choice: &str) -
         return Err(RuleError::bad_request("已有待完成的地区委托"));
     }
     let id = scene["choiceAdditional"][choice]["rewards"][0]["id"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("地区委托选项缺少任务"))?;
-    let number = task_number(id).ok_or_else(|| RuleError::internal("无效地区委托"))?;
+        .as_str().or_internal("地区委托选项缺少任务")?;
+    let number = task_number(id).or_internal("无效地区委托")?;
     player["nodeMission"] = json!({"id":id,"state":0,"progress":[0,objective(number)],
         "buff":if number == 1 { 6 } else { 0 },"tip":false});
     Ok(())
@@ -416,9 +416,7 @@ pub fn node_mission(
     now: i64,
     action: NodeMissionAction,
 ) -> Result<bool, RuleError> {
-    if current_theme(state).as_deref() != Some(THEME) {
-        return Err(RuleError::bad_request("当前没有水月与深蓝之树对局"));
-    }
+    RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有水月与深蓝之树对局")?;
     let mut player = state
         .get(&["rlv2", "current", "player"])
         .unwrap_or_default();
@@ -444,17 +442,13 @@ pub fn node_mission(
                 return Err(RuleError::bad_request("当前无法提交地区委托"));
             }
             let id = player["nodeMission"]["id"].as_str().unwrap_or_default();
-            let detail = pkg
-                .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                .ok_or_else(|| RuleError::internal("地区委托配置缺失"))?;
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("地区委托配置缺失")?;
             let row = tasks(&detail)
-                .find(|row| row.str("TaskId") == Some(id))
-                .ok_or_else(|| RuleError::internal("地区委托配置缺失"))?;
+                .find(|row| row.str("TaskId") == Some(id)).or_internal("地区委托配置缺失")?;
             let seq = next_event_index(state)?;
             let reward = row
                 .str("RewardSceneId")
-                .and_then(|id| reward_scene(id, now, seq, false))
-                .ok_or_else(|| RuleError::internal("地区委托缺少领奖场景"))?;
+                .and_then(|id| reward_scene(id, now, seq, false)).or_internal("地区委托缺少领奖场景")?;
             player["nodeMission"]["state"] = json!(2);
             player["state"] = json!("PENDING");
             player["pending"] =

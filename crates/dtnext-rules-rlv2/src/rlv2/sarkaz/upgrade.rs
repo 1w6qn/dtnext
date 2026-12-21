@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::sarkaz_mechanics::{self, THEME};
 use super::super::*;
 
@@ -173,8 +174,7 @@ pub fn upgrade_node(
         return Err(RuleError::bad_request("当前没有可重建的印象节点"));
     }
     let row = types(pkg)
-        .and_then(|rows| sarkaz_mechanics::dict_entry(rows, ty))
-        .ok_or_else(|| RuleError::bad_request("未知印象重建节点"))?;
+        .and_then(|rows| sarkaz_mechanics::dict_entry(rows, ty)).or_bad_request("未知印象重建节点")?;
     let mut outer = state
         .get(&["rlv2", "outer", THEME, "collect", "nodeUpgrade"])
         .unwrap_or_else(|| json!({}));
@@ -195,8 +195,7 @@ pub fn upgrade_node(
             "PermItemList"
         } else {
             "TempItemList"
-        })
-        .ok_or_else(|| RuleError::bad_request("缺少印象重建配置"))?;
+        }).or_bad_request("缺少印象重建配置")?;
     let option = list.records()
         .find(|entry| {
             if is_permanent {
@@ -204,11 +203,8 @@ pub fn upgrade_node(
             } else {
                 entry.str("UpgradeId") == temp.as_deref()
             }
-        })
-        .ok_or_else(|| RuleError::bad_request("没有可用的印象重建配置"))?;
-    let id = option
-        .str("UpgradeId")
-        .ok_or_else(|| RuleError::bad_request("未知印象重建效果"))?;
+        }).or_bad_request("没有可用的印象重建配置")?;
+    let id = option.str("UpgradeId").or_bad_request("未知印象重建效果")?;
     if active.iter().any(|value| value.as_str() == Some(id)) {
         return Err(RuleError::bad_request("本次探索已完成该节点印象加深"));
     }

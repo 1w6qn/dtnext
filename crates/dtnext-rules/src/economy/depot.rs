@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::grant::{grant_rewards_with_chars, MAX_CHAR_GRANTS_PER_BUNDLE};
 use crate::random::fnv1a_add;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod char_voucher_rules;
 mod material_vouchers;
@@ -478,9 +478,7 @@ fn expand_reward(
     depth: usize,
     out: &mut Vec<VoucherItem>,
 ) -> Result<(), RuleError> {
-    if depth > 8 || out.len() >= MAX_VOUCHER_BATCH as usize {
-        return Err(RuleError::bad_request("凭证奖励配置过大或非法"));
-    }
+    RuleError::reject_if(depth > 8 || out.len() >= MAX_VOUCHER_BATCH as usize, "凭证奖励配置过大或非法")?;
     let (container, content_field) = match item.ty.as_str() {
         "UNI_COLLECTION" => ("UniCollectionInfo", "UniqueItem"),
         "ITEM_PACK" => ("ItemPackInfos", "Content"),
@@ -489,39 +487,27 @@ fn expand_reward(
             return Ok(());
         }
     };
-    let pack = package
-        .record(ITEM_TABLE, container, &item.id)
-        .ok_or_else(|| RuleError::bad_request("凭证奖励包配置缺失"))?;
+    let pack = package.record(ITEM_TABLE, container, &item.id).or_bad_request("凭证奖励包配置缺失")?;
     if item.ty == "ITEM_PACK" && pack.str("PackId") != Some(item.id.as_str()) {
         return Err(RuleError::bad_request("凭证奖励包标识不匹配"));
     }
-    let list = pack
-        .list(content_field)
-        .ok_or_else(|| RuleError::bad_request("凭证奖励包内容配置缺失"))?;
+    let list = pack.list(content_field).or_bad_request("凭证奖励包内容配置缺失")?;
     if list.is_empty() || list.len() > MAX_VOUCHER_BATCH as usize {
         return Err(RuleError::bad_request("凭证奖励包内容为空或过大"));
     }
     for index in 0..list.len() {
-        let row = list
-            .table(index)
-            .ok_or_else(|| RuleError::bad_request("收藏包内容非法"))?;
-        let id = row
-            .str("Id")
-            .ok_or_else(|| RuleError::bad_request("收藏包物品不存在"))?;
+        let row = list.table(index).or_bad_request("收藏包内容非法")?;
+        let id = row.str("Id").or_bad_request("收藏包物品不存在")?;
         let count = row
             .i64("Count")
             .unwrap_or(1)
-            .checked_mul(item.count)
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::bad_request("收藏包数量溢出或非法"))?;
+            .checked_mul(item.count).filter(|count| *count > 0).or_bad_request("收藏包数量溢出或非法")?;
         let ty =
-            real_type(package, id).ok_or_else(|| RuleError::bad_request("收藏包物品不存在"))?;
+            real_type(package, id).or_bad_request("收藏包物品不存在")?;
         let declared_type = row
             .i64("Type")
             .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-        if declared_type != Some(ty.as_str()) {
-            return Err(RuleError::bad_request("凭证奖励包内容类型不匹配"));
-        }
+        RuleError::reject_if(declared_type != Some(ty.as_str()), "凭证奖励包内容类型不匹配")?;
         expand_reward(
             package,
             &VoucherItem {
@@ -553,8 +539,7 @@ fn grant_voucher_rewards<'a>(
     for item in expanded {
         let total = totals.entry((item.id, item.ty)).or_default();
         *total = total
-            .checked_add(item.count)
-            .ok_or_else(|| RuleError::bad_request("凭证奖励数量溢出"))?;
+            .checked_add(item.count).or_bad_request("凭证奖励数量溢出")?;
     }
     for ((id, ty), count) in totals {
         let current = if let Some(field) = status_field(&ty) {
@@ -584,11 +569,8 @@ fn grant_voucher_rewards<'a>(
         }
         if ty == "CHAR" {
             char_count = char_count
-                .checked_add(count)
-                .ok_or_else(|| RuleError::bad_request("干员数量溢出"))?;
-            if char_count > MAX_VOUCHER_BATCH {
-                return Err(RuleError::bad_request("单次凭证请求过大"));
-            }
+                .checked_add(count).or_bad_request("干员数量溢出")?;
+            RuleError::reject_if(char_count > MAX_VOUCHER_BATCH, "单次凭证请求过大")?;
             let mut remain = count;
             while remain > 0 {
                 let batch = remain.min(MAX_CHAR_GRANTS_PER_BUNDLE);

@@ -9,11 +9,10 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::{chess_pool, data::is_legacy_activity, legacy, simulation, AutoChessData};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub fn active_version(data: &AutoChessData, now: i64) -> Result<(&str, &str), RuleError> {
-    data.active_version(now)
-        .ok_or_else(|| RuleError::bad_request("当前没有开放的卫戍协议序列"))
+    data.active_version(now).or_bad_request("当前没有开放的卫戍协议序列")
 }
 
 pub(super) fn state_path<'a>(activity: &'a str, fields: &[&'a str]) -> Vec<&'a str> {
@@ -61,17 +60,13 @@ pub(in crate::multiplayer) fn has_entry_clear(state: &mut PlayerState) -> bool {
 }
 
 pub fn check_entry(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
-    if !has_entry_clear(state) {
-        return Err(RuleError::bad_request("卫戍协议需要通关主线 1-10"));
-    }
+    RuleError::reject_if(!has_entry_clear(state), "卫戍协议需要通关主线 1-10")?;
     let ban_path = if is_legacy_activity(activity) {
         state_path(activity, &["globalBan"])
     } else {
         vec!["autochessPerm", "globalBan"]
     };
-    if state.get(&ban_path).is_some_and(|ban| ban == true || ban == 1) {
-        return Err(RuleError::bad_request("卫戍协议当前受限"));
-    }
+    RuleError::reject_if(state.get(&ban_path).is_some_and(|ban| ban == true || ban == 1), "卫戍协议当前受限")?;
     Ok(())
 }
 
@@ -292,7 +287,7 @@ fn refresh_modes(
                 previous_complete || cross_complete
             });
         let mode = modes.entry(id.clone()).or_insert_with(|| json!({"unlock": false, "completeCnt": 0}));
-        let mode = mode.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess mode"))?;
+        let mode = mode.as_object_mut().or_internal("invalid AutoChess mode")?;
         let unlocked = mode.get("unlock").and_then(Value::as_bool).unwrap_or(false)
             || difficulty <= 1 || progressed;
         let started = row.get("startTime").and_then(Value::as_i64).unwrap_or(i64::MAX) <= now;
@@ -392,8 +387,7 @@ pub(super) fn record_regulation_bands(
 ) -> Result<(), RuleError> {
     use BandRequirement::*;
     let Some(counters) = economy.title_counters() else { return Ok(()) };
-    let catalogue = season["bandDataListDict"].as_object()
-        .ok_or_else(|| RuleError::internal("missing AutoChess band catalogue"))?;
+    let catalogue = season["bandDataListDict"].as_object().or_internal("missing AutoChess band catalogue")?;
     let mut lineup = BTreeMap::new();
     if cleared {
         for unit in economy.characters.values().filter(|u| economy.is_deployed(u.inst_id)) {
@@ -442,8 +436,7 @@ pub(super) fn record_regulation_bands(
 fn refresh_regulation_bands(
     bands: &mut Map<String, Value>, season: &Value, modes: &Value,
 ) -> Result<Vec<String>, RuleError> {
-    let catalogue = season["bandDataListDict"].as_object()
-        .ok_or_else(|| RuleError::internal("missing AutoChess band catalogue"))?;
+    let catalogue = season["bandDataListDict"].as_object().or_internal("missing AutoChess band catalogue")?;
     let mut earned = Vec::new();
     for id in catalogue.keys() {
         let band = bands.entry(id.clone()).or_insert_with(|| json!({
@@ -451,12 +444,12 @@ fn refresh_regulation_bands(
             "passCnt": 0,
         }));
         let Some((target, requirement)) = regulation_band_requirement(id) else { continue };
-        let row = band.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess band state"))?;
+        let row = band.as_object_mut().or_internal("invalid AutoChess band state")?;
         let progress = row.entry("progress").or_insert_with(|| json!({}));
         if progress.is_null() {
             *progress = json!({});
         }
-        let progress = progress.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess band progress"))?;
+        let progress = progress.as_object_mut().or_internal("invalid AutoChess band progress")?;
         let value = progress.get("value").and_then(Value::as_i64).unwrap_or_default().max(wins(modes, requirement));
         progress.insert("value".into(), json!(value.min(i64::from(i32::MAX))));
         progress.insert("target".into(), json!(target));
@@ -472,9 +465,9 @@ fn refresh_default_band_unlocks(
     unlocks: &mut Map<String, Value>, shared: &Value, season: &Value,
 ) -> Result<(), RuleError> {
     let catalogue = shared["bandDataDict"].as_object()
-        .ok_or_else(|| RuleError::internal("missing AutoChess permanent band catalogue"))?;
+        .or_internal("missing AutoChess permanent band catalogue")?;
     let active = season["bandDataListDict"].as_object()
-        .ok_or_else(|| RuleError::internal("missing AutoChess season band catalogue"))?;
+        .or_internal("missing AutoChess season band catalogue")?;
     for id in active.keys() {
         let Some(row) = catalogue.get(id) else { continue };
         if !row.is_object() || !matches!(row.get("unlockDesc"), Some(Value::Null))
@@ -498,8 +491,7 @@ fn ensure_regulation_activity(state: &mut PlayerState, activity_id: &str) -> Res
     // activity.AUTOCHESS) separately from the permanent season and mode state.
     let path = ["activity", "AUTOCHESS", activity_id];
     let mut row = state.get(&path).unwrap_or_else(|| json!({}));
-    let fields = row.as_object_mut()
-        .ok_or_else(|| RuleError::internal("invalid Regulation activity state"))?;
+    let fields = row.as_object_mut().or_internal("invalid Regulation activity state")?;
     fields.entry("dailyMission".to_owned()).or_insert_with(|| json!({"process": 0, "state": 0}));
     fields.entry("milestone".to_owned()).or_insert_with(|| json!({"point": 0, "got": []}));
     state.set_value(&path, row)?;
@@ -640,8 +632,8 @@ fn refresh_season(
     now: i64,
     season_checked: bool,
 ) -> Result<bool, RuleError> {
-    let version = data.version(version_id).ok_or_else(|| RuleError::internal("missing AutoChess version"))?;
-    let season = data.season(activity_id, version_id).ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
+    let version = data.version(version_id).or_internal("missing AutoChess version")?;
+    let season = data.season(activity_id, version_id).or_internal("missing AutoChess season")?;
     if data.is_legacy() {
         legacy::refresh(state, season, activity_id, now)?;
         legacy::refresh_missions(state, package, activity_id, now)?;
@@ -649,7 +641,7 @@ fn refresh_season(
     }
     let period = version.get("periodType").and_then(|value| {
         package.enum_text(dtnext_data::enums::AUTOCHESS_PERIOD, value)
-    }).ok_or_else(|| RuleError::internal("unknown AutoChess period"))?;
+    }).or_internal("unknown AutoChess period")?;
     if !season_checked {
         refresh_permanent(state, package, data, activity_id, version_id, season, period, now)?;
     }
@@ -672,14 +664,14 @@ fn refresh_permanent(
     now: i64,
 ) -> Result<(), RuleError> {
     let mut root = state.get(&["autochessPerm"]).unwrap_or_else(|| json!({}));
-    let root_object = root.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess state"))?;
+    let root_object = root.as_object_mut().or_internal("invalid AutoChess state")?;
     for key in ["band", "trainingModeFin", "skins"] {
         object(root_object, key)?;
     }
     root_object.entry("globalBan".to_string()).or_insert(json!(false));
     root_object.insert("latestVersion".into(), json!(version_id));
     let default_skin = data.shared.pointer("/skinConsts/defaultAutoChessSkinId").and_then(Value::as_str)
-        .filter(|id| !id.is_empty()).ok_or_else(|| RuleError::internal("missing AutoChess default skin"))?;
+        .filter(|id| !id.is_empty()).or_internal("missing AutoChess default skin")?;
     root_object.entry("skinSelect".to_string()).or_insert(json!(default_skin));
     object(root_object, "skins")?.entry(default_skin.to_string())
         .or_insert(json!({"unlockTs": 0, "voiceLan": 0}));
@@ -704,7 +696,7 @@ fn refresh_permanent(
     refresh_default_band_unlocks(object(root_object, "band")?, &data.shared, season)?;
     let seasons = object(root_object, "seasons")?;
     let current = seasons.entry(activity_id.to_string()).or_insert_with(|| json!({}));
-    let current = current.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess season state"))?;
+    let current = current.as_object_mut().or_internal("invalid AutoChess season state")?;
     current.insert("versionId".into(), json!(version_id));
     for (key, value) in [
         ("chessSquad", json!({})), ("band", json!({})), ("protectTs", json!(0)),
@@ -716,7 +708,7 @@ fn refresh_permanent(
     }
     let modes = object(current, "mode")?;
     let rows = season.get("modeDataDict").and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
+        .or_internal("missing AutoChess modes")?;
     let previous = modes.clone();
     let regulation = super::data::is_regulation_version(version_id);
     let bonus_unlock_level = regulation

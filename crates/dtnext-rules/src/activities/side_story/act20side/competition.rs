@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::{
     content, installed, is_competition_stage, require_retro_workshop, require_workshop, stage_open,
@@ -46,14 +46,11 @@ pub(super) fn start(
     };
     let goal = content::car_constants(package)
         .and_then(|v| v.i64("SpLevelUnlockItemCnt"))
-        .filter(|n| *n > 0)
-        .ok_or_else(|| RuleError::internal("缺少自走车赛道解锁配置"))?;
+        .filter(|n| *n > 0).or_internal("缺少自走车赛道解锁配置")?;
     let count = content::equipment(package)
         .filter(|(id, _)| super::owned(state, id) > 0)
         .count();
-    if count < goal as usize {
-        return Err(RuleError::bad_request("自走车赛道所需的装备数量不足"));
-    }
+    RuleError::reject_if(count < goal as usize, "自走车赛道所需的装备数量不足")?;
     let car = validate_car(state, package, car)?;
     let digits = format!("{nonce:032x}");
     let race = Race {
@@ -114,9 +111,7 @@ pub(super) fn finish(
     let report = dtnext_rules_core::report::decrypt_battle_data(data, race.login_time)
         .map_err(|_| RuleError::bad_request("自走车赛道战报格式非法"))?;
     let stars = report["completeState"]
-        .as_i64()
-        .filter(|n| (1..=3).contains(n))
-        .ok_or_else(|| RuleError::bad_request("自走车赛道战报缺少结束状态"))?;
+        .as_i64().filter(|n| (1..=3).contains(n)).or_bad_request("自走车赛道战报缺少结束状态")?;
     if report["battleId"].as_str() != Some(&race.id)
         || report["stageId"]
             .as_str()

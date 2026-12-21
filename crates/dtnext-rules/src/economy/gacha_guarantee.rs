@@ -12,7 +12,7 @@ use super::{
     SIX_STAR,
 };
 use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const LEDGER_ROOT: &str = "guaranteesV3";
 const LOCAL_SOURCE: &str = "local_v3";
@@ -174,9 +174,7 @@ fn plain_text(value: &Value, out: &mut String) {
 }
 
 fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> Result<String, RuleError> {
-    let detail = tables
-        .detail(&pool.pool_id)
-        .ok_or_else(|| RuleError::internal("卡池缺少本池保障详情，不能使用通用池回退"))?;
+    let detail = tables.detail(&pool.pool_id).or_internal("卡池缺少本池保障详情，不能使用通用池回退")?;
     let mut text = String::new();
     if let Some(list) = detail.get("gachaObjList") {
         plain_text(list, &mut text);
@@ -204,7 +202,7 @@ fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> Result<i64, RuleEr
         return Err(RuleError::internal("卡池缺少可核验的定向选调条款"));
     }
     number_between(&text, "连续", "次没有获得本期出率上升的六星干员")
-        .ok_or_else(|| RuleError::internal("卡池缺少可核验的定向选调门槛"))
+        .or_internal("卡池缺少可核验的定向选调门槛")
 }
 
 fn valid_ids(package: &Package, ids: Vec<String>, rank: i64) -> Vec<String> {
@@ -274,9 +272,7 @@ pub(super) fn candidates(
             return Err(RuleError::internal("首六星保障次数配置尚未核验"));
         }
         if rank == SIX_STAR && ledger.known() && ledger.attain_sixes < pool.attain_rare_6_num {
-            let detail = tables
-                .detail(&pool.pool_id)
-                .ok_or_else(|| RuleError::internal("首六星保障缺少本池候选"))?;
+            let detail = tables.detail(&pool.pool_id).or_internal("首六星保障缺少本池候选")?;
             let all = valid_ids(package, avail_chars(detail, SIX_STAR), SIX_STAR);
             let mut owned: BTreeSet<String> = state
                 .get(&["dexNav", "character"])
@@ -351,14 +347,12 @@ pub(super) fn finish(
     if now < 0 {
         return Err(RuleError::internal("寻访目标保障业务时间无效"));
     }
-    let rank = char_rarity(package, char_id)
-        .ok_or_else(|| RuleError::internal("寻访目标保障收到未知干员"))?;
+    let rank = char_rarity(package, char_id).or_internal("寻访目标保障收到未知干员")?;
     let mut ledger =
-        existing(state, pool)?.ok_or_else(|| RuleError::internal("寻访目标保障缺少抽前初始化"))?;
+        existing(state, pool)?.or_internal("寻访目标保障缺少抽前初始化")?;
     ledger.pulls = ledger
         .pulls
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("寻访目标保障次数溢出"))?;
+        .checked_add(1).or_internal("寻访目标保障次数溢出")?;
     ledger.updated_at = Some(now);
     if pool.rule_type == "SINGLE" && ledger.known() {
         let threshold = single_threshold(tables, pool)?;
@@ -374,8 +368,7 @@ pub(super) fn finish(
             } else {
                 ledger.single_misses = ledger
                     .single_misses
-                    .checked_add(1)
-                    .ok_or_else(|| RuleError::internal("定向选调连续次数溢出"))?;
+                    .checked_add(1).or_internal("定向选调连续次数溢出")?;
             }
         }
         state.set_i64(

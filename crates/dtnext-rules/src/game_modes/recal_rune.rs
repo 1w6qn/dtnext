@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub const CRISIS_V2_TABLE: &str = "crisis_v2_table";
 pub const CRISIS_V2_CLASS: &str = "clz_Torappu_CrisisV2SharedData";
@@ -98,13 +98,9 @@ impl RecalStage {
             let rune = self.runes.get(id).ok_or_else(|| {
                 RuleError::bad_request(format!("全息作战矩阵指标不属于当前关卡：{id}"))
             })?;
-            if !selected.insert(id.as_str()) {
-                return Err(RuleError::bad_request("全息作战矩阵指标重复"));
-            }
+            RuleError::reject_if(!selected.insert(id.as_str()), "全息作战矩阵指标重复")?;
             if let Some(group) = rune.group.as_deref() {
-                if !groups.insert(group) {
-                    return Err(RuleError::bad_request("全息作战矩阵指标互斥"));
-                }
+                RuleError::reject_if(!groups.insert(group), "全息作战矩阵指标互斥")?;
                 if rune.essential {
                     essential_groups.insert(group);
                 }
@@ -117,9 +113,7 @@ impl RecalStage {
         let mut normalized = runes.to_vec();
         for (id, rune) in self.runes.iter().filter(|(_, rune)| rune.essential) {
             if let Some(group) = rune.group.as_deref() {
-                if !essential_groups.contains(group) {
-                    return Err(RuleError::bad_request("全息作战矩阵缺少基础组指标"));
-                }
+                RuleError::reject_if(!essential_groups.contains(group), "全息作战矩阵缺少基础组指标")?;
             } else if !selected.contains(id.as_str()) {
                 // 固定指标不是可选项；即使请求未单列它，也保留在结算记录中。
                 normalized.push(id.clone());
@@ -289,9 +283,7 @@ impl RecalRuneTables {
         let season = self
             .season(season_id)
             .ok_or_else(|| RuleError::bad_request(format!("未知重构符文批次：{season_id}")))?;
-        if now < season.start_ts {
-            return Err(RuleError::bad_request("全息作战矩阵批次尚未开放"));
-        }
+        RuleError::reject_if(now < season.start_ts, "全息作战矩阵批次尚未开放")?;
         if !self.unlock_level_ids.iter().any(|id| stage_cleared(state, id)) {
             return Err(RuleError::bad_request("尚未通关全息作战矩阵的解锁关卡"));
         }
@@ -548,8 +540,7 @@ pub fn battle_finish(
     // 战报缺失或解密失败时保留上下文供重试。仅 PASSED(3) 算通关。
     let payload = data
         .map(str::trim)
-        .filter(|payload| !payload.is_empty())
-        .ok_or_else(|| RuleError::bad_request("战斗数据缺失：重建符文结算需要 data"))?;
+        .filter(|payload| !payload.is_empty()).or_bad_request("战斗数据缺失：重建符文结算需要 data")?;
     let value = dtnext_rules_core::report::decrypt_battle_data(payload, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let complete_state = num_i64(value.get("completeState"));
@@ -713,7 +704,7 @@ pub fn gain_season_reward(
     reward_value[key] = json!(1);
     let mut draft = state.fork();
     let items = grant_confirmed_bundle(&mut draft, package, now, &reward)?
-        .ok_or_else(|| RuleError::internal("全息作战赛季奖励未能入库"))?;
+        .or_internal("全息作战赛季奖励未能入库")?;
     let changed = store_root(&mut draft, &root)?;
     *state = draft;
     Ok(RecalSeasonReward {

@@ -6,7 +6,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::content::{self, TaskKind};
 use super::{
@@ -124,15 +124,14 @@ pub(crate) fn complete_escort(
     let mode = if retro_stage(package, id, started_at) {
         RETRO
     } else {
-        edition_at(package, started_at, false)
-            .ok_or_else(|| RuleError::internal("护卫战斗缺少开战期次"))?
+        edition_at(package, started_at, false).or_internal("护卫战斗缺少开战期次")?
     };
     let data = content::load(package)?;
     let task = data
         .tasks
         .get(task_id)
         .filter(|task| matches!(task.kind, TaskKind::Battle { stage, .. } if stage == id))
-        .ok_or_else(|| RuleError::internal("护卫战斗与个人事项不匹配"))?;
+        .or_internal("护卫战斗与个人事项不匹配")?;
     let card = data.rings[task.ring].card;
     if super::task_status(state, card, task.ring, task_id) == DOING
         && super::ring_status(state, card, task.ring) == DOING

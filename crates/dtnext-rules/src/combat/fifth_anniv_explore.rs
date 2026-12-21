@@ -1,3 +1,5 @@
+use dtnext_rules_core::str_list;
+use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
@@ -219,14 +221,6 @@ fn values(row: &Record<'_>, name: &str) -> AbilityValues {
     })
 }
 
-fn strings(row: &Record<'_>, name: &str) -> Vec<String> {
-    row.list(name).map_or_else(Vec::new, |rows| {
-        (0..rows.len())
-            .filter_map(|index| rows.str(index).map(str::to_owned))
-            .collect()
-    })
-}
-
 fn load(state: &mut PlayerState) -> Result<Explore, RuleError> {
     let Some(data) = state.get(PATH).filter(|data| !data.is_null()) else {
         return Ok(Explore::default());
@@ -266,9 +260,7 @@ fn refresh_explore(
     for (id, row) in &content.missions {
         if !explore.outer.mission.contains_key(id) {
             let goal = row
-                .i64("ProgressUpLimit")
-                .filter(|goal| *goal > 0)
-                .ok_or_else(|| RuleError::internal("战线任务配置缺少进度上限"))?;
+                .i64("ProgressUpLimit").filter(|goal| *goal > 0).or_internal("战线任务配置缺少进度上限")?;
             explore.outer.mission.insert(
                 id.clone(),
                 Mission {
@@ -399,14 +391,11 @@ fn start_game(
 ) -> Result<Game, RuleError> {
     let group = content
         .groups
-        .get(group_id)
-        .ok_or_else(|| RuleError::bad_request("隐秘战线小队不存在"))?;
+        .get(group_id).or_bad_request("隐秘战线小队不存在")?;
     let mut abilities = values(group, "InitialValues");
     if let Some(last) = outer.last_game_result.as_ref().filter(|_| heritage) {
         let specialty = group.i64("HeritageValueType").unwrap_or(0) as usize;
-        let key = ABILITIES
-            .get(specialty)
-            .ok_or_else(|| RuleError::internal("隐秘战线专长配置无效"))?;
+        let key = ABILITIES.get(specialty).or_internal("隐秘战线专长配置无效")?;
         let inherited = last
             .heritage_abilities
             .get(*key)
@@ -417,8 +406,7 @@ fn start_game(
     }
     let stage = content
         .stages
-        .get(FIRST_STAGE)
-        .ok_or_else(|| RuleError::internal("隐秘战线起始阶段缺失"))?;
+        .get(FIRST_STAGE).or_internal("隐秘战线起始阶段缺失")?;
     let next = stage.str("NextStageId").map(str::to_owned);
     let group_code = format!(
         "{}-{:03X}",
@@ -536,8 +524,7 @@ fn chance(abilities: &AbilityValues, condition: &AbilityValues) -> f64 {
 fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> Result<Node, RuleError> {
     let stage = content
         .stages
-        .get(&game.state.stage_id)
-        .ok_or_else(|| RuleError::internal("隐秘战线阶段不存在"))?;
+        .get(&game.state.stage_id).or_internal("隐秘战线阶段不存在")?;
     let stage_num = stage.i64("StageNum").unwrap_or(0).max(0) as usize;
     let mut candidates = content
         .events
@@ -574,9 +561,8 @@ fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> Result<Node,
     for event_id in &events {
         let event = content
             .events
-            .get(event_id)
-            .ok_or_else(|| RuleError::internal("隐秘战线事件配置缺失"))?;
-        let mut options = strings(event, "ChoiceIds");
+            .get(event_id).or_internal("隐秘战线事件配置缺失")?;
+        let mut options = str_list(event, "ChoiceIds");
         let flexible = options
             .iter()
             .filter(|id| {
@@ -648,7 +634,7 @@ fn advance_missions(outer: &mut Outer, content: &Content<'_>, update: Progress<'
         let Some(row) = content.missions.get(id) else {
             continue;
         };
-        let args = || strings(row, "Param");
+        let args = || str_list(row, "Param");
         let increment = match (row.str("Template"), &update) {
             (Some("FinishEventNTimes"), Progress::Event(_))
             | (Some("FinishGameNTimes"), Progress::FinishedGame) => true,
@@ -689,17 +675,14 @@ fn select_event(
 ) -> Result<Outcome, RuleError> {
     let game = explore
         .game
-        .as_mut()
-        .ok_or_else(|| RuleError::bad_request("隐秘战线尚未开始"))?;
+        .as_mut().or_bad_request("隐秘战线尚未开始")?;
     if game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Event {
         return Err(RuleError::bad_request("当前不是隐秘战线事件决策"));
     }
     let choice = game
         .node
         .event
-        .as_ref()
-        .and_then(|event| event.choices.get(index))
-        .ok_or_else(|| RuleError::bad_request("隐秘战线选项不存在"))?;
+        .as_ref().and_then(|event| event.choices.get(index)).or_bad_request("隐秘战线选项不存在")?;
     let success = (next_u64(rng) % 10_000) as f64 / 10_000.0 < choice.success_rate;
     let mut delta = AbilityValues::new();
     let event_id = choice.event_id.clone();
@@ -730,8 +713,7 @@ fn select_event(
     let total = content
         .stages
         .get(&game.state.stage_id)
-        .and_then(|row| row.i64("EventCount"))
-        .ok_or_else(|| RuleError::internal("隐秘战线阶段决策数缺失"))?;
+        .and_then(|row| row.i64("EventCount")).or_internal("隐秘战线阶段决策数缺失")?;
     if game.state.stage_node_index as i64 >= total {
         game.node = Node {
             kind: NodeKind::Check,
@@ -763,8 +745,7 @@ fn select_target(
 ) -> Result<(), RuleError> {
     let game = explore
         .game
-        .as_mut()
-        .ok_or_else(|| RuleError::bad_request("隐秘战线尚未开始"))?;
+        .as_mut().or_bad_request("隐秘战线尚未开始")?;
     if game.state.state != Phase::FinishNode || game.node.kind != NodeKind::Check {
         return Err(RuleError::bad_request("当前不是隐秘战线危机决策"));
     }
@@ -772,13 +753,10 @@ fn select_target(
         .state
         .targets
         .get(index)
-        .filter(|id| target_available(content, game, id))
-        .ok_or_else(|| RuleError::bad_request("未满足隐秘战线危机条件"))?
+        .filter(|id| target_available(content, game, id)).or_bad_request("未满足隐秘战线危机条件")?
         .clone();
     let target = &content.targets[&target_id];
-    let stage = target
-        .str("LinkStageId")
-        .ok_or_else(|| RuleError::internal("隐秘战线危机未指定阶段"))?;
+    let stage = target.str("LinkStageId").or_internal("隐秘战线危机未指定阶段")?;
     advance_missions(
         &mut explore.outer,
         content,
@@ -806,12 +784,10 @@ fn next_stage(
     let id = game
         .log
         .pass_targets
-        .last()
-        .ok_or_else(|| RuleError::bad_request("尚未选择隐秘战线危机方案"))?;
+        .last().or_bad_request("尚未选择隐秘战线危机方案")?;
     let target = content
         .targets
-        .get(id)
-        .ok_or_else(|| RuleError::internal("隐秘战线危机不存在"))?;
+        .get(id).or_internal("隐秘战线危机不存在")?;
     if let Some(gate) = target
         .str("LockedLevelId")
         .filter(|gate| !gate.is_empty() && !passed(player, gate))
@@ -820,13 +796,10 @@ fn next_stage(
         game.state.state = Phase::Blocking;
         return Ok(());
     }
-    let stage_id = target
-        .str("LinkStageId")
-        .ok_or_else(|| RuleError::internal("隐秘战线危机未指定阶段"))?;
+    let stage_id = target.str("LinkStageId").or_internal("隐秘战线危机未指定阶段")?;
     let stage = content
         .stages
-        .get(stage_id)
-        .ok_or_else(|| RuleError::internal("隐秘战线阶段不存在"))?;
+        .get(stage_id).or_internal("隐秘战线阶段不存在")?;
     game.state.block_stage_id = None;
     if game.state.stage_id != stage_id {
         crate::system_push::enqueue(player, "exploreUnlockNewStage", json!({"stageId":stage_id}))?;
@@ -903,28 +876,18 @@ fn claim(
         let id = id.as_str();
         let row = content
             .missions
-            .get(id)
-            .ok_or_else(|| RuleError::bad_request("战线任务不存在"))?;
+            .get(id).or_bad_request("战线任务不存在")?;
         let Some(mission) = outer.mission.get(id) else {
             continue;
         };
         if mission.state == CLAIMED || !mission.complete() || !claimed.insert(id) {
             continue;
         }
-        let items = row
-            .list("Rewards")
-            .ok_or_else(|| RuleError::internal("战线任务奖励缺失"))?;
+        let items = row.list("Rewards").or_internal("战线任务奖励缺失")?;
         for index in 0..items.len() {
-            let item = items
-                .table(index)
-                .ok_or_else(|| RuleError::internal("战线任务奖励无效"))?;
-            let id = item
-                .str("Id")
-                .ok_or_else(|| RuleError::internal("战线任务奖励 ID 缺失"))?;
-            let count = item
-                .i64("Count")
-                .filter(|count| *count > 0)
-                .ok_or_else(|| RuleError::internal("战线任务奖励数量无效"))?;
+            let item = items.table(index).or_internal("战线任务奖励无效")?;
+            let id = item.str("Id").or_internal("战线任务奖励 ID 缺失")?;
+            let count = item.i64("Count").filter(|count| *count > 0).or_internal("战线任务奖励数量无效")?;
             rewards.push(RewardBundle::new(
                 id,
                 count,
@@ -949,19 +912,15 @@ pub fn handle(
     chapter_ready: bool,
     seed: u64,
 ) -> Result<Outcome, RuleError> {
-    let content = Content::read(package).ok_or_else(|| RuleError::internal("隐秘战线配置缺失"))?;
+    let content = Content::read(package).or_internal("隐秘战线配置缺失")?;
     let mut draft = state.fork();
     let mut explore = load(&mut draft)?;
     refresh_explore(&mut explore, &mut draft, &content, chapter_ready)?;
-    if !explore.outer.is_open {
-        return Err(RuleError::bad_request("隐秘战线尚未开放"));
-    }
+    RuleError::reject_if(!explore.outer.is_open, "隐秘战线尚未开放")?;
     let mut rng = seed;
     let outcome = match command {
         ExploreCommand::SelectGroup { group_id, heritage } => {
-            if explore.game.is_some() {
-                return Err(RuleError::bad_request("请先结束当前隐秘战线行动"));
-            }
+            RuleError::reject_if(explore.game.is_some(), "请先结束当前隐秘战线行动")?;
             explore.game = Some(start_game(
                 &explore.outer,
                 &content,
@@ -982,8 +941,7 @@ pub fn handle(
         ExploreCommand::ConfirmPassTarget => {
             let game = explore
                 .game
-                .as_mut()
-                .ok_or_else(|| RuleError::bad_request("隐秘战线尚未开始"))?;
+                .as_mut().or_bad_request("隐秘战线尚未开始")?;
             if game.state.state == Phase::WaitConfirm {
                 next_stage(game, &mut draft, &content, &mut rng)?;
             }
@@ -1006,9 +964,7 @@ pub fn handle(
             std::slice::from_ref(id),
         )?),
         ExploreCommand::ClaimMissions(ids) => {
-            if ids.len() > content.missions.len() {
-                return Err(RuleError::bad_request("战线任务 ID 列表无效"));
-            }
+            RuleError::reject_if(ids.len() > content.missions.len(), "战线任务 ID 列表无效")?;
             Outcome::MissionsClaimed(claim(&mut draft, package, now, &mut explore.outer, &content, ids)?)
         }
     };

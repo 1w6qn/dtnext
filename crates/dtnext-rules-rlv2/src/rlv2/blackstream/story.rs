@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use crate::rlv2::push;
 use super::super::*;
 
@@ -46,7 +47,7 @@ fn pilgrimage_unlocked(
     current: &Value,
     now: i64,
 ) -> bool {
-    let Some(start) = scrap::row(detail, "Enrolls", "rogue_6_enroll_1")
+    let Some(start) = detail.dict_record("Enrolls", "rogue_6_enroll_1")
         .and_then(|row| row.i64("EnrollTime"))
         .filter(|start| *start <= now)
     else {
@@ -447,11 +448,11 @@ pub(in crate::rlv2) fn queue_battle(
     stage: &str,
     seq: i64,
 ) -> Result<Value, RuleError> {
-    if scrap::row(detail, "Stages", stage).is_none() {
+    if detail.dict_record("Stages", stage).is_none() {
         return Err(RuleError::internal("命运节点关卡不在内容包中"));
     }
     let CursorNode { zone_key: zone, index: node, .. } =
-        cursor_node(current).ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
+        cursor_node(current).or_internal("命运节点位置缺失")?;
     let map_node = &mut current["map"]["zones"][&zone]["nodes"][&node];
     map_node["stage"] = json!(stage);
     map_node["visibility"] = json!(0);
@@ -503,9 +504,7 @@ pub(in crate::rlv2) fn resolve(
     reward: &str,
     preview: Option<&str>,
 ) -> Result<StoryChange, RuleError> {
-    if !allowed(current, choice) {
-        return Err(RuleError::bad_request("不满足命运节点的选项条件"));
-    }
+    RuleError::reject_if(!allowed(current, choice), "不满足命运节点的选项条件")?;
     let mut out = StoryChange {
         events: Vec::new(),
         pushes: Vec::new(),
@@ -519,9 +518,7 @@ pub(in crate::rlv2) fn resolve(
                 items
                     .iter()
                     .find(|(_, item)| item.get("id").and_then(Value::as_str) == Some(cost))
-            })
-            .map(|(slot, _)| slot.clone())
-            .ok_or_else(|| RuleError::bad_request("缺少仪式所需收藏品"))?;
+            }).map(|(slot, _)| slot.clone()).or_bad_request("缺少仪式所需收藏品")?;
         current["inventory"]["relic"]
             .as_object_mut()
             .expect("validated relic inventory")
@@ -543,9 +540,7 @@ pub(in crate::rlv2) fn resolve(
         if stage == ASH_PIT && !explorer_available(state, current) {
             return Err(RuleError::bad_request("探险者不在，不能进入灰坑"));
         }
-        if choice == "choice_ro6_end2_6" && !has_relic(current, PACT) {
-            return Err(RuleError::bad_request("缺少祭日之契"));
-        }
+        RuleError::reject_if(choice == "choice_ro6_end2_6" && !has_relic(current, PACT), "缺少祭日之契")?;
         let seq = next_event_index(state)?;
         out.events
             .push(queue_battle(state, current, detail, stage, seq)?);
@@ -559,9 +554,9 @@ pub(in crate::rlv2) fn resolve(
             }
             "choice_ro6_end2_2" | "choice_ro6_end4_2" => {
                 let CursorNode { zone_key: zone, index: node, .. } = cursor_node(current)
-                    .ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
+                    .or_internal("命运节点位置缺失")?;
                 let zone_id = current["map"]["zones"][&zone]["id"].as_str()
-                    .ok_or_else(|| RuleError::internal("命运区域缺少 ID"))?.to_owned();
+                    .or_internal("命运区域缺少 ID")?.to_owned();
                 current["module"]["gridZone"]["zones"][&zone_id]["nodes"][&node]["state"] =
                     json!(1);
                 if choice == "choice_ro6_end2_2" {

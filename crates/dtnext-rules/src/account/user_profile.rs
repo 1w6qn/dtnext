@@ -6,7 +6,7 @@ use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub const NICKNAME_ACCEPTED: i64 = 0;
 const NICKNAME_INVALID_LENGTH: i64 = 1;
@@ -49,7 +49,7 @@ pub fn change_secretary(
     let Some(_) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
         return Ok(false);
     };
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验秘书皮肤"))?;
+    let package = package.or_internal("内容包未加载，无法校验秘书皮肤")?;
     let char_id = crate::char_rotation::secretary_profile(state, package, char_inst_id, skin_id)?;
     state.set_value(&["status", "secretary"], Value::String(char_id))?;
     state.set_value(
@@ -101,19 +101,13 @@ pub fn change_avatar(
     avatar_type: &str,
     avatar_id: &str,
 ) -> Result<(), RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验头像"))?;
-    if !matches!(avatar_type, "NONE" | "ASSISTANT" | "ICON" | "DEFAULT") {
-        return Err(RuleError::bad_request("未知头像类型"));
-    }
+    let package = package.or_internal("内容包未加载，无法校验头像")?;
+    RuleError::reject_if(!matches!(avatar_type, "NONE" | "ASSISTANT" | "ICON" | "DEFAULT"), "未知头像类型")?;
     let Some(assistant) = avatar_assistant(package, avatar_id) else {
         return Err(RuleError::bad_request(format!("未知头像: {avatar_id}")));
     };
-    if (avatar_type == "ASSISTANT") != assistant {
-        return Err(RuleError::bad_request("头像类型与头像不匹配"));
-    }
-    if !assistant && !state.contains(&["avatar", "avatar_icon", avatar_id]) {
-        return Err(RuleError::bad_request("头像尚未解锁"));
-    }
+    RuleError::reject_if((avatar_type == "ASSISTANT") != assistant, "头像类型与头像不匹配")?;
+    RuleError::reject_if(!assistant && !state.contains(&["avatar", "avatar_icon", avatar_id]), "头像尚未解锁")?;
     state.set_value(
         &["status", "avatar"],
         json!({ "type": avatar_type, "id": avatar_id }),
@@ -228,9 +222,7 @@ pub fn buy_ap(
     let cost = constant(package, "ApBuyCost")
         .unwrap_or(DEFAULT_AP_BUY_COST)
         .max(1);
-    if state.wallet_balance(WalletCurrency::AndroidDiamond) < cost {
-        return Err(RuleError::bad_request("至纯源石不足"));
-    }
+    RuleError::reject_if(state.wallet_balance(WalletCurrency::AndroidDiamond) < cost, "至纯源石不足")?;
     Resource::Wallet(WalletCurrency::AndroidDiamond)
         .debit(&mut next, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
     let ap = grant_ap(&mut next, package, now, one_diamond_ap)?;
@@ -249,17 +241,14 @@ pub fn exchange_diamond_shard(
     state: &mut PlayerState,
     count: i64,
 ) -> Result<DiamondShardOutcome, RuleError> {
-    if count <= 0 {
-        return Err(RuleError::bad_request("非法参数"));
-    }
+    RuleError::reject_if(count <= 0, "非法参数")?;
     if state.wallet_balance(WalletCurrency::AndroidDiamond) < count {
         return Ok(DiamondShardOutcome::Insufficient);
     }
     let rate = constant(package, "DiamondToShdRate")
         .unwrap_or(DEFAULT_DIAMOND_TO_SHD)
         .max(1);
-    let amount = count.checked_mul(rate)
-        .ok_or_else(|| RuleError::bad_request("兑换数量超出上限"))?;
+    let amount = count.checked_mul(rate).or_bad_request("兑换数量超出上限")?;
     let mut next = state.fork();
     Resource::Wallet(WalletCurrency::AndroidDiamond).debit(&mut next, None, "至纯源石", count)?;
     let added = Resource::Wallet(WalletCurrency::DiamondShard).credit(&mut next, amount)?;

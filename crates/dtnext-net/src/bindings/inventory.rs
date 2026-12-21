@@ -34,39 +34,19 @@ crate::bindings::player_commands! {
             inst_id: Some(req.inst_id),
             count: req.count,
         };
-    get_voucher_detail(req: request::GetVoucherDetailRequest) =>
-        player_ops::inventory::DepotVoucherDetail { item_id: req.item_id };
-    get_char_gacha_voucher_detail(req: request::VoucherCharDetailRequest) =>
-        player_ops::inventory::DepotCharGachaInfo { item_id: req.item_id };
-    get_material_voucher_detail(req: request::VoucherItemDetailRequest) =>
-        player_ops::inventory::DepotMaterialInfo { item_id: req.item_id };
-    voucher_gacha(req: request::VoucherGachaDetailRequest) =>
-        player_ops::inventory::DepotVoucherGacha {
-            item_id: req.item_id,
-            inst_id: req.inst_id,
-            char_id: req.char_id,
-        };
-    use_char_gacha_voucher(req: request::UseCharGachaVoucherRequest) =>
-        player_ops::inventory::DepotUseCharVoucher {
-            item_id: req.item_id,
-            inst_id: req.inst_id,
-        };
-    use_material_voucher(req: request::UseMaterialVoucherRequest) =>
-        player_ops::inventory::DepotUseMaterialVoucher {
-            item_id: req.item_id,
-            inst_id: req.inst_id,
-            count: req.count,
-        };
-    use_full_potential_item(req: request::UseFullPotentialItemRequest) =>
-        player_ops::inventory::DepotUseFullPotential {
-            item_id: req.item_id,
-            char_inst_id: req.char_inst_id,
-        };
-    use_option_voucher(req: request::UseOptionalVoucherRequest) =>
-        player_ops::inventory::DepotUseOptionVoucher {
-            item_id: req.item_id,
-            inst_id: req.inst_id,
-            voucher_count: req.voucher_count,
-            choices: req.choices,
-        };
+    get_voucher_detail(request::GetVoucherDetailRequest => player_ops::inventory::DepotVoucherDetail { item_id });
+    get_char_gacha_voucher_detail(request::VoucherCharDetailRequest =>
+        player_ops::inventory::DepotCharGachaInfo { item_id });
+    get_material_voucher_detail(request::VoucherItemDetailRequest =>
+        player_ops::inventory::DepotMaterialInfo { item_id });
+    voucher_gacha(request::VoucherGachaDetailRequest =>
+        player_ops::inventory::DepotVoucherGacha { item_id, inst_id, char_id });
+    use_char_gacha_voucher(request::UseCharGachaVoucherRequest =>
+        player_ops::inventory::DepotUseCharVoucher { item_id, inst_id });
+    use_material_voucher(request::UseMaterialVoucherRequest =>
+        player_ops::inventory::DepotUseMaterialVoucher { item_id, inst_id, count });
+    use_full_potential_item(request::UseFullPotentialItemRequest =>
+        player_ops::inventory::DepotUseFullPotential { item_id, char_inst_id });
+    use_option_voucher(request::UseOptionalVoucherRequest =>
+        player_ops::inventory::DepotUseOptionVoucher { item_id, inst_id, voucher_count, choices });
 }

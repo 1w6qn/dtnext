@@ -175,9 +175,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
-    if activity_id != ID || !rewarding(package, now) || !entered(state) {
-        return Err(RuleError::bad_request("泰拉饭领奖未开放"));
-    }
+    RuleError::reject_if(activity_id != ID || !rewarding(package, now) || !entered(state), "泰拉饭领奖未开放")?;
     if state.get_i64(REWARD_STATE) == Some(CLAIMED) {
         return Ok(Vec::new());
     }

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_3";
@@ -34,7 +35,7 @@ pub(in crate::rlv2) fn next_floor(current: &Value, floor: i64) -> Option<i64> {
 }
 
 pub(in crate::rlv2) fn expansion_open(detail: &Record<'_>, number: i64, now: i64) -> bool {
-    scrap::row(detail, "Enrolls", &format!("rogue_3_enroll_{number}"))
+    detail.dict_record("Enrolls", &format!("rogue_3_enroll_{number}"))
         .and_then(|row| row.i64("EnrollTime"))
         .is_some_and(|start| start <= now)
 }
@@ -279,7 +280,7 @@ pub(in crate::rlv2) fn scene(
         ]
         .into_iter()
         .map(|layout| format!("scene_ro3_portal0{floor}0{layout}_enter"))
-        .filter(|id| scrap::row(detail, "ChoiceScenes", id).is_some())
+        .filter(|id| detail.dict_record("ChoiceScenes", id).is_some())
         .collect();
         if !options.is_empty() {
             let mut rng = SeededRng::new(seed(now, THEME, &format!("portal|{zone}|{node}")));
@@ -324,7 +325,7 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
             _ => return None,
         };
         return Some(options.into_iter()
-            .filter(|id| scrap::row(detail, "Choices", id).is_some())
+            .filter(|id| detail.dict_record("Choices", id).is_some())
             .collect());
     }
     let (stem, options): (&str, &[u8]) = match scene {
@@ -475,8 +476,7 @@ pub(in crate::rlv2) fn consume_relic(
 ) -> Result<(), RuleError> {
     let slot = blackstream_relics::instances(current)
         .find(|(_, item)| item["id"].as_str() == Some(id))
-        .map(|(slot, _)| slot.to_owned())
-        .ok_or_else(|| RuleError::bad_request("缺少该收藏品"))?;
+        .map(|(slot, _)| slot.to_owned()).or_bad_request("缺少该收藏品")?;
     if let Some(relics) = current["inventory"]["relic"].as_object_mut() {
         relics.remove(&slot);
     }
@@ -520,10 +520,9 @@ pub(in crate::rlv2) fn select(
         "choice_ro3_story1_2" if zone == 5 => {
             let key = zone.to_string();
             let mut truth = crate::ext::ext_get(state, &["rlv2", "truth", &key])
-                .ok_or_else(|| RuleError::bad_request("当前层没有首领地图"))?;
+                .or_bad_request("当前层没有首领地图")?;
             let nodes = current["map"]["zones"][&key]["nodes"]
-                .as_object_mut()
-                .ok_or_else(|| RuleError::bad_request("当前层没有首领地图"))?;
+                .as_object_mut().or_bad_request("当前层没有首领地图")?;
             for (index, stage) in truth["nodes"]
                 .as_object()
                 .into_iter()
@@ -565,9 +564,7 @@ pub(in crate::rlv2) fn expedition_choice(
     leave: bool,
 ) -> Result<(), RuleError> {
     let mut player = current["player"].clone();
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+    let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
     if pending
         .first()
         .and_then(|event| event.pointer("/content/expedition/_choiceId"))
@@ -583,7 +580,7 @@ pub(in crate::rlv2) fn expedition_choice(
     if !leave {
         let inst = choice
             .filter(|id| current["troop"]["chars"].get(*id).is_some())
-            .ok_or_else(|| RuleError::bad_request("请选择一名本局干员"))?;
+            .or_bad_request("请选择一名本局干员")?;
         if current["troop"]["expedition"]
             .as_array()
             .is_some_and(|rows| !rows.is_empty())
@@ -595,8 +592,7 @@ pub(in crate::rlv2) fn expedition_choice(
             .filter(|event| {
                 event["index"].as_str() == origin.as_deref()
                     && event["content"]["scene"]["id"].as_str() == Some("scene_ro3_scout_enter")
-            })
-            .ok_or_else(|| RuleError::bad_request("缺少先行一步场景"))?;
+            }).or_bad_request("缺少先行一步场景")?;
         scene["content"]["scene"] = super::super::choice::pinned_scene_content(
             detail,
             &current,
@@ -658,9 +654,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(
     state: &mut PlayerState,
     pkg: &Package,
 ) -> Result<(), RuleError> {
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["troop"]["hasExpeditionReturn"].as_bool() != Some(true) {
         return Ok(());
     }
@@ -668,8 +662,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(
     let report = &result["char"][0];
     let inst = report["instId"]
         .as_str()
-        .filter(|id| current["troop"]["chars"].get(*id).is_some())
-        .ok_or_else(|| RuleError::bad_request("派遣归来缺少干员"))?;
+        .filter(|id| current["troop"]["chars"].get(*id).is_some()).or_bad_request("派遣归来缺少干员")?;
     if report["isUpgrade"].as_bool() == Some(true) {
         let op = &current["troop"]["chars"][inst];
         if let Some(owned) = recruit::upgrade_source(state, pkg, op).filter(|ch| ch["evolvePhase"] == 2) {

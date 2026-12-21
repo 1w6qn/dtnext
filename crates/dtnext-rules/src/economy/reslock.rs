@@ -4,7 +4,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
@@ -61,7 +61,7 @@ fn assert_bucket(
     consumable: bool,
 ) -> Result<(), RuleError> {
     let package =
-        package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验保险库物品分类"))?;
+        package.or_internal("内容包未加载，无法校验保险库物品分类")?;
     let record = package
         .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
@@ -87,9 +87,7 @@ fn assert_bucket(
 }
 
 fn validate_count(count: i64) -> Result<(), RuleError> {
-    if !(1..=MAX_COUNT).contains(&count) {
-        return Err(RuleError::bad_request("数量必须为正 int32"));
-    }
+    RuleError::reject_if(!(1..=MAX_COUNT).contains(&count), "数量必须为正 int32")?;
     Ok(())
 }
 
@@ -162,10 +160,7 @@ fn stored_count(value: Option<&Value>, label: &str) -> Result<i64, RuleError> {
 }
 
 fn add_count(owned: i64, count: i64) -> Result<i64, RuleError> {
-    owned
-        .checked_add(count)
-        .filter(|v| *v <= MAX_COUNT)
-        .ok_or_else(|| RuleError::bad_request("保险库转移后数量超出 int32"))
+    owned.checked_add(count).filter(|v| *v <= MAX_COUNT).or_bad_request("保险库转移后数量超出 int32")
 }
 
 fn inventory_count(state: &mut PlayerState, item_id: &str) -> Result<i64, RuleError> {
@@ -214,9 +209,7 @@ fn instance_fields(entry: &Map<String, Value>, label: &str) -> Result<(i64, i64)
 
 fn assert_active(ts: i64, now: i64) -> Result<(), RuleError> {
     // 官方 ItemUtil.ConsumableInfo.IsValid: count > 0 && (ts < 0 || ts > curTs)。
-    if ts >= 0 && ts <= now {
-        return Err(RuleError::bad_request("消耗品实例已过期"));
-    }
+    RuleError::reject_if(ts >= 0 && ts <= now, "消耗品实例已过期")?;
     Ok(())
 }
 
@@ -308,9 +301,7 @@ pub fn lock_consumable(
         &destination,
         &format!("reslock.consumable.{item_id}.{inst}"),
     )?;
-    if locked_ts != ts {
-        return Err(RuleError::bad_request("消耗品实例有效期冲突"));
-    }
+    RuleError::reject_if(locked_ts != ts, "消耗品实例有效期冲突")?;
     let next = add_count(locked, count)?;
     destination.insert("count".to_string(), json!(next));
     source.insert("count".to_string(), json!(owned - count));
@@ -350,9 +341,7 @@ pub fn unlock_consumable(
     let mut destination = live_instance(state, item_id, &inst)?
         .unwrap_or_else(|| json!({"count":0,"ts":ts}).as_object().unwrap().clone());
     let (owned, owned_ts) = instance_fields(&destination, &format!("consumable.{item_id}.{inst}"))?;
-    if owned_ts != ts {
-        return Err(RuleError::bad_request("消耗品实例有效期冲突"));
-    }
+    RuleError::reject_if(owned_ts != ts, "消耗品实例有效期冲突")?;
     let next = add_count(owned, count)?;
     source.insert("count".to_string(), json!(locked - count));
     destination.insert("count".to_string(), json!(next));

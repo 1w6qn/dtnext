@@ -8,7 +8,7 @@ use dtnext_rules_core::tables::{
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod dex;
 mod invitation;
@@ -54,8 +54,7 @@ fn private_room_cooldown_seconds(package: &Package) -> Result<i64, RuleError> {
             .map_err(|err| RuleError::internal(format!("invalid ArkHub private-room rule data: {err}")))
     });
     let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
-        .get(ACTIVITY_ID)
-        .ok_or_else(|| RuleError::internal("missing ArkHub private-room policy for this activity"))?;
+        .get(ACTIVITY_ID).or_internal("missing ArkHub private-room policy for this activity")?;
     Ok(i64::from(policy.create_cooldown_seconds.get()))
 }
 
@@ -114,7 +113,7 @@ pub fn execute(
             if state.get_i64(&field).is_some_and(|until| now < until) {
                 return Ok(json!({"reserved": false}));
             }
-            let package = package.ok_or_else(|| RuleError::internal("ArkHub content package not loaded"))?;
+            let package = package.or_internal("ArkHub content package not loaded")?;
             let cooldown_seconds = private_room_cooldown_seconds(package)?;
             state.set_i64(&field, now.saturating_add(cooldown_seconds))?;
             return Ok(json!({"reserved": true}));
@@ -134,7 +133,7 @@ pub fn execute(
             let skin = text(args, "secretarySkinId")?;
             let special = args["secretarySkinSp"].as_bool().ok_or_else(invalid)?;
             let package =
-                package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验参展形象"))?;
+                package.or_internal("内容包未加载，无法校验参展形象")?;
             crate::char_rotation::validate_owned_appearance(state, package, secretary, skin)?;
             write(state, &hub("secretary"), json!(secretary))?;
             write(state, &hub("secretarySkinId"), json!(skin))?;
@@ -287,16 +286,12 @@ fn check_entry(
     now: i64,
     reward_period: bool,
 ) -> Result<(), RuleError> {
-    if stage_state(state, "main_01-10") < 3 {
-        return Err(RuleError::bad_request("奇象巡展需要通关主线 1-10"));
-    }
+    RuleError::reject_if(stage_state(state, "main_01-10") < 3, "奇象巡展需要通关主线 1-10")?;
     let entries = package
         .and_then(|package| package.root_record(TABLE, ROOT))
-        .and_then(|root| root.list("BasicInfo"))
-        .ok_or_else(|| RuleError::internal("奇象巡展活动日历未加载"))?;
+        .and_then(|root| root.list("BasicInfo")).or_internal("奇象巡展活动日历未加载")?;
     let event = entries.find_by_str("Key", ACTIVITY_ID)
-        .and_then(|entry| entry.table("Value"))
-        .ok_or_else(|| RuleError::bad_request("奇象巡展未开放"))?;
+        .and_then(|entry| entry.table("Value")).or_bad_request("奇象巡展未开放")?;
     let start = event.i64("StartTime").unwrap_or_default();
     let end = event.i64("EndTime").unwrap_or_default();
     let deadline = if reward_period {
@@ -304,9 +299,7 @@ fn check_entry(
     } else {
         end
     };
-    if now < start || now > deadline {
-        return Err(RuleError::bad_request("奇象巡展未开放"));
-    }
+    RuleError::reject_if(now < start || now > deadline, "奇象巡展未开放")?;
     Ok(())
 }
 
@@ -335,15 +328,11 @@ fn pixel_state(
             let mut image = state
                 .get(&album)
                 .unwrap_or_else(|| json!({"created": now, "published": false}));
-            if image["published"].as_bool() == Some(true) {
-                return Err(RuleError::bad_request("不能覆盖已发布的画像"));
-            }
+            RuleError::reject_if(image["published"].as_bool() == Some(true), "不能覆盖已发布的画像")?;
             let count = state
                 .object_keys(&private("album"))
                 .map_or(0, |keys| keys.len());
-            if image["md5"].is_null() && count >= 30 {
-                return Err(RuleError::bad_request("画像册已满"));
-            }
+            RuleError::reject_if(image["md5"].is_null() && count >= 30, "画像册已满")?;
             let md5 = text(args, "md5")?;
             if md5.len() != 32 || !md5.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err(invalid());
@@ -373,9 +362,7 @@ fn pixel_state(
                     pixel_publish_period(now),
                 ];
                 let used = state.get_i64(&path).unwrap_or(0);
-                if used >= PIXEL_PUBLISH_LIMIT as i64 {
-                    return Err(RuleError::bad_request("画像发布次数已用完"));
-                }
+                RuleError::reject_if(used >= PIXEL_PUBLISH_LIMIT as i64, "画像发布次数已用完")?;
                 image["published"] = json!(true);
                 image["reviewStatus"] = json!(1);
                 image["publishedAt"] = json!(now);
@@ -413,9 +400,7 @@ fn pixel_state(
                 let count = state
                     .object_keys(&private("pixelCollection"))
                     .map_or(0, |keys| keys.len());
-                if uid.is_empty() || count >= 30 {
-                    return Err(RuleError::bad_request("画像收藏无效或已满"));
-                }
+                RuleError::reject_if(uid.is_empty() || count >= 30, "画像收藏无效或已满")?;
                 let mut item = json!({"uid": uid, "collectedAt": now, "anonymous": true});
                 if args["showNickname"] == true {
                     item["anonymous"] = json!(false);

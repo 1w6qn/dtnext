@@ -164,7 +164,7 @@ pub(in crate::rlv2) fn configure(
     } else {
         ("scene_ro4_chest_enter", "choice_ro4_chest_")
     };
-    let exists = |choice: &str| scrap::row(detail, "Choices", choice).is_some();
+    let exists = |choice: &str| detail.dict_record("Choices", choice).is_some();
     let mut choices = Map::new();
     let mut extra = Map::new();
     let mut all = Vec::new();

@@ -5,14 +5,12 @@ use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::Value;
 
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) fn seed_stage_access(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(), RuleError> {
-    let main_stages = package
-        .keys(STAGE_TABLE, STAGES_CONTAINER)
-        .ok_or_else(|| RuleError::internal("测试账号缺少关卡表索引"))?;
+    let main_stages = package.keys(STAGE_TABLE, STAGES_CONTAINER).or_internal("测试账号缺少关卡表索引")?;
     let mut latest_main = None;
     for (table, container, ids) in [
         (STAGE_TABLE, STAGES_CONTAINER, main_stages),

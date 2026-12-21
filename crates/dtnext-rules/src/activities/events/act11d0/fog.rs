@@ -5,7 +5,7 @@ use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const FOG_TABLE: &str = "StageFogInfo";
 pub const WARRANT_ID: &str = "act11d0_token_warrant";
@@ -44,9 +44,7 @@ pub fn require_unlocked(
 }
 
 fn fog_record<'a>(package: &'a Package, lock: &str) -> Result<Record<'a>, RuleError> {
-    package
-        .record(STAGE_TABLE, FOG_TABLE, lock)
-        .ok_or_else(|| RuleError::internal("关卡迷雾配置缺失"))
+    package.record(STAGE_TABLE, FOG_TABLE, lock).or_internal("关卡迷雾配置缺失")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,9 +77,7 @@ pub fn prepare_unlock(
             Err(RuleError::bad_request("未知的迷雾关卡"))
         };
     };
-    if super::active_id(package, now).is_none() {
-        return Err(RuleError::bad_request("限时活动关卡未开放"));
-    }
+    RuleError::reject_if(super::active_id(package, now).is_none(), "限时活动关卡未开放")?;
     if unlocked(state, stage_id) {
         return Ok(None);
     }
@@ -103,21 +99,13 @@ pub fn prepare_unlock(
     }
     if let Some(previous_lock) = record.str("PreposedLockId").filter(|id| !id.is_empty()) {
         let previous = fog_record(package, previous_lock)?;
-        let previous_stage = previous
-            .str("StageId")
-            .ok_or_else(|| RuleError::internal("前置迷雾关卡配置缺失"))?;
-        if !unlocked(state, previous_stage) {
-            return Err(RuleError::bad_request("前置关卡迷雾尚未解锁"));
-        }
+        let previous_stage = previous.str("StageId").or_internal("前置迷雾关卡配置缺失")?;
+        RuleError::reject_if(!unlocked(state, previous_stage), "前置关卡迷雾尚未解锁")?;
     }
-    if !stage_cleared(state, prerequisite) {
-        return Err(RuleError::bad_request("迷雾关卡的前置关卡尚未通关"));
-    }
+    RuleError::reject_if(!stage_cleared(state, prerequisite), "迷雾关卡的前置关卡尚未通关")?;
 
     let balance = state.inventory_count(WARRANT_ID);
-    if balance < cost {
-        return Err(RuleError::bad_request("沃伦姆德搜查令不足"));
-    }
+    RuleError::reject_if(balance < cost, "沃伦姆德搜查令不足")?;
     Ok(Some(UnlockReceipt {
         stage_id: stage_id.to_owned(),
         warrants_left: balance - cost,

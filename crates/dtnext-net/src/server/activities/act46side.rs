@@ -4,8 +4,7 @@ use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::Act46SideCommand;
 
 crate::bindings::player_commands! {
-    start_game(req: request::MonopolyStartGameRequest) =>
-        Act46SideCommand::StartGame { activity_id: req.activity_id, stage_id: req.stage_id };
+    start_game(request::MonopolyStartGameRequest => Act46SideCommand::StartGame { activity_id, stage_id });
 }
 
 pub(crate) async fn move_to(ctx: PostContext<'_>, req: request::MonopolyMoveRequest) -> PlayerResponse {
@@ -23,8 +22,6 @@ pub(crate) async fn mining(ctx: PostContext<'_>, req: request::MonopolyMiningReq
 }
 
 crate::bindings::player_commands! {
-    end_round(req: request::MonopolyEndRoundRequest) =>
-        Act46SideCommand::EndRound { activity_id: req.activity_id };
-    settle_game(req: request::MonopolySettleGameRequest) =>
-        Act46SideCommand::SettleGame { activity_id: req.activity_id };
+    end_round(request::MonopolyEndRoundRequest => Act46SideCommand::EndRound { activity_id });
+    settle_game(request::MonopolySettleGameRequest => Act46SideCommand::SettleGame { activity_id });
 }

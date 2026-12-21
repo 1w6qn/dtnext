@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];
@@ -150,9 +151,7 @@ pub(in crate::rlv2) fn enter_floor(
     zone_id: &str,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     let mut pushes = Vec::new();
     for (slot, id, effect) in active_entries(pkg, current, "zone_into_reward") {
         let reward = effect.text("id").unwrap_or_default();
@@ -332,9 +331,7 @@ fn layer_reward(
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
     let mut pushes = Vec::new();
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     for (index, effect) in relic_buffs(pkg, THEME, id)
         .unwrap_or_default()
         .into_iter()

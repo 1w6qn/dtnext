@@ -8,14 +8,10 @@ use crate::server::bad_request;
 crate::bindings::player_commands! {
     sync_normal_gacha(_: request::SyncNormalGachaRequest) =>
         player_ops::recruit::RecruitSync {};
-    finish_normal_gacha(req: request::FinishNormalGachaRequest) =>
-        player_ops::recruit::RecruitFinish { slot_id: req.slot_id };
-    cancel_normal_gacha(req: request::CancelNormalGachaRequest) =>
-        player_ops::recruit::RecruitCancel { slot_id: req.slot_id };
-    buy_recruit_slot(req: request::BuyRecruitSlotRequest) =>
-        player_ops::recruit::RecruitBuySlot { slot_id: req.slot_id };
-    refresh_tags(req: request::RefreshTagsGachaRequest) =>
-        player_ops::recruit::RecruitRefreshTags { slot_id: req.slot_id };
+    finish_normal_gacha(request::FinishNormalGachaRequest => player_ops::recruit::RecruitFinish { slot_id });
+    cancel_normal_gacha(request::CancelNormalGachaRequest => player_ops::recruit::RecruitCancel { slot_id });
+    buy_recruit_slot(request::BuyRecruitSlotRequest => player_ops::recruit::RecruitBuySlot { slot_id });
+    refresh_tags(request::RefreshTagsGachaRequest => player_ops::recruit::RecruitRefreshTags { slot_id });
 }
 
 pub(crate) async fn normal_gacha(

@@ -4,7 +4,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_200};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const ORIGINAL: &str = "shop_act13side";
 const RERUN: &str = "shop_act13sre";
@@ -148,11 +148,10 @@ pub(super) fn convert_rewards(
         let replacement = row
             .table("ReplicateTokenItem")
             .and_then(|item| super::replication_voucher(package, item))
-            .ok_or_else(|| RuleError::internal("长夜临光家具的情报凭证配置无效"))?;
+            .or_internal("长夜临光家具的情报凭证配置无效")?;
         let amount = replacement
             .count
-            .checked_mul(to_convert)
-            .ok_or_else(|| RuleError::internal("长夜临光家具的情报凭证数量溢出"))?;
+            .checked_mul(to_convert).or_internal("长夜临光家具的情报凭证数量溢出")?;
         reward.count -= to_convert;
         converted.push(RewardBundle::new(
             replacement.id,

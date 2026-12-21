@@ -5,7 +5,7 @@ use super::super::economy::{sample_special_offers, CharacterMerge, Economy, Shop
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[path = "garrison_pools.rs"]
 mod garrison_pools;
@@ -677,8 +677,7 @@ impl EffectState {
             return Ok(false);
         };
         let unit = argument(args, "charChessInstId")
-            .and_then(|id| economy.characters.get(&id))
-            .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+            .and_then(|id| economy.characters.get(&id)).or_bad_request("卫戍协议干员实例不存在")?;
         let target_inst = unit.inst_id;
         let held_rounds = item.coin_jar_rounds;
         let target_chess = unit.chess_id.clone();
@@ -729,9 +728,7 @@ impl EffectState {
                     .filter_map(|(&slot, good)| (good.chess_type == 0).then_some(slot))
                     .collect();
                 let count = consumable_count(&effect)?;
-                if slots.len() < count {
-                    return Err(RuleError::bad_request("卫戍协议调度中心的干员不足"));
-                }
+                RuleError::reject_if(slots.len() < count, "卫戍协议调度中心的干员不足")?;
                 for _ in 0..count {
                     let pick = economy.sample(slots.len()).expect("validated shop count");
                     let slot = slots.swap_remove(pick);
@@ -753,13 +750,11 @@ impl EffectState {
                     if same_tier {
                         candidates.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
                     } else {
-                        let bond = first_bond.ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
+                        let bond = first_bond.or_bad_request("卫戍协议目标干员没有第一盟约")?;
                         candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
                     }
                     let count = if same_tier { 1 } else { consumable_count(&effect)? };
-                    if candidates.len() < count {
-                        return Err(RuleError::bad_request("卫戍协议道具的可用招募候选不足"));
-                    }
+                    RuleError::reject_if(candidates.len() < count, "卫戍协议道具的可用招募候选不足")?;
                     let mut choices = Vec::with_capacity(count);
                     for _ in 0..count {
                         let pick = economy.sample(candidates.len()).expect("validated candidate count");
@@ -777,8 +772,7 @@ impl EffectState {
                 if effect.number("select_count")? != 1 {
                     return Err(effect.invalid_parameter("select_count"));
                 }
-                let bond = target_bonds.next()
-                    .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
+                let bond = target_bonds.next().or_bad_request("卫戍协议目标干员没有第一盟约")?;
                 let normalize = |id: &str| context.season["chessNormalIdLookupDict"][id].as_str();
                 let target_normal = normalize(target_chess.as_str()).unwrap_or(&target_chess);
                 let mut pool = economy.reward_candidates(context, economy.shop_level)?;
@@ -786,9 +780,7 @@ impl EffectState {
                     normalize(good.chess_id.as_str()).unwrap_or(&good.chess_id) != target_normal
                         && economy.intrinsic.has_bond(context.season, &good.chess_id, bond)
                 });
-                if pool.is_empty() {
-                    return Err(RuleError::bad_request("卫戍协议没有符合条件的寻呼干员"));
-                }
+                RuleError::reject_if(pool.is_empty(), "卫戍协议没有符合条件的寻呼干员")?;
 
                 let offers = sample_special_offers(pool, option_count, |remaining| economy.sample(remaining.len()));
                 economy.enqueue_special_goods(offers);
@@ -797,14 +789,12 @@ impl EffectState {
                 let options = special_count(&effect, "option_count")?;
                 let choices = special_count(&effect, "select_count")?;
                 let offers = economy.special_equipment_offers(context.season, economy.shop_level, options)?;
-                if offers.len() < usize::from(choices) {
-                    return Err(RuleError::bad_request("卫戍协议可供特招的装备不足"));
-                }
+                RuleError::reject_if(offers.len() < usize::from(choices), "卫戍协议可供特招的装备不足")?;
                 economy.enqueue_special_choices(offers, choices);
             }
             "equip_use_main_bond" => {
                 let bond = target_bonds.next().filter(|id| !id.is_empty())
-                    .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
+                    .or_bad_request("卫戍协议目标干员没有第一盟约")?;
                 economy.refresh_for_equipment_bond(context, bond)?;
             }
             "equip_use_deploy" => {
@@ -877,8 +867,7 @@ pub(super) fn character_prices<'a>(
             prices
                 .iter()
                 .find(|row| row["isGolden"].as_bool() == golden)
-        })
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议干员商品价格"))
+        }).or_internal("缺少卫戍协议干员商品价格")
 }
 
 pub(super) fn character_tier(season: &Value, chess_id: &str) -> Result<i32, RuleError> {
@@ -905,9 +894,7 @@ fn positive(buff: &super::Buff<'_>, key: &str) -> Result<i32, RuleError> {
 
 fn integer(value: &Value) -> Result<i32, RuleError> {
     value
-        .as_i64()
-        .and_then(|v| i32::try_from(v).ok())
-        .ok_or_else(|| RuleError::internal("卫戍协议调度价格或等阶无效"))
+        .as_i64().and_then(|v| i32::try_from(v).ok()).or_internal("卫戍协议调度价格或等阶无效")
 }
 
 fn argument(args: &Value, key: &str) -> Option<i32> {

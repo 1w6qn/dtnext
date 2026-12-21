@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 pub(super) fn selection(
@@ -5,30 +6,20 @@ pub(super) fn selection(
     record: &Value,
     slots: &[String],
 ) -> Result<Vec<String>, RuleError> {
-    let nodes = detail["nodeDataMap"]
-        .as_object()
-        .ok_or_else(|| RuleError::internal("危机合约 V2 指标目录缺失"))?;
+    let nodes = detail["nodeDataMap"].as_object().or_internal("危机合约 V2 指标目录缺失")?;
     let mut requested = BTreeSet::new();
     let mut selected = BTreeSet::new();
     let mut groups = BTreeSet::new();
     for slot in slots {
-        if !requested.insert(slot.as_str()) {
-            return Err(RuleError::bad_request("危机合约 V2 指标重复"));
-        }
-        let node = nodes
-            .get(slot)
-            .ok_or_else(|| RuleError::bad_request("危机合约 V2 指标不属于本地图"))?;
-        if json_str(node, "nodeType") != "NORMAL" {
-            return Err(RuleError::bad_request("危机合约 V2 节点不可选"));
-        }
+        RuleError::reject_if(!requested.insert(slot.as_str()), "危机合约 V2 指标重复")?;
+        let node = nodes.get(slot).or_bad_request("危机合约 V2 指标不属于本地图")?;
+        RuleError::reject_if(json_str(node, "nodeType") != "NORMAL", "危机合约 V2 节点不可选")?;
         let rune_id = json_str(node, "runeId");
         if rune_id.is_empty() || detail["runeDataMap"].get(rune_id).is_none() {
             return Err(RuleError::bad_request("危机合约 V2 指标定义缺失"));
         }
         let group = json_str(node, "mutualExclusionGroup");
-        if !group.is_empty() && !groups.insert(group) {
-            return Err(RuleError::bad_request("危机合约 V2 指标互斥"));
-        }
+        RuleError::reject_if(!group.is_empty() && !groups.insert(group), "危机合约 V2 指标互斥")?;
         if detail["dailyRuneUnlcokDataMap"].get(slot).is_some()
             && json_i64(&record["exRunes"], slot) < RUNE_UNLOCKED
         {
@@ -58,9 +49,7 @@ pub(super) fn selection(
             }
         }
     }
-    if !selected.is_subset(&reached) {
-        return Err(RuleError::bad_request("危机合约 V2 指标未连接到可用起点"));
-    }
+    RuleError::reject_if(!selected.is_subset(&reached), "危机合约 V2 指标未连接到可用起点")?;
     Ok(slots
         .iter()
         .filter(|slot| selected.contains(slot.as_str()))

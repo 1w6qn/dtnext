@@ -1,4 +1,4 @@
-use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development, scrap, RLV2_DETAILS, RLV2_TABLE};
+use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development, RLV2_DETAILS, RLV2_TABLE};
 use common::increment;
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use dtnext_rules_core::RuleError;
@@ -40,11 +40,7 @@ pub(in crate::rlv2) fn difficulty_active(
     let id = format!("rogue_3_difficulty_{index}");
     game["mode"].as_str() == Some("NORMAL")
         && buff_unlocked(culture(state).as_ref(), &id)
-        && development::sami(pkg)
-            .and_then(|row| scrap::row(&row, "DevelopmentsDifficultyNodeInfos", &id))
-            .and_then(|row| row.i64("EnableGrade"))
-            .zip(game["modeGrade"].as_i64())
-            .is_some_and(|(min, grade)| grade >= min)
+        && development::grade_reached(pkg, THEME, &id, game["modeGrade"].as_i64())
 }
 
 pub(in crate::rlv2) fn prepare(
@@ -57,7 +53,7 @@ pub(in crate::rlv2) fn prepare(
         .get(&["rlv2", "outer", THEME, "buff", "unlocked"])
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
-    if let Some(nodes) = development::sami(pkg).and_then(|row| row.list("Developments")) {
+    if let Some(nodes) = development::theme_developments(pkg, THEME) {
         development::unlock_difficulty_links(nodes, &mut unlocked);
     }
     for (display, property) in [
@@ -184,13 +180,9 @@ pub(in crate::rlv2) fn check_entry(
     mode: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    if super::super::current_theme(state).is_some() {
-        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
-    }
+    RuleError::reject_if(super::super::current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let grade = args.mode_grade;
-    if !common::difficulty_open(detail, mode, grade, now) {
-        return Err(RuleError::bad_request("该行动难度尚未开放"));
-    }
+    RuleError::reject_if(!common::difficulty_open(detail, mode, grade, now), "该行动难度尚未开放")?;
     let outer = state.get(OUTER).unwrap_or(Value::Null);
     if mode == "NORMAL" && !normal_available(&outer, grade, highest_clear(&outer)) {
         return Err(RuleError::bad_request("请先完成上一级挑战自然"));
@@ -524,13 +516,13 @@ pub(in crate::rlv2) fn mark_collected(
             .record(RLV2_TABLE, "Modules", THEME)
             .and_then(|row| row.table("Chaos"));
         let id = module
-            .and_then(|row| scrap::row(&row, "ChaosDatas", id))
+            .and_then(|row| row.dict_record("ChaosDatas", id))
             .and_then(|row| row.str("PrevChaosId"))
             .filter(|id| !id.is_empty())
             .unwrap_or(id);
         let Some(row) = archive
             .table("Chaos")
-            .and_then(|row| scrap::row(&row, "Chaos", id))
+            .and_then(|row| row.dict_record("Chaos", id))
         else {
             return Ok(());
         };
@@ -541,7 +533,7 @@ pub(in crate::rlv2) fn mark_collected(
     } else if matches!(kind, "totem" | "affix") {
         let Some(row) = archive
             .table("Totem")
-            .and_then(|row| scrap::row(&row, "Totem", id))
+            .and_then(|row| row.dict_record("Totem", id))
         else {
             return Ok(());
         };

@@ -8,7 +8,7 @@ use dtnext_state::PlayerState;
 use serde::Deserialize;
 
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
 
@@ -142,14 +142,12 @@ pub(super) fn free_gift_days(
     match rule.basis {
         FreeGiftExpiryBasis::ClaimedAtPlusItemTableDays => {
             let rows = package.root_record(ITEM_TABLE, ITEM_CLASS)
-                .and_then(|table| table.list("ItemTimeLimit"))
-                .ok_or_else(|| RuleError::internal("免费礼包物品期限表未加载"))?;
+                .and_then(|table| table.list("ItemTimeLimit")).or_internal("免费礼包物品期限表未加载")?;
             let days = (0..rows.len())
                 .filter_map(|i| rows.table(i))
                 .find(|row| row.str("Key") == Some(item_id))
                 .and_then(|row| row.i64("Value"))
-                .filter(|&days| days > 0)
-                .ok_or_else(|| RuleError::internal("免费礼包缺少可用的物品期限"))?;
+                .filter(|&days| days > 0).or_internal("免费礼包缺少可用的物品期限")?;
             Ok(Some(days))
         }
     }
@@ -174,9 +172,7 @@ fn consumable_expiry(
     if item_type != Some(reward.item_type.as_str()) {
         return Err(RuleError::internal("商店消耗品类型与内容包不一致"));
     }
-    let timed_items = package
-        .keys(ITEM_TABLE, "ItemTimeLimit")
-        .ok_or_else(|| RuleError::internal("商店物品期限索引未加载"))?;
+    let timed_items = package.keys(ITEM_TABLE, "ItemTimeLimit").or_internal("商店物品期限索引未加载")?;
     let permanent = verified_permanent_type(&reward.id) == Some(reward.item_type.as_str())
         || (reward.item_type == "VOUCHER_PICK"
             && voucher.is_some_and(|table| table.permanent_char_pick(package, &reward.id)));
@@ -247,30 +243,24 @@ fn plan_reward(
         if depth >= 8 {
             return Err(RuleError::internal("商店家具收藏包嵌套过深"));
         }
-        let package = package.ok_or_else(|| RuleError::internal("商店家具收藏包需要内容包"))?;
+        let package = package.or_internal("商店家具收藏包需要内容包")?;
         let contents = package
             .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
             .and_then(|record| record.list("UniqueItem"))
-            .filter(|list| !list.is_empty())
-            .ok_or_else(|| RuleError::internal("商店家具收藏包内容缺失或为空"))?;
+            .filter(|list| !list.is_empty()).or_internal("商店家具收藏包内容缺失或为空")?;
         for index in 0..contents.len() {
-            let nested = contents
-                .table(index)
-                .ok_or_else(|| RuleError::internal("商店家具收藏包条目无效"))?;
+            let nested = contents.table(index).or_internal("商店家具收藏包条目无效")?;
             let id = nested
-                .str("Id")
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::internal("商店家具收藏包物品 ID 缺失"))?;
+                .str("Id").filter(|id| !id.is_empty()).or_internal("商店家具收藏包物品 ID 缺失")?;
             let item_type = nested
                 .i64("Type")
                 .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-                .ok_or_else(|| RuleError::internal("商店家具收藏包奖励类型无效"))?;
+                .or_internal("商店家具收藏包奖励类型无效")?;
             let count = nested
                 .i64("Count")
                 .filter(|count| *count > 0)
                 .and_then(|count| count.checked_mul(reward.count))
-                .filter(|count| *count <= MAX_COUNT)
-                .ok_or_else(|| RuleError::internal("商店家具收藏包奖励数量无效或溢出"))?;
+                .filter(|count| *count <= MAX_COUNT).or_internal("商店家具收藏包奖励数量无效或溢出")?;
             plan_reward(
                 Some(package),
                 None,
@@ -283,7 +273,7 @@ fn plan_reward(
         return Ok(());
     }
     let expiry = if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
-        let package = package.ok_or_else(|| RuleError::internal("商店消耗品奖励需要内容包"))?;
+        let package = package.or_internal("商店消耗品奖励需要内容包")?;
         Some(consumable_expiry(package, voucher, reward, gift)?)
     } else {
         if !ordinary_reward_supported(&reward.item_type) {
@@ -293,7 +283,7 @@ fn plan_reward(
             )));
         }
         if reward.item_type == "CHAR" {
-            let package = package.ok_or_else(|| RuleError::internal("商店干员奖励需要内容包"))?;
+            let package = package.or_internal("商店干员奖励需要内容包")?;
             if reward.count > 8
                 || package
                     .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
@@ -361,8 +351,7 @@ fn issue_rewards(
             .or_default();
         *total = total
             .checked_add(reward.count)
-            .filter(|count| *count <= MAX_COUNT)
-            .ok_or_else(|| RuleError::internal("商店合并奖励数量超出 Int32"))?;
+            .filter(|count| *count <= MAX_COUNT).or_internal("商店合并奖励数量超出 Int32")?;
     }
     let mut next = state.fork();
     let mut items = Vec::new();

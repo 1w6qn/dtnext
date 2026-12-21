@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT55SIDE";
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -30,8 +30,7 @@ pub(super) struct Paper {
 }
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
-    let basic = basic_info(package, id)
-        .ok_or_else(|| RuleError::bad_request("未知的战时新闻委员会活动"))?;
+    let basic = basic_info(package, id).or_bad_request("未知的战时新闻委员会活动")?;
     let detail = editions(package)
         .find_map(|(key, value)| (key == id).then_some(value))
         .ok_or_else(|| invalid_content(id))?;

@@ -1,4 +1,5 @@
 //! 萨卡兹藏品的服务端触发。战斗属性本身由客户端按藏品和 layer 投影。
+use crate::RuleOptionExt;
 use super::super::*;
 
 const THEME: &str = super::super::sarkaz_mechanics::THEME;
@@ -175,7 +176,7 @@ pub(in crate::rlv2) fn project_layers(
         for item in relics.values().filter(|item| item["used"] != true) {
             if let Some(kind) = item["id"]
                 .as_str()
-                .and_then(|id| scrap::row(detail, "Items", id))
+                .and_then(|id| detail.dict_record("Items", id))
                 .and_then(|row| row.i64("SubType"))
                 .and_then(|index| pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", index))
             {
@@ -348,8 +349,7 @@ pub(in crate::rlv2) fn floor_rewards(
             return Err(RuleError::internal("驮兽离队缺少对应的藏品消耗"));
         }
         let (id, amount) = configured(&buff)
-            .filter(|(_, amount)| *amount > 0)
-            .ok_or_else(|| RuleError::internal("驮兽离队奖励配置缺失"))?;
+            .filter(|(_, amount)| *amount > 0).or_internal("驮兽离队奖励配置缺失")?;
         for _ in 0..amount {
             let inst = super::mechanics::add_fragment(state, pkg, current, &id, now)?;
             fragments.push(json!({"id":id,"count":1,"instId":inst}));
@@ -744,7 +744,7 @@ pub(in crate::rlv2) fn battle_drops(
                 .and_then(|item| item["id"].as_str())
                 .and_then(|id| {
                     pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                        .and_then(|detail| scrap::row(&detail, "Items", id))
+                        .and_then(|detail| detail.dict_record("Items", id))
                         .and_then(|row| row.i64("Rarity"))
                 })
                 .unwrap_or(3);
@@ -782,7 +782,7 @@ pub(in crate::rlv2) fn shop_multiplier(
     current: &Value,
     item: &str,
 ) -> f64 {
-    let Some(rarity) = scrap::row(detail, "Items", item)
+    let Some(rarity) = detail.dict_record("Items", item)
         .and_then(|row| row.i64("Rarity"))
         .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
     else {

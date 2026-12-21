@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod activity;
 mod effects;
@@ -203,14 +203,12 @@ impl Tables {
 
     fn enabled_day(&self) -> Result<u8, RuleError> {
         self.day
-            .ok_or_else(|| RuleError::bad_request("初代危机合约当前不可用；需显式启用历史归档日"))
+            .or_bad_request("初代危机合约当前不可用；需显式启用历史归档日")
     }
 
     fn battle_day(&self) -> Result<u8, RuleError> {
         let day = self.enabled_day()?;
-        if day > LAST_BATTLE_DAY {
-            return Err(RuleError::bad_request("初代危机合约作战阶段已结束"));
-        }
+        RuleError::reject_if(day > LAST_BATTLE_DAY, "初代危机合约作战阶段已结束")?;
         Ok(day)
     }
 
@@ -219,8 +217,7 @@ impl Tables {
         self.periods
             .get(stage_id)
             .and_then(|periods| periods.get(&day))
-            .map(String::as_str)
-            .ok_or_else(|| RuleError::bad_request("该关卡不在初代危机合约归档当日轮换中"))
+            .map(String::as_str).or_bad_request("该关卡不在初代危机合约归档当日轮换中")
     }
 
     fn selection(&self, day: u8, stage_id: &str, ids: &[String]) -> Result<Selection, RuleError> {
@@ -228,15 +225,13 @@ impl Tables {
             .stages
             .get(stage_id)
             .filter(|stage| stage.days.contains(&day))
-            .ok_or_else(|| RuleError::bad_request("该关卡不在初代危机合约归档当日开放"))?;
+            .or_bad_request("该关卡不在初代危机合约归档当日开放")?;
         let mut selected_ids = BTreeSet::new();
         let mut groups = BTreeSet::new();
         let mut score = 0_i64;
         let mut has_assist = false;
         for id in ids {
-            if !selected_ids.insert(id.as_str()) {
-                return Err(RuleError::bad_request("不能重复选择同一归档合约"));
-            }
+            RuleError::reject_if(!selected_ids.insert(id.as_str()), "不能重复选择同一归档合约")?;
             let rune = stage
                 .runes
                 .iter()
@@ -249,12 +244,9 @@ impl Tables {
                     "所选归档合约尚未解锁或不在当日组合中",
                 ));
             }
-            if !groups.insert(rune.group.as_str()) {
-                return Err(RuleError::bad_request("不能同时选择互斥的归档合约"));
-            }
+            RuleError::reject_if(!groups.insert(rune.group.as_str()), "不能同时选择互斥的归档合约")?;
             score = score
-                .checked_add(rune.score)
-                .ok_or_else(|| RuleError::internal("归档合约分值溢出"))?;
+                .checked_add(rune.score).or_internal("归档合约分值溢出")?;
             has_assist |= rune.assist;
         }
         // 原生风险预览在选中任一支援条款时归零，允许支援的任务仍可推进。
@@ -308,8 +300,7 @@ pub fn battle_start(
     activity::check_entry(state, ACTIVITY_ID)?;
     let stage_id = request
         .stage_id
-        .filter(|stage_id| !stage_id.is_empty())
-        .ok_or_else(|| RuleError::bad_request("初代危机合约归档开局缺少 stageId"))?;
+        .filter(|stage_id| !stage_id.is_empty()).or_bad_request("初代危机合约归档开局缺少 stageId")?;
     if battle_id.is_empty() {
         return Err(RuleError::internal("初代危机合约归档开局未分配 battleId"));
     }
@@ -385,22 +376,15 @@ pub fn battle_finish(
     tables.enabled_day()?;
     let mut root = archive_root(state)?;
     let pending = root
-        .remove(PENDING)
-        .filter(Value::is_object)
-        .ok_or_else(|| RuleError::bad_request("没有可结算的初代危机合约归档战斗"))?;
-    if required_str(&pending, "activityId")? != ACTIVITY_ID {
-        return Err(RuleError::bad_request("初代危机合约归档战斗模式不符"));
-    }
+        .remove(PENDING).filter(Value::is_object).or_bad_request("没有可结算的初代危机合约归档战斗")?;
+    RuleError::reject_if(required_str(&pending, "activityId")? != ACTIVITY_ID, "初代危机合约归档战斗模式不符")?;
     let battle_id = required_str(&pending, "battleId")?;
     let stage_id = required_str(&pending, "stageId")?;
     let day = u8::try_from(required_i64(&pending, "day")?)
         .ok()
-        .filter(|day| (1..=LAST_BATTLE_DAY).contains(day))
-        .ok_or_else(|| RuleError::internal("初代危机合约归档凭证日期非法"))?;
+        .filter(|day| (1..=LAST_BATTLE_DAY).contains(day)).or_internal("初代危机合约归档凭证日期非法")?;
     let runes = Vec::<String>::deserialize(
-        pending
-            .get("runes")
-            .ok_or_else(|| RuleError::internal("初代危机合约归档凭证缺少 runes"))?,
+        pending.get("runes").or_internal("初代危机合约归档凭证缺少 runes")?,
     )
     .map_err(|_| RuleError::internal("初代危机合约归档凭证 runes 形状非法"))?;
     let selection = tables.selection(day, stage_id, &runes)?;
@@ -411,13 +395,10 @@ pub fn battle_finish(
         return Err(RuleError::internal("初代危机合约归档凭证与目录不一致"));
     }
     let is_practice = pending
-        .get("isPractice")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| RuleError::internal("初代危机合约归档凭证缺少 isPractice"))?;
+        .get("isPractice").and_then(Value::as_bool).or_internal("初代危机合约归档凭证缺少 isPractice")?;
     let login_time = required_i64(&pending, "loginTime")?;
     let payload = data
-        .filter(|payload| !payload.is_empty())
-        .ok_or_else(|| RuleError::bad_request("初代危机合约归档结算缺少加密 data"))?;
+        .filter(|payload| !payload.is_empty()).or_bad_request("初代危机合约归档结算缺少加密 data")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(payload, login_time)
         .map_err(|_| RuleError::bad_request("初代危机合约归档战报解密失败"))?;
     if report.get("battleId").and_then(Value::as_str) != Some(battle_id) {
@@ -426,8 +407,7 @@ pub fn battle_finish(
     let complete_state = report
         .get("completeState")
         .and_then(Value::as_i64)
-        .filter(|rank| (1..=3).contains(rank))
-        .ok_or_else(|| RuleError::bad_request("初代危机合约归档 completeState 非法"))?;
+        .filter(|rank| (1..=3).contains(rank)).or_bad_request("初代危机合约归档 completeState 非法")?;
     // 归档沿用三星结算门槛，尝试和通关作为独立任务进度。
     let passed = complete_state == 3;
     let score = if passed { selection.score } else { 0 };
@@ -485,24 +465,18 @@ fn record_best(
     let Some(records) = root.get("records") else {
         return Ok(None);
     };
-    let records = records
-        .as_object()
-        .ok_or_else(|| RuleError::internal("初代危机合约归档纪录形状非法"))?;
+    let records = records.as_object().or_internal("初代危机合约归档纪录形状非法")?;
     let Some(stage) = records.get(stage_id) else {
         return Ok(None);
     };
-    let stage = stage
-        .as_object()
-        .ok_or_else(|| RuleError::internal("初代危机合约归档关卡纪录形状非法"))?;
+    let stage = stage.as_object().or_internal("初代危机合约归档关卡纪录形状非法")?;
     let Some(record) = stage.get(period) else {
         return Ok(None);
     };
     record
         .get("scores")
         .and_then(Value::as_i64)
-        .filter(|score| *score >= 0)
-        .map(Some)
-        .ok_or_else(|| RuleError::internal("初代危机合约归档最高分非法"))
+        .filter(|score| *score >= 0).map(Some).or_internal("初代危机合约归档最高分非法")
 }
 
 fn update_record(
@@ -516,13 +490,9 @@ fn update_record(
 ) -> Result<(), RuleError> {
     let best = record_best(root, stage_id, period)?;
     let records = root.entry("records").or_insert_with(|| json!({}));
-    let records = records
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("初代危机合约归档纪录形状非法"))?;
+    let records = records.as_object_mut().or_internal("初代危机合约归档纪录形状非法")?;
     let stage = records.entry(stage_id).or_insert_with(|| json!({}));
-    let stage = stage
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("初代危机合约归档关卡纪录形状非法"))?;
+    let stage = stage.as_object_mut().or_internal("初代危机合约归档关卡纪录形状非法")?;
     if best.is_none_or(|best| score > best) {
         stage.insert(
             period.to_string(),

@@ -15,7 +15,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_cleared;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
 
@@ -128,16 +128,13 @@ fn read_list(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
 
 fn charm_ids(package: &Package) -> Result<Vec<String>, RuleError> {
     let mut ids = package
-        .keys(CHARMS, CHARM_LIST)
-        .filter(|ids| !ids.is_empty())
-        .ok_or_else(|| RuleError::internal("多索雷斯假日缺少标志物表"))?;
+        .keys(CHARMS, CHARM_LIST).filter(|ids| !ids.is_empty()).or_internal("多索雷斯假日缺少标志物表")?;
     ids.sort_unstable();
     Ok(ids)
 }
 
 fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<(), RuleError> {
-    let window = content::window(package, id)
-        .ok_or_else(|| RuleError::internal("多索雷斯假日缺少活动窗口"))?;
+    let window = content::window(package, id).or_internal("多索雷斯假日缺少活动窗口")?;
     let coin_path = ["activity", TYPE, id, "coin"];
     let shop_path = ["tshop", window.shop, "coin"];
     let coin = state
@@ -193,8 +190,7 @@ pub(crate) fn grant_tutorial_charm(
     id: &str,
 ) -> Result<(), RuleError> {
     let charm = content::constants(package, id)
-        .and_then(|row| row.str("AutoGetCharmId"))
-        .ok_or_else(|| RuleError::internal("多索雷斯假日缺少教学关标志物"))?;
+        .and_then(|row| row.str("AutoGetCharmId")).or_internal("多索雷斯假日缺少教学关标志物")?;
     if owned(state, charm) == 0 {
         grant_charm(
             state,
@@ -246,14 +242,12 @@ fn grant_coins(
     if amount == 0 {
         return Ok(Vec::new());
     }
-    let window = content::window(package, id)
-        .ok_or_else(|| RuleError::internal("多索雷斯假日缺少商店配置"))?;
+    let window = content::window(package, id).or_internal("多索雷斯假日缺少商店配置")?;
     let path = ["tshop", window.shop, "coin"];
     let before = state.get_i64(&path).unwrap_or_default();
     let balance = before
         .checked_add(amount)
-        .filter(|&value| value <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::bad_request("代金券超过可持有数量"))?;
+        .filter(|&value| value <= i64::from(i32::MAX)).or_bad_request("代金券超过可持有数量")?;
     state.set_i64(&path, balance)?;
     state.set_i64(&["activity", TYPE, id, "coin"], balance)?;
     Ok(vec![GrantedItem {
@@ -278,8 +272,7 @@ fn first_reward(
         }
         let price = content::charm(package, &charm)
             .and_then(|row| content::price(row, id))
-            .filter(|&price| price >= 0)
-            .ok_or_else(|| RuleError::internal("多索雷斯假日标志物价格无效"))?;
+            .filter(|&price| price >= 0).or_internal("多索雷斯假日标志物价格无效")?;
         coins += price;
         settles.insert(charm, 1);
     }
@@ -298,21 +291,18 @@ fn recycle(
 ) -> Result<Outcome, RuleError> {
     let threshold = content::constants(package, id)
         .and_then(|row| row.i64("RecycleRewardThreshold"))
-        .filter(|&threshold| threshold > 0)
-        .ok_or_else(|| RuleError::internal("多索雷斯假日回收阈值无效"))?;
+        .filter(|&threshold| threshold > 0).or_internal("多索雷斯假日回收阈值无效")?;
     let mut settles = BTreeMap::new();
     let mut coins = 0_i64;
     let mut gifts = Vec::new();
     let mut missing = Vec::new();
     for charm in charm_ids(package)? {
-        let row = content::charm(package, &charm)
-            .ok_or_else(|| RuleError::internal("多索雷斯假日标志物配置无效"))?;
+        let row = content::charm(package, &charm).or_internal("多索雷斯假日标志物配置无效")?;
         let count = owned(state, &charm);
         if count > 1 {
             let excess = count - 1;
             let price = content::price(row, id)
-                .filter(|&price| price >= 0)
-                .ok_or_else(|| RuleError::internal("多索雷斯假日标志物价格无效"))?;
+                .filter(|&price| price >= 0).or_internal("多索雷斯假日标志物价格无效")?;
             coins = coins.saturating_add(excess.saturating_mul(price));
             settles.insert(charm.clone(), excess);
         }
@@ -330,9 +320,7 @@ fn recycle(
         .max(0)
         .saturating_add(coins);
     let gift_count = stack / threshold;
-    if coins > i64::from(i32::MAX) {
-        return Err(RuleError::bad_request("本次回收数量超限"));
-    }
+    RuleError::reject_if(coins > i64::from(i32::MAX), "本次回收数量超限")?;
     if gift_count > 0 && gifts.is_empty() {
         return Err(RuleError::internal("多索雷斯假日缺少回收礼物"));
     }
@@ -393,9 +381,7 @@ fn set_squad(
     squad: Vec<String>,
 ) -> Result<Outcome, RuleError> {
     let active = reward_id(package, now).is_some_and(|id| repo_unlocked(state, package, id));
-    if !active && !archive_open(state, package, now) {
-        return Err(RuleError::bad_request("多索雷斯防卫精品尚未开放"));
-    }
+    RuleError::reject_if(!active && !archive_open(state, package, now), "多索雷斯防卫精品尚未开放")?;
     refresh(state, package, now)?;
     validate_squad(state, package, &squad)?;
     // 收藏稀有度不代表有改造效果；仅限制新保存的方案，不改读档和回收。
@@ -421,19 +407,15 @@ fn validate_squad(
     package: &Package,
     squad: &[String],
 ) -> Result<(), RuleError> {
-    if squad.len() > 5 {
-        return Err(RuleError::bad_request("最多配置五个标志物"));
-    }
+    RuleError::reject_if(squad.len() > 5, "最多配置五个标志物")?;
     let mut used = BTreeSet::new();
     for id in squad {
         let class = content::charm(package, id)
             .filter(|row| row.i64("Rarity").unwrap_or_default() > 0)
             .and_then(|row| row.str("CharmType"))
             .filter(|class| !class.is_empty() && owned(state, id) > 0)
-            .ok_or_else(|| RuleError::bad_request("标志物不可用或未持有"))?;
-        if !used.insert(class) {
-            return Err(RuleError::bad_request("不可配置同类标志物"));
-        }
+            .or_bad_request("标志物不可用或未持有")?;
+        RuleError::reject_if(!used.insert(class), "不可配置同类标志物")?;
     }
     Ok(())
 }
@@ -517,9 +499,7 @@ pub fn apply(
     }
     initialize(state, package, id)?;
     if matches!(action, Action::FirstReward { .. } | Action::Recycle { .. }) {
-        if !repo_unlocked(state, package, id) {
-            return Err(RuleError::bad_request("多索雷斯防卫精品尚未开放"));
-        }
+        RuleError::reject_if(!repo_unlocked(state, package, id), "多索雷斯防卫精品尚未开放")?;
         grant_tutorial_charm(state, package, now, id)?;
     }
     match &action {
@@ -538,11 +518,10 @@ fn unlock_fog(
     now: i64,
     stage_id: &str,
 ) -> Result<Outcome, RuleError> {
-    let (_, row) = battle::fog_config(package, stage_id)
-        .ok_or_else(|| RuleError::bad_request("未知的多索雷斯假日隐藏关卡"))?;
+    let (_, row) = battle::fog_config(package, stage_id).or_bad_request("未知的多索雷斯假日隐藏关卡")?;
     let stage = dtnext_rules_core::stage::resolve_stage(package, stage_id)
         .filter(|stage| stage_available(state, package, now, stage))
-        .ok_or_else(|| RuleError::bad_request("多索雷斯假日隐藏关卡尚未开放"))?;
+        .or_bad_request("多索雷斯假日隐藏关卡尚未开放")?;
     if !row
         .str("PreposedStageId")
         .is_some_and(|pre| stage_cleared(state, pre))

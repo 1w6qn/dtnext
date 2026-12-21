@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
 
@@ -17,7 +17,7 @@ pub fn slot_skill_index(item: &Map<String, Value>) -> Result<i64, RuleError> {
     // 原生请求省略 skillIndex 时使用第一技能。
     match item.get("skillIndex") {
         None => Ok(0),
-        Some(value) => value.as_i64().ok_or_else(|| RuleError::bad_request("skillIndex 必须是整数")),
+        Some(value) => value.as_i64().or_bad_request("skillIndex 必须是整数"),
     }
 }
 
@@ -41,8 +41,7 @@ fn slot_templates(item: &Map<String, Value>) -> Result<Option<Value>, RuleError>
     };
     let mut normalized = Map::new();
     for (id, template) in templates {
-        let template = template.as_object()
-            .ok_or_else(|| RuleError::bad_request("编队模板必须是对象"))?;
+        let template = template.as_object().or_bad_request("编队模板必须是对象")?;
         normalized.insert(
             id.clone(),
             json!({
@@ -74,9 +73,9 @@ pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
 }
 
 pub fn parse_squad_slot(item: &Value) -> Result<SquadSlot, RuleError> {
-    let item = item.as_object().ok_or_else(|| RuleError::bad_request("编队槽位必须是对象"))?;
+    let item = item.as_object().or_bad_request("编队槽位必须是对象")?;
     let char_inst_id = item.get("charInstId").and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::bad_request("编队槽位缺少 charInstId"))?;
+        .or_bad_request("编队槽位缺少 charInstId")?;
     let skill_index = slot_skill_index(item)?;
     let current_equip = slot_string(item, "currentEquip")?.map(str::to_owned);
     let current_tmpl = slot_string(item, "currentTmpl")?.map(str::to_owned);

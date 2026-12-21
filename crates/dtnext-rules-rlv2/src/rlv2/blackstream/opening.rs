@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::battle_reward::grant_reward_item;
 use super::super::*;
 
@@ -149,9 +150,7 @@ pub(in crate::rlv2) fn check_entry(
     mode: &str,
     now: i64,
 ) -> Result<Option<Value>, RuleError> {
-    if current_theme(state).is_some() {
-        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
-    }
+    RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("黑流树海尚在重新开局冷却中"));
     }
@@ -162,12 +161,9 @@ pub(in crate::rlv2) fn check_entry(
         }
         "MONTH_TEAM" if args.mode_grade == 0 => {
             let outer = state.get(OUTER).unwrap_or(Value::Null);
-            if !practitioner_unlocked(state, &outer) {
-                return Err(RuleError::bad_request("请先完成一次常规行动"));
-            }
+            RuleError::reject_if(!practitioner_unlocked(state, &outer), "请先完成一次常规行动")?;
             let id = args.predefined_id.as_deref().unwrap_or_default();
-            let char_id = monthly::practitioner(pkg, detail, id, now)
-                .ok_or_else(|| RuleError::bad_request("该实践者列表未开放"))?;
+            let char_id = monthly::practitioner(pkg, detail, id, now).or_bad_request("该实践者列表未开放")?;
             monthly_character(pkg, char_id).map(Some)
         }
         _ => Err(RuleError::bad_request("黑流树海不支持此行动模式和保密等级")),
@@ -187,8 +183,7 @@ pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
 pub(in crate::rlv2) use practitioner_character as monthly_character;
 
 pub(in crate::rlv2) fn practitioner_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
-    let mut character = mercenary::character(pkg, id, 1)
-        .ok_or_else(|| RuleError::internal("实践者养成数据缺失"))?;
+    let mut character = mercenary::character(pkg, id, 1).or_internal("实践者养成数据缺失")?;
     character["type"] = json!("MONTHLY");
     character["potentialRank"] = json!(5);
     character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
@@ -429,9 +424,7 @@ pub(in crate::rlv2) fn choose_support(
     let mut pushes = Vec::new();
     match choice {
         "choice_ro6_startbuff_3" => {
-            if player["property"]["gold"].as_i64().unwrap_or(0) < 6 {
-                return Err(RuleError::bad_request("源石锭不足"));
-            }
+            RuleError::reject_if(player["property"]["gold"].as_i64().unwrap_or(0) < 6, "源石锭不足")?;
             add_property_i64(&mut player, "gold", -6);
         }
         "choice_ro6_startbuff_4" => {
@@ -472,12 +465,12 @@ pub(in crate::rlv2) fn choose_support(
                 .or_else(|| blackstream_relics::fallback(&current))
                 .map(|id| (id, 1))
         }
-        _ => scrap::row(detail, "Choices", choice).and_then(|row| {
+        _ => detail.dict_record("Choices", choice).and_then(|row| {
             let id = row.table("DisplayData")?.str("ItemId")?;
             id.starts_with("rogue_6_start_").then(|| (id.to_owned(), 1))
         }),
     };
-    let (id, count) = item.ok_or_else(|| RuleError::internal("黑流树海开局支援奖励缺失"))?;
+    let (id, count) = item.or_internal("黑流树海开局支援奖励缺失")?;
     let id = blackstream_difficulty::relic_variant(pkg, &current, &id)
         .map(str::to_owned)
         .unwrap_or(id);
@@ -534,9 +527,7 @@ pub(in crate::rlv2) fn choose_band(
     add_inventory_relic(&mut current, &id, now);
     training_effects::apply_band(&mut candidate, pkg, THEME, &id, &mut current["troop"])?;
     let mut pushes = scrap::apply_band(&mut candidate, pkg, &mut current, &id, now)?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     for buff in relic_buffs(pkg, THEME, &id).unwrap_or_default() {
         match buff.key.as_str() {
             "level_limitation_up" => {
@@ -619,9 +610,7 @@ pub(in crate::rlv2) fn finish_event(
                     .cloned()
                     .ok_or_else(out_of_order)?
             };
-            let detail = pkg
-                .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
             player["pending"]
                 .as_array_mut()
                 .expect("validated opening pending")

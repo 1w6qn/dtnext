@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> {
     if theme != "rogue_4" {
@@ -17,8 +18,7 @@ pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> 
 }
 
 fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> Result<Vec<&'a str>, RuleError> {
-    let items = detail.list("Items")
-        .ok_or_else(|| RuleError::internal("missing Sarkaz item table"))?;
+    let items = detail.list("Items").or_internal("missing Sarkaz item table")?;
     // 抽取依赖内容包原序，排除已持有收藏品时也要保留该顺序。
     let candidates = dtnext_data::record::key_values(Some(items)).filter_map(|(id, item)| {
         if pkg.enum_name("enum__Torappu_RoguelikeGameItemType", item.i64("Type")?) != Some("RELIC")
@@ -46,18 +46,13 @@ pub(in crate::rlv2) fn enter_hidden(
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
     let mut relics = hidden_relic_candidates(pkg, detail)?;
-    let zone_data = scrap::row(detail, "Zones", target)
-        .ok_or_else(|| RuleError::bad_request("隐藏区域不在内容包中"))?;
-    if !zone_data.bool("IsHiddenZone").unwrap_or(false) {
-        return Err(RuleError::bad_request("目标区域不是隐藏区域"));
-    }
+    let zone_data = detail.dict_record("Zones", target).or_bad_request("隐藏区域不在内容包中")?;
+    RuleError::reject_if(!zone_data.bool("IsHiddenZone").unwrap_or(false), "目标区域不是隐藏区域")?;
     let zones = detail
         .table("GameConst")
-        .and_then(|constant| constant.list("PortalZones"))
-        .ok_or_else(|| RuleError::internal("隐藏区域索引表缺失"))?;
+        .and_then(|constant| constant.list("PortalZones")).or_internal("隐藏区域索引表缺失")?;
     let index = (0..zones.len())
-        .find(|&index| zones.str(index) == Some(target))
-        .ok_or_else(|| RuleError::bad_request("隐藏区域未登记到传送区域表"))?;
+        .find(|&index| zones.str(index) == Some(target)).or_bad_request("隐藏区域未登记到传送区域表")?;
     const HIDDEN_ZONE_NUMBER: [(&str, i64); 13] = [
         ("zone_portal_normal_1", 4001),
         ("zone_portal_revival_3", 4002),
@@ -74,19 +69,13 @@ pub(in crate::rlv2) fn enter_hidden(
         ("zone_portal_end_3", 4013),
     ];
     let source_zone = player
-        .pointer("/cursor/zone")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::bad_request("当前来源区域无效"))?;
+        .pointer("/cursor/zone").and_then(Value::as_i64).or_bad_request("当前来源区域无效")?;
     let source_position = player
-        .pointer("/cursor/position")
-        .cloned()
-        .filter(Value::is_object)
-        .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
+        .pointer("/cursor/position").cloned().filter(Value::is_object).or_bad_request("当前来源位置无效")?;
     let target_key = HIDDEN_ZONE_NUMBER
         .get(index)
         .filter(|(zone_id, _)| *zone_id == target)
-        .map(|(_, number)| *number)
-        .ok_or_else(|| RuleError::internal("隐藏区域键映射无效"))?;
+        .map(|(_, number)| *number).or_internal("隐藏区域键映射无效")?;
     let layout_index = match target {
         super::super::sarkaz_rescue::TERMINAL_ZONE => 5,
         "zone_portal_end_1" | "zone_portal_end_2" => 4,
@@ -96,8 +85,7 @@ pub(in crate::rlv2) fn enter_hidden(
     let source_floor = if source_zone >= 1000 {
         current["map"]["zones"][source_zone.to_string()]["id"]
             .as_str()
-            .and_then(|id| id.rsplit('_').next()?.parse::<i64>().ok())
-            .ok_or_else(|| RuleError::internal("隐藏区域来源楼层缺失"))?
+            .and_then(|id| id.rsplit('_').next()?.parse::<i64>().ok()).or_internal("隐藏区域来源楼层缺失")?
     } else {
         source_zone.clamp(1, 7)
     };
@@ -115,10 +103,8 @@ pub(in crate::rlv2) fn enter_hidden(
         rng_seed,
         layout_index,
     )
-    .ok_or_else(|| RuleError::internal("隐藏区域地图生成失败"))?;
-    let map = current
-        .get_mut("map")
-        .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
+    .or_internal("隐藏区域地图生成失败")?;
+    let map = current.get_mut("map").or_bad_request("当前地图缺失")?;
     merge_generated_zones(map, &generated);
     let mut pushes = Vec::new();
     let key = target_key.to_string();
@@ -190,7 +176,7 @@ pub(in crate::rlv2) fn leave(
         run_counter_add(state, &["passedZones"], 1);
     } else if theme == Some(super::super::sarkaz_mechanics::THEME) {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sarkaz_mechanics::THEME)
-            .ok_or_else(|| RuleError::internal("萨卡兹内容包缺失"))?;
+            .or_internal("萨卡兹内容包缺失")?;
         super::super::sarkaz_relics::project_layers(pkg, &detail, current, player);
     }
     crate::ext::ext_remove(state, &["rlv2", "portal", "hidden", &zone.to_string()])?;
@@ -205,12 +191,10 @@ pub(in crate::rlv2) fn enter_caerula(
     seed: u64,
 ) -> Result<(), RuleError> {
     let source = player["cursor"]["zone"].as_i64().filter(|zone| (1..=6).contains(zone))
-        .ok_or_else(|| RuleError::bad_request("当前无法进入绀碧摇篮"))?;
-    let position = player["cursor"]["position"].as_object()
-        .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
+        .or_bad_request("当前无法进入绀碧摇篮")?;
+    let position = player["cursor"]["position"].as_object().or_bad_request("当前来源位置无效")?;
     let origin = json!({"returnZone": source, "returnPosition": position});
-    let map = crate::rlv2::map::generate_rogue2_hidden_zone(detail, seed)
-        .ok_or_else(|| RuleError::internal("绀碧摇篮关卡缺失"))?;
+    let map = crate::rlv2::map::generate_rogue2_hidden_zone(detail, seed).or_internal("绀碧摇篮关卡缺失")?;
     super::super::caerula_progress::note_zone(state, current, 7)?;
     current["map"]["zones"]["7"] = map["zones"]["7"].clone();
     crate::ext::ext_set(state, &["rlv2", "portal", "hidden", "7"], origin)?;

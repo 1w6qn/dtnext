@@ -7,7 +7,7 @@ use super::{
     super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, medals, AutoChessData},
     enum_is, int, text, Phase, Run,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const ROOT: &str = "autochessPerm";
 const COOPERATIVE_ORIGIN: &str = "cooperativeWireOrigin";
@@ -167,12 +167,10 @@ impl Terms {
         }
         let factor = mode["factor"]
             .as_f64()
-            .filter(|factor| (0.0..=100.0).contains(factor))
-            .ok_or_else(|| RuleError::internal("无效的卫戍协议认证倍率"))?;
+            .filter(|factor| (0.0..=100.0).contains(factor)).or_internal("无效的卫戍协议认证倍率")?;
         let cap = season["constData"]["itemMaxCount"]
             .as_i64()
-            .filter(|cap| (0..=i64::from(i32::MAX)).contains(cap))
-            .ok_or_else(|| RuleError::internal("无效的卫戍协议认证上限"))?;
+            .filter(|cap| (0..=i64::from(i32::MAX)).contains(cap)).or_internal("无效的卫戍协议认证上限")?;
         let shop_id = text(&season["seasonShop"], "shopId");
         if shop_id.is_empty() {
             return Err(RuleError::internal("缺少卫戍协议序列商店"));
@@ -222,9 +220,7 @@ fn settle_legacy(
     violation: bool,
     cooperative: bool,
 ) -> Result<Value, RuleError> {
-    if run.phase != Phase::Finished {
-        return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
-    }
+    RuleError::reject_if(run.phase != Phase::Finished, "卫戍协议模拟尚未结束")?;
     let season = run.season(data)?;
     let eligible = eligible && data.reward_version(run.end_ts)
         .is_some_and(|(activity, _)| activity == run.activity_id);
@@ -303,9 +299,7 @@ fn settle_with(
     violation: bool,
     trophy_gain: i64,
 ) -> Result<Value, RuleError> {
-    if run.phase != Phase::Finished {
-        return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
-    }
+    RuleError::reject_if(run.phase != Phase::Finished, "卫戍协议模拟尚未结束")?;
     let Terms {
         factor_percent,
         cap,
@@ -343,8 +337,7 @@ fn settle_with(
         let balance = counter(state, &balance_path)?;
         let balance = balance
             .checked_add(award)
-            .filter(|amount| *amount <= i64::from(i32::MAX))
-            .ok_or_else(|| RuleError::internal("卫戍协议认证余额超出范围"))?;
+            .filter(|amount| *amount <= i64::from(i32::MAX)).or_internal("卫戍协议认证余额超出范围")?;
         next.set_value(&earned_path, json!(earned + award))?;
         next.set_value(&balance_path, json!(balance))?;
     }

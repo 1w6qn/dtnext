@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::exploration::{generate_run_zone, node_position_is, refresh_cursor_fog};
 use super::*;
 
@@ -332,8 +333,7 @@ fn trade_failed(choice: &str, description: &str, now: i64, event: &str) -> Resul
     let percent = description.split_once("%</>概率获得")
         .and_then(|(prefix, _)| prefix.rsplit_once("lose>"))
         .and_then(|(_, value)| value.parse::<usize>().ok())
-        .filter(|value| *value <= 100)
-        .ok_or_else(|| RuleError::internal("交易选项缺少有效的获奖概率"))?;
+        .filter(|value| *value <= 100).or_internal("交易选项缺少有效的获奖概率")?;
     let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("trade|{event}|{choice}")));
     Ok(rng_below(&mut rng, 100) >= percent)
 }
@@ -362,15 +362,12 @@ fn apply_choice_cost(
     if theme == "rogue_6" && loss == "源私钥" {
         let slot = super::blackstream_relics::instances(current)
             .find(|(_, item)| item["id"].as_str() == Some(super::blackstream_relics::SOURCE_KEY))
-            .map(|(slot, _)| slot.to_owned())
-            .ok_or_else(|| RuleError::bad_request("缺少源私钥"))?;
+            .map(|(slot, _)| slot.to_owned()).or_bad_request("缺少源私钥")?;
         current["inventory"]["relic"].as_object_mut().expect("validated relic inventory").remove(&slot);
         state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
         return Ok(());
     }
-    if choice.description.contains("绝望") {
-        return Err(RuleError::bad_request("该选项需要尚未接入的收藏品效果"));
-    }
+    RuleError::reject_if(choice.description.contains("绝望"), "该选项需要尚未接入的收藏品效果")?;
     let amount = loss.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<i64>().unwrap_or(0);
     if choice.description.contains("提升") && choice.description.contains("坍缩值") {
         let before = current["module"]["chaos"]["value"].as_i64().unwrap_or(0);
@@ -380,7 +377,7 @@ fn apply_choice_cost(
     }
     if theme == "rogue_6" {
         if choice.description.contains("种子") && choice.description.contains("希望的沃土") {
-            let seed = scrap::seed_id(pkg).ok_or_else(|| RuleError::internal("种子配置缺失"))?;
+            let seed = scrap::seed_id(pkg).or_internal("种子配置缺失")?;
             return scrap::consume_named(current, seed);
         }
         if loss == "笼控器" && !choice.description.starts_with("持有") {
@@ -429,9 +426,7 @@ fn apply_choice_cost(
         if tail.starts_with("票券") {
             let id = "rogue_5_divinationkit";
             let balance = current["inventory"]["consumable"][id].as_i64().unwrap_or(0);
-            if balance < amount {
-                return Err(RuleError::bad_request("票券不足"));
-            }
+            RuleError::reject_if(balance < amount, "票券不足")?;
             current["inventory"]["consumable"][id] = json!(balance - amount);
             return Ok(());
         }
@@ -475,9 +470,7 @@ fn apply_choice_cost(
     }
     if resource.contains("目标生命值上限") && theme == "rogue_6" {
         let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(0);
-        if amount <= 0 || maximum <= amount {
-            return Err(RuleError::bad_request("目标生命上限不足"));
-        }
+        RuleError::reject_if(amount <= 0 || maximum <= amount, "目标生命上限不足")?;
         add_hp(player, "max", -amount);
         clamp_hp_current(player);
         return Ok(());
@@ -529,9 +522,7 @@ fn apply_choice_cost(
             .pointer("/module/vision/value")
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        if value < amount {
-            return Err(RuleError::bad_request("抗干扰指数不足"));
-        }
+        RuleError::reject_if(value < amount, "抗干扰指数不足")?;
         if theme == super::sami_story::THEME {
             super::sami_chaos::change_vision(current, pkg, -amount);
             if let Some(module_player) = current.get("player") {
@@ -577,9 +568,7 @@ fn debit_hp(player: &mut Value, amount: i64, keep_one: bool) -> Result<(), RuleE
         .pointer("/property/hp/current")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if amount < 0 || balance - amount < i64::from(keep_one) {
-        return Err(RuleError::bad_request("目标生命不足"));
-    }
+    RuleError::reject_if(amount < 0 || balance - amount < i64::from(keep_one), "目标生命不足")?;
     player["property"]["hp"]["current"] = json!(balance - amount);
     Ok(())
 }
@@ -593,9 +582,7 @@ fn debit_hp_max(player: &mut Value, amount: i64) -> Result<(), RuleError> {
         .pointer("/property/hp/current")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if amount < 0 || maximum <= amount || current > maximum - amount {
-        return Err(RuleError::bad_request("目标生命上限不足"));
-    }
+    RuleError::reject_if(amount < 0 || maximum <= amount || current > maximum - amount, "目标生命上限不足")?;
     player["property"]["hp"]["max"] = json!(maximum - amount);
     Ok(())
 }
@@ -609,9 +596,7 @@ fn debit_population(player: &mut Value, amount: i64, reduce_max: bool) -> Result
         .pointer("/property/population/max")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if amount < 0 || super::scene::available_hope(player) < amount {
-        return Err(RuleError::bad_request("希望不足"));
-    }
+    RuleError::reject_if(amount < 0 || super::scene::available_hope(player) < amount, "希望不足")?;
     if reduce_max {
         player["property"]["population"]["max"] = json!(maximum - amount);
     } else {
@@ -622,19 +607,14 @@ fn debit_population(player: &mut Value, amount: i64, reduce_max: bool) -> Result
 
 fn debit_module(current: &mut Value, path: &[&str], amount: i64) -> Result<(), RuleError> {
     let (last, prefix) = path
-        .split_last()
-        .ok_or_else(|| RuleError::bad_request("模块资源路径缺失"))?;
+        .split_last().or_bad_request("模块资源路径缺失")?;
     let target = prefix
         .iter()
         .try_fold(&mut current["module"], |value, key| {
-            value
-                .get_mut(*key)
-                .ok_or_else(|| RuleError::bad_request("模块资源不足"))
+            value.get_mut(*key).or_bad_request("模块资源不足")
         })?;
     let balance = target.get(*last).and_then(Value::as_i64).unwrap_or(0);
-    if amount < 0 || balance < amount {
-        return Err(RuleError::bad_request("模块资源不足"));
-    }
+    RuleError::reject_if(amount < 0 || balance < amount, "模块资源不足")?;
     target[*last] = json!(balance - amount);
     Ok(())
 }
@@ -642,17 +622,14 @@ fn debit_module(current: &mut Value, path: &[&str], amount: i64) -> Result<(), R
 fn consume_fragments(current: &mut Value, amount: i64) -> Result<(), RuleError> {
     let fragments = current
         .pointer_mut("/module/fragment/fragments")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request("构想不足"))?;
+        .and_then(Value::as_object_mut).or_bad_request("构想不足")?;
     let mut slots: Vec<String> = fragments
         .iter()
         .filter(|(_, fragment)| fragment.get("used").and_then(Value::as_bool) != Some(true))
         .map(|(slot, _)| slot.clone())
         .collect();
     slots.sort();
-    if amount < 0 || slots.len() < amount as usize {
-        return Err(RuleError::bad_request("构想不足"));
-    }
+    RuleError::reject_if(amount < 0 || slots.len() < amount as usize, "构想不足")?;
     for slot in slots.into_iter().take(amount as usize) {
         if let Some(fragment) = fragments.get_mut(&slot) {
             fragment["used"] = json!(true);
@@ -720,7 +697,7 @@ pub(super) fn dice_event_content(
     let reroll_count = if theme == "rogue_2" && is_sancheck && reroll_count > 0 {
         let minimum = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)
             .and_then(|module| module.table("Dice"))
-            .and_then(|dice| scrap::row(&dice, "DiceRuleGroups", group))
+            .and_then(|dice| dice.dict_record("DiceRuleGroups", group))
             .and_then(|row| row.i64("MinGoodNum")).unwrap_or(6);
         let rolled = result["diceRoll"].as_i64().unwrap_or(0);
         i64::from(rolled < minimum)
@@ -1038,8 +1015,7 @@ fn advance_after_exit(
         .filter_map(|node| node["pos"]["x"].as_i64())
         .max()
         .unwrap_or(cursor_x);
-    let zone = player["cursor"]["zone"].as_i64()
-        .ok_or_else(|| RuleError::internal("离开节点时玩家游标缺少区域编号"))?;
+    let zone = player["cursor"]["zone"].as_i64().or_internal("离开节点时玩家游标缺少区域编号")?;
     let mut chased = false;
     if theme == "rogue_6" {
         if super::portal::in_grid_portal(state, zone) {
@@ -1075,8 +1051,7 @@ fn advance_after_exit(
                     let position = entry.get("position")?.as_object()?;
                     (origin_zone != zone).then(|| (origin_zone, Value::Object(position.clone())))
                 })
-            })
-            .ok_or_else(|| RuleError::bad_request("传送区域缺少返回位置"))?;
+            }).or_bad_request("传送区域缺少返回位置")?;
         player["cursor"] = json!({ "zone": origin.0, "position": origin.1 });
         return Ok(LeaveAdvance {
             map_changed: false,
@@ -1456,9 +1431,7 @@ fn select_choice_inner(
     let Some(value) = choices.get(choice).and_then(Value::as_i64) else {
         return Err(RuleError::bad_request(format!("场景选项不存在：{choice}")));
     };
-    if value == 0 {
-        return Err(RuleError::bad_request("该场景选项当前不可选择"));
-    }
+    RuleError::reject_if(value == 0, "该场景选项当前不可选择")?;
     let Some(mut data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
@@ -1533,7 +1506,7 @@ fn select_choice_inner(
         )?;
         let mut pending = common::pending_events(&player);
         let pos = pending.iter().position(|event| event["index"].as_str() == Some(&event_index))
-            .ok_or_else(|| RuleError::internal("黑流树海场景事件缺失"))?;
+            .or_internal("黑流树海场景事件缺失")?;
         pending.remove(pos);
         for event in &mut change.events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
@@ -1573,9 +1546,7 @@ fn select_choice_inner(
         let paid_scene = choice.strip_suffix("_4")
             .and_then(|id| id.strip_prefix("choice_"))
             .map(|stem| format!("scene_{stem}_1"));
-        if paid_scene.as_deref() != scene["id"].as_str() {
-            return Err(RuleError::bad_request("请先消耗加工品再进入黑潭"));
-        }
+        RuleError::reject_if(paid_scene.as_deref() != scene["id"].as_str(), "请先消耗加工品再进入黑潭")?;
     }
     let rogue2_teleport =
         data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
@@ -1614,7 +1585,7 @@ fn select_choice_inner(
                     portal_seed,
                     pool_config.as_ref(),
                 )
-                .ok_or_else(|| RuleError::bad_request("该传送入口对应的特殊区域布局尚未取证"))?,
+                .or_bad_request("该传送入口对应的特殊区域布局尚未取证")?,
             )
         }
     } else {
@@ -1948,9 +1919,7 @@ fn select_choice_inner(
                 }
             }
             let count = recruit::stashed_ticket_count(&current);
-            if count == 0 {
-                return Err(RuleError::bad_request("没有可用的留存招募券"));
-            }
+            RuleError::reject_if(count == 0, "没有可用的留存招募券")?;
             let seq = next_event_index(state)?;
             events.push(json!({
                 "index": format!("e_{seq}"),
@@ -1981,9 +1950,7 @@ fn select_choice_inner(
         6 if theme == "rogue_6" && data.func_icon == "sacrifice_scrap" => {
             let seq = next_event_index(state)?;
             let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
-            if !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8") {
-                return Err(RuleError::bad_request("尚未解锁零件交换"));
-            }
+            RuleError::reject_if(!buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8"), "尚未解锁零件交换")?;
             let count = 1 + i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_32"));
             let event_id = format!("e_{seq}");
             crate::ext::ext_set_i64(
@@ -2162,8 +2129,7 @@ fn select_choice_inner(
         }
         CHOICE_EXPEDITION | CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL => {
             let (kind, cost) = if theme == "rogue_5" && data.ty == CHOICE_EXPEDITION {
-                super::jiyuan_mechanics::expedition_spec(choice)
-                    .ok_or_else(|| RuleError::bad_request("未知的界园派遣选项"))?
+                super::jiyuan_mechanics::expedition_spec(choice).or_bad_request("未知的界园派遣选项")?
             } else if choice == "choice_ro6_scout_3" {
                 ("ENDING_RELIC", 0)
             } else {
@@ -2264,14 +2230,14 @@ fn select_choice_inner(
                         return Err(RuleError::internal("萨米遭遇战关卡不在内容包中"));
                     }
                     let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
-                        .ok_or_else(|| RuleError::bad_request("萨米遭遇战缺少节点"))?;
+                        .or_bad_request("萨米遭遇战缺少节点")?;
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
                 }
                 if terminal_battle {
                     let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
                         .filter(|cursor| current["map"]["zones"][&cursor.zone_key]["id"] == super::sarkaz_rescue::TERMINAL_ZONE)
-                        .ok_or_else(|| RuleError::bad_request("当前不在败北断章"))?;
+                        .or_bad_request("当前不在败北断章")?;
                     let stage = super::sarkaz_rescue::TERMINAL_STAGE;
                     if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("败北断章关卡不在内容包中"));
@@ -2284,14 +2250,14 @@ fn select_choice_inner(
                         return Err(RuleError::internal("遭遇战关卡不在内容包中"));
                     }
                     let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
-                        .ok_or_else(|| RuleError::bad_request("遭遇战节点位置缺失"))?;
+                        .or_bad_request("遭遇战节点位置缺失")?;
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
                 }
                 if let Some(stage) = duel_stage {
                     let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(&current)
                         .filter(|cursor| cursor.node["type"].as_i64() == Some(262_144))
-                        .ok_or_else(|| RuleError::bad_request("当前不在狭路相逢节点"))?;
+                        .or_bad_request("当前不在狭路相逢节点")?;
                     if map_node["stage"].as_str() != Some(stage) {
                         current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                         map_changed = true;
@@ -2303,7 +2269,7 @@ fn select_choice_inner(
                 {
                     let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
                         .filter(|cursor| cursor.node["type"].as_i64() == Some(32))
-                        .ok_or_else(|| RuleError::bad_request("当前不在傀影事件节点"))?;
+                        .or_bad_request("当前不在傀影事件节点")?;
                     if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("傀影事件关卡不在内容包中"));
                     }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{content::Activity, give_rewards, long_term, stage_available, stage_cleared, EXT, TYPE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -113,7 +113,7 @@ pub(super) fn search(
                 .iter()
                 .find(|item| item.id == id)
                 .filter(|item| reward_type.as_ref().is_none_or(|ty| *ty == item.item_type))
-                .ok_or_else(|| RuleError::bad_request("未知的每日事务报酬"))?;
+                .or_bad_request("未知的每日事务报酬")?;
             Some(SearchReward {
                 id,
                 item_type: item.item_type.clone(),
@@ -122,14 +122,10 @@ pub(super) fn search(
         None => None,
     };
     let mut desk = Desk::read(state, id)?;
-    if desk.random <= 0 {
-        return Err(RuleError::bad_request("每日事务搜索次数不足"));
-    }
+    RuleError::reject_if(desk.random <= 0, "每日事务搜索次数不足")?;
     let condition = SearchCondition { org_id, reward };
     let pool = build_pool(state, package, activity, now, &desk, &condition);
-    if pool.is_empty() {
-        return Err(RuleError::bad_request("当前没有可接取的每日事务"));
-    }
+    RuleError::reject_if(pool.is_empty(), "当前没有可接取的每日事务")?;
     desk.pool = pool;
     desk.condition = condition;
     desk.random -= 1;
@@ -272,18 +268,13 @@ fn build_pool(
 }
 
 fn index(value: i64, len: usize) -> Result<usize, RuleError> {
-    usize::try_from(value)
-        .ok()
-        .filter(|&idx| idx < len)
-        .ok_or_else(|| RuleError::bad_request("每日事务下标无效"))
+    usize::try_from(value).ok().filter(|&idx| idx < len).or_bad_request("每日事务下标无效")
 }
 
 fn cost(activity: &Activity, mission: &DailyMission) -> Result<i64, RuleError> {
     activity
         .daily
-        .get(&mission.mission_id)
-        .map(|def| def.agenda)
-        .ok_or_else(|| RuleError::internal("每日事务配置缺失"))
+        .get(&mission.mission_id).map(|def| def.agenda).or_internal("每日事务配置缺失")
 }
 
 pub(super) fn accept(
@@ -309,9 +300,7 @@ pub(super) fn accept(
     let agenda_path = ["activity", TYPE, id, "agenda"];
     let agenda =
         (state.get_i64(&agenda_path).unwrap_or_default() + refund).min(activity.agenda_max);
-    if agenda < cost_to_accept {
-        return Err(RuleError::bad_request("议程提案不足"));
-    }
+    RuleError::reject_if(agenda < cost_to_accept, "议程提案不足")?;
     for &idx in removed.iter().rev() {
         desk.board.remove(idx);
     }
@@ -358,21 +347,17 @@ pub(super) fn commit(
     }
     let daily = activity
         .daily
-        .get(&entry.mission.mission_id)
-        .ok_or_else(|| RuleError::internal("每日事务配置缺失"))?;
+        .get(&entry.mission.mission_id).or_internal("每日事务配置缺失")?;
     let org_id = &entry.mission.org_id;
     let org = activity
         .orgs
-        .get(org_id)
-        .ok_or_else(|| RuleError::internal("每日事务阵营配置缺失"))?;
+        .get(org_id).or_internal("每日事务阵营配置缺失")?;
     let material = activity
         .material_groups
-        .get(&entry.mission.reward_group_id)
-        .ok_or_else(|| RuleError::internal("每日事务材料组缺失"))?;
+        .get(&entry.mission.reward_group_id).or_internal("每日事务材料组缺失")?;
     let prestige = org
         .agenda_prestige
-        .get(&daily.agenda)
-        .ok_or_else(|| RuleError::internal("每日事务声望奖励缺失"))?;
+        .get(&daily.agenda).or_internal("每日事务声望奖励缺失")?;
     let mut rewards = daily.rewards.clone();
     rewards.extend_from_slice(material);
     rewards.push(prestige.clone());

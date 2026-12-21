@@ -13,7 +13,7 @@ use super::{
     require_dyn_act_config, require_type, response_field,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{random::next_u64, RuleError};
+use crate::{random::next_u64, RuleError, RuleOptionExt};
 
 const FAMILY: &str = "FLIP_ONLY";
 const GRILL: &str = "furni_act36d0_grill_01";
@@ -97,9 +97,7 @@ fn board(
         .map_err(|error| RuleError::internal(format!("翻牌活动存档无效：{error}")))?
         .unwrap_or_default();
     let now_day = game_day_key(now);
-    if board.normal_rewards.values().any(|card| card.ts > now) {
-        return Err(RuleError::bad_request("当前时间早于上次翻牌"));
-    }
+    RuleError::reject_if(board.normal_rewards.values().any(|card| card.ts > now), "当前时间早于上次翻牌")?;
     let mut seen = BTreeSet::new();
     let mut today = 0;
     let mut yesterday = 0;
@@ -165,15 +163,12 @@ pub(super) fn raffle(
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, FAMILY)?;
     let (_, end) = checkin_window(package, id, now)?;
-    if now > end {
-        return Err(RuleError::bad_request("当前不在可翻牌时间内"));
-    }
+    RuleError::reject_if(now > end, "当前不在可翻牌时间内")?;
     let config = require_dyn_act_config(package, id)?;
     let pool = prizes(id, &config)?;
     let position = position
         .and_then(|value| usize::try_from(value).ok())
-        .filter(|position| *position < pool.len())
-        .ok_or_else(|| RuleError::bad_request("翻牌位置超出范围"))?;
+        .filter(|position| *position < pool.len()).or_bad_request("翻牌位置超出范围")?;
     let mut board = board(state, id, now, true, pool.len())?;
     if board.normal_rewards.contains_key(&position) {
         write_board(state, id, board)?;
@@ -181,9 +176,7 @@ pub(super) fn raffle(
         fields.insert("extraRaffle".into(), Value::from(0));
         return Ok(fields);
     }
-    if board.remaining_raffle_count == 0 {
-        return Err(RuleError::bad_request("今日翻牌次数已用完"));
-    }
+    RuleError::reject_if(board.remaining_raffle_count == 0, "今日翻牌次数已用完")?;
 
     let mut remaining = pool.to_vec();
     // 普通奖品的官服编号未公开，导入存档按已发物品扣除剩余份数。
@@ -191,12 +184,10 @@ pub(super) fn raffle(
         let index = remaining
             .iter()
             .position(|&(id, count)| id == card.id && count == card.count)
-            .ok_or_else(|| RuleError::internal("翻牌存档包含超出奖池的奖品"))?;
+            .or_internal("翻牌存档包含超出奖池的奖品")?;
         remaining.remove(index);
     }
-    let index = next_u64(&mut seed)
-        .checked_rem(remaining.len() as u64)
-        .ok_or_else(|| RuleError::internal("翻牌活动奖池已空"))?;
+    let index = next_u64(&mut seed).checked_rem(remaining.len() as u64).or_internal("翻牌活动奖池已空")?;
     let (item_id, count) = remaining[index as usize];
     let prize_ids = match item_id {
         STORAGE_BOX => 15..=15,
@@ -210,8 +201,7 @@ pub(super) fn raffle(
                 .normal_rewards
                 .values()
                 .all(|card| card.prize_id != *id)
-        })
-        .ok_or_else(|| RuleError::internal("翻牌活动奖品编号已用尽"))?;
+        }).or_internal("翻牌活动奖品编号已用尽")?;
     let item_type = if matches!(item_id, STORAGE_BOX | GRILL) {
         "FURN".to_owned()
     } else {

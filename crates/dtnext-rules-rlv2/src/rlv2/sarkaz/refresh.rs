@@ -1,7 +1,7 @@
 use super::super::*;
 
 fn pool<'a>(detail: &Record<'a>, zone: &str) -> Option<dtnext_data::List<'a>> {
-    scrap::row(detail, "RollNodeData", zone)?.list("Groups")
+    detail.dict_record("RollNodeData", zone)?.list("Groups")
 }
 
 pub(in crate::rlv2) fn forced_shop(

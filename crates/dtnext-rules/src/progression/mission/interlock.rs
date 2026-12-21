@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use crate::multiplayer::interlock::{missions_open, refresh_mission_nodes, ID};
 
@@ -11,8 +12,7 @@ pub(super) fn claim(
     if !missions_open(state, package, now) || matches!(request, ActivityClaim::Group(_)) {
         return Ok(out);
     }
-    let (group, missions) = activity_missions(package, ID)
-        .ok_or_else(|| RuleError::internal("联锁竞赛缺少任务配置"))?;
+    let (group, missions) = activity_missions(package, ID).or_internal("联锁竞赛缺少任务配置")?;
     refresh_mission_nodes(state, &missions)?;
     for meta in requested_missions(ID, request, &group, &missions, DuplicateIds::Keep) {
         if !claimable_progress(state, package, meta) {

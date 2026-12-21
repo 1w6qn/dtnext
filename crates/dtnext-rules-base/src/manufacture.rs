@@ -6,7 +6,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::room_speed::{stable_points, work_ratio};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod reservation;
 
@@ -572,8 +572,7 @@ fn merged_costs(costs: impl IntoIterator<Item = ManufactCost>) -> Result<Vec<Man
         if let Some(previous) = previous {
             previous.count = previous
                 .count
-                .checked_add(cost.count)
-                .ok_or_else(|| RuleError::internal("制造配方成本溢出"))?;
+                .checked_add(cost.count).or_internal("制造配方成本溢出")?;
         } else {
             merged.push(cost);
         }
@@ -613,12 +612,9 @@ fn collect_room(
     }
     let count = formula
         .count
-        .max(0)
-        .checked_mul(batches)
-        .ok_or_else(|| RuleError::internal("制造产出数量溢出"))?;
+        .max(0).checked_mul(batches).or_internal("制造产出数量溢出")?;
     for cost in &mut costs {
-        cost.count = cost.count.checked_mul(batches)
-            .ok_or_else(|| RuleError::internal("制造消耗数量溢出"))?;
+        cost.count = cost.count.checked_mul(batches).or_internal("制造消耗数量溢出")?;
     }
     let product_input = if prepaid.is_some() {
         0
@@ -630,16 +626,13 @@ fn collect_room(
     state
         .inventory_count(&formula.item_id)
         .checked_sub(product_input)
-        .and_then(|balance| balance.checked_add(count))
-        .ok_or_else(|| RuleError::internal("制造产出库存溢出"))?;
+        .and_then(|balance| balance.checked_add(count)).or_internal("制造产出库存溢出")?;
     if batches < harvested {
         // 普通收货继续排产未支付的批次。换方与取消按新计划覆盖剩余份数。
         let remain = state
             .get_i64(&path(slot_id, "remainSolutionCnt"))
             .unwrap_or(0);
-        let remain = remain
-            .checked_add(harvested - batches)
-            .ok_or_else(|| RuleError::internal("制造排产份数溢出"))?;
+        let remain = remain.checked_add(harvested - batches).or_internal("制造排产份数溢出")?;
         set_field(state, slot_id, "remainSolutionCnt", remain)?;
     }
     if batches > 0 {
@@ -916,7 +909,7 @@ pub fn accelerate_solution_with(
         stable_points(total - produced as f64 * points, total).max(0.0)
     };
     let output = state.get_i64(&path(slot_id, "outputSolutionCnt")).unwrap_or(0)
-        .checked_add(produced).ok_or_else(|| RuleError::internal("制造产出数量溢出"))?;
+        .checked_add(produced).or_internal("制造产出数量溢出")?;
     state.set_i64(&["building", "status", "labor", "value"], labor - spent)?;
     set_process_point(state, slot_id, next)?;
     if produced > 0 {

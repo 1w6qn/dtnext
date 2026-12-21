@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use dtnext_data::record::key_values;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
@@ -35,7 +36,7 @@ fn monthly_character<'a>(
     now: i64,
 ) -> Option<&'a str> {
     let topic = pkg.record(RLV2_TABLE, "Topics", THEME)?;
-    let row = scrap::row(detail, "MonthSquad", id)?;
+    let row = detail.dict_record("MonthSquad", id)?;
     let archived = topic
         .i64("FullStoredTime")
         .is_some_and(|stored| stored > 0 && now >= stored);
@@ -51,7 +52,7 @@ fn monthly_character<'a>(
 
 fn interview_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
     let mut character = super::super::mercenary::character(pkg, id, 1)
-        .ok_or_else(|| RuleError::internal("萨米访谈对象养成数据缺失"))?;
+        .or_internal("萨米访谈对象养成数据缺失")?;
     character["type"] = json!("MONTHLY");
     character["potentialRank"] = json!(5);
     character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
@@ -235,9 +236,7 @@ pub(in crate::rlv2) fn prepare_run(
     let numbers = initial_relics(&mode, &id);
     if !numbers.is_empty() {
         let archive = detail
-            .table("ArchiveComp")
-            .and_then(|row| row.table("Relic"))
-            .ok_or_else(|| RuleError::internal("缺少萨米开局收藏品目录"))?;
+            .table("ArchiveComp").and_then(|row| row.table("Relic")).or_internal("缺少萨米开局收藏品目录")?;
         let relics = numbers
             .iter()
             .map(|number| {
@@ -254,17 +253,14 @@ pub(in crate::rlv2) fn prepare_run(
         ));
     }
     if mode == INTERVIEW {
-        let char_id = monthly_character(pkg, detail, &id, now)
-            .ok_or_else(|| RuleError::internal("缺少探索者档案访谈对象"))?;
+        let char_id = monthly_character(pkg, detail, &id, now).or_internal("缺少探索者档案访谈对象")?;
         let character = interview_character(pkg, char_id)?;
         events.push(pending_event("GAME_INIT_TEAM",1,json!({"initTeam":{
             "team":id,"chars":[{"charId":char_id,"tmplId":null,"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
         }})));
         ext_set(state, INTERVIEW_CHAR, character)?;
     }
-    let pending = current["player"]["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("缺少萨米开局事件"))?;
+    let pending = current["player"]["pending"].as_array_mut().or_internal("缺少萨米开局事件")?;
     let mut bands = vec_strings(init, "InitialBandRelic");
     if id == "rogue_3_challenge_03" {
         bands.retain(|band| band != "rogue_3_band_3");
@@ -315,7 +311,7 @@ pub(in crate::rlv2) fn finish_opening(
     let mut candidate = state.fork();
     let pushes = if event["type"] == "GAME_INIT_TEAM" {
         let character = crate::ext::ext_get(&mut candidate, INTERVIEW_CHAR)
-            .ok_or_else(|| RuleError::internal("缺少待加入的访谈对象"))?;
+            .or_internal("缺少待加入的访谈对象")?;
         current["troop"]["chars"]["1"] = character;
         ext_remove(&mut candidate, INTERVIEW_CHAR)?;
         Vec::new()
@@ -460,9 +456,7 @@ pub(in crate::rlv2) fn level_table(
 ) -> Option<Vec<super::super::battle::LevelRow>> {
     let investigation = investigation(current)?;
     let constants = detail.table("DetailConst")?;
-    let levels = scrap::row(
-        &constants,
-        "PredefinedLevelTable",
+    let levels = constants.dict_record("PredefinedLevelTable",
         &format!("CHALLENGE_0_rogue_3_challenge_{investigation:02}"),
     )?
     .list("Levels")?;
@@ -642,7 +636,7 @@ fn challenge_tasks(
     let Some(id) = current["game"]["predefined"].as_str() else {
         return Vec::new();
     };
-    let Some(row) = scrap::row(detail, "Challenges", id) else {
+    let Some(row) = detail.dict_record("Challenges", id) else {
         return Vec::new();
     };
     let mut list: Vec<_> = key_values(row.list("ChallengeTasks")).collect();
@@ -729,7 +723,7 @@ pub(crate) fn settle_challenge(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(None);
     };
-    let Some(row) = scrap::row(&detail, "Challenges", id) else {
+    let Some(row) = detail.dict_record("Challenges", id) else {
         return Ok(None);
     };
     let before = common::challenge_completed(outer, id);
@@ -796,7 +790,7 @@ pub(crate) fn settle_month_team(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(None);
     };
-    let Some(row) = scrap::row(&detail, "MonthSquad", id) else {
+    let Some(row) = detail.dict_record("MonthSquad", id) else {
         return Ok(None);
     };
     let start = current["game"]["start"].as_i64().unwrap_or(now);

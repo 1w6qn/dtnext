@@ -6,7 +6,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use super::common::{self, default_ending, mode_id};
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
@@ -83,7 +83,7 @@ fn game_settle_inner(
     let settle = common::pending_slice(player)
         .iter()
         .find(|event| event.get("type").and_then(Value::as_str) == Some("GAME_SETTLE"))
-        .ok_or_else(|| RuleError::bad_request("当前没有待结算的集成战略对局"))?;
+        .or_bad_request("当前没有待结算的集成战略对局")?;
     let content = settle.get("content").ok_or_else(invalid)?;
     let success = content.get("success").and_then(Value::as_i64).unwrap_or(0);
     let result = content.get("result").ok_or_else(invalid)?;
@@ -123,8 +123,7 @@ fn game_settle_inner(
         crate::rlv2::phantom::opening::sync_modes(pkg, &mut outer, now);
     }
     if theme == "rogue_2" && success == 1 {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
-            .ok_or_else(|| RuleError::internal("水月与深蓝之树主题缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("水月与深蓝之树主题缺失")?;
         crate::rlv2::caerula::story::record_clear(state, &detail, &mut outer, &brief, now)?;
     }
     if theme == "rogue_6" {
@@ -215,8 +214,7 @@ fn game_settle_inner(
         let detail = common::theme_detail(pkg, &theme)?;
         let ratio = detail.table("GameConst")
             .and_then(|constants| constants.i64("GpScoreRatio"))
-            .filter(|&ratio| ratio > 0)
-            .ok_or_else(|| RuleError::internal("集成战略 GameConst.GpScoreRatio 缺失或无效"))?;
+            .filter(|&ratio| ratio > 0).or_internal("集成战略 GameConst.GpScoreRatio 缺失或无效")?;
         let path = ["rlv2", "progress", &theme, "operatorRemainder"];
         let saved = if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4") {
             buff_score_before.max(0) % ratio
@@ -1175,9 +1173,9 @@ pub fn build_summary(
         let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
         let actual = stage.as_ref().and_then(Value::as_str)
             .and_then(|stage| crate::rlv2::blackstream::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
-            .ok_or_else(|| RuleError::internal("黑流树海胜利结算没有结局关卡"))?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
-        if crate::rlv2::blackstream::scrap::row(&detail, "Endings", actual).is_none() {
+            .or_internal("黑流树海胜利结算没有结局关卡")?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("黑流树海主题缺失")?;
+        if detail.dict_record("Endings", actual).is_none() {
             return Err(RuleError::internal("黑流树海结局不在内容包中"));
         }
         actual.to_owned()
@@ -1185,12 +1183,12 @@ pub fn build_summary(
         let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
         stage.as_ref().and_then(Value::as_str)
             .and_then(|stage| crate::rlv2::caerula::story::stage_ending(&current, battle_zone.unwrap_or_default(), stage))
-            .ok_or_else(|| RuleError::internal("水月与深蓝之树胜利结算没有结局关卡"))?.to_owned()
+            .or_internal("水月与深蓝之树胜利结算没有结局关卡")?.to_owned()
     } else if success == 1 && theme == "rogue_3" {
         let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
         stage.as_ref().and_then(Value::as_str)
             .and_then(|stage| crate::rlv2::sami::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
-            .ok_or_else(|| RuleError::internal("萨米胜利结算没有结局关卡"))?.to_owned()
+            .or_internal("萨米胜利结算没有结局关卡")?.to_owned()
     } else if success == 1 {
         player
             .get("toEnding")

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use dtnext_data::{Package, Record};
 
 use crate::activities::shared::tables::dictionary;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const TYPE: &str = "ARCADE";
 
@@ -145,7 +145,7 @@ pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule =
-        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的视相博物馆活动"))?;
+        schedule(package, id).or_bad_request("未知的视相博物馆活动")?;
     let config = details(package)
         .find_map(|(key, record)| (key == id).then_some(record))
         .and_then(|data| read_activity(package, schedule, data));

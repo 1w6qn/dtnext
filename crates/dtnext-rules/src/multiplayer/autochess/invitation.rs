@@ -2,7 +2,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{season, AutoChessData};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub fn execute(
     state: &mut PlayerState,
@@ -48,8 +48,7 @@ pub fn execute(
             }
             let counter = ["dnExt", "autochess", "inviteIndex", activity];
             let index = state.get_i64(&counter).unwrap_or(0).checked_add(1)
-                .filter(|&index| index <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("卫戍协议邀请序号超限"))?;
+                .filter(|&index| index <= i64::from(i32::MAX)).or_internal("卫戍协议邀请序号超限")?;
             inbox.retain(|row| row["uid"] != from);
             if inbox.len() >= 50 {
                 return Ok(2);
@@ -60,8 +59,7 @@ pub fn execute(
         }
         "inviteProcess" => {
             let from = sender(args)?;
-            let index = args["fromIdx"].as_i64()
-                .ok_or_else(|| RuleError::bad_request("缺少卫戍协议邀请序号"))?;
+            let index = args["fromIdx"].as_i64().or_bad_request("缺少卫戍协议邀请序号")?;
             let accept = accept(args)?;
             if let Some(i) = inbox.iter().position(|row| row["uid"] == from && row["idx"] == index) {
                 let entry = inbox.remove(i);
@@ -89,6 +87,5 @@ fn accept(args: &Value) -> Result<bool, RuleError> {
 }
 
 fn sender(args: &Value) -> Result<&str, RuleError> {
-    args["fromUid"].as_str().filter(|sender| !sender.is_empty())
-        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议邀请者"))
+    args["fromUid"].as_str().filter(|sender| !sender.is_empty()).or_bad_request("缺少卫戍协议邀请者")
 }

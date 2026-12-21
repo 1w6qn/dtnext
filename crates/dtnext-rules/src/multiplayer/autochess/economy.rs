@@ -11,7 +11,7 @@ use super::{
     },
     equipment_stock::EquipmentStock,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
 const EQUIPMENT_RESERVE_FULL: &str = "卫戍协议装备整备区已满";
@@ -626,9 +626,7 @@ impl Economy {
     }
 
     pub(super) fn increase_deployment(&mut self, season: &Value, count: u8) -> Result<(), RuleError> {
-        if self.max_deployment(season) >= usize::from(count) {
-            return Err(RuleError::bad_request("卫戍协议部署上限已达到"));
-        }
+        RuleError::reject_if(self.max_deployment(season) >= usize::from(count), "卫戍协议部署上限已达到")?;
         self.deployment_limit = count;
         Ok(())
     }
@@ -758,9 +756,7 @@ impl Economy {
     }
 
     fn restock_targeted(&mut self, shop: &Shop<'_>, preferred: &[ShopGood]) -> Result<(), RuleError> {
-        if preferred.is_empty() {
-            return Err(RuleError::bad_request("卫戍协议无可刷新的目标干员"));
-        }
+        RuleError::reject_if(preferred.is_empty(), "卫戍协议无可刷新的目标干员")?;
         self.restock(shop, false, preferred)?;
         // 冻结保留的同名商品和普通补位都不能单独满足定向刷新。
         if !self.goods.values().any(|good| {
@@ -810,8 +806,7 @@ impl Economy {
     pub(super) fn sacrifice_character(
         &mut self, context: &EffectContext<'_>, inst_id: i32,
     ) -> Result<(), RuleError> {
-        self.characters.remove(&inst_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+        self.characters.remove(&inst_id).or_bad_request("卫戍协议干员实例不存在")?;
         self.positions.remove(&inst_id);
         self.fill_bench();
         self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])
@@ -830,14 +825,12 @@ impl Economy {
             .collect();
         let mut next = self.clone();
         let slot = next
-            .sample(slots.len())
-            .map(|index| slots[index])
-            .ok_or_else(|| RuleError::bad_request("卫戍协议无可刷新的装备商品"))?;
+            .sample(slots.len()).map(|index| slots[index]).or_bad_request("卫戍协议无可刷新的装备商品")?;
         let mut choices = shop.equipment(next.shop_level)?;
         choices.retain(|good| good.chess_id != slot.chess_id);
         let index = next
             .sample_equipment(context.season, choices.iter().map(|good| good.chess_id.as_str()), true)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议无可替换的装备商品"))?;
+            .or_bad_request("卫戍协议无可替换的装备商品")?;
         let mut good = choices.swap_remove(index);
         good.slot_id = slot.slot_id;
         next.goods.insert(good.slot_id, good);
@@ -854,13 +847,12 @@ impl Economy {
         let shop = Shop::for_effect(context)?;
         let unit = self
             .characters
-            .get(&inst_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议晋升目标不存在"))?;
+            .get(&inst_id).or_bad_request("卫戍协议晋升目标不存在")?;
         let upgrade = text_opt(
             &context.season["charChessDataDict"][&unit.chess_id],
             "upgradeChessId",
         )
-        .ok_or_else(|| RuleError::bad_request("卫戍协议干员无法晋升"))?;
+        .or_bad_request("卫戍协议干员无法晋升")?;
         let mut next = self.clone();
         next.promote_unit(&shop, inst_id, upgrade)?;
         next.fill_bench();
@@ -878,8 +870,7 @@ impl Economy {
         if !shop.data.is_legacy() {
             // 规程晋升会退回原干员的装备，普通变换仍沿用原装备。
             self.characters
-                .get_mut(&inst_id)
-                .ok_or_else(|| RuleError::bad_request("卫戍协议晋升目标不存在"))?
+                .get_mut(&inst_id).or_bad_request("卫戍协议晋升目标不存在")?
                 .equip_inst_ids.clear();
         }
         self.change_character_identity(shop, inst_id, upgrade)?;
@@ -937,8 +928,7 @@ impl Economy {
     ) -> Result<(), RuleError> {
         let mut next = self.clone();
         next.characters
-            .remove(&inst_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议移除目标不存在"))?;
+            .remove(&inst_id).or_bad_request("卫戍协议移除目标不存在")?;
         next.positions.remove(&inst_id);
         next.grant_character(context, chess_id)?;
         *self = next;
@@ -959,8 +949,7 @@ impl Economy {
         let replacement_inst_id = self.allocate_id()?;
         let mut unit = self
             .characters
-            .remove(&inst_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议变换目标不存在"))?;
+            .remove(&inst_id).or_bad_request("卫戍协议变换目标不存在")?;
         unit.inst_id = replacement_inst_id;
         unit.chess_id = chess_id.to_owned();
         unit.chess_identifier = identifier;
@@ -982,8 +971,7 @@ impl Economy {
         let shop = Shop::for_effect(context)?;
         let source = self
             .characters
-            .get(&inst_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议复制目标不存在"))?;
+            .get(&inst_id).or_bad_request("卫戍协议复制目标不存在")?;
         let mut next = self.clone();
         let acquired = next.try_acquire_character(&shop, &source.chess_id)?
             .ok_or_else(|| RuleError::bad_request(CHARACTER_RESERVE_FULL))?;
@@ -991,9 +979,7 @@ impl Economy {
         for id in &source.equip_inst_ids {
             let mut equipment = self
                 .equipment
-                .get(id)
-                .cloned()
-                .ok_or_else(|| RuleError::internal("缺少卫戍协议复制目标的装备"))?;
+                .get(id).cloned().or_internal("缺少卫戍协议复制目标的装备")?;
             if !next.equipment_available(context.season, &equipment.chess_id) {
                 return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
             }
@@ -1002,8 +988,7 @@ impl Economy {
             next.receive_equipment(equipment);
         }
         next.characters
-            .get_mut(&acquired.inst_id)
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议获得的棋子"))?
+            .get_mut(&acquired.inst_id).or_internal("缺少卫戍协议获得的棋子")?
             .equip_inst_ids = copied_equipment;
         next.fill_bench();
         next.refresh_bonds(shop.data, shop.season, shop.mode)?;
@@ -1099,8 +1084,7 @@ impl Economy {
         self.free_refresh_cnt = self
             .free_refresh_cnt
             .checked_add(count)
-            .filter(|total| *total <= i32::from(i8::MAX))
-            .ok_or_else(|| RuleError::internal("卫戍协议免费刷新数量超限"))?;
+            .filter(|total| *total <= i32::from(i8::MAX)).or_internal("卫戍协议免费刷新数量超限")?;
         Ok(())
     }
 
@@ -1170,9 +1154,7 @@ impl Economy {
         count: i32,
     ) -> Result<(), RuleError> {
         let minimum = u8::try_from(count)
-            .ok()
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::internal("无效的卫戍协议阵营保底刷新数量"))?;
+            .ok().filter(|count| *count > 0).or_internal("无效的卫戍协议阵营保底刷新数量")?;
         if bond_id.is_empty() {
             return Err(RuleError::internal("无效的卫戍协议阵营保底刷新"));
         }
@@ -1334,8 +1316,7 @@ impl Economy {
             let is_active = if downward {
                 let threshold = record["activeParamList"][1]
                     .as_str()
-                    .and_then(|value| value.parse::<i32>().ok())
-                    .ok_or_else(|| RuleError::internal("无效的卫戍协议盟约生效人数"))?;
+                    .and_then(|value| value.parse::<i32>().ok()).or_internal("无效的卫戍协议盟约生效人数")?;
                 char_cnt >= active_count && char_cnt < threshold
             } else {
                 char_cnt >= active_count
@@ -1367,18 +1348,14 @@ impl Economy {
     }
 
     fn check_regular_shop(&self) -> Result<(), RuleError> {
-        if !self.special_goods.is_empty() {
-            return Err(RuleError::bad_request("请先完成临时调度"));
-        }
+        RuleError::reject_if(!self.special_goods.is_empty(), "请先完成临时调度")?;
         Ok(())
     }
 
     pub(super) fn spend(&mut self, price: i32) -> Result<(), RuleError> {
         self.coin = self
             .coin
-            .checked_sub(price)
-            .filter(|coin| *coin >= 0)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议资金不足"))?;
+            .checked_sub(price).filter(|coin| *coin >= 0).or_bad_request("卫戍协议资金不足")?;
         if let Some(counters) = &mut self.title_counters {
             counters.funds_spent = counters
                 .funds_spent
@@ -1390,8 +1367,7 @@ impl Economy {
     fn allocate_id(&mut self) -> Result<i32, RuleError> {
         let id = self.next_inst_id;
         self.next_inst_id = id
-            .checked_add(1)
-            .ok_or_else(|| RuleError::internal("卫戍协议棋子实例号已用尽"))?;
+            .checked_add(1).or_internal("卫戍协议棋子实例号已用尽")?;
         Ok(id)
     }
 
@@ -1428,8 +1404,7 @@ impl Economy {
         let item_count = number(level, "itemCount")?;
         let total = char_count
             .checked_add(item_count)
-            .filter(|total| *total <= i32::from(u8::MAX))
-            .ok_or_else(|| RuleError::internal("无效的卫戍协议商店槽位数"))?;
+            .filter(|total| *total <= i32::from(u8::MAX)).or_internal("无效的卫戍协议商店槽位数")?;
         let characters = shop.characters(self.shop_level, false)?;
         let equipment = shop.equipment(self.shop_level)?;
         self.goods
@@ -1537,8 +1512,7 @@ impl Economy {
         }
         self.refresh_seq = self
             .refresh_seq
-            .checked_add(1)
-            .ok_or_else(|| RuleError::internal("卫戍协议商店刷新序号已用尽"))?;
+            .checked_add(1).or_internal("卫戍协议商店刷新序号已用尽")?;
         Ok(())
     }
 
@@ -1553,7 +1527,7 @@ impl Economy {
         } else {
             self.goods.remove(&slot)
         }
-        .ok_or_else(|| RuleError::bad_request("卫戍协议商店商品已不存在"))?;
+        .or_bad_request("卫戍协议商店商品已不存在")?;
         self.spend(good.price)?;
         if special {
             self.special_choices_remaining = self.special_choices_remaining.saturating_sub(1);
@@ -1876,8 +1850,7 @@ impl Economy {
             0 => {
                 let unit = self
                     .characters
-                    .remove(&inst_id)
-                    .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+                    .remove(&inst_id).or_bad_request("卫戍协议干员实例不存在")?;
                 self.positions.remove(&inst_id);
                 self.grant_coin(unit.sold_price)?;
                 if let Some(counters) = &mut self.title_counters {
@@ -1885,9 +1858,7 @@ impl Economy {
                 }
             }
             1 if self.equipment.contains_key(&inst_id) => {
-                if !self.equipment_on_bench(inst_id) {
-                    return Err(RuleError::bad_request("只能销毁整备区内的卫戍协议装备"));
-                }
+                RuleError::reject_if(!self.equipment_on_bench(inst_id), "只能销毁整备区内的卫戍协议装备")?;
                 self.remove_equipment(inst_id);
             }
             _ => return Err(RuleError::bad_request("卫戍协议棋子实例不存在")),
@@ -1903,19 +1874,14 @@ impl Economy {
     ) -> Result<(), RuleError> {
         let char_id = argument(args, "charChessInstId")?;
         let equip_id = argument(args, "equipChessInstId")?;
-        if !self.equipment_on_bench(equip_id) {
-            return Err(RuleError::bad_request("卫戍协议装备实例不可用"));
-        }
+        RuleError::reject_if(!self.equipment_on_bench(equip_id), "卫戍协议装备实例不可用")?;
         let changing = flag(args, "isChangeEquip")?;
         let unit = self
             .characters
-            .get(&char_id)
-            .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+            .get(&char_id).or_bad_request("卫戍协议干员实例不存在")?;
         let replaced = if changing {
             let replaced = argument(args, "unloadInstId")?;
-            if !unit.equip_inst_ids.contains(&replaced) {
-                return Err(RuleError::bad_request("指定卫戍协议装备未佩戴"));
-            }
+            RuleError::reject_if(!unit.equip_inst_ids.contains(&replaced), "指定卫戍协议装备未佩戴")?;
             Some(replaced)
         } else {
             None
@@ -1969,15 +1935,11 @@ impl Economy {
         if let Some(replaced) = replaced {
             let index = unit
                 .equip_inst_ids
-                .iter()
-                .position(|id| *id == replaced)
-                .ok_or_else(|| RuleError::bad_request("指定卫戍协议装备未佩戴"))?;
+                .iter().position(|id| *id == replaced).or_bad_request("指定卫戍协议装备未佩戴")?;
             unit.equip_inst_ids[index] = equip_id;
             self.equipment.remove(&replaced);
         } else {
-            if unit.equip_inst_ids.len() >= capacity {
-                return Err(RuleError::bad_request("卫戍协议干员的装备栏已满"));
-            }
+            RuleError::reject_if(unit.equip_inst_ids.len() >= capacity, "卫戍协议干员的装备栏已满")?;
             unit.equip_inst_ids.push(equip_id);
         }
         self.positions.remove(&equip_id);
@@ -2072,9 +2034,7 @@ impl Economy {
             } else {
                 limit(season, "maxDeckEquipmentChessCnt")?
             };
-            if positions.len() > deployed + bench + equipment {
-                return Err(RuleError::bad_request("卫戍协议棋子站位个数超限"));
-            }
+            RuleError::reject_if(positions.len() > deployed + bench + equipment, "卫戍协议棋子站位个数超限")?;
             Some((deployed, bench))
         } else {
             None
@@ -2090,9 +2050,7 @@ impl Economy {
                 EQUIP => self.equipment.contains_key(&id),
                 _ => false,
             };
-            if !owned {
-                return Err(RuleError::bad_request("卫戍协议站位引用了无效实例"));
-            }
+            RuleError::reject_if(!owned, "卫戍协议站位引用了无效实例")?;
             if position.chess_type == TOKEN && !legacy_season && *cell <= 0 {
                 // The client regenerates reserve tokens; they are not placed pieces.
                 continue;
@@ -2164,9 +2122,7 @@ impl<'a> Shop<'a> {
         let levels = object(&season["shopLevelDataDict"][mode_id])?;
         let max_level = levels
             .keys()
-            .filter_map(|id| id.parse().ok())
-            .max()
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议商店等级"))?;
+            .filter_map(|id| id.parse().ok()).max().or_internal("缺少卫戍协议商店等级")?;
         Ok(Self {
             multi: mode_id.starts_with("mode_multi_"),
             data,
@@ -2180,8 +2136,7 @@ impl<'a> Shop<'a> {
 
     fn level(&self, level: i32) -> Result<&Value, RuleError> {
         self.levels
-            .get(&level.to_string())
-            .ok_or_else(|| RuleError::bad_request("卫戍协议商店等级不可用"))
+            .get(&level.to_string()).or_bad_request("卫戍协议商店等级不可用")
     }
 
     fn normal_id<'b>(&'b self, id: &'b str) -> &'b str {
@@ -2201,8 +2156,7 @@ impl<'a> Shop<'a> {
                 prices
                     .iter()
                     .find(|entry| entry["isGolden"].as_bool() == golden)
-            })
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议干员商品价格"))
+            }).or_internal("缺少卫戍协议干员商品价格")
     }
 
     fn characters(&self, level: i32, exact: bool) -> Result<Vec<ShopGood>, RuleError> {
@@ -2305,9 +2259,7 @@ fn offer(id: &str, row: &Value, chess_type: u8, price: i32) -> Result<ShopGood, 
 }
 
 fn object(value: &Value) -> Result<&Map<String, Value>, RuleError> {
-    value
-        .as_object()
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议商店或棋池目录"))
+    value.as_object().or_internal("缺少卫戍协议商店或棋池目录")
 }
 
 fn merge_material_count(row: &Value) -> Result<usize, RuleError> {

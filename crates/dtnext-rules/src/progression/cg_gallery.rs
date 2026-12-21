@@ -29,12 +29,8 @@ pub fn add_cg_collection(
     cg_id: &str,
 ) -> Result<Vec<String>, RuleError> {
     let cg_id = cg_id.trim();
-    if cg_id.is_empty() {
-        return Err(RuleError::bad_request("缺少 CG id"));
-    }
-    if package.record(CG_TABLE, CG_CONTAINER, cg_id).is_none() {
-        return Err(RuleError::bad_request("未知 CG"));
-    }
+    RuleError::reject_if(cg_id.is_empty(), "缺少 CG id")?;
+    RuleError::reject_if(package.record(CG_TABLE, CG_CONTAINER, cg_id).is_none(), "未知 CG")?;
     let mut list = cg_collection(state);
     if !list.iter().any(|id| id == cg_id) {
         list.push(cg_id.to_string());
@@ -48,9 +44,7 @@ pub fn remove_cg_collection(
     cg_id: &str,
 ) -> Result<Vec<String>, RuleError> {
     let cg_id = cg_id.trim();
-    if cg_id.is_empty() {
-        return Err(RuleError::bad_request("缺少 CG id"));
-    }
+    RuleError::reject_if(cg_id.is_empty(), "缺少 CG id")?;
     let mut list = cg_collection(state);
     if let Some(index) = list.iter().position(|id| id == cg_id) {
         list.remove(index);

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
 use dtnext_rules_core::random::seeded_stage_drop;
@@ -113,7 +113,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 }
 
 pub(crate) fn add_points(state: &mut PlayerState, id: &str, amount: i64) -> Result<(), RuleError> {
-    let token = token_id(id).ok_or_else(|| RuleError::internal("未知的喧闹法则期次"))?;
+    let token = token_id(id).or_internal("未知的喧闹法则期次")?;
     init_points(state, id, token)?;
     let path = ["activity", KIND, id, MILESTONE, "points", token];
     let total = state.get_i64(&path).unwrap_or(0).saturating_add(amount);
@@ -131,26 +131,20 @@ pub fn claim_milestone(
     if edition_at(package, now, true) != Some(id) || !accessible(state) {
         return Err(RuleError::bad_request("喧闹法则尚未解锁或领奖已结束"));
     }
-    let detail = detail(package, id).ok_or_else(|| RuleError::internal("缺少喧闹法则活动配置"))?;
+    let detail = detail(package, id).or_internal("缺少喧闹法则活动配置")?;
     let token = detail
         .str("MileStoneTokenId")
-        .filter(|token| Some(*token) == token_id(id))
-        .ok_or_else(|| RuleError::internal("缺少终极企鹅勋章配置"))?;
-    let milestones = detail
-        .list("MileStoneInfo")
-        .ok_or_else(|| RuleError::internal("缺少喧闹法则里程碑配置"))?;
+        .filter(|token| Some(*token) == token_id(id)).or_internal("缺少终极企鹅勋章配置")?;
+    let milestones = detail.list("MileStoneInfo").or_internal("缺少喧闹法则里程碑配置")?;
     let milestone = (0..milestones.len())
         .filter_map(|index| milestones.table(index))
-        .find(|row| row.str("MileStoneId") == Some(reward_id))
-        .ok_or_else(|| RuleError::bad_request("未知的喧闹法则里程碑"))?;
+        .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的喧闹法则里程碑")?;
     let mark = ["activity", KIND, id, MILESTONE, "got", reward_id];
     if state.contains(&mark) {
         return Ok(Vec::new());
     }
     let target = milestone
-        .i64("TokenNum")
-        .filter(|&count| count > 0)
-        .ok_or_else(|| RuleError::internal("缺少喧闹法则里程碑目标"))?;
+        .i64("TokenNum").filter(|&count| count > 0).or_internal("缺少喧闹法则里程碑目标")?;
     if state
         .get_i64(&["activity", KIND, id, MILESTONE, "points", token])
         .unwrap_or(0)
@@ -161,8 +155,7 @@ pub fn claim_milestone(
     let reward = milestone
         .table("NormalItem")
         .map(|row| RewardBundle::from_record(package, row))
-        .filter(|reward| !reward.id.is_empty() && reward.count > 0)
-        .ok_or_else(|| RuleError::internal("缺少喧闹法则里程碑奖励"))?;
+        .filter(|reward| !reward.id.is_empty() && reward.count > 0).or_internal("缺少喧闹法则里程碑奖励")?;
     let rewards = if id == RERUN && reward.item_type == "FURN" {
         replicate_furniture(state, package, id, &reward)?
     } else {

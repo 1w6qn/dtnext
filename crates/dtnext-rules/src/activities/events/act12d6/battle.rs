@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_rules_core::character::char_profession;
@@ -51,15 +52,11 @@ pub(super) fn start(
     {
         return Err(RuleError::bad_request("作战与当前灰蕈迷境节点不匹配"));
     }
-    let slots = squad["slots"]
-        .as_array()
-        .ok_or_else(|| RuleError::bad_request("灰蕈迷境编队缺少干员列表"))?;
+    let slots = squad["slots"].as_array().or_bad_request("灰蕈迷境编队缺少干员列表")?;
     let mut selected = BTreeSet::new();
     let mut professions = BTreeMap::new();
     for slot in slots.iter().filter(|slot| !slot.is_null()) {
-        let inst = slot["charInstId"]
-            .as_i64()
-            .ok_or_else(|| RuleError::bad_request("灰蕈迷境编队干员编号无效"))?;
+        let inst = slot["charInstId"].as_i64().or_bad_request("灰蕈迷境编队干员编号无效")?;
         if inst <= 0 {
             continue;
         }
@@ -70,8 +67,7 @@ pub(super) fn start(
         }
         let profession = operator["charId"]
             .as_str()
-            .and_then(|id| char_profession(package, id))
-            .ok_or_else(|| RuleError::internal("灰蕈迷境编队干员缺少职业数据"))?;
+            .and_then(|id| char_profession(package, id)).or_internal("灰蕈迷境编队干员缺少职业数据")?;
         *professions.entry(profession).or_insert(0) += 1;
     }
     if selected.is_empty()
@@ -134,17 +130,12 @@ pub(super) fn end(
     let active = run
         .meta
         .battle
-        .take()
-        .ok_or_else(|| RuleError::bad_request("缺少灰蕈迷境作战凭证"))?;
+        .take().or_bad_request("缺少灰蕈迷境作战凭证")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(data, active.login_time)
         .map_err(|_| RuleError::bad_request("灰蕈迷境战报解码失败"))?;
-    if report["battleId"] != active.id {
-        return Err(RuleError::bad_request("战报与当前灰蕈迷境作战不匹配"));
-    }
+    RuleError::reject_if(report["battleId"] != active.id, "战报与当前灰蕈迷境作战不匹配")?;
     let outcome = report["completeState"]
-        .as_i64()
-        .filter(|&value| (0..=3).contains(&value))
-        .ok_or_else(|| RuleError::bad_request("灰蕈迷境战报缺少作战结果"))?;
+        .as_i64().filter(|&value| (0..=3).contains(&value)).or_bad_request("灰蕈迷境战报缺少作战结果")?;
     let stats = &report["battleData"]["stats"];
     let won = outcome >= 2 && report["giveUp"] != true && report["interrupt"] != true;
     let left =

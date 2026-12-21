@@ -13,7 +13,7 @@ use crate::calendar::civil_from_days;
 use crate::shop::{bought_count, good_window_open, skin_exists, store_key, ShopListKind, ShopTables};
 use super::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 mod purchase;
 mod transaction;
@@ -515,9 +515,7 @@ fn buy_store_good(
         }
         if let Some(progress_good_id) = field_str(&good, "progressGoodId") {
             if !progress_good_id.is_empty() {
-                if count != 1 {
-                    return Err(RuleError::bad_request("阶梯商品一次只能购买一档"));
-                }
+                RuleError::reject_if(count != 1, "阶梯商品一次只能购买一档")?;
                 return buy_progress_tier(state, package, now, table, kind, progress_good_id);
             }
         }
@@ -528,7 +526,7 @@ fn buy_store_good(
             return Ok(BuyOutcome::rejected());
         }
         let price =
-            field_i64(&good, "price").ok_or_else(|| RuleError::internal("商品缺少价格"))?;
+            field_i64(&good, "price").or_internal("商品缺少价格")?;
         let avail = field_i64(&good, "availCount").unwrap_or(-1);
         let currency = match kind {
             ShopListKind::High => Currency::item("4004", Some("HGG_SHD")),
@@ -595,8 +593,7 @@ fn buy_store_good(
         return Ok(BuyOutcome::rejected());
     };
     if kind == ShopListKind::Low {
-        let group_id = field_str(&good, "groupId")
-            .ok_or_else(|| RuleError::internal("资质凭证商品缺少分组"))?;
+        let group_id = field_str(&good, "groupId").or_internal("资质凭证商品缺少分组")?;
         let threshold = table
             .get("groupsInfo")
             .and_then(Value::as_array)
@@ -604,9 +601,7 @@ fn buy_store_good(
                 groups
                     .iter()
                     .find(|group| field_str(group, "groupId") == Some(group_id))
-            })
-            .and_then(|group| field_i64(group, "lggThreshold"))
-            .ok_or_else(|| RuleError::internal("资质凭证分组缺少消费门槛"))?;
+            }).and_then(|group| field_i64(group, "lggThreshold")).or_internal("资质凭证分组缺少消费门槛")?;
         if state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) < threshold {
             return Ok(BuyOutcome::rejected());
         }
@@ -671,8 +666,7 @@ fn buy_store_good(
         let previous = state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0);
         let total = previous
             .checked_add(checked_product(price, count)?)
-            .filter(|value| *value <= i64::from(i32::MAX))
-            .ok_or_else(|| RuleError::internal("资质凭证累计消费超出 Int32"))?;
+            .filter(|value| *value <= i64::from(i32::MAX)).or_internal("资质凭证累计消费超出 Int32")?;
         state.set_i64(&["shop", "LS", "lggCostTotal"], total)?;
         if let Some(group) =
             table
@@ -764,7 +758,7 @@ fn grant_single_shop_reward(
             state, package, voucher, now, &[reward],
         )?));
     }
-    let package = package.ok_or_else(|| RuleError::internal("missing shop character content"))?;
+    let package = package.or_internal("missing shop character content")?;
     if !(1..=8).contains(&reward.count)
         || package.record(CHAR_TABLE, CHAR_CONTAINER, &reward.id).is_none()
     {
@@ -915,7 +909,7 @@ fn buy_progress_tier(
     if bought_times > 0 {
         return Ok(BuyOutcome::rejected());
     }
-    let price = field_i64(tier, "price").ok_or_else(|| RuleError::internal("阶梯商品缺少价格"))?;
+    let price = field_i64(tier, "price").or_internal("阶梯商品缺少价格")?;
     let currency = match kind {
         ShopListKind::High => Currency::item("4004", Some("HGG_SHD")),
         _ => Currency::item("classic_normal_ticket", Some("CLASSIC_SHD")),
@@ -1036,9 +1030,7 @@ fn furniture_price(good: &Value, cost_type: Option<&str>) -> Result<(Currency, i
             ))
         }
     };
-    let price = field_i64(good, key)
-        .filter(|price| *price > 0)
-        .ok_or_else(|| RuleError::bad_request("商品不支持该支付方式"))?;
+    let price = field_i64(good, key).filter(|price| *price > 0).or_bad_request("商品不支持该支付方式")?;
     Ok((currency, price))
 }
 
@@ -1060,8 +1052,7 @@ fn buy_furni_good(
         return Ok(BuyOutcome::rejected());
     }
     let furni_id = field_str(&good, "furniId")
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?;
+        .filter(|id| !id.is_empty()).or_internal("家具商品缺少家具定义")?;
     let (currency, price) = furniture_price(&good, cost_type)?;
     let Some(outcome) = settle_flat_good(
         state,
@@ -1114,9 +1105,7 @@ fn buy_furni_group(
     };
     let mut counts = std::collections::BTreeMap::<String, i64>::new();
     for entry in goods {
-        let id = field_str(entry, "id")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("家具商品编号无效"))?;
+        let id = field_str(entry, "id").filter(|id| !id.is_empty()).or_bad_request("家具商品编号无效")?;
         if !members
             .iter()
             .any(|member| field_str(member, "goodId") == Some(id))
@@ -1126,10 +1115,7 @@ fn buy_furni_group(
         let count = positive_count(field_i64(entry, "count").unwrap_or(0))?;
         let total = counts
             .get(id)
-            .copied()
-            .unwrap_or(0)
-            .checked_add(count)
-            .ok_or_else(|| RuleError::bad_request("家具数量溢出"))?;
+            .copied().unwrap_or(0).checked_add(count).or_bad_request("家具数量溢出")?;
         positive_count(total)?;
         counts.insert(id.to_string(), total);
     }
@@ -1152,14 +1138,12 @@ fn buy_furni_group(
             return Ok(BuyOutcome::rejected());
         }
         let furni = field_str(&good, "furniId")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?
+            .filter(|id| !id.is_empty()).or_internal("家具商品缺少家具定义")?
             .to_string();
         let (pay, price) = furniture_price(&good, cost_type)?;
         currency = Some(pay);
         total = total
-            .checked_add(checked_product(price, count)?)
-            .ok_or_else(|| RuleError::bad_request("家具购买总额溢出"))?;
+            .checked_add(checked_product(price, count)?).or_bad_request("家具购买总额溢出")?;
         plan.push((id, furni, count));
     }
     if !charge(
@@ -1204,7 +1188,7 @@ fn buy_skin_good(
         return Ok(BuyOutcome::rejected());
     };
     let price =
-        field_i64(&good, "price").ok_or_else(|| RuleError::internal("皮肤商品缺少价格"))?;
+        field_i64(&good, "price").or_internal("皮肤商品缺少价格")?;
     if price <= 0 {
         return Err(RuleError::internal("皮肤商品价格无效"));
     }
@@ -1523,9 +1507,7 @@ pub fn decompose_potential_item(
         let Some(converters) = potential_converters(package, classic) else {
             return Ok(BuyOutcome::rejected());
         };
-        if char_inst_ids.is_empty() {
-            return Err(RuleError::bad_request("未指定要分解的干员信物"));
-        }
+        RuleError::reject_if(char_inst_ids.is_empty(), "未指定要分解的干员信物")?;
         let mut seen: Vec<String> = Vec::new();
         let mut costs: Vec<(String, i64)> = Vec::new();
         let mut rewards: Vec<RewardBundle> = Vec::new();
@@ -1538,9 +1520,7 @@ pub fn decompose_potential_item(
                 continue;
             };
             let max_potential = char
-                .i64("MaxPotentialLevel")
-                .filter(|maximum| *maximum > 0)
-                .ok_or_else(|| RuleError::internal("干员潜能配置缺失"))?;
+                .i64("MaxPotentialLevel").filter(|maximum| *maximum > 0).or_internal("干员潜能配置缺失")?;
             if state
                 .get_i64(&["troop", "chars", inst_id.as_str(), "potentialRank"])
                 .unwrap_or(0)
@@ -1710,7 +1690,5 @@ fn checked_product(price: i64, count: i64) -> Result<i64, RuleError> {
     if price < 0 || count <= 0 {
         return Err(RuleError::internal("商品价格或数量无效"));
     }
-    price
-        .checked_mul(count)
-        .ok_or_else(|| RuleError::bad_request("购买总额溢出"))
+    price.checked_mul(count).or_bad_request("购买总额溢出")
 }

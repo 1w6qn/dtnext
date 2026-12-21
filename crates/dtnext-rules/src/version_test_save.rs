@@ -9,7 +9,7 @@ use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod activity_completion;
 mod advanced_completion;
@@ -138,9 +138,7 @@ fn profile(
 }
 
 fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, RuleError> {
-    let mut keys = package
-        .keys(CHARACTER_TABLE, CHARS_CONTAINER)
-        .ok_or_else(|| RuleError::internal("测试账号缺少干员表索引"))?;
+    let mut keys = package.keys(CHARACTER_TABLE, CHARS_CONTAINER).or_internal("测试账号缺少干员表索引")?;
     keys.sort();
     let mut modules = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut module_ids = package
@@ -274,7 +272,7 @@ pub fn save_template_with_shop_tables(
             state
         }
         SaveTemplate::Maxed => maxed_seed(package
-            .ok_or_else(|| RuleError::bad_request("Maxed template requires a content package"))?, shop, event_shop, now)?,
+            .or_bad_request("Maxed template requires a content package")?, shop, event_shop, now)?,
     };
     crate::story_review::ensure_initialized(&mut state)?;
     Ok(state)
@@ -297,14 +295,10 @@ fn maxed_seed(
     let secretary = if dex.contains_key("char_002_amiya") {
         "char_002_amiya"
     } else {
-        dex.keys()
-            .next()
-            .ok_or_else(|| RuleError::internal("测试账号没有可获取干员"))?
+        dex.keys().next().or_internal("测试账号没有可获取干员")?
     };
     let mut inventory = Map::new();
-    let keys = package
-        .keys(ITEM_TABLE, ITEMS_CONTAINER)
-        .ok_or_else(|| RuleError::internal("测试账号缺少道具表索引"))?;
+    let keys = package.keys(ITEM_TABLE, ITEMS_CONTAINER).or_internal("测试账号缺少道具表索引")?;
     for id in keys {
         if matches!(
             dtnext_rules_core::item::item_type_name(package, &id).as_deref(),
@@ -321,8 +315,7 @@ fn maxed_seed(
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|record| record.list(PLAYER_AP_MAP))
         .and_then(|map| Some((map.len(), map.i64(map.len().checked_sub(1)?)?)))
-        .filter(|(_, ap)| *ap > 0)
-        .ok_or_else(|| RuleError::internal("Content does not define the maximum level and AP"))?;
+        .filter(|(_, ap)| *ap > 0).or_internal("Content does not define the maximum level and AP")?;
     let mut seed = PlayerState::default_minimal();
     let mut save: Value = dtnext_json::from_slice(&seed.to_bytes())
         .map_err(|err| RuleError::internal(err.to_string()))?;

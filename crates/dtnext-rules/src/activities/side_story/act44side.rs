@@ -129,12 +129,8 @@ pub fn apply(
     action: Action,
 ) -> Result<(), RuleError> {
     let activity = content::load(package, activity_id)?;
-    if !activity.window.allows(ActivityPeriod::Play, now) {
-        return Err(RuleError::bad_request("相谈室当前未营业"));
-    }
-    if !passed(state, MAIN_ENTRY) {
-        return Err(RuleError::bad_request("请先通关主线 1-10"));
-    }
+    RuleError::reject_if(!activity.window.allows(ActivityPeriod::Play, now), "相谈室当前未营业")?;
+    RuleError::reject_if(!passed(state, MAIN_ENTRY), "请先通关主线 1-10")?;
     initialize(state, activity_id, &activity, true)?;
     if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
         return Err(RuleError::bad_request("请先通关 AT-TR-1"));
@@ -228,9 +224,7 @@ fn seed(state: &mut PlayerState, activity_id: &str, day: i64, now: i64) -> u64 {
 
 fn spend_rumors(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<(), RuleError> {
     let tokens = currency_count(state, id, &activity.token_id, "informantPt");
-    if tokens < activity.token_cost {
-        return Err(RuleError::bad_request("闲言碎语不足"));
-    }
+    RuleError::reject_if(tokens < activity.token_cost, "闲言碎语不足")?;
     let remaining = tokens - activity.token_cost;
     state.set_i64(&["activity", TYPE, id, "informantPt"], remaining)?;
     state.inventory_set(&activity.token_id, remaining)?;

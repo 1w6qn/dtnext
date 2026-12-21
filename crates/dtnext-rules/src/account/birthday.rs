@@ -15,9 +15,7 @@ pub(crate) fn valid_birthday(month: i64, day: i64) -> bool {
 }
 
 pub fn bind_birthday(state: &mut PlayerState, month: i64, day: i64) -> Result<bool, RuleError> {
-    if !valid_birthday(month, day) {
-        return Err(RuleError::bad_request("无效的生日日期"));
-    }
+    RuleError::reject_if(!valid_birthday(month, day), "无效的生日日期")?;
 
     let old_month = state.get_i64(&["status", "birthday", "month"]);
     let old_day = state.get_i64(&["status", "birthday", "day"]);

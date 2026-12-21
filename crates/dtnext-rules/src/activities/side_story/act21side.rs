@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
@@ -229,8 +229,7 @@ fn sync_map(
     let total = if mode == ORIGINAL {
         let start = package
             .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)
-            .and_then(|row| row.i64("StartTime"))
-            .ok_or_else(|| RuleError::internal("缺少叙拉古人首开时间"))?;
+            .and_then(|row| row.i64("StartTime")).or_internal("缺少叙拉古人首开时间")?;
         let days = crate::reset::game_day_key(now) - crate::reset::game_day_key(start) + 1;
         days.saturating_mul(data.opera_daily_num).clamp(0, maximum)
     } else {
@@ -302,8 +301,7 @@ fn actionable_task<'a>(
 ) -> Result<(&'a Task<'a>, &'a Ring<'a>, i64), RuleError> {
     let task = data
         .tasks
-        .get(id)
-        .ok_or_else(|| RuleError::bad_request("未知个人事项"))?;
+        .get(id).or_bad_request("未知个人事项")?;
     let ring = &data.rings[task.ring];
     let status = task_status(state, ring.card, task.ring, id);
     if status != DONE
@@ -344,8 +342,7 @@ pub fn execute(
     command: Command,
 ) -> Result<Vec<Value>, RuleError> {
     let mode = context(state, package, now)
-        .filter(|mode| *mode == group_id)
-        .ok_or_else(|| RuleError::bad_request("叙拉古人尚未开放"))?;
+        .filter(|mode| *mode == group_id).or_bad_request("叙拉古人尚未开放")?;
     if mode != RETRO
         && edition_at(package, now, false).is_none()
         && !matches!(&command, Command::TaskRingGainReward { .. })
@@ -383,7 +380,7 @@ pub fn execute(
                 .options
                 .get(option_id.as_str())
                 .filter(|option| is_task_script(script, option.script))
-                .ok_or_else(|| RuleError::bad_request("该事项没有这个选项"))?;
+                .or_bad_request("该事项没有这个选项")?;
             let path = task_path(ring.card, task.ring, &task_id, "option");
             let mut options = state
                 .get(&path)
@@ -432,9 +429,7 @@ pub fn execute(
                             !selected.leave && selected.script == option.script
                         })
                     });
-                    if !chosen {
-                        return Err(RuleError::bad_request("对话尚未完成"));
-                    }
+                    RuleError::reject_if(!chosen, "对话尚未完成")?;
                 }
                 state.set_i64(&task_path(ring.card, task.ring, &task_id, "state"), DONE)?;
             }
@@ -450,16 +445,13 @@ pub fn execute(
             let item = data
                 .item_cards
                 .get(item_card_id.as_str())
-                .filter(|item| is_task_script(script, item.script))
-                .ok_or_else(|| RuleError::bad_request("该事项没有这张道具卡"))?;
+                .filter(|item| is_task_script(script, item.script)).or_bad_request("该事项没有这张道具卡")?;
             let options = state.get(&task_path(ring.card, task.ring, &task_id, "option"));
             let choices = options
                 .as_ref()
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice);
-            if !script_reached(&data, script, item.script, choices) {
-                return Err(RuleError::bad_request("尚未进入该对话分支"));
-            }
+            RuleError::reject_if(!script_reached(&data, script, item.script, choices), "尚未进入该对话分支")?;
             let path = [MAP, "card", ring.card, "item", &item_card_id];
             if state.get_i64(&path).unwrap_or(0) == 0 {
                 state.set_i64(&path, 1)?;
@@ -472,8 +464,7 @@ pub fn execute(
             let comment = data
                 .comments
                 .get(comment_id.as_str())
-                .filter(|row| row.opera == opera_id)
-                .ok_or_else(|| RuleError::bad_request("剧目没有这条评论"))?;
+                .filter(|row| row.opera == opera_id).or_bad_request("剧目没有这条评论")?;
             if state.get_i64(&[MAP, "opera", "release", &opera_id]) != Some(1) {
                 return Err(RuleError::bad_request("该剧目尚未上映"));
             }
@@ -483,17 +474,14 @@ pub fn execute(
                     .object_keys(&[MAP, "opera", "like"])
                     .map_or(0, |keys| keys.len()) as i64;
                 let total = state.get_i64(&[MAP, "opera", "total"]).unwrap_or(0);
-                if used >= total {
-                    return Err(RuleError::bad_request("今日无可用点赞次数"));
-                }
+                RuleError::reject_if(used >= total, "今日无可用点赞次数")?;
                 state.set_value(&path, json!(opera_id))?;
             }
         }
         Command::TaskRingGainReward { task_ring_id } => {
             let ring = data
                 .rings
-                .get(task_ring_id.as_str())
-                .ok_or_else(|| RuleError::bad_request("未知待办事项"))?;
+                .get(task_ring_id.as_str()).or_bad_request("未知待办事项")?;
             match ring_status(state, ring.card, &task_ring_id) {
                 CLAIMED => return Ok(items),
                 DONE => (),

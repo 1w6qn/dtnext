@@ -7,7 +7,7 @@ use super::{
     SECRET_SHOP, SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
 };
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::{Package, Record};
 use serde_json::{json, Map, Value};
 
@@ -141,9 +141,7 @@ pub fn generate_rogue6_floor(
     {
         return Err(RuleError::bad_request("黑流树海当前线路没有第 VI 层"));
     }
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, "rogue_6")
-        .ok_or_else(|| RuleError::bad_request("黑流树海主题缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6").or_bad_request("黑流树海主题缺失")?;
     let default = FloorConfig::default();
     let rules = config
         .and_then(|config| config.floor(floor))

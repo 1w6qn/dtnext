@@ -10,7 +10,7 @@ use super::super::{
     RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, item_pool, pick_n, relic_buffs,
     rng_below, rng_chance, seed,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
 use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
@@ -239,7 +239,7 @@ pub(in crate::rlv2) fn tactical_shop_ticket(detail: &Record<'_>, pool: &str) -> 
         return None;
     }
     let id = format!("rogue_6_recruit_ticket_double_{group}");
-    super::super::scrap::row(detail, "RecruitTickets", &id)?;
+    detail.dict_record("RecruitTickets", &id)?;
     Some(id)
 }
 
@@ -464,8 +464,7 @@ pub(in crate::rlv2) fn on_enter_floor(
     }
     let key = zone.to_string();
     let projected = current["map"]["zones"][&key]["id"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("黑流树海分队进层时缺少区域 ID"))?;
+        .as_str().or_internal("黑流树海分队进层时缺少区域 ID")?;
     let zone_id = if recalled && projected == "zone_4" {
         "zone_4_1"
     } else {
@@ -490,11 +489,9 @@ pub(in crate::rlv2) fn on_enter_floor(
             .unwrap_or_default();
         let first = super::super::recruit::next_troop_inst(state, &next)?;
         for (offset, id) in ids.iter().enumerate() {
-            let inst = first
-                .checked_add(offset as i64)
-                .ok_or_else(|| RuleError::internal("对局干员实例编号已耗尽"))?;
+            let inst = first.checked_add(offset as i64).or_internal("对局干员实例编号已耗尽")?;
             let character = super::super::mercenary::character(pkg, id, inst)
-                .ok_or_else(|| RuleError::internal("黑流树海应急干员定义缺失"))?;
+                .or_internal("黑流树海应急干员定义缺失")?;
             next.insert(inst.to_string(), character);
         }
         chars = Some(next);

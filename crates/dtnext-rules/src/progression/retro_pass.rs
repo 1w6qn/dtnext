@@ -9,7 +9,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::act9d0::{self, retro_pass::HISTORY};
-use crate::{GrantedItem, RewardBundle, RuleError};
+use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 /// 有效权限需有逐关首通来源记录，发奖与消费权限在同一候选状态完成。
 pub fn retro_pass_reward(
@@ -29,15 +29,11 @@ pub fn retro_pass_reward(
     }
     let value: serde_json::Value = dtnext_json::from_slice(&bytes)
         .map_err(|_| RuleError::internal("retro partition JSON is malformed"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| RuleError::internal("retro partition root must be an object"))?;
+    let object = value.as_object().or_internal("retro partition root must be an object")?;
     let Some(permissions) = object.get("rewardPerm") else {
         return Ok(Vec::new());
     };
-    let permissions = permissions
-        .as_array()
-        .ok_or_else(|| RuleError::internal("retro.rewardPerm must be a string array"))?;
+    let permissions = permissions.as_array().or_internal("retro.rewardPerm must be a string array")?;
     if permissions.iter().any(|value| !value.is_string()) {
         return Err(RuleError::internal(
             "retro.rewardPerm must contain only strings",

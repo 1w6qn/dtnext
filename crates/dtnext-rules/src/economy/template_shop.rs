@@ -34,7 +34,7 @@ use serde_json::{json, Map, Value};
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
-use crate::{ConfigBlobs, PlayerEdit, RuleError};
+use crate::{ConfigBlobs, PlayerEdit, RuleError, RuleOptionExt};
 
 mod casimir;
 
@@ -216,9 +216,7 @@ impl TemplateShopTables {
     pub fn get_good_list(&self, shop_id: &str, now: i64) -> Result<GoodListOutcome, RuleError> {
         let mut data = self
             .shops
-            .get(shop_id)
-            .cloned()
-            .ok_or_else(|| RuleError::bad_request("未知模板商店"))?;
+            .get(shop_id).cloned().or_bad_request("未知模板商店")?;
         // 原生用此值显示下一次扩充倒计时；没有未来分组时与已抓取响应一样为 -1。
         let next_sync_time = data
             .get("shopGroup")
@@ -608,9 +606,7 @@ impl TemplateShopTables {
             mirrors = coin_mirrors(state, package, shop_id, now);
             let coin = entry
                 .get("coin")
-                .and_then(Value::as_i64)
-                .filter(|coin| *coin >= 0)
-                .ok_or_else(|| RuleError::internal("模板商店余额无效"))?;
+                .and_then(Value::as_i64).filter(|coin| *coin >= 0).or_internal("模板商店余额无效")?;
             for path in &mirrors {
                 let path: Vec<&str> = path.iter().map(String::as_str).collect();
                 if state.get_i64(&path) != Some(coin) {
@@ -633,14 +629,12 @@ impl TemplateShopTables {
                 let progress_id = good
                     .get("progressGoodId")
                     .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| RuleError::internal("模板商店阶梯 id 缺失"))?;
+                    .filter(|id| !id.is_empty()).or_internal("模板商店阶梯 id 缺失")?;
                 let tiers = group
                     .get("progressGoods")
                     .and_then(|map| map.get(progress_id))
                     .and_then(Value::as_array)
-                    .filter(|tiers| !tiers.is_empty())
-                    .ok_or_else(|| RuleError::internal("模板商店阶梯定义缺失"))?;
+                    .filter(|tiers| !tiers.is_empty()).or_internal("模板商店阶梯定义缺失")?;
                 if entry
                     .get("progressInfo")
                     .and_then(|map| map.get(progress_id))
@@ -674,7 +668,7 @@ impl TemplateShopTables {
                         .get("order")
                         .and_then(Value::as_i64)
                         .filter(|order| (1..=i64::from(i32::MAX)).contains(order))
-                        .ok_or_else(|| RuleError::internal("模板商店阶梯顺序无效"))?;
+                        .or_internal("模板商店阶梯顺序无效")?;
                     if !orders.insert(order) {
                         return Err(RuleError::internal("模板商店阶梯顺序重复"));
                     }
@@ -724,9 +718,7 @@ impl TemplateShopTables {
                     return Err(purchase_rejected());
                 };
                 let avail = good
-                    .get("availCount")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| RuleError::internal("模板商店限购配置缺失"))?;
+                    .get("availCount").and_then(Value::as_i64).or_internal("模板商店限购配置缺失")?;
                 if avail > 0 && total > avail {
                     return Err(purchase_rejected());
                 }
@@ -734,8 +726,7 @@ impl TemplateShopTables {
                     return Err(purchase_rejected());
                 };
                 let mut reward = item_bundle(
-                    good.get("item")
-                        .ok_or_else(|| RuleError::internal("模板商店奖励缺失"))?,
+                    good.get("item").or_internal("模板商店奖励缺失")?,
                 )?;
                 if mainss_rewards
                     .as_ref()
@@ -822,7 +813,7 @@ impl TemplateShopTables {
                 ))
             {
                 let package =
-                    package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
+                    package.or_internal("复刻商店家具需要内容包")?;
                 rewards = match shop_id {
                     _ if firework_edition == Some(crate::act38side::RERUN) => {
                         dtnext_rules_core::reward::replicate_furniture(
@@ -897,7 +888,7 @@ impl TemplateShopTables {
         )?;
         if shop_id == deepsea::REISSUE && rewards.iter().any(|reward| reward.item_type == "FURN") {
             let package =
-                package.ok_or_else(|| RuleError::internal("苦鳞酒馆的复刻家具需要内容包"))?;
+                package.or_internal("苦鳞酒馆的复刻家具需要内容包")?;
             rewards = rewards
                 .iter()
                 .flat_map(|reward| {
@@ -985,8 +976,7 @@ impl TemplateShopTables {
             .shops
             .get(ACT12_ORIGINAL_SHOP_ID)
             .and_then(|shop| shop.get("shopGroup"))
-            .and_then(Value::as_object)
-            .ok_or_else(|| RuleError::internal("多索雷斯假日原版商店目录缺失"))?;
+            .and_then(Value::as_object).or_internal("多索雷斯假日原版商店目录缺失")?;
         let original = groups
             .values()
             .filter_map(|group| group.get("shopGood").and_then(Value::as_object))
@@ -1010,31 +1000,25 @@ impl TemplateShopTables {
         }
 
         let package =
-            package.ok_or_else(|| RuleError::internal("多索雷斯复刻家具兑换需要内容包"))?;
-        let entries = replication_entries(package, "act12sre")
-            .ok_or_else(|| RuleError::internal("多索雷斯复刻兑换配置缺失"))?;
+            package.or_internal("多索雷斯复刻家具兑换需要内容包")?;
+        let entries = replication_entries(package, "act12sre").or_internal("多索雷斯复刻兑换配置缺失")?;
         let Some((row, item)) = matching_replication_items(entries, &furniture.id).next() else {
             return Ok(None);
         };
         // 兑换表的家具数量是可转换上限，每件单独使用表中对应的情报凭证数量。
         let max_units = item
-            .i64("Count")
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::internal("多索雷斯复刻家具兑换数量无效"))?;
+            .i64("Count").filter(|count| *count > 0).or_internal("多索雷斯复刻家具兑换数量无效")?;
         let converted = (historical.min(max_units) - rerun_units).clamp(0, amount);
         if converted == 0 {
             return Ok(None);
         }
-        let token = row
-            .table("ReplicateTokenItem")
-            .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置缺失"))?;
-        let mut tokens = replication_voucher(package, token)
-            .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置无效"))?;
+        let token = row.table("ReplicateTokenItem").or_internal("多索雷斯复刻情报凭证配置缺失")?;
+        let mut tokens = replication_voucher(package, token).or_internal("多索雷斯复刻情报凭证配置无效")?;
         tokens.count = tokens
             .count
             .checked_mul(converted)
             .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
-            .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置无效"))?;
+            .or_internal("多索雷斯复刻情报凭证配置无效")?;
         Ok(Some((converted, tokens)))
     }
 }
@@ -1346,9 +1330,7 @@ fn store_progress(entry: &mut Map<String, Value>, progress_id: &str, order: i64,
 fn configured_price(value: &Value) -> Result<i64, RuleError> {
     value
         .get("price")
-        .and_then(Value::as_i64)
-        .filter(|price| *price >= 0)
-        .ok_or_else(|| RuleError::internal("模板商店价格缺失或无效"))
+        .and_then(Value::as_i64).filter(|price| *price >= 0).or_internal("模板商店价格缺失或无效")
 }
 
 /// The local catalog may only extend normal stock with evidence-backed FBO
@@ -1419,20 +1401,15 @@ fn local_act9d0_good_supported(
 
 fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
     let id = item
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::internal("模板商店物品 id 缺失"))?;
+        .get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).or_internal("模板商店物品 id 缺失")?;
     let ty = item
         .get("type")
-        .and_then(Value::as_str)
-        .filter(|ty| !ty.is_empty())
-        .ok_or_else(|| RuleError::internal("模板商店物品类型缺失"))?;
+        .and_then(Value::as_str).filter(|ty| !ty.is_empty()).or_internal("模板商店物品类型缺失")?;
     let count = item
         .get("count")
         .and_then(Value::as_i64)
         .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
-        .ok_or_else(|| RuleError::internal("模板商店物品数量缺失或无效"))?;
+        .or_internal("模板商店物品数量缺失或无效")?;
     Ok(RewardBundle::new(id, count, ty))
 }
 
@@ -1446,7 +1423,7 @@ pub(crate) fn grant_template_rewards(
     for reward in rewards {
         if reward.item_type == "CHAR" {
             let package =
-                package.ok_or_else(|| RuleError::internal("模板商店干员奖励需要内容包"))?;
+                package.or_internal("模板商店干员奖励需要内容包")?;
             if reward.count > 8
                 || package
                     .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)

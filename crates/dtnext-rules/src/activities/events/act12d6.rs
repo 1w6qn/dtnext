@@ -7,7 +7,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod battle;
 mod dungeon;
@@ -144,9 +144,7 @@ impl Run<'_> {
     }
 
     fn require(&self, phase: &str) -> Result<(), RuleError> {
-        if self.phase() != phase {
-            return Err(RuleError::bad_request("当前探险阶段不能执行该操作"));
-        }
+        RuleError::reject_if(self.phase() != phase, "当前探险阶段不能执行该操作")?;
         Ok(())
     }
 
@@ -176,9 +174,7 @@ fn content(package: &Package) -> Result<Arc<Value>, RuleError> {
     }
     let bytes = package
         .tables
-        .get("roguelike_table")
-        .and_then(|table| table.json())
-        .ok_or_else(|| RuleError::internal("缺少 roguelike_table"))?;
+        .get("roguelike_table").and_then(|table| table.json()).or_internal("缺少 roguelike_table")?;
     let table: Value = dtnext_json::from_slice(bytes)
         .map_err(|err| RuleError::internal(format!("读取 roguelike_table：{err}")))?;
     for field in [
@@ -277,9 +273,7 @@ pub fn execute(
     command: Command,
     nonce: &str,
 ) -> Result<Value, RuleError> {
-    if activity_id != ID || !progress::rewarding(package, now) {
-        return Err(RuleError::bad_request("灰蕈迷境活动未开放"));
-    }
+    RuleError::reject_if(activity_id != ID || !progress::rewarding(package, now), "灰蕈迷境活动未开放")?;
     progress::refresh(state, package, now)?;
     match command {
         Command::Claim { milestone_id } => {

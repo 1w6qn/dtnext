@@ -16,9 +16,8 @@ const REAL_CONTESTANTS: usize = 4;
 const CANDIDATE_PROBES: usize = 12;
 
 crate::bindings::player_commands! {
-    battle_car(req: request::CarConfirmRequest) => Act20SideCommand::BattleCar { car: req.car };
-    exhibition_car(req: request::ExhibitionCarConfirmRequest) =>
-        Act20SideCommand::ExhibitionCar { activity_id: req.activity_id, car: req.car };
+    battle_car(request::CarConfirmRequest => Act20SideCommand::BattleCar { car });
+    exhibition_car(request::ExhibitionCarConfirmRequest => Act20SideCommand::ExhibitionCar { activity_id, car });
 }
 
 pub(crate) async fn judge(
@@ -52,10 +51,8 @@ pub(crate) async fn pick(
 }
 
 crate::bindings::player_commands! {
-    claim_packs(req: request::ClaimMilestoneAwardRequest) =>
-        Act20SideCommand::ClaimPacks { activity_id: req.activity_id };
-    recycle(req: request::RecycleExtraPartsRequest) =>
-        Act20SideCommand::Recycle { activity_id: req.activity_id };
+    claim_packs(request::ClaimMilestoneAwardRequest => Act20SideCommand::ClaimPacks { activity_id });
+    recycle(request::RecycleExtraPartsRequest => Act20SideCommand::Recycle { activity_id });
     competition_start(req: request::CarCompetitionStartRequest) => Act20SideCommand::CompetitionStart {
         scope: Act20SideScope::Activity(req.activity_id),
         stage_id: req.stage_id,

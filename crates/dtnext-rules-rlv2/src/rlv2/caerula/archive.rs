@@ -42,7 +42,7 @@ fn released(detail: &Record<'_>, row: &Record<'_>, now: i64) -> bool {
 }
 
 fn enroll_time(detail: &Record<'_>, id: &str) -> Option<i64> {
-    scrap::row(detail, "Enrolls", id)?.i64("EnrollTime")
+    detail.dict_record("Enrolls", id)?.i64("EnrollTime")
 }
 
 fn qualify(id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {

@@ -28,6 +28,13 @@ pub enum RuleError {
 }
 
 impl RuleError {
+    pub fn reject_if(condition: bool, message: &str) -> Result<(), Self> {
+        if condition {
+            return Err(Self::bad_request(message));
+        }
+        Ok(())
+    }
+
     pub fn bad_request(msg: impl Into<String>) -> Self {
         Self::BadRequest(msg.into())
     }
@@ -65,6 +72,21 @@ impl std::fmt::Display for RuleError {
 
 impl std::error::Error for RuleError {}
 
+pub trait RuleOptionExt<T> {
+    fn or_bad_request(self, message: &str) -> Result<T, RuleError>;
+    fn or_internal(self, message: &str) -> Result<T, RuleError>;
+}
+
+impl<T> RuleOptionExt<T> for Option<T> {
+    fn or_bad_request(self, message: &str) -> Result<T, RuleError> {
+        self.ok_or_else(|| RuleError::bad_request(message))
+    }
+
+    fn or_internal(self, message: &str) -> Result<T, RuleError> {
+        self.ok_or_else(|| RuleError::internal(message))
+    }
+}
+
 impl From<anyhow::Error> for RuleError {
     fn from(err: anyhow::Error) -> Self {
         Self::Internal(err.to_string())
@@ -78,11 +100,5 @@ impl From<serde_json::Error> for RuleError {
 }
 
 pub fn str_list(record: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
-    let Some(list) = record.list(name) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|i| list.str(i))
-        .map(str::to_string)
-        .collect()
+    dtnext_data::record::strings(record.list(name)).map(str::to_owned).collect()
 }

@@ -18,7 +18,7 @@ use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 const TYPE: &str = "ACT_DP";
@@ -215,9 +215,7 @@ fn formation_size(
         .record(STAGE_TABLE, "Stages", stage_id)
         .is_some_and(|row| row.bool("IsPredefined") == Some(true))
     {
-        if assist.is_some() {
-            return Err(RuleError::bad_request("固定编队关卡不可使用助战"));
-        }
+        RuleError::reject_if(assist.is_some(), "固定编队关卡不可使用助战")?;
         return Ok(0);
     }
     let mut chars = BTreeSet::new();
@@ -229,10 +227,8 @@ fn formation_size(
         let char_id = state
             .get_str(&["troop", "chars", &inst, "charId"])
             .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("逐影编队包含未拥有的干员"))?;
-        if !chars.insert(char_id) {
-            return Err(RuleError::bad_request("逐影编队包含重复干员"));
-        }
+            .or_bad_request("逐影编队包含未拥有的干员")?;
+        RuleError::reject_if(!chars.insert(char_id), "逐影编队包含重复干员")?;
         if let Some(tmpl) = slot.current_tmpl {
             if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
                 || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
@@ -244,9 +240,7 @@ fn formation_size(
     let size = chars.len();
     let minimum = config.i64("FormationLeastNum").unwrap_or(1);
     let maximum = config.i64("FormationMostNum").unwrap_or(0);
-    if !(minimum..=maximum).contains(&(size as i64)) {
-        return Err(RuleError::bad_request("逐影编队人数不符"));
-    }
+    RuleError::reject_if(!(minimum..=maximum).contains(&(size as i64)), "逐影编队人数不符")?;
     Ok(size)
 }
 
@@ -260,11 +254,11 @@ pub fn start(
     let id = stage_activity_id(stage_id);
     let activity = activities(package)
         .find(|activity| id == Some(activity.id) && stage_rank(state, MAIN_ENTRY) >= 2)
-        .ok_or_else(|| RuleError::bad_request("逐影集趣未解锁"))?;
+        .or_bad_request("逐影集趣未解锁")?;
     let config = activity
         .entry("StageAdditionDataMap", stage_id)
         .filter(|_| open_stage(state, package, &activity, stage_id, now).is_some())
-        .ok_or_else(|| RuleError::bad_request("逐影关卡未解锁或尚未开放"))?;
+        .or_bad_request("逐影关卡未解锁或尚未开放")?;
     let assist = request.assist_friend.get("charId").and_then(Value::as_str);
     let formation_size = formation_size(state, package, config, stage_id, request.squad, assist)?;
     let battle = Battle {
@@ -531,8 +525,7 @@ pub fn claim(
 ) -> Result<Claim, RuleError> {
     let activity = activities(package)
         .find(|a| a.id == id && (a.start..=a.reward_end).contains(&now))
-        .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2)
-        .ok_or_else(|| RuleError::bad_request("逐影之礼未开放"))?;
+        .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2).or_bad_request("逐影之礼未开放")?;
     let point = state
         .get_i64(&["activity", TYPE, id, "milestone", "point"])
         .unwrap_or(0);
@@ -549,9 +542,7 @@ pub fn claim(
             .then(|| (row.i64("OrderId").unwrap_or(0), key, row.table("Reward")))
         })
         .collect();
-    if milestone_id.is_some() && available.is_empty() {
-        return Err(RuleError::bad_request("逐影之礼奖励尚未达成"));
-    }
+    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "逐影之礼奖励尚未达成")?;
     available.sort_by_key(|(order, id, _)| (*order, *id));
     let path = ["activity", TYPE, id, "milestone", "got"];
     let mut got: Vec<Value> = state
@@ -564,7 +555,7 @@ pub fn claim(
         if got.iter().any(|value| value.as_str() == Some(key)) {
             continue;
         }
-        let reward = reward.ok_or_else(|| RuleError::internal("逐影之礼缺少奖励配置"))?;
+        let reward = reward.or_internal("逐影之礼缺少奖励配置")?;
         let bundle = RewardBundle::from_record(package, reward);
         if bundle.id.is_empty() || bundle.count <= 0 {
             return Err(RuleError::internal("逐影之礼奖励配置无效"));

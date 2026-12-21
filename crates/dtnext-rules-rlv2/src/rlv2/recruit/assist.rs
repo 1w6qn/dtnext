@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
@@ -393,7 +394,7 @@ fn recruit_assist_char_inner(
         let source = orig["assistSlotIndex"].as_u64()
             .and_then(|slot| orig["assistCharList"].get(slot as usize))
             .filter(|source| source["charId"] == assist_char_id && source["evolvePhase"] == 2)
-            .ok_or_else(|| RuleError::internal("助战进阶快照缺失"))?;
+            .or_internal("助战进阶快照缺失")?;
         let mut upgrade = source.clone();
         upgrade["skin"] = result["skin"].clone();
         upgrade["favorPoint"] = result["favorPoint"].clone();

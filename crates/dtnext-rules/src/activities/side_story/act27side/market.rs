@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{random, RuleError};
+use crate::{random, RuleError, RuleOptionExt};
 
 pub(super) struct Good {
     pub id: String,
@@ -198,14 +198,10 @@ impl Market {
         shop_id: &str,
         seed: u64,
     ) -> Result<(), RuleError> {
-        if self.state != Phase::Purchase {
-            return Err(RuleError::bad_request("当前无法打探进货策略"));
-        }
+        RuleError::reject_if(self.state != Phase::Purchase, "当前无法打探进货策略")?;
         let good = offer
             .goods
-            .into_iter()
-            .find(|good| good.id == good_id)
-            .ok_or_else(|| RuleError::bad_request("当前商品未上市"))?;
+            .into_iter().find(|good| good.id == good_id).or_bad_request("当前商品未上市")?;
         if shop_id == offer.player_shop || !good.shops.iter().any(|shop| shop == shop_id) {
             return Err(RuleError::bad_request("此店未参与该商品的进货"));
         }
@@ -252,9 +248,7 @@ impl Market {
             return Err(RuleError::bad_request("请选择三种商品的进货策略"));
         };
         let strategies = [*drink, *food, *souvenir];
-        if strategies.iter().any(|strategy| !(0..3).contains(strategy)) {
-            return Err(RuleError::bad_request("未知的进货策略"));
-        }
+        RuleError::reject_if(strategies.iter().any(|strategy| !(0..3).contains(strategy)), "未知的进货策略")?;
         let phase = self.state;
         let sale = self.sale_mut(offer)?;
         if matches!(
@@ -268,9 +262,7 @@ impl Market {
         }) {
             return Ok(());
         }
-        if phase != Phase::Purchase {
-            return Err(RuleError::bad_request("当前不是进货阶段"));
-        }
+        RuleError::reject_if(phase != Phase::Purchase, "当前不是进货阶段")?;
 
         let mut purchases = BTreeMap::new();
         for (good, strategy) in offer.goods.into_iter().zip(strategies) {
@@ -305,9 +297,7 @@ impl Market {
     }
 
     pub fn inquire_sell(&mut self, offer: &Offer<'_>, seed: u64) -> Result<(), RuleError> {
-        if self.state != Phase::Sell {
-            return Err(RuleError::bad_request("当前无法打探售价"));
-        }
+        RuleError::reject_if(self.state != Phase::Sell, "当前无法打探售价")?;
         let sale = matching_sale(self.sale.as_mut(), offer)?;
         let good = sale.current_good(offer)?;
         let buyers = sale.buyers(good)?;
@@ -362,9 +352,7 @@ impl Market {
         {
             return Ok(());
         }
-        if self.state != Phase::Sell {
-            return Err(RuleError::bad_request("当前不是售卖阶段"));
-        }
+        RuleError::reject_if(self.state != Phase::Sell, "当前不是售卖阶段")?;
         let good = sale.current_good(offer)?;
         if !good.sell_prices.contains(&price) {
             let previous = sale
@@ -459,9 +447,7 @@ impl Market {
         if self.state == Phase::AfterSettle {
             return Ok(None);
         }
-        if self.state != Phase::BeforeSettle {
-            return Err(RuleError::bad_request("请先售卖三种商品"));
-        }
+        RuleError::reject_if(self.state != Phase::BeforeSettle, "请先售卖三种商品")?;
         let sale = self
             .sale
             .as_ref()
@@ -601,9 +587,7 @@ impl Quotes {
 
 impl Inquiries {
     fn spend(&mut self) -> Result<(), RuleError> {
-        if self.cur <= 0 {
-            return Err(RuleError::bad_request("今日打探次数已用尽"));
-        }
+        RuleError::reject_if(self.cur <= 0, "今日打探次数已用尽")?;
         self.cur -= 1;
         Ok(())
     }

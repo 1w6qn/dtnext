@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use crate::{
     ext::{ext_get, ext_remove, ext_set},
     RuleError,
@@ -61,15 +62,13 @@ pub(crate) fn apply_sender(
         }
         "gift" => {
             let target = text(args, "target")?;
-            if target == uid {
-                return Err(RuleError::bad_request("不能向自己赠送线索"));
-            }
+            RuleError::reject_if(target == uid, "不能向自己赠送线索")?;
             if crate::accrue::building_clock(state).is_some() {
                 crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
             }
             state.set_value(&["status", "uid"], json!(uid))?;
             let constants = crate::clue::load_clue_constants(package);
-            let manual = args["manual"].as_bool().ok_or_else(|| RuleError::bad_request("缺少线索赠送方式"))?;
+            let manual = args["manual"].as_bool().or_bad_request("缺少线索赠送方式")?;
             let id = match args
                 .get("clueId")
                 .and_then(Value::as_str)
@@ -77,14 +76,11 @@ pub(crate) fn apply_sender(
             {
                 Some(id) => id.to_string(),
                 None if !manual => crate::clue::first_giftable_clue_id(state, now)
-                    .ok_or_else(|| RuleError::bad_request("没有可赠送线索"))?,
+                    .or_bad_request("没有可赠送线索")?,
                 None => return Err(RuleError::bad_request("未选择赠送线索")),
             };
             let sender_uid = uid
-                .parse::<i32>()
-                .ok()
-                .filter(|uid| *uid > 0)
-                .ok_or_else(|| RuleError::bad_request("线索赠送者不符合原生账号类型"))?;
+                .parse::<i32>().ok().filter(|uid| *uid > 0).or_bad_request("线索赠送者不符合原生账号类型")?;
             let mut gift = crate::clue::prepare_clue_gift(
                 state,
                 &constants,
@@ -109,9 +105,8 @@ pub(crate) fn apply_sender(
         }
         "visit" => {
             let target = text(args, "target")?;
-            let share = args["share"].as_i64().ok_or_else(|| RuleError::bad_request("缺少线索交流时间"))?;
-            let earlier = args["previousShareVisit"].as_i64()
-                .ok_or_else(|| RuleError::bad_request("缺少上次拜访时间"))?;
+            let share = args["share"].as_i64().or_bad_request("缺少线索交流时间")?;
+            let earlier = args["previousShareVisit"].as_i64().or_bad_request("缺少上次拜访时间")?;
             let awarded = crate::meeting_board::credit_active_share_visit(
                 state, package, now, target, share, earlier,
             )?;

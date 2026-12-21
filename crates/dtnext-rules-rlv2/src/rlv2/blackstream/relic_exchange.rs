@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
 
@@ -34,7 +35,7 @@ fn exchange_node(current: &Value) -> Option<String> {
 }
 
 fn input_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
-    let item = scrap::row(detail, "Items", id)?;
+    let item = detail.dict_record("Items", id)?;
     if item.i64("Type") != Some(9) || item.bool("CanSacrifice") != Some(true) {
         return None;
     }
@@ -53,7 +54,7 @@ pub(in crate::rlv2) fn enqueue(
     origin: &Value,
     choice: &str,
 ) -> Result<Value, RuleError> {
-    let node = exchange_node(current).ok_or_else(|| RuleError::bad_request("当前不在失与得"))?;
+    let node = exchange_node(current).or_bad_request("当前不在失与得")?;
     let scene = match choice_number(choice) {
         Some((family, 1)) => format!("scene_{family}_enter"),
         Some((family, 6)) if has_second_exchange(state) => format!("scene_{family}_1"),
@@ -100,43 +101,32 @@ pub(in crate::rlv2) fn resolve(
     choice: Option<&str>,
     leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
-    let node = exchange_node(current).ok_or_else(|| RuleError::bad_request("当前不在失与得"))?;
+    let node = exchange_node(current).or_bad_request("当前不在失与得")?;
     let mut player = current["player"].clone();
     let pending = player["pending"]
-        .as_array_mut()
-        .filter(|_| pending_index == 0)
-        .ok_or_else(|| RuleError::bad_request("当前收藏品交换尚不可处理"))?;
+        .as_array_mut().filter(|_| pending_index == 0).or_bad_request("当前收藏品交换尚不可处理")?;
     let event = &pending[pending_index];
-    let event_id = event["index"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("收藏品交换事件缺少编号"))?;
+    let event_id = event["index"].as_str().or_internal("收藏品交换事件缺少编号")?;
     let context = ext_get(state, EXCHANGE)
         .filter(|ctx| {
             ctx["index"].as_str() == Some(event_id)
                 && ctx["node"].as_str() == Some(node.as_str())
                 && ctx["cursor"] == current["player"]["cursor"]
-        })
-        .ok_or_else(|| RuleError::bad_request("收藏品交换事件不属于当前节点"))?;
+        }).or_bad_request("收藏品交换事件不属于当前节点")?;
     let source = context["choice"]
         .as_str()
         .and_then(choice_number)
-        .filter(|(_, number)| matches!(*number, 1 | 6))
-        .ok_or_else(|| RuleError::bad_request("收藏品交换的来源选项无效"))?;
+        .filter(|(_, number)| matches!(*number, 1 | 6)).or_bad_request("收藏品交换的来源选项无效")?;
     let mut consumed = None;
     let next = if leave {
         context["origin"].clone()
     } else {
-        let instance = choice
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("未选择要交换的收藏品"))?;
+        let instance = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的收藏品")?;
         let held = current
             .pointer("/inventory/relic")
             .and_then(|relics| relics.get(instance))
-            .and_then(|row| row["id"].as_str())
-            .ok_or_else(|| RuleError::bad_request("待交换收藏品实例不存在"))?;
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            .and_then(|row| row["id"].as_str()).or_bad_request("待交换收藏品实例不存在")?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
         let (pool, rarity) = match input_rarity(&detail, held) {
             Some(2) => ("node_sacrifice_normal_relic_output", 0),
             Some(3) => ("node_sacrifice_rare_relic_output", 1),
@@ -153,16 +143,14 @@ pub(in crate::rlv2) fn resolve(
             &format!("sacrifice-relic|{event_id}|{instance}"),
             1,
         )
-        .into_iter()
-        .next()
-        .ok_or_else(|| RuleError::bad_request("该收藏品的交换池没有可用奖励"))?;
+        .into_iter().next().or_bad_request("该收藏品的交换池没有可用奖励")?;
         let variant = blackstream_difficulty::relic_variant(
             pkg,
             current,
             blackstream_relics::base_id(&reward),
         )
         .unwrap_or(&reward);
-        if scrap::row(&detail, "Items", &reward).and_then(|item| item.i64("Type")) != Some(9)
+        if detail.dict_record("Items", &reward).and_then(|item| item.i64("Type")) != Some(9)
             || relic_buffs(pkg, THEME, variant).is_none()
         {
             return Err(RuleError::internal("收藏品交换奖励缺少定义"));

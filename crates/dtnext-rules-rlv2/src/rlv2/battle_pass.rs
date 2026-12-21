@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 
@@ -49,9 +50,7 @@ fn deliver<'a>(
     let mut changed = false;
     let mut claimed = bp["reward"].as_object().cloned().unwrap_or_default();
     for row in rows {
-        let id = row
-            .str("Id")
-            .ok_or_else(|| RuleError::internal("里程碑缺少 ID"))?;
+        let id = row.str("Id").or_internal("里程碑缺少 ID")?;
         if claimed
             .get(id)
             .is_some_and(|value| value.as_i64() == Some(1) || value.as_bool() == Some(true))
@@ -63,8 +62,7 @@ fn deliver<'a>(
             let item = row
                 .str("ItemID")
                 .or_else(|| row.str("ItemId"))
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::internal("里程碑缺少奖励物品"))?;
+                .filter(|id| !id.is_empty()).or_internal("里程碑缺少奖励物品")?;
             let kind = item_type_name(pkg, row.i64("ItemType").unwrap_or(0));
             if kind == "NONE" {
                 return Err(RuleError::internal("里程碑奖励类型无效"));
@@ -129,12 +127,8 @@ pub fn purchase_levels(
     target: &str,
     quoted: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    let topic = pkg
-        .record(RLV2_TABLE, "Topics", theme)
-        .ok_or_else(|| RuleError::bad_request("未知集成战略主题"))?;
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, theme)
-        .ok_or_else(|| RuleError::bad_request("未知集成战略主题"))?;
+    let topic = pkg.record(RLV2_TABLE, "Topics", theme).or_bad_request("未知集成战略主题")?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_bad_request("未知集成战略主题")?;
     let stored = topic
         .i64("FullStoredTime")
         .is_some_and(|start| start > 0 && now >= start);
@@ -142,12 +136,10 @@ pub fn purchase_levels(
         .table("DetailConst")
         .and_then(|constants| constants.str("BpPurchaseActiveEnroll"))
         .filter(|id| !id.is_empty())
-        .and_then(|id| scrap::row(&detail, "Enrolls", id))
+        .and_then(|id| detail.dict_record("Enrolls", id))
         .and_then(|row| row.i64("EnrollTime"))
         .is_some_and(|start| now >= start);
-    if !(stored || enrolled) {
-        return Err(RuleError::bad_request("主题尚未开放购买等级"));
-    }
+    RuleError::reject_if(!(stored || enrolled), "主题尚未开放购买等级")?;
     let mut bp = state
         .get(&["rlv2", "outer", theme, "bp"])
         .filter(Value::is_object)
@@ -161,26 +153,17 @@ pub fn purchase_levels(
         .filter(|(_, token)| *token <= point)
         .max()
         .unwrap_or((0, 0));
-    let row = rows
-        .iter()
-        .find(|row| row.str("Id") == Some(target))
-        .ok_or_else(|| RuleError::bad_request("无效的目标等级"))?;
+    let row = rows.iter().find(|row| row.str("Id") == Some(target)).or_bad_request("无效的目标等级")?;
     let wanted = row.i64("Level").unwrap_or(0);
     let threshold = row
-        .i64("TokenNum")
-        .filter(|&n| n > base || wanted <= level)
-        .ok_or_else(|| RuleError::internal("里程碑缺少有效积分阈值"))?;
+        .i64("TokenNum").filter(|&n| n > base || wanted <= level).or_internal("里程碑缺少有效积分阈值")?;
     if wanted <= level {
         return Ok(Vec::new());
     }
     let cost = wanted - level;
-    if quoted != cost || threshold > active_cap {
-        return Err(RuleError::bad_request("购买价格或开放等级已变化"));
-    }
+    RuleError::reject_if(quoted != cost || threshold > active_cap, "购买价格或开放等级已变化")?;
     let diamond = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
-    if diamond < cost {
-        return Err(RuleError::bad_request("至纯源石不足"));
-    }
+    RuleError::reject_if(diamond < cost, "至纯源石不足")?;
     let point = point.saturating_add(threshold - base).min(active_cap);
     bp["point"] = json!(point);
     let mut candidate = state.fork();

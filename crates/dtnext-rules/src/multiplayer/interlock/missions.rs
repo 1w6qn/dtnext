@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{missions_open, ID};
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const TRIAL_RECORD: &[&str] = &["interlock", "missionProgress"];
 
@@ -45,7 +45,7 @@ pub(crate) fn refresh_mission_nodes(
 pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     if missions_open(state, package, now) {
         let (_, missions) =
-            activity_missions(package, ID).ok_or_else(|| RuleError::internal("联锁竞赛缺少任务配置"))?;
+            activity_missions(package, ID).or_internal("联锁竞赛缺少任务配置")?;
         refresh_mission_nodes(state, &missions)?;
     }
     Ok(())
@@ -59,7 +59,7 @@ pub(super) fn record_trial(
     outposts: &[(&str, &str)],
 ) -> Result<(), RuleError> {
     let (_, missions) =
-        activity_missions(package, ID).ok_or_else(|| RuleError::internal("联锁竞赛缺少任务配置"))?;
+        activity_missions(package, ID).or_internal("联锁竞赛缺少任务配置")?;
     for meta in missions {
         if meta.template != "CompleteInterlockStage" || param_at(&meta, 1) != final_stage {
             continue;

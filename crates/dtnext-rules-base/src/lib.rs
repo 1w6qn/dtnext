@@ -1,3 +1,4 @@
+use dtnext_rules_core::RuleOptionExt;
 use dtnext_rules_core::{
     backflow, character, character::CharCostItem, ext, ext::{ext_get, ext_object_keys, ext_remove, ext_set},
     favor, item, medal, mission, random, reset, reset::next_daily_boundary, special_operator, RuleError,

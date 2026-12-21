@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 pub(super) fn refresh_video(
@@ -8,9 +9,7 @@ pub(super) fn refresh_video(
 ) -> Result<Value, RuleError> {
     let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
-    let count = required_field(&config, "checkInList")?
-        .as_object()
-        .ok_or_else(|| RuleError::internal("视频签到档位无效"))?
+    let count = required_field(&config, "checkInList")?.as_object().or_internal("视频签到档位无效")?
         .len();
     let mut activity = activity_state(state, "CHECKIN_VIDEO", id)?;
     advance_history(&mut activity, now, count, end)?;
@@ -31,8 +30,7 @@ pub(super) fn video_claim(
     let mark = activity
         .get_mut("history")
         .and_then(Value::as_array_mut)
-        .and_then(|history| history.get_mut(index as usize))
-        .ok_or_else(|| RuleError::bad_request("该视频签到档位尚未开放"))?;
+        .and_then(|history| history.get_mut(index as usize)).or_bad_request("该视频签到档位尚未开放")?;
     let mut items = Vec::new();
     if mark.as_i64() != Some(0) {
         let row = required_field(required_field(&config, "checkInList")?, &index.to_string())?;
@@ -54,9 +52,7 @@ pub(super) fn video_claim(
 }
 
 fn festival_list(config: &Value) -> Result<&Vec<Value>, RuleError> {
-    required_field(config, "festivalInfoList")?
-        .as_array()
-        .ok_or_else(|| RuleError::internal("新春祝辞档位配置无效"))
+    required_field(config, "festivalInfoList")?.as_array().or_internal("新春祝辞档位配置无效")
 }
 
 pub(super) fn refresh_bless(
@@ -67,18 +63,14 @@ pub(super) fn refresh_bless(
 ) -> Result<Value, RuleError> {
     let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
-    let count = required_field(&config, "checkInInfos")?
-        .as_object()
-        .ok_or_else(|| RuleError::internal("新春签到档位无效"))?
+    let count = required_field(&config, "checkInInfos")?.as_object().or_internal("新春签到档位无效")?
         .len();
     let mut activity = activity_state(state, "BLESS_ONLY", id)?;
     let days = advance_history(&mut activity, now, count, end)?;
     let festivals = festival_list(&config)?;
     let history = activity
         .entry("festivalHistory")
-        .or_insert_with(|| Value::Array(Vec::new()))
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("新春祝辞历史无效"))?;
+        .or_insert_with(|| Value::Array(Vec::new())).as_array_mut().or_internal("新春祝辞历史无效")?;
     for (index, festival) in festivals.iter().enumerate() {
         if index == history.len() {
             history.push(serde_json::json!({"state": 2, "charId": null}));
@@ -86,12 +78,8 @@ pub(super) fn refresh_bless(
         if history[index]["state"].as_i64() != Some(2) {
             continue;
         }
-        let absolute = festival["absoluteTime"]
-            .as_i64()
-            .ok_or_else(|| RuleError::internal("新春祝辞日期缺失"))?;
-        let relative = festival["relativeDate"]
-            .as_u64()
-            .ok_or_else(|| RuleError::internal("新春祝辞累计登录门槛缺失"))?;
+        let absolute = festival["absoluteTime"].as_i64().or_internal("新春祝辞日期缺失")?;
+        let relative = festival["relativeDate"].as_u64().or_internal("新春祝辞累计登录门槛缺失")?;
         if now <= end && (game_day_key(now) == game_day_key(absolute) || days as u64 >= relative) {
             history[index]["state"] = Value::from(1);
         }
@@ -110,17 +98,14 @@ pub(super) fn bless_claim(
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, "BLESS_ONLY")?;
     let index = checkin_index(index)? as usize;
-    let flag = is_festival
-        .filter(|flag| matches!(flag, 0 | 1))
-        .ok_or_else(|| RuleError::bad_request("isFestival 必须为 0 或 1"))?;
+    let flag = is_festival.filter(|flag| matches!(flag, 0 | 1)).or_bad_request("isFestival 必须为 0 或 1")?;
     let config = refresh_bless(state, package, now, id)?;
     let mut activity = activity_state(state, "BLESS_ONLY", id)?;
     let reward_row = if flag == 0 {
         let marker = activity
             .get_mut("history")
             .and_then(Value::as_array_mut)
-            .and_then(|history| history.get_mut(index))
-            .ok_or_else(|| RuleError::bad_request("该新春签到档位尚未开放"))?;
+            .and_then(|history| history.get_mut(index)).or_bad_request("该新春签到档位尚未开放")?;
         match marker.as_i64() {
             Some(0) => return Ok(response_field("items", &[])),
             Some(1) => *marker = Value::from(0),
@@ -128,26 +113,20 @@ pub(super) fn bless_claim(
         }
         required_field(required_field(&config, "checkInInfos")?, &index.to_string())?
     } else {
-        let row = festival_list(&config)?
-            .get(index)
-            .ok_or_else(|| RuleError::bad_request("新春祝辞档位不存在"))?;
+        let row = festival_list(&config)?.get(index).or_bad_request("新春祝辞档位不存在")?;
         let slot = &mut activity
             .get_mut("festivalHistory")
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| RuleError::internal("新春祝辞历史无效"))?[index];
+            .and_then(Value::as_array_mut).or_internal("新春祝辞历史无效")?[index];
         match slot["state"].as_i64() {
             Some(0) => return Ok(response_field("items", &[])),
             Some(1) => {}
             _ => return Err(RuleError::bad_request("该新春祝辞尚未开放")),
         }
         let chars = required_field(row, "charList")?
-            .as_array()
-            .filter(|chars| !chars.is_empty())
-            .ok_or_else(|| RuleError::internal("新春祝辞缺少干员候选"))?;
+            .as_array().filter(|chars| !chars.is_empty()).or_internal("新春祝辞缺少干员候选")?;
         let roll = crate::random::splitmix64(activity_seed(state, id, index as u64));
         let character = chars[(roll % chars.len() as u64) as usize]
-            .as_str()
-            .ok_or_else(|| RuleError::internal("新春祝辞干员候选无效"))?;
+            .as_str().or_internal("新春祝辞干员候选无效")?;
         *slot = serde_json::json!({"state": 0, "charId": character});
         row
     };
@@ -177,9 +156,7 @@ pub(super) fn change_festival_char(
     let index = checkin_index(index)? as usize;
     let new_char = require_string(new_char, "newChar")?;
     let config = require_dyn_act_config(package, id)?;
-    let row = festival_list(&config)?
-        .get(index)
-        .ok_or_else(|| RuleError::bad_request("新春祝辞档位不存在"))?;
+    let row = festival_list(&config)?.get(index).or_bad_request("新春祝辞档位不存在")?;
     if !row["charList"]
         .as_array()
         .is_some_and(|chars| chars.iter().any(|id| id.as_str() == Some(new_char)))
@@ -191,8 +168,7 @@ pub(super) fn change_festival_char(
         .get_mut("festivalHistory")
         .and_then(Value::as_array_mut)
         .and_then(|history| history.get_mut(index))
-        .filter(|slot| slot["state"].as_i64() == Some(0))
-        .ok_or_else(|| RuleError::bad_request("请先领取该新春祝辞"))?;
+        .filter(|slot| slot["state"].as_i64() == Some(0)).or_bad_request("请先领取该新春祝辞")?;
     slot["charId"] = Value::from(new_char);
     write_activity(state, "BLESS_ONLY", id, activity)?;
     Ok(Map::new())

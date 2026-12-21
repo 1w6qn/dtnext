@@ -105,15 +105,11 @@ pub(crate) async fn challenge_reward_all(
 crate::bindings::player_commands! {
     get_good_list(_: request::CrisisV1GetGoodListRequest) =>
         player_ops::crisis::CrisisGetGoodList {};
-    buy_goods(req: request::CrisisV1BuyGoodsRequest) => player_ops::crisis::CrisisBuyGoods {
-        good_id: req.good_id,
-        count: req.count,
-        perm: req.perm,
-    };
+    buy_goods(request::CrisisV1BuyGoodsRequest => player_ops::crisis::CrisisBuyGoods { good_id, count, perm });
     get_all_items(_: request::CrisisV1GetAllItemsRequest) =>
         player_ops::crisis::CrisisGetAllItems {};
-    unlock_map_rank(req: request::CrisisV1UnlockMapRankRequest) =>
-        player_ops::crisis::CrisisUnlockMapRank { map_id: req.map_id, level: req.level };
+    unlock_map_rank(request::CrisisV1UnlockMapRankRequest =>
+        player_ops::crisis::CrisisUnlockMapRank { map_id, level });
 }
 
 pub(crate) async fn unlock_rune(
@@ -165,16 +161,9 @@ crate::bindings::player_commands! {
         player_ops::crisis::CrisisV2GetSnapshot {};
     v2_get_good_list(_: request::CrisisV2GetGoodListRequest) =>
         player_ops::crisis::CrisisV2GetGoodList {};
-    v2_confirm_missions(req: request::CrisisV2GetMissionRewardsRequest) =>
-        player_ops::crisis::CrisisV2ConfirmMissions {
-            map_id: req.map_id,
-            missions: req.missions,
-        };
-    v2_buy_good(req: request::CrisisV2BuyGoodRequest) => player_ops::crisis::CrisisV2BuyGood {
-        good_id: req.good_id,
-        count: req.count,
-        perm: req.perm,
-    };
+    v2_confirm_missions(request::CrisisV2GetMissionRewardsRequest =>
+        player_ops::crisis::CrisisV2ConfirmMissions { map_id, missions });
+    v2_buy_good(request::CrisisV2BuyGoodRequest => player_ops::crisis::CrisisV2BuyGood { good_id, count, perm });
 }
 
 const CRISIS_V1_PERMANENT_STAGE_TYPE: i64 = 1;

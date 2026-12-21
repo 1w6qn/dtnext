@@ -4,11 +4,8 @@ use dtnext_contract::request;
 use dtnext_shard::player_ops::arkodc::ArkOdcCommand;
 
 crate::bindings::player_commands! {
-    ark_odc_battle_start(req: request::ArkOdcBattleStartRequest) => ArkOdcCommand::BattleStart {
-        group_id: req.group_id,
-        topic_id: req.topic_id,
-        stage_id: req.stage_id,
-    };
+    ark_odc_battle_start(request::ArkOdcBattleStartRequest =>
+        ArkOdcCommand::BattleStart { group_id, topic_id, stage_id });
 }
 
 pub(crate) async fn ark_odc_battle_finish(
@@ -50,6 +47,5 @@ crate::bindings::player_commands! {
             avg_id: req.avg_id.filter(|id| !id.is_empty()),
             award_id: req.award_id.filter(|id| !id.is_empty()),
         };
-    ark_odc_restart(req: request::ArkOdcTaskRestartRequest) =>
-        ArkOdcCommand::Restart { group_id: req.group_id, topic_id: req.topic_id };
+    ark_odc_restart(request::ArkOdcTaskRestartRequest => ArkOdcCommand::Restart { group_id, topic_id });
 }

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 use super::super::blackstream_story::{self as story, BEACON, PACT};
@@ -14,15 +15,13 @@ pub fn expedition_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["game"]["theme"].as_str() == Some("rogue_2") {
         return super::super::caerula_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
     }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some(super::super::sami_story::THEME) {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sami_story::THEME)
-            .ok_or_else(|| RuleError::internal("萨米主题缺失"))?;
+            .or_internal("萨米主题缺失")?;
         return super::super::sami_story::expedition_choice(state, &detail, current, choice, leave).map(|()| Vec::new());
     }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
@@ -42,13 +41,10 @@ pub fn expedition_choice(
     }
     let mut player = current["player"].clone();
     let pending = player
-        .get_mut("pending")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+        .get_mut("pending").and_then(Value::as_array_mut).or_bad_request("没有待处理的先行一步")?;
     let expedition = pending
         .first()
-        .and_then(|event| event.pointer("/content/expedition"))
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+        .and_then(|event| event.pointer("/content/expedition")).or_bad_request("没有待处理的先行一步")?;
     let choice_id = expedition
         .get("_choiceId")
         .and_then(Value::as_str)
@@ -58,9 +54,7 @@ pub fn expedition_choice(
         "choice_ro6_scout_3" if story::base_routes_unlocked(state, &current) => ENDING,
         _ => return Err(RuleError::bad_request("当前没有可派遣的黑流树海节点")),
     };
-    if !leave && choice.is_none_or(str::is_empty) {
-        return Err(RuleError::bad_request("请选择一名本局干员"));
-    }
+    RuleError::reject_if(!leave && choice.is_none_or(str::is_empty), "请选择一名本局干员")?;
     if let Some(inst) = choice.filter(|_| !leave) {
         let troop = &mut current["troop"];
         if troop["chars"]
@@ -84,9 +78,7 @@ pub fn expedition_choice(
         .filter(|event| event["content"]["scene"]["id"].as_str() == Some("scene_ro6_scout_enter"))
     {
         if !leave {
-            let detail = pkg
-                .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
             let scene = if order == ENDING {
                 "scene_ro6_scout_3"
             } else {
@@ -118,30 +110,25 @@ fn sarkaz_dispatch(
     leave: bool,
 ) -> Result<(), RuleError> {
     let mut pending = current["player"]["pending"].as_array().cloned()
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+        .or_bad_request("没有待处理的先行一步")?;
     let origin = pending.first()
         .filter(|event| event["type"].as_str() == Some("EXPEDITION"))
         .and_then(|event| event.pointer("/content/expedition"))
         .filter(|event| event["_choiceId"].as_str() == Some("choice_ro4_scout_1"))
-        .and_then(|event| event["_originEventIndex"].as_str())
-        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+        .and_then(|event| event["_originEventIndex"].as_str()).or_bad_request("没有待处理的先行一步")?;
     let origin_position = pending.iter().position(|event| {
         event["index"].as_str() == Some(origin) && event["content"]["scene"]["id"].as_str() == Some("scene_ro4_scout_enter")
-    }).ok_or_else(|| RuleError::internal("先行一步续幕缺失"))?;
+    }).or_internal("先行一步续幕缺失")?;
     if let Some(inst) = choice.filter(|inst| !leave && !inst.is_empty()) {
-        if current["troop"]["chars"].get(inst).is_none() {
-            return Err(RuleError::bad_request("请选择本局已招募干员"));
-        }
+        RuleError::reject_if(current["troop"]["chars"].get(inst).is_none(), "请选择本局已招募干员")?;
         let troop = &mut current["troop"];
-        let expedition = troop["expedition"].as_array_mut()
-            .ok_or_else(|| RuleError::internal("先行一步队列无效"))?;
+        let expedition = troop["expedition"].as_array_mut().or_internal("先行一步队列无效")?;
         if expedition.iter().any(|operator| operator.as_str() == Some(inst)) {
             return Err(RuleError::bad_request("该干员已经派遣"));
         }
         expedition.push(json!(inst));
         troop["expeditionDetails"][inst] = json!(NORMAL);
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, SARKAZ)
-            .ok_or_else(|| RuleError::internal("萨卡兹内容包缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, SARKAZ).or_internal("萨卡兹内容包缺失")?;
         pending[origin_position]["content"]["scene"] = super::super::choice::pinned_scene_content(
             &detail, current, &current["player"], "scene_ro4_scout_2",
         );
@@ -245,7 +232,7 @@ pub(in crate::rlv2) fn on_new_floor(
     run_counter_add(state, &["hopeGained"], 2);
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
     if ending && !has_relic(current, BEACON) {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
         pushes.extend(super::super::blackstream_relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
         rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
         if !has_relic(current, PACT) {

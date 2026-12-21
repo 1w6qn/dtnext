@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use super::{balance, check_entry, set_balance, ACTIVITY_PATH};
 use crate::grant::grant_reward;
 use crate::rune::Tables;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
 
@@ -115,38 +115,27 @@ pub fn buy_goods(
 ) -> Result<Value, RuleError> {
     tables.enabled_day()?;
     check_entry(state, activity_id)?;
-    if !(1..=MAX_COUNT).contains(&count) {
-        return Err(RuleError::bad_request("机密圣所购买数量非法"));
-    }
+    RuleError::reject_if(!(1..=MAX_COUNT).contains(&count), "机密圣所购买数量非法")?;
     let good = tables
         .economy
         .goods
-        .iter()
-        .find(|good| good.id == good_id)
-        .ok_or_else(|| RuleError::bad_request("机密圣所商品不存在"))?;
+        .iter().find(|good| good.id == good_id).or_bad_request("机密圣所商品不存在")?;
     let [activity, kind, id] = ACTIVITY_PATH;
     let path = [activity, kind, id, "shop", "info", good_id];
     let bought = state.get_i64(&path).unwrap_or_default();
     let total = bought
         .checked_add(count)
-        .filter(|total| bought >= 0 && *total <= MAX_COUNT)
-        .ok_or_else(|| RuleError::bad_request("机密圣所购买数量超出上限"))?;
-    if good.stock.is_some_and(|stock| total > stock) {
-        return Err(RuleError::bad_request("机密圣所商品库存不足"));
-    }
+        .filter(|total| bought >= 0 && *total <= MAX_COUNT).or_bad_request("机密圣所购买数量超出上限")?;
+    RuleError::reject_if(good.stock.is_some_and(|stock| total > stock), "机密圣所商品库存不足")?;
     let price = good
         .price
-        .checked_mul(count)
-        .ok_or_else(|| RuleError::bad_request("机密圣所兑换价格超出上限"))?;
+        .checked_mul(count).or_bad_request("机密圣所兑换价格超出上限")?;
     let remaining = balance(state, "coin")
-        .checked_sub(price)
-        .filter(|coin| *coin >= 0)
-        .ok_or_else(|| RuleError::bad_request("合约赏金不足"))?;
+        .checked_sub(price).filter(|coin| *coin >= 0).or_bad_request("合约赏金不足")?;
     let amount = good
         .item_count
         .checked_mul(count)
-        .filter(|amount| *amount <= MAX_COUNT)
-        .ok_or_else(|| RuleError::bad_request("机密圣所兑换数量超出上限"))?;
+        .filter(|amount| *amount <= MAX_COUNT).or_bad_request("机密圣所兑换数量超出上限")?;
     match good.item_type.as_str() {
         "CHAR_SKIN"
             if state

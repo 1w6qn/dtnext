@@ -29,7 +29,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub fn execute(
     state: &mut PlayerState,
@@ -47,7 +47,7 @@ pub fn execute(
         data.active_version(now)
     };
     let (activity_id, version_id) = version
-        .ok_or_else(|| RuleError::bad_request("当前没有开放的卫戍协议序列"))?;
+        .or_bad_request("当前没有开放的卫戍协议序列")?;
     let request_activity = args.get("actId").or_else(|| args.get("activityId"));
     if request_activity.is_some_and(|value| value.as_str() != Some(activity_id)) {
         return Err(RuleError::bad_request("卫戍协议序列不可用"));
@@ -84,21 +84,16 @@ fn report(
     now: i64,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let target = args["uid"].as_str().filter(|uid| !uid.is_empty())
-        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议举报对象"))?;
+    let target = args["uid"].as_str().filter(|uid| !uid.is_empty()).or_bad_request("缺少卫戍协议举报对象")?;
     let receipt = state.get(&["dnExt", "autochess", "settlements", activity])
-        .filter(|receipt| receipt["roomId"].is_string())
-        .ok_or_else(|| RuleError::bad_request("没有可举报的联合模拟"))?;
+        .filter(|receipt| receipt["roomId"].is_string()).or_bad_request("没有可举报的联合模拟")?;
     let roster = receipt.pointer("/response/gameSettleData/teamInfo").and_then(Value::as_array)
-        .ok_or_else(|| RuleError::internal("缺少联合模拟结算成员"))?;
-    if !roster.iter().any(|member| member["uid"] == target) {
-        return Err(RuleError::bad_request("只能举报本局其他同盟成员"));
-    }
+        .or_internal("缺少联合模拟结算成员")?;
+    RuleError::reject_if(!roster.iter().any(|member| member["uid"] == target), "只能举报本局其他同盟成员")?;
     let reasons = args["reasons"].as_array()
         .filter(|reasons| !reasons.is_empty() && reasons.len() <= 8)
-        .ok_or_else(|| RuleError::bad_request("无效的卫戍协议举报原因"))?;
-    let allowed = data.shared["reportPlayerDataList"].as_array()
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议举报原因配置"))?;
+        .or_bad_request("无效的卫戍协议举报原因")?;
+    let allowed = data.shared["reportPlayerDataList"].as_array().or_internal("缺少卫戍协议举报原因配置")?;
     let mut unique = std::collections::BTreeSet::new();
     if !reasons.iter().all(|reason| {
         reason.as_str().is_some_and(|reason| unique.insert(reason)
@@ -106,7 +101,7 @@ fn report(
     }) {
         return Err(RuleError::bad_request("无效的卫戍协议举报原因"));
     }
-    let scene = receipt["gameId"].as_str().ok_or_else(|| RuleError::internal("缺少卫戍协议场景"))?;
+    let scene = receipt["gameId"].as_str().or_internal("缺少卫戍协议场景")?;
     let day = now.saturating_add(4 * 3600).div_euclid(86400);
     let root = ["dnExt", "autochess", "reports"];
     let reports = state.get(&root).unwrap_or_else(|| json!({}));
@@ -115,11 +110,8 @@ fn report(
     }
     let count = reports.as_object().into_iter().flatten().filter_map(|(_, row)| row.as_object())
         .flat_map(|row| row.values()).filter(|entry| entry["day"] == day).count();
-    let limit = data.shared["constData"]["reportMaxNum"].as_u64()
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议举报限制"))?;
-    if count as u64 >= limit {
-        return Err(RuleError::bad_request("达到卫戍协议当日举报上限"));
-    }
+    let limit = data.shared["constData"]["reportMaxNum"].as_u64().or_internal("缺少卫戍协议举报限制")?;
+    RuleError::reject_if(count as u64 >= limit, "达到卫戍协议当日举报上限")?;
     state.set_value(&["dnExt", "autochess", "reports", scene, target], json!({
         "activityId": activity, "reasons": unique, "day": day, "ts": now,
     }))?;

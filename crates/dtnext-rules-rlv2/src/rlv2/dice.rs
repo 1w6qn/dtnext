@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 pub fn dice_choice(
@@ -15,7 +16,7 @@ pub fn dice_choice(
     let pending = common::pending_slice(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
     let mut event = pending.first().filter(|event| event["type"] == "DICE").cloned()
-        .ok_or_else(|| RuleError::bad_request("当前没有待处理的骰子事件"))?;
+        .or_bad_request("当前没有待处理的骰子事件")?;
     let event_index = event
         .get("index")
         .and_then(Value::as_str)
@@ -194,9 +195,7 @@ pub fn dice_choice(
         }
         "REROLL" => {
             let reroll_count = dice.get("rerollCount").and_then(Value::as_i64).unwrap_or(0);
-            if reroll_count <= 0 {
-                return Err(RuleError::bad_request("当前骰子没有可重投次数"));
-            }
+            RuleError::reject_if(reroll_count <= 0, "当前骰子没有可重投次数")?;
             let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
             let dice_count = module
                 .get("dice")
@@ -206,9 +205,7 @@ pub fn dice_choice(
             let wish = (theme == "rogue_2").then(|| {
                 crate::ext::ext_get(state, &["rlv2", "run", "wish", &event_index])
             }).flatten();
-            if dice_count <= 0 {
-                return Err(RuleError::bad_request("骰子数量不足，无法重投"));
-            }
+            RuleError::reject_if(dice_count <= 0, "骰子数量不足，无法重投")?;
             let mut history = dice
                 .get("_history")
                 .and_then(Value::as_array)

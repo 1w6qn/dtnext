@@ -7,7 +7,7 @@ use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT}
 use dtnext_rules_core::reward::RewardBundle;
 use serde_json::{json, Map, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const ACTIVITY_TYPE: &str = "MULTIPLAY_V3";
 
@@ -77,7 +77,7 @@ pub(super) fn rewarding_seasons(package: &Package, now: i64) -> impl Iterator<It
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Season, RuleError> {
     let (start, end, reward_end, medal_group) =
-        schedule(package, id).ok_or_else(|| RuleError::bad_request("共竞赛季不存在"))?;
+        schedule(package, id).or_bad_request("共竞赛季不存在")?;
     let row = detail_rows(package)
         .find_map(|(key, row)| (key == id).then_some(row))
         .ok_or_else(|| RuleError::internal(format!("缺少共竞赛季内容 {id}")))?;

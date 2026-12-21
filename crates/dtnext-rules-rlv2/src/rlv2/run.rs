@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::exploration::{clear_run_context, set_vision_value, vision_max, vision_value};
 use super::*;
 
@@ -29,9 +30,7 @@ fn create_game_inner(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
-    if !common::topic_open(state, pkg, theme, now) {
-        return Err(RuleError::bad_request("集成战略尚未解锁或该主题尚未开放"));
-    }
+    RuleError::reject_if(!common::topic_open(state, pkg, theme, now), "集成战略尚未解锁或该主题尚未开放")?;
     let map_snapshot = map_config
         .map(|config| {
             config.validate(theme)?;
@@ -475,9 +474,7 @@ pub fn choose_initial_relic(
     else {
         return Ok(Vec::new());
     };
-    if theme == "rogue_1" && event_index != 0 {
-        return Err(RuleError::bad_request("请先完成当前古堡开局步骤"));
-    }
+    RuleError::reject_if(theme == "rogue_1" && event_index != 0, "请先完成当前古堡开局步骤")?;
     if matches!(theme.as_str(), "rogue_2" | "rogue_3") && event_index != 0 {
         return Ok(Vec::new());
     }
@@ -626,8 +623,7 @@ pub fn choose_initial_relic(
         obj.insert("pending".into(), Value::Array(rest));
     }
     if theme == super::sarkaz_mechanics::THEME {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
-            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("缺少萨卡兹主题数据")?;
         let mut current = super::sarkaz_mechanics::current(state)?;
         current["inventory"] = inventory;
         current["module"] = module;

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::activities::shared::sidestory::stage_cleared as passed;
 use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
@@ -270,9 +270,7 @@ pub fn apply(
             if state.get_i64(&path) == Some(1) {
                 let tier = ext_get_i64(state, &[EXT, id, "dailyRewardTier"]).unwrap_or(0);
                 let (_, reward) = usize::try_from(tier)
-                    .ok()
-                    .and_then(|i| activity.daily_rewards.get(i))
-                    .ok_or_else(|| RuleError::internal("工坊赠品档位无效"))?;
+                    .ok().and_then(|i| activity.daily_rewards.get(i)).or_internal("工坊赠品档位无效")?;
                 outcome.rewards =
                     grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
                         .reward_items;
@@ -282,8 +280,7 @@ pub fn apply(
         Action::AcceptTask(task) => {
             let definition = activity
                 .tasks
-                .get(task)
-                .ok_or_else(|| RuleError::bad_request("未知的工坊订单"))?;
+                .get(task).or_bad_request("未知的工坊订单")?;
             let status = task_state(state, id, task);
             if status == LOCKED
                 || definition
@@ -297,9 +294,7 @@ pub fn apply(
                 collect_coffee(state, id)?;
                 let path = ["activity", TYPE, id, "trustedItem", "has"];
                 let has = state.get_i64(&path).unwrap_or(0);
-                if has <= 0 {
-                    return Err(RuleError::bad_request("特浓咖啡不足"));
-                }
+                RuleError::reject_if(has <= 0, "特浓咖啡不足")?;
                 state.set_i64(&path, has - 1)?;
                 set_task(state, id, task, ACCEPTED)?;
             }
@@ -307,8 +302,7 @@ pub fn apply(
         Action::ConfirmTask(task) => {
             let definition = activity
                 .tasks
-                .get(task)
-                .ok_or_else(|| RuleError::bad_request("未知的工坊订单"))?;
+                .get(task).or_bad_request("未知的工坊订单")?;
             match task_state(state, id, task) {
                 COMPLETE => {}
                 CAN_SUBMIT => {

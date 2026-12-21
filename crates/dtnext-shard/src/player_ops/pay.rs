@@ -20,22 +20,10 @@ impl ExternalPayCommand {
     }
 }
 
-player_operation! {
-    PayGetUnconfirmedOrderIdList {}
-    [Ordinary] |worker, uid, now| worker.pay_get_unconfirmed_order_id_list(uid, now)
-}
-
-player_operation! {
-    PayPollUnconfirmedOrders {}
-    [Ordinary] |worker, uid, now| worker.pay_poll_unconfirmed_orders(uid, now)
-}
-
-player_operation! {
-    PayCreateOrder { version: dtnext_contract::encode::PayCreateVersion, store_id: i64, good_id: String }
-    [Ordinary] |worker, uid, now| worker.pay_create_order(uid, now, version, store_id, &good_id)
-}
-
-player_operation! {
-    PayConfirmOrder { order_id: String }
-    [Ordinary] |worker, uid, now| worker.pay_confirm_order(uid, now, &order_id)
+player_operation! { |uid, now|
+    PayGetUnconfirmedOrderIdList {} [Ordinary] => pay_get_unconfirmed_order_id_list();
+    PayPollUnconfirmedOrders {} [Ordinary] => pay_poll_unconfirmed_orders();
+    PayCreateOrder { version: dtnext_contract::encode::PayCreateVersion, store_id: i64, good_id: String } [Ordinary] =>
+        pay_create_order(version, store_id, &good_id);
+    PayConfirmOrder { order_id: String } [Ordinary] => pay_confirm_order(&order_id);
 }

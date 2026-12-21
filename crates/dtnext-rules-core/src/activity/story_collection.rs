@@ -8,7 +8,7 @@ use super::window::ActivityPeriod;
 use crate::reward::RewardBundle;
 use crate::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub mod legacy;
 
@@ -113,8 +113,7 @@ pub fn prepare_shop<'a>(
     if !entered(state) || !ActivityPeriod::Claim.contains_with_positive_start(basic, now) {
         return Ok(ShopAccess::Closed);
     }
-    let token = modern_token(package, id)
-        .ok_or_else(|| RuleError::internal("故事集代币配置缺失"))?;
+    let token = modern_token(package, id).or_internal("故事集代币配置缺失")?;
     wallet(id, shop, token).credit(state, 0)?;
     Ok(ShopAccess::Open(id))
 }

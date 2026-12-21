@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 pub(crate) enum ClaimReward {
@@ -60,8 +61,7 @@ pub(crate) fn confirm_standard(
     period_claim: PeriodClaim,
     rules: &MissionRules,
 ) -> Result<(), RuleError> {
-    let (target, value) = first_progress(state, &meta)
-        .ok_or_else(|| RuleError::internal("已完成任务缺少领取进度"))?;
+    let (target, value) = first_progress(state, &meta).or_internal("已完成任务缺少领取进度")?;
     write_node(state, &meta, MISSION_STATE_CLAIMED, target, value)?;
     out.changed = true;
     let mut rewards: Vec<RewardBundle> = Vec::new();

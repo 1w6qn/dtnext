@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 const THEME: &str = "rogue_4";
@@ -400,9 +401,7 @@ pub(in crate::rlv2) fn apply_choice(
             return Err(RuleError::bad_request("变幻之城只可从或然歧域进入"));
         }
         "choice_ro4_fin1_1" => {
-            if !ending_completed(state, Some("ro4_ending_1")) {
-                return Err(RuleError::bad_request("尚未完成憧憬未来"));
-            }
+            RuleError::reject_if(!ending_completed(state, Some("ro4_ending_1")), "尚未完成憧憬未来")?;
             for id in ["rogue_4_fragment_D_01", "rogue_4_fragment_D_02"] {
                 super::super::sarkaz_mechanics::add_fragment(state, pkg, current, id, now)?;
             }
@@ -427,8 +426,7 @@ pub(in crate::rlv2) fn apply_choice(
             );
             let stage = fifth_floor_boss(current, babel);
             let nodes = current["map"]["zones"]["5"]["nodes"]
-                .as_object_mut()
-                .ok_or_else(|| RuleError::internal("虚实疆界地图缺失"))?;
+                .as_object_mut().or_internal("虚实疆界地图缺失")?;
             for node in nodes
                 .values_mut()
                 .filter(|node| node["type"].as_i64() == Some(4))

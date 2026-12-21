@@ -11,7 +11,7 @@ use super::{balance, check_entry, currency_bundle, is_unlocked, set_balance};
 use super::{COIN_ID, DAY_SECONDS, PT_ID};
 use crate::mission::ActivityClaim;
 use crate::rune::{Rotation, Stage, StageKind, Tables, ACTIVITY_ID, LAST_BATTLE_DAY};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const BUCKET: &str = "ACTIVITY";
 const PERMANENT_GROUP: &str = "archive:beta:missions:season";
@@ -417,9 +417,7 @@ pub fn claim(
                     .filter(|mission| mission.group == group)
                     .map(|mission| mission.id.as_str()),
             );
-            if selected.is_empty() {
-                return Err(RuleError::bad_request("初代危机合约任务组不在当前周期"));
-            }
+            RuleError::reject_if(selected.is_empty(), "初代危机合约任务组不在当前周期")?;
         }
     }
     if selected
@@ -452,12 +450,8 @@ pub fn claim(
     if earned.is_empty() {
         return Ok(Vec::new());
     }
-    let coin = balance(state, "coin")
-        .checked_add(totals.coin)
-        .ok_or_else(|| RuleError::internal("合约赏金余额溢出"))?;
-    let pt = balance(state, "pt")
-        .checked_add(totals.pt)
-        .ok_or_else(|| RuleError::internal("行动协议余额溢出"))?;
+    let coin = balance(state, "coin").checked_add(totals.coin).or_internal("合约赏金余额溢出")?;
+    let pt = balance(state, "pt").checked_add(totals.pt).or_internal("行动协议余额溢出")?;
     set_balance(state, "coin", coin)?;
     set_balance(state, "pt", pt)?;
     for mission in earned {

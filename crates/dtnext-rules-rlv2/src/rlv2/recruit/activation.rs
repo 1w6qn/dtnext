@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 pub fn active_recruit_ticket(
@@ -45,8 +46,7 @@ pub(super) fn activate_recruit_ticket_in_current(
     let Some(ticket) = current["inventory"]["recruit"].get(id) else {
         return Ok(false);
     };
-    let ticket_state = ticket["state"].as_i64()
-        .ok_or_else(|| RuleError::internal("招募券状态缺失或无效"))?;
+    let ticket_state = ticket["state"].as_i64().or_internal("招募券状态缺失或无效")?;
     let initial = ticket["from"].as_str() == Some("initial");
     if matches!(theme.as_str(), "rogue_1" | "rogue_6") && initial && !blackstream_initial_ticket_ready(current, id) {
         return Ok(false);
@@ -57,8 +57,7 @@ pub(super) fn activate_recruit_ticket_in_current(
     if ticket_state != 0 {
         return Ok(false);
     }
-    let ticket_id = ticket["id"].as_str()
-        .ok_or_else(|| RuleError::internal("招募券编号缺失"))?;
+    let ticket_id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
     if theme == "rogue_2" && ticket_id == "rogue_2_custom_ticket_purify" {
         let choices = crate::rlv2::caerula_combat::purify_candidates(current);
         open_ticket(current, id, choices);
@@ -354,7 +353,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             direct_temporary,
             &max_levels,
         )
-            .ok_or_else(|| RuleError::internal("临时招募干员养成数据缺失"))?;
+            .or_internal("临时招募干员养成数据缺失")?;
         candidate["type"] = json!(kind);
         crate::rlv2::training_effects::project_char(state, &theme, &char_id, &mut candidate);
         rows.push((temp_rarity, candidate));

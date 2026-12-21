@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::activity_checkin::year5;
 use super::{fifth_anniv_archive, fifth_anniv_explore};
-use crate::{GrantedItem, RuleError};
+use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub use year5::chapter_ready as needs_refresh;
 use year5::EG6;
@@ -70,9 +70,7 @@ pub fn handle(
     seed: u64,
 ) -> Result<Outcome, RuleError> {
     let chapter_ready = needs_refresh(state, package, now);
-    if !chapter_ready && !late_claim(state, package, now, command) {
-        return Err(RuleError::bad_request("慈悲灯塔尚未开放"));
-    }
+    RuleError::reject_if(!chapter_ready && !late_claim(state, package, now, command), "慈悲灯塔尚未开放")?;
     match command {
         Command::Archive { topic_id, claim } => {
             fifth_anniv_archive::handle(state, package, now, topic_id, claim)
@@ -152,18 +150,12 @@ fn refresh_hidden_story(
     let mut ready = true;
     let mut own_chars = None;
     for offset in 0..conditions.len() {
-        let row = conditions
-            .table(offset)
-            .ok_or_else(|| RuleError::internal("慈悲遗愿的解锁配置无效"))?;
+        let row = conditions.table(offset).or_internal("慈悲遗愿的解锁配置无效")?;
         let index = row.i64("Index").unwrap_or(0) as usize;
         let slot = values
-            .get_mut(index)
-            .filter(|slot| slot.is_null())
-            .ok_or_else(|| RuleError::internal("慈悲遗愿的解锁条件编号无效"))?;
+            .get_mut(index).filter(|slot| slot.is_null()).or_internal("慈悲遗愿的解锁条件编号无效")?;
         let prev = stored.and_then(|values| values.get(index));
-        let args = row
-            .list("UnlockParam")
-            .ok_or_else(|| RuleError::internal("慈悲遗愿的解锁条件参数缺失"))?;
+        let args = row.list("UnlockParam").or_internal("慈悲遗愿的解锁条件参数缺失")?;
         match row.str("Template") {
             Some("PassStageWithChar") => {
                 let rank = args.str(0).and_then(|rank| rank.parse::<i64>().ok());

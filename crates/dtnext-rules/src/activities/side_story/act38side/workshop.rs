@@ -6,7 +6,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{battle, content, entry_unlocked, passed, PlateSlot, Unlocks, ENTRY_STAGE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub enum Action<'a> {
     SaveSlots(&'a [PlateSlot]),
@@ -20,13 +20,11 @@ pub(super) fn available(state: &mut PlayerState, package: &Package, now: i64) ->
 }
 
 fn table(package: &Package) -> Result<Record<'_>, RuleError> {
-    content::firework(package).ok_or_else(|| RuleError::internal("装配工坊配置缺失"))
+    content::firework(package).or_internal("装配工坊配置缺失")
 }
 
 fn definitions<'a>(config: Record<'a>, key: &str) -> Result<List<'a>, RuleError> {
-    config
-        .list(key)
-        .ok_or_else(|| RuleError::internal("装配工坊配置不完整"))
+    config.list(key).or_internal("装配工坊配置不完整")
 }
 
 fn unlocked(state: &mut PlayerState, row: Record<'_>) -> bool {
@@ -125,7 +123,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlo
     }
     let selection = ["firework", "animal", "select"];
     if state.get_str(&selection).is_none_or(|id| id.is_empty()) {
-        let (_, id) = default_animal.ok_or_else(|| RuleError::internal("默认兽主装药缺失"))?;
+        let (_, id) = default_animal.or_internal("默认兽主装药缺失")?;
         state.set_value(&selection, json!(id))?;
     }
     Ok(unlocks)
@@ -147,11 +145,8 @@ pub fn apply(
                 .table("ConstData")
                 .and_then(|row| row.i64("MaxFireworkNum"))
                 .and_then(|count| usize::try_from(count).ok())
-                .filter(|&count| count > 0)
-                .ok_or_else(|| RuleError::internal("装配工坊槽位配置无效"))?;
-            if slots.len() > max_slots {
-                return Err(RuleError::bad_request("烟花设计超出槽位上限"));
-            }
+                .filter(|&count| count > 0).or_internal("装配工坊槽位配置无效")?;
+            RuleError::reject_if(slots.len() > max_slots, "烟花设计超出槽位上限")?;
             let plates = definitions(config, "PlateData")?;
             let mut seen = HashSet::new();
             for slot in slots {
@@ -167,12 +162,8 @@ pub fn apply(
                     .is_some_and(|contents| {
                         usize::try_from(slot.idx).is_ok_and(|idx| idx < contents.len())
                     });
-                if !valid {
-                    return Err(RuleError::bad_request("样片尚未解锁或旋转角度无效"));
-                }
-                if !seen.insert((&slot.id, slot.idx)) {
-                    return Err(RuleError::bad_request("烟花设计含重复样片"));
-                }
+                RuleError::reject_if(!valid, "样片尚未解锁或旋转角度无效")?;
+                RuleError::reject_if(!seen.insert((&slot.id, slot.idx)), "烟花设计含重复样片")?;
             }
             refresh_pending(state, package)?;
             state.set_value(&["firework", "plate", "slots"], json!(slots))?;
@@ -185,9 +176,7 @@ pub fn apply(
                 .is_some_and(|row| {
                     unlocked(state, row) || state.contains(&["firework", "animal", "unlock", id])
                 });
-            if !available {
-                return Err(RuleError::bad_request("兽主装药尚未解锁"));
-            }
+            RuleError::reject_if(!available, "兽主装药尚未解锁")?;
             refresh_pending(state, package)?;
             state.set_value(&["firework", "animal", "select"], json!(id))?;
         }

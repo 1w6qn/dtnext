@@ -20,7 +20,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
-use crate::{GrantedItem, RewardBundle, RuleError};
+use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL: &str = "act20side";
 pub(crate) const RERUN: &str = "act20sre";
@@ -313,21 +313,15 @@ fn validate_car(
     package: &Package,
     input: &Value,
 ) -> Result<Value, RuleError> {
-    let input = input
-        .as_object()
-        .ok_or_else(|| RuleError::bad_request("无效的自走车配置"))?;
+    let input = input.as_object().or_bad_request("无效的自走车配置")?;
     let mut car = empty_car();
     let mut equipped = BTreeMap::new();
     for (slot, part) in input {
-        if !SLOTS.contains(&slot.as_str()) {
-            return Err(RuleError::bad_request("未知的自走车装备槽"));
-        }
+        RuleError::reject_if(!SLOTS.contains(&slot.as_str()), "未知的自走车装备槽")?;
         if part.is_null() || part.as_str() == Some("") {
             continue;
         }
-        let id = part
-            .as_str()
-            .ok_or_else(|| RuleError::bad_request("无效的自走车装备"))?;
+        let id = part.as_str().or_bad_request("无效的自走车装备")?;
         if !content::equipment(package)
             .any(|(key, row)| key == id && content::slots(&row).any(|pos| pos == slot))
         {
@@ -335,9 +329,7 @@ fn validate_car(
         }
         let count = equipped.entry(id).or_insert(0);
         *count += 1;
-        if *count > owned(state, id) {
-            return Err(RuleError::bad_request("自走车装备数量不足"));
-        }
+        RuleError::reject_if(*count > owned(state, id), "自走车装备数量不足")?;
         car[slot] = part.clone();
     }
     Ok(car)
@@ -439,7 +431,7 @@ pub(crate) fn grant_item(
     reward: &RewardBundle,
 ) -> Result<bool, RuleError> {
     if reward.item_type == PART {
-        let package = package.ok_or_else(|| RuleError::internal("缺少自走车装备表"))?;
+        let package = package.or_internal("缺少自走车装备表")?;
         if !content::equipment(package).any(|(id, _)| id == reward.id) {
             return Err(RuleError::internal("未知的自走车装备奖励"));
         }
@@ -462,10 +454,9 @@ pub(crate) fn grant_item(
     else {
         return Ok(false);
     };
-    let package = package.ok_or_else(|| RuleError::internal("缺少理想城活动表"))?;
+    let package = package.or_internal("缺少理想城活动表")?;
     let shop = content::edition_row(package, id)
-        .and_then(|row| row.str("TemplateShopId"))
-        .ok_or_else(|| RuleError::internal("缺少理想城活动商店"))?;
+        .and_then(|row| row.str("TemplateShopId")).or_internal("缺少理想城活动商店")?;
     initialize(state, package, id)?;
     ShopCoin::new(shop, ["activity", TYPE, id, "actBase", "actCoin"])
         .credit_mirrors(state, reward.count)?;
@@ -488,8 +479,7 @@ fn claim_packs(
     require_workshop(state, package, now, id, true)?;
     let interval = content::car_constants(package)
         .and_then(|row| row.i64("MileStoneBaseInterval"))
-        .filter(|v| *v > 0)
-        .ok_or_else(|| RuleError::internal("缺少自走车补充包间隔"))?;
+        .filter(|v| *v > 0).or_internal("缺少自走车补充包间隔")?;
     let interval = if id == ORIGINAL {
         interval.saturating_mul(2)
     } else {
@@ -537,10 +527,7 @@ fn recycle(
         let keep = content::slots(&row).count() as i64;
         let amount = owned(state, id);
         if keep > 0 && amount > keep {
-            let price = row
-                .i64("Price")
-                .filter(|v| *v >= 0)
-                .ok_or_else(|| RuleError::internal("缺少自走车装备回收价格"))?;
+            let price = row.i64("Price").filter(|v| *v >= 0).or_internal("缺少自走车装备回收价格")?;
             gold = gold.saturating_add((amount - keep).saturating_mul(price));
             set_owned(state, id, keep)?;
         }

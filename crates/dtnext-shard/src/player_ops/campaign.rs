@@ -1,22 +1,11 @@
 mod worker;
 
-player_operation! {
-    CampaignBreakReward { stage_id: String, index_list: Vec<i64> }
-    [Ordinary] |worker, uid, now| worker.campaign_break_reward(uid, now, &stage_id, &index_list)
-}
-
-player_operation! {
-    CampaignExMissionReward { mission_id: String }
-    [Ordinary] |worker, uid, now| worker.campaign_ex_mission_reward(uid, now, &mission_id)
-}
-
-player_operation! {
-    CampaignBattleSweep { stage_id: String, item_id: String, inst_id: Option<i64> }
-    [Ordinary] |worker, uid, now|
-        worker.campaign_battle_sweep(uid, now, &stage_id, &item_id, inst_id)
-}
-
-player_operation! {
+player_operation! { |uid, now|
+    CampaignBreakReward { stage_id: String, index_list: Vec<i64> } [Ordinary] =>
+        campaign_break_reward(&stage_id, &index_list);
+    CampaignExMissionReward { mission_id: String } [Ordinary] => campaign_ex_mission_reward(&mission_id);
+    CampaignBattleSweep { stage_id: String, item_id: String, inst_id: Option<i64> } [Ordinary] =>
+        campaign_battle_sweep(&stage_id, &item_id, inst_id);
     CampaignV2BattleStart {
         stage_id: Option<String>,
         start_ts: Option<i64>,
@@ -26,11 +15,8 @@ player_operation! {
         provider_uid: Option<String>,
         provider_is_friend: bool,
         is_replay: bool,
-    }
-    [Ordinary] |worker, uid, now|
-        worker.campaign_v2_battle_start(
-            uid,
-            now,
+    } [Ordinary] =>
+        campaign_v2_battle_start(
             stage_id.as_deref(),
             start_ts,
             use_practice_ticket,
@@ -39,10 +25,6 @@ player_operation! {
             provider_uid.as_deref(),
             provider_is_friend,
             is_replay,
-        )
-}
-
-player_operation! {
-    CampaignV2BattleFinish { data: Option<String> }
-    [Ordinary] |worker, uid, now| worker.campaign_v2_battle_finish(uid, now, data.as_deref())
+        );
+    CampaignV2BattleFinish { data: Option<String> } [Ordinary] => campaign_v2_battle_finish(data.as_deref());
 }

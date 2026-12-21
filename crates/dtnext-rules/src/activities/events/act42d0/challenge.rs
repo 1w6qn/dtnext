@@ -1,5 +1,5 @@
 use super::{Activity, Battle, Finish, TYPE, rows};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::Record;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
@@ -105,7 +105,7 @@ pub(super) fn settle(
 ) -> Result<Option<bool>, RuleError> {
     let stage_id = battle.stage_id.as_str();
     let stage = open_stage(activity, stage_id, battle.started_at)
-        .ok_or_else(|| RuleError::internal("开战关卡已从创伤干预配置移除"))?;
+        .or_internal("开战关卡已从创伤干预配置移除")?;
     let total = missions(stage).count() as i64;
     let Some(progress) = reported_waves(report, total) else {
         return Ok(None);

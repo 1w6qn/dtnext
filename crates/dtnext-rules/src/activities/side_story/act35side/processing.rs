@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::content::{Activity, Recipe};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const AUTOMATIC_FIRE: [&str; 3] = ["card_fire_1", "card_fire_2", "card_fire_3"];
 const SAND: &str = "material_sand";
@@ -284,8 +284,5 @@ fn add(materials: &mut BTreeMap<String, i64>, id: &str, amount: i128) -> Result<
 
 fn client_int(value: i128) -> Result<i64, RuleError> {
     i32::try_from(value)
-        .ok()
-        .filter(|&value| value >= 0)
-        .map(i64::from)
-        .ok_or_else(|| RuleError::internal("宝石铭刻数值超出客户端范围"))
+        .ok().filter(|&value| value >= 0).map(i64::from).or_internal("宝石铭刻数值超出客户端范围")
 }

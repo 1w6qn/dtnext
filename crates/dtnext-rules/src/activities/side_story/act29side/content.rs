@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(super) const TYPE: &str = "TYPE_ACT29SIDE";
 pub(super) const FAVOR: [&str; 4] = [
@@ -86,10 +86,7 @@ pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, Ru
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule = ACTIVITY_IDS
-        .contains(&id)
-        .then(|| schedule(package, id))
-        .flatten()
-        .ok_or_else(|| RuleError::bad_request("未知的循心觅迹活动"))?;
+        .contains(&id).then(|| schedule(package, id)).flatten().or_bad_request("未知的循心觅迹活动")?;
     from_schedule(package, id, schedule)
 }
 

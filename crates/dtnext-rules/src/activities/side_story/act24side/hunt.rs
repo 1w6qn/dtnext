@@ -5,15 +5,14 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use super::{content, COLLAB_SEQUEL, TYPE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) fn record_encounters(
     state: &mut PlayerState,
     package: &Package,
     stats: &Value,
 ) -> Result<(), RuleError> {
-    let entries = content::hunt_entries(package, COLLAB_SEQUEL)
-        .ok_or_else(|| RuleError::internal("泡影苍霆猎人笔记配置无效"))?;
+    let entries = content::hunt_entries(package, COLLAB_SEQUEL).or_internal("泡影苍霆猎人笔记配置无效")?;
     let base_enemy = |id: &str| {
         entries
             .get_key_value(id)

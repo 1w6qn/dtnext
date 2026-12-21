@@ -4,7 +4,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
 pub fn apply_timed_change<T>(
@@ -755,8 +755,7 @@ fn plan_maxed_base_layout(
             .then_some(id)
     }).collect();
     let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id(state))
-        .and_then(|layout| layout.list("Slots"))
-        .ok_or_else(|| RuleError::internal("满配基建缺少原生房间布局"))?;
+        .and_then(|layout| layout.list("Slots")).or_internal("满配基建缺少原生房间布局")?;
     let mut footprints = std::collections::BTreeMap::new();
     let mut order = std::collections::BTreeMap::new();
     for (i, slot) in layout.records().filter_map(|entry| entry.table("Value")).enumerate() {

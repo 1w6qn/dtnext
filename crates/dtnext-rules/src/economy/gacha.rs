@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 #[path = "gacha_guarantee.rs"]
 mod guarantee;
@@ -1294,7 +1294,7 @@ fn read_pity_record_v3(
             .get_str(&["dnExt", "gacha", "pityV3", &scope, "source"])
             .unwrap_or_default(),
         source_ts: ext_get_i64(state, &["gacha", "pityV3", &scope, "sourceTs"])
-            .ok_or_else(|| RuleError::internal("v3 寻访保底来源时间缺失"))?,
+            .or_internal("v3 寻访保底来源时间缺失")?,
         scope,
     };
     if ext_get_i64(state, &["gacha", "pityV3", &record.scope, "version"]) != Some(3) {
@@ -1332,9 +1332,7 @@ fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> Result<
         record.source_ts = now;
     } else if let Some(count) = record.non_hit_before {
         record.non_hit_before = Some(
-            count
-                .checked_add(1)
-                .ok_or_else(|| RuleError::internal("v3 寻访连续计数溢出"))?,
+            count.checked_add(1).or_internal("v3 寻访连续计数溢出")?,
         );
     }
     Ok(())
@@ -1626,10 +1624,7 @@ fn choose_char(
                     .filter(|id| !chosen.contains(id))
                     .collect()
             };
-            return rng
-                .pick(&candidates)
-                .cloned()
-                .ok_or_else(|| RuleError::internal("自选卡池候选列表为空"));
+            return rng.pick(&candidates).cloned().or_internal("自选卡池候选列表为空");
         }
     }
     let static_entry = per_char_entry(detail, rank);
@@ -1706,9 +1701,7 @@ fn combined_costs<'a>(
     // 按首次出现顺序合并，避免同一物品分项校验通过后总余额不足。
     let mut merged: Vec<(&str, i64)> = Vec::with_capacity(items.len());
     for (id, count) in items {
-        if *count <= 0 {
-            return Err(RuleError::bad_request("抽卡道具数量必须为正"));
-        }
+        RuleError::reject_if(*count <= 0, "抽卡道具数量必须为正")?;
         if let Some((_, total)) = merged.iter_mut().find(|(key, _)| *key == id.as_str()) {
             *total = total.saturating_add(*count);
         } else {
@@ -1746,9 +1739,7 @@ fn combined_costs<'a>(
         value = value.saturating_add(paid);
         costs.push(cost);
     }
-    if value < unit.saturating_mul(10) {
-        return Err(RuleError::bad_request("十连所付抽卡券不足 10 抽"));
-    }
+    RuleError::reject_if(value < unit.saturating_mul(10), "十连所付抽卡券不足 10 抽")?;
     Ok(costs)
 }
 
@@ -1763,9 +1754,7 @@ fn valid_tickets(
         let id = key
             .parse::<i32>()
             .map_err(|_| RuleError::bad_request("寻访券实例键不是有效 Int32"))?;
-        if !seen.insert(id) {
-            return Err(RuleError::bad_request("寻访券实例编号重复"));
-        }
+        RuleError::reject_if(!seen.insert(id), "寻访券实例编号重复")?;
         let count = state.get_i64(&["consumable", item_id, &key, "count"]).unwrap_or(0);
         let ts = state.get_i64(&["consumable", item_id, &key, "ts"]).unwrap_or(0);
         if count > 0 && (ts < 0 || ts > now) {
@@ -1799,8 +1788,7 @@ fn pay_draw(
         (Single(_), gacha_type::LIMIT_SINGLE) => vec![Cost::ticket("LIMITED_FREE_GACHA", 1)],
         (Single(_), gacha_type::CLASSIC_SINGLE) => vec![Cost::ticket("CLASSIC_TKT_GACHA", 1)],
         (Single(item_id), gacha_type::USE_ITEM) => {
-            let id = item_id.filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::bad_request("使用道具抽卡时必须提供 itemId"))?;
+            let id = item_id.filter(|id| !id.is_empty()).or_bad_request("使用道具抽卡时必须提供 itemId")?;
             vec![Cost::item(package, id, 1)?]
         }
         (Ten(_), gacha_type::TEN_TICKET) => vec![Cost::ticket("TKT_GACHA_10", 1)],
@@ -1830,9 +1818,7 @@ fn pay_draw(
     for cost in costs {
         if cost.ty == "LIMITED_FREE_GACHA" {
             let available = state.get_i64(&free_path).unwrap_or(0);
-            if available < cost.count {
-                return Err(RuleError::bad_request("资源不足，无法抽卡"));
-            }
+            RuleError::reject_if(available < cost.count, "资源不足，无法抽卡")?;
             plan.push(Debit::Free(available - cost.count));
             continue;
         }
@@ -1862,14 +1848,10 @@ fn pay_draw(
             if remaining == 0 {
                 continue;
             }
-            if !auto_ten {
-                return Err(RuleError::bad_request("资源不足，无法抽卡"));
-            }
+            RuleError::reject_if(!auto_ten, "资源不足，无法抽卡")?;
         }
         let resource = Resource::of(cost.ty, cost.id, None);
-        if resource.balance(state) < cost.count {
-            return Err(RuleError::bad_request("资源不足，无法抽卡"));
-        }
+        RuleError::reject_if(resource.balance(state) < cost.count, "资源不足，无法抽卡")?;
         plan.push(Debit::Resource(resource, cost.id, cost.count));
     }
     for debit in plan {
@@ -1916,8 +1898,7 @@ fn validate_draw<'a>(
     now: i64,
 ) -> Result<DrawPool<'a>, RuleError> {
     validate_pool_window(state, pool, now)?;
-    let detail = tables.detail(&pool.pool_id)
-        .ok_or_else(|| RuleError::bad_request("该卡池详情尚未配置，无法寻访"))?;
+    let detail = tables.detail(&pool.pool_id).or_bad_request("该卡池详情尚未配置，无法寻访")?;
     let up = selected_up(tables, state, pool);
     if selection_container(&pool.rule_type).is_some() && up.is_none() {
         return Err(RuleError::bad_request("请先完成当前卡池的干员选择"));
@@ -1962,9 +1943,7 @@ fn validate_payment(
                     .free
                     .get(&pool.pool_id)
                     .is_some_and(|entry| entry.available(now));
-                if !available {
-                    return Err(RuleError::bad_request("当前卡池没有可用免费寻访"));
-                }
+                RuleError::reject_if(!available, "当前卡池没有可用免费寻访")?;
             }
             // 组合支付已按当前卡池和时间匹配限定券。
             "LIMITED_TKT_GACHA_10" if ten => {}
@@ -1992,8 +1971,7 @@ fn grant_extra_item_v3(
     pool: &PoolInfo,
 ) -> Result<(), RuleError> {
     let end = tables.limited_shop_end(pool)
-        .filter(|_| !pool.lmtgsid.is_empty())
-        .ok_or_else(|| RuleError::internal("限定寻访契约币缺少精确商店到期配置"))?;
+        .filter(|_| !pool.lmtgsid.is_empty()).or_internal("限定寻访契约币缺少精确商店到期配置")?;
     consumable::grant(
         state, &pool.lmtgsid, 1, end, GrantSource::LimitedGacha,
     )?;
@@ -2027,8 +2005,7 @@ fn pull_one_v3(
     let mut pity = read_pity(state, pool_id);
     let ordinal = pity
         .cnt
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
+        .checked_add(1).or_internal("寻访累计次数溢出")?;
     let kernel_draw = kernel_target::before(state, tables, pool, pity.cnt)?;
     let mut linkage = draw.linkage.as_ref().map(|well| well.before(state, pool, ordinal));
     let linkage_target = linkage.as_mut().and_then(|draw| draw.target.take());
@@ -2044,9 +2021,7 @@ fn pull_one_v3(
     } else if let Some(char_id) = kernel_draw.as_ref().and_then(|draw| draw.select(rank, rng)) {
         char_id
     } else if let Some(candidates) = guaranteed {
-        rng.pick(&candidates)
-            .cloned()
-            .ok_or_else(|| RuleError::internal("寻访保证候选为空"))?
+        rng.pick(&candidates).cloned().or_internal("寻访保证候选为空")?
     } else {
         choose_char(rng, draw, rank)?
     };
@@ -2058,8 +2033,7 @@ fn pull_one_v3(
         0
     } else {
         pity.non_hit
-            .checked_add(1)
-            .ok_or_else(|| RuleError::internal("寻访连续次数溢出"))?
+            .checked_add(1).or_internal("寻访连续次数溢出")?
     };
     if rank >= FIVE_STAR {
         pity.avail = false;
@@ -2100,7 +2074,7 @@ pub fn draw(
     draw: Draw<'_>,
     seed: u64,
 ) -> Result<Vec<CharGetOutcome>, RuleError> {
-    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
@@ -2232,7 +2206,7 @@ pub fn pool_detail(
     state: &mut PlayerState,
     pool_id: &str,
 ) -> Result<PoolDetail, RuleError> {
-    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
@@ -2259,7 +2233,7 @@ pub fn pool_detail(
             ensure_kernel_selection_display(&mut out, ranks);
         }
     }
-    let object = out.as_object_mut().ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
+    let object = out.as_object_mut().or_internal("卡池详情格式异常")?;
     let up = selected_up(tables, state, pool);
     // 未锁定时展示可选范围，锁定后只显示实际可抽的六星。
     if matches!(pool.rule_type.as_str(), "BACKFLOW" | "SPECIAL") {
@@ -2282,13 +2256,12 @@ pub fn pool_detail(
         if info.is_null() {
             *info = json!({});
         }
-        let per = info.as_object_mut()
-            .ok_or_else(|| RuleError::internal("卡池 upCharInfo 格式异常"))?
+        let per = info.as_object_mut().or_internal("卡池 upCharInfo 格式异常")?
             .entry("perCharList").or_insert(Value::Null);
         if per.is_null() {
             *per = json!([]);
         }
-        let per = per.as_array_mut().ok_or_else(|| RuleError::internal("卡池 perCharList 格式异常"))?;
+        let per = per.as_array_mut().or_internal("卡池 perCharList 格式异常")?;
         let ranks: Vec<i64> = match &up {
             Value::Object(map) => map
                 .keys()
@@ -2354,7 +2327,7 @@ pub fn choose_pool_up(
     choose_char: &Value,
     now: i64,
 ) -> Result<bool, RuleError> {
-    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let tables = tables.or_internal("寻访静态表未加载")?;
     let Some(pool) = tables.pool(pool_id) else {
         return Ok(false);
     };
@@ -2393,7 +2366,7 @@ pub fn claim_free_char_v4(
     now: i64,
     pool_id: &str,
 ) -> Result<Option<CharGetOutcome>, RuleError> {
-    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;

@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const DAILY_PATH: &[&str] = &["socialCredit"];
 const MAX_EVENT_ID_BYTES: usize = 256;
@@ -28,20 +28,14 @@ pub struct SocialCreditConstants {
 
 pub fn load_constants(package: &Package) -> Result<SocialCreditConstants, RuleError> {
     let game = package
-        .root_record(GAME_DATA_TABLE, GAME_CONST_CLASS)
-        .ok_or_else(|| RuleError::bad_request("缺少官方助战信用常量"))?;
+        .root_record(GAME_DATA_TABLE, GAME_CONST_CLASS).or_bad_request("缺少官方助战信用常量")?;
     let building = package
-        .root_record(BUILDING_TABLE, BUILDING_CLASS)
-        .ok_or_else(|| RuleError::bad_request("缺少官方宿舍信用常量"))?;
+        .root_record(BUILDING_TABLE, BUILDING_CLASS).or_bad_request("缺少官方宿舍信用常量")?;
     let comfort_limit = building.i64("ComfortLimit").unwrap_or(0);
-    if comfort_limit <= 0 {
-        return Err(RuleError::bad_request("宿舍氛围上限必须大于零"));
-    }
+    RuleError::reject_if(comfort_limit <= 0, "宿舍氛围上限必须大于零")?;
     let credit_guaranteed = building.i64("CreditGuaranteed").unwrap_or(0).max(0);
     let credit_ceiling = building.i64("CreditCeiling").unwrap_or(0).max(0);
-    if credit_ceiling < credit_guaranteed {
-        return Err(RuleError::bad_request("宿舍信用上限不能低于保底"));
-    }
+    RuleError::reject_if(credit_ceiling < credit_guaranteed, "宿舍信用上限不能低于保底")?;
     let mut assist_be_used_social_pt = BTreeMap::new();
     if let Some(entries) = game.list("AssistBeUsedSocialPt") {
         for index in 0..entries.len() {

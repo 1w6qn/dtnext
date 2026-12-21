@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 pub(crate) const TERMINAL_ZONE: &str = "zone_portal_end_3";
@@ -38,7 +39,7 @@ pub(in crate::rlv2) fn protection(
         || node_type == 262_144
         || node["zone_end"].as_bool() == Some(true)
         || stage.starts_with("ro4_duel_")
-        || scrap::row(detail, "Stages", stage)
+        || detail.dict_record("Stages", stage)
             .is_some_and(|row| row.i64("IsBoss").is_some_and(|boss| boss != 0))
     {
         return None;
@@ -69,7 +70,7 @@ pub(in crate::rlv2) fn protection(
                     .split(',')
                     .filter_map(|pair| pair.split_once(':'))
                     .find(|(source, _)| *source == zone_id)?;
-                if !scrap::row(detail, "Zones", target)
+                if !detail.dict_record("Zones", target)
                     .is_some_and(|zone| zone.bool("IsHiddenZone") == Some(true))
                 {
                     return None;
@@ -140,9 +141,7 @@ pub(in crate::rlv2) fn enter_after_node(
     if destination["zone"] != zone || destination["node"] != node {
         return Ok(None);
     }
-    let target = destination["target"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("败北保护缺少目标区域"))?;
+    let target = destination["target"].as_str().or_internal("败北保护缺少目标区域")?;
     let mut pushes = sarkaz_era::on_node_leave(
         state,
         pkg,

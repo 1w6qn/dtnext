@@ -348,16 +348,12 @@ fn render_surface(surface: &[SurfaceRow], out: &mut String) {
     out.push_str("}\n");
 }
 
-fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
+fn render_field_expr(field: &FieldRow) -> String {
     if field.read == FieldRead::Project {
         let reader = field.ty.projection().expect("validated field projection");
-        return format!("body.{reader}(&[{aliases}])");
+        return format!("body.{reader}(&{:?})", field.wire);
     }
-    let raw = format!(
-        "body.{}(&[{}])?",
-        field.ty.accessor(field.required),
-        aliases
-    );
+    let raw = format!("body.{}(&{:?})?", field.ty.accessor(field.required), field.wire);
     let Some(check) = &field.check else {
         return raw;
     };
@@ -396,104 +392,69 @@ fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
     }
 }
 
+fn render_message(out: &mut String, header: &str, fields: &[String]) {
+    let line = format!("    {header} {{ {} }});", fields.join(", "));
+    if fields.is_empty() {
+        writeln!(out, "    {header} {{}});").unwrap();
+    } else if line.len() <= 140 {
+        writeln!(out, "{line}").unwrap();
+    } else {
+        writeln!(out, "    {header} {{").unwrap();
+        for field in fields {
+            writeln!(out, "        {field},").unwrap();
+        }
+        out.push_str("    });\n");
+    }
+}
+
 fn render_requests(contracts: &Contracts, out: &mut String) {
-    if contracts.declarations.request_rows.is_empty() {
+    let requests = &contracts.declarations.request_rows;
+    if requests.is_empty() {
         return;
     }
-    out.push('\n');
-    out.push_str("pub mod request {\n");
-    out.push_str("    use crate::body::{Body, BodyError, BodyMode};\n");
-    for &index in &contracts.declarations.request_rows {
+    out.push_str("\npub mod request {\n    use crate::messages::request;\n\n");
+    for &index in requests {
         let row = &contracts.rows[index];
         let name = row.request.as_deref().expect("validated request type");
         let body = row.body.as_ref().expect("validated request body");
-        out.push('\n');
-        out.push_str("    #[derive(Debug, Clone, Default, PartialEq)]\n");
-        out.push_str(&format!("    pub struct {name} {{\n"));
-        for field in &body.fields {
-            out.push_str(&format!(
-                "        pub {}: {},\n",
-                field.name,
-                field.ty.rust_type(!field.required)
-            ));
-        }
-        out.push_str("    }\n\n");
-        out.push_str(&format!("    impl {name} {{\n"));
-        out.push_str(&format!(
-            "        pub const BODY_MODE: BodyMode = {};\n\n",
-            body.mode.rust()
-        ));
-        out.push_str("        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {\n");
-        if body.fields.is_empty() {
-            // 只有校验没有字段：仍然解析一次（body mode 决定什么算合法请求体）。
-            out.push_str("            let _body = Body::parse(bytes, Self::BODY_MODE)?;\n");
-            out.push_str("            Ok(Self::default())\n");
-        } else {
-            let takes_values = body.fields.iter().any(|field| matches!(
-                field.ty,
-                FieldTy::Str | FieldTy::NullableStr | FieldTy::StrOrNumber | FieldTy::StrOrInteger
-                    | FieldTy::StringList | FieldTy::StringItems | FieldTy::Json
-            ));
-            let binding = if takes_values { "mut body" } else { "body" };
-            writeln!(out, "            let {binding} = Body::parse(bytes, Self::BODY_MODE)?;").unwrap();
-            out.push_str("            Ok(Self {\n");
-            for field in &body.fields {
-                let aliases = field
-                    .wire
-                    .iter()
-                    .map(|w| format!("{w:?}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                out.push_str(&format!(
-                    "                {}: {},\n",
-                    field.name,
-                    render_field_expr(field, &aliases)
-                ));
-            }
-            out.push_str("            })\n");
-        }
-        out.push_str("        }\n");
-        out.push_str("    }\n");
+        let binding = if body.fields.is_empty() { "_body" } else { "body" };
+        let header = format!("request!({name}, {:?}, {binding}", body.mode);
+        let fields: Vec<_> = body.fields.iter().map(|field| {
+            let ty = field.ty.rust_type(!field.required);
+            let read = render_field_expr(field);
+            format!("{}: {ty} = {read}", field.name)
+        }).collect();
+        render_message(out, &header, &fields);
     }
     out.push_str("}\n");
 }
 
-fn response_param(field: &ResponseFieldRow) -> &str {
-    if field.kind == RespKind::Delta { "delta" } else { &field.name }
-}
-
 fn render_responses(contracts: &Contracts, out: &mut String) {
+    use std::collections::btree_map::Entry;
+
     let functions = &contracts.declarations.response_functions;
     if functions.is_empty() {
         return;
     }
-    out.push('\n');
-    out.push_str("pub mod response {\n");
-    out.push_str("    use crate::encode::{body, Part};\n");
+    out.push_str("\npub mod response {\n    use crate::messages::response;\n\n");
+    let mut encoders = BTreeMap::new();
     for (index, func) in functions {
         let row = &contracts.rows[*index];
         let layout = row.response_layout.as_ref().expect("validated response layout");
-        write!(out, "\n    pub fn {func}(").unwrap();
-        for (i, field) in layout.iter().enumerate() {
-            if i != 0 {
-                out.push_str(", ");
+        let fields: Vec<_> = layout.iter().map(|field| {
+            let arg = if field.kind == RespKind::Delta { "delta" } else { &field.name };
+            let ty = field.kind.rust_type();
+            format!("{arg}: {ty} => {:?}({:?})", field.kind, field.wire)
+        }).collect();
+        match encoders.entry(fields) {
+            Entry::Vacant(entry) => {
+                render_message(out, &format!("response!({func}"), entry.key());
+                entry.insert(func);
             }
-            write!(out, "{}: {}", response_param(field), field.kind.rust_type()).unwrap();
+            Entry::Occupied(entry) => {
+                writeln!(out, "    pub use self::{} as {func};", entry.get()).unwrap();
+            }
         }
-        out.push_str(") -> Vec<u8> {\n        body(&[\n");
-        for field in layout {
-            writeln!(
-                out,
-                "            ({:?}, {}({})),",
-                field.wire, field.kind.part(), response_param(field)
-            ).unwrap();
-        }
-        out.push_str("        ])\n");
-        out.push_str("    }\n");
     }
-    out.push_str(&format!(
-        "\n    pub const RESPONSE_COUNT: usize = {};\n",
-        functions.len()
-    ));
-    out.push_str("}\n");
+    writeln!(out, "\n    pub const RESPONSE_COUNT: usize = {};\n}}", functions.len()).unwrap();
 }

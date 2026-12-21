@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::data::AutoChessData;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub fn execute(
     state: &mut PlayerState,
@@ -20,22 +20,13 @@ pub fn execute(
     }
     let skin_id = args
         .get("skinId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::bad_request("invalid skinId"))?;
+        .and_then(Value::as_str).filter(|id| !id.is_empty()).or_bad_request("invalid skinId")?;
     let skins = data
         .shared
-        .get("skinDataDict")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("missing AutoChess skin catalogue"))?;
-    let skin = skins
-        .get(skin_id)
-        .filter(|skin| skin.is_object())
-        .ok_or_else(|| RuleError::bad_request("unknown AutoChess skin"))?;
+        .get("skinDataDict").and_then(Value::as_object).or_internal("missing AutoChess skin catalogue")?;
+    let skin = skins.get(skin_id).filter(|skin| skin.is_object()).or_bad_request("unknown AutoChess skin")?;
     let starts = skin
-        .get("skinStartTime")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::internal("missing AutoChess skin start time"))?;
+        .get("skinStartTime").and_then(Value::as_i64).or_internal("missing AutoChess skin start time")?;
     if now < starts {
         return Err(RuleError::bad_request(
             "AutoChess skin is not available yet",
@@ -44,20 +35,15 @@ pub fn execute(
     let default_skin = data
         .shared
         .pointer("/skinConsts/defaultAutoChessSkinId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RuleError::internal("missing default AutoChess skin"))?;
+        .and_then(Value::as_str).or_internal("missing default AutoChess skin")?;
     let mut owned = match state.get(&["autochessPerm", "skins", skin_id]) {
         Some(value) if value.is_object() => value,
         None if skin_id == default_skin => json!({"unlockTs": 0, "voiceLan": 0}),
         _ => return Err(RuleError::bad_request("AutoChess skin is not owned")),
     };
     let unlock_ts = owned
-        .get("unlockTs")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| RuleError::internal("invalid AutoChess skin ownership"))?;
-    if unlock_ts < 0 || unlock_ts > now {
-        return Err(RuleError::bad_request("AutoChess skin is not unlocked"));
-    }
+        .get("unlockTs").and_then(Value::as_i64).or_internal("invalid AutoChess skin ownership")?;
+    RuleError::reject_if(unlock_ts < 0 || unlock_ts > now, "AutoChess skin is not unlocked")?;
     if action == "chooseSkin" {
         state.set_value(&["autochessPerm", "skinSelect"], json!(skin_id))?;
         return Ok(json!({}));
@@ -70,16 +56,13 @@ pub fn execute(
                 // Numeric strings were accepted by the previous request decoder.
                 name.parse().ok().or_else(|| package.enum_value(dtnext_data::enums::VOICE_LANG, name))
             })
-        })
-        .ok_or_else(|| RuleError::bad_request("invalid voiceLan"))?;
+        }).or_bad_request("invalid voiceLan")?;
     let language_name = package
         .enum_name(dtnext_data::enums::VOICE_LANG, language)
-        .ok_or_else(|| RuleError::bad_request("unknown AutoChess voice language"))?;
-    let pack = skin
-        .get("voicePackType")
-        .ok_or_else(|| RuleError::internal("missing AutoChess voice pack type"))?;
+        .or_bad_request("unknown AutoChess voice language")?;
+    let pack = skin.get("voicePackType").or_internal("missing AutoChess voice pack type")?;
     let pack_name = package.enum_text("enum__Torappu_AutoChessSkinVoicePackType", pack)
-        .ok_or_else(|| RuleError::internal("invalid AutoChess voice pack type"))?;
+        .or_internal("invalid AutoChess voice pack type")?;
     if !matches!(pack_name, "NONE" | "SINGLE" | "MULTI") {
         return Err(RuleError::internal("unknown AutoChess voice pack type"));
     }

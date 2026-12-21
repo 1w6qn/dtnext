@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use super::data::AutoChessData;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const OWN: i64 = 0;
 const BACK_UP: i64 = 1;
@@ -37,9 +37,7 @@ pub(crate) fn ordinal(value: &Value, prefix: &str) -> Option<i64> {
 }
 
 fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError> {
-    let kind = row
-        .get("chessType")
-        .ok_or_else(|| RuleError::internal("missing chess type"))?;
+    let kind = row.get("chessType").or_internal("missing chess type")?;
     let name = package.enum_text("enum__Torappu_AutoChessChessType", kind);
     match name {
         Some("NORMAL") => Ok("NORMAL"),
@@ -58,8 +56,7 @@ fn select_roster(state: &mut PlayerState, include: impl Fn(&str) -> bool) -> Res
     if !state.contains(&["troop", "chars"]) {
         return Ok(owned);
     }
-    let chars = state.object_rows(&["troop", "chars"])
-        .ok_or_else(|| RuleError::internal("invalid troop chars"))?;
+    let chars = state.object_rows(&["troop", "chars"]).or_internal("invalid troop chars")?;
     for (_, character) in chars {
         let Some(id) = character.get_str("charId") else { continue };
         if !id.is_empty() && include(&id) {
@@ -96,17 +93,13 @@ fn effect(data: &AutoChessData, character: &Value) -> Result<String, RuleError> 
 pub(crate) fn cultivate_effect(rows: &Value, character: &Value) -> Result<String, RuleError> {
     let phase = integer(character, "evolvePhase").unwrap_or(0);
     let level = integer(character, "level").unwrap_or(1);
-    let rows = rows
-        .as_array()
-        .ok_or_else(|| RuleError::internal("missing AutoChess cultivate effects"))?;
+    let rows = rows.as_array().or_internal("missing AutoChess cultivate effects")?;
     let mut selected = None;
     for row in rows {
         let required_phase = row
             .get("evolvePhase")
-            .and_then(|value| ordinal(value, "PHASE_"))
-            .ok_or_else(|| RuleError::internal("invalid cultivate phase"))?;
-        let required_level = integer(row, "charLevel")
-            .ok_or_else(|| RuleError::internal("invalid cultivate level"))?;
+            .and_then(|value| ordinal(value, "PHASE_")).or_internal("invalid cultivate phase")?;
+        let required_level = integer(row, "charLevel").or_internal("invalid cultivate level")?;
         let threshold = (required_phase, required_level);
         if (phase, level) >= threshold && selected.as_ref().is_none_or(|(old, _)| threshold > *old)
         {
@@ -324,7 +317,7 @@ fn fixed_slot(
             "defaultSkillIndex"
         },
     )
-    .ok_or_else(|| RuleError::internal("missing default AutoChess skill"))?;
+    .or_internal("missing default AutoChess skill")?;
     if backup
         || identity_changed
         || !skill_allowed(
@@ -368,9 +361,7 @@ pub(super) fn add_strategy_reward_slots(
     band_id: &str,
     squad: &mut Value,
 ) -> Result<(), RuleError> {
-    let squad = squad
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?;
+    let squad = squad.as_object_mut().or_internal("invalid AutoChess squad")?;
     for chess_id in super::effects::fixed_strategy_characters(season, band_id) {
         let chess_id = chess_id?;
         let row = &season["charShopChessDatas"][chess_id];
@@ -407,10 +398,8 @@ pub fn system_assist_candidate(
     version: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let season = data.season(activity, version)
-        .ok_or_else(|| RuleError::bad_request("unknown AutoChess season"))?;
-    let rows = season["charShopChessDatas"].as_object()
-        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalog"))?;
+    let season = data.season(activity, version).or_bad_request("unknown AutoChess season")?;
+    let rows = season["charShopChessDatas"].as_object().or_internal("missing AutoChess chess catalog")?;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");
     let eligible = |row: &Value| {
@@ -490,12 +479,8 @@ pub fn assist_candidate(
     uid: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let season = data
-        .season(act_id, version)
-        .ok_or_else(|| RuleError::bad_request("卫戍协议序列不可用"))?;
-    let rows = season["charShopChessDatas"]
-        .as_object()
-        .ok_or_else(|| RuleError::internal("缺少卫戍协议棋池目录"))?;
+    let season = data.season(act_id, version).or_bad_request("卫戍协议序列不可用")?;
+    let rows = season["charShopChessDatas"].as_object().or_internal("缺少卫戍协议棋池目录")?;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");
     let target = if chess_id.is_empty() {
@@ -505,8 +490,7 @@ pub fn assist_candidate(
             rows.get(chess_id)
                 .filter(|row| {
                     row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
-                })
-                .ok_or_else(|| RuleError::bad_request("该棋位不提供助战"))?,
+                }).or_bad_request("该棋位不提供助战")?,
         )
     };
     let social = crate::social_profile::social_profile(state, uid);
@@ -600,9 +584,7 @@ fn context<'a>(
     act_id: &str,
     version: &str,
 ) -> Result<(&'a Value, Squad), RuleError> {
-    let season = data
-        .season(act_id, version)
-        .ok_or_else(|| RuleError::bad_request("unknown AutoChess season"))?;
+    let season = data.season(act_id, version).or_bad_request("unknown AutoChess season")?;
     let current = state
         .get(&super::season::state_path(act_id, &["chessSquad"]))
         .unwrap_or_else(|| json!({}));
@@ -624,12 +606,9 @@ fn diy_slot(
 ) -> Result<Value, RuleError> {
     let rows = season
         .get("charShopChessDatas")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalogue"))?;
+        .and_then(Value::as_object).or_internal("missing AutoChess chess catalogue")?;
     let allowed = season
-        .get("diyChessDict")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("missing DIY rarity catalogue"))?;
+        .get("diyChessDict").and_then(Value::as_object).or_internal("missing DIY rarity catalogue")?;
     let rarity = allowed
         .get(chess_id)
         .and_then(|value| {
@@ -640,22 +619,17 @@ fn diy_slot(
                     number
                 }
             })
-        })
-        .ok_or_else(|| RuleError::bad_request("unknown DIY slot"))?;
+        }).or_bad_request("unknown DIY slot")?;
     let row = rows
         .get(chess_id)
         .filter(|row| row.get("isHidden").and_then(Value::as_bool) != Some(true))
-        .ok_or_else(|| RuleError::bad_request("unknown DIY chess"))?;
-    if chess_type(package, row)? != "DIY" {
-        return Err(RuleError::bad_request("slot is not DIY"));
-    }
+        .or_bad_request("unknown DIY chess")?;
+    RuleError::reject_if(chess_type(package, row)? != "DIY", "slot is not DIY")?;
     let char_id = text(request, "diyChar");
     let fixed = rows.values().any(|row| {
         row.get("isHidden").and_then(Value::as_bool) != Some(true) && text(row, "charId") == char_id
     });
-    if char_id.is_empty() || fixed {
-        return Err(RuleError::bad_request("invalid DIY character"));
-    }
+    RuleError::reject_if(char_id.is_empty() || fixed, "invalid DIY character")?;
     let original = match request.get("origChessId") {
         None | Some(Value::Null) => "",
         Some(Value::String(value)) => value,
@@ -679,11 +653,10 @@ fn diy_slot(
             .filter(|backup| {
                 text(backup, "backupCharId") == char_id
                     && integer(backup, "chessLevel") == integer(row, "chessLevel")
-            })
-            .ok_or_else(|| RuleError::bad_request("invalid DIY backup origin"))?;
+            }).or_bad_request("invalid DIY backup origin")?;
         slot["tmplId"] = json!(text(backup, "backupTmplId"));
         slot["skillIndex"] = json!(integer(backup, "backupCharSkillIndex")
-            .ok_or_else(|| RuleError::internal("missing backup skill"))?);
+            .or_internal("missing backup skill")?);
         slot["currentEquip"] = json!(text(backup, "backupCharUniEquipId"));
         slot["potentialRank"] = json!(integer(backup, "backupCharPotRank").unwrap_or(0));
         slot["cultivateEffect"] = json!("");
@@ -691,18 +664,14 @@ fn diy_slot(
             deploy(package, season, owned, chess_id, &mut slot, request)?;
         }
     } else {
-        let character = owned
-            .get(char_id)
-            .ok_or_else(|| RuleError::bad_request("DIY character is not owned"))?;
-        let definition = definition(package, char_id, "")
-            .ok_or_else(|| RuleError::bad_request("unknown DIY character"))?;
+        let character = owned.get(char_id).or_bad_request("DIY character is not owned")?;
+        let definition = definition(package, char_id, "").or_bad_request("unknown DIY character")?;
         if definition.i64("Rarity") != Some(rarity) || !original.is_empty() {
             return Err(RuleError::bad_request("invalid DIY rarity or origin"));
         }
         slot["potentialRank"] = json!(integer(character, "potentialRank").unwrap_or(0));
         slot["cultivateEffect"] = json!(effect(data, character)?);
-        let current = profile(character, "")
-            .ok_or_else(|| RuleError::internal("invalid character profile"))?;
+        let current = profile(character, "").or_internal("invalid character profile")?;
         slot["skin"] = json!(current
             .get("skinId")
             .or_else(|| current.get("skin"))
@@ -713,7 +682,7 @@ fn diy_slot(
             let index = integer(&request, "skillIndex").unwrap_or(-1);
             if !skill_allowed(package, season, chess_id, &slot, index) {
                 request["skillIndex"] = json!(integer(row, "defaultSkillIndex")
-                    .ok_or_else(|| RuleError::internal("missing DIY default skill"))?);
+                    .or_internal("missing DIY default skill")?);
             }
             if !equip_allowed(package, &slot, text(&request, "currentEquip"), owned) {
                 request["currentEquip"] = json!("");
@@ -769,8 +738,7 @@ fn refresh(
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let rows = season
         .get("charShopChessDatas")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalogue"))?;
+        .and_then(Value::as_object).or_internal("missing AutoChess chess catalogue")?;
     let mut changed = Vec::new();
     let mut diy_changed = Vec::new();
     let mut keys: Vec<_> = rows.keys().collect();
@@ -918,8 +886,7 @@ fn deploy(
     slot: &mut Value,
     request: &Value,
 ) -> Result<(), RuleError> {
-    let index = integer(request, "skillIndex")
-        .ok_or_else(|| RuleError::bad_request("invalid skillIndex"))?;
+    let index = integer(request, "skillIndex").or_bad_request("invalid skillIndex")?;
     let equip = match request.get("currentEquip") {
         None | Some(Value::Null) => "",
         Some(Value::String(value)) => value,
@@ -965,37 +932,29 @@ pub fn execute(
     refresh(package, data, season, &mut squad, &owned, None)?;
     let rows = season
         .get("charShopChessDatas")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalogue"))?;
+        .and_then(Value::as_object).or_internal("missing AutoChess chess catalogue")?;
     match action {
         "setChessPoolDeploy" => {
             let requests = args
-                .get("chessPool")
-                .and_then(Value::as_object)
-                .ok_or_else(|| RuleError::bad_request("invalid chessPool"))?;
+                .get("chessPool").and_then(Value::as_object).or_bad_request("invalid chessPool")?;
             for (chess_id, request) in requests {
                 let row = rows
                     .get(chess_id)
                     .filter(|row| row.get("isHidden").and_then(Value::as_bool) != Some(true))
-                    .ok_or_else(|| RuleError::bad_request("unknown chess slot"))?;
+                    .or_bad_request("unknown chess slot")?;
                 if chess_type(package, row)? == "DIY" && !squad.contains_key(chess_id) {
                     return Err(RuleError::bad_request("unassigned DIY slot"));
                 }
-                let slot = squad
-                    .get_mut(chess_id)
-                    .ok_or_else(|| RuleError::bad_request("missing chess slot"))?;
+                let slot = squad.get_mut(chess_id).or_bad_request("missing chess slot")?;
                 deploy(package, season, &owned, chess_id, slot, request)?;
             }
         }
         "setChessPoolDiyChar" => {
             let requests = args
-                .get("diyChessPool")
-                .and_then(Value::as_object)
-                .ok_or_else(|| RuleError::bad_request("invalid diyChessPool"))?;
+                .get("diyChessPool").and_then(Value::as_object).or_bad_request("invalid diyChessPool")?;
             let allowed = season
                 .get("diyChessDict")
-                .and_then(Value::as_object)
-                .ok_or_else(|| RuleError::internal("missing DIY rarity catalogue"))?;
+                .and_then(Value::as_object).or_internal("missing DIY rarity catalogue")?;
             for (chess_id, request) in requests {
                 let slot = diy_slot(
                     package,
@@ -1025,9 +984,7 @@ pub fn execute(
         }
         "removeChessPoolChar" => {
             let chess_id = text(args, "chessId");
-            let row = rows
-                .get(chess_id)
-                .ok_or_else(|| RuleError::bad_request("unknown chess slot"))?;
+            let row = rows.get(chess_id).or_bad_request("unknown chess slot")?;
             if chess_type(package, row)? == "DIY" {
                 remove_diy_slot(state, act_id, chess_id)?;
                 squad.remove(chess_id);
@@ -1047,8 +1004,7 @@ pub fn execute(
                 .get(chess_id)
                 .filter(|row| {
                     row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
-                })
-                .ok_or_else(|| RuleError::bad_request("该棋位不提供助战"))?;
+                }).or_bad_request("该棋位不提供助战")?;
             let candidate = &args["candidate"];
             let slot = &candidate["slot"];
             if uid.is_empty()
@@ -1071,12 +1027,9 @@ pub fn execute(
                 return Err(RuleError::bad_request("助战干员不可用"));
             }
             let occupied = squad.get(chess_id).and_then(|slot| integer(slot, "type"));
-            if !matches!(occupied, Some(BACK_UP | ASSIST)) {
-                return Err(RuleError::bad_request("已有干员的棋位不可借用助战"));
-            }
+            RuleError::reject_if(!matches!(occupied, Some(BACK_UP | ASSIST)), "已有干员的棋位不可借用助战")?;
             let borrow_count = integer(&season["constData"], "borrowCount")
-                .and_then(|count| usize::try_from(count).ok())
-                .ok_or_else(|| RuleError::internal("卫戍协议助战上限配置无效"))?;
+                .and_then(|count| usize::try_from(count).ok()).or_internal("卫戍协议助战上限配置无效")?;
             if occupied != Some(ASSIST)
                 && squad
                     .values()

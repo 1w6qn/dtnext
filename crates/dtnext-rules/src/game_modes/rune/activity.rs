@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 
 use super::{archive_root, effects, record_best, Rotation, Rune, Stage, StageKind, Tables};
 use super::{ACTIVITY_ID, LAST_BATTLE_DAY};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 mod missions;
 mod shop;
@@ -57,12 +57,8 @@ fn gate_passed(state: &mut PlayerState) -> bool {
 }
 
 pub(super) fn check_entry(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {
-    if activity_id != ACTIVITY_ID {
-        return Err(RuleError::bad_request("未知初代危机合约活动"));
-    }
-    if !gate_passed(state) {
-        return Err(RuleError::bad_request("初代危机合约需要先通关主线 1-10"));
-    }
+    RuleError::reject_if(activity_id != ACTIVITY_ID, "未知初代危机合约活动")?;
+    RuleError::reject_if(!gate_passed(state), "初代危机合约需要先通关主线 1-10")?;
     Ok(())
 }
 
@@ -146,24 +142,15 @@ pub fn buy_rune(
     let stage = tables
         .stages
         .get(stage_id)
-        .filter(|stage| stage.kind == StageKind::Permanent)
-        .ok_or_else(|| RuleError::bad_request("只能解锁常驻关卡合约"))?;
+        .filter(|stage| stage.kind == StageKind::Permanent).or_bad_request("只能解锁常驻关卡合约")?;
     let rune = stage
         .runes
-        .iter()
-        .find(|rune| rune.id == rune_id)
-        .ok_or_else(|| RuleError::bad_request("未知常驻合约"))?;
-    if is_unlocked(state, stage, rune) {
-        return Err(RuleError::bad_request("该合约已解锁"));
-    }
-    if !can_unlock(state, stage, rune, day) {
-        return Err(RuleError::bad_request("该合约尚未开放或前置合约尚未解锁"));
-    }
+        .iter().find(|rune| rune.id == rune_id).or_bad_request("未知常驻合约")?;
+    RuleError::reject_if(is_unlocked(state, stage, rune), "该合约已解锁")?;
+    RuleError::reject_if(!can_unlock(state, stage, rune, day), "该合约尚未开放或前置合约尚未解锁")?;
     let cost = tables.economy.unlock_costs[(rune.score - 1) as usize];
     let points = balance(state, "pt");
-    if points < cost {
-        return Err(RuleError::bad_request("行动协议不足"));
-    }
+    RuleError::reject_if(points < cost, "行动协议不足")?;
     set_balance(state, "pt", points - cost)?;
     state.set_i64(
         &rune_path(stage_id, rune_id),
@@ -227,9 +214,7 @@ pub fn refresh(state: &mut PlayerState, tables: &Tables) -> Result<(), RuleError
         stage_state.insert("scores".into(), json!(score));
         let bits = stage_state
             .entry("rune")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .ok_or_else(|| RuleError::internal("初代危机合约合约状态损坏"))?;
+            .or_insert_with(|| json!({})).as_object_mut().or_internal("初代危机合约合约状态损坏")?;
         for rune in &stage.runes {
             let unlocked = match stage.kind {
                 StageKind::Daily => is_released(rune, day),

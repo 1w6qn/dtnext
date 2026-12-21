@@ -3,7 +3,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 use super::content::{cups, entries, rows, Cup, TABLE};
 use super::{entry_open, TrapUnlock, TYPE};
@@ -26,9 +26,7 @@ pub(super) fn refresh(
         .clone()
         .filter(|value| !value.is_null())
         .unwrap_or_else(|| json!({"traps": {}, "squad": []}));
-    let traps = next["traps"]
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("阵地足球训练效果存档无效"))?;
+    let traps = next["traps"].as_object_mut().or_internal("阵地足球训练效果存档无效")?;
     let mut unlocked = traps
         .values()
         .any(|row| row["count"].as_i64().unwrap_or(0) > 0);
@@ -58,8 +56,7 @@ pub(super) fn refresh(
                 rows(mission.list("Rewards")).find(|reward| reward.str("Id") == Some(id))
             })
             .and_then(|reward| reward.i64("Count"))
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::internal("阵地足球训练效果缺少解锁奖励"))?;
+            .filter(|count| *count > 0).or_internal("阵地足球训练效果缺少解锁奖励")?;
         traps.insert(id.to_owned(), json!({"count": count}));
         unlocks.push(TrapUnlock {
             domain_id: cup.trap_domain.to_owned(),

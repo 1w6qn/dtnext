@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 /// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
@@ -11,12 +12,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     }
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
-    if player["state"] != "INIT" {
-        return Err(RuleError::bad_request("集成战略对局已进入地图"));
-    }
-    let pending = player["pending"]
-        .as_array_mut()
-        .ok_or_else(|| RuleError::internal("开局事件队列缺失"))?;
+    RuleError::reject_if(player["state"] != "INIT", "集成战略对局已进入地图")?;
+    let pending = player["pending"].as_array_mut().or_internal("开局事件队列缺失")?;
     let first = pending.first().and_then(|event| event["type"].as_str());
     let special = matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM"));
     if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
@@ -122,9 +119,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     set_event_seq(state, next_seq)?;
     super::sarkaz_challenge::update(state, pkg)?;
     if theme == "rogue_5" {
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, &theme)
-            .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("界园内容包缺失")?;
         let mut current = common::require_current(state)?;
         run_counter_add(state, &["enteredZones", "zone_1"], 1);
         super::jiyuan_progress::record_month_floor(state, pkg, &current, 1)?;
@@ -184,9 +179,7 @@ pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
 
 /// zoneReward 是已入包奖励的展示队列，确认时不能重复发奖。
 pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<bool, RuleError> {
-    if item_type.is_empty() {
-        return Err(RuleError::bad_request("区域奖励类型不能为空"));
-    }
+    RuleError::reject_if(item_type.is_empty(), "区域奖励类型不能为空")?;
     common::ensure_active(&common::require_player(state)?)?;
     state.remove_value_with_delta(&["rlv2", "current", "player", "zoneReward", item_type])
         .map_err(Into::into)
@@ -458,9 +451,7 @@ pub(super) fn move_to_event(
             .and_then(Value::as_array)
             .map(|pending| !pending.is_empty())
             .unwrap_or(false);
-        if busy {
-            return Err(RuleError::bad_request("当前还有未处理的事件"));
-        }
+        RuleError::reject_if(busy, "当前还有未处理的事件")?;
     }
     let (zone, from) = {
         let Some(cursor) = current
@@ -470,9 +461,7 @@ pub(super) fn move_to_event(
             return Err(RuleError::bad_request("当前不在地图层"));
         };
         let zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(0);
-        if zone <= 0 {
-            return Err(RuleError::bad_request("当前不在地图层"));
-        }
+        RuleError::reject_if(zone <= 0, "当前不在地图层")?;
         (zone, cursor.get("position").cloned().unwrap_or(Value::Null))
     };
     let (Some(x), Some(y)) = (
@@ -487,9 +476,7 @@ pub(super) fn move_to_event(
         .get("map")
         .and_then(|map| map.get("zones"))
         .and_then(|zones| zones.get(&zone_key))
-        .and_then(|zone| zone.get("nodes"))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
+        .and_then(|zone| zone.get("nodes")).and_then(Value::as_object).or_bad_request("当前层地图不存在")?;
     // 新层入口列：题目生成的层起点列（抓包主题恒为 x=0；rogue_6 固定模板起点在非 0 列）。
     let entry_x = nodes
         .iter()
@@ -510,12 +497,8 @@ pub(super) fn move_to_event(
     let node_index = nodes
         .iter()
         .find(|(_, node)| node_position_is(node, x, y))
-        .map(|(index, _)| index.clone())
-        .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
-    let target = nodes
-        .get(&node_index)
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+        .map(|(index, _)| index.clone()).or_bad_request("目标节点不存在")?;
+    let target = nodes.get(&node_index).cloned().or_bad_request("目标节点不存在")?;
     // 迷雾节点以服务端私有 shadow 的真实类型判定（公开 type=256 无信息量）。
     let truth = truth_node(state, &zone_key, &node_index);
     let public_type = target.get("type").and_then(Value::as_i64).unwrap_or(0);
@@ -841,8 +824,7 @@ pub(super) fn move_to_event(
                 .and_then(|map| map.get_mut("zones"))
                 .and_then(|zones| zones.get_mut(&zone_key))
                 .and_then(|zone| zone.get_mut("nodes"))
-                .and_then(|nodes| nodes.get_mut(entry_index))
-                .ok_or_else(|| RuleError::bad_request("传送区域入口节点不存在"))?;
+                .and_then(|nodes| nodes.get_mut(entry_index)).or_bad_request("传送区域入口节点不存在")?;
             if entry_node.get("fts").is_none() {
                 entry_node["fts"] = json!(now);
             }
@@ -852,8 +834,7 @@ pub(super) fn move_to_event(
             .and_then(|map| map.get_mut("zones"))
             .and_then(|zones| zones.get_mut(&zone_key))
             .and_then(|zone| zone.get_mut("nodes"))
-            .and_then(|nodes| nodes.get_mut(node_index.as_str()))
-            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+            .and_then(|nodes| nodes.get_mut(node_index.as_str())).or_bad_request("目标节点不存在")?;
         if node.get("fts").is_none() {
             node["fts"] = json!(now);
         }
@@ -875,10 +856,7 @@ pub(super) fn move_to_event(
     }
     // moveTo 只额外揭示目标列（官方 1719/1725），不点亮下一列。
     {
-        let mut map = current
-            .get("map")
-            .cloned()
-            .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+        let mut map = current.get("map").cloned().or_bad_request("当前没有地图")?;
         recompute_fog(state, &zone_key, &mut map, &[x], Some(&json!({"x":x,"y":y})))?;
         current["map"] = map;
     }
@@ -889,10 +867,7 @@ pub(super) fn move_to_event(
             state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
         }
     }
-    let mut player = current
-        .get("player")
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    let mut player = current.get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
     if theme == "rogue_1" {
         super::monthly::visit_node(state, pkg, node_type);
         super::phantom_opening::refresh_mission(state, pkg, &mut player);
@@ -911,10 +886,7 @@ pub(super) fn move_to_event(
         super::monthly::visit_node(state, pkg, node_type);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
-    let map = current
-        .get("map")
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+    let map = current.get("map").cloned().or_bad_request("当前没有地图")?;
     state.set_value(&["rlv2", "current", "map"], map)?;
     if let Some(spend) = &key_spend {
         match spend {
@@ -997,16 +969,12 @@ pub(super) fn check_reachable(
             ) else {
                 return Err(RuleError::bad_request("当前位置无效"));
             };
-            if cx == x && cy == y {
-                return Err(RuleError::bad_request("已经在该节点"));
-            }
+            RuleError::reject_if(cx == x && cy == y, "已经在该节点")?;
             if nodes.values().any(|node| node_position_is(node, x, y) && node.get("fts").is_some()) {
                 return Err(RuleError::bad_request("目标节点已经过"));
             }
             let current_node = nodes
-                .values()
-                .find(|node| node_position_is(node, cx, cy))
-                .ok_or_else(|| RuleError::bad_request("当前节点不存在"))?;
+                .values().find(|node| node_position_is(node, cx, cy)).or_bad_request("当前节点不存在")?;
             if vertical && cx == x && cy.abs_diff(y) == 1 {
                 return Ok(false);
             }
@@ -1025,9 +993,7 @@ pub(super) fn check_reachable(
             Err(RuleError::bad_request("目标节点不可达"))
         }
         _ => {
-            if x != entry_x {
-                return Err(RuleError::bad_request("新层入口只能选择第一列节点"));
-            }
+            RuleError::reject_if(x != entry_x, "新层入口只能选择第一列节点")?;
             Ok(false)
         }
     }
@@ -1084,8 +1050,7 @@ fn generate_run_zone_inner(
         .then(|| state.get(&["rlv2", "current"]))
         .flatten();
     if let Some(id) = investigation.as_ref().and_then(super::sami_modes::investigation) {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
-            .ok_or_else(|| RuleError::internal("萨米主题配置缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("萨米主题配置缺失")?;
         return crate::rlv2::map::generate_investigation(
             &detail, id, zone, seed, config.as_ref(), pool_config.as_ref(),
         );
@@ -1096,14 +1061,12 @@ fn generate_run_zone_inner(
         Default::default()
     };
     let castle = if theme == "rogue_1" {
-        Some(state.get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("古堡对局状态缺失"))?)
+        Some(state.get(&["rlv2", "current"]).or_internal("古堡对局状态缺失")?)
     } else {
         None
     };
     let (mut generated, mut truth) = if let Some(current) = castle.as_ref() {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
-            .ok_or_else(|| RuleError::internal("古堡内容包缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("古堡内容包缺失")?;
         let grade = current.pointer("/game/equivalentGrade").and_then(Value::as_i64).unwrap_or(0);
         let predefined = current.pointer("/game/predefined").and_then(Value::as_str);
         let generated = crate::rlv2::map::generate_castle_zone(
@@ -1111,8 +1074,8 @@ fn generate_run_zone_inner(
         )?;
         (generated, None)
     } else if theme == "rogue_2" && zone > 1 {
-        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("水月对局状态缺失"))?;
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let current = state.get(&["rlv2", "current"]).or_internal("水月对局状态缺失")?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("水月主题配置缺失")?;
         let variations = super::caerula_combat::floor_variations(&detail, &current, zone, seed);
         (crate::rlv2::map::generate_rogue2_run_zone(&detail, zone, seed, config.as_ref(), variations), None)
     } else {
@@ -1426,9 +1389,7 @@ pub(super) fn spend_route_key(
             return Ok(None);
         };
         let have = vision_value(module);
-        if have < count {
-            return Err(RuleError::bad_request("钥匙不足，无法开启该路线"));
-        }
+        RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
         super::sami_chaos::change_vision(current, pkg, -count);
         return Ok(Some(RouteKeySpend::Vision));
     }
@@ -1442,9 +1403,7 @@ pub(super) fn spend_route_key(
         .and_then(|consumable| consumable.get(&item_id))
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if have < count {
-        return Err(RuleError::bad_request("钥匙不足，无法开启该路线"));
-    }
+    RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
     consumable_add(current, &item_id, -count);
     Ok(Some(RouteKeySpend::Consumable))
 }

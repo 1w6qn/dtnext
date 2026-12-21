@@ -7,7 +7,7 @@ use dtnext_rules_core::activity::act25side::{
 };
 use super::KIND;
 use crate::activities::shared::currency::ShopCoin;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub(crate) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
     let edition = match shop {
@@ -43,10 +43,7 @@ fn credit_currency(state: &mut PlayerState, shop: &str, count: i64) -> Result<()
     let mirror = coin_mirror(shop).expect("孤星商店活动币路径");
     let wallet = ShopCoin::new(shop, mirror);
     let balance = wallet
-        .balance(state)
-        .max(0)
-        .checked_add(count)
-        .ok_or_else(|| RuleError::internal("孤星商店余额溢出"))?;
+        .balance(state).max(0).checked_add(count).or_internal("孤星商店余额溢出")?;
     wallet.write(state, balance)
 }
 
@@ -60,8 +57,6 @@ pub(crate) fn replicate_furniture(
         return Ok(vec![reward.clone()]);
     };
     split_furniture(state, reward, limit, |duplicates| {
-        value
-            .checked_mul(duplicates)
-            .ok_or_else(|| RuleError::internal("孤星复刻家具兑换数量溢出"))
+        value.checked_mul(duplicates).or_internal("孤星复刻家具兑换数量溢出")
     })
 }

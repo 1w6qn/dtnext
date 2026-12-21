@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 
 const THEME: &str = "rogue_4";
@@ -66,12 +67,9 @@ pub(in crate::rlv2) fn tasks(
     current: &Value,
     ending: Option<&str>,
 ) -> Result<Value, RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("深入探索内容缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("深入探索内容缺失")?;
     let predefined = current["game"]["predefined"].as_str().unwrap_or_default();
-    let challenge = scrap::row(&detail, "Challenges", predefined)
-        .ok_or_else(|| RuleError::bad_request("深入探索条目无效"))?;
+    let challenge = detail.dict_record("Challenges", predefined).or_bad_request("深入探索条目无效")?;
     let missions = challenge.records("ChallengeTasks").filter_map(|row| row.table("Value"))
         .filter_map(|task| {
             let tmpl = task.str("CompletionClass")?;
@@ -378,9 +376,7 @@ pub(in crate::rlv2) fn after_node(
         _ => &[],
     };
     if !items.is_empty() {
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题内容"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题内容")?;
         for &(id, count) in items {
             grant_reward_item(
                 state,
@@ -440,7 +436,7 @@ pub(in crate::rlv2) fn battle_boxes(current: &Value, pkg: &Package, stage: &str,
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return json!({});
     };
-    if !scrap::row(&detail, "Stages", stage).and_then(|row| row.list("BoxProb"))
+    if !detail.dict_record("Stages", stage).and_then(|row| row.list("BoxProb"))
         .is_some_and(|slots| !slots.is_empty())
     {
         return json!({});

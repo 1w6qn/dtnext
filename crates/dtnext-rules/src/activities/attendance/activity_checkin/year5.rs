@@ -8,7 +8,7 @@ use super::{
     require_type, write_activity, ITEM_ENUM, TABLE,
 };
 use crate::grant::grant_activity_rewards;
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -143,8 +143,7 @@ pub(crate) fn grant_currency(
         .as_i64()
         .filter(|coin| *coin >= 0)
         .and_then(|coin| coin.checked_add(reward.count))
-        .filter(|coin| *coin <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("战略仓库代币余额无效"))?;
+        .filter(|coin| *coin <= i64::from(i32::MAX)).or_internal("战略仓库代币余额无效")?;
     activity.insert("coin".into(), json!(next));
     state.set_i64(SHOP_COIN, next)?;
     write_activity(state, TYPE, ID, activity)?;
@@ -154,8 +153,7 @@ pub(crate) fn grant_currency(
 fn unconfirmed_points(activity: &Map<String, Value>) -> Result<i64, RuleError> {
     activity["unconfirmedPoints"]
         .as_i64()
-        .filter(|points| (0..=i64::from(i32::MAX)).contains(points))
-        .ok_or_else(|| RuleError::internal("战备物资理智进度无效"))
+        .filter(|points| (0..=i64::from(i32::MAX)).contains(points)).or_internal("战备物资理智进度无效")
 }
 
 pub(crate) fn record_ap(
@@ -191,23 +189,16 @@ fn reward_cycle(
     config: dtnext_data::Record<'_>,
 ) -> Result<Vec<RewardBundle>, RuleError> {
     let list = config
-        .list("UnlimitedApRewards")
-        .filter(|list| !list.is_empty())
-        .ok_or_else(|| RuleError::internal("战备物资奖励列表缺失"))?;
+        .list("UnlimitedApRewards").filter(|list| !list.is_empty()).or_internal("战备物资奖励列表缺失")?;
     let mut rewards = vec![None; list.len()];
     for index in 0..list.len() {
-        let row = list
-            .table(index)
-            .ok_or_else(|| RuleError::internal("战备物资奖励档无效"))?;
+        let row = list.table(index).or_internal("战备物资奖励档无效")?;
         let slot = row
             .i64("RewardIndex")
             .filter(|index| (1..=list.len() as i64).contains(index))
             .and_then(|index| rewards.get_mut((index - 1) as usize))
-            .filter(|slot| slot.is_none())
-            .ok_or_else(|| RuleError::internal("战备物资奖励档索引无效"))?;
-        let item = row
-            .table("RewardItem")
-            .ok_or_else(|| RuleError::internal("战备物资奖励缺失"))?;
+            .filter(|slot| slot.is_none()).or_internal("战备物资奖励档索引无效")?;
+        let item = row.table("RewardItem").or_internal("战备物资奖励缺失")?;
         let reward = RewardBundle::from_record(package, item);
         if reward.id.is_empty()
             || reward.count <= 0
@@ -220,10 +211,7 @@ fn reward_cycle(
         }
         *slot = Some(reward);
     }
-    rewards
-        .into_iter()
-        .collect::<Option<_>>()
-        .ok_or_else(|| RuleError::internal("战备物资奖励档缺失"))
+    rewards.into_iter().collect::<Option<_>>().or_internal("战备物资奖励档缺失")
 }
 
 pub(super) fn claim(
@@ -234,42 +222,30 @@ pub(super) fn claim(
     count: i64,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, TYPE)?;
-    if id != ID {
-        return Err(RuleError::bad_request("未知战备物资活动"));
-    }
+    RuleError::reject_if(id != ID, "未知战备物资活动")?;
     activity_window(package, id, now)?;
-    if !(1..=i64::from(i32::MAX)).contains(&count) {
-        return Err(RuleError::bad_request("rewardCount 必须是正整数"));
-    }
-    let config = detail(package, "Year5GeneralData", id)
-        .ok_or_else(|| RuleError::internal("战备物资配置缺失"))?;
+    RuleError::reject_if(!(1..=i64::from(i32::MAX)).contains(&count), "rewardCount 必须是正整数")?;
+    let config = detail(package, "Year5GeneralData", id).or_internal("战备物资配置缺失")?;
     let step = config
         .table("ConstData")
-        .and_then(|row| row.i64("RewPoint"))
-        .filter(|step| *step > 0)
-        .ok_or_else(|| RuleError::internal("战备物资理智门槛无效"))?;
+        .and_then(|row| row.i64("RewPoint")).filter(|step| *step > 0).or_internal("战备物资理智门槛无效")?;
     let mut activity = activity(state, id)?;
     let points = unconfirmed_points(&activity)?;
     let items = if points < step {
         Vec::new()
     } else {
-        if count > points / step {
-            return Err(RuleError::bad_request("战备物资可领取份数不足"));
-        }
+        RuleError::reject_if(count > points / step, "战备物资可领取份数不足")?;
         let cycle = reward_cycle(package, config)?;
         let length = cycle.len() as i64;
         let next = activity["nextRewardIndex"]
-            .as_i64()
-            .filter(|index| (1..=length).contains(index))
-            .ok_or_else(|| RuleError::internal("战备物资奖励索引无效"))?;
+            .as_i64().filter(|index| (1..=length).contains(index)).or_internal("战备物资奖励索引无效")?;
         let mut rewards = Vec::with_capacity(cycle.len());
         for offset in 0..count.min(length) {
             let mut reward = cycle[((next - 1 + offset) % length) as usize].clone();
             let turns = count / length + i64::from(offset < count % length);
             reward.count = reward
                 .count
-                .checked_mul(turns)
-                .ok_or_else(|| RuleError::internal("战备物资奖励数量溢出"))?;
+                .checked_mul(turns).or_internal("战备物资奖励数量溢出")?;
             rewards.push(reward);
         }
         // 2024 国服活动文案 ConstData.RewApDesc 记载 05-27 03:59，表内没有独立的到期字段。

@@ -7,7 +7,7 @@ use super::content::{ORIGINAL, TYPE, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{RewardBundle, RuleError};
+use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
 pub(crate) const RERUN_SHOP: &str = "shop_act42sre";
@@ -64,9 +64,7 @@ fn credit_currency(
         return Err(RuleError::internal("甜梦会堂余额无效"));
     }
     let balance = balance
-        .checked_add(count)
-        .filter(|&balance| balance >= 0)
-        .ok_or_else(|| RuleError::internal("甜梦会堂余额无效"))?;
+        .checked_add(count).filter(|&balance| balance >= 0).or_internal("甜梦会堂余额无效")?;
     wallet.sync_existing_activity(state, balance, false)
 }
 

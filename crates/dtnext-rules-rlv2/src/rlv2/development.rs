@@ -3,13 +3,9 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{buff_unlocked, current_theme, RLV2_TABLE};
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 const THEME: &str = "rogue_6";
-
-fn developments(pkg: &Package) -> Option<List<'_>> {
-    common(pkg)?.list("Developments")
-}
 
 fn nodes<'a>(list: List<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
     dtnext_data::record::key_values(Some(list))
@@ -25,47 +21,38 @@ fn growth_cost(theme: &str, id: &str, node: &Record<'_>) -> Option<i64> {
     (growth_node && cost > 0).then_some(cost)
 }
 
-fn common(pkg: &Package) -> Option<Record<'_>> {
-    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-        .table("CustomizeData")?
-        .table("Rl06")?
-        .table("CommonDevelopment")
-}
-
-fn jiyuan_development(pkg: &Package) -> Option<Record<'_>> {
-    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-        .table("CustomizeData")?
-        .table("Rl05")?
-        .table("CommonDevelopment")
-}
-
-pub fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
+pub(super) fn theme_data<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
+    let key = match theme {
+        "rogue_1" => "Rl01",
+        "rogue_2" => "Rl02",
+        "rogue_3" => "Rl03",
+        super::sarkaz_mechanics::THEME => "Rl04",
+        "rogue_5" => "Rl05",
+        THEME => "Rl06",
+        _ => return None,
+    };
+    let data = pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+        .table("CustomizeData")?.table(key)?;
     match theme {
-        "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-            .table("CustomizeData")?.table("Rl01")?.list("Developments"),
-        super::sarkaz_mechanics::THEME => sarkaz_development(pkg)?.list("Developments"),
-        "rogue_2" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-            .table("CustomizeData")?.table("Rl02")?.list("Developments"),
-        "rogue_3" => sami(pkg)?.list("Developments"),
-        "rogue_5" => jiyuan_development(pkg)?.list("Developments"),
-        THEME => developments(pkg),
-        _ => None,
+        "rogue_1" | "rogue_2" | "rogue_3" => Some(data),
+        _ => data.table("CommonDevelopment"),
     }
 }
 
-pub(super) fn sarkaz_development(pkg: &Package) -> Option<Record<'_>> {
-    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-        .table("CustomizeData")?.table("Rl04")?.table("CommonDevelopment")
+pub fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
+    theme_data(pkg, theme)?.list("Developments")
+}
+
+pub(super) fn grade_reached(pkg: &Package, theme: &str, id: &str, grade: Option<i64>) -> bool {
+    theme_data(pkg, theme)
+        .and_then(|data| data.dict_record("DevelopmentsDifficultyNodeInfos", id))
+        .and_then(|node| node.i64("EnableGrade"))
+        .zip(grade)
+        .is_some_and(|(min, grade)| grade >= min)
 }
 
 pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
     development_runes(|key| theme_display_values(pkg, super::sarkaz_mechanics::THEME, unlocked, key).sum())
-}
-
-pub(super) fn sami(pkg: &Package) -> Option<Record<'_>> {
-    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-        .table("CustomizeData")?
-        .table("Rl03")
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -73,7 +60,7 @@ fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
         return true;
     };
     pkg.record(RLV2_TABLE, "Details", theme)
-        .and_then(|detail| super::scrap::row(&detail, "Enrolls", enroll))
+        .and_then(|detail| detail.dict_record("Enrolls", enroll))
         .and_then(|row| row.i64("EnrollTime"))
         .is_some_and(|start| now >= start)
 }
@@ -120,11 +107,7 @@ pub(super) fn jiyuan_difficulty_active(
     let id = format!("rogue_5_difficulty_{index}");
     current["game"]["mode"] == "NORMAL"
         && buff_unlocked(state.get(&["rlv2", "outer", "rogue_5", "buff", "unlocked"]).as_ref(), &id)
-        && jiyuan_development(pkg)
-            .and_then(|row| super::scrap::row(&row, "DevelopmentsDifficultyNodeInfos", &id))
-            .and_then(|row| row.i64("EnableGrade"))
-            .zip(current["game"]["modeGrade"].as_i64())
-            .is_some_and(|(min, grade)| grade >= min)
+        && grade_reached(pkg, "rogue_5", &id, current["game"]["modeGrade"].as_i64())
 }
 
 pub(super) fn difficulty_active(
@@ -135,11 +118,7 @@ pub(super) fn difficulty_active(
 ) -> bool {
     current.pointer("/game/mode").and_then(Value::as_str) == Some("NORMAL")
         && buff_unlocked(unlocked, id)
-        && common(pkg)
-            .and_then(|def| super::scrap::row(&def, "DevelopmentsDifficultyNodeInfos", id))
-            .and_then(|row| row.i64("EnableGrade"))
-            .zip(current.pointer("/game/modeGrade").and_then(Value::as_i64))
-            .is_some_and(|(min, grade)| grade >= min)
+        && grade_reached(pkg, THEME, id, current["game"]["modeGrade"].as_i64())
 }
 
 pub(super) fn theme_display_values<'a>(
@@ -165,46 +144,40 @@ pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option
             .count() as i64
 }
 
+// 同一分队有多个可用升级时，优先选取排在前面的变体。
+const BAND_UPGRADES: [(&str, &str, &str); 9] = [
+    ("rogue_6_band_1", "rogue_6_band_2", SPLIT),
+    ("rogue_6_band_4", "rogue_6_band_5", OVIPAROUS),
+    ("rogue_6_band_6", "rogue_6_band_7", VIVIPAROUS),
+    ("rogue_6_band_15", "rogue_6_band_25", "rogue_6_outbuff_55"),
+    ("rogue_6_band_15", "rogue_6_band_16", "rogue_6_outbuff_43"),
+    ("rogue_6_band_17", "rogue_6_band_26", "rogue_6_outbuff_57"),
+    ("rogue_6_band_17", "rogue_6_band_18", "rogue_6_outbuff_45"),
+    ("rogue_6_band_19", "rogue_6_band_27", "rogue_6_outbuff_56"),
+    ("rogue_6_band_19", "rogue_6_band_20", "rogue_6_outbuff_44"),
+];
+
 pub(super) fn upgrade_band(
     pkg: &Package,
     current: &Value,
     unlocked: Option<&Value>,
     id: &str,
 ) -> Option<&'static str> {
-    let active = |id| buff_unlocked(unlocked, id);
-    match id {
-        "rogue_6_band_1" if difficulty_active(pkg, current, unlocked, SPLIT) => {
-            Some("rogue_6_band_2")
+    BAND_UPGRADES.into_iter().find_map(|(base, variant, gate)| {
+        if base != id {
+            return None;
         }
-        "rogue_6_band_4" if difficulty_active(pkg, current, unlocked, OVIPAROUS) => {
-            Some("rogue_6_band_5")
-        }
-        "rogue_6_band_6" if difficulty_active(pkg, current, unlocked, VIVIPAROUS) => {
-            Some("rogue_6_band_7")
-        }
-        "rogue_6_band_15" if active("rogue_6_outbuff_55") => Some("rogue_6_band_25"),
-        "rogue_6_band_15" if active("rogue_6_outbuff_43") => Some("rogue_6_band_16"),
-        "rogue_6_band_17" if active("rogue_6_outbuff_57") => Some("rogue_6_band_26"),
-        "rogue_6_band_17" if active("rogue_6_outbuff_45") => Some("rogue_6_band_18"),
-        "rogue_6_band_19" if active("rogue_6_outbuff_56") => Some("rogue_6_band_27"),
-        "rogue_6_band_19" if active("rogue_6_outbuff_44") => Some("rogue_6_band_20"),
-        _ => None,
-    }
+        let active = if DIFFICULTY.contains(&gate) {
+            difficulty_active(pkg, current, unlocked, gate)
+        } else {
+            buff_unlocked(unlocked, gate)
+        };
+        active.then_some(variant)
+    })
 }
 
 fn variant_gate(id: &str) -> Option<&'static str> {
-    match id {
-        "rogue_6_band_2" => Some(SPLIT),
-        "rogue_6_band_5" => Some(OVIPAROUS),
-        "rogue_6_band_7" => Some(VIVIPAROUS),
-        "rogue_6_band_16" => Some("rogue_6_outbuff_43"),
-        "rogue_6_band_18" => Some("rogue_6_outbuff_45"),
-        "rogue_6_band_20" => Some("rogue_6_outbuff_44"),
-        "rogue_6_band_25" => Some("rogue_6_outbuff_55"),
-        "rogue_6_band_26" => Some("rogue_6_outbuff_57"),
-        "rogue_6_band_27" => Some("rogue_6_outbuff_56"),
-        _ => None,
-    }
+    BAND_UPGRADES.into_iter().find_map(|(_, variant, gate)| (variant == id).then_some(gate))
 }
 
 pub(super) fn band_gate(id: &str) -> Option<&'static str> {
@@ -284,7 +257,7 @@ fn load_jiyuan_settlement(pkg: &Package) -> Result<Option<JiyuanSettlement>, Str
         }
     }
 
-    let development = jiyuan_development(pkg).ok_or("缺少古今学识内容")?;
+    let development = theme_data(pkg, "rogue_5").ok_or("缺少古今学识内容")?;
     let development_nodes = development.list("Developments").ok_or("缺少古今学识节点")?;
     let difficulties = development.list("DevelopmentsDifficultyNodeInfos")
         .filter(|list| !list.is_empty()).ok_or("缺少游人背囊难度配置")?;
@@ -516,9 +489,7 @@ pub fn unlock_buff(
     let total_cost = buff
         .get("pointCost")
         .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .checked_add(cost)
-        .ok_or_else(|| RuleError::internal("集成战略成长点累计消耗超出范围"))?;
+        .unwrap_or(0).checked_add(cost).or_internal("集成战略成长点累计消耗超出范围")?;
     unlocked[id] = json!(1);
     unlock_difficulty_links(list, &mut unlocked);
     buff["pointOwned"] = json!(owned - cost);

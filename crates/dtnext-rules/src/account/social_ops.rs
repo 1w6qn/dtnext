@@ -11,7 +11,7 @@ use dtnext_rules_core::tables::{MEDAL_CONTAINER, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::RuleError;
+use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
 
@@ -87,9 +87,7 @@ pub fn set_assist_char_list(
         if entry.is_null() {
             continue;
         }
-        if slot >= unlocked {
-            return Err(RuleError::bad_request("会客室尚未解锁该助战栏位"));
-        }
+        RuleError::reject_if(slot >= unlocked, "会客室尚未解锁该助战栏位")?;
         let Some(object) = entry.as_object() else {
             return Err(RuleError::bad_request("助战干员条目必须是对象"));
         };
@@ -171,9 +169,7 @@ fn validate_assist_selection(
                     "助战职业模板不属于干员: {template}"
                 )));
             }
-            let options = options
-                .as_object()
-                .ok_or_else(|| RuleError::bad_request("助战职业选项必须是对象"))?;
+            let options = options.as_object().or_bad_request("助战职业选项必须是对象")?;
             let profile = saved_templates
                 .and_then(|saved| saved.get(template))
                 .and_then(Value::as_object)
@@ -201,9 +197,7 @@ fn validate_assist_options(
     template: &str,
 ) -> Result<(), RuleError> {
     let skill_index = slot_skill_index(options)?;
-    if skill_index < -1 {
-        return Err(RuleError::bad_request("助战技能下标无效"));
-    }
+    RuleError::reject_if(skill_index < -1, "助战技能下标无效")?;
     if skill_index >= 0 {
         let skill = profile
             .get("skills")
@@ -220,7 +214,7 @@ fn validate_assist_options(
         let skill_definition = definition
             .and_then(|definition| definition.list("Skills"))
             .and_then(|skills| skills.table(skill_index as usize))
-            .ok_or_else(|| RuleError::bad_request("助战技能不在干员内容定义中"))?;
+            .or_bad_request("助战技能不在干员内容定义中")?;
         let condition = skill_definition
             .table("InitialUnlockCond")
             .or_else(|| skill_definition.table("UnlockCond"));
@@ -232,18 +226,14 @@ fn validate_assist_options(
             char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0),
             char.get("level").and_then(Value::as_i64).unwrap_or(1),
         );
-        if current < required {
-            return Err(RuleError::bad_request("助战技能尚未满足解锁条件"));
-        }
+        RuleError::reject_if(current < required, "助战技能尚未满足解锁条件")?;
     }
     if let Some(equip_id) = slot_string(options, "currentEquip")? {
         let equip = profile.get("equip").and_then(|equips| equips.get(equip_id));
         if !equip.is_some_and(|equip| equip.get("locked").and_then(Value::as_i64) == Some(0)) {
             return Err(RuleError::bad_request("助战模组未拥有或尚未解锁"));
         }
-        let equip = package
-            .record(UNIEQUIP_TABLE, "EquipDict", equip_id)
-            .ok_or_else(|| RuleError::bad_request("助战模组不存在"))?;
+        let equip = package.record(UNIEQUIP_TABLE, "EquipDict", equip_id).or_bad_request("助战模组不存在")?;
         let equip_template = equip.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(char_id);
         if equip.str("CharId") != Some(char_id) || equip_template != template {
             return Err(RuleError::bad_request("助战模组不属于所选干员职业"));
@@ -350,7 +340,7 @@ fn resolve_medal_board(
             (Some(custom_index), "", Vec::new())
         }
         "TEMPLATE" => {
-            let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验勋章模板"))?;
+            let package = package.or_internal("内容包未加载，无法校验勋章模板")?;
             let ids = owned_template_medals(state, package, template_group).ok_or_else(|| {
                 RuleError::bad_request(format!("未知名片勋章模板组: {template_group}"))
             })?;
@@ -366,14 +356,10 @@ fn resolve_medal_board(
 
 fn validate_custom_medals(state: &mut PlayerState, custom_index: &str) -> Result<(), RuleError> {
     let layout = state
-        .get(&["medal", "custom", "customs", custom_index])
-        .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局不存在"))?;
-    let entries = layout["layout"]
-        .as_array()
-        .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局无效"))?;
+        .get(&["medal", "custom", "customs", custom_index]).or_bad_request("名片自定义勋章布局不存在")?;
+    let entries = layout["layout"].as_array().or_bad_request("名片自定义勋章布局无效")?;
     for entry in entries {
-        let id = entry["id"].as_str().filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::bad_request("名片自定义勋章 id 无效"))?;
+        let id = entry["id"].as_str().filter(|id| !id.is_empty()).or_bad_request("名片自定义勋章 id 无效")?;
         if !medal_owned(state, id) {
             return Err(RuleError::bad_request(format!("未获得名片展示勋章: {id}")));
         }

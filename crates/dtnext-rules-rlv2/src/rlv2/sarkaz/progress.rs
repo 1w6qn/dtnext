@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::super::*;
 use dtnext_rules_core::reward::RewardBundle;
 use std::sync::{Arc, Weak};
@@ -74,13 +75,9 @@ pub(in crate::rlv2) fn check_entry(
     mode: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    if current_theme(state).is_some() {
-        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
-    }
+    RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let constants = constant(pkg);
-    if !common::difficulty_open(detail, mode, args.mode_grade, now) {
-        return Err(RuleError::bad_request("该探索难度尚未开放"));
-    }
+    RuleError::reject_if(!common::difficulty_open(detail, mode, args.mode_grade, now), "该探索难度尚未开放")?;
 
     let mut outer = state.get(OUTER).unwrap_or(Value::Null);
     let id = args.predefined_id.as_deref().unwrap_or_default();
@@ -98,14 +95,12 @@ pub(in crate::rlv2) fn check_entry(
         "MONTH_TEAM" => has_explored(&outer) && monthly::narrator(pkg, detail, id, now).is_some(),
         "CHALLENGE" => {
             sync_challenges(&mut outer, detail, now);
-            scrap::row(detail, "Challenges", id).is_some()
+            detail.dict_record("Challenges", id).is_some()
                 && outer["challenge"]["grade"][id].as_i64().unwrap_or(0) > 0
         }
         _ => false,
     };
-    if !available {
-        return Err(RuleError::bad_request("尚未解锁该探索难度或模式"));
-    }
+    RuleError::reject_if(!available, "尚未解锁该探索难度或模式")?;
     let cooldown = match mode {
         "NORMAL" => constants.and_then(|row| row.i64("OrdiModeReOpenCoolDown")),
         "MONTH_TEAM" => constants.and_then(|row| row.i64("MonthModeReOpenCoolDown")),
@@ -113,9 +108,7 @@ pub(in crate::rlv2) fn check_entry(
     }
     .unwrap_or(0);
     if let Some(last) = outer["record"]["last"].as_i64().filter(|&last| last > 0) {
-        if now < last.saturating_add(cooldown) {
-            return Err(RuleError::bad_request("探索重开冷却尚未结束"));
-        }
+        RuleError::reject_if(now < last.saturating_add(cooldown), "探索重开冷却尚未结束")?;
     }
     Ok(())
 }
@@ -249,7 +242,7 @@ pub(in crate::rlv2) fn initialise_outer(
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    let Some(common) = super::super::development::sarkaz_development(pkg) else {
+    let Some(common) = super::super::development::theme_data(pkg, THEME) else {
         return 100;
     };
     let points =
@@ -298,7 +291,7 @@ pub(crate) fn settle(
             );
         }
     }
-    if let Some(row) = success.then(|| scrap::row(&detail, "Endings", ending)).flatten() {
+    if let Some(row) = success.then(|| detail.dict_record("Endings", ending)).flatten() {
         increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
         if let Some(cg) = row.str("BgId") {
             outer["collect"]["pic"][cg] = json!(1);
@@ -328,7 +321,7 @@ pub(crate) fn settle(
         for id in obtained.keys() {
             if archive
                 .as_ref()
-                .is_some_and(|arc| scrap::row(arc, "Relic", id).is_some())
+                .is_some_and(|arc| arc.dict_record("Relic", id).is_some())
             {
                 outer["collect"]["relic"][id] = json!({"state":2,"progress":null});
             }
@@ -385,7 +378,7 @@ fn settle_narrator_chat(outer: &mut Value, detail: &Record<'_>, current: &Value)
     let Some(team) = current["game"]["predefined"].as_str() else {
         return;
     };
-    let Some(chat) = scrap::row(detail, "MonthSquad", team).and_then(|row| row.str("ChatId"))
+    let Some(chat) = detail.dict_record("MonthSquad", team).and_then(|row| row.str("ChatId"))
     else {
         return;
     };
@@ -393,7 +386,7 @@ fn settle_narrator_chat(outer: &mut Value, detail: &Record<'_>, current: &Value)
         .table("ArchiveComp")
         .and_then(|arc| arc.table("Chat"));
     let rows = archive
-        .and_then(|arc| scrap::row(&arc, "Chat", chat))
+        .and_then(|arc| arc.dict_record("Chat", chat))
         .and_then(|row| row.list("ChatItemList"));
     let mut visited = outer["collect"]["chatV2"][chat]
         .as_array()
@@ -431,12 +424,9 @@ pub(crate) fn settle_challenge(
     success: bool,
     now: i64,
 ) -> Result<Value, RuleError> {
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("深入探索内容缺失"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("深入探索内容缺失")?;
     let id = current["game"]["predefined"].as_str().unwrap_or_default();
-    let challenge = scrap::row(&detail, "Challenges", id)
-        .ok_or_else(|| RuleError::bad_request("深入探索条目无效"))?;
+    let challenge = detail.dict_record("Challenges", id).or_bad_request("深入探索条目无效")?;
     let ending = if success {
         brief["ending"].as_str()
     } else {
@@ -558,12 +548,9 @@ pub(in crate::rlv2) fn finish_initial_holdings(
             queue
                 .first()
                 .is_some_and(|event| event["type"].as_str() == Some("GAME_INIT_MODE_RELIC"))
-        })
-        .ok_or_else(|| RuleError::bad_request("当前没有待确认的初始持有物"))?;
+        }).or_bad_request("当前没有待确认的初始持有物")?;
     queue.remove(0);
-    let detail = pkg
-        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-        .ok_or_else(|| RuleError::internal("缺少萨卡兹主题内容"))?;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题内容")?;
     let mut player = current["player"].take();
     for &item in items {
         if item.starts_with("rogue_4_fragment_") {

@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use std::collections::BTreeMap;
 
 use dtnext_data::Record;
@@ -27,10 +28,7 @@ impl<'a> Ticket<'a> {
     fn load(run: &Run<'a>, index: &str) -> Result<Self, RuleError> {
         let entry = &run.current["inventory"][index];
         let count = number(&entry["count"]);
-        let id = entry["id"]
-            .as_str()
-            .filter(|_| count > 0)
-            .ok_or_else(|| RuleError::bad_request("招募券或进阶券不存在"))?;
+        let id = entry["id"].as_str().filter(|_| count > 0).or_bad_request("招募券或进阶券不存在")?;
         let items = &run.content["itemTable"];
         let (feature, upgrade_only) = match items["items"][id]["type"].as_str() {
             Some("RECRUIT_TICKET") => (&items["recruitTickets"][id], false),
@@ -303,8 +301,7 @@ pub(super) fn activate(
         let mut temporary = None;
         if let Some(rarities) = free_rarities.filter(|rarities| !rarities.is_empty()) {
             let mut pool = package
-                .keys(CHARACTER_TABLE, CHARS_CONTAINER)
-                .ok_or_else(|| RuleError::internal("灰蕈迷境临时招募缺少干员表"))?;
+                .keys(CHARACTER_TABLE, CHARS_CONTAINER).or_internal("灰蕈迷境临时招募缺少干员表")?;
             pool.retain(|id| {
                 id.starts_with("char_")
                     && !id.contains("amiya")
@@ -415,9 +412,7 @@ pub(super) fn select(
     if run.meta.active_ticket.as_deref() != Some(ticket_index) {
         return Err(RuleError::bad_request("请先激活这张招募券或进阶券"));
     }
-    if upgrade_ticket != ticket.upgrade_only {
-        return Err(RuleError::bad_request("提交的券类型与道具不符"));
-    }
+    RuleError::reject_if(upgrade_ticket != ticket.upgrade_only, "提交的券类型与道具不符")?;
     let count = ticket.count;
     // 旧客户端提交 -1 表示放弃本张券。
     if inst_id == "-1" {
@@ -431,19 +426,14 @@ pub(super) fn select(
     let mut candidate = run.current["inventory"][ticket_index][list]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["instId"] == id))
-        .cloned()
-        .ok_or_else(|| RuleError::bad_request("候选干员不在该券的列表中"))?;
-    let char_id = candidate["charId"]
-        .as_str()
-        .ok_or_else(|| RuleError::internal("灰蕈迷境候选干员缺少编号"))?;
+        .cloned().or_bad_request("候选干员不在该券的列表中")?;
+    let char_id = candidate["charId"].as_str().or_internal("灰蕈迷境候选干员缺少编号")?;
     let origin = Origin::of(&candidate);
     let operator =
-        Operator::load(package, char_id).ok_or_else(|| RuleError::internal("候选干员数据缺失"))?;
+        Operator::load(package, char_id).or_internal("候选干员数据缺失")?;
     if matches!(origin, Origin::Owned) {
         let account = state.get(&["troop", "chars"]).unwrap_or_default();
-        if !characters(&account).any(|(id, _)| id == char_id) {
-            return Err(RuleError::bad_request("该干员未加入账号干员名册"));
-        }
+        RuleError::reject_if(!characters(&account).any(|(id, _)| id == char_id), "该干员未加入账号干员名册")?;
     }
     let key = id.to_string();
     let hired = &run.current["chars"];

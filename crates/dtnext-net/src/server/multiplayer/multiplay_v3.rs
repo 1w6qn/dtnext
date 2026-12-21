@@ -22,135 +22,58 @@ pub(crate) async fn get_info(
     update_and_deliver(&ctx, now, Action::GetInfo, args).await
 }
 
-pub(crate) async fn set_squads(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3SetSquadRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({
-        "activityId": request.activity_id,
-        "modeType": request.mode_type,
-        "prefer": request.prefer,
-        "backup": request.backup,
-    });
-    player
-        .execute(MultiplayV3 {
-            action: Action::SetSquads,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn set_buff(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3SetSquadEffectRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId": request.activity_id, "modeType": request.mode_type, "buffId": request.buff_id});
-    player
-        .execute(MultiplayV3 {
-            action: Action::SetBuff,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn unlock_buff(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3UnlockSquadEffectRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId": request.activity_id, "buffId": request.buff_id});
-    player
-        .execute(MultiplayV3 {
-            action: Action::UnlockBuff,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn change_title(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3ChangeTitleRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId": request.activity_id, "select": request.select});
-    player
-        .execute(MultiplayV3 {
-            action: Action::ChangeTitle,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn change_photo(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3ChangePhotoRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({
-        "activityId": request.activity_id,
-        "weekRewardId": request.week_reward_id,
-        "templateId": request.template_id,
-        "photoInstId": request.photo_inst_id,
-    });
-    player
-        .execute(MultiplayV3 {
-            action: Action::ChangePhoto,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn commit_album(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3CommitAlbumRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId": request.activity_id, "weekRewardId": request.week_reward_id});
-    player
-        .execute(MultiplayV3 {
-            action: Action::CommitAlbum,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn guide_battle_start(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3GuideBattleStartRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId": request.activity_id, "stageId": request.stage_id});
-    player
-        .execute(MultiplayV3 {
-            action: Action::GuideBattleStart,
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn guide_battle_finish(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3GuideBattleFinishRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({
-        "activityId": request.activity_id,
-        "data": request.data,
-        "battleData": request.battle_data,
-        "giveUp": request.give_up.unwrap_or(false),
-        "normal": request.normal,
-        "football": request.football,
-        "defence": request.defence,
-        "raft": request.raft,
-    });
-    player
-        .execute(MultiplayV3 {
-            action: Action::GuideBattleFinish,
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    set_squads(request: request::ActMultiV3SetSquadRequest) => MultiplayV3 {
+        action: Action::SetSquads,
+        args: json!({
+            "activityId": request.activity_id,
+            "modeType": request.mode_type,
+            "prefer": request.prefer,
+            "backup": request.backup,
+        }),
+    };
+    set_buff(request: request::ActMultiV3SetSquadEffectRequest) => MultiplayV3 {
+        action: Action::SetBuff,
+        args: json!({"activityId": request.activity_id, "modeType": request.mode_type, "buffId": request.buff_id}),
+    };
+    unlock_buff(request: request::ActMultiV3UnlockSquadEffectRequest) => MultiplayV3 {
+        action: Action::UnlockBuff,
+        args: json!({"activityId": request.activity_id, "buffId": request.buff_id}),
+    };
+    change_title(request: request::ActMultiV3ChangeTitleRequest) => MultiplayV3 {
+        action: Action::ChangeTitle,
+        args: json!({"activityId": request.activity_id, "select": request.select}),
+    };
+    change_photo(request: request::ActMultiV3ChangePhotoRequest) => MultiplayV3 {
+        action: Action::ChangePhoto,
+        args: json!({
+            "activityId": request.activity_id,
+            "weekRewardId": request.week_reward_id,
+            "templateId": request.template_id,
+            "photoInstId": request.photo_inst_id,
+        }),
+    };
+    commit_album(request: request::ActMultiV3CommitAlbumRequest) => MultiplayV3 {
+        action: Action::CommitAlbum,
+        args: json!({"activityId": request.activity_id, "weekRewardId": request.week_reward_id}),
+    };
+    guide_battle_start(request: request::ActMultiV3GuideBattleStartRequest) => MultiplayV3 {
+        action: Action::GuideBattleStart,
+        args: json!({"activityId": request.activity_id, "stageId": request.stage_id}),
+    };
+    guide_battle_finish(request: request::ActMultiV3GuideBattleFinishRequest) => MultiplayV3 {
+        action: Action::GuideBattleFinish,
+        args: json!({
+            "activityId": request.activity_id,
+            "data": request.data,
+            "battleData": request.battle_data,
+            "giveUp": request.give_up.unwrap_or(false),
+            "normal": request.normal,
+            "football": request.football,
+            "defence": request.defence,
+            "raft": request.raft,
+        }),
+    };
 }
 
 pub(crate) async fn create_team(

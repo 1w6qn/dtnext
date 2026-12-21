@@ -1,3 +1,4 @@
+use crate::RuleOptionExt;
 use super::*;
 
 const THEME: &str = "rogue_6";
@@ -86,16 +87,13 @@ fn nodes_mut<'a>(
     module: &'a mut Value,
     zone_key: &str,
 ) -> Result<(&'a mut Map<String, Value>, &'a mut Map<String, Value>), RuleError> {
-    let zone_id = map["zones"][zone_key]["id"].as_str()
-        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?.to_owned();
+    let zone_id = map["zones"][zone_key]["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
     let nodes = map
         .pointer_mut(&format!("/zones/{zone_key}/nodes"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::internal("当前网格区域地图缺失"))?;
+        .and_then(Value::as_object_mut).or_internal("当前网格区域地图缺失")?;
     let grid = module
         .pointer_mut(&format!("/gridZone/zones/{zone_id}/nodes"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::internal("当前网格区域节点缺失"))?;
+        .and_then(Value::as_object_mut).or_internal("当前网格区域节点缺失")?;
     Ok((nodes, grid))
 }
 
@@ -192,18 +190,11 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let mut rng = SeededRng::new(seed(now, THEME, &format!("grid|spawn|{run_start}|{zone}")));
-    let current = current
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("当前对局状态无效"))?;
-    let mut map = current
-        .get("map")
-        .cloned()
-        .ok_or_else(|| RuleError::internal("当前地图缺失"))?;
+    let current = current.as_object_mut().or_internal("当前对局状态无效")?;
+    let mut map = current.get("map").cloned().or_internal("当前地图缺失")?;
     let (nodes, grid) = nodes_mut(
         &mut map,
-        current
-            .get_mut("module")
-            .ok_or_else(|| RuleError::internal("当前模块缺失"))?,
+        current.get_mut("module").or_internal("当前模块缺失")?,
         &zone_key,
     )?;
     let camps_pool = stage_pool(detail, CAMP_STAGES);
@@ -285,8 +276,7 @@ pub(super) fn step_bandits(
     }
     let eye = module.pointer("/weather/eye").and_then(Value::as_str).map(str::to_owned);
     let ordinary = zone_key.parse::<i64>().is_ok_and(|zone| (1000..=1005).contains(&zone));
-    let module_key = map["zones"][zone_key]["id"].as_str()
-        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?.to_owned();
+    let module_key = map["zones"][zone_key]["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
     let (nodes, grid) = nodes_mut(map, module, zone_key)?;
     let mut rng = SeededRng::new(seed(
         now,
@@ -361,8 +351,7 @@ pub(in crate::rlv2) fn settle_resident_victory(
     }
     cleared.insert(node_id.to_owned());
     let module_key = state.get(&["rlv2", "current", "map", "zones", &zone_key, "id"])
-        .and_then(|id| id.as_str().map(str::to_owned))
-        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?;
+        .and_then(|id| id.as_str().map(str::to_owned)).or_internal("网格区域缺少 ID")?;
     let mut candidate = state.fork();
     for id in &cleared {
         candidate.set_i64(
