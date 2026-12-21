@@ -138,7 +138,7 @@ fn can_unlock(
     }
     if snow_mountain::stage_belongs(stage_id)
         && (stage_not_open_yet(package, stage_id, now)
-            || !snow_mountain::player_stage_open(state, package, stage_id, now))
+            || !ACT46.player_open(state, package, stage_id, now))
     {
         return false;
     }

@@ -9,7 +9,7 @@ use crate::{
     act5d0::STAGES as ACT5D0, act19side::STAGES as ACT19, act20side::STAGES as ACT20, act21side::STAGES as ACT21,
     act25side::content::STAGES as ACT25, act27side::event::STAGES as ACT27,
     act29side::STAGES as ACT29, act38side::STAGES as ACT38, act42side::economy::STAGES as ACT42,
-    act44side::STAGES as ACT44,
+    act44side::STAGES as ACT44, act46side::battle::STAGES as ACT46,
 };
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};
@@ -46,9 +46,9 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     }
     crate::act25side::content::stage_variant(package, now, &mut stage);
     volcano::apply_original_challenge(package, now, &mut stage);
-    crate::act38side::stage_variant(package, now, &mut stage);
-    crate::act42side::economy::stage_variant(package, now, &mut stage);
-    crate::act44side::stage_variant(package, now, &mut stage);
+    for story in [&ACT38, &ACT42, &ACT44] {
+        story.restore_original_zone(package, now, &mut stage);
+    }
     snow_mountain::stage_variant(package, now, &mut stage);
     Some(stage)
 }
@@ -65,8 +65,7 @@ pub(crate) fn stage_record_at<'a>(
         || [&ACT5D0, &ACT20, &ACT19, &ACT21, &ACT25, &ACT27, &ACT29]
             .iter().any(|story| story.is_retro(package, stage_id, now))
         || crate::act35side::retro_stage(package, stage_id, now)
-        || [&ACT38, &ACT42, &ACT44].iter().any(|story| story.is_retro(package, stage_id, now))
-        || snow_mountain::retro_stage(package, stage_id, now)
+        || [&ACT38, &ACT42, &ACT44, &ACT46].iter().any(|story| story.is_retro(package, stage_id, now))
     {
         package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
     } else {
@@ -182,10 +181,9 @@ pub(crate) fn resolve_player_stage_at(
         || [&ACT19, &ACT20, &ACT21, &ACT25, &ACT27, &ACT29]
             .iter().any(|story| !story.player_open(state, package, &stage.stage_id, now))
         || !crate::act35side::player_stage_open(state, package, &stage.stage_id, now)
-        || [&ACT38, &ACT42, &ACT44]
+        || [&ACT38, &ACT42, &ACT44, &ACT46]
             .iter().any(|story| !story.player_open(state, package, &stage.stage_id, now))
         || SideStory::for_stage(&stage.stage_id).is_some_and(|story| !story.can_start(state, &stage.stage_id))
-        || !snow_mountain::player_stage_open(state, package, &stage.stage_id, now)
         || (story_collection::stage_belongs(package, &stage.stage_id)
             && !story_collection::entered(state))
     {
@@ -222,7 +220,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         .or_else(|| crate::act35side::stage_open(package, stage_id, now))
         .or_else(|| ACT29.open(package, stage_id, now))
         .or_else(|| ACT44.open(package, stage_id, now))
-        .or_else(|| snow_mountain::stage_open(package, stage_id, now))
+        .or_else(|| ACT46.open(package, stage_id, now))
         .or_else(|| crate::default_activity::stage_open(package, stage_id, now))
         .or_else(|| crate::act9d0::stage_open(package, stage_id, now));
     if let Some(open) = open {

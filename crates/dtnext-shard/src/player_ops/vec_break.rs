@@ -12,7 +12,7 @@ player_operation! { |uid, now|
     } [Ordinary] =>
         vec_break_set_defend(version, &activity_id, &stage_id, &squad_slots);
     VecBreakDefendStart { activity_id: String, stage_id: String, squad: serde_json::Value } [Ordinary] =>
-        vec_break_start(&activity_id, &stage_id, &squad, None);
+        vec_break_start(Some((&activity_id, BattleMode::Defense)), &stage_id, &squad, &serde_json::Value::Null);
     VecBreakDefendFinish { data: String, battle_data: serde_json::Value } [Ordinary] =>
         vec_break_finish(Some(BattleMode::Defense), &data, &battle_data);
     VecBreakOffenseStart {
@@ -21,7 +21,7 @@ player_operation! { |uid, now|
         squad: serde_json::Value,
         assist_char: serde_json::Value,
     } [Ordinary] =>
-        vec_break_start(&activity_id, &stage_id, &squad, Some(&assist_char));
+        vec_break_start(Some((&activity_id, BattleMode::Offense)), &stage_id, &squad, &assist_char);
     VecBreakOffenseFinish { data: String, battle_data: serde_json::Value } [Ordinary] =>
         vec_break_finish(Some(BattleMode::Offense), &data, &battle_data);
     VecBreakOriginalStart {
@@ -29,7 +29,7 @@ player_operation! { |uid, now|
         squad: serde_json::Value,
         assist_char: serde_json::Value,
     } [Ordinary] =>
-        vec_break_original_start(&stage_id, &squad, &assist_char);
+        vec_break_start(None, &stage_id, &squad, &assist_char);
     VecBreakOriginalFinish { data: String, battle_data: serde_json::Value } [Ordinary] =>
         vec_break_finish(None, &data, &battle_data);
 }

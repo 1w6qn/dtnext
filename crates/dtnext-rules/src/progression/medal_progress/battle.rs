@@ -21,6 +21,20 @@ pub struct BattleMedalStats<'a> {
     pub deepsea_tech: Option<&'a [String]>,
 }
 
+impl<'a> BattleMedalStats<'a> {
+    pub(crate) fn from_stats(stage_id: &'a str, complete_state: i64, stats: &'a Value) -> Self {
+        Self {
+            stage_id,
+            complete_state,
+            enemy_stats: &stats["enemyStats"],
+            char_stats: &stats["charStats"],
+            extra_info: &stats["extraBattleInfo"],
+            total_heal: dtnext_rules_core::medal::stat_number(stats.get("totalHeal")).max(0),
+            deepsea_tech: None,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BattleMedalOutcome {
     pub achieved: Vec<String>,

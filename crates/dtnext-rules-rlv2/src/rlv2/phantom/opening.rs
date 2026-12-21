@@ -1,5 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::grant_reward_item;
+use super::super::opening::{Predefined, sync_months};
 use super::super::*;
 
 const THEME: &str = "rogue_1";
@@ -14,20 +15,12 @@ fn out_of_order() -> RuleError {
 }
 
 fn highest_clear(outer: &Value) -> Option<i64> {
-    let grades = outer["record"]["modeGrade"]["NORMAL"].as_object();
-    let clears_by_mode = grades
-        .into_iter()
-        .flat_map(|grades| grades.iter())
+    let clears_by_mode = outer["record"]["modeGrade"]["NORMAL"].object_entries()
         .filter(|(_, count)| count.i64_or_zero() > 0)
         .filter_map(|(grade, _)| grade.parse::<i64>().ok());
-    let endings = outer["record"]["bandGrade"].as_object();
-    let clears = endings
-        .into_iter()
-        .flat_map(|bands| bands.values())
-        .filter_map(Value::as_object)
-        .flat_map(|grades| grades.iter())
-        .filter(|(ending, _)| ending.starts_with("ro_ending_"))
-        .filter_map(|(_, grade)| grade.as_i64().filter(|grade| *grade >= 0));
+    let clears = common::band_grades(outer)
+        .filter(|(ending, grade)| ending.starts_with("ro_ending_") && *grade >= 0)
+        .map(|(_, grade)| grade);
     clears_by_mode.chain(clears).max()
 }
 
@@ -41,8 +34,8 @@ fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
             > 0
 }
 
-fn enroll_time(detail: &Record<'_>, id: &str) -> Option<i64> {
-    detail.dict_record("Enrolls", id)?.i64("EnrollTime")
+fn available_month(row: &Record<'_>, stored: bool, now: i64) -> bool {
+    stored || (now >= row.i64_or_zero("StartTime") && row.i64("EndTime").is_some_and(|end| now < end))
 }
 
 pub(in crate::rlv2) fn check_entry(
@@ -76,23 +69,16 @@ pub(in crate::rlv2) fn check_entry(
                 || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"]
                     .as_i64()
                     .is_some_and(|value| value > 0);
-            RuleError::reject_if(!enabled, "请先通关相应难度的正式调查")?;
-            Ok(())
+            RuleError::reject_if(!enabled, "请先通关相应难度的正式调查")
         }
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
             let row = detail.dict_record("MonthSquad", id).or_bad_request("未知月度小队")?;
-            if topic.i64("FullStoredTime").is_some_and(|time| now >= time)
-                || (now >= row.i64_or_zero("StartTime")
-                    && row.i64("EndTime").is_some_and(|end| now < end))
-            {
-                Ok(())
-            } else {
-                Err(RuleError::bad_request("该月度小队尚未开放"))
-            }
+            let stored = topic.i64("FullStoredTime").is_some_and(|time| now >= time);
+            RuleError::reject_if(!available_month(&row, stored, now), "该月度小队尚未开放")
         }
         "CHALLENGE"
             if grade == 0
-                && enroll_time(detail, "rogue_1_enroll_1").is_some_and(|time| now >= time)
+                && common::enrollment_open(detail, Some("rogue_1_enroll_1"), now)
                 && (highest_clear(&outer).is_some()
                     || outer["record"]["bandCnt"].as_object()
                         .is_some_and(|rows| !rows.is_empty())
@@ -132,7 +118,7 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
         (
             "CHALLENGE",
             clear.is_some()
-                && enroll_time(&detail, "rogue_1_enroll_1").is_some_and(|time| now >= time),
+                && common::enrollment_open(&detail, Some("rogue_1_enroll_1"), now),
         ),
     ] {
         let entry = &mut outer["collect"]["mode"][mode];
@@ -144,33 +130,15 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
         let stored = pkg.rogue_topic(THEME)
             .and_then(|topic| topic.i64("FullStoredTime"))
             .is_some_and(|time| now >= time);
-        let valid: Vec<_> = detail
-            .list("MonthSquad")
-            .into_iter()
-            .flat_map(|rows| {
-                (0..rows.len()).filter_map(move |i| {
-                    let entry = rows.table(i)?;
-                    let row = entry.table("Value")?;
-                    let active = row.i64_or_zero("StartTime") <= now
-                        && row.i64("EndTime").is_some_and(|end| now < end);
-                    (stored || active).then(|| entry.str("Key")).flatten()
-                })
-            })
-            .collect();
-        if !outer["monthTeam"].is_object() {
-            outer["monthTeam"] = json!({"reward":{},"mission":{}});
-        }
-        outer["monthTeam"]["valid"] = json!(valid);
+        sync_months(outer, &detail, |row| available_month(row, stored, now));
     }
     if outer["collect"]["mode"]["CHALLENGE"]["state"] == 1 {
         if !outer["challenge"].is_object() {
             outer["challenge"] = json!({"reward":{},"grade":{},"collect":{},"highScore":{}});
         }
-        if let Some(rows) = detail.list("Challenges") {
-            for id in (0..rows.len()).filter_map(|i| rows.table(i)?.str("Key")) {
-                if outer["challenge"]["grade"][id].is_null() {
-                    outer["challenge"]["grade"][id] = json!(1);
-                }
+        for id in detail.records("Challenges").filter_map(|row| row.str("Key")) {
+            if outer["challenge"]["grade"][id].is_null() {
+                outer["challenge"]["grade"][id] = json!(1);
             }
         }
     }
@@ -181,11 +149,8 @@ fn numbered_relic(rng: &mut SeededRng, first: usize, count: usize) -> String {
 }
 
 fn positive_relic(detail: &Record<'_>, rng: &mut SeededRng) -> Option<String> {
-    let rows = detail.list("Items")?;
-    let ids: Vec<_> = rows.records()
-        .filter_map(|entry| {
-            let id = entry.str("Key")?;
-            let row = entry.table("Value")?;
+    let ids = dtnext_data::record::key_values(detail.list("Items"))
+        .filter_map(|(id, row)| {
             let unlock = row.str("UnlockCondDesc").unwrap_or_default();
             (row.i64("Type") == Some(9)
                 && matches!(row.i64("Rarity"), Some(2 | 3))
@@ -195,7 +160,7 @@ fn positive_relic(detail: &Record<'_>, rng: &mut SeededRng) -> Option<String> {
             .then_some(id)
         })
         .collect();
-    (!ids.is_empty()).then(|| ids[rng_below(rng, ids.len())].to_owned())
+    super::battle::draw(rng, ids).map(str::to_owned)
 }
 
 fn mode_relics(detail: &Record<'_>, game: &Value, rng: &mut SeededRng) -> Vec<String> {
@@ -358,47 +323,34 @@ pub(in crate::rlv2) fn finish_initial_event(
     }
     let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
     let event = some_or!(pending.first(), return Ok(false));
-    let mut candidate = state.fork();
-    match event["type"].as_str() {
-        Some("GAME_INIT_MODE_RELIC") => {
-            let event = pending.remove(0);
-            super::super::opening::grant_mode_relics(
-                &mut candidate, pkg, now, THEME, &mut current, &mut player, &event,
-            )?;
-        }
-        Some("GAME_INIT_TEAM") => {
-            let team =
-                crate::ext::ext_get(&mut candidate, INITIAL_TEAM).ok_or_else(out_of_order)?;
-            for character in team.as_array().ok_or_else(out_of_order)? {
-                let id = character["instId"].as_i64().ok_or_else(out_of_order)?;
-                current["troop"]["chars"][id.to_string()] = character.clone();
-            }
-            crate::ext::ext_remove(&mut candidate, INITIAL_TEAM)?;
-            pending.remove(0);
-        }
-        Some("GAME_INIT_RECRUIT") => {
-            let tickets = event["content"]["initRecruit"]["tickets"].as_array()
-                .filter(|tickets| !tickets.is_empty())
-                .ok_or_else(out_of_order)?;
-            if !tickets.iter().all(|ticket| {
-                ticket.as_str().is_some_and(|id| {
-                    matches!(
-                        current["inventory"]["recruit"][id]["state"].as_i64(),
-                        Some(2 | 3)
-                    )
-                })
-            }) {
-                return Err(out_of_order());
-            }
-            return Ok(false);
-        }
-        _ => return Err(out_of_order()),
+    if event["type"] == "GAME_INIT_RECRUIT" {
+        return recruit::initial_tickets_processed(std::slice::from_ref(event), &current)
+            .then_some(false)
+            .ok_or_else(out_of_order);
     }
-    candidate.save_part("player", player)?;
-    candidate.save_part("inventory", &current["inventory"])?;
-    candidate.save_part("troop", &current["troop"])?;
-    *state = candidate;
-    Ok(true)
+    let event = pending.remove(0);
+    state.try_update(|candidate| {
+        match event["type"].as_str() {
+            Some("GAME_INIT_MODE_RELIC") => {
+                super::super::opening::grant_mode_relics(
+                    candidate, pkg, now, THEME, &mut current, &mut player, &event,
+                )?;
+            }
+            Some("GAME_INIT_TEAM") => {
+                let team = crate::ext::ext_get(candidate, INITIAL_TEAM).ok_or_else(out_of_order)?;
+                for character in team.as_array().ok_or_else(out_of_order)? {
+                    let id = character["instId"].as_i64().ok_or_else(out_of_order)?;
+                    current["troop"]["chars"][id.to_string()] = character.clone();
+                }
+                crate::ext::ext_remove(candidate, INITIAL_TEAM)?;
+            }
+            _ => return Err(out_of_order()),
+        }
+        candidate.save_part("player", player)?;
+        candidate.save_part("inventory", &current["inventory"])?;
+        candidate.save_part("troop", &current["troop"])?;
+        Ok(true)
+    })
 }
 
 pub(in crate::rlv2) fn choose_support(
@@ -492,11 +444,11 @@ pub(in crate::rlv2) fn opening_mission(detail: &Record<'_>, id: &str) -> Option<
     Some(json!([{"tmpl":task.str("CompletionClass")?,"progress":[0,challenge_target(&task)?]}]))
 }
 
-fn challenge_progress(
+fn challenge_progress<'a>(
     state: &mut PlayerState,
-    challenge: &Record<'_>,
+    challenge: &Record<'a>,
     player: &Value,
-) -> Option<(&'static str, i64, i64)> {
+) -> Option<(&'a str, i64, i64)> {
     let task = challenge_task(challenge)?;
     let params = task.list("CompletionParams")?;
     let target = challenge_target(&task)?;
@@ -511,32 +463,19 @@ fn challenge_progress(
             .map(|value| crate::ext::ext_get_i64(state, &["rlv2", "run", key, value]).unwrap_or(0))
             .sum::<i64>()
     };
-    let (kind, progress) = match (task.str("CompletionClass")?, params.str(1)) {
-        ("NODE_ENTER", _) => ("NODE_ENTER", sum(state, "visitedNodeTypes")),
-        ("ZONE_ENTER", _) => ("ZONE_ENTER", player["cursor"]["zone"].i64_or_zero()),
-        ("ITEM_COST", Some("GOLD")) => ("ITEM_COST", count(state, "goldSpent")),
-        ("CHAR_RECRUIT", _) => ("CHAR_RECRUIT", sum(state, "recruitedProfessions")),
-        ("ITEM_GET", Some("GOLD")) => ("ITEM_GET", count(state, "goldGained")),
-        ("ITEM_GET", Some("POPULATION")) => ("ITEM_GET", count(state, "hopeGained")),
-        ("ITEM_GET", Some("RELIC")) => ("ITEM_GET", count(state, "gainedRelics")),
-        ("ENEMY_ESCAPE", _) => ("ENEMY_ESCAPE", count(state, "enemyEscapes")),
+    let kind = task.str("CompletionClass")?;
+    let progress = match (kind, params.str(1)) {
+        ("NODE_ENTER", _) => sum(state, "visitedNodeTypes"),
+        ("ZONE_ENTER", _) => player["cursor"]["zone"].i64_or_zero(),
+        ("ITEM_COST", Some("GOLD")) => count(state, "goldSpent"),
+        ("CHAR_RECRUIT", _) => sum(state, "recruitedProfessions"),
+        ("ITEM_GET", Some("GOLD")) => count(state, "goldGained"),
+        ("ITEM_GET", Some("POPULATION")) => count(state, "hopeGained"),
+        ("ITEM_GET", Some("RELIC")) => count(state, "gainedRelics"),
+        ("ENEMY_ESCAPE", _) => count(state, "enemyEscapes"),
         _ => return None,
     };
     Some((kind, progress.min(target), target))
-}
-
-fn assign_rewards(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    definition: &Record<'_>,
-    key: &str,
-) -> RuleResult<Vec<Value>> {
-    let rewards = definition
-        .list(key)
-        .map(|rows| RewardBundle::from_list(pkg, rows))
-        .unwrap_or_default();
-    Ok((pkg.services.grant)(state, pkg, now, &rewards)?.reward_items)
 }
 
 pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, player: &mut Value) {
@@ -566,15 +505,8 @@ pub(in crate::rlv2) fn recruit(
     if upgraded {
         run_counter_add(state, &["upgradedChars"], 1);
     } else {
-        run_counter_add(
-            state,
-            &[if assist {
-                "assistRecruits"
-            } else {
-                "hiredChars"
-            }],
-            1,
-        );
+        let counter = if assist { "assistRecruits" } else { "hiredChars" };
+        run_counter_add(state, &[counter], 1);
         if temporary {
             run_counter_add(state, &["tempRecruits"], 1);
         }
@@ -598,72 +530,21 @@ pub(crate) fn settle_predefined(
     if mode == Some("CHALLENGE") {
         let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
         let (_, value, target) = some_or!(challenge_progress(state, &challenge, &current["player"]), return Ok(None));
-        let before = outer["challenge"]["reward"][id].as_i64() == Some(1)
-            || outer["challenge"]["grade"][id].as_i64() == Some(2);
-        let complete = !before && value >= target;
-        let items = if complete {
-            let items = assign_rewards(state, pkg, now, &challenge, "Rewards")?;
-            outer["challenge"]["reward"][id] = json!(1);
-            outer["challenge"]["grade"][id] = json!(2);
-            items
-        } else {
-            Vec::new()
-        };
-        let progress = if before {
-            Value::Null
-        } else {
-            json!([value, target])
-        };
-        let tasks = if before {
-            Vec::new()
-        } else {
-            vec![json!({"taskId":challenge.str("DefaultTaskId"),"progress":progress})]
-        };
-        return Ok(Some(json!({
-            "items":items,"before":before,"complete":complete,"tasks":tasks,"score":0,"isHighScore":false,
-            "mission":{"before":before,"complete":complete,"process":progress},
-        })));
+        return Predefined::Phantom.settle_challenge(
+            state, pkg, now, outer, id, &challenge, json!([value, target]),
+        );
     }
     if mode != Some("MONTH_TEAM") {
         return Ok(None);
     }
     let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
     let reached = current["player"]["cursor"]["zone"].i64_or_zero();
-    let target = row
-        .str("ZoneId")
-        .and_then(|id| id.strip_prefix("zone_"))
-        .and_then(|id| id.parse::<i64>().ok())
-        .unwrap_or(3);
-    if reached > 0 {
-        if let Some(chat) = row.nonempty_str("ChatId") {
-            let previous = outer["collect"]["chat"][chat].i64_or_zero();
-            outer["collect"]["chat"][chat] = json!(previous.max(reached));
-        }
-    }
-    let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
-    let complete = !before && reached >= target;
     let points = outer["bp"]["point"].i64_or_zero();
-    let mut to = points;
-    let items = if complete {
-        let items = assign_rewards(state, pkg, now, &row, "Items")?;
-        outer["monthTeam"]["reward"][id] = json!(1);
-        let during_original_period = pkg.rogue_topic(THEME)
+    Predefined::Phantom.settle_month_team(state, pkg, now, outer, id, &row, reached, points, || {
+        let original = pkg.rogue_topic(THEME)
             .and_then(|topic| topic.i64("FullStoredTime"))
             .is_some_and(|time| now < time)
             && row.i64("EndTime").is_some_and(|end| now < end);
-        if during_original_period {
-            let cap = super::super::sample_cap(pkg, THEME, now).unwrap_or(i64::MAX);
-            to = points
-                .saturating_add(row.i64_or_zero("TokenRewardNum"))
-                .min(cap)
-                .max(points);
-        }
-        items
-    } else {
-        Vec::new()
-    };
-    Ok(Some(
-        json!({"bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
-        "mission":{"before":before,"complete":complete,"process":[reached,target]}}),
-    ))
+        original.then(|| super::super::sample_cap(pkg, THEME, now).unwrap_or(i64::MAX))
+    })
 }

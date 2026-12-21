@@ -57,82 +57,31 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        activity_id: &str,
-        stage_id: &str,
-        squad: &Value,
-        assist: Option<&Value>,
-    ) -> ShardResult {
-        let mode = if assist.is_some() {
-            BattleMode::Offense
-        } else {
-            BattleMode::Defense
-        };
-        let encoder = match mode {
-            BattleMode::Offense => response::vec_break_v2_battle_start_body,
-            BattleMode::Defense => response::vec_break_v2_defend_start_body,
-        };
-        let battle_id = super::random_battle_id();
-        self.commit_user_request_checked(uid, now, persist::OP_VEC_BREAK, |player, package| {
-            let package = package.ok_or_else(content_unavailable)?;
-            vec_break::start_battle(
-                &mut player.player,
-                package,
-                now,
-                StartBattle {
-                    version: Version::V2,
-                    activity_id,
-                    stage_id,
-                    squad,
-                    assist: assist.unwrap_or(&Value::Null),
-                    mode,
-                    battle_id: &battle_id,
-                },
-            )?;
-            let delta = player.take_delta_part();
-            Ok(ShardReply::plain(encoder(
-                0,
-                &to_vec(&battle_id)?,
-                0,
-                0,
-                false,
-                false,
-                delta.as_bytes(),
-            )))
-        })
-    }
-
-    pub(super) fn vec_break_original_start(
-        &mut self,
-        uid: &str,
-        now: i64,
+        v2: Option<(&str, BattleMode)>,
         stage_id: &str,
         squad: &Value,
         assist: &Value,
     ) -> ShardResult {
+        let version = if v2.is_some() { Version::V2 } else { Version::Original };
         let battle_id = super::random_battle_id();
-        self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_VEC_BREAK_ORIGINAL,
-            |player, package| {
-                let package = package.ok_or_else(content_unavailable)?;
-                vec_break::start_original_battle(
-                    &mut player.player,
-                    package,
-                    now,
-                    stage_id,
-                    squad,
-                    assist,
-                    &battle_id,
-                )?;
+        self.commit_user_request_checked(uid, now, operation(version), |player, package| {
+            let package = package.ok_or_else(content_unavailable)?;
+            let Some((activity_id, mode)) = v2 else {
+                vec_break::start_original_battle(&mut player.player, package, now, stage_id, squad, assist, &battle_id)?;
                 let delta = player.take_delta_part();
-                Ok(ShardReply::plain(response::vec_break_original_battle_start_body(
-                    0,
-                    &to_vec(&battle_id)?,
-                    delta.as_bytes(),
-                )))
-            },
-        )
+                return Ok(ShardReply::plain(response::vec_break_original_battle_start_body(
+                    0, &to_vec(&battle_id)?, delta.as_bytes(),
+                )));
+            };
+            let request = StartBattle { version, activity_id, stage_id, squad, assist, mode, battle_id: &battle_id };
+            vec_break::start_battle(&mut player.player, package, now, request)?;
+            let encoder = match mode {
+                BattleMode::Offense => response::vec_break_v2_battle_start_body,
+                BattleMode::Defense => response::vec_break_v2_defend_start_body,
+            };
+            let delta = player.take_delta_part();
+            Ok(ShardReply::plain(encoder(0, &to_vec(&battle_id)?, 0, 0, false, false, delta.as_bytes())))
+        })
     }
 
     pub(super) fn vec_break_finish(
@@ -161,56 +110,29 @@ impl ShardWorker {
             let delta = player.take_delta_part();
             let unlocked = to_vec(&outcome.unlocked_stages)?;
             let push = push::encode(push::medal_finish(&outcome.medals))?;
-            let Some(mode) = mode else {
-                return Ok(ShardReply::plain(response::vec_break_original_battle_finish_body(
-                    i64::from(!outcome.accepted),
-                    0,
-                    b"0",
-                    b"0",
-                    b"[]",
+            macro_rules! finish {
+                ($encode:expr, $rewards:expr, $first:expr $(, $extra:expr)*) => {
+                    $encode(
+                        i64::from(!outcome.accepted), 0, b"0", b"0", b"[]", $rewards, $first, &unlocked,
+                        b"[]", b"[]", b"[]", b"[]", b"[]", b"[]", b"[]", false,
+                        $($extra,)* push.as_deref(), delta.as_bytes(),
+                    )
+                };
+            }
+            let body = if let Some(mode) = mode {
+                let encoder = match mode {
+                    BattleMode::Offense => response::vec_break_v2_battle_finish_body,
+                    BattleMode::Defense => response::vec_break_v2_defend_finish_body,
+                };
+                finish!(encoder, b"[]", b"[]", None, outcome.ms_before, outcome.ms_after, outcome.fin_ts)
+            } else {
+                finish!(
+                    response::vec_break_original_battle_finish_body,
                     &to_vec(&outcome.rewards)?,
-                    &to_vec(&outcome.first_rewards)?,
-                    &unlocked,
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    false,
-                    push.as_deref(),
-                    delta.as_bytes(),
-                )));
+                    &to_vec(&outcome.first_rewards)?
+                )
             };
-            let encoder = match mode {
-                BattleMode::Offense => response::vec_break_v2_battle_finish_body,
-                BattleMode::Defense => response::vec_break_v2_defend_finish_body,
-            };
-            Ok(ShardReply::plain(encoder(
-                i64::from(!outcome.accepted),
-                0,
-                b"0",
-                b"0",
-                b"[]",
-                b"[]",
-                b"[]",
-                &unlocked,
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                false,
-                None,
-                outcome.ms_before,
-                outcome.ms_after,
-                outcome.fin_ts,
-                push.as_deref(),
-                delta.as_bytes(),
-            )))
+            Ok(ShardReply::plain(body))
         })
     }
 

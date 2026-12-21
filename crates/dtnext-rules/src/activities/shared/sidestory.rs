@@ -2,7 +2,7 @@ pub(in crate::activities) mod battle;
 mod stages;
 
 pub(in crate::activities) use stages::{
-    Archive, SideStoryStages, archive_open, archive_unlocked, edition_suffix, edition_zone_open,
+    Archive, SideStoryStages, archive_open, archive_unlocked, edition_suffix,
     seed_player_entries, seed_resolved_stage, seed_stage_entries, seed_static_entries, stage_cleared,
     stage_state, stage_valid, valid_at,
 };

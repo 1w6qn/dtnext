@@ -14,7 +14,7 @@ use crate::ext::{ext_get, ext_set};
 pub use battle::stage_belongs;
 pub(in crate::activities) use battle::STAGES;
 pub(crate) use battle::{
-    adjust_drops, favor_bonus, seed_stage_entries, stage_variant,
+    adjust_drops, favor_bonus, seed_stage_entries,
 };
 pub use content::is_activity;
 use content::Activity;

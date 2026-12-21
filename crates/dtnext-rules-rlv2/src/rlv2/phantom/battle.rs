@@ -1,5 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::super::*;
+use dtnext_data::record::key_values;
 
 const THEME: &str = "rogue_1";
 const CAPSULE_PREFIX: &str = "rogue_1_capsule_";
@@ -42,13 +43,15 @@ pub(in crate::rlv2) fn report(pkg: &Package, report: &Value) -> PhantomBattleFac
 }
 
 fn stage_row<'a>(detail: &Record<'a>, stage: &str) -> Option<Record<'a>> {
-    let stages = detail.list("Stages")?;
-    stages.records()
-        .find_map(|entry| {
-            (entry.str("Key") == Some(stage))
-                .then(|| entry.table("Value"))
-                .flatten()
-        })
+    key_values(detail.list("Stages")).find_map(|(id, row)| (id == stage).then_some(row))
+}
+
+pub(super) fn draw<T>(rng: &mut SeededRng, mut pool: Vec<T>) -> Option<T> {
+    (!pool.is_empty()).then(|| pool.swap_remove(rng_below(rng, pool.len())))
+}
+
+fn battle_capsule(id: i64, elite: bool) -> bool {
+    matches!(id, 1..=3 | 6 | 14..=16 | 19) || (elite && matches!(id, 7 | 8 | 20 | 21))
 }
 
 pub(in crate::rlv2) fn drama_id(current: &Value) -> i64 {
@@ -60,13 +63,8 @@ pub(in crate::rlv2) fn drama_id(current: &Value) -> i64 {
 }
 
 pub(in crate::rlv2) fn zone_has(current: &Value, zone: &str, variation: &str) -> bool {
-    current["map"]["zones"][zone]["variation"]
-        .as_array()
-        .is_some_and(|variations| {
-            variations
-                .iter()
-                .any(|entry| entry.as_str() == Some(variation))
-        })
+    current["map"]["zones"][zone]["variation"].array_items()
+        .any(|entry| entry.as_str() == Some(variation))
 }
 
 const GOLD_ON_ENTRY: &[&str] = &["rlv2", "run", "paranoiaEntryGold"];
@@ -248,8 +246,7 @@ pub(in crate::rlv2) fn start(
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let row = stage_row(detail, stage);
     let elite = row.as_ref().and_then(|row| row.i64("IsElite")) == Some(1);
-    let active = matches!(capsule, 1..=3 | 6 | 14..=16 | 19)
-        || (elite && matches!(capsule, 7 | 8 | 20 | 21));
+    let active = battle_capsule(capsule, elite);
     if active {
         current["buff"]["capsule"]["active"] = json!(true);
         if capsule == 14 {
@@ -276,14 +273,8 @@ pub(in crate::rlv2) fn start(
             .filter(|id| !super::super::mercenary::in_troop(current, id, false))
             .filter_map(|id| super::super::mercenary::character(pkg, id, inst))
             .collect();
-            if !candidates.is_empty() {
-                let mut rng =
-                    SeededRng::new(seed(now, THEME, &format!("castle-support|{battle_id}")));
-                let index = rng_below(&mut rng, candidates.len());
-                let mut character = candidates
-                    .into_iter()
-                    .nth(index)
-                    .expect("nonempty temporary recruit pool");
+            let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-support|{battle_id}")));
+            if let Some(mut character) = draw(&mut rng, candidates) {
                 character["type"] = json!("FREE");
                 character["upgradeLimited"] = json!(true);
                 battle["tmpChar"] = json!([character]);
@@ -306,8 +297,7 @@ pub(in crate::rlv2) fn start(
     battle["sanity"] = json!(0);
     if let Some(runes) = battle["unKeepBuff"].as_array_mut() {
         let mut push = |key: &str, values: &[(&str, f64)]| {
-            runes.push(json!({"key": key, "blackboard": values.iter()
-                .map(|(key, value)| json!({"key":key,"value":value})).collect::<Vec<_>>() }));
+            runes.push(native_battle_rune(key, &[], values));
         };
         if active {
             match capsule {
@@ -364,21 +354,12 @@ pub(in crate::rlv2) fn finish(
 ) -> RuleResult<BattleEffects> {
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
-    let capsule = if current["buff"]["capsule"]["active"].as_bool() == Some(true) {
-        let capsule = drama_id(&current);
-        if matches!(capsule, 1..=3 | 6..=8 | 14..=16 | 19..=21) {
-            state.set_value(&["rlv2", "current", "buff", "capsule"], Value::Null)?;
-            capsule
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-    let mut effects = BattleEffects {
-        capsule,
-        ..Default::default()
-    };
+    let mut effects = BattleEffects::default();
+    let capsule = drama_id(&current);
+    if current["buff"]["capsule"]["active"] == true && battle_capsule(capsule, true) {
+        state.set_value(&["rlv2", "current", "buff", "capsule"], Value::Null)?;
+        effects.capsule = capsule;
+    }
     if outcome.give_up || outcome.interrupt {
         return Ok(effects);
     }
@@ -386,12 +367,9 @@ pub(in crate::rlv2) fn finish(
         let current_hp = player["property"]["hp"]["current"].i64_or_zero();
         let shield = player["property"]["shield"].i64_or_zero().max(0);
         let temp_hp = current["buff"]["tmpHP"].i64_or_zero().max(0);
-        let surviving_permanent = left.min(current_hp.saturating_add(shield));
-        let loss = current_hp
-            .saturating_add(shield)
-            .saturating_sub(surviving_permanent)
-            .max(0);
-        if left < current_hp.saturating_add(shield).saturating_add(temp_hp) {
+        let permanent = current_hp.saturating_add(shield);
+        if left < permanent.saturating_add(temp_hp) {
+            let loss = permanent.saturating_sub(left).max(0);
             effects.shield_loss = loss.min(shield);
             let base_loss = loss - effects.shield_loss;
             effects.hp_loss = if zone_has(&current, &zone, "variation_6") {
@@ -412,7 +390,7 @@ pub(in crate::rlv2) fn finish(
         let spawned = battle["goldTrapCnt"].i64_or_zero().max(0);
         effects.boxes = spawned.saturating_sub(outcome.phantom.boxes_taken).max(0);
         run_counter_add(state, &["protectBox"], effects.boxes);
-        if capsule == 14 {
+        if effects.capsule == 14 {
             effects.hp_reward = 10;
             add_hp(player, "current", effects.hp_reward);
         }
@@ -474,6 +452,10 @@ pub(in crate::rlv2) fn base_rewards(
     Some((if perfect { perfect_exp } else { exp }, gold))
 }
 
+fn apply_percentages(base: f64, bonuses: &[i64]) -> f64 {
+    bonuses.iter().fold(base, |value, &bonus| value * (1.0 + bonus as f64 / 100.0))
+}
+
 pub(in crate::rlv2) fn battle_rewards(
     state: &mut PlayerState,
     pkg: &Package,
@@ -502,19 +484,8 @@ pub(in crate::rlv2) fn battle_rewards(
         if effects.capsule == 2 {
             bonuses.push(50);
         }
-        let gold = bonuses
-            .into_iter()
-            .fold(base_gold as f64, |gold, bonus| {
-                gold * (1.0 + bonus as f64 / 100.0)
-            })
-            .round()
-            .max(0.0) as i64;
-        reward(
-            &mut rewards,
-            GOLD,
-            gold.saturating_mul(gold_multiplier),
-            false,
-        );
+        let gold = apply_percentages(base_gold as f64, &bonuses).round().max(0.0) as i64;
+        reward(&mut rewards, GOLD, gold.saturating_mul(gold_multiplier), false);
         if effects.boxes > 0 {
             let box_value = if effects.capsule == 15 { 6 } else { 1 };
             reward(
@@ -525,11 +496,7 @@ pub(in crate::rlv2) fn battle_rewards(
             );
         }
         if !zone_end && !zone_has(&current, &zone_key, "variation_2") {
-            if let Some(id) = roll_capsule(detail, &current, snapshot, stage, elite, &mut rng) {
-                let scarlet = id
-                    .strip_prefix(CAPSULE_PREFIX)
-                    .and_then(|x| x.parse::<i64>().ok())
-                    .is_some_and(|index| index >= SCARLET_FIRST);
+            if let Some((id, scarlet)) = roll_capsule(detail, &current, snapshot, stage, elite, &mut rng) {
                 // 领取前用同类占位图标隐藏实际剧目，实际 ID 只保存在服务端。
                 let public_id = if scarlet {
                     "rogue_1_capsule_14"
@@ -566,64 +533,47 @@ pub(in crate::rlv2) fn battle_rewards(
     Ok(rewards)
 }
 
-fn roll_capsule(
-    detail: &Record<'_>,
+fn roll_capsule<'a>(
+    detail: &Record<'a>,
     current: &Value,
     snapshot: &Value,
     stage: &str,
     elite: bool,
     rng: &mut SeededRng,
-) -> Option<String> {
+) -> Option<(&'a str, bool)> {
     let row = stage_row(detail, stage)?;
     let grade = current["game"]["modeGrade"].i64_or_zero();
     let scarlet = grade >= SCARLET_GRADE && elite;
-    let chance = if scarlet {
-        row.f32("RedCapsuleProb")?
-    } else {
-        row.f32("CapsuleProb")?
-    };
+    let chance = row.f32(if scarlet { "RedCapsuleProb" } else { "CapsuleProb" })?;
     if !rng_chance(rng, f64::from(chance)) {
         return None;
     }
     let zone = snapshot["zone"].as_i64()?.to_string();
     let nodes = current["map"]["zones"][&zone]["nodes"].as_object()?;
-    let mut next = vec![snapshot["node"].as_str()?.to_owned()];
-    let mut reachable = std::collections::BTreeSet::new();
+    let start = snapshot["node"].as_str()?.to_owned();
+    let mut reachable = std::collections::BTreeSet::from([start.clone()]);
+    let mut next = vec![start];
     let mut mask = 0;
     while let Some(index) = next.pop() {
         let node = some_or!(nodes.get(&index), continue);
-        if let Some(edges) = node["next"].as_array() {
-            for edge in edges {
-                let target = format!(
-                    "{}",
-                    edge["x"].as_i64().unwrap_or(-1) * 100 + edge["y"].as_i64().unwrap_or(-1)
-                );
-                if target != snapshot["node"].str_or_empty()
-                    && reachable.insert(target.clone())
-                {
-                    mask |= nodes
-                        .get(&target)
-                        .and_then(|node| node["type"].as_i64())
-                        .unwrap_or(0);
-                    next.push(target);
-                }
+        for edge in node["next"].array_items() {
+            let x = edge["x"].as_i64().unwrap_or(-1);
+            let y = edge["y"].as_i64().unwrap_or(-1);
+            let target = (x * 100 + y).to_string();
+            if reachable.insert(target.clone()) {
+                mask |= nodes.get(&target).and_then(|node| node.field_i64("type")).unwrap_or(0);
+                next.push(target);
             }
         }
     }
-    let dict = detail.list("CapsuleDict")?;
-    let rows: Vec<_> = (0..dict.len())
-        .filter_map(|i| {
-            let row = dict.table(i)?;
-            let id = row.str("Key")?;
+    let rows = key_values(detail.list("CapsuleDict"))
+        .filter_map(|(id, row)| {
             let index = id.strip_prefix(CAPSULE_PREFIX)?.parse::<i64>().ok()?;
-            let effect = row.table("Value")?.i64("MaskType")?;
+            let effect = row.i64("MaskType")?;
             ((index >= SCARLET_FIRST) == scarlet && effect & mask != 0).then_some(id)
         })
         .collect();
-    if rows.is_empty() {
-        return None;
-    }
-    Some(rows[rng_below(rng, rows.len())].to_owned())
+    draw(rng, rows).map(|id| (id, scarlet))
 }
 
 pub(in crate::rlv2) fn random_relic(
@@ -633,12 +583,8 @@ pub(in crate::rlv2) fn random_relic(
     rng: &mut SeededRng,
     rare: bool,
 ) -> Option<String> {
-    let rows = detail.list("Items")?;
     let mut pool = Vec::new();
-    for row in rows.records() {
-        let (Some(id), Some(item)) = (row.str("Key"), row.table("Value")) else {
-            continue;
-        };
+    for (id, item) in key_values(detail.list("Items")) {
         if item.i64("Type") != Some(9)
             || !(2..=4).contains(&item.i64_or_zero("Rarity"))
             || (rare && item.i64("Rarity") != Some(4))
@@ -654,7 +600,7 @@ pub(in crate::rlv2) fn random_relic(
         }
         pool.push(id);
     }
-    (!pool.is_empty()).then(|| pool[rng_below(rng, pool.len())].to_owned())
+    draw(rng, pool).map(str::to_owned)
 }
 
 pub(in crate::rlv2) fn relic_unlocked(state: Option<i64>, unlock_desc: Option<&str>) -> bool {
@@ -724,8 +670,7 @@ fn reprice(
         let Some(base) = good["origCost"].as_i64() else { continue };
         // 当店取得铁锤后从货位原价重算，避免重复叠加上次结账的剧目折扣。
         let shelf = (base as f64 * good["_retainDiscount"].as_f64().unwrap_or(1.0)).ceil();
-        let cost = discount.iter().fold(shelf, |cost, value| cost * (1.0 + *value as f64 / 100.0))
-            .ceil().max(0.0) as i64;
+        let cost = apply_percentages(shelf, &discount).ceil().max(0.0) as i64;
         let price = (cost.saturating_mul(percent) + 99) / 100;
         good["priceCount"] = json!(price);
         good["displayPriceChg"] = json!(price != base);
@@ -910,8 +855,8 @@ pub(in crate::rlv2) fn scene_rewards(
                     }
                 })
                 .collect();
-            if !tickets.is_empty() {
-                deterministic.push((tickets[rng_below(&mut rng, tickets.len())].clone(), 1));
+            if let Some(id) = draw(&mut rng, tickets) {
+                deterministic.push((id, 1));
             }
         }
         (16, 12 | 25) => {

@@ -286,21 +286,11 @@ pub fn finish(
     state.put_dungeon_stage_entry(entry)?;
     let unlock_stages = unlock_stages(state, package, &cup, now)?;
     let trap_unlocks = training::refresh(state, package, &cup)?;
-    let mut medals = crate::record_battle_stats(
-        state,
-        package,
-        now,
-        battle.started_at,
-        &BattleMedalStats {
-            stage_id: &battle.stage,
-            complete_state: stage_state,
-            enemy_stats: &stats["enemyStats"],
-            char_stats: &stats["charStats"],
-            extra_info: &stats["extraBattleInfo"],
-            total_heal: integer(&stats["totalHeal"]).unwrap_or(0),
-            deepsea_tech: None,
-        },
-    )?.achieved;
+    let medal_stats = BattleMedalStats {
+        total_heal: integer(&stats["totalHeal"]).unwrap_or(0),
+        ..BattleMedalStats::from_stats(&battle.stage, stage_state, stats)
+    };
+    let mut medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
     if new_record {
         medals.extend(crate::medal_progress::settle_ungrouped_medals(state, package, now, activity_id)?);
     }

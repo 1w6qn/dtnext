@@ -34,12 +34,9 @@ pub(in crate::rlv2) fn on_spend_dice(pkg: &Package, current: &mut Value, spent: 
 }
 
 pub(in crate::rlv2) fn variation(current: &Value, zone: i64, n: u8) -> bool {
-    current["map"]["zones"][zone.to_string()]["variation"]
-        .as_array()
-        .is_some_and(|ids| {
-            ids.iter()
-                .any(|id| id.as_str() == Some(&format!("rogue_2_variation_{n}")))
-        })
+    let variation = format!("rogue_2_variation_{n}");
+    current["map"]["zones"][zone.to_string()]["variation"].array_items()
+        .any(|id| id.as_str() == Some(variation.as_str()))
 }
 
 pub(in crate::rlv2) fn floor_variations(
@@ -520,25 +517,14 @@ pub(in crate::rlv2) fn rewards(
         "rogue_2_gold",
         gold * if variation(current, zone, 4) { 2 } else { 1 },
     );
-    super::super::battle_reward::append_recruit_ticket_rewards(
-        state,
-        pkg,
-        detail,
-        THEME,
-        now,
-        battle_id,
-        &mut rewards,
-    )?;
-    if variation(current, zone, 5) && rng_chance(&mut rng, 0.3) {
+    let mut grant_ticket = |state: &mut PlayerState| {
         super::super::battle_reward::append_recruit_ticket_rewards(
-            state,
-            pkg,
-            detail,
-            THEME,
-            now,
-            battle_id,
-            &mut rewards,
-        )?;
+            state, pkg, detail, THEME, now, battle_id, &mut rewards,
+        )
+    };
+    grant_ticket(state)?;
+    if variation(current, zone, 5) && rng_chance(&mut rng, 0.3) {
+        grant_ticket(state)?;
     }
     let mut relics = super::super::caerula_archive::pool(state, detail, current, "relic");
     relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
@@ -550,9 +536,7 @@ pub(in crate::rlv2) fn rewards(
             .sum::<i64>().clamp(0, 10)
     };
     for _ in 0..extra_rewards("battle_extra_recruit_ticket") {
-        super::super::battle_reward::append_recruit_ticket_rewards(
-            state, pkg, detail, THEME, now, battle_id, &mut rewards,
-        )?;
+        grant_ticket(state)?;
     }
     if (node & 6 != 0 || rng_chance(&mut rng, 0.30)) && !relics.is_empty() {
         let pick = pick_n(

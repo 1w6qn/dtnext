@@ -736,21 +736,8 @@ pub fn finish_battle(
         write_season(state, &season, node)?;
         merge_activity_battle_stats(&mut report, Some(battle_data));
         let stats = &report["battleData"]["stats"];
-        outcome.medals = crate::record_battle_stats(
-            state,
-            package,
-            now,
-            battle.started_at,
-            &BattleMedalStats {
-                stage_id: &battle.stage_id,
-                complete_state: rank,
-                enemy_stats: &stats["enemyStats"],
-                char_stats: &stats["charStats"],
-                extra_info: &stats["extraBattleInfo"],
-                total_heal: stat_number(stats.get("totalHeal")).max(0),
-                deepsea_tech: None,
-            },
-        )?.achieved;
+        let medal_stats = BattleMedalStats::from_stats(&battle.stage_id, rank, stats);
+        outcome.medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
         outcome
             .medals
             .extend(settle_medals(state, package, now, &season)?);

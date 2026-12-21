@@ -46,18 +46,30 @@ fn digest(raw: &Value) -> Result<String, CoinEditError> {
     Ok(dtnext_data::resources::sha256(&bytes))
 }
 
-fn check_local_owner(auth: &LocalSoloOwner<'_>, run: &Run) -> Result<(), CoinEditError> {
-    if !auth.is_local_own_session
-        || auth.owner.is_empty()
-        || auth.owner != run.uid
-        || auth.cooperative_idle != Some(true)
-    {
+fn read_solo<'a>(
+    state: &mut PlayerState, package: &Package, data: &'a AutoChessData,
+    uid: &str, activity: &str, now: i64,
+) -> Result<(Value, Run, &'a Value), CoinEditError> {
+    let raw = state.get(&Run::path(activity)).ok_or(CoinEditError::Missing)?;
+    let run = decode(&raw)?;
+    if uid.is_empty() || run.uid != uid {
         return Err(CoinEditError::Unauthorized);
     }
-    Ok(())
+    if run.activity_id != activity || run.content_hash != data.content_hash
+        || data.content_hash != package.content_hash || data.is_legacy()
+        || !run.is_regulation()
+        || data.active_version(now) != Some((activity, run.version_id.as_str()))
+    {
+        return Err(CoinEditError::WrongContent);
+    }
+    let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
+    if season::regulation_solo_level(package, &run.mode_id, &season["modeDataDict"][&run.mode_id]).is_none() {
+        return Err(CoinEditError::WrongContent);
+    }
+    Ok((raw, run, season))
 }
 
-fn check_rest_phase(run: &Run, now: i64) -> Result<(), CoinEditError> {
+fn paused_check(run: &Run) -> Result<&ResumeCheck, CoinEditError> {
     if run.phase != Phase::Paused
         || run.deadline != 0
         || run.pause_remaining == 0
@@ -69,18 +81,23 @@ fn check_rest_phase(run: &Run, now: i64) -> Result<(), CoinEditError> {
         || run.boss.is_some()
         || run.finished_log
         || run.terminal_self_report.is_some()
-        || run.legacy_reconnect_until.is_some_and(|end| end <= now)
     {
         return Err(CoinEditError::UnsafePhase);
     }
-    let check = run
-        .resume_check
-        .as_ref()
-        .ok_or(CoinEditError::UnsafePhase)?;
+    run.resume_check.as_ref()
+        .filter(|check| check.round == run.round && check.unchanged.is_none())
+        .ok_or(CoinEditError::UnsafePhase)
+}
+
+fn check_rest_phase(run: &Run, now: i64) -> Result<(), CoinEditError> {
+    let check = paused_check(run)?;
+    if run.legacy_reconnect_until.is_some_and(|end| end <= now) {
+        return Err(CoinEditError::UnsafePhase);
+    }
     let before = run
         .resume_fingerprint()
         .map_err(|_| CoinEditError::UnsafePhase)?;
-    if check.round != run.round || check.unchanged.is_some() || check.fingerprint != before {
+    if check.fingerprint != before {
         return Err(CoinEditError::UnsafePhase);
     }
     Ok(())
@@ -111,27 +128,7 @@ fn inspect(
     {
         return Err(CoinEditError::Unauthorized);
     }
-    let raw = state
-        .get(&[ROOT[0], ROOT[1], ROOT[2], activity])
-        .ok_or(CoinEditError::Missing)?;
-    let run = decode(&raw)?;
-    check_local_owner(authority, &run)?;
-    if run.activity_id != activity
-        || run.content_hash != data.content_hash
-        || data.content_hash != package.content_hash
-        || data.is_legacy()
-        || !super::super::data::is_regulation_version(&run.version_id)
-        || data.active_version(now) != Some((activity, run.version_id.as_str()))
-    {
-        return Err(CoinEditError::WrongContent);
-    }
-    let mode = data
-        .season(activity, &run.version_id)
-        .and_then(|row| row["modeDataDict"].get(&run.mode_id))
-        .ok_or(CoinEditError::WrongContent)?;
-    if season::regulation_solo_level(package, &run.mode_id, mode).is_none() {
-        return Err(CoinEditError::WrongContent);
-    }
+    let (raw, run, _) = read_solo(state, package, data, authority.owner, activity, now)?;
     check_rest_phase(&run, now)?;
     if run.economy.coin < 0 || run.economy.coin > i32::from(u8::MAX) {
         return Err(CoinEditError::InvalidCoin);
@@ -224,29 +221,9 @@ fn editable_round(
     state: &mut PlayerState, package: &Package, data: &AutoChessData,
     uid: &str, activity: &str, now: i64,
 ) -> Result<(Run, PausedRoundValues), CoinEditError> {
-    let raw = state.get(&Run::path(activity)).ok_or(CoinEditError::Missing)?;
-    let run = decode(&raw)?;
-    if uid.is_empty() || run.uid != uid {
-        return Err(CoinEditError::Unauthorized);
-    }
-    if run.activity_id != activity || run.content_hash != data.content_hash
-        || data.content_hash != package.content_hash || data.is_legacy()
-        || !super::super::data::is_regulation_version(&run.version_id)
-        || data.active_version(now) != Some((activity, run.version_id.as_str()))
-    {
-        return Err(CoinEditError::WrongContent);
-    }
-    let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
-    if season::regulation_solo_level(package, &run.mode_id, &season["modeDataDict"][&run.mode_id]).is_none() {
-        return Err(CoinEditError::WrongContent);
-    }
-    if run.phase != Phase::Paused || run.deadline != 0 || run.pause_remaining == 0
-        || run.pause_remaining < -1 || run.hp <= 0 || run.round == 0
-        || run.paused_preparation_phase.is_some() || run.special_preparation.is_some()
-        || run.solo_battle_start.is_some() || run.boss.is_some() || run.finished_log
-        || run.terminal_self_report.is_some() || run.legacy_reconnect_until.is_some()
-        || !run.resume_check.as_ref().is_some_and(|check| check.round == run.round && check.unchanged.is_none())
-    {
+    let (raw, run, season) = read_solo(state, package, data, uid, activity, now)?;
+    paused_check(&run)?;
+    if run.round == 0 || run.legacy_reconnect_until.is_some() {
         return Err(CoinEditError::UnsafePhase);
     }
     let base_hp = season["bandDataListDict"][&run.band_id]["totalHp"].as_i64()

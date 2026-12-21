@@ -1,13 +1,11 @@
 // 原生 presetQueue 只存干员组，扩展名称和锁定标记另存于 presetQueues。
 
-use dtnext_rules_core::some_or;
+use dtnext_rules_core::prelude::*;
 use std::collections::HashSet;
 
 use anyhow::Result;
 
 use crate::ext::{ext_get, ext_set};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PresetNameOutcome {
@@ -22,30 +20,18 @@ pub fn change_preset_name(
     slot_id: Option<&str>,
     name: Option<&str>,
 ) -> Result<PresetNameOutcome> {
-    let mut out = PresetNameOutcome::default();
-    let slot_id = some_or!(slot_id.filter(|value| !value.is_empty()), return Ok(out));
-    let name = name.unwrap_or_default().to_string();
+    let slot_id = some_or!(slot_id.filter(|id| !id.is_empty()), return Ok(PresetNameOutcome::default()));
+    let name = name.unwrap_or_default().to_owned();
     if slot_id.parse::<u64>().is_ok() {
         let path = ["building", "diyPresetSolutions", slot_id];
-        let has_preset = state.get(&path).is_some_and(|value| value["solution"].is_object());
-        if !has_preset {
-            return Ok(out);
+        if !state.get(&path).is_some_and(|value| value["solution"].is_object()) {
+            return Ok(PresetNameOutcome::default());
         }
         state.set_value(&["building", "diyPresetSolutions", slot_id, "name"], json!(name))?;
-        out.applied = true;
-        out.slot_id = slot_id.to_string();
-        out.name = name;
-        return Ok(out);
+    } else {
+        set_queue_field(state, slot_id, "name", json!(name))?;
     }
-    let mut queues = preset_queues(state);
-    let mut entry = slot_entry(&queues, slot_id);
-    entry.insert("name".to_string(), Value::String(name.clone()));
-    queues.insert(slot_id.to_string(), Value::Object(entry));
-    ext_set(state, &["building", "presetQueues"], Value::Object(queues))?;
-    out.applied = true;
-    out.slot_id = slot_id.to_string();
-    out.name = name;
-    Ok(out)
+    Ok(PresetNameOutcome { applied: true, slot_id: slot_id.to_owned(), name })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -68,10 +54,7 @@ pub fn edit_lock_queue(
                 continue;
             }
             let queue = some_or!(queue.as_array(), continue);
-            if state
-                .get(&["building", "rooms", "DORMITORY", dorm_slot])
-                .is_none()
-            {
+            if !state.contains(&["building", "rooms", "DORMITORY", dorm_slot]) {
                 continue;
             }
             let positions = queue
@@ -84,23 +67,13 @@ pub fn edit_lock_queue(
                 .collect::<Vec<_>>();
             // 原生确认框已提示预设冲突；lockPos 只提交床位，不会另发编辑预设请求。
             // 旧版非原生数据仍按原来的兼容规则写标志，不从它推断应清除的干员。
-            let slot = ["building", "roomSlots", dorm_slot.as_str()];
             if queue.iter().all(|seat| matches!(seat.as_i64(), Some(0 | 1)))
-                && state.get(&[slot[0], slot[1], slot[2], "roomId"])
-                    .as_ref()
-                    .and_then(Value::as_str) == Some("DORMITORY")
+                && state.get_str(&["building", "roomSlots", dorm_slot, "roomId"]).as_deref() == Some("DORMITORY")
             {
-                if let Some(Value::Array(occupants)) =
-                    state.get(&[slot[0], slot[1], slot[2], "charInstIds"])
-                {
-                    for (&is_locked, occupant) in positions.iter().zip(&occupants) {
-                        if is_locked == 1 {
-                            if let Some(id) = occupant.as_i64().filter(|id| *id > 0) {
-                                locked_workers.insert(id);
-                            }
-                        }
-                    }
-                }
+                let occupants = state.get(&["building", "roomSlots", dorm_slot, "charInstIds"]).unwrap_or_default();
+                locked_workers.extend(positions.iter().zip(occupants.array_items()).filter_map(|(&lock, id)| {
+                    id.as_i64().filter(|id| lock == 1 && *id > 0)
+                }));
             }
             state.set_value(
                 &["building", "rooms", "DORMITORY", dorm_slot, "lockQueue"],
@@ -113,17 +86,10 @@ pub fn edit_lock_queue(
         return Ok(out);
     }
     let slot_id = some_or!(slot_id.filter(|value| !value.is_empty()), return Ok(out));
-    if state
-        .get(&["building", "rooms", "DORMITORY", slot_id])
-        .is_none()
-    {
+    if !state.contains(&["building", "rooms", "DORMITORY", slot_id]) {
         return Ok(out);
     }
-    let mut queues = preset_queues(state);
-    let mut entry = slot_entry(&queues, slot_id);
-    entry.insert("locked".to_string(), Value::Bool(locked.unwrap_or(false)));
-    queues.insert(slot_id.to_string(), Value::Object(entry));
-    ext_set(state, &["building", "presetQueues"], Value::Object(queues))?;
+    set_queue_field(state, slot_id, "locked", Value::Bool(locked.unwrap_or(false)))?;
     out.applied = true;
     out.updated = 1;
     Ok(out)
@@ -170,20 +136,17 @@ fn clear_locked_workers_from_presets(
 }
 
 // 状态层会把 JSON 对象存为 Raw 叶子，预设元数据必须整体读写。
-fn preset_queues(state: &mut PlayerState) -> serde_json::Map<String, Value> {
-    match ext_get(state, &["building", "presetQueues"]) {
-        Some(Value::Object(map)) => map,
-        _ => serde_json::Map::new(),
+fn set_queue_field(state: &mut PlayerState, slot: &str, field: &str, value: Value) -> Result<()> {
+    let path = ["building", "presetQueues"];
+    let mut queues = match ext_get(state, &path) {
+        Some(Value::Object(queues)) => queues,
+        _ => Map::new(),
+    };
+    let entry = queues.entry(slot).or_insert_with(|| json!({}));
+    if !entry.is_object() {
+        *entry = json!({});
     }
-}
-
-fn slot_entry(
-    queues: &serde_json::Map<String, Value>,
-    slot_id: &str,
-) -> serde_json::Map<String, Value> {
-    queues
-        .get(slot_id)
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
+    entry[field] = value;
+    ext_set(state, &path, Value::Object(queues))?;
+    Ok(())
 }

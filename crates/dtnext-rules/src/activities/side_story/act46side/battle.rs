@@ -60,57 +60,27 @@ pub(crate) fn carry_archive_unlock(state: &mut PlayerState, package: &Package, n
     Ok(())
 }
 
+pub(in crate::activities) const STAGES: sidestory::SideStoryStages = sidestory::SideStoryStages {
+    prefix: STAGE_PREFIX,
+    zone_prefixes: [ORIGINAL, RERUN],
+    retro: sidestory::Archive::TimedStage(RETRO),
+    active_id: |pkg, now| edition_at(pkg, now, false),
+    entered: entry_unlocked,
+    allowed: |state, _, archived| !archived || retro::block_open(state, RETRO),
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && edition_at(package, now, false).is_none()
-        && archive(package, now).is_some()
-        && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
-        && package
-            .record(RETRO_TABLE, "StageValidInfo", stage)
-            .is_some_and(|row| {
-                matches!((row.i64("StartTs"), row.i64("EndTs")),
-                (Some(start), Some(end)) if start > 0 && now >= start && (end < 0 || now <= end))
-            })
-}
-
-fn zone_suffix(zone: &str) -> Option<&str> {
-    sidestory::edition_suffix(zone, ORIGINAL, RERUN)
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let edition = some_or!(edition_at(package, now, false), return Some(retro_stage(package, stage, now)));
-    Some(sidestory::edition_zone_open(
-        package, stage, edition, ORIGINAL, RERUN, now,
-    ))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    !stage_belongs(stage)
-        || (entry_unlocked(state) && (!retro_stage(package, stage, now) || retro::block_open(state, RETRO)))
+    STAGES.is_retro(package, stage, now)
 }
 
 pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    sidestory::seed_stage_entries(
-        state,
-        package,
-        now,
-        ["act46side_st01", "act46side_ex01", "act46side_s01"],
-        |state, id| player_stage_open(state, package, id, now) && stage_open(package, id, now) == Some(true),
-    )
+    STAGES.seed_entries(state, package, now, ["act46side_st01", "act46side_ex01", "act46side_s01"])
 }
 
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
     if stage_belongs(&stage.stage_id) {
         if let Some((edition, suffix)) =
-            edition_at(package, now, false).zip(zone_suffix(&stage.zone_id))
+            edition_at(package, now, false).zip(sidestory::edition_suffix(&stage.zone_id, ORIGINAL, RERUN))
         {
             stage.zone_id = format!("{edition}{suffix}");
         }

@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use super::super::opening::{Predefined, sync_months};
 use super::super::*;
 
 const THEME: &str = "rogue_2";
@@ -36,12 +37,8 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
             == Some(1);
     let has_saved_access = outer["collect"]["mode"][CHALLENGE]["state"].as_i64() == Some(1);
     let challenge_open = (normal_ending || has_saved_access)
-        && detail.list("Difficulties").is_some_and(|rows| {
-            rows.records().any(|row| {
-                row.i64("ModeDifficulty") == Some(mode_id(CHALLENGE))
-                    && common::enrollment_open(&detail, row.str("EnrollId"), now)
-            })
-        });
+        && common::mode_grades(&detail, CHALLENGE)
+            .any(|(_, row)| common::enrollment_open(&detail, row.str("EnrollId"), now));
     for (mode, open) in [(MONTH_TEAM, normal_run), (CHALLENGE, challenge_open)] {
         let entry = &mut outer["collect"]["mode"][mode];
         if open || entry.is_null() {
@@ -49,22 +46,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
         }
     }
     if normal_run {
-        let valid: Vec<_> = detail
-            .list("MonthSquad")
-            .into_iter()
-            .flat_map(|rows| {
-                (0..rows.len()).filter_map(move |i| {
-                    let entry = rows.table(i)?;
-                    available_month(pkg, &entry.table("Value")?, now)
-                        .then(|| entry.str("Key"))
-                        .flatten()
-                })
-            })
-            .collect();
-        if !outer["monthTeam"].is_object() {
-            outer["monthTeam"] = json!({"reward":{},"mission":{}});
-        }
-        outer["monthTeam"]["valid"] = json!(valid);
+        sync_months(outer, &detail, |row| available_month(pkg, row, now));
     }
     if challenge_open {
         if !outer["challenge"].is_object() {
@@ -428,24 +410,6 @@ pub(in crate::rlv2) fn record_month_floor(
     Ok(())
 }
 
-fn assign_rewards(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    definition: &Record<'_>,
-    key: &str,
-) -> RuleResult<Vec<Value>> {
-    let rewards = definition
-        .list(key)
-        .map(|list| RewardBundle::from_list(pkg, list))
-        .unwrap_or_default();
-    (pkg.services.grant)(state, pkg, now, &rewards)?;
-    Ok(rewards
-        .iter()
-        .map(|r| json!({"id":r.id,"count":r.count,"type":r.item_type}))
-        .collect())
-}
-
 pub(crate) fn settle_challenge(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -456,32 +420,9 @@ pub(crate) fn settle_challenge(
     let id = some_or!(brief["predefined"].as_str(), return Ok(None));
     let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
     let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
-    let before = common::challenge_completed(outer, id);
-    let progress = brief["innerMissionProcess"].clone();
-    let complete = !before
-        && progress[0]
-            .as_i64()
-            .zip(progress[1].as_i64())
-            .is_some_and(|(value, target)| target > 0 && value >= target);
-    let items = if complete {
-        let items = assign_rewards(state, pkg, now, &challenge, "Rewards")?;
-        outer["challenge"]["reward"][id] = json!(1);
-        outer["challenge"]["grade"][id] = json!(2);
-        items
-    } else {
-        Vec::new()
-    };
-    sync_outer(pkg, outer, now);
-    let progress = if before { Value::Null } else { progress };
-    let tasks = if before || progress.is_null() {
-        Vec::new()
-    } else {
-        vec![json!({"taskId":challenge.str("DefaultTaskId"),"progress":progress})]
-    };
-    Ok(Some(
-        json!({"items":items,"before":before,"complete":complete,"tasks":tasks,
-        "score":0,"isHighScore":false,"mission":{"before":before,"complete":complete,"process":progress}}),
-    ))
+    Predefined::Caerula.settle_challenge(
+        state, pkg, now, outer, id, &challenge, brief["innerMissionProcess"].clone(),
+    )
 }
 
 pub(crate) fn settle_month_team(
@@ -496,46 +437,11 @@ pub(crate) fn settle_month_team(
     let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
     let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
     let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
-    let target = row
-        .str("ZoneId")
-        .and_then(|id| id.strip_prefix("zone_"))
-        .and_then(|id| id.parse::<i64>().ok())
-        .unwrap_or(3);
-    let reached = current["map"]["zones"].object_entries()
-        .filter_map(|(_, zone)| {
-            zone["id"]
-                .as_str()?
-                .strip_prefix("zone_")?
-                .parse::<i64>()
-                .ok()
-        })
+    let reached = current["map"]["zones"].object_values()
+        .filter_map(|zone| zone["id"].as_str()?.strip_prefix("zone_")?.parse::<i64>().ok())
         .max()
         .unwrap_or(0);
-    if reached > 0 {
-        if let Some(chat) = row.nonempty_str("ChatId") {
-            let previous = outer["collect"]["chat"][chat].i64_or_zero();
-            outer["collect"]["chat"][chat] = json!(previous.max(reached));
-        }
-    }
-    sync_outer(pkg, outer, now);
-    let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
-    let complete = !before && reached >= target;
-    let mut to = points;
-    let items = if complete {
-        let items = assign_rewards(state, pkg, now, &row, "Items")?;
-        outer["monthTeam"]["reward"][id] = json!(1);
-        if active_month(&row, now) && !topic_stored(pkg, now) {
-            to = points
-                .saturating_add(row.i64_or_zero("TokenRewardNum"))
-                .min(cap)
-                .max(points);
-        }
-        items
-    } else {
-        Vec::new()
-    };
-    Ok(Some(
-        json!({"bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
-        "mission":{"before":before,"complete":complete,"process":[reached,target]}}),
-    ))
+    Predefined::Caerula.settle_month_team(state, pkg, now, outer, id, &row, reached, points, || {
+        (active_month(&row, now) && !topic_stored(pkg, now)).then_some(cap)
+    })
 }

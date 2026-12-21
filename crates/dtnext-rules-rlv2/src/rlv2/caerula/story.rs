@@ -147,6 +147,10 @@ fn eligible_clear(state: &mut PlayerState, ending: &str) -> bool {
     record_has_clear(&record, ending)
 }
 
+pub(super) fn any_clear(record: &Value) -> bool {
+    ENDINGS.into_iter().any(|ending| record_has_clear(record, ending))
+}
+
 pub(in crate::rlv2) fn record_has_clear(record: &Value, ending: &str) -> bool {
     record["endingCnt"]["NORMAL"][ending]
         .as_i64()
@@ -383,15 +387,11 @@ pub(in crate::rlv2) fn endbook_battle_facts(report: &Value) -> u8 {
         }
     }
     if let Some(enemies) = stats["enemyStats"].as_array() {
-        let mut unit_arrived = false;
-        for row in enemies {
-            if row["Value"].i64_or_zero() <= 0 {
-                continue;
-            }
+        let unit_arrived = enemies.iter().any(|row| {
             let kind = &row["Key"]["counterType"];
-            unit_arrived |=
-                kind == "REACH_EXIT" || kind == "DEADLIKE_REACH_EXIT" || kind == 2 || kind == 4;
-        }
+            row["Value"].i64_or_zero() > 0
+                && (kind == "REACH_EXIT" || kind == "DEADLIKE_REACH_EXIT" || kind == 2 || kind == 4)
+        });
         if !unit_arrived {
             facts |= NO_EXIT;
         }
@@ -430,27 +430,20 @@ pub(crate) fn record_clear(
     RuleError::internal_if(detail.dict_record("Endings", ending).is_none(), "水月与深蓝之树结局不在内容包中")?;
     let mode = brief["mode"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
-    let count = &mut outer["record"]["endingCnt"][mode][ending];
-    *count = json!(count.as_i64().unwrap_or(0).saturating_add(1));
+    common::increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
     if mode == "NORMAL" {
         if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
             let band = detail.dict_record("BandRef", band)
-                .and_then(|row| row.str("NormalBandId").map(str::to_owned))
-                .filter(|id| !id.is_empty())
-                .unwrap_or_else(|| band.to_owned());
-            let count = &mut outer["record"]["bandCnt"][&band][ending];
-            *count = json!(count.as_i64().unwrap_or(0).saturating_add(1));
-            let best = &mut outer["record"]["bandGrade"][&band][ending];
+                .and_then(|row| row.nonempty_str("NormalBandId"))
+                .unwrap_or(band);
+            common::increment(&mut outer["record"]["bandCnt"][band][ending], 1);
+            let best = &mut outer["record"]["bandGrade"][band][ending];
             *best = json!(best.as_i64().unwrap_or(grade).max(grade));
         }
     }
-    let books = detail
-        .table("ArchiveComp")
-        .and_then(|row| row.table("Endbook"))
-        .and_then(|row| row.list("Endbook"));
-    let books = some_or!(books, return Ok(()));
-    let Some(book) = (0..books.len())
-        .filter_map(|i| books.table(i)?.table("Value"))
+    let books = some_or!(super::archive::archive_rows(detail, "Endbook"), return Ok(()));
+    let Some(book) = books.records()
+        .filter_map(|row| row.table("Value"))
         .find(|book| book.str("EndingId") == Some(ending))
     else {
         return Ok(());
@@ -464,38 +457,23 @@ pub(crate) fn record_clear(
         .fold(0_i64, i64::saturating_add);
     let battle_condition = crate::ext::ext_get(state, ENDBOOK_BATTLE)
         .is_some_and(|value| value.as_str() == Some(ending));
-    if let Some(items) = book.list("ClientEndbookItemDatas") {
-        for item in items.records() {
-            let id = some_or!(item.str("EndBookId"), continue);
-            let enroll = detail
-                .table("ArchiveUnlockCond")
-                .and_then(|config| config.dict_record("Enroll", id))
-                .and_then(|entry| entry.str("EnrollId").map(str::to_owned));
-            let enrolled = enroll
-                .as_deref()
-                .or_else(|| item.str("EnrollId"))
-                .filter(|enroll| !enroll.is_empty())
-                .is_none_or(|id| {
-                    detail.dict_record("Enrolls", id)
-                        .and_then(|row| row.i64("EnrollTime"))
-                        .is_some_and(|start| now >= start)
-                });
-            if !enrolled {
-                continue;
-            }
-            if outer["collect"]["endBook"][id]["state"].i64_or_zero()
-                >= 1
-            {
-                continue;
-            }
-            let entry = match item.i64("SortId") {
-                Some(1) => json!({"state": 1, "progress": null}),
-                Some(2) => endbook::repeated_ending_progress(clears),
-                Some(3) if battle_condition => json!({"state": 1, "progress": null}),
-                _ => continue,
-            };
-            outer["collect"]["endBook"][id] = entry;
+    for item in book.records("ClientEndbookItemDatas") {
+        let id = some_or!(item.str("EndBookId"), continue);
+        let enroll = detail.table("ArchiveUnlockCond")
+            .and_then(|config| config.dict_record("Enroll", id))
+            .and_then(|entry| entry.str("EnrollId"))
+            .or_else(|| item.str("EnrollId"));
+        if !common::enrollment_open(detail, enroll, now)
+            || outer["collect"]["endBook"][id]["state"].i64_or_zero() >= 1
+        {
+            continue;
         }
+        outer["collect"]["endBook"][id] = match item.i64("SortId") {
+            Some(1) => json!({"state": 1, "progress": null}),
+            Some(2) => endbook::repeated_ending_progress(clears),
+            Some(3) if battle_condition => json!({"state": 1, "progress": null}),
+            _ => continue,
+        };
     }
     Ok(())
 }

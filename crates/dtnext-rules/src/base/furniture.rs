@@ -132,12 +132,11 @@ impl FurnitureIndex {
 
     pub fn insert(&mut self, furniture_id: impl Into<String>, info: FurnitureInfo) {
         let furniture_id = furniture_id.into();
-        if let Some(previous) = self.map.get(&furniture_id) {
-            if let Some(theme) = previous.theme_id.as_deref() {
-                if let Some(count) = self.theme_totals.get_mut(theme) {
-                    *count = (*count - 1).max(0);
-                }
-            }
+        if let Some(count) = self.map.get(&furniture_id)
+            .and_then(|previous| previous.theme_id.as_deref())
+            .and_then(|theme| self.theme_totals.get_mut(theme))
+        {
+            *count = (*count - 1).max(0);
         }
         if let Some(theme) = info.theme_id.as_deref() {
             *self.theme_totals.entry(theme.to_string()).or_insert(0) += 1;
@@ -151,24 +150,16 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return index);
     let custom = some_or!(root.table("CustomData"), return index);
     let list = some_or!(custom.list("Furnitures"), return index);
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else { continue };
-        let key = some_or!(entry.str("Key"), continue);
-        let value = some_or!(entry.table("Value"), continue);
+    for (key, value) in dtnext_data::record::key_values(Some(list)) {
         let byproduct_percentage = value.i64_or_zero("ProcessedByProductPercentage")
             .clamp(0, MAX_BYPRODUCT_PERCENTAGE);
-        let mut byproduct_group = Vec::new();
-        if let Some(group) = value.list("ProcessedByProductGroup") {
-            for j in 0..group.len() {
-                let Some(item) = group.table(j) else { continue };
-                let item_id = some_or!(item.str("ItemId"), continue);
-                byproduct_group.push(ByProductItem {
-                    item_id: item_id.to_string(),
-                    item_count: item.i64("ItemCount").unwrap_or(1).max(1),
-                    weight: item.i64("Weight").unwrap_or(1).max(1),
-                });
-            }
-        }
+        let byproduct_group = value.records("ProcessedByProductGroup")
+            .filter_map(|item| Some(ByProductItem {
+                item_id: item.str("ItemId")?.to_owned(),
+                item_count: item.i64("ItemCount").unwrap_or(1).max(1),
+                weight: item.i64("Weight").unwrap_or(1).max(1),
+            }))
+            .collect();
         index.insert(
             key.to_string(),
             FurnitureInfo {
@@ -220,23 +211,17 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     index
 }
 
+pub(super) fn placed_ids(solution: &Value) -> impl Iterator<Item = &str> {
+    let surfaces = ["wallPaper", "floor"].into_iter().filter_map(move |field| solution.field_str(field));
+    let items = ["carpet", "other"].into_iter()
+        .flat_map(move |field| solution[field].array_items())
+        .filter_map(|item| item.field_str("id"));
+    surfaces.chain(items)
+}
+
 impl FurnitureIndex {
-    pub fn solution_comfort(&self, solution: &serde_json::Value) -> i64 {
-        let mut total = 0i64;
-        let object = some_or!(solution.as_object(), return 0);
-        for key in ["wallPaper", "floor"] {
-            if let Some(id) = object.get(key).and_then(serde_json::Value::as_str) {
-                total += self.comfort(id);
-            }
-        }
-        for key in ["carpet", "other"] {
-            let list = some_or!(object.get(key).and_then(serde_json::Value::as_array), continue);
-            for item in list {
-                let id = some_or!(item.get("id").and_then(serde_json::Value::as_str), continue);
-                total += self.comfort(id);
-            }
-        }
-        total
+    pub fn solution_comfort(&self, solution: &Value) -> i64 {
+        placed_ids(solution).map(|id| self.comfort(id)).sum()
     }
 }
 
@@ -287,15 +272,8 @@ pub fn decompose_furniture(
         out.reject = Some(DecomposeReject::FurnitureMissing);
         return Ok(out);
     };
-    let owned = entry
-        .get("count")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
-    let in_use = entry
-        .get("inUse")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
+    let owned = entry["count"].i64_or_zero();
+    let in_use = entry["inUse"].i64_or_zero().max(0);
     let available = owned.saturating_sub(in_use);
     if available < times {
         out.reject = Some(DecomposeReject::NotEnough);

@@ -241,8 +241,12 @@ impl Run {
         Ok(dtnext_data::resources::sha256(&bytes))
     }
 
+    fn is_regulation(&self) -> bool {
+        super::data::is_regulation_version(&self.version_id)
+    }
+
     fn refresh_equipment_stock(&mut self, mut other_seats: EquipmentStock) {
-        if super::data::is_regulation_version(&self.version_id) {
+        if self.is_regulation() {
             other_seats.expansion = self.version_id == REGULATION_EXPANSION_ID;
             self.effects.count_deferred_equipment(&mut other_seats);
             self.economy.set_equipment_stock(other_seats);
@@ -251,7 +255,7 @@ impl Run {
 
     fn refresh_solo_diy_bonds(&mut self, package: &Package, data: &AutoChessData, season: &Value) {
         let mut resolved = BTreeMap::new();
-        if super::data::is_regulation_version(&self.version_id)
+        if self.is_regulation()
             && self.content_hash == data.content_hash
         {
             if let Some(squad) = self.squad.as_object_mut() {
@@ -339,6 +343,18 @@ impl Run {
         })
     }
 
+    fn next_round(&mut self) -> RuleResult {
+        self.pass_round = self.round;
+        self.round = self.round.checked_add(1).or_internal("AutoChess round overflow")?;
+        Ok(())
+    }
+
+    fn record_boss_win(&mut self, hidden: bool) {
+        self.pass_round = self.round;
+        let id = &self.rounds[&self.round].boss_id;
+        self.boss_record.push(json!({"bossId": id, "isHiddenBoss": hidden}));
+    }
+
     fn charge_round(&mut self, charged: i64) {
         self.hp = remaining_life(self.hp, charged);
         if charged == 0 {
@@ -358,16 +374,7 @@ impl Run {
             json!({})
         };
         let season = data.season(&self.activity_id, &self.version_id);
-        let boss_hp = current
-            .and_then(|row| {
-                season?
-                    .get("bossInfoDict")?
-                    .get(&row.boss_id)?
-                    .get("bloodDataDict")?
-                    .get(&self.mode_id)?
-                    .as_i64()
-            })
-            .unwrap_or(0);
+        let boss_hp = current.zip(season).map_or(0, |(row, season)| row.health(season, &self.mode_id));
         let hidden_boss = self
             .rounds
             .values()
@@ -417,7 +424,7 @@ impl Run {
         });
         if !team && self.phase == Phase::Battle && self.boss.is_some()
             && self.mode_id.starts_with("mode_single_")
-            && super::data::is_regulation_version(&self.version_id)
+            && self.is_regulation()
         {
             if let Some(end) = boss_force_end_ts(data, &self.mode_id, self.round, self.deadline) {
                 view["bossForceEndTs"] = json!(end);
@@ -514,6 +521,10 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 
 fn int(row: &Value, key: &str) -> i64 {
     row[key].i64_or_zero()
+}
+
+fn integer_arg<T: TryFrom<i64>>(args: &Value, key: &str, invalid: &str) -> RuleResult<T> {
+    T::try_from(int(args, key)).ok().or_bad_request(invalid)
 }
 
 fn list_has(row: &Value, value: &str) -> bool {
@@ -779,19 +790,16 @@ fn compose_run(
     let phase_now = args["phaseNow"].as_i64().unwrap_or(now).max(now);
     let deadline = phase_now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
     let stage_seed = rng.gen();
-    let available_bands = if data.is_legacy() {
-        Some(state.get(&season::state_path(activity, &["band"]))
-            .as_ref().and_then(Value::as_object).into_iter().flatten()
-            .filter(|(_, row)| row["state"] == 1)
-            .map(|(id, _)| id.clone()).collect())
-    } else if super::data::is_regulation_version(version) {
-        Some(state.get(&["autochessPerm", "band"])
-            .as_ref().and_then(Value::as_object).into_iter().flatten()
-            .filter(|(_, value)| value.as_i64().is_some_and(|n| n > 0))
-            .map(|(id, _)| id.clone()).collect())
-    } else {
-        None
-    };
+    let available_bands = (data.is_legacy() || super::data::is_regulation_version(version)).then(|| {
+        let bands = if data.is_legacy() {
+            state.get(&season::state_path(activity, &["band"]))
+        } else {
+            state.get(&["autochessPerm", "band"])
+        };
+        bands.unwrap_or_default().object_entries().filter(|(_, row)| {
+            if data.is_legacy() { row["state"] == 1 } else { row.i64_or_zero() > 0 }
+        }).map(|(id, _)| id.clone()).collect()
+    });
     Ok(Run {
         content_hash: data.content_hash.clone(),
         activity_id: activity.to_owned(),
@@ -922,7 +930,7 @@ fn timeout_strategy<'a>(
     if candidates.is_empty() {
         return None;
     }
-    let index = if super::data::is_regulation_version(&run.version_id) {
+    let index = if run.is_regulation() {
         let seed = (u64::from(run.stage_seed as u32) << 32) | seat as u64;
         StdRng::seed_from_u64(seed).gen_range(0..candidates.len())
     } else {
@@ -1117,7 +1125,7 @@ fn round_special<'a>(
         data, season, mode_id: &run.mode_id, squad: &run.squad, band_id: &run.band_id, round: run.round,
     };
     let seed = (u64::from(run.stage_seed as u32) << 8) | u64::from(run.round);
-    let regulation = super::data::is_regulation_version(&run.version_id);
+    let regulation = run.is_regulation();
     SpecialPreparation::open(
         &context, regulation.then_some(&run.economy),
         participants.map(|seat| (&seat.economy, &seat.squad)), seed, now,
@@ -1126,10 +1134,11 @@ fn round_special<'a>(
 
 fn enter_preparation(run: &mut Run, special: Option<SpecialPreparation>, now: i64) {
     run.special_preparation = special;
+    let regulation = run.is_regulation();
     if let Some(special) = &mut run.special_preparation {
         // Like ordinary preparation, Regulation solo choices wait for the player.
         // The native timer hides both preparation phases in SINGLE mode.
-        if super::data::is_regulation_version(&run.version_id) && run.mode_id.starts_with("mode_single_") {
+        if regulation && run.mode_id.starts_with("mode_single_") {
             special.fin_ts = 0;
         }
         run.phase = Phase::SpecialPreparation;
@@ -1228,7 +1237,7 @@ fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
     end_preparation(run, season)?;
     let customer = mystery_customer(season, std::iter::once(run.effects.directive_band(season, &run.band_id)));
     apply_mystery_customer(run, customer)?;
-    if super::data::is_regulation_version(&run.version_id) {
+    if run.is_regulation() {
         // 暂离后从休整效果结算完毕的状态重开作战。
         run.solo_battle_start = Some(SoloBattleStart {
             hp: run.hp,
@@ -1237,6 +1246,16 @@ fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
         });
     }
     start_combat(run, package, season, now)
+}
+
+impl Round {
+    fn health(&self, season: &Value, mode: &str) -> i64 {
+        season["bossInfoDict"][&self.boss_id]["bloodDataDict"][mode].i64_or_zero()
+    }
+
+    fn boss_health(&self, season: &Value, mode: &str, missing: &str) -> RuleResult<i32> {
+        i32::try_from(self.health(season, mode)).ok().filter(|hp| *hp > 0).or_internal(missing)
+    }
 }
 
 fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> RuleResult {
@@ -1253,34 +1272,10 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
     run.boss = if round.boss_id.is_empty() {
         None
     } else {
-        let hp = season["bossInfoDict"][&round.boss_id]["bloodDataDict"][&run.mode_id]
-            .as_i64()
-            .and_then(|value| i32::try_from(value).ok())
-            .filter(|hp| *hp > 0).or_internal("missing AutoChess boss health")?;
-        let mut spawns = Vec::new();
-        let mut next_id = 1_i32;
-        for enemy in run
-            .enemy_plan
-            .iter()
-            .filter(|enemy| enemy.round == run.round)
-        {
-            for instance_id in next_id..next_id + i32::from(enemy.count) {
-                spawns.push(StepAction {
-                    operation: 5,
-                    params: vec![instance_id, 0, 1],
-                });
-            }
-            next_id += i32::from(enemy.count);
-        }
-        RuleError::reject_if(spawns.is_empty(), "卫戍协议领袖敌波为空")?;
-        let mut simulation = BossSimulation::new(
-            hp,
-            run.hp as i16,
-            round.boss_reduce_seconds,
-            (1..next_id).collect(),
-        );
-        simulation.publish(0, spawns)?;
-        Some(simulation)
+        let hp = round.boss_health(season, &run.mode_id, "missing AutoChess boss health")?;
+        let spawns = round_enemy_ranges(&run.enemy_plan, run.round)
+            .flat_map(|(range, _)| range.map(|id| (id, super::boss::SOLO_GROUP))).collect();
+        Some(BossSimulation::opening(hp, run.hp as i16, round.boss_reduce_seconds, spawns, None)?)
     };
     run.phase = Phase::Battle;
     // 到达常规阶段截止时间仍须等待客户端上报战斗结果。
@@ -1381,10 +1376,11 @@ fn complete_special(
     slot: Option<u8>,
     now: i64,
 ) -> RuleResult {
+    let regulation = run.is_regulation();
     let special = run
         .special_preparation
         .as_mut().or_internal("缺少卫戍协议特殊休整")?;
-    let effects = super::data::is_regulation_version(&run.version_id).then_some(&mut run.effects);
+    let effects = regulation.then_some(&mut run.effects);
     let context = EffectContext {
         data, season, mode_id: &run.mode_id, squad: &run.squad, band_id: &run.band_id, round: run.round,
     };
@@ -1414,33 +1410,82 @@ fn is_perfect_report(args: &Value, no_leaks: bool) -> bool {
         && args["escapedTokens"].as_array().is_none_or(Vec::is_empty)
 }
 
-fn credit_bounties(run: &mut Run, args: &Value, no_leaks: bool) -> RuleResult {
-    let reported = |key: &str| {
-        args[key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_i64)
-            .filter_map(|id| i32::try_from(id).ok())
-            .collect::<BTreeSet<_>>()
-    };
-    let mut killed = reported("killed");
-    let escaped = reported("escaped");
-    // 漏怪仍可能进入联防，不能在各自行动阶段重复领取击杀赏金。
-    killed.retain(|id| !escaped.contains(id));
-    settle_treasures(run, |id| killed.contains(&id) || escaped.contains(&id))?;
-    let perfect = is_perfect_report(args, no_leaks);
-    let mut rewarded = BTreeSet::new();
-    for (instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
-        let effect = some_or!(spawn.bounty(&run.bounties), continue);
-        let count = if effect.reward_on_victory {
-            i32::from(perfect && rewarded.insert(spawn.effect_instance_id))
-        } else {
-            instances.filter(|id| killed.contains(id)).count() as i32
-        };
-        run.effects.credit_next_round(i32::from(effect.coin) * count)?;
+const INVALID_ESCAPE: &str = "无效的卫戍协议漏怪实例";
+
+struct BattleReport {
+    escaped: Vec<i32>,
+    tokens: Vec<i32>,
+    has_enemies: bool,
+    life_loss: i64,
+}
+
+impl BattleReport {
+    fn read(run: &Run, data: &AutoChessData, args: &Value, seat: Option<usize>) -> RuleResult<Self> {
+        RuleError::reject_if(int(args, "round") != i64::from(run.round), "卫戍协议战报回合不匹配")?;
+        let mut count = 0;
+        let mut treasures = BTreeSet::new();
+        for (ids, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
+            count = ids.end - 1;
+            if spawn.is_treasure() {
+                treasures.extend(ids);
+            }
+        }
+        let invalid = if seat.is_some() { INVALID_ESCAPE } else { "卫戍协议战报敌方单位不匹配" };
+        let raw = args["escaped"].as_array().or_bad_request("缺少卫戍协议战报")?;
+        let escaped = read_escaped(raw, invalid, |id| (1..=count).contains(&id))?;
+        let tokens = escaped_tokens(data, args, seat.unwrap_or(0), escaped.len())?;
+        let life_loss = tokens.len() + escaped.iter().filter(|&id| !treasures.contains(id)).count();
+        Ok(Self { escaped, tokens, has_enemies: count > 0, life_loss: life_loss as i64 })
     }
-    Ok(())
+
+    fn apply(&self, run: &mut Run, season: &Value, args: &Value) -> RuleResult<bool> {
+        let escaped: BTreeSet<_> = self.escaped.iter().copied().collect();
+        let mut killed: BTreeSet<_> = args["killed"].array_items()
+            .filter_map(|id| i32::try_from(id.as_i64()?).ok()).collect();
+        // 漏怪仍可能进入联防，不能在各自行动阶段重复领取击杀赏金。
+        killed.retain(|id| !escaped.contains(id));
+        settle_treasures(run, |id| killed.contains(&id) || escaped.contains(&id))?;
+        let perfect = is_perfect_report(args, self.life_loss == 0);
+        let mut rewarded = BTreeSet::new();
+        for (instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
+            let effect = some_or!(spawn.bounty(&run.bounties), continue);
+            let count = if effect.reward_on_victory {
+                i32::from(perfect && rewarded.insert(spawn.effect_instance_id))
+            } else {
+                instances.filter(|id| killed.contains(id)).count() as i32
+            };
+            run.effects.credit_next_round(i32::from(effect.coin) * count)?;
+        }
+        run.effects.record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
+        Ok(self.has_enemies && perfect)
+    }
+}
+
+fn escaped_tokens(data: &AutoChessData, args: &Value, seat: usize, ordinary: usize) -> RuleResult<Vec<i32>> {
+    let Some(tokens) = args["escapedTokens"].as_array().filter(|tokens| !tokens.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let total = ordinary + tokens.len();
+    let mut ordinals = BTreeSet::new();
+    let identifiers: BTreeSet<_> = rows(&data.shared, "randomEnemyAttributeDict")?.values()
+        .filter_map(|row| row["extraEnemyIdentifier"].as_i64().filter(|&id| id > 0)).collect();
+    // 高 16 位是衍生敌人标识，低两字节分别是漏怪序号和原席。
+    read_escaped(tokens, INVALID_ESCAPE, |id| {
+        let ordinal = ((id >> 8) & 255) as usize;
+        (id & 255) as usize == seat && total <= 255 && (1..=total).contains(&ordinal)
+            && identifiers.contains(&i64::from(id >> 16)) && ordinals.insert(ordinal)
+    })
+}
+
+fn read_escaped(raw: &[Value], invalid: &str, mut known: impl FnMut(i32) -> bool) -> RuleResult<Vec<i32>> {
+    let mut ids = BTreeSet::new();
+    raw.iter()
+        .map(|value| {
+            value.as_i64()
+                .and_then(|id| i32::try_from(id).ok())
+                .filter(|&id| known(id) && ids.insert(id)).or_bad_request(invalid)
+        })
+        .collect()
 }
 
 fn credit_boss_treasures(
@@ -1563,31 +1608,11 @@ fn end_round(
     time: RunTime,
 ) -> RuleResult<bool> {
     let now = time.phase;
-    let round = u8::try_from(int(args, "round"))
-        .ok().filter(|round| *round == run.round).or_bad_request("卫戍协议战报回合不匹配")?;
-    let count: i64 = run
-        .enemy_plan
-        .iter()
-        .filter(|spawn| spawn.round == round)
-        .map(|spawn| i64::from(spawn.count))
-        .sum();
-    let escaped = args["escaped"].as_array().or_bad_request("缺少卫戍协议战报")?;
-    let mut unique = BTreeSet::new();
-    if escaped.iter().any(|id| {
-        id.as_i64()
-            .is_none_or(|id| id <= 0 || id > count || !unique.insert(id))
-    }) {
-        return Err(RuleError::bad_request("卫戍协议战报敌方单位不匹配"));
-    }
-    let tokens = cooperative::escaped_tokens(data, args, 0, escaped.len())?;
-    let life_loss = tokens.len() as i64 + round_enemy_ranges(&run.enemy_plan, round)
-        .filter(|(_, spawn)| !spawn.is_treasure())
-        .flat_map(|(instances, _)| instances)
-        .filter(|id| unique.contains(&i64::from(*id)))
-        .count() as i64;
+    let report = BattleReport::read(run, data, args, None)?;
+    let life_loss = report.life_loss;
     // The Regulation cap applies to both sequence I versions; keep the full
     // reported escapes for bounty and native report processing.
-    let charged = if super::data::is_regulation_version(&run.version_id) {
+    let charged = if run.is_regulation() {
         let cap = season["constData"]["costPlayerHpLimit"].as_i64()
             .filter(|&value| value > 0)
             .unwrap_or(10);
@@ -1596,10 +1621,7 @@ fn end_round(
         life_loss
     };
     run.charge_round(charged);
-    let perfect = count > 0 && is_perfect_report(args, life_loss == 0);
-    credit_bounties(run, args, life_loss == 0)?;
-    run.effects
-        .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
+    let perfect = report.apply(run, season, args)?;
     run.effects.finish_battle(season, &mut run.economy)?;
     if run.hp == 0 {
         if !data.is_legacy() {
@@ -1609,9 +1631,7 @@ fn end_round(
         finish(run, time, 2);
         return Ok(false);
     }
-    run.pass_round = round;
-    run.round = round
-        .checked_add(1).or_internal("AutoChess round overflow")?;
+    run.next_round()?;
     begin_round(run, data, season, now)?;
     Ok(perfect)
 }
@@ -1636,9 +1656,7 @@ fn record_boss_outcome(
     if victory {
         let id = &run.rounds[&run.round].boss_id;
         let hidden = season["bossInfoDict"][id]["isHidingBoss"] == true;
-        run.boss_record
-            .push(json!({"bossId": id, "isHiddenBoss": hidden}));
-        run.pass_round = run.round;
+        run.record_boss_win(hidden);
         let layers = i64::from(super::effects::active_bond_layers(&run.economy));
         if !hidden && can_enter_hidden(run, season, false, layers, run.hp) {
             run.round += 1;
@@ -1646,8 +1664,12 @@ fn record_boss_outcome(
             return Ok(());
         }
     }
-    finish(run, time, if run.boss_record.is_empty() { 2 } else { 3 });
+    finish_after_boss(run, time, 2);
     Ok(())
+}
+
+fn finish_after_boss(run: &mut Run, time: RunTime, fallback: i64) {
+    finish(run, time, if run.boss_record.is_empty() { fallback } else { 3 });
 }
 
 fn can_enter_hidden(run: &Run, season: &Value, coop: bool, layers: i64, hp: i64) -> bool {
@@ -1804,8 +1826,7 @@ pub fn socket_command(
         }
         (false, "loadingReady", _) => false,
         (false, "specialPreparationPick", Phase::SpecialPreparation) => {
-            let slot = u8::try_from(int(args, "slotId"))
-                .map_err(|_| RuleError::bad_request("无效的卫戍协议机变槽位"))?;
+            let slot = integer_arg(args, "slotId", "无效的卫戍协议机变槽位")?;
             complete_special(&mut run, data, season, Some(slot), now)?;
             true
         }
@@ -1845,7 +1866,7 @@ pub fn socket_command(
             true
         }
         (false, "pause", Phase::SpecialPreparation)
-            if super::data::is_regulation_version(&run.version_id)
+            if run.is_regulation()
                 && run.mode_id.starts_with("mode_single_") =>
         {
             let special = run.special_preparation.as_mut().filter(|special| {
@@ -1872,7 +1893,7 @@ pub fn socket_command(
             run.phase = Phase::Paused;
             true
         }
-        (false, "pause", Phase::Paused) if super::data::is_regulation_version(&run.version_id) => false,
+        (false, "pause", Phase::Paused) if run.is_regulation() => false,
         (false, "resume", Phase::Paused) if run.solo_battle_start.is_some() => {
             start_combat(&mut run, package, season, now)?;
             true
@@ -1892,7 +1913,7 @@ pub fn socket_command(
         }
         (false, "resume", Phase::Preparation | Phase::SpecialPreparation)
             if !data.is_legacy()
-                && super::data::is_regulation_version(&run.version_id)
+                && run.is_regulation()
                 && run.mode_id.starts_with("mode_single_")
                 && run.resume_check.as_ref().is_some_and(|check| {
                     check.round == run.round && check.unchanged.is_some()
@@ -1921,21 +1942,12 @@ pub fn socket_command(
         (false, "bossActions" | "bossAdvance", Phase::Battle)
             if run.boss.is_some() && int(args, "frameRound") == i64::from(run.round) =>
         {
-            let step = i32::try_from(int(args, "step"))
-                .map_err(|_| RuleError::bad_request("卫戍协议领袖步进序号无效"))?;
+            let step = integer_arg(args, "step", "卫戍协议领袖步进序号无效")?;
             let boss = run.boss.as_mut().expect("checked boss phase");
             if action == "bossActions" {
-                let player_index = u8::try_from(int(args, "playerIndex"))
-                    .map_err(|_| RuleError::bad_request("卫戍协议领袖席位无效"))?;
-                let sequence = i32::try_from(int(args, "sequence"))
-                    .map_err(|_| RuleError::bad_request("卫戍协议领袖动作序号无效"))?;
-                let actions = Vec::<StepAction>::deserialize(&args["actions"])
-                    .map_err(|_| RuleError::bad_request("卫戍协议领袖动作无效"))?;
-                let before = boss.initial_hp.saturating_sub(boss.hp).max(0) as u64;
-                if let Some(applied) = boss.apply(player_index, sequence, step, &actions, |_| true)? {
-                    let after = boss.initial_hp.saturating_sub(boss.hp).max(0) as u64;
-                    notice = Some(SceneNotice::BossDamage { before, after, total: boss.initial_hp });
-                    apply_boss_bonds(&mut run, season, &actions[..applied])?;
+                if let Some((damage, actions)) = submit_boss_actions(boss, args, step, None, |_| true)? {
+                    notice = Some(damage);
+                    apply_boss_bonds(&mut run, season, &actions)?;
                 }
             } else {
                 boss.timeout(step)?;
@@ -2091,11 +2103,9 @@ fn operate_economy(
 ) -> RuleResult<(Option<CharacterMerge>, Option<SceneNotice>)> {
     let mut specialist = false;
     if action == "shopBuy" {
-        let request_id = i32::try_from(int(args, "requestId"))
-            .map_err(|_| RuleError::bad_request("卫戍协议购买请求号无效"))?;
+        let request_id = integer_arg(args, "requestId", "卫戍协议购买请求号无效")?;
         let purchase = Purchase {
-            slot_id: u8::try_from(int(args, "slotId"))
-                .map_err(|_| RuleError::bad_request("卫戍协议商品槽位无效"))?,
+            slot_id: integer_arg(args, "slotId", "卫戍协议商品槽位无效")?,
             is_special: args["isSpecial"] == true,
         };
         if let Some(previous) = run.purchases.get(&request_id) {
@@ -2128,6 +2138,28 @@ fn operate_economy(
     Ok((merge, notice))
 }
 
+fn submit_boss_actions(
+    boss: &mut BossSimulation, args: &Value, step: i32, seat: Option<usize>, active: impl Fn(u8) -> bool,
+) -> RuleResult<Option<(SceneNotice, Vec<StepAction>)>> {
+    let (player, invalid_seq, invalid_actions) = match seat {
+        Some(index) => (index as u8, "无效的卫戍协议动作序号", "无效的卫戍协议领袖动作"),
+        None => (integer_arg(args, "playerIndex", "卫戍协议领袖席位无效")?,
+            "卫戍协议领袖动作序号无效", "卫戍协议领袖动作无效"),
+    };
+    let sequence = integer_arg(args, "sequence", invalid_seq)?;
+    let mut actions = Vec::<StepAction>::deserialize(&args["actions"])
+        .map_err(|_| RuleError::bad_request(invalid_actions))?;
+    let damage = |boss: &BossSimulation| match seat {
+        Some(_) => boss.damage_by_seat(player),
+        None => boss.initial_hp.saturating_sub(boss.hp).max(0) as u64,
+    };
+    let before = damage(boss);
+    let applied = some_or!(boss.apply(player, sequence, step, &actions, active)?, return Ok(None));
+    actions.truncate(applied);
+    let notice = SceneNotice::BossDamage { before, after: damage(boss), total: boss.initial_hp };
+    Ok(Some((notice, actions)))
+}
+
 fn apply_boss_bonds(run: &mut Run, season: &Value, actions: &[StepAction]) -> RuleResult {
     for action in actions.iter().filter(|a| a.operation == super::boss::ADD_BOND_LAYER) {
         // 操作 12 已按领袖帧去重。按 339 的 isTemp 口径处理分桶，并核对变化后的总数。
@@ -2147,10 +2179,8 @@ fn apply_boss_bonds(run: &mut Run, season: &Value, actions: &[StepAction]) -> Ru
 }
 
 fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> RuleResult<bool> {
-    let source =
-        i32::try_from(int(args, "source")).map_err(|_| RuleError::bad_request("无效的盟约来源"))?;
-    let sequence = i16::try_from(int(args, "sequence"))
-        .map_err(|_| RuleError::bad_request("无效的盟约回报序号"))?;
+    let source = integer_arg(args, "source", "无效的盟约来源")?;
+    let sequence = integer_arg(args, "sequence", "无效的盟约回报序号")?;
     let changes = Vec::<BondLayerChange>::deserialize(&args["changes"])
         .map_err(|_| RuleError::bad_request("无效的盟约回报"))?;
     let changed = run.effects.apply_bond_packet(season, &mut run.economy, source, sequence, &changes)?;
@@ -2171,8 +2201,7 @@ fn apply_directive_choice(
 }
 
 fn skill_target(args: &Value) -> RuleResult<(u8, Vec<i32>)> {
-    let target = u8::try_from(int(args, "targetType"))
-        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
+    let target = integer_arg(args, "targetType", "无效的卫戍协议策略目标")?;
     let params = Vec::<i32>::deserialize(&args["params"])
         .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
     Ok((target, params))
@@ -2221,30 +2250,12 @@ fn regulation_summary_activity(versions: &Value, activity: &str) -> bool {
     found
 }
 
-fn native_solo_settlement_response(mut response: Value, regulation: bool) -> Value {
-    if !regulation || response.get("result").and_then(Value::as_i64) != Some(0)
-        || response.pointer("/gameSettleData/gameFinished").and_then(Value::as_bool) != Some(true)
-    {
-        return response;
-    }
-    if let Some(team) = response.pointer_mut("/gameSettleData/teamInfo").and_then(Value::as_array_mut) {
-        if let [member] = team.as_mut_slice() {
-            if let Some(code) = member.get_mut("gameCode") {
-                if let Some(status) = settlement::NativeSettleGamePlayerStatus::from_internal(code, false) {
-                    *code = json!(status as i32);
-                }
-            }
-        }
-    }
-    response
-}
-
 fn cached_solo_settlement_response(receipt: &Value, regulation: impl FnOnce() -> bool) -> Option<Value> {
     let response = receipt.get("response")?.clone();
     // 房间移除后联合回执也可能到达单人入口，带 roomId 的记录即使损坏也不能按单人解释。
     let solo = receipt.get("roomId").is_none() && !text(receipt, "gameId").is_empty();
     let regulation = solo && receipt["soloRegulationSummary"].as_bool().unwrap_or_else(regulation);
-    Some(native_solo_settlement_response(response, regulation))
+    Some(settlement::native_response(response, regulation, false))
 }
 
 pub fn http_command(
@@ -2349,7 +2360,7 @@ pub fn http_command(
             }
             // 原生暂停退出只关闭战斗场景，HTTP 回调不能据此结算。
             if run.phase == Phase::Paused
-                && super::data::is_regulation_version(&run.version_id)
+                && run.is_regulation()
                 && run.login_time.is_some()
             {
                 return Ok(dtnext_rules_core::report::empty_battle_finish());
@@ -2380,7 +2391,7 @@ pub fn http_command(
                     run.refresh_solo_diy_bonds(package, data, season);
                 }
             }
-            let result = settlement::settle(state, package, data, &run)?;
+            let result = settlement::settle(state, package, data, &run, None)?;
             if run.game_code == 3
                 && season::active_version(data, now).is_ok_and(|(active, _)| active == activity)
             {
@@ -2388,7 +2399,7 @@ pub fn http_command(
             }
             clear_team(state, activity)?;
             // 收据保留内部状态码，同时固定首个回执的映射，重启换包后不能重算映射。
-            let regulation = is_regulation_summary() && super::data::is_regulation_version(&run.version_id);
+            let regulation = is_regulation_summary() && run.is_regulation();
             state.set_value(
                 &receipt,
                 json!({"gameId": run.scene_id, "response": result, "soloRegulationSummary": regulation,
@@ -2397,7 +2408,7 @@ pub fn http_command(
                     "settledAt": time.business, "version": run.version_id}),
             )?;
             state.remove_value(&Run::path(activity))?;
-            Ok(native_solo_settlement_response(result, regulation))
+            Ok(settlement::native_response(result, regulation, false))
         }
         _ => Err(RuleError::bad_request("未知的卫戍协议模拟操作")),
     }

@@ -10,7 +10,7 @@ const COOPERATIVE_ORIGIN: &str = "cooperativeWireOrigin";
 
 // HTTP settlement presentation, not Run.game_code or the TCP status.
 #[repr(i32)]
-pub(super) enum NativeSettleGamePlayerStatus {
+enum NativeSettleGamePlayerStatus {
     Interrupt = 0,
     Dead = 1,
     Pass = 2,
@@ -18,7 +18,7 @@ pub(super) enum NativeSettleGamePlayerStatus {
 }
 
 impl NativeSettleGamePlayerStatus {
-    pub(super) fn from_internal(code: &Value, allow_battling: bool) -> Option<Self> {
+    fn from_internal(code: &Value, allow_battling: bool) -> Option<Self> {
         match code.as_i64()? {
             1 => Some(Self::Interrupt),
             2 => Some(Self::Dead),
@@ -82,20 +82,16 @@ pub(super) fn cooperative_receipt(
     receipt
 }
 
-pub(super) fn native_cooperative_response(mut response: Value, proven: bool) -> Value {
+pub(super) fn native_response(mut response: Value, proven: bool, cooperative: bool) -> Value {
     if !proven || response.field_i64("result") != Some(0) {
         return response;
     }
-    let Some(finished) = response.pointer("/gameSettleData/gameFinished").and_then(Value::as_bool)
-    else {
-        return response;
-    };
-    if let Some(team) = response.pointer_mut("/gameSettleData/teamInfo").and_then(Value::as_array_mut) {
-        for member in team {
-            if let Some(code) = member.get_mut("gameCode") {
-                if let Some(status) = NativeSettleGamePlayerStatus::from_internal(code, !finished) {
-                    *code = json!(status as i32);
-                }
+    let finished = some_or!(response["gameSettleData"].field_bool("gameFinished"), return response);
+    let team = some_or!(response.pointer_mut("/gameSettleData/teamInfo").and_then(Value::as_array_mut), return response);
+    if cooperative || (finished && team.len() == 1) {
+        for code in team.iter_mut().filter_map(|member| member.get_mut("gameCode")) {
+            if let Some(status) = NativeSettleGamePlayerStatus::from_internal(code, !finished) {
+                *code = json!(status as i32);
             }
         }
     }
@@ -126,7 +122,7 @@ fn cached_cooperative_response(
             .ok().is_some_and(|origin| binds(&origin) && accepts_marker(&origin)),
         None => same_room.is_some_and(binds),
     };
-    Some(native_cooperative_response(response, proven))
+    Some(native_response(response, proven, true))
 }
 
 pub(super) fn same_room_cooperative_response(
@@ -174,31 +170,9 @@ impl Terms {
     }
 }
 
-pub(super) fn settle(
-    state: &mut PlayerState,
-    package: &Package,
-    data: &AutoChessData,
-    run: &Run,
-) -> RuleResult<Value> {
-    if data.is_legacy() {
-        return settle_legacy(state, package, data, run, true, false, false);
-    }
-    settle_with(state, package, data, run, true, false, 0)
-}
-
-pub(super) fn settle_cooperative(
-    state: &mut PlayerState,
-    package: &Package,
-    data: &AutoChessData,
-    run: &Run,
-    eligible: bool,
-    violation: bool,
-) -> RuleResult<Value> {
-    if data.is_legacy() {
-        return settle_legacy(state, package, data, run, eligible, violation, true);
-    }
-    let trophy = if eligible { trophy_points(run) } else { 0 };
-    settle_with(state, package, data, run, eligible, violation, trophy)
+pub(super) struct Participation {
+    pub eligible: bool,
+    pub violation: bool,
 }
 
 fn settle_legacy(
@@ -210,7 +184,6 @@ fn settle_legacy(
     violation: bool,
     cooperative: bool,
 ) -> RuleResult<Value> {
-    RuleError::reject_if(run.phase != Phase::Finished, "卫戍协议模拟尚未结束")?;
     let season = run.season(data)?;
     let eligible = eligible && data.reward_version(run.end_ts)
         .is_some_and(|(activity, _)| activity == run.activity_id);
@@ -275,16 +248,20 @@ fn count_band_pass(state: &mut PlayerState, run: &Run) -> RuleResult {
     Ok(())
 }
 
-fn settle_with(
+pub(super) fn settle(
     state: &mut PlayerState,
     package: &Package,
     data: &AutoChessData,
     run: &Run,
-    eligible: bool,
-    violation: bool,
-    trophy_gain: i64,
+    participation: Option<Participation>,
 ) -> RuleResult<Value> {
     RuleError::reject_if(run.phase != Phase::Finished, "卫戍协议模拟尚未结束")?;
+    let cooperative = participation.is_some();
+    let Participation { eligible, violation } = participation.unwrap_or(Participation { eligible: true, violation: false });
+    if data.is_legacy() {
+        return settle_legacy(state, package, data, run, eligible, violation, cooperative);
+    }
+    let trophy_gain = if cooperative && eligible { trophy_points(run) } else { 0 };
     let Terms {
         factor_percent,
         cap,
@@ -327,7 +304,7 @@ fn settle_with(
         next.set_value(&balance_path, json!(balance))?;
     }
     // 换包后仍按开局保存的结算条款发放认证，不能用新表推算旧局任务。
-    let regulation = run.season(data).ok().filter(|_| is_regulation_version(&run.version_id));
+    let regulation = run.season(data).ok().filter(|_| run.is_regulation());
     if let Some(season) = regulation.filter(|_| eligible) {
         super::super::season::record_regulation_bands(
             &mut next, &run.activity_id, season, &run.economy, run.game_code == 3,

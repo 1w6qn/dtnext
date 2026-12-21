@@ -2,16 +2,28 @@ use crate::{response, ShardError};
 use dtnext_rules::StandardBattleFinishOutcome;
 
 pub(crate) struct FinishFields {
-    pub(crate) result: i64,
-    pub(crate) ap_fail_return: i64,
-    pub(crate) exp_scale: Vec<u8>,
-    pub(crate) gold_scale: Vec<u8>,
-    pub(crate) rewards: Vec<u8>,
-    pub(crate) first_rewards: Vec<u8>,
-    pub(crate) unlock_stages: Vec<u8>,
-    pub(crate) unusual_rewards: Vec<u8>,
-    pub(crate) additional_rewards: Vec<u8>,
-    pub(crate) furniture_rewards: Vec<u8>,
+    result: i64,
+    ap_fail_return: i64,
+    exp_scale: Vec<u8>,
+    gold_scale: Vec<u8>,
+    rewards: Vec<u8>,
+    first_rewards: Vec<u8>,
+    unlock_stages: Vec<u8>,
+    unusual_rewards: Vec<u8>,
+    additional_rewards: Vec<u8>,
+    furniture_rewards: Vec<u8>,
+}
+
+// 普通关卡可退还门票，剿灭和悖论模拟省略此字段。活动专属字段紧随通用战报。
+macro_rules! finish_body {
+    ($fields:expr, $encoder:ident $(, ticket = $ticket:expr)?; $($tail:expr),+ $(,)?) => {
+        response::$encoder(
+            $fields.result, $fields.ap_fail_return, $($ticket,)?
+            &$fields.exp_scale, &$fields.gold_scale, &$fields.rewards, &$fields.first_rewards,
+            &$fields.unlock_stages, &$fields.unusual_rewards, &$fields.additional_rewards,
+            &$fields.furniture_rewards, b"[]", false, b"[]", $($tail),+
+        )
+    };
 }
 
 impl FinishFields {
@@ -53,27 +65,8 @@ impl FinishFields {
         push: Option<&[u8]>,
         delta: &[u8],
     ) -> Vec<u8> {
-        response::campaign_v2_battle_finish_body(
-            self.result,
-            self.ap_fail_return,
-            &self.exp_scale,
-            &self.gold_scale,
-            &self.rewards,
-            &self.first_rewards,
-            &self.unlock_stages,
-            &self.unusual_rewards,
-            &self.additional_rewards,
-            &self.furniture_rewards,
-            b"[]",
-            false,
-            b"[]",
-            b"[]",
-            b"[]",
-            diamonds,
-            fee_before,
-            fee_after,
-            push,
-            delta,
+        finish_body!(self, campaign_v2_battle_finish_body;
+            b"[]", b"[]", diamonds, fee_before, fee_after, push, delta
         )
     }
 
@@ -82,22 +75,44 @@ impl FinishFields {
         push: Option<&[u8]>,
         delta: &[u8],
     ) -> Vec<u8> {
-        response::char_build_addon_battle_finish_body(
-            self.result,
-            self.ap_fail_return,
-            &self.exp_scale,
-            &self.gold_scale,
-            &self.rewards,
-            &self.first_rewards,
-            &self.unlock_stages,
-            &self.unusual_rewards,
-            &self.additional_rewards,
-            &self.furniture_rewards,
-            b"[]",
-            false,
-            b"[]",
-            push,
-            delta,
-        )
+        finish_body!(self, char_build_addon_battle_finish_body; push, delta)
+    }
+
+    pub(crate) fn quest_body(
+        &self,
+        ticket: Option<&[u8]>,
+        extra: Option<&[u8]>,
+        hunt: Option<&[Vec<u8>; 3]>,
+        push: Option<&[u8]>,
+        delta: &[u8],
+    ) -> Vec<u8> {
+        match hunt {
+            Some([regular, first, meal]) => finish_body!(
+                self, act24side_battle_finish_body, ticket = ticket; push, regular, first, meal, delta
+            ),
+            None => finish_body!(self, quest_battle_finish_body, ticket = ticket; push, extra, delta),
+        }
+    }
+
+    pub(crate) fn interlock_body(
+        &self,
+        trial: Option<(i64, &[u8])>,
+        push: Option<&[u8]>,
+        delta: &[u8],
+    ) -> Vec<u8> {
+        macro_rules! finish {
+            ($encoder:ident $(, $drop:expr)*) => {
+                response::$encoder(
+                    self.result, self.ap_fail_return, None, &self.rewards, &self.unusual_rewards,
+                    b"[]", &self.additional_rewards, b"[]", &self.furniture_rewards,
+                    &self.gold_scale, &self.exp_scale, &self.first_rewards, &self.unlock_stages,
+                    b"[]", b"[]", false, None, $($drop,)* push, delta,
+                )
+            };
+        }
+        match trial {
+            Some((basic, stages)) => finish!(interlock_final_battle_finish_body, basic, stages),
+            None => finish!(interlock_battle_finish_body),
+        }
     }
 }

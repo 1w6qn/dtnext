@@ -446,16 +446,26 @@ fn replaceable_queue(phase: RoomPhase, auto_match: bool, members: usize) -> bool
     phase == RoomPhase::Matching && auto_match && members == 1
 }
 
+fn active_seats(seats: &[Seat]) -> impl Iterator<Item = (usize, &Seat)> {
+    seats.iter().enumerate().filter(|(_, seat)| seat.alive())
+}
+
+fn teammates(seats: &[Seat], index: usize) -> impl Iterator<Item = (usize, &Seat)> {
+    active_seats(seats).filter(move |&(other, _)| other != index)
+}
+
 impl Room {
+    fn active_round(&self) -> Option<u8> {
+        active_seats(&self.seats).next().map(|(_, seat)| seat.run.round)
+    }
+
     fn refresh_character_stock(seats: &mut [Seat], index: usize, season: &Value) {
-        if !super::super::data::is_regulation_version(&seats[index].run.version_id) {
+        if !seats[index].run.is_regulation() {
             return;
         }
         let mut counts = BTreeMap::new();
-        for (other, seat) in seats.iter().enumerate() {
-            if other != index && seat.alive() {
-                seat.run.economy.count_characters(season, &mut counts);
-            }
+        for (_, seat) in teammates(seats, index) {
+            seat.run.economy.count_characters(season, &mut counts);
         }
         // 自选槽位标识在各席复用，不能据此合并玩家各自带入的干员。
         counts.retain(|id, _| season["diyChessDict"][id].is_null());
@@ -463,14 +473,12 @@ impl Room {
     }
 
     fn refresh_equipment_stock(seats: &mut [Seat], index: usize) {
-        if !super::super::data::is_regulation_version(&seats[index].run.version_id) {
+        if !seats[index].run.is_regulation() {
             return;
         }
         let mut used = EquipmentStock::default();
-        for (other_index, seat) in seats.iter().enumerate() {
-            if other_index != index && seat.alive() {
-                seat.run.count_equipment_stock(&mut used);
-            }
+        for (_, seat) in teammates(seats, index) {
+            seat.run.count_equipment_stock(&mut used);
         }
         seats[index].run.refresh_equipment_stock(used);
     }
@@ -635,7 +643,7 @@ impl Room {
             "activity":self.activity(), "version":own_run.version_id, "phase":self.phase,
             "lobby":self.phase.is_lobby(), "disbands":disbands, "hasCatalog":season.is_some(),
             "hasReleaseBaseline":served.client.is_some() && served.assets.is_some(),
-            "othersAlive":self.seats.iter().enumerate().any(|(i, s)| i != own && s.alive()),
+            "othersAlive":teammates(&self.seats, own).next().is_some(),
             "globalBans":bans, "takenBands":team, "seats":seats,
         }))
     }
@@ -696,12 +704,7 @@ impl Room {
 
     pub fn active_boss_round(&self) -> Option<u8> {
         (self.phase == RoomPhase::Battle && self.boss.is_some())
-            .then(|| {
-                self.seats
-                    .iter()
-                    .find(|seat| seat.alive())
-                    .map(|seat| seat.run.round)
-            })
+            .then(|| self.active_round())
             .flatten()
     }
 
@@ -785,7 +788,7 @@ impl Room {
         if self.activity() != activity || self.mode() != mode || !self.is_matchmaking(now) {
             return false;
         }
-        let regulation = super::super::data::is_regulation_version(&self.template().version_id);
+        let regulation = self.template().is_regulation();
         let level = trophy_level(trophy, regulation);
         self.seats.iter().all(|seat| {
             let option = if seat.run.uid == self.owner_uid {
@@ -1047,7 +1050,7 @@ impl Room {
     fn start_briefing(&mut self, package: &Package, data: &AutoChessData, time: RunTime) -> RuleResult {
         self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         let run = self.template();
-        if super::super::data::is_regulation_version(&run.version_id) {
+        if run.is_regulation() {
             self.combat_limits = run.rounds.iter().map(|(&round, row)| {
                 let seconds = combat_limit(package, &run.version_id, false, round, !row.boss_id.is_empty())?
                     .or_internal("缺少联合模拟回合作战时限")?;
@@ -1067,7 +1070,7 @@ impl Room {
 
     fn start_strategy(&mut self, package: &Package, data: &AutoChessData, now: i64) -> RuleResult {
         let duration = enter_seconds(package, data, "BAND_CHECK")?;
-        if super::super::data::is_regulation_version(&self.template().version_id) {
+        if self.template().is_regulation() {
             use rand::seq::SliceRandom;
             self.seats.shuffle(&mut StdRng::seed_from_u64(self.seed));
         }
@@ -1157,10 +1160,7 @@ impl Room {
     }
 
     fn all_ready(&self) -> bool {
-        self.seats
-            .iter()
-            .filter(|seat| seat.alive())
-            .all(|seat| seat.ready)
+        active_seats(&self.seats).all(|(_, seat)| seat.ready)
     }
 
     fn prepare_round(&mut self, data: &AutoChessData, now: i64) -> RuleResult {
@@ -1196,9 +1196,7 @@ impl Room {
                 Some(shared.clone())
             } else {
                 let run = &self.seats[index].run;
-                let others = self.seats.iter().enumerate()
-                    .filter(|(i, seat)| *i != index && seat.alive())
-                    .map(|(_, seat)| &seat.run);
+                let others = teammates(&self.seats, index).map(|(_, seat)| &seat.run);
                 let choices = round_special(run, data, season, std::iter::once(run).chain(others), now)?;
                 if let Some(event) = &choices {
                     if data.is_legacy() || SpecialPreparation::round_robin(season, &event.sp_id) {
@@ -1244,9 +1242,7 @@ impl Room {
         season: &Value,
         args: &Value,
     ) -> RuleResult {
-        let peers: Vec<_> = self.seats.iter().enumerate()
-            .filter_map(|(index, seat)| (index != sender && seat.alive()).then_some(index))
-            .collect();
+        let peers: Vec<_> = teammates(&self.seats, sender).map(|(index, _)| index).collect();
         RuleError::reject_if(peers.is_empty(), "信标没有仍在作战的队友")?;
         let from = &self.seats[sender].run;
         let carrier = args["charChessInstId"].as_i64()
@@ -1301,7 +1297,7 @@ impl Room {
     fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> RuleResult {
         self.delivered_beacon_gifts.clear();
         let mut gifts = std::mem::take(&mut self.pending_beacon_gifts);
-        let current_round = self.seats.iter().find(|seat| seat.alive()).map(|seat| seat.run.round);
+        let current_round = self.active_round();
         // 所有席位进入休整后再统一选定目标，避免前一笔赠送改变棋盘。
         for gift in &mut gifts {
             if current_round.is_some_and(|round| round >= gift.due_round) {
@@ -1483,9 +1479,7 @@ impl Room {
                 seat.run.hp = seat.run.hp.saturating_add(hp);
             }
         }
-        let mut enemy_ids = BTreeSet::new();
-        let mut spawn_actions = Vec::new();
-        let mut enemy_groups = BTreeMap::new();
+        let mut spawns = Vec::new();
         let mut hp = 0i16;
         let mut boss_hp = 0i32;
         let mut boss_reduce = 0;
@@ -1507,10 +1501,7 @@ impl Room {
         }
         let groups = self.groups();
         let customer = mystery_customer(season, self.seats.iter().filter(|seat| seat.alive()).map(|seat| seat.run.effects.directive_band(season, &seat.run.band_id)));
-        for (index, seat) in self.seats.iter_mut().enumerate() {
-            if !seat.alive() {
-                continue;
-            }
+        for (index, seat) in self.seats.iter_mut().enumerate().filter(|(_, seat)| seat.alive()) {
             let unspent = seat.run.economy.coin;
             end_preparation(&mut seat.run, season)?;
             apply_mystery_customer(&mut seat.run, customer)?;
@@ -1542,11 +1533,7 @@ impl Room {
                         }
                     }
                 }
-                let base_hp = int(
-                    &season["bossInfoDict"][&round.boss_id]["bloodDataDict"],
-                    &seat.run.mode_id,
-                )
-                .try_into().ok().filter(|&hp| hp > 0).or_internal("联合领袖生命值无效")?;
+                let base_hp = round.boss_health(season, &seat.run.mode_id, "联合领袖生命值无效")?;
                 boss_hp = if data.is_legacy() { base_hp } else {
                     boss_hp.checked_add(base_hp).or_internal("联合领袖生命值溢出")?
                 };
@@ -1556,14 +1543,7 @@ impl Room {
                     .position(|group| group.contains(&index))
                     .unwrap_or_default() as i32
                     + 1;
-                for (id, _, _) in spawn_ids(&seat.run, index) {
-                    enemy_ids.insert(id);
-                    enemy_groups.insert(id, group);
-                    spawn_actions.push(StepAction {
-                        operation: 5,
-                        params: vec![id, 0, group],
-                    });
-                }
+                spawns.extend(spawn_ids(&seat.run, index).map(|(id, _, _)| (id, group)));
                 hp = hp.saturating_add(seat.run.hp as i16);
             }
             seat.run.phase = Phase::Battle;
@@ -1571,22 +1551,7 @@ impl Room {
         }
         if boss_hp > 0 {
             self.boss_started_at = time.phase;
-            let mut boss = BossSimulation::new(boss_hp, hp, boss_reduce, enemy_ids);
-            boss.set_groups(
-                groups
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(group, seats)| {
-                        seats
-                            .iter()
-                            .map(move |&seat| (seat as u8, group as i32 + 1))
-                    })
-                    .collect(),
-                enemy_groups,
-                true,
-            );
-            boss.publish(0, spawn_actions)?;
-            self.boss = Some(boss);
+            self.boss = Some(BossSimulation::opening(boss_hp, hp, boss_reduce, spawns, Some(&groups))?);
         }
         self.phase = RoomPhase::Battle;
         self.deadline = if self.boss.is_some() {
@@ -1601,16 +1566,12 @@ impl Room {
     }
 
     fn battle_seconds(&self, data: &AutoChessData) -> i64 {
-        self.seats.iter().find(|seat| seat.alive())
-            .and_then(|seat| self.combat_limits.get(&seat.run.round)).copied()
+        self.active_round().and_then(|round| self.combat_limits.get(&round)).copied()
             .unwrap_or_else(|| match_time(data))
     }
 
     fn groups(&self) -> Vec<Vec<usize>> {
-        self.seats
-            .iter()
-            .enumerate()
-            .filter(|(_, seat)| seat.alive())
+        active_seats(&self.seats)
             .map(|(index, _)| index)
             .collect::<Vec<_>>()
             .chunks(2)
@@ -1621,7 +1582,7 @@ impl Room {
     fn advance_if_reported(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         match self.phase {
             RoomPhase::Battle if self.boss.is_none() => {
-                if self.seats.iter().filter(|seat| seat.alive()).all(|seat| seat.report.is_some()) {
+                if active_seats(&self.seats).all(|(_, seat)| seat.report.is_some()) {
                     self.end_self_battle(data, time)?;
                 }
             }
@@ -1640,10 +1601,7 @@ impl Room {
     fn end_self_battle(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         let mut enemies = Vec::new();
         let mut defenders = Vec::new();
-        for (index, seat) in self.seats.iter_mut().enumerate() {
-            if !seat.alive() {
-                continue;
-            }
+        for (index, seat) in self.seats.iter_mut().enumerate().filter(|(_, seat)| seat.alive()) {
             seat.reconnect_checkpoint = None;
             let spawns: Vec<_> = spawn_ids(&seat.run, index).collect();
             let mut wave = Vec::new();
@@ -1816,10 +1774,7 @@ impl Room {
     fn end_round(&mut self, data: &AutoChessData, time: RunTime, enemies: &[HelpEnemy]) -> RuleResult {
         let season = self.template().season(data)?;
         let cap = int(&season["constData"], "costPlayerHpLimit");
-        for (index, seat) in self.seats.iter_mut().enumerate() {
-            if !seat.alive() {
-                continue;
-            }
+        for (index, seat) in self.seats.iter_mut().enumerate().filter(|(_, seat)| seat.alive()) {
             let escaped: BTreeSet<_> = enemies
                 .iter()
                 .filter(|enemy| enemy.owner_index == index)
@@ -1847,11 +1802,7 @@ impl Room {
             if seat.run.hp == 0 {
                 finish(&mut seat.run, time, 2);
             } else {
-                seat.run.pass_round = seat.run.round;
-                seat.run.round = seat
-                    .run
-                    .round
-                    .checked_add(1).or_internal("AutoChess round overflow")?;
+                seat.run.next_round()?;
             }
         }
         self.prepare_round(data, time.phase)
@@ -1865,11 +1816,8 @@ impl Room {
         args: &Value,
     ) -> RuleResult {
         let hp = self.seats[index].run.hp;
-        let (recipient, target_hp) = self
-            .seats
-            .iter()
-            .enumerate()
-            .filter(|(_, seat)| seat.alive() && seat.run.hp < hp)
+        let (recipient, target_hp) = active_seats(&self.seats)
+            .filter(|(_, seat)| seat.run.hp < hp)
             .map(|(index, seat)| (index, seat.run.hp))
             .min_by_key(|&(index, hp)| (hp, index)).or_bad_request("卫戍协议献身护卫没有可援护的席位")?;
         let (target_type, params) = skill_target(args)?;
@@ -1931,7 +1879,7 @@ impl Room {
         let current_view = |room: &Self| room.view_observing(index, team, data, observer);
         // 截止时先提交超时结果。策略和共享机变即使相位不变，也可能已经轮到下一席。
         if self.revision != before_sync
-            && super::super::data::is_regulation_version(&self.template().version_id)
+            && self.template().is_regulation()
             && !matches!(action,
                 "connect" | "backTeam" | "tick" | "chat" | "observe" | "cancelObserve" | "leave" | "quit"
             )
@@ -2137,8 +2085,7 @@ impl Room {
             (false, "specialPreparationPick", RoomPhase::SpecialPreparation)
                 if self.seats[index].run.phase == Phase::SpecialPreparation =>
             {
-                let slot = u8::try_from(int(args, "slotId"))
-                    .map_err(|_| RuleError::bad_request("无效的卫戍协议机变槽位"))?;
+                let slot = integer_arg(args, "slotId", "无效的卫戍协议机变槽位")?;
                 if self.special_queue.is_some() {
                     self.pick_special(data, Some(index), Some(slot), now)?;
                 } else {
@@ -2183,14 +2130,7 @@ impl Room {
                 if round < i64::from(seat.run.round) || seat.report.is_some() {
                     return Ok(current_view(self));
                 }
-                RuleError::reject_if(round != i64::from(seat.run.round), "卫戍协议战报回合不匹配")?;
-                let max = spawn_ids(&seat.run, index).count() as i32;
-                let escaped = read_escaped(&args["escaped"], |id| (1..=max).contains(&id))?;
-                let tokens = escaped_tokens(data, args, index, escaped.len())?;
-                let treasures: BTreeSet<_> = spawn_ids(&seat.run, index)
-                    .filter_map(|(_, id, enemy)| enemy.is_treasure().then_some(id))
-                    .collect();
-                let no_leaks = tokens.is_empty() && escaped.iter().all(|id| treasures.contains(id));
+                let report = BattleReport::read(&seat.run, data, args, Some(index))?;
                 let mut reported = BTreeSet::new();
                 let economy = &seat.run.economy;
                 let characters: Vec<_> = args["characters"].array_items()
@@ -2201,20 +2141,14 @@ impl Room {
                     })
                     .cloned()
                     .collect();
-                if max > 0 && is_perfect_report(args, no_leaks) {
+                if report.apply(&mut seat.run, season, args)? {
                     notice = Some(SceneNotice::PerfectBattle);
                 }
-                credit_bounties(&mut seat.run, args, no_leaks)?;
-                seat.run.effects.record_self_battle_survivors(
-                    season,
-                    &mut seat.run.economy,
-                    &args["characters"],
-                )?;
                 seat.reconnect_checkpoint = None;
                 seat.last_self_report = report_key;
                 seat.report = Some(RoundReport {
-                    escaped,
-                    tokens,
+                    escaped: report.escaped,
+                    tokens: report.tokens,
                     characters,
                     scene_lost: false,
                 });
@@ -2239,26 +2173,18 @@ impl Room {
                 self.advance_if_reported(data, time)?;
             }
             (false, "bossActions", RoomPhase::Battle) if self.boss.is_some() => {
-                let step = i32::try_from(int(args, "step"))
-                    .map_err(|_| RuleError::bad_request("无效的卫戍协议步进帧"))?;
+                let step = integer_arg(args, "step", "无效的卫戍协议步进帧")?;
                 let boss = self.boss.as_mut().expect("checked boss phase");
-                if !self.seats[index].alive() || int(args, "playerIndex") != index as i64 {
-                    return Err(RuleError::bad_request("卫戍协议领袖战席位不匹配"));
-                }
-                let sequence = i32::try_from(int(args, "sequence"))
-                    .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
-                let actions = Vec::<StepAction>::deserialize(&args["actions"])
-                    .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
-                let before = boss.damage_by_seat(index as u8);
-                let Some(applied) = boss.apply(index as u8, sequence, step, &actions, |seat| {
+                RuleError::reject_if(
+                    !self.seats[index].alive() || int(args, "playerIndex") != index as i64,
+                    "卫戍协议领袖战席位不匹配",
+                )?;
+                let applied = submit_boss_actions(boss, args, step, Some(index), |seat| {
                     self.seats.get(usize::from(seat)).is_some_and(Seat::alive)
-                })? else {
-                    return Ok(current_view(self));
-                };
-                notice = Some(SceneNotice::BossDamage {
-                    before, after: boss.damage_by_seat(index as u8), total: boss.initial_hp,
-                });
-                apply_boss_bonds(&mut self.seats[index].run, season, &actions[..applied])?;
+                })?;
+                let (damage, actions) = some_or!(applied, return Ok(current_view(self)));
+                notice = Some(damage);
+                apply_boss_bonds(&mut self.seats[index].run, season, &actions)?;
                 if boss.finished() {
                     self.finish_boss(data, time)?;
                 }
@@ -2359,24 +2285,18 @@ impl Room {
             .as_ref().or_internal("缺少卫戍协议联合领袖战状态")?;
         let victory = boss.hp == 0;
         let hp = i64::from(boss.team_hp);
-        let layers = self
-            .seats
-            .iter()
-            .filter(|seat| seat.alive())
-            .map(|seat| i64::from(super::super::effects::active_bond_layers(&seat.run.economy)))
-            .sum();
-        let hidden = victory
-            && self
-                .seats
-                .iter()
-                .find(|seat| seat.alive())
-                .is_some_and(|seat| can_enter_hidden(&seat.run, season, true, layers, hp));
-        let shares = self.seats.iter().filter(|seat| seat.alive()).count() as i64;
+        let live = active_seats(&self.seats);
+        let mut layers = 0;
+        let mut first = None;
+        let mut shares = 0;
+        for (_, seat) in live {
+            first.get_or_insert(&seat.run);
+            layers += i64::from(super::super::effects::active_bond_layers(&seat.run.economy));
+            shares += 1;
+        }
+        let hidden = victory && first.is_some_and(|run| can_enter_hidden(run, season, true, layers, hp));
         let mut position = 0;
-        for (index, seat) in self.seats.iter_mut().enumerate() {
-            if !seat.alive() {
-                continue;
-            }
+        for (index, seat) in self.seats.iter_mut().enumerate().filter(|(_, seat)| seat.alive()) {
             if let Some(history) = &mut seat.title_history {
                 history.boss_damage = history
                     .boss_damage
@@ -2392,24 +2312,15 @@ impl Room {
                 .effects
                 .finish_battle(season, &mut seat.run.economy)?;
             if victory {
-                seat.run.pass_round = seat.run.round;
-                let id = seat.run.rounds[&seat.run.round].boss_id.clone();
-                let hidden = id != seat.run.boss_id;
-                seat.run
-                    .boss_record
-                    .push(json!({"bossId": id, "isHiddenBoss": hidden}));
+                let hidden = seat.run.rounds[&seat.run.round].boss_id != seat.run.boss_id;
+                seat.run.record_boss_win(hidden);
             }
             if hidden {
                 seat.run.round += 1;
                 seat.run.hp = hp / shares + i64::from(position < hp % shares);
                 position += 1;
             } else {
-                let code = if victory || !seat.run.boss_record.is_empty() {
-                    3
-                } else {
-                    2
-                };
-                finish(&mut seat.run, time, code);
+                finish_after_boss(&mut seat.run, time, 2);
             }
         }
         if hidden {
@@ -2428,18 +2339,13 @@ impl Room {
         }
         if self.template().season(data).is_err() {
             for seat in self.seats.iter_mut().filter(|seat| seat.alive()) {
-                let code = if seat.run.boss_record.is_empty() {
-                    1
-                } else {
-                    3
-                };
-                finish(&mut seat.run, time, code);
+                finish_after_boss(&mut seat.run, time, 1);
             }
             self.finalize(now);
             self.changed();
             return Ok(());
         }
-        let others_alive = self.seats.iter().filter(|seat| seat.alive()).count() > 1;
+        let others_alive = teammates(&self.seats, index).next().is_some();
         if others_alive && (self.matched || data.is_legacy()) && self.first_leave.is_none() {
             self.first_leave = Some(uid.to_owned());
         }
@@ -2531,9 +2437,8 @@ impl Room {
             return Ok(settlement::same_room_cooperative_response(&value, origin.as_ref()));
         }
         let first_leave = self.first_leave.as_deref() == Some(uid) || (self.matched && seat.idle_exit);
-        let mut response = settlement::settle_cooperative(
-            state, package, data, &seat.run, seat.earns_rewards, first_leave,
-        )?;
+        let participation = settlement::Participation { eligible: seat.earns_rewards, violation: first_leave };
+        let mut response = settlement::settle(state, package, data, &seat.run, Some(participation))?;
         if !data.is_legacy() && seat.earns_rewards && seat.run.game_code == 3
             && data.active_version(now).is_some_and(|(active, _)| active == activity)
         {
@@ -2579,7 +2484,7 @@ impl Room {
                 .collect::<Vec<_>>()),
         )?;
         clear_team(state, activity)?;
-        Ok(settlement::native_cooperative_response(response, origin.is_some()))
+        Ok(settlement::native_response(response, origin.is_some(), true))
     }
 
     pub fn acknowledge_settlement(&mut self, uid: &str) -> RuleResult {
@@ -2643,7 +2548,7 @@ impl Room {
         }
         view["deadline"] = json!(self.deadline);
         if !team && self.phase == RoomPhase::Battle
-            && super::super::data::is_regulation_version(&own.version_id)
+            && own.is_regulation()
         {
             if let Some(end) = self.boss.as_ref()
                 .and_then(|boss| boss.normal_deadline(self.boss_started_at))
@@ -2668,16 +2573,10 @@ impl Room {
                 view["beaconGifts"] = json!(gifts);
             }
         }
-        view["strategyUid"] = json!(
-            self.seats[self.strategy_cursor.min(self.seats.len() - 1)]
-                .run
-                .uid
-        );
-        view["strategyCanSkip"] = json!(
-            self.next_strategy()
-                .is_some_and(|next| next != self.strategy_cursor)
-                && !self.seats[self.strategy_cursor.min(self.seats.len() - 1)].passed_strategy
-        );
+        let current = &self.seats[self.strategy_cursor.min(self.seats.len() - 1)];
+        view["strategyUid"] = json!(current.run.uid);
+        view["strategyCanSkip"] = json!(!current.passed_strategy
+            && self.next_strategy().is_some_and(|next| next != self.strategy_cursor));
         view["observer"] = json!(observer.map_or(-1, |index| index as i32));
         view["economy"] = json!(self.seats[selected].run.economy);
         view["observationSeat"] = json!(selected);
@@ -2715,7 +2614,7 @@ impl Room {
         if matches!(self.phase, RoomPhase::Preparation | RoomPhase::SpecialPreparation)
             && own.rounds.get(&view_round).is_some_and(|round| !round.boss_id.is_empty())
         {
-            let hp = self.seats.iter().enumerate().filter(|(_, seat)| seat.alive())
+            let hp = active_seats(&self.seats)
                 .map(|(i, seat)| seat.run.hp.saturating_add(self.pending_protection.get(&i).copied().unwrap_or(0)))
                 .sum::<i64>();
             view["bossTeamHp"] = json!(hp);
@@ -2802,21 +2701,9 @@ impl HelpRound {
         let mut title_owners = BTreeMap::new();
         let mut bounty_owners = BTreeMap::new();
         for record in raw.array_items() {
-            let Some(killer) = record["killerIndex"]
-                .as_u64()
-                .and_then(|id| usize::try_from(id).ok())
-            else {
-                continue;
-            };
-            let Some(enemy) = self.reported_enemy(&record["enemy"]) else {
-                continue;
-            };
-            let Some(attacker) = record["attackerInstanceId"]
-                .as_i64()
-                .and_then(|id| i32::try_from(id).ok())
-            else {
-                continue;
-            };
+            let killer = some_or!(record["killerIndex"].as_u64().and_then(|id| usize::try_from(id).ok()), continue);
+            let enemy = some_or!(self.reported_enemy(&record["enemy"]), continue);
+            let attacker = some_or!(record["attackerInstanceId"].as_i64().and_then(|id| i32::try_from(id).ok()), continue);
             if !self.defenders.contains(&killer)
                 || record["enemy"]["special"].as_bool().is_some_and(|special| special != enemy.special)
                 || escaped.binary_search(&enemy.instance_id).is_ok()
@@ -2900,45 +2787,10 @@ fn observation(args: &Value) -> Option<usize> {
         .and_then(|index| usize::try_from(index).ok())
 }
 
-pub(super) fn escaped_tokens(data: &AutoChessData, args: &Value, seat: usize, ordinary: usize) -> RuleResult<Vec<i32>> {
-    let Some(tokens) = args["escapedTokens"].as_array().filter(|tokens| !tokens.is_empty()) else {
-        return Ok(Vec::new());
-    };
-    let total = ordinary + tokens.len();
-    let mut ordinals = BTreeSet::new();
-    let identifiers: BTreeSet<_> = rows(&data.shared, "randomEnemyAttributeDict")?.values()
-        .filter_map(|row| row["extraEnemyIdentifier"].as_i64().filter(|&id| id > 0)).collect();
-    // 高 16 位是衍生敌人标识，低两字节分别是漏怪序号和原席。
-    read_escaped(&args["escapedTokens"], |id| {
-        let ordinal = ((id >> 8) & 255) as usize;
-        (id & 255) as usize == seat && total <= 255 && (1..=total).contains(&ordinal)
-            && identifiers.contains(&i64::from(id >> 16)) && ordinals.insert(ordinal)
-    })
-}
-
-fn read_escaped(raw: &Value, mut known: impl FnMut(i32) -> bool) -> RuleResult<Vec<i32>> {
-    let mut ids = BTreeSet::new();
-    raw.as_array().or_bad_request("缺少卫戍协议战报")?
-        .iter()
-        .map(|value| {
-            value.as_i64()
-                .and_then(|id| i32::try_from(id).ok())
-                .filter(|&id| known(id) && ids.insert(id)).or_bad_request("无效的卫戍协议漏怪实例")
-        })
-        .collect()
-}
-
 fn spawn_ids(run: &Run, index: usize) -> impl Iterator<Item = (i32, i32, &EnemyPlan)> {
     let base = enemy_instance_offset(index);
-    run.enemy_plan
-        .iter()
-        .filter(|row| row.round == run.round)
-        .flat_map(|row| std::iter::repeat_n(row, usize::from(row.count)))
-        .enumerate()
-        .map(move |(position, row)| {
-            let original = position as i32 + 1;
-            (base + original, original, row)
-        })
+    round_enemy_ranges(&run.enemy_plan, run.round)
+        .flat_map(move |(range, row)| range.map(move |id| (base + id, id, row)))
 }
 
 fn enemy_instance_offset(index: usize) -> i32 {

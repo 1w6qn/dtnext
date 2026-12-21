@@ -132,51 +132,7 @@ fn finish_reply(
             .chain(push::medal_finish(&outcome.medals)),
     )?;
     let delta = player.take_delta_part();
-    if final_trial {
-        let drops = to_vec(&outcome.interlock.stages)?;
-        return Ok(response::interlock_final_battle_finish_body(
-            fields.result,
-            fields.ap_fail_return,
-            None,
-            &fields.rewards,
-            &fields.unusual_rewards,
-            b"[]",
-            &fields.additional_rewards,
-            b"[]",
-            &fields.furniture_rewards,
-            &fields.gold_scale,
-            &fields.exp_scale,
-            &fields.first_rewards,
-            &fields.unlock_stages,
-            b"[]",
-            b"[]",
-            false,
-            None,
-            outcome.interlock.basic,
-            &drops,
-            push.as_deref(),
-            delta.as_bytes(),
-        ));
-    }
-    Ok(response::interlock_battle_finish_body(
-        fields.result,
-        fields.ap_fail_return,
-        None,
-        &fields.rewards,
-        &fields.unusual_rewards,
-        b"[]",
-        &fields.additional_rewards,
-        b"[]",
-        &fields.furniture_rewards,
-        &fields.gold_scale,
-        &fields.exp_scale,
-        &fields.first_rewards,
-        &fields.unlock_stages,
-        b"[]",
-        b"[]",
-        false,
-        None,
-        push.as_deref(),
-        delta.as_bytes(),
-    ))
+    let stages = final_trial.then(|| to_vec(&outcome.interlock.stages)).transpose()?;
+    let trial = stages.as_deref().map(|drops| (outcome.interlock.basic, drops));
+    Ok(fields.interlock_body(trial, push.as_deref(), delta.as_bytes()))
 }

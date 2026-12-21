@@ -61,6 +61,25 @@ impl BossSimulation {
         }
     }
 
+    pub(super) fn opening(
+        hp: i32, team_hp: i16, reduce_time: i64, spawns: Vec<(i32, i32)>, groups: Option<&[Vec<usize>]>,
+    ) -> RuleResult<Self> {
+        RuleError::reject_if(groups.is_none() && spawns.is_empty(), "卫戍协议领袖敌波为空")?;
+        let ids = spawns.iter().map(|&(id, _)| id).collect();
+        let mut battle = Self::new(hp, team_hp, reduce_time, ids);
+        if let Some(groups) = groups {
+            let deployment = groups.iter().enumerate().flat_map(|(group, seats)| {
+                seats.iter().map(move |&seat| (seat as u8, group as i32 + 1))
+            }).collect();
+            battle.set_groups(deployment, spawns.iter().copied().collect(), true);
+        }
+        let actions = spawns.into_iter().map(|(id, group)| StepAction {
+            operation: 5, params: vec![id, 0, group],
+        }).collect();
+        battle.publish(0, actions)?;
+        Ok(battle)
+    }
+
     pub fn finished(&self) -> bool {
         self.hp == 0 || self.team_hp == 0
     }

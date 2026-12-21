@@ -33,44 +33,23 @@ struct LaborConstants {
 }
 
 fn load_constants(package: Option<&Package>) -> LaborConstants {
-    let Some(package) = package else {
-        return LaborConstants {
-            ratio: DEFAULT_AP_TO_LABOR_RATIO,
-            unlock_level: DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL,
-        };
-    };
-    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
-        return LaborConstants {
-            ratio: DEFAULT_AP_TO_LABOR_RATIO,
-            unlock_level: DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL,
-        };
-    };
+    let root = package.and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS));
+    let positive = |key, fallback| root.and_then(|row| row.i64(key)).filter(|n| *n > 0).unwrap_or(fallback);
     LaborConstants {
-        ratio: root
-            .i64("ApToLaborRatio")
-            .filter(|value| *value > 0)
-            .unwrap_or(DEFAULT_AP_TO_LABOR_RATIO),
-        unlock_level: root
-            .i64("ApToLaborUnlockLevel")
-            .filter(|value| *value > 0)
-            .unwrap_or(DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL),
+        ratio: positive("ApToLaborRatio", DEFAULT_AP_TO_LABOR_RATIO),
+        unlock_level: positive("ApToLaborUnlockLevel", DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL),
     }
 }
 
 fn control_level(state: &mut PlayerState) -> i64 {
-    let slots = some_or!(state.object_keys(&["building", "roomSlots"]), return 0);
-    let mut level = 0;
-    for slot in slots {
-        let room = state
-            .get_str(&["building", "roomSlots", slot.as_str(), "roomId"])
-            .unwrap_or_default();
-        if room == "CONTROL" {
-            let target = state.get_i64_or_zero(&["building", "roomSlots", &slot, "level"]);
-            let status = state.get_i64_or_zero(&["building", "roomSlots", &slot, "state"]);
-            level = level.max(crate::construction::completed_slot_level(status, target));
-        }
-    }
-    level
+    let slots = some_or!(state.object_rows(&["building", "roomSlots"]), return 0);
+    slots.filter(|(_, slot)| slot.get_str("roomId").as_deref() == Some("CONTROL"))
+        .map(|(_, slot)| crate::construction::completed_slot_level(
+            slot.get_i64("state").unwrap_or_default(),
+            slot.get_i64("level").unwrap_or_default(),
+        ))
+        .max()
+        .unwrap_or_default()
 }
 
 /// 制造和贸易共用无人机协助门槛；正在升级的中枢只计已完工等级。
@@ -105,100 +84,58 @@ fn buy_labor_inner(
     now: i64,
 ) -> RuleResult<BuyLaborOutcome> {
     let constants = load_constants(package);
-    let Some(value) = state.get(&["building", "status", "labor"]) else {
-        return Ok(BuyLaborOutcome {
-            reject: Some(BuyLaborReject::NoLabor),
-            ..BuyLaborOutcome::default()
-        });
+    let rejected = |reason, labor_value| Ok(BuyLaborOutcome {
+        reject: Some(reason),
+        labor_value,
+        ..Default::default()
+    });
+    let Some(Value::Object(labor)) = state.get(&["building", "status", "labor"]) else {
+        return rejected(BuyLaborReject::NoLabor, 0);
     };
-    let Some(labor) = value.as_object() else {
-        return Ok(BuyLaborOutcome {
-            reject: Some(BuyLaborReject::NoLabor),
-            ..BuyLaborOutcome::default()
-        });
-    };
-    let current = labor
-        .get("value")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
-    let max_value = labor
-        .get("maxValue")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(current);
+    let current = labor.field_i64("value").unwrap_or_default();
+    let max_value = labor.field_i64("maxValue").unwrap_or(current);
     let count = buy_count.or_else(|| cost_ap.map(|ap| ap.saturating_mul(constants.ratio)));
     let Some(count) = count.filter(|count| *count > 0) else {
-        return Ok(BuyLaborOutcome {
-            reject: Some(BuyLaborReject::InvalidCount),
-            labor_value: current,
-            ..BuyLaborOutcome::default()
-        });
+        return rejected(BuyLaborReject::InvalidCount, current);
     };
-
-    let with_ap = control_level(state) >= constants.unlock_level && constants.ratio > 0;
-    // 原生 costAp 是理智报价，不能折成源石或按冲突的 buyCount 多扣理智。
+    let with_ap = control_level(state) >= constants.unlock_level;
+    // costAp 是理智报价，不能折成源石或按冲突的 buyCount 多扣理智。
     if cost_ap.is_some_and(|ap| {
         !with_ap || ap <= 0 || ap.checked_mul(constants.ratio) != Some(count)
     }) {
-        return Ok(BuyLaborOutcome {
-            reject: Some(BuyLaborReject::InvalidCount),
-            labor_value: current,
-            ..BuyLaborOutcome::default()
-        });
+        return rejected(BuyLaborReject::InvalidCount, current);
     }
     let units = if with_ap { count } else { count.saturating_mul(DIAMOND_TO_LABOR) };
     if units > max_value.saturating_sub(current) {
-        return Ok(BuyLaborOutcome {
-            reject: Some(BuyLaborReject::Capacity),
-            labor_value: current,
-            ..BuyLaborOutcome::default()
-        });
+        return rejected(BuyLaborReject::Capacity, current);
     }
-    if with_ap {
-        let ap_cost = (count - 1) / constants.ratio + 1;
-        if !dtnext_rules_core::item::debit_ap(state, package, now, ap_cost)? {
-            return Ok(BuyLaborOutcome {
-                reject: Some(BuyLaborReject::NotEnoughResource),
-                labor_value: current,
-                ..BuyLaborOutcome::default()
-            });
+    let (ap_spent, diamond_spent) = if with_ap {
+        let cost = (count - 1) / constants.ratio + 1;
+        if !dtnext_rules_core::item::debit_ap(state, package, now, cost)? {
+            return rejected(BuyLaborReject::NotEnoughResource, current);
         }
-        let next = current.saturating_add(count).min(max_value);
-        if next != current {
-            state.set_i64(&["building", "status", "labor", "value"], next)?;
+        (cost, 0)
+    } else {
+        if state.get_i64_or_zero(&["status", "androidDiamond"]) < count {
+            return rejected(BuyLaborReject::NotEnoughResource, current);
         }
-        if let Some(pkg) = package {
-            crate::mission_progress::on_cost_ap(state, pkg, ap_cost)?;
-        }
-        return Ok(BuyLaborOutcome {
-            applied: true,
-            ap_spent: ap_cost,
-            labor_gained: next - current,
-            labor_value: next,
-            ..BuyLaborOutcome::default()
-        });
-    }
-
-    let diamonds = state.get_i64_or_zero(&["status", "androidDiamond"]);
-    if diamonds < count {
-        return Ok(BuyLaborOutcome {
-            reject: Some(BuyLaborReject::NotEnoughResource),
-            labor_value: current,
-            ..BuyLaborOutcome::default()
-        });
-    }
-    dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
-        .debit(state, None, "至纯源石", count)?;
-    let next = current
-        .saturating_add(units)
-        .min(max_value);
+        dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+            .debit(state, None, "至纯源石", count)?;
+        (0, count)
+    };
+    let next = current.saturating_add(units).min(max_value);
     if next != current {
         state.set_i64(&["building", "status", "labor", "value"], next)?;
     }
+    if let Some(pkg) = package.filter(|_| with_ap) {
+        crate::mission_progress::on_cost_ap(state, pkg, ap_spent)?;
+    }
     Ok(BuyLaborOutcome {
         applied: true,
-        diamond_spent: count,
+        ap_spent,
+        diamond_spent,
         labor_gained: next - current,
         labor_value: next,
-        ..BuyLaborOutcome::default()
+        reject: None,
     })
 }

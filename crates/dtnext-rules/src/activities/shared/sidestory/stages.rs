@@ -7,15 +7,21 @@ use crate::activities::shared::stages::{resolve_player_stage_at, resolve_stage_a
 pub(in crate::activities) enum Archive {
     Activity(&'static str),
     ListedStage(&'static str),
+    TimedStage(&'static str),
 }
 
 impl Archive {
     fn open(&self, package: &Package, stage: &str, now: i64) -> bool {
         match self {
             Self::Activity(id) => archive_open(package, id, now),
-            Self::ListedStage(id) => {
+            Self::ListedStage(id) | Self::TimedStage(id) => {
                 archive_open(package, id, now)
                     && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
+                    && (matches!(self, Self::ListedStage(_))
+                        || package.record(RETRO_TABLE, "StageValidInfo", stage).is_some_and(|row| {
+                            matches!((row.i64("StartTs"), row.i64("EndTs")),
+                                (Some(start), Some(end)) if start > 0 && now >= start && (end < 0 || now <= end))
+                        }))
             }
         }
     }
@@ -53,6 +59,15 @@ impl SideStoryStages {
     pub fn player_open(&self, state: &mut PlayerState, package: &Package, stage: &str, now: i64) -> bool {
         !self.belongs(stage)
             || ((self.entered)(state) && (self.allowed)(state, stage, self.is_retro(package, stage, now)))
+    }
+
+    pub fn restore_original_zone(&self, package: &Package, now: i64, stage: &mut StandardBattleStage) {
+        let [original, rerun] = self.zone_prefixes;
+        if self.belongs(&stage.stage_id) && (self.active_id)(package, now) == Some(original) {
+            if let Some(suffix) = stage.zone_id.strip_prefix(rerun) {
+                stage.zone_id = format!("{original}{suffix}");
+            }
+        }
     }
 
     pub fn seed_entries<'a>(
@@ -96,7 +111,7 @@ pub(in crate::activities) fn stage_valid(package: &Package, stage: &str, now: i6
         .is_some_and(|row| valid_at(row, now))
 }
 
-pub(in crate::activities) fn edition_zone_open(
+fn edition_zone_open(
     package: &Package,
     stage: &str,
     edition: &str,

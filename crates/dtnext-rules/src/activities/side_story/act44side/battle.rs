@@ -2,7 +2,6 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
-use dtnext_rules_core::stage::StandardBattleStage;
 use super::{
     FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN, RETRO, content, edition_at, passed,
     shop_currency,
@@ -39,14 +38,6 @@ pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now
             "act44side_sp01",
         ],
     )
-}
-
-pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
-    if stage_belongs(&stage.stage_id) && edition_at(package, now, false) == Some(ORIGINAL) {
-        if let Some(suffix) = stage.zone_id.strip_prefix(RERUN) {
-            stage.zone_id = format!("{ORIGINAL}{suffix}");
-        }
-    }
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {

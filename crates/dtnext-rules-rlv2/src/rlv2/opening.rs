@@ -99,26 +99,15 @@ pub(super) fn find_init_row<'a>(
     mode_grade: i64,
     predefined: Option<&str>,
 ) -> Option<Record<'a>> {
-    let init = detail.list("Init")?;
-    let want_id = mode_id(mode);
-    let predefined = predefined.unwrap_or("");
-    for i in 0..init.len() {
-        let Some(row) = init.table(i) else { continue };
-        if row.i64("ModeId") != Some(want_id) {
-            continue;
-        }
-        let row_grade = row.i64_or_zero("ModeGrade");
-        let row_predefined = row.str("PredefinedId").unwrap_or("");
-        let matched = if want_id == 2 || want_id == 1 {
-            row_grade == mode_grade
-        } else {
-            row_predefined == predefined
-        };
-        if matched {
-            return Some(row);
-        }
-    }
-    None
+    let want = mode_id(mode);
+    detail.records("Init").find(|row| {
+        row.i64("ModeId") == Some(want)
+            && if matches!(want, 1 | 2) {
+                row.i64_or_zero("ModeGrade") == mode_grade
+            } else {
+                row.str("PredefinedId").unwrap_or("") == predefined.unwrap_or("")
+            }
+    })
 }
 
 pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Value {
@@ -129,14 +118,8 @@ pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Valu
     let population = init.i64("InitialPopulation").unwrap_or(6);
     let capacity = init.i64("InitialSquadCapacity").unwrap_or(6);
     let shield = init.i64_or_zero("InitialShield");
-    let level = previous
-        .and_then(|p| p.get("level"))
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    let exp = previous
-        .and_then(|p| p.get("exp"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let level = previous.and_then(|p| p.field_i64("level")).unwrap_or(1);
+    let exp = previous.and_then(|p| p.field_i64("exp")).unwrap_or(0);
     json!({
         "exp": exp,
         "level": level,
@@ -151,19 +134,10 @@ pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Valu
 }
 
 pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {
-    let rows = some_or!(detail.list("Difficulties"), return mode_grade);
-    let want = mode_id(mode);
-    for i in 0..rows.len() {
-        let Some(row) = rows.table(i) else { continue };
-        if row.i64("ModeDifficulty") != Some(want) {
-            continue;
-        }
-        if row.i64_or_zero("Grade") != mode_grade {
-            continue;
-        }
-        return row.i64("EquivalentGrade").unwrap_or(mode_grade);
-    }
-    mode_grade
+    super::common::mode_grades(detail, mode)
+        .find(|(grade, _)| *grade == mode_grade)
+        .and_then(|(_, row)| row.i64("EquivalentGrade"))
+        .unwrap_or(mode_grade)
 }
 
 /// 归航信标的支援资格从历史关卡编号推断。
@@ -394,65 +368,47 @@ pub(super) fn init_relic_items(
         }
         band.is_empty() || band.get(id).and_then(|row| row["state"].as_i64()) == Some(1)
     };
-    let max_level: std::collections::HashMap<String, i64> = {
-        let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-        for (id, row) in &band_refs {
-            if row.normal_band_id.is_empty() || !available(id) || !ids.contains(id) {
-                continue;
-            }
-            let level = row.band_level;
-            map.entry(row.normal_band_id.clone())
-                .and_modify(|cur| *cur = (*cur).max(level))
-                .or_insert(level);
+    let mut max_level = std::collections::HashMap::<&str, i64>::new();
+    for (id, row) in &band_refs {
+        if !row.normal_band_id.is_empty() && available(id) && ids.contains(id) {
+            max_level.entry(&row.normal_band_id)
+                .and_modify(|level| *level = (*level).max(row.band_level))
+                .or_insert(row.band_level);
         }
-        map
-    };
-    let mut items = Map::new();
-    let mut slot = 0i64;
-    for id in ids {
-        if theme == "rogue_4" && mode == "NORMAL"
-            && matches!(id.as_str(), "rogue_4_band_20" | "rogue_4_band_26" | "rogue_4_band_27")
-        {
-            if id == "rogue_4_band_20" && available(&id) {
-                let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-                let granted = if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_75") {
-                    "rogue_4_band_27"
-                } else if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_65") {
-                    "rogue_4_band_26"
-                } else {
-                    &id
-                };
-                items.insert(slot.to_string(), json!({"id":granted,"count":1}));
-                slot += 1;
+    }
+    band_options(ids.into_iter().filter_map(|id| {
+        match (theme, mode, id.as_str()) {
+            ("rogue_4", "NORMAL", "rogue_4_band_26" | "rogue_4_band_27")
+            | ("rogue_5", _, "rogue_5_band_4") => return None,
+            ("rogue_5", _, "rogue_5_band_3") => {
+                let upgrade = training_effects::account_band(state, pkg, theme, &id);
+                return Some(upgrade.map(str::to_owned).unwrap_or(id));
             }
-            continue;
+            _ => {}
         }
-        if theme == "rogue_5" && matches!(id.as_str(), "rogue_5_band_3" | "rogue_5_band_4") {
-            if id == "rogue_5_band_3" {
-                let granted = training_effects::account_band(state, pkg, theme, &id).unwrap_or(&id);
-                items.insert(slot.to_string(), json!({"id":granted,"count":1}));
-                slot += 1;
-            }
-            continue;
+        if !available(&id) {
+            return None;
+        }
+        if theme == "rogue_4" && mode == "NORMAL" && id == "rogue_4_band_20" {
+            let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+            return Some(if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_75") {
+                "rogue_4_band_27".to_owned()
+            } else if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_65") {
+                "rogue_4_band_26".to_owned()
+            } else {
+                id
+            });
         }
         if !band.is_empty() {
-            if !available(&id) {
-                continue;
-            }
-            if let Some((_, row)) = band_refs.iter().find(|(key, _)| key == &id) {
-                let top = max_level
-                    .get(&row.normal_band_id)
-                    .copied()
-                    .unwrap_or(row.band_level);
-                if row.band_level != top {
-                    continue;
+            let row = band_refs.iter().find(|(key, _)| key == &id);
+            if let Some((_, row)) = row {
+                if max_level.get(row.normal_band_id.as_str()).is_some_and(|&top| row.band_level != top) {
+                    return None;
                 }
             }
         }
-        items.insert(slot.to_string(), json!({ "id": id, "count": 1 }));
-        slot += 1;
-    }
-    Value::Object(items)
+        Some(id)
+    }))
 }
 
 pub(super) fn init_gift_items(pkg: &Package, theme: &str, legacy: &[String]) -> Vec<Value> {
@@ -491,18 +447,10 @@ pub(super) fn challenge_explore_tool_items(detail: &Record<'_>, mode: &str) -> O
     if mode != "CHALLENGE" {
         return None;
     }
-    let rows = detail.list("ExploreTools")?;
-    let mut items = Map::new();
-    let mut slot = 0usize;
-    for entry in rows.records() {
-        let id = some_or!(entry.str("Key"), continue);
-        if id.is_empty() {
-            continue;
-        }
-        items.insert(slot.to_string(), json!({ "id": id, "count": 1 }));
-        slot += 1;
-    }
-    (!items.is_empty()).then_some(Value::Object(items))
+    let ids = detail.records("ExploreTools")
+        .filter_map(|row| row.nonempty_str("Key").map(str::to_owned));
+    let items = band_options(ids);
+    items.as_object().is_some_and(|items| !items.is_empty()).then_some(items)
 }
 
 pub(super) fn pick_band_grant(
@@ -655,23 +603,15 @@ fn dice_predefine_count(
     mode_grade: i64,
     predefined: Option<&str>,
 ) -> i64 {
-    let rows = some_or!(dice.list("DicePredefines"), return 1);
     let want = mode_id(mode);
-    let predefined = predefined.unwrap_or("");
-    for i in 0..rows.len() {
-        let Some(row) = rows.table(i) else { continue };
-        if row.i64("ModeId") != Some(want) {
-            continue;
-        }
-        if row.i64_or_zero("ModeGrade") != mode_grade {
-            continue;
-        }
-        if row.str("PredefinedId").unwrap_or("") != predefined {
-            continue;
-        }
-        return row.i64("InitialDiceCount").unwrap_or(1);
-    }
-    1
+    dice.records("DicePredefines")
+        .find(|row| {
+            row.i64("ModeId") == Some(want)
+                && row.i64_or_zero("ModeGrade") == mode_grade
+                && row.str("PredefinedId").unwrap_or("") == predefined.unwrap_or("")
+        })
+        .and_then(|row| row.i64("InitialDiceCount"))
+        .unwrap_or(1)
 }
 
 pub(super) fn buff_unlocked(unlocked: Option<&Value>, buff_id: &str) -> bool {
@@ -688,34 +628,7 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
     if theme != "rogue_2" {
         return 0;
     }
-    let map = some_or!(unlocked.and_then(Value::as_object), return 0);
-    if map.is_empty() {
-        return 0;
-    }
-    let root = some_or!(pkg.rogue_root(), return 0);
-    let Some(developments) = root
-        .table("CustomizeData")
-        .and_then(|customize| customize.table("Rl02"))
-        .and_then(|rl02| rl02.list("Developments"))
-    else {
-        return 0;
-    };
-    let mut total = 0;
-    for row in developments.records() {
-        let node_id = some_or!(row.str("Key"), continue);
-        if !buff_unlocked(unlocked, node_id) {
-            continue;
-        }
-        let value = some_or!(row.table("Value"), continue);
-        let display = some_or!(value.list("BuffDisplayInfo"), continue);
-        for item in display.records() {
-            if item.str("DisplayType") != Some("display_dice_point") {
-                continue;
-            }
-            total += item.i64_or_zero("DisplayNum");
-        }
-    }
-    total
+    development::theme_display_values(pkg, theme, unlocked, "display_dice_point").sum()
 }
 
 pub(super) fn startbuff_scene(theme: &str) -> String {
@@ -734,24 +647,16 @@ pub(super) fn startbuff_choices(
     now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Value {
-    let mut candidates: Vec<String> = Vec::new();
-    if let Some(choices) = detail.list("Choices") {
-        for entry in choices.records() {
-            let key = some_or!(entry.str("Key"), continue);
-            if !key.contains("startbuff") {
-                continue;
-            }
-            if theme == "rogue_6" {
-                let suffix = key.rsplit('_').next().unwrap_or("");
-                match suffix.parse::<i64>() {
-                    Ok(num) if num > 6 => continue,
-                    Ok(_) => {}
-                    Err(_) => continue,
-                }
-            }
-            candidates.push(key.to_string());
-        }
-    }
+    let mut candidates: Vec<_> = detail.records("Choices")
+        .filter_map(|entry| entry.str("Key"))
+        .filter(|key| key.contains("startbuff"))
+        .filter(|key| {
+            theme != "rogue_6" || key.rsplit('_').next()
+                .and_then(|n| n.parse::<i64>().ok())
+                .is_some_and(|n| n <= 6)
+        })
+        .map(str::to_owned)
+        .collect();
     candidates.sort();
     let picked = pick_pool_n(
         seed(now, theme, "startbuff"),
@@ -760,9 +665,136 @@ pub(super) fn startbuff_choices(
         pool_config,
         PoolKind::StartBuff,
     );
-    let mut map = Map::new();
-    for id in picked {
-        map.insert(id, json!(1));
+    Value::Object(picked.into_iter().map(|id| (id, json!(1))).collect())
+}
+
+pub(super) fn sync_months(
+    outer: &mut Value,
+    detail: &Record<'_>,
+    available: impl Fn(&Record<'_>) -> bool,
+) {
+    let valid: Vec<_> = dtnext_data::record::key_values(detail.list("MonthSquad"))
+        .filter_map(|(id, row)| available(&row).then_some(id))
+        .collect();
+    if !outer["monthTeam"].is_object() {
+        outer["monthTeam"] = json!({"reward":{},"mission":{}});
     }
-    Value::Object(map)
+    outer["monthTeam"]["valid"] = json!(valid);
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Predefined {
+    Phantom,
+    Caerula,
+}
+
+impl Predefined {
+    fn assign_rewards(
+        self,
+        state: &mut PlayerState,
+        pkg: &crate::Context<'_>,
+        now: i64,
+        definition: &Record<'_>,
+        key: &str,
+    ) -> RuleResult<Vec<Value>> {
+        let rewards = definition
+            .list(key)
+            .map(|list| RewardBundle::from_list(pkg, list))
+            .unwrap_or_default();
+        let granted = (pkg.services.grant)(state, pkg, now, &rewards)?;
+        if matches!(self, Self::Phantom) {
+            return Ok(granted.reward_items);
+        }
+        Ok(rewards
+            .iter()
+            .map(|r| json!({"id":r.id,"count":r.count,"type":r.item_type}))
+            .collect())
+    }
+
+    pub(super) fn settle_challenge(
+        self,
+        state: &mut PlayerState,
+        pkg: &crate::Context<'_>,
+        now: i64,
+        outer: &mut Value,
+        id: &str,
+        challenge: &Record<'_>,
+        progress: Value,
+    ) -> RuleResult<Option<Value>> {
+        let before = super::common::challenge_completed(outer, id);
+        let complete = !before
+            && progress[0]
+                .as_i64()
+                .zip(progress[1].as_i64())
+                .is_some_and(|(value, target)| target > 0 && value >= target);
+        let items = if complete {
+            let items = self.assign_rewards(state, pkg, now, challenge, "Rewards")?;
+            outer["challenge"]["reward"][id] = json!(1);
+            outer["challenge"]["grade"][id] = json!(2);
+            items
+        } else {
+            Vec::new()
+        };
+        if matches!(self, Self::Caerula) {
+            super::caerula_modes::sync_outer(pkg, outer, now);
+        }
+        let progress = if before { Value::Null } else { progress };
+        let tasks = if progress.is_null() {
+            Vec::new()
+        } else {
+            vec![json!({"taskId":challenge.str("DefaultTaskId"),"progress":progress})]
+        };
+        Ok(Some(
+            json!({"items":items,"before":before,"complete":complete,"tasks":tasks,
+            "score":0,"isHighScore":false,"mission":{"before":before,"complete":complete,"process":progress}}),
+        ))
+    }
+
+    pub(super) fn settle_month_team(
+        self,
+        state: &mut PlayerState,
+        pkg: &crate::Context<'_>,
+        now: i64,
+        outer: &mut Value,
+        id: &str,
+        row: &Record<'_>,
+        reached: i64,
+        points: i64,
+        reward_cap: impl FnOnce() -> Option<i64>,
+    ) -> RuleResult<Option<Value>> {
+        let target = row
+            .str("ZoneId")
+            .and_then(|id| id.strip_prefix("zone_"))
+            .and_then(|id| id.parse::<i64>().ok())
+            .unwrap_or(3);
+        if reached > 0 {
+            if let Some(chat) = row.nonempty_str("ChatId") {
+                let previous = outer["collect"]["chat"][chat].i64_or_zero();
+                outer["collect"]["chat"][chat] = json!(previous.max(reached));
+            }
+        }
+        if matches!(self, Self::Caerula) {
+            super::caerula_modes::sync_outer(pkg, outer, now);
+        }
+        let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
+        let complete = !before && reached >= target;
+        let mut to = points;
+        let items = if complete {
+            let items = self.assign_rewards(state, pkg, now, row, "Items")?;
+            outer["monthTeam"]["reward"][id] = json!(1);
+            if let Some(cap) = reward_cap() {
+                to = points
+                    .saturating_add(row.i64_or_zero("TokenRewardNum"))
+                    .min(cap)
+                    .max(points);
+            }
+            items
+        } else {
+            Vec::new()
+        };
+        Ok(Some(
+            json!({"bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
+            "mission":{"before":before,"complete":complete,"process":[reached,target]}}),
+        ))
+    }
 }

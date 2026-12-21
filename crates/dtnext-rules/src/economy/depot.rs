@@ -18,100 +18,50 @@ mod material_vouchers;
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 
-const FIREARM_WORKSHOP_GIFTBOX: &str = "randomMaterial_act42side";
-const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
-const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
-const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
-const REBUILD_SUPPLY_PACK: &str = "randomMaterial_act46side";
-const URSUS_COMPILATION: &str = "randomMaterial_act55side";
-const AMIYA_GIFTBOX: &str = "randomMaterial_amiya";
 const YEAR5_SUPPLY_PACK: &str = "randomMaterial_10";
 const RHODES_SUPPLY_VIII: &str = "randomMaterial_11";
-const RHODES_SUPPLY_IX: &str = "randomMaterial_12";
-const RHODES_SUPPLY_X: &str = "randomMaterial_13";
-const THANK_YOU_2026_SUPPLY: &str = "randomMaterial_7d5";
 
-// PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
-static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/arkodc_supply_pack.json"))
-        .expect("旅行小记补给包内置配置无效")
-});
+fn builtin_pool(id: &str) -> Option<&'static Value> {
+    macro_rules! pool {
+        ($file:literal, $error:literal) => {{
+            static POOL: LazyLock<Value> = LazyLock::new(|| {
+                dtnext_json::from_str(include_str!(concat!("depot/", $file, ".json"))).expect($error)
+            });
+            &*POOL
+        }};
+    }
 
-// 参考池列出候选材料和数量，缺省权重采用等权，可由运营配置覆盖。
-static FIREWORK_BUCKET_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/firework_bucket.json"))
-        .expect("狂欢烟花桶内置配置无效")
-});
-
-// PRTS r431456 列出 19 种候选材料。缺少官服权重，部署侧 materialGacha 可覆盖等权默认值。
-static FIREARM_WORKSHOP_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/firearm_workshop_giftbox.json"))
-        .expect("铳械工坊赠品盒内置配置无效")
-});
-
-// 查访补给候选见 PRTS r431157。官服权重未公开，私服缺省等权。
-static TUNING_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/act29side_supply_pack.json"))
-        .expect("查访补给内置配置无效")
-});
-
-// 企鹅物流国服首开与复刻合并样本。部署侧 materialGacha 可覆盖该权重。
-static LONE_TRAIL_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/act25side_supply_pack.json"))
-        .expect("技术调查补给内置配置无效")
-});
-
-// 权重取企鹅物流记录的 488 份国服开箱样本频数，官服配置未公开。
-static SIESTA_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/act27side_supply_pack.json"))
-        .expect("峯联贸易物流补给内置配置无效")
-});
-
-// PRTS r430726 列出 19 种候选材料。缺省等权，部署侧 materialGacha 可覆盖。
-static REBUILD_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/act46side_rescue_pack.json"))
-        .expect("应急救援包内置配置无效")
-});
-
-// 官服公告只确认随机养成素材，暂无国服开箱样本。默认采用当期常规 T3 精英材料单件等权。
-static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/act55side_ursus_compilation.json"))
-        .expect("乌萨斯汇编集内置配置无效")
-});
-
-// PRTS r430519 列出 19 种候选材料。官服权重未公开，默认等权。
-static AMIYA_GIFTBOX_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/amiya_giftbox.json"))
-        .expect("兔兔礼品盒内置配置无效")
-});
-
-// 候选与排序来自 2024 年官服详情抓包。VII 官服权重未公开。
-// 按企鹅物流同系列历史样本拟合为 T3 25%、T2 75%，组内等权。
-static YEAR5_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/year5_supply_pack.json"))
-        .expect("罗德岛物资补给VII 内置配置无效")
-});
-
-// PRTS r431358/r431359/r431360 列出候选。IX 采用企鹅物流国服 3838 次开箱的频数。
-// VIII/X 暂无开箱样本，复用 IX 的档位比例（T2 2839、T3 999），档内等权。
-static RHODES_SUPPLY_VIII_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/rhodes_supply_viii.json"))
-        .expect("罗德岛物资补给VIII内置配置无效")
-});
-static RHODES_SUPPLY_IX_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/rhodes_supply_ix.json"))
-        .expect("罗德岛物资补给IX内置配置无效")
-});
-static RHODES_SUPPLY_X_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/rhodes_supply_x.json"))
-        .expect("罗德岛物资补给X内置配置无效")
-});
-
-// 捕获只证实详情候选及顺序，没有权重；无运营配置时仅可预览。
-static THANK_YOU_2026_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("depot/thank_you_2026_supply.json"))
-        .expect("2026感谢庆典物资补给详情无效")
-});
+    // 未公开权重时默认等权，部署侧可用 materialGacha 覆盖。候选按内置文件原序返回。
+    let builtin = match id {
+        // PRTS r430419。
+        ARKODC_SUPPLY_PACK => pool!("arkodc_supply_pack", "旅行小记补给包内置配置无效"),
+        dtnext_rules_core::activity::act38side::FIREWORK_BUCKET => pool!("firework_bucket", "狂欢烟花桶内置配置无效"),
+        // PRTS r431456。
+        "randomMaterial_act42side" => pool!("firearm_workshop_giftbox", "铳械工坊赠品盒内置配置无效"),
+        // PRTS r431157。
+        "randomMaterial_leith2" => pool!("act29side_supply_pack", "查访补给内置配置无效"),
+        // 企鹅物流国服首开与复刻合并样本。
+        "randomMaterial_rhine2" => pool!("act25side_supply_pack", "技术调查补给内置配置无效"),
+        // 企鹅物流国服 488 份开箱样本。
+        "randomMaterial_siesta2" => pool!("act27side_supply_pack", "峯联贸易物流补给内置配置无效"),
+        // PRTS r430726。
+        "randomMaterial_act46side" => pool!("act46side_rescue_pack", "应急救援包内置配置无效"),
+        // 公告仅确认养成素材，暂按当期 T3 材料单件等权。
+        "randomMaterial_act55side" => pool!("act55side_ursus_compilation", "乌萨斯汇编集内置配置无效"),
+        // PRTS r430519。
+        "randomMaterial_amiya" => pool!("amiya_giftbox", "兔兔礼品盒内置配置无效"),
+        // 候选与顺序来自 2024 年详情抓包。VII 按历史样本拟合 T3 25%、T2 75%，档内等权。
+        YEAR5_SUPPLY_PACK => pool!("year5_supply_pack", "罗德岛物资补给VII 内置配置无效"),
+        // PRTS r431358 至 r431360。IX 采用企鹅物流 3838 次国服开箱频数，VIII/X 复用档位比例（T2 2839、T3 999），档内等权。
+        RHODES_SUPPLY_VIII => pool!("rhodes_supply_viii", "罗德岛物资补给VIII内置配置无效"),
+        "randomMaterial_12" => pool!("rhodes_supply_ix", "罗德岛物资补给IX内置配置无效"),
+        "randomMaterial_13" => pool!("rhodes_supply_x", "罗德岛物资补给X内置配置无效"),
+        // 抓包仅确认候选及顺序，无运营权重时仅可预览。
+        "randomMaterial_7d5" => pool!("thank_you_2026_supply", "2026感谢庆典物资补给详情无效"),
+        _ => return None,
+    };
+    voucher_detail(builtin, id)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoucherItem {
@@ -407,24 +357,7 @@ fn random_info<'a>(
     if kind == GachaKind::Character {
         return None;
     }
-    let builtin = match id {
-        ARKODC_SUPPLY_PACK => &*ARKODC_SUPPLY_POOL,
-        dtnext_rules_core::activity::act38side::FIREWORK_BUCKET => &*FIREWORK_BUCKET_POOL,
-        FIREARM_WORKSHOP_GIFTBOX => &*FIREARM_WORKSHOP_POOL,
-        TUNING_SUPPLY_PACK => &*TUNING_SUPPLY_POOL,
-        LONE_TRAIL_SUPPLY_PACK => &*LONE_TRAIL_SUPPLY_POOL,
-        SIESTA_SUPPLY_PACK => &*SIESTA_SUPPLY_POOL,
-        REBUILD_SUPPLY_PACK => &*REBUILD_SUPPLY_POOL,
-        URSUS_COMPILATION => &*URSUS_COMPILATION_POOL,
-        AMIYA_GIFTBOX => &*AMIYA_GIFTBOX_POOL,
-        YEAR5_SUPPLY_PACK => &*YEAR5_SUPPLY_POOL,
-        RHODES_SUPPLY_VIII => &*RHODES_SUPPLY_VIII_POOL,
-        RHODES_SUPPLY_IX => &*RHODES_SUPPLY_IX_POOL,
-        RHODES_SUPPLY_X => &*RHODES_SUPPLY_X_POOL,
-        THANK_YOU_2026_SUPPLY => &*THANK_YOU_2026_SUPPLY_POOL,
-        _ => return None,
-    };
-    voucher_detail(builtin, id)
+    builtin_pool(id)
 }
 
 pub fn char_info_json(

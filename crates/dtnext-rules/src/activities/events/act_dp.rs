@@ -432,21 +432,11 @@ pub fn finish(
         )?;
     }
     if rank >= 2 || has_cloud_count {
-        outcome.medals = crate::record_battle_stats(
-            state,
-            package,
-            now,
-            battle.started_at,
-            &BattleMedalStats {
-                stage_id: &battle.stage_id,
-                complete_state: rank,
-                enemy_stats: &stats["enemyStats"],
-                char_stats: &stats["charStats"],
-                extra_info: &Value::Object(extra),
-                total_heal: dtnext_rules_core::medal::stat_number(stats.get("totalHeal")).max(0),
-                deepsea_tech: None,
-            },
-        )?.achieved;
+        let medal_stats = BattleMedalStats {
+            extra_info: &Value::Object(extra),
+            ..BattleMedalStats::from_stats(&battle.stage_id, rank, stats)
+        };
+        outcome.medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
     }
     let receipt = Receipt {
         battle,

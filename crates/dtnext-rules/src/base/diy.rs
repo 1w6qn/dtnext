@@ -1,9 +1,10 @@
 // 客户端通过 event.building 重拉基建事件，升级 DIY 只需刷新这个时间。
 
-use dtnext_rules_core::tables::BUILDING_TABLE;
+use std::collections::{BTreeMap, BTreeSet};
+use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
-use crate::furniture::FurnitureIndex;
+use crate::furniture::{FurnitureIndex, placed_ids};
 pub(crate) use dtnext_rules_base::diy::{clamp_dorm_comfort, completed_dorm_level, effective_dorm_comfort};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -33,10 +34,9 @@ pub fn change_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
     room_slot_id: &str,
-    solution: &serde_json::Value,
-    package: Option<&dtnext_data::Package>,
+    solution: &Value,
+    package: Option<&Package>,
 ) -> Result<ChangeDiyOutcome> {
-    use std::collections::BTreeMap;
     let rejected = || ChangeDiyOutcome {
         applied: false, room_found: false, slot_id: room_slot_id.to_string(), comfort: 0,
     };
@@ -64,22 +64,48 @@ pub fn change_diy_solution(
             .max(in_use.saturating_sub(previous.get(id).copied().unwrap_or(0)));
         if *count > owned.saturating_sub(elsewhere).max(0) { return Ok(rejected()); }
     }
-    let out = apply_diy_solution(state, furniture, room_slot_id, solution, package)?;
-    if out.applied {
-        for id in previous.keys().chain(wanted.keys()).collect::<std::collections::BTreeSet<_>>() {
-            let in_use = others.get(id).copied().unwrap_or(0) + wanted.get(id).copied().unwrap_or(0);
-            state.set_i64(&["building", "furniture", id, "inUse"], in_use)?;
+    if room_slot_id.is_empty() {
+        return Ok(rejected());
+    }
+    let meeting = room_slot_id == "slot_36";
+    let room = if meeting {
+        "MEETING".to_owned()
+    } else {
+        some_or!(state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]), return Ok(rejected()))
+    };
+    if !state.contains(&["building", "rooms", &room, room_slot_id]) {
+        return Ok(rejected());
+    }
+    let comfort = if meeting {
+        0
+    } else if room == "DORMITORY" {
+        let basis = dorm_comfort(furniture, package, &wanted);
+        let effective = clamp_dorm_comfort(package, completed_dorm_level(state, room_slot_id), basis);
+        crate::ext::ext_remove(state, &["building", "dormComfortBasis", room_slot_id])?;
+        effective
+    } else {
+        furniture.solution_comfort(solution)
+    };
+    state.set_value(&["building", "rooms", &room, room_slot_id, "diySolution"], solution)?;
+    if !meeting {
+        state.set_i64(&["building", "rooms", &room, room_slot_id, "comfort"], comfort)?;
+        if let Some(package) = package.filter(|_| comfort > 0) {
+            dtnext_rules_core::mission::on_diy_comfort(state, package, comfort)?;
         }
     }
-    Ok(out)
+    for id in previous.keys().chain(wanted.keys()).collect::<BTreeSet<_>>() {
+        let in_use = others.get(id).copied().unwrap_or(0) + wanted.get(id).copied().unwrap_or(0);
+        state.set_i64(&["building", "furniture", id, "inUse"], in_use)?;
+    }
+    Ok(ChangeDiyOutcome { applied: true, room_found: true, slot_id: room_slot_id.to_owned(), comfort })
 }
 
 pub fn change_diy_solution_at(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
     room_slot_id: &str,
-    solution: &serde_json::Value,
-    package: Option<&dtnext_data::Package>,
+    solution: &Value,
+    package: Option<&Package>,
     now: i64,
 ) -> Result<ChangeDiyOutcome> {
     let room_type = state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]);
@@ -89,7 +115,10 @@ pub fn change_diy_solution_at(
             != clamp_dorm_comfort(
                 package,
                 completed_dorm_level(state, room_slot_id),
-                solution_comfort(furniture, package, solution, true),
+                solution_counts(solution).map_or_else(
+                    || furniture.solution_comfort(solution),
+                    |parts| dorm_comfort(furniture, package, &parts),
+                ),
             );
     let Some(package) = package.filter(|_| changes_comfort) else {
         return change_diy_solution(state, furniture, room_slot_id, solution, package);
@@ -106,9 +135,9 @@ pub fn change_diy_solution_at(
     )?)
 }
 
-fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTreeMap<String, i64>> {
+fn solution_counts(solution: &Value) -> Option<BTreeMap<String, i64>> {
     let raw = solution.as_object()?;
-    let mut counts = std::collections::BTreeMap::new();
+    let mut counts = BTreeMap::new();
     for field in ["wallPaper", "floor"] {
         if let Some(value) = raw.get(field).filter(|value| !value.is_null()) {
             let id = value.as_str()?;
@@ -127,35 +156,27 @@ fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTr
     Some(counts)
 }
 /// 宿舍重复上限只用于氛围分数，实际摆放与占库存仍逐件统计。
-fn solution_comfort(
+fn dorm_comfort(
     furniture: &FurnitureIndex,
-    package: Option<&dtnext_data::Package>,
-    solution: &serde_json::Value,
-    is_dorm: bool,
+    package: Option<&Package>,
+    counts: &BTreeMap<String, i64>,
 ) -> i64 {
-    if is_dorm {
-        let limit = package
-            .and_then(|pkg| {
-                pkg.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
-            })
-            .and_then(|row| row.i64("FurniDuplicationLimit"))
-            .filter(|limit| *limit > 0)
-            .unwrap_or(i64::MAX);
-        if let Some(counts) = solution_counts(solution) {
-            let groups = furniture.room_group_comfort(&counts);
-            return counts.into_iter().fold(groups, |total, (id, count)| {
-                total.saturating_add(furniture.comfort(&id).saturating_mul(count.min(limit)))
-            });
-        }
-    }
-    furniture.solution_comfort(solution)
+    let limit = package
+        .and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+        .and_then(|row| row.i64("FurniDuplicationLimit"))
+        .filter(|limit| *limit > 0)
+        .unwrap_or(i64::MAX);
+    let groups = furniture.room_group_comfort(counts);
+    counts.iter().fold(groups, |total, (id, &count)| {
+        total.saturating_add(furniture.comfort(id).saturating_mul(count.min(limit)))
+    })
 }
 
 // 旧档布局不完整时无法重算原始氛围，只能按新上限限制已知值。
 pub fn reproject_dorm_comfort(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
-    package: Option<&dtnext_data::Package>,
+    package: Option<&Package>,
     slot: &str,
 ) -> RuleResult {
     let (Some(package), Some(level)) = (package, completed_dorm_level(state, slot)) else {
@@ -169,7 +190,7 @@ pub fn reproject_dorm_comfort(
         }
         let parts = solution_counts(solution)?;
         parts.keys().all(|id| furniture.contains(id))
-            .then(|| solution_comfort(furniture, Some(package), solution, true))
+            .then(|| dorm_comfort(furniture, Some(package), &parts))
     });
     let fallback = ["building", "dormComfortBasis", slot];
     let known = crate::ext::ext_get_i64(state, &fallback);
@@ -186,71 +207,6 @@ pub fn reproject_dorm_comfort(
     Ok(())
 }
 
-fn apply_diy_solution(
-    state: &mut PlayerState,
-    furniture: &FurnitureIndex,
-    room_slot_id: &str,
-    solution: &serde_json::Value,
-    package: Option<&dtnext_data::Package>,
-) -> Result<ChangeDiyOutcome> {
-    let mut out = ChangeDiyOutcome {
-        applied: false,
-        room_found: false,
-        slot_id: room_slot_id.to_string(),
-        comfort: 0,
-    };
-    if !solution.is_object() || room_slot_id.is_empty() {
-        return Ok(out);
-    }
-    if room_slot_id == "slot_36" {
-        let meeting = state.get(&["building", "rooms", "MEETING", room_slot_id]);
-        if meeting.is_none() {
-            return Ok(out);
-        }
-        state.set_value(
-            &["building", "rooms", "MEETING", room_slot_id, "diySolution"],
-            solution,
-        )?;
-        out.applied = true;
-        out.room_found = true;
-        return Ok(out);
-    }
-    let Some(room_type) = state
-        .get(&["building", "roomSlots", room_slot_id, "roomId"])
-        .and_then(|value| value.as_str().map(str::to_string))
-    else {
-        return Ok(out);
-    };
-    if state
-        .get(&["building", "rooms", &room_type, room_slot_id])
-        .is_none()
-    {
-        return Ok(out);
-    }
-    let mut comfort = solution_comfort(furniture, package, solution, room_type == "DORMITORY");
-    if room_type == "DORMITORY" {
-        comfort = clamp_dorm_comfort(package, completed_dorm_level(state, room_slot_id), comfort);
-        crate::ext::ext_remove(state, &["building", "dormComfortBasis", room_slot_id])?;
-    }
-    state.set_value(
-        &["building", "rooms", &room_type, room_slot_id, "diySolution"],
-        solution,
-    )?;
-    state.set_i64(
-        &["building", "rooms", &room_type, room_slot_id, "comfort"],
-        comfort,
-    )?;
-    out.applied = true;
-    out.room_found = true;
-    out.comfort = comfort;
-    if comfort > 0 {
-        if let Some(package) = package {
-            dtnext_rules_core::mission::on_diy_comfort(state, package, comfort)?;
-        }
-    }
-    Ok(out)
-}
-
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SavePresetOutcome {
     pub applied: bool,
@@ -263,7 +219,7 @@ pub struct SavePresetOutcome {
 pub fn save_diy_preset_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
-    payload: &serde_json::Value,
+    payload: &Value,
 ) -> Result<SavePresetOutcome> {
     let mut out = SavePresetOutcome::default();
     let Some(id) = payload["solutionId"].as_i64().filter(|id| *id >= 0) else {
@@ -277,84 +233,40 @@ pub fn save_diy_preset_solution(
         return Ok(out);
     };
 
-    let mut unknown = Vec::new();
-    let mut check_id = |value: Option<&serde_json::Value>| {
-        if let Some(id) = value.and_then(serde_json::Value::as_str) {
-            if !id.is_empty() && !furniture.is_empty() && !furniture.contains(id) {
-                unknown.push(id.to_string());
-            }
+    if !furniture.is_empty() {
+        out.unknown_furniture = placed_ids(&payload["solution"])
+            .filter(|id| !id.is_empty() && !furniture.contains(id))
+            .map(str::to_owned)
+            .collect();
+        if !out.unknown_furniture.is_empty() {
+            return Ok(out);
         }
-    };
-    check_id(raw.get("wallPaper"));
-    check_id(raw.get("floor"));
-    for field in ["carpet", "other"] {
-        if let Some(list) = raw.get(field).and_then(serde_json::Value::as_array) {
-            for item in list {
-                check_id(item.get("id"));
-            }
-        }
-    }
-    if !unknown.is_empty() {
-        out.unknown_furniture = unknown;
-        return Ok(out);
     }
 
-    let mutate_list = |value: Option<&serde_json::Value>| -> Option<serde_json::Value> {
-        let list = value?.as_array()?;
-        let mut clean = Vec::with_capacity(list.len());
-        for item in list {
-            let id = some_or!(item.get("id").and_then(serde_json::Value::as_str), continue);
-            let coordinate = item
-                .get("coordinate")
-                .and_then(serde_json::Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            let x = coordinate
-                .get("x")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            let y = coordinate
-                .get("y")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            let mut position = serde_json::json!({ "x": x, "y": y });
-            // Native presets use an Int32 direction; legacy presets can omit it.
-            if let Some(dir) = coordinate
-                .get("dir")
-                .and_then(serde_json::Value::as_i64)
-                .and_then(|value| i32::try_from(value).ok())
-            {
-                position["dir"] = serde_json::Value::from(dir);
-            }
-            clean.push(serde_json::json!({
-                "id": id,
-                "coordinate": position,
-            }));
-        }
-        Some(serde_json::Value::Array(clean))
-    };
-    let wall_paper = raw
-        .get("wallPaper")
-        .and_then(serde_json::Value::as_str)
-        .map(|value| serde_json::Value::String(value.to_string()))
-        .unwrap_or(serde_json::Value::Null);
-    let floor = raw
-        .get("floor")
-        .and_then(serde_json::Value::as_str)
-        .map(|value| serde_json::Value::String(value.to_string()))
-        .unwrap_or(serde_json::Value::Null);
-    let mut clean = serde_json::Map::new();
-    clean.insert("wallPaper".to_string(), wall_paper);
-    clean.insert("floor".to_string(), floor);
-    if let Some(list) = mutate_list(raw.get("carpet")) {
-        clean.insert("carpet".to_string(), list);
+    let mut clean = Map::new();
+    for key in ["wallPaper", "floor"] {
+        clean.insert(key.to_owned(), json!(raw.field_str(key)));
     }
-    if let Some(list) = mutate_list(raw.get("other")) {
-        clean.insert("other".to_string(), list);
+    for key in ["carpet", "other"] {
+        let items = some_or!(raw.field_array(key), continue);
+        let normalized = items.iter().filter_map(|item| {
+            let id = item.field_str("id")?;
+            let coordinate = &item["coordinate"];
+            let mut position = json!({
+                "x": coordinate["x"].as_f64().unwrap_or_default(),
+                "y": coordinate["y"].as_f64().unwrap_or_default(),
+            });
+            // 原生方向为 Int32，旧预设可省略。
+            if let Some(dir) = coordinate.field_i64("dir").and_then(|value| i32::try_from(value).ok()) {
+                position["dir"] = Value::from(dir);
+            }
+            Some(json!({ "id": id, "coordinate": position }))
+        }).collect();
+        clean.insert(key.to_owned(), Value::Array(normalized));
     }
     state.set_value(
         &["building", "diyPresetSolutions", &key],
-        serde_json::json!({
+        json!({
             "name": payload["name"].as_str().unwrap_or_default(),
             "roomType": payload["roomType"].as_str().unwrap_or_default(),
             "thumbnail": payload["thumbnail"].as_str().unwrap_or_default(),
