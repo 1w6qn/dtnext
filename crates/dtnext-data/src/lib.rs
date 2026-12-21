@@ -10,6 +10,7 @@ use memmap2::Mmap;
 mod custom_content;
 mod projection;
 mod rule_data;
+pub mod enums;
 pub mod fbo;
 pub mod index;
 pub mod manifest;
@@ -320,6 +321,15 @@ impl Package {
 
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
         self.schema.enum_name(enum_name, value)
+    }
+
+    pub fn enum_text<'a>(&'a self, enum_name: &str, value: &'a serde_json::Value) -> Option<&'a str> {
+        value.as_str().filter(|s| !s.is_empty())
+            .or_else(|| self.enum_name(enum_name, value.as_i64()?))
+    }
+
+    pub fn enum_value(&self, enum_name: &str, member: &str) -> Option<i64> {
+        self.schema.enum_value(enum_name, member)
     }
 
     pub fn class(&self, name: &str) -> Option<&schema::ClassDef> {

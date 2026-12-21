@@ -35,7 +35,7 @@ const HX_STAGES: [&str; 6] = [
 fn basic(package: &Package) -> Option<Record<'_>> {
     let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
     let activity_type = record.i64("Type").unwrap_or_default();
-    (package.enum_name("enum__Torappu_ActivityType", activity_type) == Some("DEFAULT"))
+    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity_type) == Some("DEFAULT"))
         .then_some(record)
 }
 

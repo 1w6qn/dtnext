@@ -20,7 +20,7 @@ pub(super) struct Cup<'a> {
 pub fn is_activity(package: &Package, id: &str) -> bool {
     package
         .record(TABLE, "BasicInfo", id)
-        .and_then(|row| package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?))
+        .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
         == Some(TYPE)
 }
 
@@ -31,7 +31,7 @@ pub(super) fn cups(package: &Package) -> impl Iterator<Item = Cup<'_>> {
         .and_then(|activity| activity.list("ActFootballData"));
     entries(detail).filter_map(|(id, detail)| {
         let basic = package.record(TABLE, "BasicInfo", id)?;
-        if package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?) != Some(TYPE) {
+        if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(TYPE) {
             return None;
         }
         let start = basic.i64("StartTime")?;

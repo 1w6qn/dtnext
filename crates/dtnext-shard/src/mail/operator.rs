@@ -120,7 +120,7 @@ impl ShardWorker {
                 .ok_or(MailError::Invalid("当前内容包没有该附件物品"))?;
             let kind = row
                 .i64("ItemType")
-                .and_then(|value| package.enum_name("enum__Torappu_ItemType", value))
+                .and_then(|value| package.enum_name(dtnext_data::enums::ITEM_TYPE, value))
                 .filter(|kind| {
                     matches!(
                         *kind,

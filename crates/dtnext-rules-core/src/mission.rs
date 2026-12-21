@@ -43,7 +43,7 @@ pub const MISSION_TABLE: &str = "mission_table";
 pub use crate::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
 const ACTIVITY_MISSION_FIELD: &str = "MissionData";
 pub const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
-const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
+const MISSION_TYPE_ENUM: &str = dtnext_data::enums::MISSION_TYPE;
 
 pub const MISSION_STATE_LOCKED: i64 = 1;
 pub const MISSION_STATE_ACTIVE: i64 = 2;

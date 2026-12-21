@@ -56,7 +56,7 @@ pub fn social_sort_activity(
         if basic.str("Id") != Some(activity_id)
             || basic
                 .i64("Type")
-                .and_then(|value| package.enum_name("enum__Torappu_ActivityType", value))
+                .and_then(|value| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, value))
                 != Some(activity_type)
         {
             continue;

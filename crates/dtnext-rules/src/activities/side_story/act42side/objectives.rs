@@ -1,5 +1,5 @@
 use dtnext_data::Package;
-use dtnext_rules_core::character::{PROFESSION_ENUM, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::char_profession;
 use dtnext_rules_core::medal::stat_number;
 use serde_json::Value;
 
@@ -31,11 +31,7 @@ fn deployed(package: &Package, stats: &Value, own: &[String], profession: &str) 
         key["counterType"] == "SPAWN"
             && stat_number(row.get("Value")) > 0
             && own.iter().any(|char_id| char_id == id)
-            && package
-                .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-                .and_then(|char| char.i64("Profession"))
-                .and_then(|category| package.enum_name(PROFESSION_ENUM, category))
-                == Some(profession)
+            && char_profession(package, id).as_deref() == Some(profession)
     })
 }
 

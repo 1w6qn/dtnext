@@ -24,7 +24,8 @@ mod kernel_target;
 mod audit_rules;
 
 pub use dtnext_rules_core::tables::GACHA_TABLE;
-pub const RULE_TYPE_ENUM: &str = "enum__Torappu_GachaRuleType";
+pub use dtnext_data::enums::GACHA_RULE_TYPE as RULE_TYPE_ENUM;
+const SPECIFIED_SIX: &str = "GACHAWITHSPECIFIED6";
 
 const DIAMOND_SHARD_ID: &str = "4003";
 const DEFAULT_FIVE_STAR_GUARANTEE_DRAWS: i64 = 10;
@@ -74,73 +75,17 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn decode_dynamic_json(bytes: &[u8]) -> Option<Map<String, Value>> {
-    if bytes.len() < 4 {
-        return None;
-    }
-    let total = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
-    let end = total.min(bytes.len());
-    let mut out = Map::new();
-    let mut at = 4usize;
-    while at < end {
-        let tag = *bytes.get(at)?;
-        at += 1;
-        if tag == 0 {
-            break;
-        }
-        let start = at;
-        while at < end && bytes.get(at).copied() != Some(0) {
-            at += 1;
-        }
-        let key = std::str::from_utf8(bytes.get(start..at)?).ok()?.to_string();
-        at += 1;
-        match tag {
-            0x08 => {
-                let flag = *bytes.get(at)? != 0;
-                at += 1;
-                out.insert(key, Value::Bool(flag));
-            }
-            0x12 => {
-                let raw = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
-                at += 8;
-                out.insert(key, json!(raw as i64));
-            }
-            0x02 => {
-                let len = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
-                at += 4;
-                let slice = bytes.get(at..at + len)?;
-                at += len;
-                let text = slice
-                    .iter()
-                    .copied()
-                    .take_while(|byte| *byte != 0)
-                    .map(char::from)
-                    .collect::<String>();
-                out.insert(key, Value::String(text));
-            }
-            _ => break,
-        }
-    }
-    Some(out)
-}
-
-fn dynamic_map(rec: &dtnext_data::Record<'_>, field: &str) -> Option<Map<String, Value>> {
-    let node = rec.table(field)?;
-    let bytes = base64_decode(node.str("Base64")?)?;
-    decode_dynamic_json(&bytes)
-}
-
-fn map_i64(map: Option<&Map<String, Value>>, key: &str) -> i64 {
+fn map_i64(map: Option<&Value>, key: &str) -> i64 {
     map.and_then(|map| map.get(key).and_then(Value::as_i64))
         .unwrap_or(0)
 }
 
-fn map_bool(map: Option<&Map<String, Value>>, key: &str) -> bool {
+fn map_bool(map: Option<&Value>, key: &str) -> bool {
     map.and_then(|map| map.get(key).and_then(Value::as_bool))
         .unwrap_or(false)
 }
 
-fn map_str(map: Option<&Map<String, Value>>, key: &str) -> String {
+fn map_str(map: Option<&Value>, key: &str) -> String {
     map.and_then(|map| map.get(key).and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default()
 }
@@ -292,7 +237,6 @@ pub struct GachaTables {
     limited_coin_end: HashMap<(String, String), i64>,
     selections: HashMap<String, Vec<SelectionRank>>,
     details: Map<String, Value>,
-    fallback: Option<Value>,
     all_operators: Option<Value>,
     generated_details: HashMap<String, Value>,
     generated_single_rules: HashMap<String, audit_rules::SingleRule>,
@@ -308,7 +252,6 @@ impl fmt::Debug for GachaTables {
             .field("free", &self.free.len())
             .field("limit_ten", &self.limit_ten.len())
             .field("details", &self.details.len())
-            .field("has_fallback", &self.fallback.is_some())
             .finish()
     }
 }
@@ -335,19 +278,14 @@ impl GachaTables {
                 let Some(rec) = package.record(GACHA_TABLE, "GachaPoolClient", &pool_id) else {
                     continue;
                 };
-                let rule_type = match rec.i64("GachaRuleType").unwrap_or(0) {
-                    0 => "NORMAL".to_string(),
-                    // 枚举缺失的非零规则可能有独立的候选约束，不能当成普通池。
-                    value => match package.enum_name(RULE_TYPE_ENUM, value) {
-                        Some(name) => name.to_string(),
-                        None => continue,
-                    },
+                let Some(rule_type) = package.enum_name(RULE_TYPE_ENUM, rec.i64("GachaRuleType").unwrap_or(0)) else {
+                    continue;
                 };
-                let limit = dynamic_map(&rec, "LimitParam");
-                let linkage = dynamic_map(&rec, "LinkageParam");
-                let dyn_meta = dynamic_map(&rec, "DynMeta");
-                if matches!(rule_type.as_str(), "SPECIAL" | "BACKFLOW" | "FESCLASSIC") {
-                    if let Some(meta) = dynamic_value(&rec, "DynMeta") {
+                let limit = dynamic_value(&rec, "LimitParam");
+                let linkage = dynamic_value(&rec, "LinkageParam");
+                let dyn_meta = dynamic_value(&rec, "DynMeta");
+                if selection_container(rule_type).is_some() {
+                    if let Some(meta) = &dyn_meta {
                         let mut ranks = Vec::new();
                         for rank in [FIVE_STAR, SIX_STAR] {
                             let tier = format!("TIER_{}", rank + 1);
@@ -396,7 +334,7 @@ impl GachaTables {
                     pool_id.clone(),
                     PoolInfo {
                         pool_id,
-                        rule_type,
+                        rule_type: rule_type.to_owned(),
                         open_time: rec.i64("OpenTime").unwrap_or(0),
                         end_time: rec.i64("EndTime").unwrap_or(0),
                         lmtgsid: rec.str("LMTGSID").unwrap_or("").to_string(),
@@ -526,6 +464,11 @@ impl GachaTables {
                 for (pool_id, source) in map {
                     let mut detail = source.clone();
                     filter_detail(package, &mut detail);
+                    if pools.get(pool_id).is_some_and(|pool| pool.rule_type == SPECIFIED_SIX)
+                        && !generated_detail::matches_specified_six(package, pool_id, &detail)
+                    {
+                        continue;
+                    }
                     if has_avail(&detail) {
                         details.insert(pool_id.clone(), detail);
                     }
@@ -568,20 +511,6 @@ impl GachaTables {
                 .map(|(_, _, _, detail)| detail)?;
             kernel_selection_detail(base, ranks).map(|detail| (id.clone(), detail))
         }).collect::<Vec<_>>();
-        let fallback = details
-            .values()
-            .find(|detail| has_avail(detail))
-            .cloned()
-            .map(|mut detail| {
-                if let Some(info) = detail.get_mut("upCharInfo") {
-                    if let Some(object) = info.as_object_mut() {
-                        object.insert("perCharList".to_string(), Value::Array(Vec::new()));
-                    }
-                }
-                detail["limitedChar"] = Value::Array(Vec::new());
-                detail["weightUpCharInfoList"] = Value::Array(Vec::new());
-                detail
-            });
         // 先解析中坚自选依赖和展示数据，避免普通池补全影响两者。
         let mut unavailable_roster_fallbacks = HashSet::new();
         if let (Some(all), Some(sources)) = (all_operators.as_ref(), detail
@@ -667,7 +596,6 @@ impl GachaTables {
             limited_coin_end,
             selections,
             details,
-            fallback,
             all_operators,
             generated_details,
             generated_single_rules,
@@ -747,10 +675,6 @@ impl GachaTables {
     }
 
     pub fn detail(&self, pool_id: &str) -> Option<&Value> {
-        self.details.get(pool_id).or(self.fallback.as_ref())
-    }
-
-    fn effective_detail(&self, pool_id: &str) -> Option<&Value> {
         if self.unavailable_roster_fallbacks.contains(pool_id) {
             return None;
         }
@@ -1099,25 +1023,13 @@ fn base_six_rate(detail: &Value) -> f64 {
         .unwrap_or(0.02)
 }
 
-pub fn rule_container(rule_type: &str) -> &'static str {
-    match rule_type {
-        "ATTAIN" => "attain",
-        "LIMITED" => "limit",
-        "SINGLE" => "single",
-        "CLASSIC" | "CLASSIC_ATTAIN" => "classic",
-        "CLASSIC_DOUBLE" | "DOUBLE" => "double",
+fn selection_container(rule_type: &str) -> Option<&'static str> {
+    Some(match rule_type {
         "FESCLASSIC" => "fesClassic",
         "SPECIAL" => "special",
         "BACKFLOW" => "backflow",
-        "NEWBEE" => "newbee",
-        "LINKAGE" => "linkage",
-        _ => "normal",
-    }
-}
-
-fn player_up(state: &mut PlayerState, rule_type: &str, pool_id: &str) -> Option<Value> {
-    let container = rule_container(rule_type);
-    state.get(&["gacha", container, pool_id, "upChar"])
+        _ => return None,
+    })
 }
 
 fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
@@ -1143,12 +1055,13 @@ fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
 /// 只使用该池有官方候选表、档位及数量全部合法的已确认选择；旧档越界值不参与出货或详情。
 pub(crate) fn selected_up(tables: &GachaTables, state: &mut PlayerState, pool: &PoolInfo) -> Option<Value> {
     let ranks = tables.selections.get(&pool.pool_id)?;
-    player_up(state, &pool.rule_type, &pool.pool_id).filter(|up| selection_matches(ranks, up))
+    let container = selection_container(&pool.rule_type)?;
+    state.get(&["gacha", container, &pool.pool_id, "upChar"]).filter(|up| selection_matches(ranks, up))
 }
 
 fn static_up_list(tables: &GachaTables, pool_id: &str, rank: i64) -> Vec<String> {
     tables
-        .effective_detail(pool_id)
+        .detail(pool_id)
         .and_then(|detail| per_char_entry(detail, rank))
         .map(|entry| string_list(entry.get("charIdList")))
         .unwrap_or_default()
@@ -1771,11 +1684,7 @@ impl<'a> Cost<'a> {
 
     fn item(package: &'a Package, id: &'a str, count: i64) -> Result<Self, RuleError> {
         let ty = package.record(ITEM_TABLE, ITEMS_CONTAINER, id)
-            .and_then(|record| match record.i64("ItemType").unwrap_or(0) {
-                // 客户端和 Items 均使用 94，但内容包枚举表缺少该项。
-                94 => Some("LINKAGE_TKT_GACHA"),
-                code => package.enum_name(ITEM_TYPE_ENUM, code),
-            })
+            .and_then(|record| package.enum_name(ITEM_TYPE_ENUM, record.i64("ItemType")?))
             .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
         Ok(Self { id, ty, count })
     }
@@ -1931,7 +1840,7 @@ fn pay_draw(
         let auto_ten = use_tkt == gacha_type::TEN_TICKET;
         let ticket = if auto_ten {
             tables.limited_ten_ticket(pool, now)
-        } else if is_consumable_type(cost.ty) || cost.ty == "LINKAGE_TKT_GACHA" {
+        } else if is_consumable_type(cost.ty) {
             Some(cost.id)
         } else {
             None
@@ -2007,14 +1916,10 @@ fn validate_draw<'a>(
     now: i64,
 ) -> Result<DrawPool<'a>, RuleError> {
     validate_pool_window(state, pool, now)?;
-    let detail = tables.effective_detail(&pool.pool_id)
+    let detail = tables.detail(&pool.pool_id)
         .ok_or_else(|| RuleError::bad_request("该卡池详情尚未配置，无法寻访"))?;
     let up = selected_up(tables, state, pool);
-    if matches!(
-        pool.rule_type.as_str(),
-        "SPECIAL" | "BACKFLOW" | "FESCLASSIC"
-    ) && up.is_none()
-    {
+    if selection_container(&pool.rule_type).is_some() && up.is_none() {
         return Err(RuleError::bad_request("请先完成当前卡池的干员选择"));
     }
     Ok(DrawPool {
@@ -2332,7 +2237,7 @@ pub fn pool_detail(
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let detail = tables
-        .effective_detail(pool_id)
+        .detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     let mut out = detail.clone();
@@ -2454,7 +2359,7 @@ pub fn choose_pool_up(
         return Ok(false);
     };
     if validate_pool_window(state, pool, now).is_err()
-        || tables.effective_detail(pool_id).is_none()
+        || tables.detail(pool_id).is_none()
     {
         return Ok(false);
     }
@@ -2470,7 +2375,9 @@ pub fn choose_pool_up(
     {
         return Ok(false);
     }
-    let container = rule_container(&pool.rule_type);
+    let Some(container) = selection_container(&pool.rule_type) else {
+        return Ok(false);
+    };
     state.set_value(
         &["gacha", container, pool_id, "upChar"],
         choose_char,

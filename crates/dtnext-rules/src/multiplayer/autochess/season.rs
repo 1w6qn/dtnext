@@ -82,7 +82,7 @@ fn object<'a>(parent: &'a mut Map<String, Value>, name: &str) -> Result<&'a mut 
 
 fn mode_kind<'a>(package: &'a Package, row: &'a Value) -> &'a str {
     row.get("modeType").and_then(|value| {
-        value.as_str().or_else(|| package.enum_name(super::data::MODE_TYPE_ENUM, value.as_i64()?))
+        package.enum_text(super::data::MODE_TYPE_ENUM, value)
     }).unwrap_or("")
 }
 
@@ -648,7 +648,7 @@ fn refresh_season(
         return Ok(data.active_version(now) == Some((activity_id, version_id)));
     }
     let period = version.get("periodType").and_then(|value| {
-        value.as_str().or_else(|| package.enum_name("enum__Torappu_AutoChessPeriodType", value.as_i64()?))
+        package.enum_text(dtnext_data::enums::AUTOCHESS_PERIOD, value)
     }).ok_or_else(|| RuleError::internal("unknown AutoChess period"))?;
     if !season_checked {
         refresh_permanent(state, package, data, activity_id, version_id, season, period, now)?;

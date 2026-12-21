@@ -175,7 +175,7 @@ fn plain_text(value: &Value, out: &mut String) {
 
 fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> Result<String, RuleError> {
     let detail = tables
-        .effective_detail(&pool.pool_id)
+        .detail(&pool.pool_id)
         .ok_or_else(|| RuleError::internal("卡池缺少本池保障详情，不能使用通用池回退"))?;
     let mut text = String::new();
     if let Some(list) = detail.get("gachaObjList") {
@@ -275,7 +275,7 @@ pub(super) fn candidates(
         }
         if rank == SIX_STAR && ledger.known() && ledger.attain_sixes < pool.attain_rare_6_num {
             let detail = tables
-                .effective_detail(&pool.pool_id)
+                .detail(&pool.pool_id)
                 .ok_or_else(|| RuleError::internal("首六星保障缺少本池候选"))?;
             let all = valid_ids(package, avail_chars(detail, SIX_STAR), SIX_STAR);
             let mut owned: BTreeSet<String> = state

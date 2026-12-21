@@ -1,4 +1,6 @@
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
 use super::super::*;
 
 pub(super) const BELL: &str = "rogue_4_relic_explore_5";
@@ -45,14 +47,9 @@ fn subprofessions<'a>(pkg: &'a Package, current: &Value) -> Vec<(&'a str, i64)> 
         .into_iter()
         .flat_map(|rows| rows.values())
         .filter_map(|character| {
-            let id = character["currentTmpl"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .or_else(|| character["tmplId"].as_str().filter(|id| !id.is_empty()));
-            let table = |id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id);
-            let data = id
-                .and_then(table)
-                .or_else(|| table(character["charId"].as_str()?))?;
+            let id = common::member_form_id(character)?;
+            let data = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+                .or_else(|| pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id))?;
             Some((data.str("SubProfessionId")?, data.i64("Rarity")?))
         })
         .collect()

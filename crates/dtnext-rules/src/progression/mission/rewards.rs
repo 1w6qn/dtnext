@@ -25,7 +25,7 @@ fn consumable_expiry(
         let item_type = pkg
             .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
             .and_then(|item| item.i64("ItemType"))
-            .and_then(|value| pkg.enum_name("enum__Torappu_ItemType", value));
+            .and_then(|value| pkg.enum_name(dtnext_data::enums::ITEM_TYPE, value));
         if item_type != Some(reward.item_type.as_str()) {
             return Err(RuleError::internal("任务消耗品类型与内容包不一致"));
         }

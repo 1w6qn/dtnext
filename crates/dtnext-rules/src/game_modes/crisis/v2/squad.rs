@@ -1,4 +1,6 @@
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE};
+use dtnext_rules_core::character::{
+    profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
 use super::*;
 use std::sync::Arc;
 
@@ -12,24 +14,22 @@ pub(in crate::game_modes::crisis) struct ProfessionMasks {
 impl ProfessionMasks {
     pub(in crate::game_modes::crisis) fn load(package: &Package) -> Arc<Self> {
         package.cached_projection(|| {
-            // 原生 Profession 是位掩码，自定义干员可能是类别序号；统一按职业名映射到指标位。
-            let masks: BTreeMap<_, _> = (0..i64::BITS - 1)
-                .filter_map(|bit| {
-                    let mask = 1i64 << bit;
-                    Some((dtnext_rules_core::character::profession_from_mask(package, mask)?, mask))
-                })
-                .collect();
-            let actors = [(CHARACTER_TABLE, CHARS_CONTAINER), (CHAR_PATCH_TABLE, "PatchChars")]
-                .into_iter()
-                .filter_map(|(table, field)| package.keys(table, field))
-                .flatten()
-                .filter_map(|id| {
-                    let name = dtnext_rules_core::character::char_profession(package, &id)?;
-                    Some((id, *masks.get(name.as_str())?))
-                })
-                .collect();
-            let all_positions = (0..=i64::from(u8::MAX))
-                .find(|&mask| package.enum_name("enum__Torappu_BuildableType", mask) == Some("ALL"));
+            let mut actors = BTreeMap::new();
+            for (table, field) in [
+                (CHARACTER_TABLE, CHARS_CONTAINER),
+                (CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER),
+            ] {
+                for id in package.keys(table, field).unwrap_or_default() {
+                    if let Some(mask) = package
+                        .record(table, field, &id)
+                        .and_then(|row| row.i64("Profession"))
+                        .filter(|&mask| profession_from_mask(package, mask).is_some())
+                    {
+                        actors.entry(id).or_insert(mask);
+                    }
+                }
+            }
+            let all_positions = package.enum_value("enum__Torappu_BuildableType", "ALL");
             Self { actors, all_positions }
         })
     }

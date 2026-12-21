@@ -542,9 +542,7 @@ pub(in crate::rlv2) fn battle(
     let deployed = outcome
         .deployments
         .iter()
-        .filter(|(id, _)| {
-            character(pkg, id).is_some_and(|row| row.i64("Profession").unwrap_or(0) != 0)
-        })
+        .filter(|(id, _)| dtnext_rules_core::character::char_profession(pkg, id).is_some())
         .map(|(_, count)| *count)
         .fold(0_i64, i64::saturating_add);
     count(state, "deployments", deployed);

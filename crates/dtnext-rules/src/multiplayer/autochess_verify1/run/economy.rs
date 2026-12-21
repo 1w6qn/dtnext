@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    record_profession, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use super::*;
 
@@ -281,11 +281,7 @@ impl Run {
             package.record(CHARACTER_TABLE, CHARS_CONTAINER, actual)
         };
         let profession = record
-            .and_then(|row| {
-                row.str("Profession").or_else(|| {
-                    package.enum_name("enum__Torappu_ProfessionCategory", row.i64("Profession")?)
-                })
-            })
+            .and_then(|row| record_profession(package, &row))
             .unwrap_or_default();
         let original = if text(row, "charId").is_empty() {
             actual

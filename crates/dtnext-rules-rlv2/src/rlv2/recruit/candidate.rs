@@ -1,19 +1,7 @@
+use dtnext_data::enums::PROFESSION_ID;
+use dtnext_rules_core::character::record_profession;
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
-
-pub(super) fn profession_id(profession: &str) -> Option<i64> {
-    match profession {
-        "WARRIOR" => Some(0),
-        "SNIPER" => Some(1),
-        "TANK" => Some(2),
-        "MEDIC" => Some(3),
-        "SUPPORT" => Some(4),
-        "CASTER" => Some(5),
-        "SPECIAL" => Some(6),
-        "PIONEER" => Some(9),
-        _ => None,
-    }
-}
 
 pub(super) const AMIYA: &str = "char_002_amiya";
 
@@ -22,13 +10,15 @@ pub(super) fn amiya_ticket_form<'a>(
     source: &Value,
     base_matches: bool,
     forms: &'a [crate::rlv2::recruit_effects::HopeProfession<'a>],
-    matches: impl Fn(i64) -> bool,
+    professions: &[&str],
 ) -> Option<&'a str> {
     let current = source["currentTmpl"].as_str().unwrap_or(AMIYA);
-    forms.iter().find(|form| form.template_id == current && matches(form.mask))
-        .map(|form| form.template_id)
+    let mut allowed = forms.iter()
+        .filter(|form| form.profession.is_some_and(|role| professions.contains(&role)))
+        .map(|form| form.template_id);
+    allowed.clone().find(|&id| id == current)
         .or_else(|| base_matches.then_some(AMIYA))
-        .or_else(|| forms.iter().find(|form| matches(form.mask)).map(|form| form.template_id))
+        .or_else(|| allowed.next())
 }
 
 pub(super) fn project_amiya_ticket_form(pkg: &Package, source: &Value, form: &str) -> Option<Value> {
@@ -45,12 +35,13 @@ pub(super) fn project_amiya_ticket_form(pkg: &Package, source: &Value, form: &st
     Some(Value::Object(source))
 }
 
-pub(super) fn ticket_allows_profession(info: &Record<'_>, profession: &str) -> bool {
-    let Some(id) = profession_id(profession) else {
-        return false;
+pub(super) fn ticket_professions<'a>(pkg: &'a Package, info: &Record<'_>) -> Vec<&'a str> {
+    let Some(list) = info.list("ProfessionList") else {
+        return Vec::new();
     };
-    info.list("ProfessionList")
-        .is_some_and(|list| (0..list.len()).any(|index| list.i64(index) == Some(id)))
+    (0..list.len())
+        .filter_map(|index| pkg.enum_name(PROFESSION_ID, list.i64(index)?))
+        .collect()
 }
 
 pub(super) fn ticket_allows_rarity(info: &Record<'_>, rarity: i64) -> bool {
@@ -353,17 +344,6 @@ pub(super) fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str,
     true
 }
 
-/// ProfessionCategory is the mask of ProfessionID; PIONEER uses bit 9.
-pub(super) fn profession_mask(list: &List<'_>) -> i64 {
-    let mut mask = 0i64;
-    for i in 0..list.len() {
-        if let Some(id) = list.i64(i).filter(|id| (0..=9).contains(id)) {
-            mask |= 1 << id;
-        }
-    }
-    mask
-}
-
 /// 存档里的数值可能是整数或浮点（favorPoint 历史数据有过小数）；客户端只接受 int。
 pub(super) fn value_round_i64(value: &Value) -> i64 {
     value
@@ -497,7 +477,7 @@ pub(super) fn temporary_chance(pkg: &Package, current: &Value, theme: &str) -> f
 pub(super) fn temporary_pool(
     pkg: &Package,
     current: &Value,
-    professions: i64,
+    professions: &[&str],
     rarity: Option<i64>,
 ) -> Vec<String> {
     let predefined = pkg
@@ -513,7 +493,7 @@ pub(super) fn temporary_pool(
             !crate::rlv2::mercenary::in_troop(current, id, false)
                 && pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_some_and(|ch| {
                     rarity.is_none_or(|rarity| ch.i64("Rarity") == Some(rarity))
-                        && ch.i64("Profession").is_some_and(|mask| mask & professions != 0)
+                        && record_profession(pkg, &ch).is_some_and(|role| professions.contains(&role))
                 })
         })
         .map(|(id, _)| id.to_owned())
@@ -526,7 +506,7 @@ pub(super) fn temporary_recruit_char(
     pkg: &Package,
     current: &Value,
     rarity: i64,
-    professions: i64,
+    professions: &[&str],
     rng_seed: u64,
 ) -> Option<String> {
     pick_n(rng_seed, &temporary_pool(pkg, current, professions, Some(rarity)), 1).pop()

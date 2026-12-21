@@ -4,6 +4,29 @@ use serde_json::{json, Value};
 
 use crate::RuleError;
 
+pub(super) fn member_form_id(member: &Value) -> Option<&str> {
+    member["currentTmpl"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .or_else(|| member["tmplId"].as_str().filter(|id| !id.is_empty()))
+        .or_else(|| member["charId"].as_str())
+}
+
+pub(super) fn member_profession(pkg: &Package, member: &Value) -> Option<String> {
+    dtnext_rules_core::character::char_profession(pkg, member_form_id(member)?)
+}
+
+pub(super) const TACTICAL_PROFESSIONS: [&[&str]; 4] = [
+    &["PIONEER", "WARRIOR"],
+    &["TANK", "SUPPORT"],
+    &["MEDIC", "SNIPER"],
+    &["CASTER", "SPECIAL"],
+];
+
+pub(super) fn count_professions(professions: &[String], group: &[&str]) -> i64 {
+    professions.iter().filter(|role| group.contains(&role.as_str())).count() as i64
+}
+
 pub(super) fn current_theme(state: &mut PlayerState) -> Option<String> {
     state
         .get_str(&["rlv2", "current", "game", "theme"])

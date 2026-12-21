@@ -73,14 +73,11 @@ pub(super) fn activate_recruit_ticket_in_current(
     let Some((info, upgrade_only)) = ticket_definition(&detail, ticket_id) else {
         return Ok(false);
     };
-    let Some(professions) = info.list("ProfessionList") else {
-        return Ok(false);
-    };
     let Some(rarities) = info.list("RarityList") else {
         return Ok(false);
     };
-    let professions = profession_mask(&professions);
-    if professions == 0 {
+    let professions = ticket_professions(pkg, &info);
+    if professions.is_empty() {
         return Ok(false);
     }
     let max_levels = pkg
@@ -122,7 +119,7 @@ pub(super) fn activate_recruit_ticket_in_current(
     if !upgrade_only {
         if let Some(rarity) = guaranteed {
             let picked = temporary_recruit_char(
-                pkg, current, rarity, professions, seed(run_seed, &theme, &format!("recruit-temp|{id}")),
+                pkg, current, rarity, &professions, seed(run_seed, &theme, &format!("recruit-temp|{id}")),
             );
             if let Some(char_id) = picked {
                 temporary_chars.push((char_id, rarity, "FREE"));
@@ -146,7 +143,7 @@ pub(super) fn activate_recruit_ticket_in_current(
                 .filter(|&rarity| list_contains_i64(&rarities, rarity))
                 .filter_map(|rarity| {
                     let roll = seed(run_seed, &theme, &format!("extra-temp|{id}|{rarity}"));
-                    temporary_recruit_char(pkg, current, rarity, professions, roll)
+                    temporary_recruit_char(pkg, current, rarity, &professions, roll)
                         .map(|char_id| (char_id, rarity, "FREE"))
                 })
                 .collect();
@@ -157,7 +154,7 @@ pub(super) fn activate_recruit_ticket_in_current(
         }
         let elite_count = info.i64("ExtraEliteNum").unwrap_or(0).max(0) as usize;
         if elite_count > 0 {
-            let pool = temporary_pool(pkg, current, professions, None);
+            let pool = temporary_pool(pkg, current, &professions, None);
             for char_id in pick_n(seed(run_seed, &theme, &format!("elite|{id}")), &pool, elite_count) {
                 if let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
                     .and_then(|row| row.i64("Rarity"))
@@ -209,7 +206,6 @@ pub(super) fn activate_recruit_ticket_in_current(
             let Some(data) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
                 continue;
             };
-            let profession = data.i64("Profession").unwrap_or(-1);
             let rarity = data.i64("Rarity").unwrap_or(-1);
             if !list_contains_i64(&rarities, rarity) {
                 continue;
@@ -221,9 +217,10 @@ pub(super) fn activate_recruit_ticket_in_current(
             } else {
                 Vec::new()
             };
-            let base_matches = (profession & professions) != 0;
+            let base_matches = dtnext_rules_core::character::record_profession(pkg, &data)
+                .is_some_and(|role| professions.contains(&role));
             let source = if revision >= 3 && char_id == AMIYA {
-                let Some(form) = amiya_ticket_form(&source, base_matches, &alternative_professions, |value| value & professions != 0)
+                let Some(form) = amiya_ticket_form(&source, base_matches, &alternative_professions, &professions)
                     else { continue; };
                 if source["currentTmpl"].as_str().unwrap_or(AMIYA) == form {
                     source

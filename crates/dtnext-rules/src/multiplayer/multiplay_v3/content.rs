@@ -53,7 +53,7 @@ fn detail_rows(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
 
 fn schedule<'a>(package: &'a Package, id: &str) -> Option<(i64, i64, i64, Option<&'a str>)> {
     let basic = package.record(TABLE, "BasicInfo", id)?;
-    let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
+    let activity_type = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
     if activity_type != ACTIVITY_TYPE {
         return None;
     }

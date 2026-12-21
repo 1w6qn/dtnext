@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_data::Record;
 
 use dtnext_rules_core::character::{
-    official_skills, CHARACTER_TABLE, CHARS_CONTAINER, PROFESSION_ENUM,
+    official_skills, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use super::dungeon::{amount, blackboard};
 use super::*;
@@ -54,14 +54,15 @@ impl<'a> Ticket<'a> {
 
     fn allows(&self, operator: &Operator<'_>) -> bool {
         self.allows_rarity(operator.rarity)
-            && number(&self.feature["profession"]) & operator.profession != 0
+            && number(&self.feature["profession"]) & operator.profession_mask != 0
     }
 }
 
 struct Operator<'a> {
     id: &'a str,
     rarity: i64,
-    profession: i64,
+    profession_mask: i64,
+    profession: &'a str,
     data: Record<'a>,
 }
 
@@ -71,10 +72,12 @@ impl<'a> Operator<'a> {
         let rarity = data
             .i64("Rarity")
             .filter(|rarity| (0..=5).contains(rarity))?;
-        let profession = data.i64("Profession")?;
+        let profession_mask = data.i64("Profession")?;
+        let profession = profession_from_mask(package, profession_mask)?;
         Some(Self {
             id,
             rarity,
+            profession_mask,
             profession,
             data,
         })
@@ -132,19 +135,12 @@ impl<'a> Rules<'a> {
         }
     }
 
-    fn profession(&self, operator: &Operator<'_>) -> &str {
-        self.package
-            .enum_name(PROFESSION_ENUM, operator.profession)
-            .unwrap_or_default()
-    }
-
     fn cost(&self, operator: &Operator<'_>, upgrade: bool) -> i64 {
         let rarity = operator.rarity.to_string();
         let cost = &self.constants["recruitPopulationTable"][&rarity];
         if upgrade {
             return number(&cost["upgradePopulation"]).max(0);
         }
-        let profession = self.profession(operator);
         let rarity_name = format!("TIER_{}", operator.rarity + 1);
         let discounts = self.buffs.iter().filter_map(|buff| {
             if buff["key"] != "recruit_cost" {
@@ -155,7 +151,7 @@ impl<'a> Rules<'a> {
                     .as_str()
                     .is_some_and(|list| list.split(',').any(|entry| entry == name))
             };
-            (matches("profession", profession) && matches("rarity", &rarity_name))
+            (matches("profession", operator.profession) && matches("rarity", &rarity_name))
                 .then(|| amount(blackboard(buff, "delta")))
         });
         discounts
@@ -164,10 +160,7 @@ impl<'a> Rules<'a> {
     }
 
     fn direct_upgrade(&self, operator: &Operator<'_>) -> bool {
-        let key = format!(
-            "recruit_upgrade_{}",
-            self.profession(operator).to_ascii_lowercase()
-        );
+        let key = format!("recruit_upgrade_{}", operator.profession.to_ascii_lowercase());
         operator.rarity >= 3
             && self.buffs.iter().any(|buff| {
                 buff["key"] == "dynamic_update"
@@ -486,8 +479,6 @@ pub(super) fn select(
     if !upgrading && (hired.get(&key).is_some() || characters(hired).contains_key(char_id)) {
         return Err(RuleError::bad_request("该干员已在探险队伍中"));
     }
-    let profession = package.enum_name(PROFESSION_ENUM, operator.profession);
-    let rarity = operator.rarity.to_string();
     let rules = Rules::new(run, package);
     let cost = if upgrade_ticket || (!upgrading && !matches!(origin, Origin::Owned)) {
         0
@@ -503,19 +494,17 @@ pub(super) fn select(
         )));
     }
 
+    inc(&mut status["populationCost"], cost);
+    if !upgrading {
+        inc(&mut run.current["record"]["recruitChars"], 1);
+        inc(&mut run.meta.counters["roster_rarity"][operator.rarity.to_string()], 1);
+        inc(&mut run.meta.counters["roster_profession"][operator.profession], 1);
+    }
     candidate
         .as_object_mut()
         .expect("候选干员是对象")
         .remove("population");
-    inc(&mut status["populationCost"], cost);
     run.current["chars"][&key] = candidate.clone();
-    if !upgrading {
-        inc(&mut run.current["record"]["recruitChars"], 1);
-        inc(&mut run.meta.counters["roster_rarity"][&rarity], 1);
-        if let Some(profession) = profession {
-            inc(&mut run.meta.counters["roster_profession"][profession], 1);
-        }
-    }
     if run.meta.counters["initial_ticket"][ticket_index] != true {
         let counter = if upgrading {
             "upgrade_char"

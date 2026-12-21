@@ -1115,7 +1115,7 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
                     .to_string(),
                 activity_type: value
                     .i64("Type")
-                    .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
+                    .and_then(|ty| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty))
                     .unwrap_or("")
                     .to_string(),
             });

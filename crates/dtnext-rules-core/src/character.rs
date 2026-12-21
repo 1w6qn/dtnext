@@ -38,39 +38,25 @@ pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
     }
 }
 
-pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 /// 信赖上限缺省值（官方 `FavorTable.maxFavor`）。
 pub const DEFAULT_MAX_FAVOR: i64 = 25570;
 
-/// 原生干员、形态及保全战术装备记录的是单一职业位，不能直接查合并表中的类别序号。
 pub fn profession_from_mask(package: &Package, value: i64) -> Option<&str> {
-    let mask = u64::try_from(value).ok().filter(|mask| mask.is_power_of_two())?;
-    package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
-}
-
-pub fn assist_char_profession(package: &Package, char_id: &str) -> Option<String> {
-    let record = package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .or_else(|| package.record(CHAR_PATCH_TABLE, "PatchChars", char_id))?;
-    profession_from_mask(package, record.i64("Profession")?).map(str::to_owned)
-}
-
-/// 自定义 JSON 的基础干员用类别序号，原生记录用单一职业位。
-pub fn record_profession<'a>(package: &'a Package, record: &dtnext_data::Record<'_>) -> Option<&'a str> {
-    let value = record.i64("Profession")?;
-    if record.pos() == 0 {
-        package.enum_name(PROFESSION_ENUM, value)
-    } else {
-        profession_from_mask(package, value)
+    if !u64::try_from(value).ok()?.is_power_of_two() {
+        return None;
     }
+    package.enum_name(dtnext_data::enums::PROFESSION_CATEGORY, value)
+}
+
+pub fn record_profession<'a>(package: &'a Package, record: &dtnext_data::Record<'_>) -> Option<&'a str> {
+    profession_from_mask(package, record.i64("Profession")?)
 }
 
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
-    if let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) {
-        return record_profession(package, &record).map(str::to_owned);
-    }
-    let patch = package.record(CHAR_PATCH_TABLE, "PatchChars", char_id)?;
-    profession_from_mask(package, patch.i64("Profession")?).map(str::to_owned)
+    let record = package
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        .or_else(|| package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id))?;
+    record_profession(package, &record).map(str::to_owned)
 }
 
 pub fn load_max_favor(package: &Package) -> i64 {

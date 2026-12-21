@@ -64,10 +64,7 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         // Never qualify an exclusively multiplayer objective using this seed.
         let solo = compatible.split(';').any(|id| {
             modes.get(id).is_some_and(|row| {
-                let kind = &row["modeType"];
-                let name = kind.as_str().or_else(|| {
-                    package.enum_name("enum__Torappu_ActAutoChessModeType", kind.as_i64()?)
-                });
+                let name = package.enum_text(dtnext_data::enums::AUTOCHESS_MODE, &row["modeType"]);
                 name == Some("SINGLE")
                     && state.get(&["autochessPerm", "seasons", activity, "mode", id, "open"])
                         == Some(Value::Bool(true))

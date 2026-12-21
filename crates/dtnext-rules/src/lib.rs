@@ -1,7 +1,7 @@
 pub use dtnext_rules_core::{
     calendar,
     character::{
-        assist_char_profession, char_profession, load_max_favor, CharCostItem, DEFAULT_MAX_FAVOR,
+        char_profession, record_profession, load_max_favor, CharCostItem, DEFAULT_MAX_FAVOR,
     },
     ext::{self, ext_get, ext_object_keys, ext_remove, ext_set, EXT},
     random::{RandomSource as WorkshopRng, SeededRng},
@@ -124,7 +124,7 @@ pub use checkin::{check_in, long_term_check_in_reward, team_collection_reward, C
 pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
 pub use home::{
     background_known, char_known, npc_audio_change_lan, set_background, set_home_theme,
-    set_low_power, theme_known, NpcAudioOutcome, VOICE_LANGS,
+    set_low_power, theme_known, NpcAudioOutcome,
 };
 pub use settings::{
     change_bgm, char_inst_exists, set_building_assist, AssistReject, ChangeBgmOutcome,
@@ -284,7 +284,7 @@ pub use depot::{
     VoucherInfo, VoucherItem, VoucherRng, VoucherTable,
 };
 pub use gacha::{
-    choose_pool_up, pool_detail, rule_container, GachaTables, PoolInfo, GACHA_TABLE,
+    choose_pool_up, pool_detail, GachaTables, PoolInfo, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards};
 pub use dtnext_rules_core::item::{ap_regeneration_summary, refresh_ap_clock};

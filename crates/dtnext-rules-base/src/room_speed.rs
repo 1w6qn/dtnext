@@ -481,9 +481,9 @@ fn training_target(
     let record = package
         .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &char_id)
         .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id));
-    let profession = crate::specialization::char_profession(
-        package, &char_id, crate::building_skills::SKILL_DATA_FIXES.enabled(state),
-    );
+    let profession = record
+        .and_then(|row| dtnext_rules_core::character::record_profession(package, &row))
+        .map(str::to_owned);
     let branch = record
         .and_then(|record| record.str("SubProfessionId"))
         .and_then(|id| sub_profession_name(package, id));

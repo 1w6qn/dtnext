@@ -30,7 +30,7 @@ pub(crate) fn from_package(package: &Package) -> Catalog {
     };
     let mut activities = collect(package, "activity_table", "BasicInfo", |id, row| {
         let kind = row.i64("Type")
-            .map(|code| enum_name(code, "enum__Torappu_ActivityType"))
+            .map(|code| enum_name(code, dtnext_data::enums::ACTIVITY_TYPE))
             .unwrap_or_default();
         let mut activity = entry(id, row.str("Name"), kind);
         activity.starts_at = positive_time(&row, "StartTime");
@@ -41,7 +41,7 @@ pub(crate) fn from_package(package: &Package) -> Catalog {
     let mut pools = collect(package, "gacha_table", "GachaPoolClient", |id, row| {
         let kind = match row.i64("GachaRuleType") {
             None | Some(0) => "NORMAL".to_owned(),
-            Some(code) => enum_name(code, "enum__Torappu_GachaRuleType"),
+            Some(code) => enum_name(code, dtnext_data::enums::GACHA_RULE_TYPE),
         };
         let mut pool = entry(id, row.str("GachaPoolName"), kind);
         pool.starts_at = positive_time(&row, "OpenTime");
@@ -56,7 +56,7 @@ pub(crate) fn from_package(package: &Package) -> Catalog {
     }
     let mut items = collect(package, "item_table", "Items", |id, row| {
         let kind = row.i64("ItemType")
-            .map(|code| enum_name(code, "enum__Torappu_ItemType"))
+            .map(|code| enum_name(code, dtnext_data::enums::ITEM_TYPE))
             .unwrap_or_default();
         entry(id, row.str("Name"), kind)
     });

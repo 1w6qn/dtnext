@@ -20,7 +20,7 @@ pub const LOCAL_QUEST_ASSIST_PREFIX: &str = "dtnext-quest-assist:";
 pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssistCatalog {
     use dtnext_rules_core::character::{
         CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE,
-        assist_char_profession, initial_template_profile,
+        char_profession, initial_template_profile,
     };
     use dtnext_rules_core::tables::RARITY_ENUM;
     use serde_json::{Map, Value, json};
@@ -43,7 +43,7 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         }
         let Some(level) = definition.list("Phases").and_then(|phases| phases.table(1))
             .and_then(|phase| phase.i64("MaxLevel")).filter(|&level| level > 0) else { continue; };
-        let Some(profession) = assist_char_profession(package, &id) else { continue; };
+        let Some(profession) = char_profession(package, &id) else { continue; };
         let grade = Map::from_iter([("evolvePhase".to_owned(), json!(1)), ("level".to_owned(), json!(level))]);
         let Some(build) = initial_template_profile(package, &grade, &id, &id) else { continue; };
         let Some(index) = build.get("defaultSkillIndex").and_then(Value::as_i64)

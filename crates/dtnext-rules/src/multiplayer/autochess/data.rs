@@ -10,8 +10,8 @@ pub const ACTIVITY_ID: &str = "act3autochess";
 pub const VERSION_ID: &str = "V3_1";
 pub(super) const REGULATION_EXPANSION_ID: &str = "V3_1_1";
 const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
-pub(super) const MODE_TYPE_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
-const MODE_DIFFICULTY_ENUM: &str = "enum__Torappu_ActAutoChessModeDifficultyType";
+pub(super) const MODE_TYPE_ENUM: &str = dtnext_data::enums::AUTOCHESS_MODE;
+const MODE_DIFFICULTY_ENUM: &str = dtnext_data::enums::AUTOCHESS_DIFFICULTY;
 
 pub(super) fn is_regulation_version(version_id: &str) -> bool {
     matches!(version_id, VERSION_ID | REGULATION_EXPANSION_ID)
@@ -234,9 +234,8 @@ impl AutoChessData {
     pub(super) fn regulation_open(&self, package: &Package, now: i64) -> bool {
         let Some((ACTIVITY_ID, version)) = self.active_version(now) else { return false };
         let period = &self.versions[version]["periodType"];
-        is_regulation_version(version) && period.as_str().or_else(|| {
-            package.enum_name("enum__Torappu_AutoChessPeriodType", period.as_i64()?)
-        }) == Some("SEASON")
+        is_regulation_version(version)
+            && package.enum_text(dtnext_data::enums::AUTOCHESS_PERIOD, period) == Some("SEASON")
     }
 
     pub fn active_version(&self, now: i64) -> Option<(&str, &str)> {
@@ -412,9 +411,10 @@ fn legacy_enum_name<'a>(
     package: Option<&'a Package>,
     enum_id: &str,
 ) -> Option<&'a str> {
-    value
-        .as_str()
-        .or_else(|| package?.enum_name(enum_id, value.as_i64()?))
+    match package {
+        Some(package) => package.enum_text(enum_id, value),
+        None => value.as_str(),
+    }
 }
 
 fn record_value(package: &Package, record: Record<'_>, depth: usize) -> Option<Value> {

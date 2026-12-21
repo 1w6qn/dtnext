@@ -142,41 +142,17 @@ pub fn active_buffs_with_slot_selection(
 fn buff_room_type(record: &dtnext_data::Record<'_>) -> Option<i64> {
     record
         .i64("RoomType")
-        .or_else(|| record.str("RoomType").and_then(room_flag_of))
+        .or_else(|| record.str("RoomType").and_then(crate::construction::room_type_flag))
 }
 
 fn room_type_matches(flags: i64, room_type: &str) -> bool {
     if flags <= 0 {
         return true;
     }
-    let Some(flag) = room_flag_of(room_type) else {
+    let Some(flag) = crate::construction::room_type_flag(room_type) else {
         return false;
     };
     flags == flag || flags & flag != 0
-}
-
-const ROOM_TYPES: &[(i64, &str)] = &[
-    (1, "CONTROL"),
-    (2, "POWER"),
-    (4, "MANUFACTURE"),
-    (8, "SHOP"),
-    (16, "DORMITORY"),
-    (32, "MEETING"),
-    (64, "HIRE"),
-    (128, "ELEVATOR"),
-    (256, "CORRIDOR"),
-    (512, "TRADING"),
-    (1024, "WORKSHOP"),
-    (2048, "TRAINING"),
-    (4096, "PRIVATE"),
-    (8192, "RECYCLE"),
-];
-
-pub fn room_flag_of(room_type: &str) -> Option<i64> {
-    ROOM_TYPES
-        .iter()
-        .find(|(_, name)| *name == room_type)
-        .map(|(flag, _)| *flag)
 }
 
 pub fn buff_group_key(buff_id: &str) -> &str {

@@ -22,7 +22,6 @@ use crate::RuleError;
 use dtnext_rules_core::squad;
 
 const TYPE: &str = "ACT_DP";
-const ACTIVITY_TYPE: i64 = 66;
 pub const MAIN_ENTRY: &str = "main_01-10";
 const PENDING: &[&str] = &["actDp", "pending"];
 const RECEIPT: &[&str] = &["actDp", "receipt"];
@@ -82,10 +81,7 @@ pub struct Claim {
 }
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
-    package
-        .record(TABLE, "BasicInfo", id)
-        .and_then(|row| row.i64("Type"))
-        == Some(ACTIVITY_TYPE)
+    crate::activities::shared::tables::verified_basic(package, id, TYPE).is_some()
 }
 
 fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
@@ -95,11 +91,8 @@ fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
         .and_then(|activity| activity.list("ActVasebreakerData"));
     rows(details).filter_map(|row| {
         let id = row.str("Key")?;
-        let basic = package.record(TABLE, "BasicInfo", id)?;
+        let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
         let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
-        if basic.i64("Type") != Some(ACTIVITY_TYPE) {
-            return None;
-        }
         Some(Activity {
             id,
             detail: row.table("Value")?,

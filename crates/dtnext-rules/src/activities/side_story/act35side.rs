@@ -92,7 +92,7 @@ impl RunState {
 pub fn is_activity(package: &Package, id: &str) -> bool {
     package
         .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
-        .and_then(|row| package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?))
+        .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
         == Some(ACTIVITY_TYPE)
 }
 

@@ -169,11 +169,8 @@ fn lineup_condition(pkg: &Package, current: &Value, player: &Value, squad: &Valu
     };
     !super::super::jiyuan_mechanics::squad_members(squad).iter().any(|id| {
         let member = &current["troop"]["chars"][id];
-        member["currentTmpl"].as_str()
-            .and_then(|form| pkg.record(dtnext_rules_core::character::CHAR_PATCH_TABLE, "PatchChars", form))
-            .or_else(|| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, member["charId"].as_str()?))
-            .and_then(|row| row.i64("Profession"))
-            .and_then(|value| pkg.enum_name("enum__Torappu_ProfessionCategory", value))
+        common::member_profession(pkg, member)
+            .as_deref()
             .is_some_and(|profession| excluded.contains(&profession))
     })
 }

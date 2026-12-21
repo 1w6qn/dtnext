@@ -24,7 +24,7 @@ const EP12_DEBUT_START: i64 = 1_680_768_000;
 
 fn basic(package: &Package) -> Option<Record<'_>> {
     let row = package.record(ACTIVITY_TABLE, "BasicInfo", ID)?;
-    let kind = package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)?;
+    let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)?;
     (kind == KIND).then_some(row)
 }
 

@@ -713,14 +713,7 @@ fn enum_name<'a>(
     value: Option<&'a Value>,
     name: &str,
 ) -> Result<&'a str, RuleError> {
-    value
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .or_else(|| {
-            value
-                .and_then(Value::as_i64)
-                .and_then(|value| package.enum_name(name, value))
-        })
+    value.and_then(|v| package.enum_text(name, v))
         .ok_or_else(|| RuleError::internal("卫戍商店枚举配置缺失或未知"))
 }
 

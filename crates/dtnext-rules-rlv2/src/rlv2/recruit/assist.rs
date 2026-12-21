@@ -38,7 +38,7 @@ pub fn get_ticket_assist_list(
     let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
         return Ok(());
     };
-    if !ticket_allows_profession(&info, profession) {
+    if !ticket_professions(pkg, &info).contains(&profession) {
         return Ok(());
     }
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
@@ -109,8 +109,7 @@ pub fn get_ticket_assist_list(
             };
             let projected;
             let source = if revision >= 3 && char_id == AMIYA {
-                let Some(mask) = profession_id(profession).map(|id| 1_i64 << id) else { continue; };
-                let Some(form) = amiya_ticket_form(source, base_matches, &alternative_professions, |value| value & mask != 0)
+                let Some(form) = amiya_ticket_form(source, base_matches, &alternative_professions, &[profession])
                     else { continue; };
                 if source["currentTmpl"].as_str().unwrap_or(AMIYA) == form {
                     source
@@ -332,7 +331,7 @@ fn recruit_assist_char_inner(
     let Some(info) = recruit_ticket_info(&detail, ticket_id) else {
         return Ok(RecruitOutcome::empty());
     };
-    if !ticket_allows_profession(&info, profession) {
+    if !ticket_professions(pkg, &info).contains(&profession) {
         return Ok(RecruitOutcome::empty());
     }
     let Some(cached) = ["starFriendAssistList", "assistList"]
@@ -456,7 +455,7 @@ fn recruit_assist_char_inner(
             state,
             pkg,
             &mut player,
-            assist_char_id,
+            &result,
             cost,
             false,
             true,
@@ -464,7 +463,7 @@ fn recruit_assist_char_inner(
         );
     }
     if !upgrade {
-        crate::rlv2::caerula_modes::recruit(pkg, &current, &mut player, assist_char_id);
+        crate::rlv2::caerula_modes::recruit(pkg, &current, &mut player, &result);
     }
     if theme == "rogue_2" {
         crate::rlv2::caerula_commission::recruited(&mut player, upgrade);

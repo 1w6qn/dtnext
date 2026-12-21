@@ -70,7 +70,7 @@ const CHAPTERS: [Chapter; 3] = [
 
 fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     let record = package.record(TABLE, "BasicInfo", id)?;
-    (package.enum_name("enum__Torappu_ActivityType", record.i64("Type")?) == Some(TYPE))
+    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, record.i64("Type")?) == Some(TYPE))
         .then_some(record)
 }
 

@@ -10,21 +10,6 @@ use crate::RuleError;
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
-pub const VOICE_LANGS: &[&str] = &[
-    "NONE",
-    "JP",
-    "CN_MANDARIN",
-    "EN",
-    "KR",
-    "CN_TOPOLECT",
-    "LINKAGE",
-    "ITA",
-    "GER",
-    "RUS",
-    "FRE",
-    "SPA",
-];
-
 fn home_background_data(package: &Package) -> Option<Record<'_>> {
     package
         .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)?
@@ -231,7 +216,7 @@ pub(crate) fn npc_voice_available(package: &Package, npc_id: &str, voice_lan: &s
             entry.table("Value").is_some()
                 && entry
                     .i64("Key")
-                    .and_then(|key| package.enum_name("enum__Torappu_VoiceLangType", key))
+                    .and_then(|key| package.enum_name(dtnext_data::enums::VOICE_LANG, key))
                     == Some(voice_lan)
         })
     })
@@ -244,19 +229,16 @@ pub fn npc_audio_change_lan(
     char_id: &str,
     voice_lan: &str,
 ) -> Result<NpcAudioOutcome, RuleError> {
-    let known = package
-        .map(|pkg| npc_audio_known(pkg, char_id))
-        .unwrap_or(false);
-    if !known {
+    let Some(package) = package.filter(|pkg| npc_audio_known(pkg, char_id)) else {
         return Ok(NpcAudioOutcome {
             changed: false,
             result: 1,
         });
-    }
-    if !VOICE_LANGS.contains(&voice_lan) {
+    };
+    if package.enum_value(dtnext_data::enums::VOICE_LANG, voice_lan).is_none() {
         return Err(RuleError::bad_request(format!("非法语种：{voice_lan}")));
     }
-    if !package.is_some_and(|pkg| npc_voice_available(pkg, char_id, voice_lan)) {
+    if !npc_voice_available(package, char_id, voice_lan) {
         return Ok(NpcAudioOutcome {
             changed: false,
             result: 1,

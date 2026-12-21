@@ -8,7 +8,7 @@ use crate::RuleError;
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-const CLASSIFY_TYPE_ENUM: &str = "enum__Torappu_ItemClassifyType";
+const CLASSIFY_TYPE_ENUM: &str = dtnext_data::enums::ITEM_CLASSIFY_TYPE;
 const MAX_COUNT: i64 = i32::MAX as i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

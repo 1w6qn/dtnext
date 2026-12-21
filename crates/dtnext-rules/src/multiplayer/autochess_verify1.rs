@@ -47,7 +47,7 @@ impl Catalog {
 
     fn window(&self, package: &Package) -> Option<(i64, i64, i64)> {
         if let Some(row) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID) {
-            if package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?) != Some(FAMILY) {
+            if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?) != Some(FAMILY) {
                 return None;
             }
             let start = row.i64("StartTime")?;

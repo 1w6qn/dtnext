@@ -31,19 +31,7 @@ fn operator_details(package: &dtnext_data::Package) -> BTreeMap<String, Value> {
             let Some(row) = package.record(table, container, &id) else {
                 continue;
             };
-            // CharacterData in shipped PC packages stores one ProfessionID bit,
-            // including base characters (e.g. CASTER is 1 << 5, not category 6).
-            let profession = row
-                .i64("Profession")
-                .filter(|mask| *mask > 0 && mask.count_ones() == 1)
-                .and_then(|mask| {
-                    package.enum_name(
-                        "enum__Torappu_ProfessionID",
-                        i64::from(mask.trailing_zeros()),
-                    )
-                })
-                .map(str::to_owned)
-                .or_else(|| dtnext_rules::char_profession(package, &id));
+            let profession = dtnext_rules::record_profession(package, &row);
             let branch = row.str("SubProfessionId").filter(|id| !id.is_empty());
             let branch_name = branch.and_then(|branch| {
                 package

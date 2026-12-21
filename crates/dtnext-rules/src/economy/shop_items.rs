@@ -282,9 +282,7 @@ fn plan_reward(
         }
         return Ok(());
     }
-    let expiry = if dtnext_rules_core::item::is_consumable_type(&reward.item_type)
-        || reward.item_type == "LINKAGE_TKT_GACHA"
-    {
+    let expiry = if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
         let package = package.ok_or_else(|| RuleError::internal("商店消耗品奖励需要内容包"))?;
         Some(consumable_expiry(package, voucher, reward, gift)?)
     } else {

@@ -1,7 +1,7 @@
 use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development, scrap, RLV2_DETAILS, RLV2_TABLE};
 use common::increment;
 use crate::ext::{ext_get, ext_get_i64, ext_set};
-use dtnext_rules_core::{character::{CHARACTER_TABLE, CHARS_CONTAINER}, RuleError};
+use dtnext_rules_core::RuleError;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -483,24 +483,14 @@ pub(crate) fn settle(
             15,
             false,
         );
-        for (band, mask) in [
-            ("rogue_3_band_5", 513),
-            ("rogue_3_band_6", 20),
-            ("rogue_3_band_7", 10),
-            ("rogue_3_band_8", 96),
-        ] {
-            let count = chars
-                .into_iter()
-                .flat_map(|chars| chars.values())
-                .filter(|op| {
-                    op["charId"]
-                        .as_str()
-                        .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
-                        .and_then(|row| row.i64("Profession"))
-                        .is_some_and(|profession| profession & mask != 0)
-                })
-                .count() as i64;
-            progress_band(outer, band, count, 5, false);
+        let professions: Vec<_> = chars
+            .into_iter()
+            .flat_map(|chars| chars.values())
+            .filter_map(|op| common::member_profession(pkg, op))
+            .collect();
+        for (id, pair) in (5..).zip(common::TACTICAL_PROFESSIONS) {
+            let count = common::count_professions(&professions, pair);
+            progress_band(outer, &format!("rogue_3_band_{id}"), count, 5, false);
         }
     }
     project_grades(outer, &detail, true, now);

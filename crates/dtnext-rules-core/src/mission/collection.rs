@@ -28,7 +28,7 @@ pub struct Edition {
 impl Edition {
     fn load(pkg: &Package, id: &str, detail: Record<'_>) -> Option<Self> {
         let basic = pkg.record(ACTIVITY_TABLE, "BasicInfo", id)?;
-        if pkg.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?) != Some(FAMILY) {
+        if pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(FAMILY) {
             return None;
         }
         let start = basic.i64("StartTime")?;

@@ -99,7 +99,7 @@ pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'
 
 pub(super) fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     let row = package.record(TABLE, "BasicInfo", id)?;
-    (package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? == TYPE).then_some(row)
+    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)? == TYPE).then_some(row)
 }
 
 pub(super) fn load<'a>(package: &'a Package, id: &str) -> Option<Activity<'a>> {

@@ -89,7 +89,7 @@ pub fn unlock_activity_stages<'a>(
     Ok(unlocked)
 }
 
-pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
+pub const UNLOCK_RANK_ENUM: &str = dtnext_data::enums::PLAYER_BATTLE_RANK;
 
 /// PlayerBattleRank 与关卡 state 同尺度，PRTS 的 1-2 前置为二星通关 1-1，对应 PASS(2)。
 pub(crate) fn required_state(package: &Package, complete_state: i64) -> Option<i64> {

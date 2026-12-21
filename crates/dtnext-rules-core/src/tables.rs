@@ -1,6 +1,6 @@
 pub const ACTIVITY_TABLE: &str = "activity_table";
 pub const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
-pub const ACTIVITY_ENUM: &str = "enum__Torappu_ActivityType";
+pub use dtnext_data::enums::ACTIVITY_TYPE as ACTIVITY_ENUM;
 pub const ACTIVITY_BASIC_INFO: &str = "BasicInfo";
 pub const RLV2_TABLE: &str = "roguelike_topic_table";
 pub const TOWER_TABLE: &str = "climb_tower_table";

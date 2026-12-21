@@ -16,7 +16,7 @@ pub struct Schedule {
 pub fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let row = package.record(TABLE, "BasicInfo", id)?;
     let (start, end, reward_end) = super::window::validated_times(row)?;
-    (package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? == TYPE)
+    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)? == TYPE)
         .then_some(Schedule {
             start,
             end,

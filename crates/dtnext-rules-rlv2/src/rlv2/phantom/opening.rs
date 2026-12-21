@@ -667,7 +667,7 @@ pub(in crate::rlv2) fn recruit(
     state: &mut PlayerState,
     pkg: &Package,
     player: &mut Value,
-    char_id: &str,
+    member: &Value,
     cost: i64,
     upgraded: bool,
     assist: bool,
@@ -689,21 +689,8 @@ pub(in crate::rlv2) fn recruit(
         if temporary {
             run_counter_add(state, &["tempRecruits"], 1);
         }
-        if let Some(profession) = pkg
-            .record(
-                dtnext_rules_core::character::CHARACTER_TABLE,
-                dtnext_rules_core::character::CHARS_CONTAINER,
-                char_id,
-            )
-            .and_then(|row| {
-                let mask = row.i64("Profession")?;
-                pkg.enum_name(
-                    "enum__Torappu_ProfessionID",
-                    i64::from(mask.trailing_zeros()),
-                )
-            })
-        {
-            run_counter_add(state, &["recruitedProfessions", profession], 1);
+        if let Some(profession) = common::member_profession(pkg, member) {
+            run_counter_add(state, &["recruitedProfessions", &profession], 1);
         }
     }
     refresh_mission(state, pkg, player);

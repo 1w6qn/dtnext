@@ -211,10 +211,8 @@ fn json_reward(package: &Package, item: &Value) -> Result<RewardBundle, RuleErro
         .as_i64()
         .filter(|count| *count > 0)
         .ok_or_else(|| RuleError::internal(format!("动态活动奖励数量无效：{id}")))?;
-    let item_type = item["type"]
-        .as_str()
-        .or_else(|| package.enum_name(ITEM_ENUM, item["type"].as_i64()?))
-        .filter(|name| !name.is_empty() && *name != "NONE")
+    let item_type = package.enum_text(ITEM_ENUM, &item["type"])
+        .filter(|name| *name != "NONE")
         .ok_or_else(|| RuleError::internal(format!("动态活动奖励类型无效：{id}")))?;
     Ok(RewardBundle::new(id, count, item_type))
 }
@@ -565,11 +563,7 @@ fn checkin_access_claim(
 }
 
 fn activity_row_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&'a str> {
-    let value = row.i64("Type")?;
-    // 2.7.91 的特别招募已下发活动编号，旧内容包的枚举索引仍缺该名称。
-    package
-        .enum_name(ACTIVITY_ENUM, value)
-        .or((value == 67).then_some("REWARD_ONLY"))
+    package.enum_name(ACTIVITY_ENUM, row.i64("Type")?)
 }
 
 pub fn needs_status_refresh(

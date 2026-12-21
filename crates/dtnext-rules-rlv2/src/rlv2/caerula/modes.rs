@@ -386,21 +386,10 @@ pub(in crate::rlv2) fn progress(
     player["innerMission"][0]["progress"][0] = json!(after);
 }
 
-fn profession<'a>(pkg: &'a Package, char_id: &str) -> Option<&'a str> {
-    let value = pkg
-        .record(
-            dtnext_rules_core::character::CHARACTER_TABLE,
-            dtnext_rules_core::character::CHARS_CONTAINER,
-            char_id,
-        )?
-        .i64("Profession")?;
-    pkg.enum_name("enum__Torappu_ProfessionCategory", value)
-}
-
-pub(in crate::rlv2) fn recruit(pkg: &Package, current: &Value, player: &mut Value, char_id: &str) {
+pub(in crate::rlv2) fn recruit(pkg: &Package, current: &Value, player: &mut Value, member: &Value) {
     if investigation(current) == Some(2) {
-        if let Some(profession) = profession(pkg, char_id) {
-            progress(pkg, current, player, "CHAR_RECRUIT", profession, 1);
+        if let Some(profession) = common::member_profession(pkg, member) {
+            progress(pkg, current, player, "CHAR_RECRUIT", &profession, 1);
         }
     }
 }
@@ -447,9 +436,8 @@ pub(in crate::rlv2) fn finish_investigation(
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter_map(|id| current["troop"]["chars"][id]["charId"].as_str())
-        .filter_map(|id| profession(pkg, id))
-        .filter(|&role| Some(role) == params.str(2))
+        .filter_map(|id| common::member_profession(pkg, &current["troop"]["chars"][id]))
+        .filter(|role| Some(role.as_str()) == params.str(2))
         .count();
     if actual >= required {
         progress(pkg, current, player, "ENDING_PROFESSION_PASS", ending, 1);

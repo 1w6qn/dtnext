@@ -9,7 +9,7 @@ use dtnext_state::PlayerState;
 use super::skill_text::{character_name, room_has_name, term_member_names};
 use crate::RuleError;
 pub use crate::building_skills::{
-    active_buffs, buff_group_key, room_flag_of, ActiveBuff,
+    active_buffs, buff_group_key, ActiveBuff,
 };
 pub use crate::building_skills::active_buffs_with_slot_selection;
 use crate::building_skills::{BUFFS_CONTAINER, BUILDING_TABLE};

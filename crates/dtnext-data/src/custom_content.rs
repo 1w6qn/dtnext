@@ -52,7 +52,7 @@ impl CustomContent {
             "自定义内容超过 8 MiB"
         );
         let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-        let manifest: Manifest = dtnext_json::from_slice(json).context("解析自定义内容 JSON")?;
+        let mut manifest: Manifest = dtnext_json::from_slice(json).context("解析自定义内容 JSON")?;
         ensure!(
             manifest.version == 1,
             "不支持的自定义内容版本 {}",
@@ -66,8 +66,15 @@ impl CustomContent {
         );
         ensure!(!manifest.records.is_empty(), "自定义内容没有记录");
         let mut tables = BTreeMap::<String, BTreeMap<String, Rows>>::new();
-        for (index, entry) in manifest.records.iter().enumerate() {
+        for (index, entry) in manifest.records.iter_mut().enumerate() {
             let label = || format!("{}.{}[{}]", entry.table, entry.container, entry.id);
+            if (entry.table.as_str(), entry.container.as_str()) == CHARACTER {
+                if let Some(value) = entry.fields.get_mut("Profession") {
+                    *value = crate::enums::custom_profession(value)
+                        .with_context(|| format!("{}: 无效的职业序号或名称 {value}", label()))?
+                        .into();
+                }
+            }
             Self::validate_entry(package, entry).with_context(label)?;
             let rows = tables
                 .entry(entry.table.clone())
@@ -299,7 +306,7 @@ fn validate_character_rewards(package: &Package, row: Record<'_>, field: &str) -
     for item in list_rows(row, field) {
         if item
             .i64("Type")
-            .and_then(|value| package.enum_name("enum__Torappu_ItemType", value))
+            .and_then(|value| package.enum_name(crate::enums::ITEM_TYPE, value))
             == Some("CHAR")
         {
             require_reference(package, CHARACTER, item, "Id").with_context(|| field.to_owned())?;

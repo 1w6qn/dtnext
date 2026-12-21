@@ -88,19 +88,19 @@ fn parse_recruitable(detail: &str) -> BTreeMap<String, i64> {
     out
 }
 
-/// 内容包可省略枚举字典；ProfessionCategory 位标志仍是客户端固定协议。
+// 招募标签独立编号，旧内容包可以不带职业字典。
 fn profession_tag(mask: i64) -> Option<i64> {
-    match mask {
-        1 => Some(1),   // WARRIOR
-        2 => Some(2),   // SNIPER
-        4 => Some(3),   // TANK
-        8 => Some(4),   // MEDIC
-        16 => Some(5),  // SUPPORT
-        32 => Some(6),  // CASTER
-        64 => Some(7),  // SPECIAL
-        512 => Some(8), // PIONEER
-        _ => None,
-    }
+    Some(match dtnext_data::enums::profession_name(mask)? {
+        "WARRIOR" => 1,
+        "SNIPER" => 2,
+        "TANK" => 3,
+        "MEDIC" => 4,
+        "SUPPORT" => 5,
+        "CASTER" => 6,
+        "SPECIAL" => 7,
+        "PIONEER" => 8,
+        _ => return None,
+    })
 }
 
 fn load(package: &Package) -> Result<RecruitData, RuleError> {

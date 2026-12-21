@@ -38,7 +38,7 @@ impl<'a> Activity<'a> {
         let start = basic.i64("StartTime")?;
         let end = basic.i64("EndTime")?;
         let reward_end = basic.i64("RewardEndTime")?;
-        let kind = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
+        let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
         if kind != "INTERLOCK" || start <= 0 || start > end || end > reward_end {
             return None;
         }

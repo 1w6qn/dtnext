@@ -46,7 +46,7 @@ struct Content<'a> {
 impl<'a> Content<'a> {
     fn load(package: &'a Package) -> Option<Self> {
         let basic = package.record(TABLE, "BasicInfo", ID)?;
-        if package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?) != Some(TYPE) {
+        if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(TYPE) {
             return None;
         }
         let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;

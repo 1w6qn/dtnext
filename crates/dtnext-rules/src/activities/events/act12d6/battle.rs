@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::char_profession;
 use super::{dungeon, records, *};
 
 #[derive(Deserialize, Serialize)]
@@ -76,16 +76,8 @@ pub(super) fn start(
         if !operator.is_object() || !selected.insert(inst) {
             return Err(RuleError::bad_request("灰蕈迷境编队含未招募或重复的干员"));
         }
-        let profession = package
-            .record(
-                CHARACTER_TABLE,
-                CHARS_CONTAINER,
-                dungeon::text(&operator["charId"]),
-            )
-            .and_then(|row| row.i64("Profession"))
-            .and_then(|ty| package.enum_name("enum__Torappu_ProfessionID", ty));
-        if let Some(profession) = profession {
-            *professions.entry(profession.to_owned()).or_insert(0) += 1;
+        if let Some(profession) = char_profession(package, dungeon::text(&operator["charId"])) {
+            *professions.entry(profession).or_insert(0) += 1;
         }
     }
     if selected.is_empty()

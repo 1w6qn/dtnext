@@ -19,7 +19,7 @@ pub(super) struct Window {
 
 pub(super) fn window(package: &Package) -> Option<Window> {
     let activity = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
-    if package.enum_name("enum__Torappu_ActivityType", activity.i64("Type")?)? != FAMILY {
+    if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity.i64("Type")?)? != FAMILY {
         return None;
     }
     let start = activity.i64("StartTime")?;

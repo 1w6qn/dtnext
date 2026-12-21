@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_rules_core::activity::boss_rush::{fixed_team_chars, rewarding, season, TYPE as ACTIVITY};
-use dtnext_rules_core::character::CHAR_PATCH_TABLE;
+use dtnext_rules_core::character::{record_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
 
 use super::*;
@@ -210,7 +210,7 @@ fn extra_sum(stats: &Value, event: &str) -> i64 {
 
 fn character<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
     pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, id)
-        .or_else(|| pkg.record(CHAR_PATCH_TABLE, "PatchChars", id))
+        .or_else(|| pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id))
 }
 
 fn has_power(pkg: &Package, char_id: &str, wanted: &str) -> bool {
@@ -277,11 +277,7 @@ fn relic_condition(
 ) -> bool {
     let param = |index| param_at(meta, index);
     let number = |index| int_or(param(index), i64::MAX);
-    let profession = |id: &str| {
-        let row = character(pkg, id)?;
-        row.str("Profession")
-            .or_else(|| pkg.enum_name(PROFESSION_ENUM, row.i64("Profession")?))
-    };
+    let profession = |id: &str| record_profession(pkg, &character(pkg, id)?);
     let profession_matches = |id: &str, wanted: &str| {
         profession(id).is_some_and(|job| wanted.split('^').any(|candidate| candidate == job))
     };

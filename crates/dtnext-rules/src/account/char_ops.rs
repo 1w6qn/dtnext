@@ -515,8 +515,8 @@ pub fn boost_potential(
     Ok(CharOutcome::done(char_inst_id))
 }
 
-fn validate_voice_language(voice_lan: &str) -> Result<(), RuleError> {
-    if voice_lan == "NONE" || !crate::home::VOICE_LANGS.contains(&voice_lan) {
+fn validate_voice_language(package: &Package, voice_lan: &str) -> Result<(), RuleError> {
+    if voice_lan == "NONE" || package.enum_value(dtnext_data::enums::VOICE_LANG, voice_lan).is_none() {
         return Err(RuleError::bad_request(format!("非法语种：{voice_lan}")));
     }
     Ok(())
@@ -528,8 +528,8 @@ pub fn set_char_voice_lan(
     char_list: &[i64],
     voice_lan: &str,
 ) -> Result<CharOutcome, RuleError> {
-    validate_voice_language(voice_lan)?;
     let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验干员语音"))?;
+    validate_voice_language(package, voice_lan)?;
     for char_inst_id in char_list {
         let character = char_object(state, *char_inst_id)
             .ok_or_else(|| RuleError::bad_request(format!("干员实例不存在：{char_inst_id}")))?;
@@ -555,8 +555,8 @@ pub fn batch_set_char_voice_lan(
     package: Option<&Package>,
     voice_lan: &str,
 ) -> Result<CharOutcome, RuleError> {
-    validate_voice_language(voice_lan)?;
     let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验干员语音"))?;
+    validate_voice_language(package, voice_lan)?;
     let mut changed = false;
     let mut keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
     keys.sort();

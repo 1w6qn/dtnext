@@ -15,7 +15,7 @@ use super::{ORIGINAL, RERUN, TYPE};
 
 fn window(package: &Package, id: &str) -> Option<ActivityWindow> {
     let row = package.record(TABLE, "BasicInfo", id)?;
-    if package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? != TYPE {
+    if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)? != TYPE {
         return None;
     }
     ActivityWindow::from_fields(row)

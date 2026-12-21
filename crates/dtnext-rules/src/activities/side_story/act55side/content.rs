@@ -6,7 +6,6 @@ use dtnext_data::{List, Package, Record};
 use crate::RuleError;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT55SIDE";
-const ACTIVITY_TYPE_ID: i64 = 69;
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
 pub(super) struct Activity {
@@ -60,9 +59,7 @@ fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
 }
 
 pub(super) fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let row = package.record(TABLE, "BasicInfo", id)?;
-    // 2.7.91 发布包有活动内容，但 ActivityType 枚举仍缺少该成员。
-    (row.i64("Type")? == ACTIVITY_TYPE_ID).then_some(row)
+    crate::activities::shared::tables::verified_basic(package, id, ACTIVITY_TYPE)
 }
 
 pub(super) fn window(row: Record<'_>) -> Option<(i64, i64)> {

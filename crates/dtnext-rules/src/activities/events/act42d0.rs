@@ -44,7 +44,7 @@ fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
         let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
         (basic
             .i64("Type")
-            .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
+            .and_then(|ty| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty))
             == Some(TYPE))
             .then_some(Activity {
                 id,
@@ -82,7 +82,7 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
     activity_id.starts_with("act")
         && package
             .record(TABLE, "BasicInfo", activity_id)
-            .and_then(|row| package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?))
+            .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
             == Some(TYPE)
 }
 

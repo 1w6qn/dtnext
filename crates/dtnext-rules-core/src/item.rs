@@ -54,6 +54,7 @@ pub fn is_consumable_type(item_type: &str) -> bool {
             | "VOUCHER_MGACHA"
             | "LMTGS_COIN"
             | "LIMITED_TKT_GACHA_10"
+            | "LINKAGE_TKT_GACHA"
             | "LINKAGE_TKT_GACHA_10"
             | "VOUCHER_ELITE_II_4"
             | "VOUCHER_ELITE_II_5"

@@ -26,10 +26,10 @@ pub use stash::{stash_recruit_ticket, use_stashed_ticket};
 pub use assist::{get_ticket_assist_list, recruit_assist_char};
 use candidate::{
     AMIYA, amiya_ticket_form, band_recruit_effect, base_hope, candidate_effects,
-    difficulty_hope_delta, list_contains_i64, mark_candle_ticket, profession_id,
-    profession_mask, project_amiya_ticket_form, recruit_ticket_info, temporary_chance,
+    difficulty_hope_delta, list_contains_i64, mark_candle_ticket,
+    project_amiya_ticket_form, recruit_ticket_info, temporary_chance,
     temporary_pool, temporary_recruit_candidate, temporary_recruit_char,
-    ticket_allows_profession, ticket_allows_rarity, ticket_definition, value_round_i64,
+    ticket_allows_rarity, ticket_definition, ticket_professions, value_round_i64,
 };
 pub(super) use candidate::{
     build_recruit_candidate, owned_operator, project_capped_skills, project_direct_upgrade,
@@ -492,9 +492,7 @@ fn recruit_char_inner(
     current["inventory"] = inventory;
     let module_before = current["module"].clone();
     if !custom_only && !upgrade {
-        if let Some(id) = result["charId"].as_str() {
-            super::caerula_modes::recruit(pkg, &current, &mut player, id);
-        }
+        super::caerula_modes::recruit(pkg, &current, &mut player, &result);
     }
     if current["game"]["theme"].as_str() == Some("rogue_2") && !cure_only {
         super::caerula_commission::recruited(&mut player, upgrade);
@@ -516,7 +514,7 @@ fn recruit_char_inner(
     }
     if current["game"]["theme"] == "rogue_1" {
         super::phantom_opening::recruit(
-            state, pkg, &mut player, result["charId"].as_str().unwrap_or_default(), cost,
+            state, pkg, &mut player, &result, cost,
             upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD" | "THIRD_LOW")),
         );
     }

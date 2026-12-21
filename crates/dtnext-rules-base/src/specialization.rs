@@ -2,7 +2,7 @@
 //! 训练室按标量字段写入，避免整条记录成为不可按子路径更新的 Raw 叶子。
 
 use dtnext_rules_core::character::{
-    active_profile_ref, char_key, profession_from_mask, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    active_profile_ref, char_key, char_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use serde_json::{Map, Value};
 
@@ -19,20 +19,7 @@ pub(crate) use assistance::accrue_assistance;
 pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
 pub(crate) use wisdom::settle_assistance;
 
-pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, PROFESSION_ENUM};
-
-pub fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Option<String> {
-    let record = package
-        .record(CHAR_PATCH_TABLE, "PatchChars", char_id)
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
-    let value = record.i64("Profession").unwrap_or(0);
-    let name = if bit_mask {
-        profession_from_mask(package, value)
-    } else {
-        package.enum_name(PROFESSION_ENUM, value)
-    };
-    name.map(str::to_string)
-}
+pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
 pub const TRAINING_ROOM_TYPE: &str = "TRAINING";
@@ -853,9 +840,7 @@ pub fn upgrade_specialization(
     if target_level == 1 {
         if let Some(profession) = wisdom {
             let matches = match profession {
-                Some(wanted) => char_profession(
-                    package, char_id, crate::building_skills::SKILL_DATA_FIXES.enabled(state),
-                ).is_some_and(|own| own == wanted),
+                Some(wanted) => char_profession(package, char_id).is_some_and(|own| own == wanted),
                 None => true,
             };
             let full = if track_wisdom {

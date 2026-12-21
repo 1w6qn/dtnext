@@ -16,7 +16,7 @@ mod halfidle_claims;
 
 fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
     pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
-        .and_then(|activity| pkg.enum_name("enum__Torappu_ActivityType", activity.i64("Type")?))
+        .and_then(|activity| pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity.i64("Type")?))
         == Some("TYPE_ACT20SIDE")
 }
 

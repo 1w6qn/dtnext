@@ -114,7 +114,7 @@ pub(super) fn activities(
         let basic = package.record(TABLE, "BasicInfo", id)?;
         let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();
         if !(start..=reward_end).contains(&now)
-            || package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)? != ACTIVITY_TYPE
+            || package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)? != ACTIVITY_TYPE
         {
             return None;
         }

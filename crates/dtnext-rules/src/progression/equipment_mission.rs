@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{
-    CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, CHARACTER_TABLE, CHARS_CONTAINER as
-    CHARACTERS_CONTAINER, PROFESSION_ENUM,
+    char_profession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, CHAR_PATCH_TABLE,
+    PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
@@ -550,15 +550,8 @@ impl BattleCtx {
 fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)
-        .or_else(|| package.record(CHAR_PATCH_TABLE, "PatchChars", char_id))
+        .or_else(|| package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id))
         .and_then(|rec| rec.i64(field))
-}
-
-fn char_profession(package: &Package, char_id: &str) -> Option<String> {
-    let value = char_attr(package, char_id, "Profession")?;
-    package
-        .enum_name(PROFESSION_ENUM, value)
-        .map(str::to_string)
 }
 
 /// 星级（1..6）：内容包 `Rarity` 是 0 基枚举（TIER_1 = 0）。

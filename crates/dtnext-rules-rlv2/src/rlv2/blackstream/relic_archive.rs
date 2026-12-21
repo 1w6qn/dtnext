@@ -1,7 +1,7 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
 use dtnext_data::record::key_values;
 use super::progress::{self, EndingClear};
-use super::super::{RLV2_DETAILS, RLV2_TABLE, scrap};
+use super::super::{RLV2_DETAILS, RLV2_TABLE, common, scrap};
 use crate::RuleError;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
 use dtnext_data::{Package, Record};
@@ -563,19 +563,8 @@ pub(in crate::rlv2) fn record_battle(
             .flatten()
             .filter_map(Value::as_str)
         {
-            let profession = current["troop"]["chars"][inst]["charId"]
-                .as_str()
-                .and_then(|id| {
-                    pkg.record(
-                        dtnext_rules_core::character::CHARACTER_TABLE,
-                        dtnext_rules_core::character::CHARS_CONTAINER,
-                        id,
-                    )
-                })
-                .and_then(|record| record.i64("Profession"))
-                .and_then(|role| pkg.enum_name("enum__Torappu_ProfessionCategory", role));
-            if let Some(profession) = profession {
-                *counts.entry(profession.to_owned()).or_default() += 1;
+            if let Some(role) = common::member_profession(pkg, &current["troop"]["chars"][inst]) {
+                *counts.entry(role).or_default() += 1;
             }
         }
         for (role, value) in counts {

@@ -1,7 +1,6 @@
 //! 「月行水上」的塔罗牌盒、固定牌阵和日常占卜。
 
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
 
@@ -45,7 +44,6 @@ const REWARD_AVAILABLE: i64 = 1;
 const REWARD_CLAIMED: i64 = 2;
 
 const SAVE: [&str; 3] = ["activity", TYPE, ID];
-// 当前内容包的 ActivityType=65 解码为 ENUM，旧磁带钱包按已确认的存档路径更新。
 const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
 const SHOP_COIN: [&str; 3] = ["tshop", SHOP, "coin"];
 pub(crate) const WALLET: ActivityWallet<'static> = ActivityWallet {
@@ -130,7 +128,7 @@ pub struct Update {
 }
 
 pub fn compile(package: &Package) -> Option<Config> {
-    let basic = package.record(TABLE, "BasicInfo", ID)?;
+    let basic = crate::activities::shared::tables::verified_basic(package, ID, TYPE)?;
     let row = crate::activities::shared::tables::first_detail(package, "TypeAct54SideData", ID)?;
     let constants = row.table("ConstData")?;
     let entry = constants.str("DivinationUnlockStageId")?;

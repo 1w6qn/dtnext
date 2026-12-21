@@ -64,20 +64,24 @@ pub fn write_schema_json(
     out_path: &Path,
 ) -> Result<(usize, usize)> {
     let mut classes: BTreeMap<&str, &Vec<Field>> = BTreeMap::new();
-    let mut enums: BTreeMap<&str, &BTreeMap<String, i64>> = BTreeMap::new();
+    let mut enums = BTreeMap::new();
     for schema in schemas.values() {
         for (class, fields) in &schema.tables {
             classes.entry(class.as_str()).or_insert(fields);
         }
         for (name, members) in &schema.enums {
-            enums.entry(name.as_str()).or_insert(members);
+            enums.entry(name.as_str()).or_insert_with(|| {
+                let mut members = members.clone();
+                dtnext_data::enums::normalize(name, &mut members);
+                members
+            });
         }
     }
 
     #[derive(serde::Serialize)]
     struct SchemaDoc<'a> {
         classes: BTreeMap<&'a str, &'a Vec<Field>>,
-        enums: BTreeMap<&'a str, &'a BTreeMap<String, i64>>,
+        enums: BTreeMap<&'a str, BTreeMap<String, i64>>,
         version: u32,
     }
     let doc = SchemaDoc { classes, enums, version: 1 };

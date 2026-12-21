@@ -12,7 +12,7 @@ use super::super::{
 };
 use crate::RuleError;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
 use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
 use dtnext_rules_core::random::SeededRng;
 
@@ -98,8 +98,7 @@ fn applies_to_char(pkg: &Package, buff: &RelicBuff, char: &Record<'_>) -> bool {
             .str("SubProfessionId")
             .is_some_and(|id| text_contains(buff, "sub_profession", id));
     }
-    char.i64("Profession")
-        .and_then(|v| pkg.enum_name("enum__Torappu_ProfessionCategory", v))
+    record_profession(pkg, char)
         .is_some_and(|profession| text_contains(buff, "profession", profession))
 }
 

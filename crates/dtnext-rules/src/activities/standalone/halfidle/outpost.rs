@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
-use dtnext_rules_core::character::{PROFESSION_ENUM, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
+use dtnext_rules_core::character::{char_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, merge_activity_battle_stats, report_fields,
 };
@@ -375,12 +375,7 @@ fn actions(
         if !battle.forms.contains(character) {
             return None;
         }
-        dtnext_rules_core::character::char_profession(package, character).or_else(|| {
-            let record = package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, character)?;
-            package
-                .enum_name(PROFESSION_ENUM, record.i64("Profession")?)
-                .map(str::to_owned)
-        })
+        char_profession(package, character)
     };
     let mut skills = BTreeMap::<String, i64>::new();
     if let Some(rows) = stats["skillTrigStats"].as_array() {

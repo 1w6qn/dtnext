@@ -60,7 +60,7 @@ fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
     let id = version.str("VersionId")?;
     if !is_regulation_version(id)
         || package.enum_name(
-            "enum__Torappu_AutoChessPeriodType",
+            dtnext_data::enums::AUTOCHESS_PERIOD,
             version.i64("PeriodType").unwrap_or(0),
         ) != Some("SEASON")
     {

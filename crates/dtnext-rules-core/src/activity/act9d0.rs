@@ -17,7 +17,7 @@ pub fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
 
 pub fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     let basic = package.record(TABLE, "BasicInfo", id)?;
-    (package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)? == TYPE).then_some(basic)
+    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)? == TYPE).then_some(basic)
 }
 
 pub fn token<'a>(package: &'a Package, id: &str) -> Option<&'a str> {

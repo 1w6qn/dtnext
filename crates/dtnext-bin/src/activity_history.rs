@@ -40,7 +40,7 @@ impl<'a> Activity<'a> {
                 .map(|_| row.bool("IsReplicate").unwrap_or(false)),
             kind: row
                 .i64("Type")
-                .and_then(|kind| package.enum_name("enum__Torappu_ActivityType", kind))
+                .and_then(|kind| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, kind))
                 .unwrap_or_default(),
             start,
             end,

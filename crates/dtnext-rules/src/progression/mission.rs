@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER, PROFESSION_ENUM,
-};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::mission::{
     activity_definitions, activity_group, activity_mission, activity_missions, advance_collection_branch,
     battle_stat_count, binary_progress, claimable_progress, complete_rewardless_activity_group, conditions_met, group_unlocked,

@@ -3,9 +3,6 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, PROFESSION_ENUM,
-};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
@@ -1141,21 +1138,15 @@ pub fn build_summary(
     let mut cnt_recruit_assist = 0i64;
     let mut cnt_recruit_npc = 0i64;
     let mut cnt_recruit_profession = Map::new();
-    for item in &troop_chars {
+    for item in troop["chars"].as_object().into_iter().flat_map(|chars| chars.values()) {
         match item.get("type").and_then(Value::as_str).unwrap_or("NORMAL") {
             "FREE" => cnt_recruit_free += 1,
             "ASSIST" => cnt_recruit_assist += 1,
             "THIRD" | "THIRD_LOW" => cnt_recruit_npc += 1,
             _ => {}
         }
-        if let Some(char_id) = item.get("charId").and_then(Value::as_str) {
-            if let Some(profession) = char_profession(pkg, char_id, theme == "rogue_1") {
-                let next = cnt_recruit_profession
-                    .get(&profession)
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                cnt_recruit_profession.insert(profession, json!(next + 1));
-            }
+        if let Some(profession) = common::member_profession(pkg, item) {
+            common::increment(cnt_recruit_profession.entry(profession).or_insert(Value::Null), 1);
         }
     }
 
@@ -1582,18 +1573,6 @@ fn value_text(value: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         _ => String::new(),
-    }
-}
-
-fn char_profession(pkg: &Package, char_id: &str, mask: bool) -> Option<String> {
-    let value = pkg
-        .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)?
-        .i64("Profession")?;
-    if mask {
-        let bits = u64::try_from(value).ok()?.trailing_zeros();
-        pkg.enum_name("enum__Torappu_ProfessionID", i64::from(bits)).map(str::to_string)
-    } else {
-        pkg.enum_name(PROFESSION_ENUM, value).map(str::to_string)
     }
 }
 

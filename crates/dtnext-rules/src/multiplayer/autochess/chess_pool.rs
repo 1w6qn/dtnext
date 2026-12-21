@@ -40,9 +40,7 @@ fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError>
     let kind = row
         .get("chessType")
         .ok_or_else(|| RuleError::internal("missing chess type"))?;
-    let name = kind
-        .as_str()
-        .or_else(|| package.enum_name("enum__Torappu_AutoChessChessType", kind.as_i64()?));
+    let name = package.enum_text("enum__Torappu_AutoChessChessType", kind);
     match name {
         Some("NORMAL") => Ok("NORMAL"),
         Some("DIY") => Ok("DIY"),

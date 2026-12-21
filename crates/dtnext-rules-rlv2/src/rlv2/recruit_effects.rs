@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use dtnext_data::{Package, Record};
+use dtnext_data::Package;
 use dtnext_rules_core::tables::RARITY_ENUM;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER};
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
+    record_profession,
+};
 use crate::ext::{ext_get, ext_set};
 use dtnext_rules_core::random::SeededRng;
 
 use super::{RelicBuff, relic_buffs, rng_below, rng_chance, seed};
 
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionID";
 const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 
 const HOPE_REVISION: &[&str] = &["rlv2", "hopePricingRevision"];
@@ -25,17 +27,9 @@ pub fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, HOPE_REVISION, 3).map(|_| ())
 }
 
-fn profession<'a>(pkg: &'a Package, operator: &Record<'_>) -> Option<&'a str> {
-    operator
-        .i64("Profession")
-        .filter(|mask| mask.count_ones() == 1)
-        .and_then(|mask| pkg.enum_name(PROFESSION_ENUM, i64::from(mask.trailing_zeros())))
-}
-
 /// 职业与分支必须来自同一形态，不能把不同形态的两个条件拼在一起。
 pub(super) struct HopeProfession<'a> {
     pub template_id: &'a str,
-    pub mask: i64,
     pub profession: Option<&'a str>,
     pub sub_profession: Option<String>,
 }
@@ -60,11 +54,10 @@ pub(super) fn alternative_hope_professions<'a>(
                 || owner.as_deref_mut().is_some_and(|state| dtnext_rules_core::character::template_unlocked(state, pkg, id))
         })
         .filter_map(|id| {
-            let row = pkg.record(CHAR_PATCH_TABLE, "PatchChars", id)?;
+            let row = pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id)?;
             Some(HopeProfession {
                 template_id: id,
-                mask: row.i64("Profession").unwrap_or_default(),
-                profession: profession(pkg, &row),
+                profession: record_profession(pkg, &row),
                 sub_profession: row.str("SubProfessionId").map(str::to_owned),
             })
         })
@@ -116,7 +109,7 @@ pub(super) fn freeze_caerula_tactical_upgrades(
             let Some(rarity) = operator.i64("Rarity") else {
                 continue;
             };
-            let Some(profession) = profession(pkg, &operator) else {
+            let Some(profession) = record_profession(pkg, &operator) else {
                 continue;
             };
             roster
@@ -214,7 +207,7 @@ pub(super) fn candidate_effects(
 
     let rarity = operator.i64("Rarity");
     let rarity_name = rarity.and_then(|value| pkg.enum_name(RARITY_ENUM, value));
-    let profession = profession(pkg, &operator);
+    let profession = record_profession(pkg, &operator);
     let sub_profession = operator.str("SubProfessionId");
     let Some(relics) = current
         .pointer("/inventory/relic")

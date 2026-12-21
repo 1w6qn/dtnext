@@ -321,10 +321,10 @@ pub(in crate::rlv2) fn record_squad(state: &mut PlayerState, squad: &Value) -> R
     };
     let ids = super::super::jiyuan_mechanics::squad_members(squad);
     let chars: Vec<_> = ids.iter()
-        .filter_map(|id| current["troop"]["chars"][id]["charId"].as_str())
+        .filter_map(|id| common::member_form_id(&current["troop"]["chars"][id]))
         .collect();
     crate::ext::ext_set(state, &["rlv2", "battle", "caerulaArchiveSquad"], json!(chars))?;
-    if chars.contains(&"char_4066_highmo") {
+    if ids.iter().any(|id| current["troop"]["chars"][id]["charId"] == "char_4066_highmo") {
         crate::ext::ext_set(state, &["rlv2", "battle", "caerulaHighmore"], json!(true))?;
     }
     Ok(())
@@ -502,24 +502,10 @@ fn settle_bands(
         .into_iter()
         .flat_map(|chars| chars.values());
     let professions: Vec<_> = chars
-        .filter_map(|char| char["charId"].as_str())
-        .filter_map(|id| dtnext_rules_core::character::char_profession(pkg, id))
+        .filter_map(|char| common::member_profession(pkg, char))
         .collect();
-    for (band_id, pair) in [
-        (5, ["PIONEER", "WARRIOR"]),
-        (6, ["TANK", "SUPPORT"]),
-        (7, ["MEDIC", "SNIPER"]),
-        (8, ["CASTER", "SPECIAL"]),
-    ] {
-        open(
-            band,
-            band_id,
-            professions
-                .iter()
-                .filter(|profession| pair.contains(&profession.as_str()))
-                .count()
-                >= 5,
-        );
+    for (band_id, pair) in (5..).zip(common::TACTICAL_PROFESSIONS) {
+        open(band, band_id, common::count_professions(&professions, pair) >= 5);
     }
     open(band, 10, professions.len() >= 20);
     Ok(())

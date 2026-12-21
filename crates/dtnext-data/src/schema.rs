@@ -1,6 +1,6 @@
 //! 字段 slot 是 vtable 的字节偏移量，从 4 开始，步长为 2。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -91,6 +91,7 @@ impl ClassDef {
 #[derive(Debug, Default)]
 pub struct EnumDef {
     by_value: HashMap<i64, String>,
+    by_name: BTreeMap<String, i64>,
 }
 
 impl EnumDef {
@@ -290,7 +291,7 @@ impl Schema {
             version: u32,
             classes: HashMap<String, Vec<FieldSpec>>,
             #[serde(default)]
-            enums: HashMap<String, serde_json::Map<String, serde_json::Value>>,
+            enums: HashMap<String, BTreeMap<String, i64>>,
         }
 
         let doc: SchemaDoc = dtnext_json::from_slice(bytes).context("schema json")?;
@@ -299,13 +300,11 @@ impl Schema {
         }
         let mut schema = Self::from_classes(doc.classes)?;
         schema.enums.reserve(doc.enums.len());
-        for (name, members) in doc.enums {
-            let mut by_value = HashMap::with_capacity(members.len());
-            for (member, value) in members {
-                let v = value.as_i64().with_context(|| format!("invalid enum {name}.{member}"))?;
-                by_value.insert(v, member);
-            }
-            schema.enums.insert(name, EnumDef { by_value });
+        for (name, mut by_name) in doc.enums {
+            crate::enums::normalize(&name, &mut by_name);
+            // 同值别名沿用按名称排序后最后一项的反查结果，正向查询保留所有名称。
+            let by_value = by_name.iter().map(|(key, &value)| (value, key.clone())).collect();
+            schema.enums.insert(name, EnumDef { by_value, by_name });
         }
         Ok(schema)
     }
@@ -366,6 +365,10 @@ impl Schema {
 
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
         self.enums.get(enum_name)?.name(value)
+    }
+
+    pub fn enum_value(&self, enum_name: &str, member: &str) -> Option<i64> {
+        self.enums.get(enum_name)?.by_name.get(member).copied()
     }
 }
 

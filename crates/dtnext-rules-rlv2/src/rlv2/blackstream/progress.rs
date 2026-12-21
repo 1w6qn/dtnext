@@ -1,5 +1,4 @@
 use super::super::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 use dtnext_state::{ObjectStamp, PartitionStamp};
@@ -299,49 +298,25 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
 }
 
 fn unlock_professions(pkg: &Package, outer: &mut Value, current: &Value) {
-    let mut counts = [0_i64; 8];
     let mut seen = std::collections::BTreeSet::new();
-    for ch in current["troop"]["chars"]
+    let professions: Vec<_> = current["troop"]["chars"]
         .as_object()
         .into_iter()
         .flat_map(|chars| chars.values())
-    {
-        if ch["type"].as_str() == Some(super::super::mercenary::STATE)
-            || ch["type"].as_str() == Some("MONTHLY")
-        {
-            continue;
-        }
-        let Some(id) = ch["charId"].as_str().filter(|id| seen.insert(*id)) else {
-            continue;
-        };
-        let Some(profession) = pkg
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-            .and_then(|row| row.i64("Profession"))
-        else {
-            continue;
-        };
-        if let Some(index) = [1, 2, 4, 8, 16, 32, 64, 512]
-            .into_iter()
-            .position(|category| profession == category)
-        {
-            counts[index] += 1;
-        }
-    }
-    // ProfessionCategory: warrior, sniper, tank, medic, support, caster, special, pioneer.
-    for (id, mask, goal) in [
-        ("rogue_6_band_8", 0b1000_0001, 5),
-        ("rogue_6_band_9", 0b0001_0100, 5),
-        ("rogue_6_band_10", 0b0000_1010, 5),
-        ("rogue_6_band_11", 0b0110_0000, 5),
-        ("rogue_6_band_12", 0b0011_1010, 4),
-        ("rogue_6_band_13", 0b1100_0101, 4),
+        .filter(|ch| !matches!(ch["type"].as_str(), Some(super::super::mercenary::STATE | "MONTHLY")))
+        .filter(|ch| ch["charId"].as_str().is_some_and(|id| seen.insert(id)))
+        .filter_map(|ch| common::member_profession(pkg, ch))
+        .collect();
+    let pairs = common::TACTICAL_PROFESSIONS;
+    for (id, group, goal) in [
+        ("rogue_6_band_8", pairs[0], 5),
+        ("rogue_6_band_9", pairs[1], 5),
+        ("rogue_6_band_10", pairs[2], 5),
+        ("rogue_6_band_11", pairs[3], 5),
+        ("rogue_6_band_12", &["SNIPER", "MEDIC", "SUPPORT", "CASTER"][..], 4),
+        ("rogue_6_band_13", &["WARRIOR", "TANK", "SPECIAL", "PIONEER"][..], 4),
     ] {
-        let value = counts
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| mask & (1 << index) != 0)
-            .map(|(_, count)| count)
-            .sum::<i64>();
+        let value = common::count_professions(&professions, group);
         if !unlocked_band(outer, id) {
             let value = value
                 .max(

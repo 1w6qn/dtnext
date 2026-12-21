@@ -14,7 +14,7 @@ struct Window {
 fn window(pkg: &Package) -> Option<Window> {
     let activity = pkg.record(ACTIVITY_TABLE, "BasicInfo", ID)?;
     let ty = activity.i64("Type")?;
-    if pkg.enum_name("enum__Torappu_ActivityType", ty) != Some(ACTIVITY_TYPE) {
+    if pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty) != Some(ACTIVITY_TYPE) {
         return None;
     }
     let start = activity.i64("StartTime")?;

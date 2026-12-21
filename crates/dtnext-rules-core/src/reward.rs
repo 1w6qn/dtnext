@@ -6,7 +6,7 @@ pub use replication::{
     positive_replication_exchange, replicate_furniture, replication_entries, split_furniture,
 };
 
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+pub use dtnext_data::enums::ITEM_TYPE as ITEM_TYPE_ENUM;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GrantedItem {

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SquadSlot};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_data::{Package, Record};
@@ -17,7 +17,6 @@ const TEMP_RECRUIT: i64 = 2;
 const ROOKIE: i64 = 3;
 const ASSIST: i64 = 4;
 const DEFEND: i64 = 6;
-const PLAYABLE_PROFESSIONS: i64 = 639;
 const RESERVE_OPERATORS: &[&str] = &[
     "char_504_rguard",
     "char_505_rcast",
@@ -371,11 +370,13 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
         if !id.starts_with("char_") || row.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let profession = row.i64("Profession").unwrap_or(0);
+        let Some(profession) = row.i64("Profession") else {
+            continue;
+        };
         let Some(branch) = row.str("SubProfessionId").filter(|id| !id.is_empty()) else {
             continue;
         };
-        if profession & PLAYABLE_PROFESSIONS == 0 {
+        if matches!(profession_from_mask(ctx.package, profession), None | Some("TOKEN" | "TRAP")) {
             continue;
         }
         groups

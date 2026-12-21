@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::record_profession;
 use dtnext_state::PlayerState;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -474,9 +474,7 @@ fn list_has(row: &Value, value: &str) -> bool {
 }
 
 fn enum_is(package: &Package, row: &Value, kind: &str, name: &str) -> bool {
-    row.as_str()
-        .or_else(|| package.enum_name(kind, row.as_i64()?))
-        == Some(name)
+    package.enum_text(kind, row) == Some(name)
 }
 
 fn random_row<'a>(
@@ -2172,10 +2170,9 @@ fn operate_economy(
             if let Some(good) = goods.get(&i32::from(purchase.slot_id)) {
                 let id = season["chessNormalIdLookupDict"][&good.chess_id].as_str()
                     .unwrap_or(&good.chess_id);
-                let char_id = text(&run.squad[id], "charId");
-                specialist = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                    .and_then(|row| row.i64("Profession"))
-                    .and_then(|value| package.enum_name("enum__Torappu_ProfessionCategory", value))
+                let slot = &run.squad[id];
+                specialist = super::chess_pool::definition(package, text(slot, "charId"), text(slot, "tmplId"))
+                    .and_then(|row| record_profession(package, &row))
                     == Some("SPECIAL");
             }
         }
