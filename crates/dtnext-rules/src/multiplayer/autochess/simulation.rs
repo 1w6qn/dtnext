@@ -445,8 +445,20 @@ impl Run {
             view["bannedBonds"] = json!(draft.selected_bans(mode));
         }
         view["contentHash"] = json!(self.content_hash);
-        if !self.effects.battle_tactics.is_empty() {
-            view["globalBattleEffects"] = json!(self.effects.global_battle_effects());
+        let mut global_effects = self.effects.global_battle_effects();
+        if !team {
+            for effect in solo_regulation_20_enemy_effects(
+                &self.activity_id,
+                &self.version_id,
+                &self.content_hash,
+                &self.mode_id,
+                self.round,
+            ) {
+                global_effects.push(effect);
+            }
+        }
+        if !global_effects.is_empty() || !self.effects.battle_tactics.is_empty() {
+            view["globalBattleEffects"] = json!(global_effects);
         }
         if self.phase == Phase::Preparation {
             if let Some(choice) = self.effects.directive_choice() {
@@ -455,6 +467,48 @@ impl Run {
         }
         view
     }
+}
+
+// The same-version live solo-20 SceneStatus sequence, sganggs/Stronghold-Protocol #1015.
+// Native effect IDs keep each modifier's enemy exclusions and leave leader HP separate.
+fn solo_regulation_20_enemy_effects(
+    activity_id: &str,
+    version_id: &str,
+    content_hash: &str,
+    mode_id: &str,
+    round: u8,
+) -> impl Iterator<Item = &'static str> {
+    const PC_2_8_01_DEC_16_PACKAGE: &str =
+        "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf";
+    // One addition per round; empty rounds inherit the previous cumulative list.
+    const ROUND_ADDITIONS: [Option<&str>; 15] = [
+        Some("aceffect_enemy_7"),
+        Some("aceffect_enemy_7"),
+        None,
+        Some("aceffect_enemy_7"),
+        Some("aceffect_enemy_2_3"),
+        Some("aceffect_enemy_7"),
+        Some("aceffect_enemy_11"),
+        None,
+        Some("aceffect_enemy_16"),
+        Some("aceffect_enemy_38"),
+        Some("aceffect_enemy_7"),
+        Some("aceffect_enemy_2_3"),
+        Some("aceffect_enemy_27"),
+        Some("aceffect_enemy_27"),
+        Some("aceffect_enemy_2"),
+    ];
+    let count = usize::from(round);
+    let additions = if activity_id == super::data::ACTIVITY_ID
+        && version_id == REGULATION_EXPANSION_ID
+        && content_hash == PC_2_8_01_DEC_16_PACKAGE
+        && mode_id == "mode_single_20"
+    {
+        ROUND_ADDITIONS.get(..count).unwrap_or_default()
+    } else {
+        &[]
+    };
+    additions.iter().copied().flatten()
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
