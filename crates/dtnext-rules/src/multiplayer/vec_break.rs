@@ -3,8 +3,8 @@ mod squad;
 
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::{stage_cleared, stage_state};
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::activity::stage_state;
+use dtnext_rules_core::stage::{stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
 use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,7 @@ use dtnext_rules_core::report::{
 };
 
 const EXT: &str = "vecBreak";
+const ORIGINAL_ACTIVITY: &str = "act1vecb";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Version {
@@ -89,29 +90,34 @@ fn activity_error() -> RuleError {
 
 fn entry_open(state: &mut PlayerState, package: &Package, season: &Season<'_>, now: i64) -> bool {
     season
-        .stages
-        .iter()
+        .stages()
         .filter_map(|(stage_id, kind)| match kind {
-            StageKind::Offense(level) => Some((*level, *stage_id)),
+            StageKind::Offense(level) => Some((level, stage_id)),
             _ => None,
         })
         .min()
         .is_some_and(|(_, id)| {
             if let Some(stage) = season.original_stage(id) {
-                return stage_cleared(state, &stage.prerequisite);
+                return stage_conditions_satisfied(state, &stage.prerequisites);
             }
             unlocked_stage(state, package, id, now).is_some()
         })
 }
 
-pub fn version(package: &Package, id: &str) -> Option<Version> {
+// 即使内容包缺初代专表，首期领奖仍由专用入口报告赛季未开放。
+pub fn claim_version(package: &Package, id: &str) -> Option<Version> {
+    if id == ORIGINAL_ACTIVITY {
+        return Some(Version::Original);
+    }
     find_season(package, id).map(|season| season.version())
 }
 
 pub(crate) fn stage_belongs(package: &Package, stage: &str) -> bool {
     let (id, _) = some_or!(stage.split_once('_'), return false);
-    (id == "act1vecb" || id.ends_with("break"))
-        && find_season(package, id).is_some_and(|season| season.kind(stage).is_some())
+    // 缺初代专表时也不让普通开战或补关卡接管专用关卡。
+    id == ORIGINAL_ACTIVITY
+        || (id.ends_with("break")
+            && find_season(package, id).is_some_and(|season| season.kind(stage).is_some()))
 }
 
 fn read_season(state: &mut PlayerState, season: &Season<'_>) -> Value {
@@ -164,8 +170,7 @@ fn excluded_chars(
     except: Option<&str>,
 ) -> BTreeSet<String> {
     season
-        .stages
-        .iter()
+        .stages()
         .filter(|(stage, kind)| *kind == StageKind::Defense && Some(*stage) != except)
         .flat_map(|(stage, _)| slots_at(season, node, stage))
         .filter_map(|slot| squad::char_identity(state, slot.get("charInstId")?.as_i64()?))
@@ -183,10 +188,9 @@ fn available_buff<'a>(season: &'a Season<'_>, node: &Value, buff: &str) -> Optio
         return None;
     }
     season
-        .stages
-        .iter()
+        .stages()
         .filter_map(|(stage, kind)| {
-            (*kind == StageKind::Defense && occupied(season, node, stage))
+            (kind == StageKind::Defense && occupied(season, node, stage))
                 .then(|| season.defense(stage))
                 .flatten()
         })
@@ -205,8 +209,7 @@ fn valid_buffs(season: &Season<'_>, node: &Value, ids: &[String]) -> Vec<String>
 fn equipped_buffs(season: &Season<'_>, node: &Value) -> Vec<String> {
     if season.version() == Version::Original {
         return season
-            .stages
-            .iter()
+            .stages()
             .filter(|(stage, kind)| *kind == StageKind::Defense && occupied(season, node, stage))
             .filter_map(|(stage, _)| Some(season.defense(stage)?.buff.to_owned()))
             .collect();
@@ -219,8 +222,7 @@ fn update_buffs(season: &Season<'_>, node: &mut Value) {
         Version::Original => {
             node["buffDict"] = Value::Object(
                 season
-                    .stages
-                    .iter()
+                    .stages()
                     .filter_map(|(stage, _)| {
                         let buff = season.defense(stage)?.buff;
                         Some((
@@ -245,7 +247,8 @@ fn stage_open(
     now: i64,
 ) -> bool {
     if let Some(stage) = season.original_stage(id) {
-        return now >= stage.start && stage_cleared(state, &stage.prerequisite);
+        return (stage.start..=stage.end).contains(&now)
+            && stage_conditions_satisfied(state, &stage.prerequisites);
     }
     if package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)
@@ -291,7 +294,7 @@ fn update_available_stages(
     if !(season.start..=season.end).contains(&now) {
         return Ok(unlocked);
     }
-    for &(id, kind) in &season.stages {
+    for (id, kind) in season.stages() {
         let path = ["dungeon", "stages", id];
         if !state.contains(&path) && stage_open(state, package, season, node, id, kind, now) {
             state.seed_dungeon_stage(id)?;
@@ -821,7 +824,7 @@ pub fn season_record(state: &mut PlayerState, package: Option<&Package>, now: i6
         let node = read_season(state, &season);
         let mut stage_info = Map::new();
         let mut best = None;
-        for &(stage, kind) in &season.stages {
+        for (stage, kind) in season.stages() {
             let mut rank = stage_state(state, stage);
             if rank < 2
                 && kind == StageKind::Defense

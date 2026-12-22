@@ -133,7 +133,7 @@ impl ShardWorker {
                 return self.enemy_duel_command(uid, now, action, &args);
             }
             let milestone = milestone_id.as_deref();
-            if let Some(version) = vec_break::version(package, activity_id) {
+            if let Some(version) = vec_break::claim_version(package, activity_id) {
                 let operation = super::vec_break::operation(version);
                 return self.commit_package_request(uid, now, operation, MISSING_CONTENT, |player, package| {
                     let claim = vec_break::claim(&mut player.player, package, now, activity_id, milestone)?;
