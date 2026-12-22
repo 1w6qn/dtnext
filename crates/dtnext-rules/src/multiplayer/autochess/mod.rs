@@ -4,8 +4,9 @@ pub mod chess_pool;
 pub mod data;
 mod economy;
 mod effects;
-mod equipment_stock;
-pub mod hidden_boss;
+mod market_inputs;
+use market_inputs::equipment_stock;
+pub use boss::hidden_boss;
 pub mod invitation;
 mod legacy;
 pub(super) mod medals;
@@ -16,7 +17,7 @@ pub mod simulation;
 pub mod season;
 pub mod save_inspection;
 pub mod shop;
-mod titles;
+use simulation::settlement::titles;
 mod training;
 
 #[cfg(feature = "stronghold-npc-lab")]

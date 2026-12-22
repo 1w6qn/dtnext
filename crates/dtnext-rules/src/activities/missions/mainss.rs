@@ -135,14 +135,9 @@ pub(crate) fn update_mission(
     {
         return Ok(false);
     }
-    let row = state.object_row(&state_path(&meta.ty, &meta.id));
-    if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
+    let Some(known) = open_binary_progress(state, pkg, meta) else {
         return Ok(false);
-    }
-    let known = row.as_ref().and_then(|row| binary_progress(row, MISSION_STATE_ACTIVE));
-    if !conditions_met(state, pkg, meta) {
-        return Ok(false);
-    }
+    };
     let saved = known.unwrap_or_else(|| saved_value(state, meta));
     let value = stage_progress(state, meta);
     let target = target_of(meta);

@@ -45,15 +45,9 @@ impl super::Battle<'_> {
         self.edition.is_some() && FAVOR.contains(&char_id)
     }
 
-    pub(crate) fn adjust_drops(
-        &self,
-        DropRound { package, stage, rank, .. }: DropRound<'_>,
-        drops: &mut Drops,
-    ) {
-        let Some((_, edition, currency)) = drops.edition_currency(
-            &stage.stage_id, STAGE_PREFIX, CURRENCIES,
-            || self.edition,
-        ) else { return };
-        drops.authored_currency(package, edition, &stage.stage_id, rank, currency);
+    pub(crate) fn adjust_drops(&self, round: DropRound<'_>, drops: &mut Drops) {
+        drops.authored_edition_currency(round, STAGE_PREFIX, CURRENCIES, || {
+            self.edition
+        });
     }
 }

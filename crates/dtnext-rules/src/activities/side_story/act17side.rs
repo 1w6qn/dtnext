@@ -1,7 +1,8 @@
 //! 「愚人号」的探索地图、审判庭纪要、宝箱与小帮手。
 
-pub(crate) mod battle;
-mod content;
+mod battle_rules;
+pub(crate) use battle_rules::battle;
+use battle_rules::content;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -931,3 +932,5 @@ pub fn apply(
     }
     Ok(outcome)
 }
+
+pub(crate) use battle_rules::mission_rules;

@@ -12,9 +12,11 @@ use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::grant_rewards;
 use dtnext_rules_core::item::grant_ap;
 
-mod stage;
+mod admission;
+use admission::stage;
 mod start;
-mod replay;
+mod replays;
+use replays::replay;
 pub use crate::activities::shared::stages::stage_not_open_yet;
 pub(crate) use crate::activities::shared::stages::{
     resolve_player_stage_at, resolve_stage_at, stage_record_at,
@@ -32,8 +34,8 @@ pub use replay::{BATTLE_REPLAYS, LAST_BATTLE, load_battle_replay, replay_stage_f
 pub(crate) mod activity;
 pub mod continuous;
 
-mod policy;
-mod compatibility;
+use admission::policy;
+use admission::compatibility;
 
 struct CompleteGainBonus(Option<f64>);
 
@@ -49,7 +51,7 @@ pub(super) fn complete_gain_bonus(package: &Package) -> RuleResult<f64> {
 }
 pub use policy::battle_policy_diagnostics;
 pub mod drop_patterns;
-pub mod archive;
+pub use replays::archive;
 pub mod journey;
 
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};

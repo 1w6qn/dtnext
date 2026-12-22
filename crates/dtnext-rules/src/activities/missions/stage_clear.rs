@@ -71,14 +71,14 @@ impl StageMissionActivity {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ClearRule {
+pub(in crate::activities) enum ClearRule {
     Ranked,
     LoneTrail,
     Informant,
 }
 
 impl ClearRule {
-    pub(super) fn apply(
+    pub(in crate::activities) fn apply(
         self, state: &mut PlayerState, pkg: &Package, edition: &str, battle: Option<(&str, i64)>,
     ) -> RuleResult {
         let (group, missions) = some_or!(activity_missions(pkg, edition), return Ok(()));

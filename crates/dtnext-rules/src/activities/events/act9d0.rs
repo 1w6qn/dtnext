@@ -734,3 +734,5 @@ pub(crate) fn require_battle_coins(
     }
     Ok(())
 }
+
+pub(crate) use retro_pass::mission_rules;

@@ -10,7 +10,9 @@ use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TAB
 use crate::gacha::GachaTables;
 use crate::ConfigBlobs;
 
-mod low_local;
+mod catalog;
+pub use catalog::{credit_shop, limited_shop};
+use catalog::{describe_local_free_gift_expiry, gp_good_known, level_gp_series, low_local, supplement_local_level_gp};
 
 pub use dtnext_rules_core::character::{SKIN_TABLE, SKINS_CONTAINER as SKIN_CONTAINER};
 /// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
@@ -606,89 +608,6 @@ fn ensure_gp_group(group: &mut Value) {
 fn gp_window_open(value: &Value, now: i64) -> bool {
     value_i64(&value["startDateTime"]).is_none_or(|start| start <= 0 || now >= start)
         && value_i64(&value["endDateTime"]).is_none_or(|end| end <= 0 || now <= end)
-}
-
-fn supplement_local_level_gp(src: &ConfigBlobs, gp: &mut Value) -> RuleResult {
-    const FILE: &str = "local-level-gp.json";
-    let bytes = some_or!(src.get(FILE), return Ok(()));
-    let offers = some_or!(gp.get_mut("levelGP").and_then(Value::as_array_mut), return Ok(()));
-    let extra: Value = dtnext_json::from_slice(bytes)
-        .map_err(|err| RuleError::internal(format!("本机等级礼包配置无效：{err}")))?;
-    let anchor = some_or!(extra["anchorGoodId"].as_str(), return Ok(()));
-    if !offers.iter().any(|row| row["goodId"] == anchor
-        && crate::shop_buy::diamond_level_gp_price(row, "level").is_some())
-    {
-        return Ok(());
-    }
-    for row in extra["levelGP"].array_items() {
-        let id = row["goodId"].as_str().filter(|id| !id.is_empty()).or_internal("本机等级礼包缺商品 ID")?;
-        if offers.iter().any(|existing| existing["goodId"] == id) {
-            continue;
-        }
-        if crate::shop_buy::diamond_level_gp_price(row, "level").is_none()
-            || row["items"].as_array().is_none_or(Vec::is_empty)
-        {
-            return Err(RuleError::internal("本机等级礼包缺游戏内价格或物品"));
-        }
-        let mut row = row.clone();
-        row["displayName"] = json!(format!("【本机】{}", row["displayName"].as_str().unwrap_or(id)));
-        offers.push(row);
-    }
-    Ok(())
-}
-
-fn describe_local_free_gift_expiry(package: &Package, pack: &mut Value) {
-    if !crate::shop_buy::is_free_gp(pack)
-        || pack["availCount"] != 1
-        || pack["currencyUnit"] != "DIAMOND"
-    {
-        return;
-    }
-    let (Some(good), Some(items)) = (pack["goodId"].as_str(), pack["items"].as_array()) else {
-        return;
-    };
-    let updates: Vec<_> = items.iter()
-        .filter(|row| row["type"] == "RENAMING_CARD" && row["count"] == 1)
-        .filter_map(|row| {
-            let id = row["id"].as_str()?;
-            let days = super::shop_items::free_gift_days(package, good, id).ok()??;
-            Some((id.to_owned(), days))
-        }).collect();
-    for (id, days) in updates {
-        if let Some(info) = pack["specialItemInfos"][id].as_object_mut() {
-            let desc = info.field_str("specialDesc").unwrap_or_default();
-            info.insert("specialDesc".to_owned(), json!(format!(
-                "{desc}本机服：领取后 {days} 天到期。"
-            )));
-        }
-    }
-}
-
-/// The two native level ladders are independent. Other payment shapes are
-/// not interpreted as a level progression.
-fn level_gp_series(pack: &Value) -> Option<bool> {
-    if crate::shop_buy::is_free_gp(pack) {
-        Some(true)
-    } else if crate::shop_buy::diamond_level_gp_price(pack, "level").is_some() {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-// 内容包缺失时允许使用静态目录，加载后须核对 GP 商品 ID。
-fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
-    let package = some_or!(package, return true);
-    if good_id.is_empty() {
-        return false;
-    }
-    if package
-        .record(SHOP_TABLE, SHOP_GP_CONTAINER, good_id)
-        .is_some()
-    {
-        return true;
-    }
-    monthly_sub_good_id(Some(package)).is_some_and(|known| known == good_id)
 }
 
 pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {

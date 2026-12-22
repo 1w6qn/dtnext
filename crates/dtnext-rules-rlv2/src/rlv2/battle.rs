@@ -4,20 +4,19 @@ use super::*;
 use super::map::stage_pool;
 use super::runtime::{RunTxn, pending::PendingQueue};
 
-mod chests;
-pub(super) mod layers;
-pub(super) use chests::{chest_traps, roll_chests, validate_catalog};
+pub(in crate::rlv2) use crate::rlv2::inventory::layers;
+pub(super) use setup::chests::{chest_traps, roll_chests, validate_catalog};
 
-pub(super) fn chest_count(boxes: &Value) -> i64 {
+pub(in crate::rlv2) fn chest_count(boxes: &Value) -> i64 {
     boxes.object_values().filter_map(Value::as_i64).sum()
 }
 
-mod facts;
-mod damage;
-mod experience;
-mod rewards;
+mod outcome;
+pub(in crate::rlv2) use outcome::{damage, facts};
+pub(in crate::rlv2) use policy::experience;
+pub(in crate::rlv2) mod rewards;
 pub(super) use rewards::extend_collectible_choices;
-mod setup;
+pub(in crate::rlv2) mod setup;
 pub(super) mod policy;
 use policy::{BattleRules, finish::{BattlePhase, FinishInput, FinishRules, Resolution}, start::{MovePhase, QueuePhase}};
 use damage::Damage;
@@ -32,7 +31,7 @@ pub struct BattleFinishOutcome {
 }
 
 #[derive(Default)]
-pub(super) struct LevelRow {
+pub(in crate::rlv2) struct LevelRow {
     pub(super) level: i64,
     pub(super) exp: i64,
     pub(super) population_up: i64,
@@ -571,7 +570,7 @@ impl LevelRow {
     }
 }
 
-fn apply_battle_exp(
+pub(in crate::rlv2) fn apply_battle_exp(
     property: &mut Value,
     rows: &[LevelRow],
     perfect: bool,

@@ -405,3 +405,119 @@ pub fn collection_rewards(
     state.set_value(&["gallery", "collectionRewards", mission_id], json!(true))?;
     Ok(reward_response(granted))
 }
+
+pub mod cg_gallery {
+    // CG 收藏通过独立接口读取，不能进入玩家全量或增量。
+
+    use dtnext_rules_core::prelude::*;
+    use crate::ext::{ext_get, ext_set};
+
+    pub use dtnext_rules_core::stage::STAGE_TABLE as CG_TABLE;
+    pub const CG_CONTAINER: &str = "CgGalleryCgs";
+    const COLLECTION_KEY: &str = "cgCollection";
+
+    pub fn cg_collection(state: &mut PlayerState) -> Vec<String> {
+        ext_get(state, &[COLLECTION_KEY])
+            .and_then(|value| value.as_array().cloned())
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn add_cg_collection(
+        state: &mut PlayerState,
+        package: &Package,
+        cg_id: &str,
+    ) -> RuleResult<Vec<String>> {
+        let cg_id = cg_id.trim();
+        RuleError::reject_if(cg_id.is_empty(), "缺少 CG id")?;
+        RuleError::reject_if(package.record(CG_TABLE, CG_CONTAINER, cg_id).is_none(), "未知 CG")?;
+        let mut list = cg_collection(state);
+        if !list.iter().any(|id| id == cg_id) {
+            list.push(cg_id.to_string());
+            ext_set(state, &[COLLECTION_KEY], json!(list))?;
+        }
+        Ok(list)
+    }
+
+    pub fn remove_cg_collection(state: &mut PlayerState, cg_id: &str) -> RuleResult<Vec<String>> {
+        let cg_id = cg_id.trim();
+        RuleError::reject_if(cg_id.is_empty(), "缺少 CG id")?;
+        let mut list = cg_collection(state);
+        if let Some(index) = list.iter().position(|id| id == cg_id) {
+            list.remove(index);
+            ext_set(state, &[COLLECTION_KEY], json!(list))?;
+        }
+        Ok(list)
+    }
+}
+
+pub mod performance_story {
+    // 客户端按 unlock 键判断解锁。尚未确认是否限制时间窗或只允许一种键，兼容变体键和原 storyId。
+
+    use dtnext_rules_core::prelude::*;
+
+    pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
+    pub const STORY_VARIANT_FIELD: &str = "StoryVariantData";
+    pub const PERFORMANCE_TEMPLATE_PREFIX: &str = "PerformanceStory";
+
+    pub fn performance_story_ids(package: Option<&Package>) -> Vec<String> {
+        let package = some_or!(package, return Vec::new());
+        let root = some_or!(package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS), return Vec::new());
+        let list = some_or!(root.list(STORY_VARIANT_FIELD), return Vec::new());
+        let mut out = Vec::new();
+        for entry in list.records() {
+            let key = some_or!(entry.str("Key"), continue);
+            let value = some_or!(entry.table("Value"), continue);
+            let template = some_or!(value.str("Template"), continue);
+            if !template.starts_with(PERFORMANCE_TEMPLATE_PREFIX) {
+                continue;
+            }
+            out.push(key.to_string());
+            if let Some(story_id) = value.str("StoryId") {
+                if !story_id.is_empty() {
+                    out.push(story_id.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    pub fn start_story(
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        story_id: &str,
+    ) -> RuleResult<bool> {
+        let id = story_id.trim();
+        RuleError::reject_if(id.is_empty(), "未知演出剧情：(空)")?;
+        if !performance_story_ids(package)
+            .iter()
+            .any(|known| known == id)
+        {
+            return Err(RuleError::bad_request(format!("未知演出剧情：{id}")));
+        }
+        if state
+            .get(&["performanceStory", "unlock"])
+            .and_then(|value| value.as_object().map(|unlock| unlock.contains_key(id)))
+            .unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        let root = state.get(&["performanceStory"]);
+        let changed = match root {
+            Some(root) if root.is_object() => {
+                if root.get("unlock").is_some_and(Value::is_object) {
+                    state.set_i64(&["performanceStory", "unlock", id], 1)?
+                } else {
+                    state.set_value(&["performanceStory", "unlock"], json!({ (id): 1 }))?
+                }
+            }
+            _ => state.set_value(&["performanceStory"], json!({ "unlock": { (id): 1 } }))?,
+        };
+        Ok(changed)
+    }
+}

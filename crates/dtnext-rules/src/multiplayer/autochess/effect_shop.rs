@@ -5,8 +5,7 @@ use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
 
-#[path = "garrison_pools.rs"]
-mod garrison_pools;
+use super::super::market_inputs::garrison_pools;
 
 pub(crate) struct EffectContext<'a> {
     pub data: &'a AutoChessData,

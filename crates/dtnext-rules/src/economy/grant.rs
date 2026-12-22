@@ -1,5 +1,7 @@
-mod activity;
-pub(crate) mod gallery;
+mod sources;
+use sources::activity;
+pub(crate) use sources::gallery;
+
 mod standard;
 
 use dtnext_rules_core::prelude::*;

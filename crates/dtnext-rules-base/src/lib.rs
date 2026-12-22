@@ -1,3 +1,6 @@
+mod room_policy;
+pub use room_policy::{construction, diy, historical};
+
 use dtnext_rules_core::{
     backflow, character, character::CharCostItem, ext, ext::{ext_get, ext_object_keys, ext_remove, ext_set},
     favor, item, medal, mission, random, reset, reset::next_daily_boundary, special_operator, RuleError,
@@ -25,11 +28,10 @@ pub mod building_report;
 pub mod building_skills;
 pub mod building_timeline;
 pub mod clue;
-pub mod construction;
-pub mod diy;
+
 pub mod formula;
-pub mod formula_unlock;
-pub mod historical;
+pub use formula::formula_unlock;
+
 pub mod intimacy;
 pub mod manufacture;
 pub mod meeting_board;
@@ -38,7 +40,7 @@ pub mod recycle;
 pub mod resource_points;
 pub mod room;
 pub mod room_speed;
-pub mod skill_text;
+pub use building_skills::skill_text;
 pub mod specialization;
 pub mod trading;
 pub mod workshop;

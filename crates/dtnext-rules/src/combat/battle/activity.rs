@@ -16,11 +16,10 @@ use crate::activities::shared::stages::{
 use crate::ext::ext_set;
 use crate::{act17side, act42side};
 
-mod drops;
+mod rewards;
+use rewards::drops;
 pub(crate) use drops::{DropRound, Drops};
-mod favor;
-mod granted;
-mod progress;
+mod settlement_hooks;
 
 pub(super) struct Start {
     deep_sea: Option<Value>,

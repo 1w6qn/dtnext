@@ -1,13 +1,15 @@
-pub mod credit_shop;
+mod inventory;
+pub use inventory::{item, reslock};
+
 pub mod depot;
 pub mod gacha;
 pub mod grant;
-pub mod item;
-pub mod limited_shop;
+
 pub mod pay;
 pub mod recruit;
-pub mod reslock;
+
 pub mod shop;
+pub use shop::{credit_shop, limited_shop};
 pub mod shop_buy;
-pub(crate) mod shop_items;
+pub(crate) use shop_buy::shop_items;
 pub mod template_shop;

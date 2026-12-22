@@ -6,26 +6,91 @@ use dtnext_rules_core::prelude::*;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
 
-mod listed;
-mod graph;
+use config::listed;
+mod graph {
+    use super::*;
+
+    /// Wire coordinates are stable across both drivers. Movement never changes the
+    /// client's node identifiers, even when an encounter temporarily changes kind.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    pub(in crate::rlv2) struct NodeCoord {
+        pub(in crate::rlv2) x: i64,
+        pub(in crate::rlv2) y: i64,
+    }
+
+    impl NodeCoord {
+        pub(in crate::rlv2) const fn new(x: i64, y: i64) -> Self { Self { x, y } }
+
+        pub(in crate::rlv2) fn parse(pos: &Value) -> Option<Self> {
+            Some(Self::new(pos.field_i64("x")?, pos.field_i64("y")?))
+        }
+
+        pub(in crate::rlv2) fn index(self) -> Option<i64> {
+            (self.x >= 0 && (0..100).contains(&self.y)).then_some(())?;
+            self.x.checked_mul(100)?.checked_add(self.y)
+        }
+
+        pub(in crate::rlv2) fn position(self) -> Value {
+            json!({"x": self.x,"y": self.y})
+        }
+
+        pub(in crate::rlv2) fn edge(self, locked: bool) -> Value {
+            let mut edge = self.position();
+            if locked { edge["key"] = json!(true); }
+            edge
+        }
+    }
+
+    /// The node/link view is read-only: policy differs (next columns versus
+    /// path traversal), but both use the same stored edges and wire coordinates.
+    pub(in crate::rlv2) struct ZoneGraph<'a> {
+        nodes: &'a Map<String, Value>,
+    }
+
+    impl<'a> ZoneGraph<'a> {
+        pub(in crate::rlv2) fn new(nodes: &'a Map<String, Value>) -> Self { Self { nodes } }
+
+        pub(in crate::rlv2) fn at(&self, coordinate: NodeCoord) -> Option<(&'a String, &'a Value)> {
+            self.nodes.iter().find(|(_, n)| NodeCoord::parse(&n["pos"]) == Some(coordinate))
+        }
+
+        pub(in crate::rlv2) fn contains_at(&self, coordinate: NodeCoord, mut accept: impl FnMut(&Value)->bool) -> bool {
+            self.nodes.values().any(|node| NodeCoord::parse(&node["pos"]) == Some(coordinate) && accept(node))
+        }
+
+        pub(in crate::rlv2) fn edge_to(from: &'a Value, destination: NodeCoord) -> Option<&'a Value> {
+            from.field_array("next")?.iter().find(|edge| NodeCoord::parse(edge) == Some(destination))
+        }
+
+        pub(in crate::rlv2) fn left(&self) -> Option<i64> {
+            self.nodes.values().filter_map(|node| node["pos"].field_i64("x")).min()
+        }
+    }
+}
 mod stages;
 pub(super) use stages::stage_pool;
 pub(super) use stages::bind_boss_variants;
 pub(super) use graph::{NodeCoord, ZoneGraph};
-mod bosses;
+use stages::bosses;
 pub(super) use bosses::linked_ending;
+#[path = "rogue_1/route.rs"]
 mod rogue_1;
+#[path = "rogue_2/route.rs"]
 mod rogue_2;
+#[path = "rogue_3/route.rs"]
 mod rogue_3;
+#[path = "rogue_4/route.rs"]
 mod rogue_4;
 pub(crate) use rogue_3::generate_rogue_3_portal_zone;
 pub(crate) use rogue_4::generate_rogue_4_hidden_zone;
 pub(crate) use rogue_2::{generate_rogue_2_hidden_zone, generate_rogue_2_run_zone};
 mod config;
+#[path = "rogue_5/route.rs"]
 mod rogue_5;
-mod rogue_3_investigation;
+use rogue_3::investigation as rogue_3_investigation;
 pub(super) use rogue_3_investigation::generate_investigation;
 pub(super) use rogue_5::{battle_pool as rogue_5_battle_pool, generate_run_zone as generate_garden_zone};
+#[path = "rogue_6/route.rs"]
 pub mod rogue_6;
 pub(crate) use rogue_1::{generate_rogue_1_zone, mask_rogue_1_zone, refresh_rogue_1_fog};
 use config::FloorConfig;

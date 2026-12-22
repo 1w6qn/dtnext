@@ -1,7 +1,7 @@
 mod grid;
 mod hidden;
 mod sky;
-pub(super) mod sky_battle;
+pub(super) use sky::sky_battle;
 
 use dtnext_rules_core::prelude::*;
 use super::runtime::RunTxn;

@@ -1,12 +1,27 @@
+mod production;
+use production::{elapsed, hire};
+
 use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 
-mod clock;
+mod clock {
+    use crate::building_timeline::ActivationFlag;
+    use crate::ext::ext_get_i64;
+    use dtnext_state::PlayerState;
+
+    pub const CLOCK: &[&str] = &["building", "elapsedThrough"];
+    pub const HIRE_IDLE_MOOD: ActivationFlag = ActivationFlag(&["building", "hireIdleMoodSince"]);
+    pub const HIRE_TIRED_WORK: ActivationFlag = ActivationFlag(&["building", "hireTiredWorkSince"]);
+
+    pub fn building_clock(state: &mut PlayerState) -> Option<i64> {
+        ext_get_i64(state, CLOCK)
+    }
+}
+
 pub use clock::*;
-mod elapsed;
-mod hire;
+
 pub use elapsed::{advance_building, fast_forward_work, next_skill_boundary};
 pub(crate) use elapsed::project_labor_speed;
 pub(crate) use hire::hire_stock_full;

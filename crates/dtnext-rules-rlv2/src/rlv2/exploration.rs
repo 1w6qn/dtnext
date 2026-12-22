@@ -1,7 +1,7 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
-mod landing;
-mod zone_flow;
+#[path = "exploration/transitions.rs"]
 pub(in crate::rlv2) mod policy;
+use policy::{landing, zone_flow};
 
 pub(super) use zone_flow::{FloorEntry, ZoneFlow, advance_zone_flow};
 

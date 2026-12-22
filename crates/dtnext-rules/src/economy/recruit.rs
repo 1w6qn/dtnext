@@ -1,3 +1,6 @@
+mod slot_profiles;
+use slot_profiles::{slot_rules, recruit_only};
+
 // 招募开始时固定结果，结束后才公开 selectTags.pick。HIRE 撤员后仍可使用已积累的人脉。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,9 +13,6 @@ use dtnext_rules_core::item::Resource;
 use serde::{Deserialize, Serialize};
 use crate::char_grant::{grant_public_recruit, CharGetOutcome};
 
-mod slot_rules;
-
-mod recruit_only;
 pub use recruit_only::{
     has_open_entry as recruit_only_entry_open, refresh as refresh_recruit_only,
 };

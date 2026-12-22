@@ -1,0 +1,442 @@
+//! Store list sources. Native contract schedules and explicit local stock stay distinct.
+
+use super::*;
+
+pub(super) fn supplement_local_level_gp(src: &ConfigBlobs, gp: &mut Value) -> RuleResult {
+    const FILE: &str = "local-level-gp.json";
+    let bytes = some_or!(src.get(FILE), return Ok(()));
+    let offers = some_or!(gp.get_mut("levelGP").and_then(Value::as_array_mut), return Ok(()));
+    let extra: Value = dtnext_json::from_slice(bytes)
+        .map_err(|err| RuleError::internal(format!("本机等级礼包配置无效：{err}")))?;
+    let anchor = some_or!(extra["anchorGoodId"].as_str(), return Ok(()));
+    if !offers.iter().any(|row| row["goodId"] == anchor
+        && crate::shop_buy::diamond_level_gp_price(row, "level").is_some())
+    {
+        return Ok(());
+    }
+    for row in extra["levelGP"].array_items() {
+        let id = row["goodId"].as_str().filter(|id| !id.is_empty()).or_internal("本机等级礼包缺商品 ID")?;
+        if offers.iter().any(|existing| existing["goodId"] == id) {
+            continue;
+        }
+        if crate::shop_buy::diamond_level_gp_price(row, "level").is_none()
+            || row["items"].as_array().is_none_or(Vec::is_empty)
+        {
+            return Err(RuleError::internal("本机等级礼包缺游戏内价格或物品"));
+        }
+        let mut row = row.clone();
+        row["displayName"] = json!(format!("【本机】{}", row["displayName"].as_str().unwrap_or(id)));
+        offers.push(row);
+    }
+    Ok(())
+}
+
+pub(super) fn describe_local_free_gift_expiry(package: &Package, pack: &mut Value) {
+    if !crate::shop_buy::is_free_gp(pack)
+        || pack["availCount"] != 1
+        || pack["currencyUnit"] != "DIAMOND"
+    {
+        return;
+    }
+    let (Some(good), Some(items)) = (pack["goodId"].as_str(), pack["items"].as_array()) else {
+        return;
+    };
+    let updates: Vec<_> = items.iter()
+        .filter(|row| row["type"] == "RENAMING_CARD" && row["count"] == 1)
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let days = crate::economy::shop_items::free_gift_days(package, good, id).ok()??;
+            Some((id.to_owned(), days))
+        }).collect();
+    for (id, days) in updates {
+        if let Some(info) = pack["specialItemInfos"][id].as_object_mut() {
+            let desc = info.field_str("specialDesc").unwrap_or_default();
+            info.insert("specialDesc".to_owned(), json!(format!(
+                "{desc}本机服：领取后 {days} 天到期。"
+            )));
+        }
+    }
+}
+
+/// The two native level ladders are independent. Other payment shapes are
+/// not interpreted as a level progression.
+pub(super) fn level_gp_series(pack: &Value) -> Option<bool> {
+    if crate::shop_buy::is_free_gp(pack) {
+        Some(true)
+    } else if crate::shop_buy::diamond_level_gp_price(pack, "level").is_some() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+// 内容包缺失时允许使用静态目录，加载后须核对 GP 商品 ID。
+pub(super) fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
+    let package = some_or!(package, return true);
+    if good_id.is_empty() {
+        return false;
+    }
+    if package
+        .record(SHOP_TABLE, SHOP_GP_CONTAINER, good_id)
+        .is_some()
+    {
+        return true;
+    }
+    monthly_sub_good_id(Some(package)).is_some_and(|known| known == good_id)
+}
+
+pub mod credit_shop {
+    //! 信用商店的分组和解锁顺序来自当前包；客户端不分发每日随机货架或合同价格。
+    use dtnext_rules_core::prelude::*;
+    use crate::calendar::civil_from_days;
+    use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
+
+    const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
+    pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
+    const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
+    const CARRYOVER_DAY: &[&str] = &["shop", "creditCarryoverDay"];
+
+    /// 同一内容包声明的跨日余额上限，不限制当天的信用获取。
+    pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
+        use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+
+        package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+            .i64("CreditLimit")
+            .filter(|limit| *limit > 0)
+    }
+
+    /// Importing a save without our day marker only establishes the baseline.
+    pub fn settle_daily_carryover(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
+        let Some(limit) = diagnostic_credit_limit(package) else { return Ok(false) };
+        let day = crate::reset::game_day_key(now);
+        let previous = crate::ext::ext_get_i64(state, CARRYOVER_DAY);
+        if previous.is_some_and(|known| known >= day) {
+            return Ok(false);
+        }
+        state.try_update(|candidate| {
+            if previous.is_some() {
+                let currency = dtnext_state::WalletCurrency::SocialPoint;
+                let balance = candidate.wallet_balance(currency);
+                if balance > limit {
+                    candidate.wallet_set(currency, limit)?;
+                }
+            }
+            crate::ext::ext_set_i64(candidate, CARRYOVER_DAY, day)
+        })
+    }
+
+    pub use crate::reset::game_day_key as day_index;
+
+    pub fn social_prefix(now: i64) -> String {
+        let (year, month, day) = civil_from_days(day_index(now));
+        format!("SOCIAL{year}{month:02}{day:02}")
+    }
+
+    // 导入存档可能缺少 dnExt 日序，此时用 SOCIAL<yyyymmdd> 识别当天购买记录。
+    pub fn refresh_daily(state: &mut PlayerState, now: i64) -> RuleResult<bool> {
+        let day = day_index(now);
+        if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {
+            return Ok(false);
+        }
+        let today = social_prefix(now);
+        let saved_shop = state
+            .get(&["shop", "SOCIAL", "curShopId"])
+            .and_then(|value| value.as_str().map(str::to_string));
+        if saved_shop.as_deref() == Some(today.as_str()) {
+            crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
+            return Ok(true);
+        }
+        state.set_value(&["shop", "SOCIAL", "info"], json!([]))?;
+        state.set_value(&["shop", "SOCIAL", "curShopId"], json!(today))?;
+        crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
+        Ok(true)
+    }
+
+    struct ContractTier {
+        group: String,
+        char_id: String,
+    }
+
+    fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
+        let package = some_or!(package, return Vec::new());
+        let mut rows = Vec::new();
+        for group in package.keys(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD).unwrap_or_default() {
+            let record = some_or!(package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group), continue);
+            let started = record.i64_or_zero("StartDateTime");
+            if started > now {
+                continue;
+            }
+            let entries = some_or!(record.list("CharDict"), continue);
+            for i in 0..entries.len() {
+                let entry = some_or!(entries.table(i), continue);
+                let char_id = some_or!(entry.nonempty_str("CharId"), continue);
+                rows.push((
+                    started,
+                    entry.i64("SortId").unwrap_or(i as i64),
+                    ContractTier { group: group.clone(), char_id: char_id.to_string() },
+                ));
+            }
+        }
+        rows.sort_by(|a, b| (a.0, &a.2.group, a.1).cmp(&(b.0, &b.2.group, b.1)));
+        rows.into_iter().map(|(_, _, tier)| tier).collect()
+    }
+
+    fn char_purchase(state: &mut PlayerState) -> Map<String, Value> {
+        state
+            .get(&["shop", "SOCIAL", "charPurchase"])
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default()
+    }
+
+    fn count_owned(purchases: &Map<String, Value>, char_id: &str) -> i64 {
+        purchases.get(char_id).and_then(Value::as_i64).unwrap_or(0).max(0)
+    }
+
+    /// 将今日购买还原为开店时的已购数量；本日已售合同仍在原位。
+    fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Value>) -> Option<&'a str> {
+        use std::collections::BTreeMap;
+
+        let mut owned_by_char: BTreeMap<&str, i64> = BTreeMap::new();
+        let mut next = None;
+        for tier in tiers {
+            let remaining = owned_by_char.entry(&tier.char_id)
+                .or_insert_with(|| count_owned(purchased, &tier.char_id));
+            if *remaining > 0 {
+                *remaining -= 1;
+            } else {
+                next = next.or(Some(tier));
+            }
+        }
+        next.or_else(|| tiers.last()).map(|tier| tier.group.as_str())
+    }
+
+    pub fn social_good_list(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Value {
+        let purchases = char_purchase(state);
+        let tiers = contract_tiers(package, now);
+        let group = contract_progress(&tiers, &purchases);
+        // UnlockNum 是累计花费门槛，不是售价或玩家的真实消费。旧的个人货架不是当天的商品。
+        let spent = state.get_i64_or_zero(&["shop", "SOCIAL", "costSocialPoint"]);
+        json!({
+            "goodList": [], "charPurchase": purchases, "costSocialPoint": spent,
+            "creditGroup": group.unwrap_or_default(), "curShopId": social_prefix(now),
+        })
+    }
+}
+
+pub mod limited_shop {
+    // 寻访 UP 和历史干员不能证明兑换资格，只有当期正式目录才能授权兑换。
+
+    use std::collections::{BTreeMap, HashSet};
+    use dtnext_rules_core::prelude::*;
+    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::item::item_type_name;
+    use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
+    use crate::gacha::GachaTables;
+    use crate::shop::{ShopListKind, ShopTables};
+
+    const MODEL: &str = "EPGS_COIN";
+
+    struct ContractTerms {
+        rate: i64,
+        end_by_coin: BTreeMap<String, i64>,
+    }
+
+    fn contract_terms(package: &Package) -> Option<ContractTerms> {
+        let rate = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+            .i64("LmtgstoEpgsratio").filter(|&n| (1..=i64::from(i32::MAX)).contains(&n))?;
+        if item_type_name(package, MODEL).as_deref() != Some("EPGS_COIN") {
+            return None;
+        }
+        let shop = package.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS)?;
+        let mut windows = BTreeMap::new();
+        for row in shop.records("LimitedShopSchedule") {
+            let (Some(pool), Some(coin), Some(start), Some(end)) = (
+                row.nonempty_str("GachaPoolId"), row.nonempty_str("LMTGSId"),
+                row.i64("StartTime"), row.i64("EndTime"),
+            ) else { continue };
+            if start <= 0 || end < start || item_type_name(package, coin).as_deref() != Some("LMTGS_COIN") {
+                continue;
+            }
+            let window = Some((pool, start, end));
+            windows.entry(coin).and_modify(|old| {
+                if *old != window { *old = None; }
+            }).or_insert(window);
+        }
+        let end_by_coin = windows.into_iter().filter_map(|(coin, window)| {
+            Some((coin.to_owned(), window?.2))
+        }).collect();
+        Some(ContractTerms { rate, end_by_coin })
+    }
+
+    /// The published shop expiry (not the draw expiry) and a saved instance must agree.
+    pub fn settle_expired_contracts(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<i64> {
+        let terms = package.cached_projection(|| contract_terms(package));
+        let Some(terms) = terms.as_ref() else { return Ok(0) };
+        let mut debits = Vec::new();
+        let mut total = 0_i64;
+        for (coin, &end) in &terms.end_by_coin {
+            if now <= end { continue; }
+            for key in state.object_keys(&["consumable", coin]).unwrap_or_default() {
+                if !key.parse::<i32>().is_ok_and(|id| id > 0)
+                    || state.get_i64(&["consumable", coin, &key, "ts"]) != Some(end)
+                {
+                    continue;
+                }
+                let Some(count) = state.get_i64(&["consumable", coin, &key, "count"])
+                    .filter(|&n| (1..=i64::from(i32::MAX)).contains(&n)) else { continue };
+                total = total.checked_add(count).or_internal("寻访数据契约数量溢出")?;
+                debits.push((coin, key));
+            }
+        }
+        if total == 0 { return Ok(0) }
+        let gain = total.checked_mul(terms.rate).or_internal("寻访参数模型数量溢出")?;
+        let balance = state.inventory_count(MODEL).checked_add(gain)
+            .filter(|&count| (0..=i64::from(i32::MAX)).contains(&count))
+            .or_internal("寻访参数模型余额超出范围")?;
+        state.try_update(|candidate| {
+            for (coin, key) in debits {
+                candidate.set_i64(&["consumable", coin, &key, "count"], 0)?;
+            }
+            candidate.inventory_set(MODEL, balance)?;
+            Ok(gain)
+        })
+    }
+
+    fn exact_int(value: Option<&Value>) -> Option<i64> {
+        let value = value?;
+        value.as_i64().or_else(|| {
+            let n = value.as_f64()?;
+            (n.is_finite()
+                && n.fract() == 0.0
+                && n >= i64::MIN as f64
+                && n < -(i64::MIN as f64))
+                .then_some(n as i64)
+        })
+    }
+
+    /// 时间字段沿用 good_window_open 的别名；缺失或相互冲突的数据不能当成永久有效。
+    fn explicit_time(row: &Value, aliases: &[&str]) -> Option<i64> {
+        let mut values = aliases.iter().filter_map(|key| row.get(*key));
+        let time = exact_int(values.next())?;
+        if time <= 0 || values.any(|value| exact_int(Some(value)) != Some(time)) {
+            return None;
+        }
+        Some(time)
+    }
+
+    fn positive_count(value: Option<&Value>) -> bool {
+        exact_int(value).is_some_and(|value| (1..=i64::from(i32::MAX)).contains(&value))
+    }
+
+    fn row_matches(row: &Value, good_id: &str, pool_id: &str, coin_id: &str, now: i64) -> bool {
+        if !good_id
+            .strip_prefix(pool_id)
+            .and_then(|part| part.strip_prefix('_'))
+            .is_some_and(|suffix| !suffix.is_empty())
+        {
+            return false;
+        }
+        let (Some(price), Some(item)) = (row.get("price"), row.get("item")) else {
+            return false;
+        };
+        let (Some(start), Some(end)) = (
+            explicit_time(row, &["goodStartTime", "startTime", "startDateTime", "saleBegin"]),
+            explicit_time(row, &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"]),
+        ) else {
+            return false;
+        };
+        start <= now
+            && now <= end
+            && price.field_str("id") == Some(coin_id)
+            && price.field_str("type") == Some("LMTGS_COIN")
+            && positive_count(price.get("count"))
+            && item.field_str("id")
+                .is_some_and(|id| !id.trim().is_empty())
+            && item.field_str("type") == Some("CHAR")
+            && positive_count(item.get("count"))
+            && exact_int(row.get("availCount"))
+                .is_some_and(|limit| (-1..=i64::from(i32::MAX)).contains(&limit))
+    }
+
+    fn explicit_rows(static_list: &Value, pool_id: &str, coin_id: &str, now: i64) -> Vec<Value> {
+        let rows = some_or!(static_list.field_array("goodList"), return Vec::new());
+        let mut seen = HashSet::new();
+        rows.iter()
+            .filter(|row| {
+                let id = some_or!(row.field_str("goodId"), return false);
+                row_matches(row, id, pool_id, coin_id, now) && seen.insert(id.to_owned())
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn list_body(shop: &ShopTables, tables: Option<&GachaTables>, now: i64) -> Value {
+        let goods = tables
+            .and_then(|tables| {
+                let pool = tables.current_limited_pool(now)?;
+                // 限定兑换可以延续至寻访关闭后，结束时间须匹配本池和币种。
+                let end = tables.limited_shop_end(pool)?;
+                (!pool.lmtgsid.is_empty() && (pool.open_time..=end).contains(&now)).then_some(pool)
+            })
+            .map(|pool| explicit_rows(shop.table(ShopListKind::Lmtgs), &pool.pool_id, &pool.lmtgsid, now))
+            .unwrap_or_default();
+        json!({ "goodList": goods, "newFlag": [] })
+    }
+}
+
+pub(super) mod low_local {
+    use dtnext_rules_core::prelude::*;
+    use crate::calendar::{civil_from_days, days_from_civil};
+
+    pub(in super::super) const FILE: &str = "local-low-shelf.json";
+
+    // Civil days in the store cross their in-game boundary at 04:00 China time.
+    const MONTH_OFFSET: i64 = 4 * 3600;
+    const DAY: i64 = 86_400;
+
+    pub(in super::super) fn catalog(config: &Value, now: i64) -> Option<Value> {
+        let tiers = config.get("tiers")?.as_array()?;
+        let items = config.get("items")?.as_array()?;
+        if tiers.is_empty() || items.is_empty() {
+            return None;
+        }
+        let (year, month, _) = civil_from_days(now.checked_add(MONTH_OFFSET)?.div_euclid(DAY));
+        let (next_year, next_month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+        let end = days_from_civil(next_year, next_month, 1).checked_mul(DAY)?
+            .checked_sub(MONTH_OFFSET + 1)?;
+        let period = format!("dtnextLocalLS_{year}_{month:02}");
+        let groups: Vec<_> = (1..=tiers.len()).map(|n| format!("{period}_Group_{n}")).collect();
+        let mut group_info = Vec::new();
+        let mut prior = -1;
+        for (group, cost) in groups.iter().zip(tiers) {
+            let cost = cost.as_i64()?;
+            if cost <= prior || (prior == -1 && cost != 0) {
+                return None;
+            }
+            prior = cost;
+            group_info.push(json!({"groupId":group, "lggThreshold":cost}));
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut goods = Vec::new();
+        for raw in items {
+            let mut row = raw.as_object()?.clone();
+            let tier = usize::try_from(row.remove("tier")?.as_u64()?).ok()?;
+            let group = groups.get(tier.checked_sub(1)?)?;
+            let slot = row.get("slotId")?.as_i64().filter(|v| *v > 0)?;
+            row.get("price")?.as_i64().filter(|v| *v > 0)?;
+            row.get("availCount")?.as_i64().filter(|v| *v > 0)?;
+            raw.get("item")?.get("count")?.as_i64().filter(|v| *v > 0)?;
+            let id = format!("LS_{period}_{tier}_{slot}");
+            if !ids.insert(id.clone()) {
+                return None;
+            }
+            let name = row.get("displayName")?.as_str().filter(|name| !name.is_empty())?;
+            row.insert("displayName".into(), json!(format!("【本机】{name}")));
+            row.insert("goodId".into(), json!(id));
+            row.insert("groupId".into(), json!(group));
+            goods.push(Value::Object(row));
+        }
+        Some(json!({"type":1, "shopEndTime":end, "groups":groups, "groupsInfo":group_info,
+                    "newFlag":[], "goodList":goods}))
+    }
+}

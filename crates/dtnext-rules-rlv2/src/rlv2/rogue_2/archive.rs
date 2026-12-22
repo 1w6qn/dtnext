@@ -34,7 +34,7 @@ fn is_peak(key: &str) -> bool {
     key.starts_with("max") || key.starts_with("clear")
 }
 
-fn qualify(links: &development::links::Links, id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
+fn qualify(links: &links::Links, id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
     if let Some(owned) = links.relic_owned(id, outer.pointer("/buff/unlocked")) {
         return Some((i64::from(owned), 1));
     }
@@ -163,7 +163,7 @@ pub(in crate::rlv2) fn project(state: &mut PlayerState, pkg: &Package, detail: &
         }
     }
     let rows = some_or!(archive_rows(detail, "Relic"), return);
-    let links = development::links::for_package(pkg);
+    let links = links::for_package(pkg);
     let facts = metrics(state, TOTALS);
     for (id, row) in dtnext_data::record::key_values(Some(rows)) {
         if !common::enrollment_open(detail, row.str("EnrollId"), now)
@@ -204,7 +204,7 @@ pub(in crate::rlv2) fn pool(
     let now = current["game"]["start"].i64_or_zero();
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
-    let links = development::links::for_package(pkg);
+    let links = links::for_package(pkg);
     let facts = metrics(state, TOTALS);
     let eligible: std::collections::BTreeSet<_> = dtnext_data::record::key_values(Some(rows))
         .filter(|(id, row)| {
@@ -491,4 +491,62 @@ pub(in crate::rlv2) fn drifter_escapes(report: &Value) -> i64 {
         })
         .filter_map(|entry| entry["Value"].as_i64().filter(|&n| n > 0))
         .fold(0_i64, i64::saturating_add)
+}
+
+pub(in crate::rlv2) mod links {
+    use crate::rlv2::{buffs::View, content::RogueTables};
+    use dtnext_data::record::key_values;
+    use dtnext_rules_core::prelude::*;
+    use std::{collections::BTreeMap, sync::Arc};
+
+    #[derive(Default)]
+    pub(in crate::rlv2) struct Links {
+        relic_nodes: BTreeMap<String, Option<String>>,
+    }
+
+    pub(in crate::rlv2) fn for_package(pkg: &Package) -> Arc<Links> {
+        pkg.cached_projection(|| {
+            let mut links = Links::default();
+            if let (Some(detail), Some(nodes)) = (
+                pkg.rogue_detail("rogue_2"),
+                crate::rlv2::development::theme_developments(pkg, "rogue_2"),
+            ) {
+                let mut unique = BTreeMap::new();
+                for (id, node) in key_values(Some(nodes)) {
+                    if let Some(name) = node.nonempty_str("BuffName") {
+                        unique
+                            .entry(name)
+                            .and_modify(|v| *v = None)
+                            .or_insert(Some(id));
+                    }
+                }
+                for (id, item) in key_values(detail.list("Items")) {
+                    let Some(name) = item
+                        .str("UnlockCondDesc")
+                        .and_then(|v| v.strip_prefix("认知塑造中解锁【"))
+                        .and_then(|v| v.strip_suffix('】'))
+                    else {
+                        continue;
+                    };
+                    links.relic_nodes.insert(
+                        id.to_owned(),
+                        unique.get(name).copied().flatten().map(str::to_owned),
+                    );
+                }
+            }
+            links
+        })
+    }
+
+    impl Links {
+        pub(in crate::rlv2) fn relic_owned(&self, id: &str, unlocked: Option<&Value>) -> Option<bool> {
+            self.relic_nodes.get(id).map(|node| {
+                node.as_ref().is_some_and(|id| {
+                    View::new("rogue_2")
+                        .with_unlocked(unlocked)
+                        .has_development(id)
+                })
+            })
+        }
+    }
 }

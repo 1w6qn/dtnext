@@ -407,3 +407,5 @@ pub(crate) fn medal_progress(
             .map(|points| (points, target))
     }
 }
+
+pub(crate) use event::mission_rules;

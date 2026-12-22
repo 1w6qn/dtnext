@@ -7,12 +7,12 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONT
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod activation;
-mod assist;
+mod ticket;
+use ticket::{activation, stash};
+use candidate::assist;
 mod candidate;
-mod effects;
+pub(in crate::rlv2) mod effects;
 mod initial;
-mod stash;
 
 use initial::{rogue_6_initial_ticket_ready, ROGUE_6_RANDOM_TICKET};
 pub(super) use initial::{

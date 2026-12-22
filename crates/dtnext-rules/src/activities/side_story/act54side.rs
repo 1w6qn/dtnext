@@ -12,8 +12,12 @@ use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
 
-mod drops;
-pub(crate) use drops::adjust_drops;
+pub(crate) const DROP_RULE: crate::activities::shared::SingleEditionCurrency =
+    crate::activities::shared::SingleEditionCurrency {
+        prefix: "act54side_",
+        coin: COIN,
+        open: stage_open,
+    };
 
 const TYPE: &str = "TYPE_ACT54SIDE";
 pub(crate) const ID: &str = "act54side";

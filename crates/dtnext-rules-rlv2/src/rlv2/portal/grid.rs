@@ -16,8 +16,8 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::{self, RunState};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-mod dynamics;
-mod quest;
+mod effects;
+use effects::{dynamics, quest};
 pub(in crate::rlv2) use quest::{grid_quest_choice, grid_quest_choice_available};
 pub(in crate::rlv2) use dynamics::{
     initialize_zone_dynamics, is_wandering_resident, settle_resident_victory,

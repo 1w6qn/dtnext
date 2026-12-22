@@ -4,7 +4,7 @@ use super::exploration::{advance_zone_flow, node_position_is, refresh_cursor_fog
 use super::economy::{ResourceQuote, SpendKind};
 use super::runtime::pending::{scene_content, BarrierPolicy, PendingQueue};
 use super::runtime::profile::{choice as selection, Topic};
-use selection::{coin, flow, grid, menu, rewards, rolls, routes, SceneStyle};
+use selection::{flow, grid, menu, rewards, rolls, routes, SceneStyle};
 use super::*;
 
 const CHOICE_LEAVE: i64 = 1;
@@ -2164,3 +2164,7 @@ fn apply_choice_plan(
         push_messages,
     })
 }
+
+pub(in crate::rlv2) mod policy;
+pub(in crate::rlv2) mod coin;
+pub(in crate::rlv2) mod story;

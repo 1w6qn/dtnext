@@ -43,15 +43,10 @@ crate::activities::shared::currency::edition_shops! {
     => |state, edition, shop, _item, gain| credit_shop_coin(state, TYPE, edition, shop, gain)
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    drops: &mut Drops,
-) {
-    let Some((_, edition, coin)) = drops.edition_currency(
-        &stage.stage_id, "act21side_", CURRENCIES,
-        || edition_at(package, started_at, false),
-    ) else { return };
-    drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    drops.authored_edition_currency(round, "act21side_", CURRENCIES, || {
+        edition_at(round.package, round.started_at, false)
+    });
 }
 
 pub(crate) fn favor_gain(

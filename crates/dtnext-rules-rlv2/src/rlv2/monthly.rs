@@ -2,8 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::*;
 
 mod authored;
-mod objective;
-pub(in crate::rlv2) use objective::month_objective;
+pub(in crate::rlv2) use authored::objective::month_objective;
 pub(in crate::rlv2) use authored::{
     dungeon_entered, entered_first_zone, note_gold_spent, note_inventory_gain, note_item_gain,
     note_item_use, note_recruit_hope, record_chaos_change, transit_completed, visit_water_node,

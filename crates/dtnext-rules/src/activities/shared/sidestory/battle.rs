@@ -31,7 +31,33 @@ pub fn clear_currency(
     }
 }
 
+/// A stage prefix whose event coin has just one authored edition.
+pub(crate) struct SingleEditionCurrency {
+    pub prefix: &'static str,
+    pub coin: &'static str,
+    pub open: fn(&Package, &str, i64) -> bool,
+}
+
+impl SingleEditionCurrency {
+    pub(crate) fn apply(&self, round: DropRound<'_>, drops: &mut Drops) {
+        drops.single_edition_currency(round, self.prefix, self.coin, self.open);
+    }
+}
+
 impl Drops {
+    pub(in crate::activities) fn authored_edition_currency<'a>(
+        &mut self,
+        round: DropRound<'_>,
+        prefix: &str,
+        editions: [(&'static str, &'static str, &'static str); 2],
+        active: impl FnOnce() -> Option<&'a str>,
+    ) {
+        let stage = &round.stage.stage_id;
+        if let Some((_, edition, coin)) = self.edition_currency(stage, prefix, editions, active) {
+            self.authored_currency(round.package, edition, stage, round.rank, coin);
+        }
+    }
+
     pub(crate) fn edition_currency<'a, 'b>(
         &mut self,
         stage: &'a str,

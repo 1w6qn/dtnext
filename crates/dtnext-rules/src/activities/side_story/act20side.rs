@@ -1,6 +1,7 @@
-pub(crate) mod battle;
+mod battle_rules;
+pub(crate) use battle_rules::battle;
 mod competition;
-mod content;
+use battle_rules::content;
 mod exhibition;
 
 pub(crate) use exhibition::VOTE_EVENT_KIND;
@@ -506,3 +507,5 @@ pub(crate) fn replicate_furniture(
 ) -> RuleResult<Vec<RewardBundle>> {
     dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
+
+pub(crate) use battle_rules::mission_rules;

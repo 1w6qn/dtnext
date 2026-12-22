@@ -14,8 +14,7 @@ pub(super) fn grant_mission_rewards(
 ) -> RuleResult {
     let granted = rewards::grant_rewards(state, pkg, now, rewards, source_type)?;
     collection::claim_automatic_milestones(state, pkg, now, &granted.items, out)?;
-    merge_items(&mut out.items, granted.items);
-    out.reward_items.extend(granted.reward_items);
+    append_granted(out, granted.items, granted.reward_items);
     Ok(())
 }
 
@@ -34,8 +33,7 @@ fn confirm_one(
         let granted = crate::autochess_verify1::progression::confirm_missions(
             state, pkg, now, ActivityClaim::Single(mission_id),
         )?;
-        merge_items(&mut out.items, granted.items);
-        out.reward_items.extend(granted.reward_items);
+        append_granted(out, granted.items, granted.reward_items);
         out.changed |= granted.changed;
         return Ok(());
     }
@@ -98,8 +96,7 @@ fn claim_batch_item(
         *state = prepared;
         out.changed = true;
     }
-    merge_items(&mut out.items, item.items);
-    out.reward_items.extend(item.reward_items);
+    append_granted(out, item.items, item.reward_items);
     Ok(())
 }
 

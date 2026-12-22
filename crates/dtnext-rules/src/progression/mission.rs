@@ -1,3 +1,9 @@
+mod special_missions;
+pub use special_missions::{main_buff, mission_only};
+
+mod coop_claims;
+use coop_claims::{interlock, multiplay, multiplay_v3};
+
 use std::collections::HashSet;
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
@@ -67,11 +73,7 @@ pub use claims::{
 mod boss_rush;
 pub mod collection;
 mod guide_v3;
-mod interlock;
-pub mod main_buff;
-pub mod mission_only;
-mod multiplay;
-mod multiplay_v3;
+
 mod rewards;
 
 pub(crate) use boss_rush::{record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx};
@@ -123,10 +125,75 @@ pub(crate) fn on_newcomer_unlock(
     Ok(())
 }
 
+/// Used for composed receipts only; item aggregation never merges character projections.
+fn append_granted(out: &mut MissionOutcome, items: Vec<GrantedItem>, details: Vec<Value>) {
+    merge_items(&mut out.items, items);
+    out.reward_items.extend(details);
+}
+
 fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> RuleResult {
     state.set_i64(
         &["mission", "missions", bucket, id, "state"],
         MISSION_STATE_CLAIMED,
     )?;
     Ok(())
+}
+
+/// Cross-application share missions retain their own original schedule and reward source.
+pub mod cross_app_share {
+    use dtnext_rules_core::prelude::*;
+    use dtnext_rules_core::reward::RewardDecodeError;
+    use crate::grant::grant_rewards_with_chars;
+
+    pub fn confirm_share_mission(
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+        mission_id: &str,
+    ) -> RuleResult<Vec<Value>> {
+        RuleError::reject_if(mission_id.is_empty(), "分享任务 ID 不能为空")?;
+        let row = package
+            .record("mission_table", "CrossAppShareMissions", mission_id).or_bad_request("未知分享任务")?;
+        RuleError::internal_if(row.str("ShareMissionId") != Some(mission_id), "分享任务配置主键不一致")?;
+        let start = row.i64_or_zero("StartTime");
+        let end = row.i64_or_zero("EndTime");
+        RuleError::reject_if(now < start || (end >= 0 && now > end), "分享任务不在开放时间内")?;
+        // 现有内容包没有条件模板。未知条件不能被当作无条件发奖。
+        if row.str("CondTemplate").is_some_and(|name| !name.is_empty())
+            || row.list("CondParam").is_some_and(|list| list.len() != 0)
+        {
+            return Err(RuleError::internal("分享任务包含未支持的条件"));
+        }
+        let limit = row.i64_or_zero("LimitCount");
+        RuleError::internal_if(limit < 0, "分享任务次数上限无效")?;
+
+        let count_path = ["share", "shareMissions", mission_id, "counter"];
+        let count = match state.get(&count_path) {
+            None => 0,
+            Some(value) => value
+                .as_i64()
+                .filter(|count| (0..=i64::from(i32::MAX)).contains(count)).or_internal("分享任务次数无效")?,
+        };
+        if (limit > 0 && count >= limit) || count == i64::from(i32::MAX) {
+            return Ok(Vec::new());
+        }
+        let rewards = reward_bundles(package, row)?;
+        state.try_update(|next| {
+            let items = grant_rewards_with_chars(next, package, now, &rewards)?.reward_items;
+            next.set_i64(&count_path, count + 1)?;
+            Ok(items)
+        })
+    }
+
+    fn reward_bundles(package: &Package, mission: Record<'_>) -> RuleResult<Vec<RewardBundle>> {
+        let list = some_or!(mission.list("RewardsList"), return Ok(Vec::new()));
+        RewardBundle::try_from_list(package, list).map_err(|error| {
+            RuleError::internal(match error {
+                RewardDecodeError::InvalidRecord => "分享任务奖励格式无效",
+                RewardDecodeError::MissingId => "分享任务奖励缺少物品 ID",
+                RewardDecodeError::InvalidCount => "分享任务奖励数量无效",
+                RewardDecodeError::InvalidType => "分享任务奖励物品类型无效",
+            })
+        })
+    }
 }

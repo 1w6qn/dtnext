@@ -1,5 +1,4 @@
 pub(in crate::rlv2) mod effects;
-pub(in crate::rlv2) mod links;
 use crate::rlv2::content::RogueTables;
 use super::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
 use effects::Effect;

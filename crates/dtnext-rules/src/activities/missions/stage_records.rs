@@ -131,7 +131,7 @@ pub(crate) fn refresh_capped(
 }
 
 // 复刻与首开共用关卡存档，累计次数只取本期战报，星级任务记录是否达标。
-pub(super) fn edition_progress(
+pub(in crate::activities) fn edition_progress(
     state: &mut PlayerState,
     meta: &MissionDef,
     saved: i64,
@@ -149,7 +149,7 @@ pub(super) fn edition_progress(
     }
 }
 
-pub(super) fn battle_threshold(
+pub(in crate::activities) fn battle_threshold(
     meta: &MissionDef,
     stage: &str,
     rank: i64,
@@ -161,7 +161,7 @@ pub(super) fn battle_threshold(
         && activity_battle_event_count(extra, enemies, param_at(meta, 3), param_at(meta, 4)) >= need
 }
 
-pub(super) fn refresh_rewarding(
+pub(in crate::activities) fn refresh_rewarding(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,

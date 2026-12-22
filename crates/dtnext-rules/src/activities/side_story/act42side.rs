@@ -412,3 +412,5 @@ pub(crate) fn medal_progress(state: &mut PlayerState, package: &Package, now: i6
     let activity = content::load(package, id).ok()?;
     Some(completed_customers(state, id, &activity) as i64)
 }
+
+pub(crate) use objectives::mission_rules;

@@ -1,6 +1,6 @@
-use dtnext_data::Package;
-use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::mission::{
+pub(super) use dtnext_data::Package;
+pub(super) use dtnext_rules_core::activity::stage_cleared;
+pub(super) use dtnext_rules_core::mission::{
     activity_definitions, activity_group, activity_mission, activity_missions, battle_stat_count,
     binary_progress, complete_rewardless_activity_group, conditions_met, ensure_group_marker,
     group_mission_rows, group_unlocked, int_or, load_group, meta_from_record, meta_of, param_at,
@@ -8,30 +8,30 @@ use dtnext_rules_core::mission::{
     state_path, target_of, write_node, BattleMissionCtx, GroupDef, MissionDef, ACTIVITY_MISSION_TYPE,
     ACTIVITY_TABLE, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-use std::collections::HashMap;
+pub(super) use dtnext_rules_core::reward::RewardBundle;
+pub(super) use dtnext_state::PlayerState;
+pub(super) use serde_json::Value;
+pub(super) use std::collections::HashMap;
 
-pub(crate) mod act11d0;
-mod act13d5;
-pub(crate) mod act19side;
-pub(crate) mod act20side;
-pub(crate) mod act21side;
-pub(crate) mod act24side;
-pub(crate) mod act25side;
-pub(crate) mod act27side;
-pub(crate) mod act29side;
-pub(crate) mod act3d0_daily;
-pub(crate) mod act42side;
-pub(crate) mod act44side;
-pub(crate) mod act45side;
+pub(crate) use crate::activities::events::act11d0::mission_rules as act11d0;
+use crate::activities::events::act13d5::mission_rules as act13d5;
+pub(crate) use crate::activities::side_story::act19side::mission_rules as act19side;
+pub(crate) use crate::activities::side_story::act20side::mission_rules as act20side;
+pub(crate) use crate::activities::side_story::act21side::mission_rules as act21side;
+pub(crate) use crate::activities::side_story::act24side::mission_rules as act24side;
+pub(crate) use crate::activities::side_story::act25side::mission_rules as act25side;
+pub(crate) use crate::activities::side_story::act27side::mission_rules as act27side;
+pub(crate) use crate::activities::side_story::act29side::mission_rules as act29side;
+pub(crate) use crate::activities::events::act3d0::mission_rules as act3d0_daily;
+pub(crate) use crate::activities::side_story::act42side::mission_rules as act42side;
+pub(crate) use crate::activities::side_story::act44side::mission_rules as act44side;
+pub(crate) use crate::activities::side_story::act45side::mission_rules as act45side;
 pub(crate) mod act53side;
-mod act5d0;
-pub(crate) mod act9d0;
-mod deepsea;
-pub(crate) mod default_activity;
-pub(crate) mod halfidle;
+use crate::activities::events::act5d0::mission_rules as act5d0;
+pub(crate) use crate::activities::events::act9d0::mission_rules as act9d0;
+use crate::activities::side_story::act17side::mission_rules as deepsea;
+pub(crate) use crate::activities::standalone::default_activity::mission_rules as default_activity;
+pub(crate) use crate::activities::standalone::halfidle::mission_rules as halfidle;
 pub(crate) mod mainss;
 pub(crate) mod stage_clear;
 pub(crate) mod stage_records;
@@ -77,28 +77,41 @@ pub(crate) use mainss::refresh_mainss_permanent_missions;
 pub(crate) use stage_clear::StageMissionActivity;
 
 pub(crate) use act13d5::{refresh_act13d5_missions, update_act13d5_mission, update_act13d5_missions};
-use deepsea::activity_stage_condition;
+pub(super) use deepsea::activity_stage_condition;
 
-fn unlocked_missions(state: &mut PlayerState, pkg: &Package, edition: &str) -> Vec<MissionDef> {
+pub(super) fn unlocked_missions(state: &mut PlayerState, pkg: &Package, edition: &str) -> Vec<MissionDef> {
     activity_missions(pkg, edition)
         .filter(|(group, _)| group_unlocked(state, group))
         .map(|(_, missions)| missions)
         .unwrap_or_default()
 }
 
-fn mission_active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
+pub(super) fn mission_active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
     state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED && conditions_met(state, pkg, meta)
 }
 
-fn stage_completions(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+pub(super) fn stage_completions(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     param_at(meta, 1)
         .split('^')
         .filter_map(|stage| stage_cleared(state, stage).then(|| stage_complete_times(state, stage).max(0)))
         .fold(0, i64::saturating_add)
 }
 
-fn stage_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+pub(super) fn stage_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     dtnext_rules_core::mission::counter_or_stage_progress(state, meta).unwrap_or(-1)
+}
+
+/// The outer option rejects a closed or already claimed mission. An open
+/// mission may still lack a binary progress row and use its own stored-value policy.
+pub(super) fn open_binary_progress(
+    state: &mut PlayerState, pkg: &Package, meta: &MissionDef,
+) -> Option<Option<i64>> {
+    let row = state.object_row(&state_path(&meta.ty, &meta.id));
+    if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
+        return None;
+    }
+    let known = row.as_ref().and_then(|row| binary_progress(row, MISSION_STATE_ACTIVE));
+    conditions_met(state, pkg, meta).then_some(known)
 }
 
 pub(crate) fn activity_reward_window_open(

@@ -1,4 +1,4 @@
-mod medals;
+use progression::medals;
 mod pool;
 pub(crate) mod progression;
 mod run;

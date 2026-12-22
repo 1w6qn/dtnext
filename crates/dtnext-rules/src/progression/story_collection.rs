@@ -12,7 +12,204 @@ use dtnext_rules_core::stage::{
 };
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
-pub mod legacy;
+pub mod legacy {
+    use dtnext_rules_core::prelude::*;
+    use dtnext_rules_core::activity::story_collection::legacy::{
+        currency_activity, init, point_total, PARTITION,
+    };
+    use dtnext_rules_core::activity::story_collection::{legacy_detail as detail, LEGACY_IDS};
+    use dtnext_rules_core::activity::window::ActivityPeriod;
+    use super::{DropRound, Drops, COMPLETE_STATE};
+    use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
+
+    const CLEAR: i64 = 2;
+    const NEW_STORY: i64 = 1;
+    const READ_STORY: i64 = 2;
+
+    fn available<'a>(
+        state: &mut PlayerState,
+        package: &'a Package,
+        now: i64,
+        id: &str,
+    ) -> RuleResult<Record<'a>> {
+        let detail = detail(package, id).or_bad_request("未知的旧故事集活动")?;
+        RuleError::reject_if(!super::reward_open(package, id, now) || !super::entered(state), "旧故事集尚未解锁或领奖期已结束")?;
+        Ok(detail)
+    }
+
+    pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+        if super::entered(state) {
+            for id in LEGACY_IDS {
+                if super::reward_open(package, id, now) && detail(package, id).is_some() {
+                    init(state, id)?;
+                    if ActivityPeriod::Play.is_open_with_positive_start(package, id, now) {
+                        super::seed_stages(state, package, id, now)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_threshold(state: &mut PlayerState, id: &str, row: &Record<'_>) -> RuleResult {
+        let threshold = row
+            .i64("TokenNum").filter(|threshold| *threshold > 0).or_internal("旧故事集里程碑缺少累计点数")?;
+        RuleError::reject_if(point_total(state, id) < threshold, "旧故事集累计点数不足")?;
+        Ok(())
+    }
+
+    pub fn claim_reward(
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+        id: &str,
+        reward_id: &str,
+    ) -> RuleResult<Value> {
+        let activity = available(state, package, now, id)?;
+        let row = activity.records("MileStoneItemList")
+            .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的旧故事集奖励")?;
+        let claimed = ["activity", PARTITION, id, "milestone", "rewards", reward_id];
+        RuleError::reject_if(state.get_i64(&claimed).is_some_and(|value| value > 0), "旧故事集里程碑奖励已领取")?;
+        check_threshold(state, id, &row)?;
+        let reward = row
+            .table("Item")
+            .map(|item| RewardBundle::from_record(package, item))
+            .filter(|item| !item.id.is_empty() && item.count > 0).or_internal("旧故事集奖励缺少道具配置")?;
+        let output = if reward.item_type == "CHAR" {
+            grant_rewards_with_chars(state, package, now, std::slice::from_ref(&reward))?
+                .reward_items
+                .into_iter().next().or_internal("旧故事集干员奖励未入账")?
+        } else {
+            let mut expiries = serde_json::Map::new();
+            for row in activity.records("ApSupplyOutOfDateDict") {
+                if let (Some(key), Some(value)) = (row.str("Key"), row.i64("Value")) {
+                    expiries.insert(key.to_owned(), json!(value));
+                }
+            }
+            grant_activity_rewards(
+                state,
+                package,
+                now,
+                id,
+                std::slice::from_ref(&reward),
+                Some(&Value::Object(expiries)),
+            )?
+            .into_iter().next().or_internal("旧故事集道具奖励未入账")?
+            .to_json()
+        };
+        init(state, id)?;
+        state.set_i64(&claimed, 1)?;
+        Ok(output)
+    }
+
+    fn story_log_id<'a>(package: &'a Package, activity_id: &str, story_txt: &str) -> Option<&'a str> {
+        let group = package.record("story_review_table", "StoryReviews", activity_id)?;
+        group.records("InfoUnlockDatas")
+            .find(|story| story.str("StoryTxt") == Some(story_txt))?
+            .str("StoryId")
+    }
+
+    pub fn unlock_story(
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+        id: &str,
+        reward_id: &str,
+    ) -> RuleResult<String> {
+        let activity = available(state, package, now, id)?;
+        let row = activity.records("MileStoneStoryList")
+            .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的旧故事集剧情奖励")?;
+        let story_key = row.str("StoryKey").or_internal("旧故事集剧情奖励缺少剧情键")?;
+        let story_txt = activity.records("StoryInfoList")
+            .find(|story| story.str("StoryKey") == Some(story_key))
+            .and_then(|story| story.str("StoryId")).or_internal("旧故事集缺少剧本资源路径")?;
+        let saved = ["activity", PARTITION, id, "story", story_key];
+        let unlocked = state
+            .get_i64(&saved)
+            .is_some_and(|value| value >= NEW_STORY);
+        if !unlocked {
+            check_threshold(state, id, &row)?;
+        }
+        let log_id = story_log_id(package, id, story_txt).or_internal("旧故事集剧情缺少回顾条目")?;
+        crate::story_review::unlock_collection_story(state, package, now, id, log_id)?;
+        if !unlocked {
+            init(state, id)?;
+            state.set_i64(&saved, NEW_STORY)?;
+        }
+        Ok(story_txt.to_owned())
+    }
+
+    pub fn finish_story(
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+        id: &str,
+        story_key: &str,
+    ) -> RuleResult {
+        let activity = available(state, package, now, id)?;
+        let story_txt = activity.records("StoryInfoList")
+            .find(|story| story.str("StoryKey") == Some(story_key))
+            .and_then(|story| story.str("StoryId")).or_bad_request("未知的旧故事集剧情")?;
+        let saved = ["activity", PARTITION, id, "story", story_key];
+        let status = state.get_i64_or_zero(&saved);
+        RuleError::reject_if(status < NEW_STORY, "旧故事集剧情尚未解锁")?;
+        if status == NEW_STORY {
+            let log_id = story_log_id(package, id, story_txt).or_internal("旧故事集剧情缺少回顾条目")?;
+            crate::story_review::unlock_collection_story(state, package, now, id, log_id)?;
+            // 当前请求已校验限时活动的读档条件。回顾页有独立的开放时间。
+            crate::story_review::read_story(state, None, now, log_id)?;
+            state.set_i64(&saved, READ_STORY)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) -> bool {
+        let DropRound { package, stage, started_at, rank: victory, ap_charged, .. } = round;
+        let mut changed = false;
+        for items in [&mut drops.first, &mut drops.unusual, &mut drops.additional] {
+            let before = items.len();
+            items.retain(|item| currency_activity(&item.id).is_none());
+            changed |= items.len() != before;
+        }
+        if ap_charged <= 0 || victory < CLEAR || stage.is_campaign() {
+            return changed;
+        }
+        let hard = stage.stage_id.ends_with("#f#")
+            || stage.stage_id.starts_with("hard_")
+            || stage.stage_id.starts_with("tough_");
+        let normal = stage
+            .stage_id
+            .strip_suffix("#f#")
+            .unwrap_or(&stage.stage_id);
+        for id in LEGACY_IDS {
+            if !ActivityPeriod::Play.is_open_with_positive_start(package, id, started_at) {
+                continue;
+            }
+            let activity = some_or!(detail(package, id), continue);
+            let currency = some_or!(activity.table("TokenItem").and_then(|item| item.str("Id")), continue);
+            let own_stage =
+                activity.records("StageInfo").position(|row| row.str("StageId") == Some(normal));
+            if let Some(index) = own_stage {
+                if victory == COMPLETE_STATE && stage.first_rewards.iter().any(|item| item.id == currency) {
+                    // 同时期首通只保留掉落类别。数量按最邻近的微型故事集同档关卡推定。
+                    let amount = [20, 20, 30, 30, 40, 40, 50, 50]
+                        .get(index)
+                        .copied()
+                        .unwrap_or(0);
+                    if amount > 0 {
+                        drops.first.push(RewardBundle::new(currency, amount, "ACTIVITY_ITEM"));
+                        changed = true;
+                    }
+                }
+            }
+            if !hard {
+                changed |= super::grant_token(round, drops, currency, own_stage.is_some(), activity.list("ExtraDropZones"));
+            }
+        }
+        changed
+    }
+}
+
 
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
 

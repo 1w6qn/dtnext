@@ -1,3 +1,9 @@
+mod evaluation;
+use evaluation::{conditions, progress, snapshot};
+
+mod sources;
+use sources::{act42d0, battle, counters, sandbox};
+
 // 单场战报与限时通关只能由事件推进。累计事件须冻结初始存档进度，避免重复计入历史。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -20,14 +26,304 @@ use dtnext_rules_core::medal::{
     pending_finished, saved_progress, saved_target, settle_collection_defs, story_ids,
 };
 
-mod act42d0;
-mod battle;
-mod conditions;
-mod counters;
-mod progress;
-mod sandbox;
-mod scope;
-mod snapshot;
+mod scope {
+    use super::*;
+    use activity_medals::ActivityScope;
+
+    pub fn settle_event_counter_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        template: &str,
+    ) -> RuleResult<Vec<String>> {
+        if template.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(refresh_medals_inner(state, pkg, now, MedalScope::CounterTemplate(template))?.finished_ids)
+    }
+
+    /// 助战完成事件只结算当前模板与当前赛季，不能顺带回算其它赛季的助战章。
+    pub fn settle_crisis_v1_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        season_id: &str,
+    ) -> RuleResult {
+        if !season_id.is_empty() {
+            refresh_medals_inner(state, pkg, now, MedalScope::CrisisV1(season_id))?;
+        }
+        Ok(())
+    }
+
+    pub fn settle_crisis_v2_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        season_id: &str,
+    ) -> RuleResult {
+        refresh_medals_inner(state, pkg, now, MedalScope::CrisisV2(season_id))?;
+        Ok(())
+    }
+
+    pub fn settle_activity_coin_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        shop_id: &str,
+    ) -> RuleResult<Vec<String>> {
+        if shop_id.is_empty() {
+            return Ok(Vec::new());
+        }
+        settle_activity_medals(state, pkg, now, ActivityScope::Shop(shop_id))
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) enum MedalScope<'a> {
+        All,
+        StoryGroup(&'a str),
+        RecalRuneStage { season: &'a str, stage: &'a str },
+        CounterTemplate(&'a str),
+        CrisisV1(&'a str),
+        CrisisV2(&'a str),
+        Activity(ActivityScope<'a>),
+        Ids(&'a [&'a str]),
+        Rl04Progress,
+        Rl02Progress,
+        Rl06Ending,
+        Rlv2ActionProgress { theme: &'a str, templates: &'a [&'static str] },
+        SandboxV2(&'a str),
+    }
+
+    impl MedalScope<'_> {
+        pub(super) fn is_full(self) -> bool {
+            matches!(self, Self::All)
+        }
+
+        pub(super) fn needs_baselines(self) -> bool {
+            if let Self::Activity(scope) = self {
+                return scope.needs_baselines();
+            }
+            !matches!(
+                self,
+                Self::StoryGroup(_)
+                    | Self::RecalRuneStage { .. }
+                    | Self::Ids(_)
+                    | Self::Rl06Ending
+                    | Self::Rl02Progress
+            )
+        }
+
+        pub(super) fn includes(
+            self,
+            pkg: &Package,
+            def: &MedalDef,
+            consumption: &activity_consumption::Targets,
+        ) -> bool {
+            let template = def.template.as_str();
+            let first = def.params.first().map(String::as_str);
+            match self {
+                Self::All => true,
+                Self::StoryGroup(group) => template == "UnlockStoryGroup" && first == Some(group),
+                Self::RecalRuneStage { season, stage } => {
+                    template == "RecalRuneStageScoreSome" && first == Some(season)
+                        && def.params.get(1).is_some_and(|id| id == stage)
+                }
+                Self::Ids(ids) => ids.contains(&def.id.as_str()),
+                Self::Activity(scope) => scope.includes(pkg, def, consumption),
+                Self::CounterTemplate(name) => template == name && def.counter_key.is_some(),
+                Self::CrisisV1(season) => first == Some(season) && matches!(template,
+                    "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime" | "CrisisTaskSome"
+                    | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist"),
+                Self::CrisisV2(season) => first == Some(season) && matches!(template,
+                    "CrisisV2NodeSome" | "CrisisV2DimScoreTotal" | "CrisisV2DimScoreSome" | "CrisisV2UseAssist"),
+                Self::Rl04Progress => first == Some("rogue_4"),
+                Self::Rl02Progress => first == Some("rogue_2"),
+                Self::Rl06Ending => first == Some("rogue_6")
+                    && matches!(template, "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade"),
+                Self::Rlv2ActionProgress { theme, templates } => {
+                    def.counter_key.is_some() && first == Some(theme) && templates.contains(&template)
+                }
+                Self::SandboxV2(topic) => template.starts_with("Sbv2") && first == Some(topic),
+            }
+        }
+    }
+
+    pub(crate) fn settle_sandbox_v2_medals(
+        state: &mut PlayerState, pkg: &Package, now: i64, topic: &str,
+    ) -> RuleResult {
+        refresh_medals_inner(state, pkg, now, MedalScope::SandboxV2(topic))?;
+        Ok(())
+    }
+
+    pub(crate) fn settle_rogue_4_medals(
+        state: &mut PlayerState, pkg: &Package, now: i64, record: &Value,
+    ) -> RuleResult {
+        let count = |key: &str| record[key].i64_or_zero();
+        let passed_nodes = count("cntArrivedNode").saturating_sub(record["cntArrivedNodeType"]["NONE"].i64_or_zero());
+        let fixed_chars = record["troopChars"].array_items()
+            .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
+        let counters = [
+            ("PermUpgrade", rlv2::rogue_4_run_count(state, "permUpgrade")),
+            ("UseAlchemy", rlv2::rogue_4_run_count(state, "alchemy")),
+            ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
+            ("Rlv2PassZone", rlv2::rogue_4_run_count(state, "passedZone3")),
+            ("Rlv2FinishBattleWithSpecChar", rlv2::rogue_4_run_count(state, "tinmanWins")),
+            ("Rlv2PassNode", passed_nodes),
+        ];
+        for (template, delta) in counters {
+            bump_counter(state, &format!("{template}|rogue_4"), delta);
+        }
+        refresh_medals_inner(state, pkg, now, MedalScope::Rl04Progress)?;
+        Ok(())
+    }
+
+    /// 当前局完成唯一一次结算时，才把真实事件累积到账号；同步不重复消费局内计数。
+    pub(crate) fn settle_rlv2_action_medals(
+        state: &mut PlayerState, pkg: &Package, now: i64, theme: &str, mode: &str, record: &Value,
+    ) -> RuleResult {
+        let normal_or_month_team = matches!(mode, "NORMAL" | "MONTH_TEAM");
+        let count = |state: &mut PlayerState, key: &str| {
+            ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
+        };
+        let counters = match theme {
+            "rogue_5" => [
+                Some(("Rlv2CopperDraw", count(state, "copperDraws"))),
+                normal_or_month_team.then(|| ("Rlv2SpecialZoneEnter", count(state, "skyEntries"))),
+            ],
+            "rogue_6" if normal_or_month_team => [
+                Some(("Rlv2MoveByScrap", count(state, "scrapMoves"))), None,
+            ],
+            "rogue_3" => [Some(("Rlv2TotemResonance", count(state, "totemResonance"))), None],
+            "rogue_1" if normal_or_month_team => [
+                Some(("Rlv2GainCapsule", record["capsuleList"].as_array().map_or(0, |capsules| capsules.len() as i64))),
+                None,
+            ],
+            _ => return Ok(()),
+        };
+        let mut templates = Vec::new();
+        for (template, delta) in counters.into_iter().flatten().filter(|&(_, delta)| delta > 0) {
+            bump_counter(state, &format!("{template}|{theme}"), delta);
+            templates.push(template);
+        }
+        if !templates.is_empty() {
+            refresh_medals_inner(state, pkg, now, MedalScope::Rlv2ActionProgress {
+                theme,
+                templates: &templates,
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn settle_rogue_2_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+        refresh_medals_inner(state, pkg, now, MedalScope::Rl02Progress)?;
+        Ok(())
+    }
+
+    pub(crate) fn settle_rogue_6_ending_medals(
+        state: &mut PlayerState, pkg: &Package, now: i64,
+    ) -> RuleResult {
+        refresh_medals_inner(state, pkg, now, MedalScope::Rl06Ending)?;
+        Ok(())
+    }
+
+    pub(crate) fn record_recruit_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<String>> {
+        record_recruit(state);
+        settle_event_counter_medals(state, pkg, now, counters::RECRUIT_COUNT)
+    }
+
+    /// 没有内容包时仍记入实际消耗，勋章留待后续刷新。
+    pub(crate) fn record_shop_spend_medals(
+        state: &mut PlayerState,
+        pkg: Option<&Package>,
+        now: i64,
+        shop_id: &str,
+        cost: i64,
+    ) -> RuleResult<Vec<String>> {
+        record_activity_coin(state, shop_id, cost);
+        match pkg {
+            Some(pkg) if cost > 0 => settle_activity_coin_medals(state, pkg, now, shop_id),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn with_advanced<'a>(pkg: &'a Package, ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+        let mut all: Vec<_> = ids.collect();
+        // 仅展开原始列表一层，进阶章统一排在基础章之后。
+        for i in 0..all.len() {
+            if let Some(variant) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, all[i])
+                .and_then(|row| row.nonempty_str("AdvancedMedal"))
+            {
+                all.push(variant);
+            }
+        }
+        all
+    }
+
+    pub(crate) fn settle_ungrouped_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        activity_id: &str,
+    ) -> RuleResult<Vec<String>> {
+        let list = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
+            .and_then(|record| record.list("UngroupedMedalIds"));
+        let ids = with_advanced(pkg, dtnext_data::record::strings(list));
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(state, id)).collect();
+        refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
+        Ok(unfinished.into_iter().filter(|id| entry_done(state, id)).map(str::to_owned).collect())
+    }
+
+    pub(crate) fn settle_medal_group(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        group: Option<&str>,
+    ) -> RuleResult<Vec<String>> {
+        let Some(members) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id)) else {
+            return Ok(Vec::new());
+        };
+        let ids = with_advanced(pkg, members.iter().map(String::as_str));
+        Ok(refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
+    }
+
+    pub(crate) fn settle_recal_rune_stage_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        season: &str,
+        stage: &str,
+    ) -> RuleResult {
+        refresh_medals_inner(state, pkg, now, MedalScope::RecalRuneStage { season, stage })?;
+        Ok(())
+    }
+
+    /// 结算必须在活动写回回执前完成，调用方可立即使用本次达成的勋章。
+    pub(crate) fn settle_activity_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        scope: ActivityScope<'_>,
+    ) -> RuleResult<Vec<String>> {
+        Ok(refresh_medals_inner(state, pkg, now, MedalScope::Activity(scope))?.finished_ids)
+    }
+
+    /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
+    pub fn settle_story_group_medals(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        group_id: &str,
+    ) -> RuleResult<MedalRefresh> {
+        if group_id.is_empty() {
+            return Ok(MedalRefresh::default());
+        }
+        refresh_medals_inner(state, pkg, now, MedalScope::StoryGroup(group_id))
+    }
+}
+
 
 use snapshot::{
     claimed_missions, CrisisV1Season, CrisisV2Season,

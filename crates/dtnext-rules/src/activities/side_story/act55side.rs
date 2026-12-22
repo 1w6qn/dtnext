@@ -1,7 +1,6 @@
 //! 「时间啊，向前！」的活动窗口、战时新闻委员会和活动代币。
 
 mod content;
-mod drops;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -15,7 +14,12 @@ use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, Wallet
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
-pub(crate) use drops::adjust_drops;
+pub(crate) const DROP_RULE: crate::activities::shared::SingleEditionCurrency =
+    crate::activities::shared::SingleEditionCurrency {
+        prefix: "act55side_",
+        coin: COIN,
+        open: stage_open,
+    };
 
 pub const ID: &str = "act55side";
 pub(crate) const MAIN_ENTRY: &str = "main_01-10";

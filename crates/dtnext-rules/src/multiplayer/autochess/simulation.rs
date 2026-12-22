@@ -20,7 +20,7 @@ use super::{
 mod opening_bonds;
 
 #[path = "settlement.rs"]
-mod settlement;
+pub(super) mod settlement;
 
 #[path = "cooperative.rs"]
 pub mod cooperative;

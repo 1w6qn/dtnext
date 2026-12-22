@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use super::super::*;
 
 mod divine;
-pub(in crate::rlv2) mod agent;
-pub(in crate::rlv2) mod relic_exchange;
+mod events;
+pub(in crate::rlv2) use events::{agent, relic_exchange};
 pub(in crate::rlv2) use divine::{
     battle_stage as divine_battle_stage, begin as begin_divine, choice_available as divine_choice_available,
     followup as divine_followup, next_scene as divine_next_scene, project_options as divine_project_options,

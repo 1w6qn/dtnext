@@ -190,7 +190,7 @@ fn game_settle_inner(
     }, cap.saturating_sub(final_points).max(0))?;
     final_points = final_points.saturating_add(relic_samples);
     let run_mode = if policy.uses_live_predefined_mode() { current["game"]["mode"].str_or_empty() } else { mode.as_str() };
-    let predefined = super::predefined::Predefined {
+    let predefined = policy::predefined::Predefined {
         state, pkg, current: &current, outer: &mut outer, theme: &theme, now,
     };
     let result = match run_mode {

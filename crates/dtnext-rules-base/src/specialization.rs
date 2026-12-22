@@ -1,14 +1,15 @@
 //! 客户端直接读取 trainee.charInstId，空位也必须保留 trainee 对象。
 //! 训练室按标量字段写入，避免整条记录成为不可按子路径更新的 Raw 叶子。
 
+mod training_reductions;
+use training_reductions::{assistance, wisdom};
+
 use dtnext_rules_core::character::{
     active_profile_ref, char_key, char_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use dtnext_rules_core::prelude::*;
 use crate::building_skills::active_buffs_with_slot_selection;
 
-mod assistance;
-mod wisdom;
 pub use assistance::TRAINING_ASSIST;
 pub(crate) use assistance::accrue_assistance;
 pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
