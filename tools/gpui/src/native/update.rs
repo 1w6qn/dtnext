@@ -2,7 +2,10 @@
 use super::{Args, atomic, os, os::no_links};
 use crate::{
     backend::{self, hex64, read_json, read_limit},
-    tool_catalog::{DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION},
+    tool_catalog::{
+        DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, DesktopBundle,
+        RELEASE_CHECKSUMS as SUMS, RELEASE_MANIFEST as MANIFEST,
+    },
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -22,8 +25,6 @@ fn gui_path() -> &'static str {
     crate::tool_catalog::required("gui").windows_path()
 }
 
-const SUMS: &str = "SHA256SUMS.txt";
-const MANIFEST: &str = "build-manifest.json";
 const MIB: u64 = 1024 * 1024;
 const LEGACY_SERVICE_CONFIG: &str = "config/dtnext.toml";
 const LEGACY_CONFIG_FILES: [&str; 2] = [LEGACY_SERVICE_CONFIG, "config/resources.toml"];
@@ -60,36 +61,9 @@ fn digest(mut file: File) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn entries(platform: &str) -> Result<BTreeMap<String, String>> {
-    let management = match platform {
-        "windows-x64-desktop" => false,
-        "windows-x64-management" => true,
-        _ => bail!("需要同类型的 Windows 桌面包"),
-    };
-    let mut components =
-        BTreeMap::from([("launcher".to_owned(), crate::tool_catalog::LAUNCHER.to_owned())]);
-    for tool in crate::tool_catalog::tools() {
-        let included = if management { tool.service } else { tool.desktop };
-        if tool.id == "gui" || included {
-            components.insert(tool.id.into(), tool.windows_path().into());
-        }
-    }
-    Ok(components)
-}
-
-fn names(platform: &str) -> Result<BTreeSet<String>> {
-    let mut names = BTreeSet::from([MANIFEST.to_owned(), SUMS.to_owned()]);
-    names.extend(crate::tool_catalog::desktop_static_files().map(str::to_owned));
-    for file in entries(platform)?.into_values() {
-        names.insert(format!("{file}.version.json"));
-        names.insert(file);
-    }
-    Ok(names)
-}
-
 fn identity(info: &Value, platform: &str) -> Result<()> {
     let rows = info["components"].as_array().context("缺少桌面组件")?;
-    let components = entries(platform)?;
+    let bundle = DesktopBundle::parse(platform)?;
     let release = info["release"].as_str().context("缺少发行版本")?;
     let commit = info["commit"].as_str().context("缺少源码版本")?;
     ensure!(
@@ -99,10 +73,10 @@ fn identity(info: &Value, platform: &str) -> Result<()> {
             && regex::Regex::new(r"^[a-f0-9]{40}$")?.is_match(commit)
             && (regex::Regex::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$")?.is_match(release)
                 || release == format!("git-{}", &commit[..12]))
-            && rows.len() == components.len(),
+            && rows.len() == bundle.entries().count(),
         "版本、平台或组件数量不符"
     );
-    for (id, file) in components {
+    for (id, file) in bundle.entries() {
         ensure!(
             rows.iter().any(|r| r["id"] == id
                 && r["file"] == file
@@ -125,7 +99,7 @@ fn manifest_files(
     info: &Value,
     installed: Option<&BTreeMap<&str, &str>>,
 ) -> Result<BTreeSet<String>> {
-    let mut required = names(platform)?;
+    let mut required = DesktopBundle::parse(platform)?.files().collect::<BTreeSet<_>>();
     if !current_inventory(info) {
         // Only already-installed programs and rollback slots can use an unversioned inventory.
         // Before and after the license transition it enumerated both local config paths.
@@ -263,7 +237,7 @@ fn archive(
     );
     file.rewind()?;
     let mut zip = zip::ZipArchive::new(file)?;
-    let mut required = names(platform)?;
+    let mut required = DesktopBundle::parse(platform)?.files().collect::<BTreeSet<_>>();
     ensure!(zip.len() == required.len(), "桌面包文件数量不符");
     let mut total = 0;
     let mut manifest = Value::Null;

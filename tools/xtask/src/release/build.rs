@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::Read,
     path::Path,
@@ -11,7 +11,24 @@ use chrono::Utc;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{Component, archive, components, licenses, provenance};
+use super::{Component, archive, components, provenance};
+
+fn third_party_licenses(packages: &[Value]) -> Result<BTreeMap<String, &str>> {
+    let mut licenses = BTreeMap::new();
+    for pkg in packages {
+        let name = pkg["name"].as_str().context("缺少包名")?;
+        if pkg["source"].is_null() && name != "proc-macro-error2" {
+            continue;
+        }
+        let version = pkg["version"].as_str().context("缺少包版本")?;
+        let license = pkg["license"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .with_context(|| format!("缺少许可声明 {name} {version}"))?;
+        licenses.insert(format!("{name}/{version}"), license);
+    }
+    Ok(licenses)
+}
 
 fn rust_command(program: &str, toolchain: &str, installed: bool, gpui: bool) -> Result<Command> {
     if !installed {
@@ -158,7 +175,7 @@ pub(super) fn build(
         Path::new(manifest).with_extension("lock").is_file(),
         "{manifest} 缺少 Cargo.lock"
     );
-    let matrix = components(platform, false)?;
+    let matrix = components(platform)?;
     let cache = if platform == "windows-x64-service" {
         "windows-x64-core"
     } else {
@@ -295,7 +312,7 @@ pub(super) fn build(
     let mut manifest = json!({
         "schema":1, "release":label, "commit":commit, "dirty":dirty, "platform":platform,
         "target":target, "profile":profile, "rustc":rustc, "builtAt":Utc::now().to_rfc3339(), "components":[],
-        "thirdPartyLicenses": licenses::third_party(packages)?
+        "thirdPartyLicenses": third_party_licenses(packages)?
     });
     archive::write(&mut manifest, |stage, manifest| {
         let mut stamps = Vec::new();
@@ -303,16 +320,13 @@ pub(super) fn build(
             stamps.push(stage_component(stage, manifest, rule, &source, version)?);
         }
         manifest["components"] = Value::Array(stamps);
-        for file in crate::tool_catalog::PROJECT_LICENSE_FILES {
+        let files = crate::tool_catalog::PROJECT_LICENSE_FILES.iter().copied().chain(
+            crate::tool_catalog::GAMEPLAY_CATALOGS.iter().copied().filter(|_| !gpui),
+        );
+        for file in files {
             let dest = stage.join(file);
-            fs::create_dir_all(dest.parent().context("无效许可证路径")?)?;
+            fs::create_dir_all(dest.parent().context("无效发布文件路径")?)?;
             fs::copy(repo.join(file), dest)?;
-        }
-        if platform != "windows-x64-gpui" {
-            fs::create_dir_all(stage.join("data"))?;
-            for name in ["data/rlv2.json", "data/drop.json"] {
-                fs::copy(repo.join(name), stage.join(name))?;
-            }
         }
         Ok(())
     })

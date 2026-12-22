@@ -12,18 +12,9 @@ use anyhow::{anyhow, bail, Context, Result};
 
 use super::{api, cstr, install_static4_trace_hook, unhook_trace_hook, Ptr};
 
-#[path = "../lua/bootstrap.rs"]
-mod bootstrap;
-#[path = "../lua/diagnostics.rs"]
-mod diagnostics;
-#[path = "../lua/environment.rs"]
-mod environment;
-#[path = "../lua/queue.rs"]
-mod queue;
-#[path = "../lua/scheduler.rs"]
-mod scheduler;
-#[path = "../lua/shutdown.rs"]
-mod shutdown;
+include!("../lua/loading.rs");
+include!("../lua/generation.rs");
+include!("../lua/dispatch.rs");
 
 use diagnostics::emit;
 pub use diagnostics::Status;
@@ -602,7 +593,15 @@ fn call_global(state: LuaState, name: &str, deadline: Option<f64>) -> Result<()>
         if let Some(end) = deadline {
             (ffi.pushnumber)(state, end);
         }
-        if (ffi.pcall)(state, i32::from(deadline.is_some()), 0, 0, 0, std::ptr::null_mut()) != 0 {
+        if (ffi.pcall)(
+            state,
+            i32::from(deadline.is_some()),
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        ) != 0
+        {
             bail!("{}", take_error(state, top, &ffi));
         }
         (ffi.settop)(state, top);
@@ -816,11 +815,7 @@ unsafe fn arg_str(ffi: &LuaFfi, state: LuaState, index: c_int) -> Option<String>
 unsafe fn arg_int(ffi: &LuaFfi, state: LuaState, index: c_int) -> Option<i64> {
     let mut isnum: c_int = 0;
     let value = (ffi.tointegerx)(state, index, &mut isnum);
-    if isnum == 0 {
-        None
-    } else {
-        Some(value)
-    }
+    if isnum == 0 { None } else { Some(value) }
 }
 
 unsafe extern "C" fn api_find_class(state: LuaState) -> c_int {
@@ -910,7 +905,13 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
         let Some(binding) = meta.bindings.get(&owner) else {
             return;
         };
-        (meta.kinds, *binding, meta.filter_log, meta.filter_battle, meta.battle_clock)
+        (
+            meta.kinds,
+            *binding,
+            meta.filter_log,
+            meta.filter_battle,
+            meta.battle_clock,
+        )
     };
     if filter_log && !crate::plugin::config::accepts_log(c) {
         return;
@@ -1182,7 +1183,7 @@ fn scalar_kind(name: &str) -> Option<CaptureKind> {
         "System.UInt32" => (32, false),
         "System.Int32" => (32, true),
         "System.Int64" | "System.UInt64" | "System.IntPtr" | "System.UIntPtr" => {
-            return Some(CaptureKind::Raw)
+            return Some(CaptureKind::Raw);
         }
         _ => return None,
     };
@@ -1308,11 +1309,17 @@ unsafe extern "C" fn api_trace_hook(state: LuaState) -> c_int {
             (class_name.as_str(), method.as_str(), argc),
             ("BattleLogger", "LogModifier", 1)
                 | ("BattleController", "StartGame" | "OnDestroy", 0)
-                | ("Character", "OnSkillStart" | "OnSkillFinish" | "OnToggleSkillStart" | "OnSkillRetriggered", 0)
+                | (
+                    "Character",
+                    "OnSkillStart" | "OnSkillFinish" | "OnToggleSkillStart" | "OnSkillRetriggered",
+                    0
+                )
                 | ("Character", "OnFinish", 1)
                 | ("Entity", "OnTargetKilled", 1)
         );
-    let battle_clock = (cfg!(windows) && combat_event).then(combat_clock_field).flatten();
+    let battle_clock = (cfg!(windows) && combat_event)
+        .then(combat_clock_field)
+        .flatten();
     match register_hook(state, class, &method, argc, call_original, battle_clock) {
         Ok((slot, code)) => {
             let owner = main_state(state).unwrap_or(state) as usize;
@@ -1484,8 +1491,15 @@ unsafe extern "C" fn api_record(state: LuaState) -> c_int {
         use crate::plugin::recording;
         let action = arg_str(&ffi, state, 1).context("需要记录命令")?;
         let stronghold = action.starts_with("stronghold-");
-        let writer = if stronghold { recording::stronghold() } else { recording::global() };
-        match action.strip_prefix("stronghold-").unwrap_or(action.as_str()) {
+        let writer = if stronghold {
+            recording::stronghold()
+        } else {
+            recording::global()
+        };
+        match action
+            .strip_prefix("stronghold-")
+            .unwrap_or(action.as_str())
+        {
             "open" if stronghold => writer.open_stronghold(),
             "open" => writer.open(recording::directory()),
             "line" => {
@@ -1519,7 +1533,11 @@ unsafe extern "C" fn api_battle_video(state: LuaState) -> c_int {
                 anyhow::ensure!((ffi.lua_type)(state, 4) == LUA_TSTRING, "需要 JPEG 字节串");
                 let mut len = 0;
                 let ptr = (ffi.tolstring)(state, 4, &mut len);
-                let max = if action == "frame64" { 700 * 1024 } else { 512 * 1024 };
+                let max = if action == "frame64" {
+                    700 * 1024
+                } else {
+                    512 * 1024
+                };
                 anyhow::ensure!(!ptr.is_null() && len <= max, "JPEG 帧超过预算");
                 let bytes = std::slice::from_raw_parts(ptr.cast(), len);
                 if action == "frame64" {

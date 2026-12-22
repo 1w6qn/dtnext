@@ -1,7 +1,176 @@
-mod artifacts;
+mod artifacts {
+    use anyhow::{Context, Result, ensure};
+    use serde_json::Value;
+    use std::{
+        collections::BTreeMap,
+        fs,
+        io::{BufRead, BufReader, Write},
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+    };
+    use tempfile::NamedTempFile;
+
+    fn source() -> (Option<String>, bool) {
+        let commit = crate::git_head().ok();
+        let clean = commit.is_some()
+            && crate::git(&["status", "--porcelain", "--untracked-files=normal"])
+                .is_ok_and(|status| status.is_empty());
+        (commit, !clean)
+    }
+
+    fn stamp(
+        id: &str,
+        path: &Path,
+        version: &str,
+        commit: Option<&str>,
+        dirty: bool,
+    ) -> Result<()> {
+        let (data, [stamp, sidecar]) =
+            crate::version_stamp::local(Path::new("."), id, path, version, commit, dirty)?;
+        fs::create_dir_all(stamp.parent().context("缺少版本目录")?)?;
+        for dest in [stamp, sidecar] {
+            let mut file = NamedTempFile::new_in(dest.parent().context("缺少产物目录")?)?;
+            writeln!(file, "{data}")?;
+            file.persist(dest)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn build(cmd: &mut Command, plan: bool) -> Result<BTreeMap<String, PathBuf>> {
+        let mut bins = BTreeMap::new();
+        if plan {
+            crate::execute(cmd, true)?;
+            return Ok(bins);
+        }
+        let before = source();
+        let mut rebuilt = BTreeMap::new();
+        let mut child = cmd
+            .arg("--message-format=json-render-diagnostics")
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("无法启动 Cargo 构建")?;
+        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            let line = line?;
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                eprintln!("{line}");
+                continue;
+            };
+            match event["reason"].as_str() {
+                Some("compiler-message") => {
+                    if let Some(text) = event["message"]["rendered"].as_str() {
+                        eprint!("{text}");
+                    }
+                }
+                Some("compiler-artifact") => {
+                    let dll = event["filenames"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter(|s| Path::new(s).ends_with("il2cpp_bridge.dll"));
+                    for path in event["executable"]
+                        .as_str()
+                        .into_iter()
+                        .chain(dll)
+                        .map(Path::new)
+                    {
+                        let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                            continue;
+                        };
+                        if !path.is_file() {
+                            continue;
+                        }
+                        bins.insert(name.to_owned(), path.to_owned());
+                        // fresh 产物沿用原构建来源，不能被当前分支覆盖。
+                        if event["fresh"] != false {
+                            continue;
+                        }
+                        let Some(tool) = crate::tools().find(|t| t.desktop && t.bin() == name)
+                        else {
+                            continue;
+                        };
+                        if let Some(version) = event["package_id"]
+                            .as_str()
+                            .and_then(|s| s.rsplit_once(['@', '#']))
+                            .map(|(_, v)| v)
+                            .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                        {
+                            rebuilt.insert(tool.id, (path.to_owned(), version.to_owned()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let status = child.wait()?;
+        ensure!(status.success(), "Cargo 构建失败 ({status})");
+        if !rebuilt.is_empty() {
+            let after = source();
+            let commit = if before.0 == after.0 {
+                before.0.as_deref()
+            } else {
+                None
+            };
+            let dirty = before.1 || after.1 || commit.is_none();
+            for (id, (path, version)) in rebuilt {
+                if let Err(err) = stamp(id, &path, &version, commit, dirty) {
+                    eprintln!("未能记录 {id} 构建来源，仍可通过文件指纹识别。{err:#}");
+                }
+            }
+        }
+        Ok(bins)
+    }
+}
 mod check;
 mod client_bridge;
-mod client_restore;
+mod client_restore {
+    use anyhow::Result;
+    use clap::{Parser, ValueEnum};
+    use std::path::PathBuf;
+
+    #[derive(Clone, Copy, ValueEnum)]
+    enum Kind {
+        Loader,
+        Capture,
+    }
+
+    /// 根据本仓库的安装记录恢复客户端原文件。默认仅检查，保留备份与配置。
+    #[derive(Parser)]
+    #[command(bin_name = "cargo xtask client-restore", no_binary_name = true)]
+    struct Options {
+        component: Kind,
+        /// 必须与安装记录一致的本机绝对路径
+        #[arg(long)]
+        game_dir: PathBuf,
+        /// 正常退出游戏和启动器后，确认执行恢复
+        #[arg(long)]
+        apply: bool,
+    }
+
+    pub(crate) fn run(args: &[String]) -> Result<()> {
+        let options = Options::parse_from(args);
+        #[cfg(windows)]
+        {
+            use dtnext_client_bridge::restore::{ComponentKind, restore};
+            let component = match options.component {
+                Kind::Loader => ComponentKind::Loader,
+                Kind::Capture => ComponentKind::Capture,
+            };
+            restore(
+                &std::env::current_dir()?,
+                component,
+                &options.game_dir,
+                options.apply,
+                |line| println!("{line}"),
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = options;
+            anyhow::bail!("客户端文件恢复仅适用于 Windows")
+        }
+    }
+}
 mod gui;
 mod maintenance;
 mod release;
@@ -329,4 +498,3 @@ fn main() -> Result<()> {
         _ => run(&args),
     }
 }
-

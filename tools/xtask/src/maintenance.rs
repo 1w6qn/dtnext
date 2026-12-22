@@ -30,7 +30,8 @@ struct Bench {
     exe: String,
     #[arg(long, default_value_t = format!("target/release/dtnext-bench{}", std::env::consts::EXE_SUFFIX))]
     bench_exe: String,
-    #[arg(long, default_value = "config/bench/account-sync.json")]
+    /// 显式指定请求组合；不自动选择配置或真实输入。
+    #[arg(long)]
     mix: PathBuf,
     #[arg(long, default_value = "tmp/logs-bench-multi")]
     log_dir: PathBuf,

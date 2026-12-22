@@ -1,4 +1,7 @@
-use crate::version_stamp::digest;
+use crate::{
+    tool_catalog::{RELEASE_CHECKSUMS as SUMS, RELEASE_MANIFEST as MANIFEST},
+    version_stamp::digest,
+};
 use anyhow::{Context, Result, bail, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde_json::Value;
@@ -10,9 +13,7 @@ use std::{
 use tempfile::{NamedTempFile, tempdir_in};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-const MANIFEST: &str = "build-manifest.json";
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
-const SUMS: &str = "SHA256SUMS.txt";
 
 pub(super) struct Package {
     pub(super) path: PathBuf,
@@ -21,7 +22,7 @@ pub(super) struct Package {
     checksum: String,
 }
 
-fn package_name(platform: &str, label: &str) -> String {
+pub(super) fn package_name(platform: &str, label: &str) -> String {
     let ext = if platform.starts_with("windows-") {
         "zip"
     } else {
@@ -240,29 +241,28 @@ pub(super) fn read(dir: &Path, platform: &str, label: &str, commit: &str) -> Res
 }
 
 pub(super) fn verify(dir: &Path, tag: &str, commit: &str) -> Result<()> {
+    let core = read(dir, "windows-x64-core", tag, commit)?;
+    let gpui = read(dir, "windows-x64-gpui", tag, commit)?;
+    let parts = [("windows-x64-core", &core.sha256), ("windows-x64-gpui", &gpui.sha256)];
     let mut sums = Vec::new();
-    let mut parts = Vec::new();
-    for platform in ["windows-x64-core", "windows-x64-gpui"] {
-        let part = read(dir, platform, tag, commit)?;
-        parts.push((platform, part.sha256));
-        sums.push(part.checksum);
-    }
-    for bundle in ["windows-x64-desktop", "windows-x64-management"] {
-        let package = read(dir, bundle, tag, commit)?;
-        for (platform, hash) in &parts {
-            ensure!(
-                package.manifest["sources"][*platform]["sha256"].as_str() == Some(hash.as_str()),
-                "{bundle} 来源与 {platform} 发布包不符"
-            );
+    for &(platform, _) in super::PUBLIC_RELEASES {
+        if platform == "windows-x64-core" {
+            sums.push(core.checksum.clone());
+            continue;
         }
-        let archive = ZipArchive::new(File::open(&package.path)?)?;
-        super::desktop::verify_inventory(
-            &package.manifest,
-            archive.file_names().collect(),
-        )?;
+        let package = read(dir, platform, tag, commit)?;
+        if matches!(platform, "windows-x64-desktop" | "windows-x64-management") {
+            for (part, hash) in parts {
+                ensure!(
+                    package.manifest["sources"][part]["sha256"] == hash.as_str(),
+                    "{platform} 来源包 {part} 不匹配"
+                );
+            }
+            let archive = ZipArchive::new(File::open(&package.path)?)?;
+            super::desktop::verify_inventory(&package.manifest, archive.file_names().collect())?;
+        }
         sums.push(package.checksum);
     }
-    sums.push(read(dir, "linux-x64", tag, commit)?.checksum);
     fs::write(dir.join(SUMS), sums.join("\n") + "\n")?;
     Ok(())
 }

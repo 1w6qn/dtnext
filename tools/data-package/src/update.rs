@@ -1,7 +1,6 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
 mod candidate;
-pub(crate) mod installed;
-mod installed_index;
+include!("update/local_installation.rs");
 mod trust;
 mod transfer;
 
@@ -96,7 +95,9 @@ pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
         let result = update_once(path, Mode::Publish);
         match (result, watch) {
             (Err(err), None) => return Err(err),
-            (Err(err), Some(_)) => dtnext_log::diagnostic!("resource update failed; current unchanged: {err:#}"),
+            (Err(err), Some(_)) => {
+                dtnext_log::diagnostic!("resource update failed; current unchanged: {err:#}")
+            }
             (Ok(_), _) => {}
         }
         match watch {
@@ -107,7 +108,10 @@ pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
 }
 
 pub fn inspect_installed(game: &Path) -> Result<()> {
-    println!("{}", serde_json::json!({"resVersion": installed::resource_version(game)?}));
+    println!(
+        "{}",
+        serde_json::json!({"resVersion": installed::resource_version(game)?})
+    );
     Ok(())
 }
 
@@ -120,7 +124,10 @@ pub fn inspect_release(root: &Path, id: Option<&str>) -> Result<()> {
         let release = &opened.release;
         let mut summary = release_summary(release);
         summary["packagePath"] = serde_json::to_value(
-            release.package_path().map(std::path::absolute).transpose()?,
+            release
+                .package_path()
+                .map(std::path::absolute)
+                .transpose()?,
         )?;
         summary
     } else {
@@ -137,7 +144,16 @@ pub fn prepare(
     game: Option<(&Path, &str)>,
     archive: Option<(&str, Option<&Path>)>,
 ) -> Result<()> {
-    update_once(path, Mode::Prepare { expected_res, expected_root, library_root, game, archive })
+    update_once(
+        path,
+        Mode::Prepare {
+            expected_res,
+            expected_root,
+            library_root,
+            game,
+            archive,
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -168,7 +184,8 @@ fn load_config(path: &Path) -> Result<Config> {
     if cfg.timeout_sec == 0 || cfg.retries > 5 {
         bail!("timeout_sec must be positive; retries must be <= 5");
     }
-    if cfg.root.as_os_str().is_empty() || cfg.cache.as_os_str().is_empty() || cfg.root == cfg.cache {
+    if cfg.root.as_os_str().is_empty() || cfg.cache.as_os_str().is_empty() || cfg.root == cfg.cache
+    {
         bail!("resource root and cache must be nonempty, distinct directories");
     }
     for source in &cfg.directory {
@@ -190,7 +207,9 @@ fn load_config(path: &Path) -> Result<Config> {
             }
         }
     }
-    if let Some(trust) = &cfg.trust { trust.check()?; }
+    if let Some(trust) = &cfg.trust {
+        trust.check()?;
+    }
     Ok(cfg)
 }
 
@@ -217,20 +236,43 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         Mode::Prepare { expected_res, .. } => expected_res,
         Mode::Publish => None,
     };
-    let installed = if let Mode::Prepare { game: Some((dir, version)), .. } = mode {
-        anyhow::ensure!(update.config.client_version.as_deref() == Some(version),
-            "本机 PC {version} 尚不在本版本 DTNext 支持的表结构范围内");
-        anyhow::ensure!(!update.config.json.iter().any(|src| src.source.starts_with("https://") || src.source.starts_with("http://")),
-            "从安装目录准备资源需要使用本地配置源");
+    let installed = if let Mode::Prepare {
+        game: Some((dir, version)),
+        ..
+    } = mode
+    {
+        anyhow::ensure!(
+            update.config.client_version.as_deref() == Some(version),
+            "本机 PC {version} 尚不在本版本 DTNext 支持的表结构范围内"
+        );
+        anyhow::ensure!(
+            !update
+                .config
+                .json
+                .iter()
+                .any(|src| src.source.starts_with("https://") || src.source.starts_with("http://")),
+            "从安装目录准备资源需要使用本地配置源"
+        );
         eprintln!("DTNEXT-PHASE 正在核对已安装的游戏资源。");
         Some(installed::Installed::open(dir, version, expected_res, &update.cache)
             .with_context(|| format!("PC {version} · 资源 {}。本机文件缺失或发生变化时，可在「本机资源」导入对应版本的完整发布。",
                 expected_res.unwrap_or("本机当前版本")))?)
-    } else { None };
-    let archive = if let Mode::Prepare { archive: Some((id, source_root)), .. } = mode {
+    } else {
+        None
+    };
+    let archive = if let Mode::Prepare {
+        archive: Some((id, source_root)),
+        ..
+    } = mode
+    {
         let root = source_root.unwrap_or(&update.root);
-        Some(resources::load_release(root, id).with_context(|| format!("verify source release {id}"))?)
-    } else { None };
+        Some(
+            resources::load_release(root, id)
+                .with_context(|| format!("verify source release {id}"))?,
+        )
+    } else {
+        None
+    };
     let archive_id = archive.as_ref().map(|release| release.id.clone());
     let candidate = candidate::build(&update, expected_res, installed.as_ref(), archive).with_context(|| {
         if let Some(game) = &installed {
@@ -240,24 +282,37 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         } else { "资源准备失败，原版本未改变".to_owned() }
     })?;
     if let Some(trust) = &update.config.trust {
-        trust.verify(&update, &candidate, installed.is_some() || archive_id.is_some())?;
+        trust.verify(
+            &update,
+            &candidate,
+            installed.is_some() || archive_id.is_some(),
+        )?;
     }
     // 持有更新锁期间，当前不可变发布已在 open_update 完整校验。
     let release = match update.baseline.as_ref() {
         Some(baseline) if baseline.id == candidate.id && baseline.root.is_dir() => {
-            candidate.stage.close().context("remove redundant resource staging directory")?;
+            candidate
+                .stage
+                .close()
+                .context("remove redundant resource staging directory")?;
             baseline
         }
         _ => &install_candidate(&update.root, candidate)?,
     };
     match mode {
-        Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), release, archive_id.as_deref()),
+        Mode::Prepare { .. } => {
+            report_candidate(update.baseline.as_ref(), release, archive_id.as_deref())
+        }
         Mode::Publish => activate_release(&update.root, release),
     }
 }
 
 fn lock_directory(dir: &Path, message: &'static str) -> Result<File> {
-    let file = OpenOptions::new().create(true).truncate(false).read(true).write(true)
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
         .open(dir.join("update.lock"))?;
     file.try_lock_exclusive().context(message)?;
     Ok(file)
@@ -270,40 +325,73 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
     let base = path.parent().context("resource config parent")?;
     let cfg = load_config(&path)?;
     if matches!(mode, Mode::Publish) && cfg.trust.is_none() {
-        bail!("自动切换必须配置 [trust] 中的发布公钥与独立签名。请先使用 prepare 核对候选，不会改变 current.json。");
+        bail!(
+            "自动切换必须配置 [trust] 中的发布公钥与独立签名。请先使用 prepare 核对候选，不会改变 current.json。"
+        );
     }
-    if matches!(mode, Mode::Prepare { archive: Some(_), .. }) {
-        anyhow::ensure!(cfg.directory.is_empty()
-            && cfg.json.is_empty() && cfg.official_session.is_none(),
-            "--from-release preserves the source release's native resources; remove directory, json and official_session settings");
+    if matches!(
+        mode,
+        Mode::Prepare {
+            archive: Some(_),
+            ..
+        }
+    ) {
+        anyhow::ensure!(
+            cfg.directory.is_empty() && cfg.json.is_empty() && cfg.official_session.is_none(),
+            "--from-release preserves the source release's native resources; remove directory, json and official_session settings"
+        );
     }
     if matches!(mode, Mode::Prepare { .. }) {
         if !cfg.excel || cfg.client_version.as_deref().is_none_or(str::is_empty) {
-            bail!("prepare requires Excel and an explicit client_version matching the verified schemas");
+            bail!(
+                "prepare requires Excel and an explicit client_version matching the verified schemas"
+            );
         }
         if cfg.official_session.is_some() {
-            bail!("prepare does not consume an official session; use a preparation config with trusted JSON snapshots");
+            bail!(
+                "prepare does not consume an official session; use a preparation config with trusted JSON snapshots"
+            );
         }
     }
-    let (root, cache) = if let Mode::Prepare { library_root: Some(selected), game: Some(_), .. } = mode {
-        let root = selected.canonicalize().context("请选择已经保存的本机资源库")?;
+    let (root, cache) = if let Mode::Prepare {
+        library_root: Some(selected),
+        game: Some(_),
+        ..
+    } = mode
+    {
+        let root = selected
+            .canonicalize()
+            .context("请选择已经保存的本机资源库")?;
         anyhow::ensure!(root.is_dir(), "资源库必须是目录");
         let cache = root.join(".resource-cache");
         if cache.try_exists()? {
-            anyhow::ensure!(cache.canonicalize()? == cache && cache.is_dir(), "缓存目录不能指向其他位置");
+            anyhow::ensure!(
+                cache.canonicalize()? == cache && cache.is_dir(),
+                "缓存目录不能指向其他位置"
+            );
         }
         (root, cache)
     } else {
         (relative(base, &cfg.root), relative(base, &cfg.cache))
     };
-    if let Mode::Prepare { game: Some((dir, _)), .. } = mode {
+    if let Mode::Prepare {
+        game: Some((dir, _)),
+        ..
+    } = mode
+    {
         let game = dir.canonicalize().context("无法识别游戏安装目录")?;
         installed::ensure_output_outside(&game, &root)?;
         installed::ensure_output_outside(&game, &cache)?;
     }
     fs::create_dir_all(&root)?;
-    if let Mode::Prepare { expected_root: Some(expected), .. } = mode {
-        let expected = expected.canonicalize().context("resource_update.root must match the updater's root")?;
+    if let Mode::Prepare {
+        expected_root: Some(expected),
+        ..
+    } = mode
+    {
+        let expected = expected
+            .canonicalize()
+            .context("resource_update.root must match the updater's root")?;
         if root.canonicalize()? != expected {
             bail!("resource_update.root does not match the updater's root");
         }
@@ -311,7 +399,13 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
     fs::create_dir_all(&cache)?;
     let release_lock = lock_directory(&root, "another resource update is running")?;
     let cache_lock = lock_directory(&cache, "resource cache is in use")?;
-    let baseline = if matches!(mode, Mode::Prepare { archive: Some(_), .. }) {
+    let baseline = if matches!(
+        mode,
+        Mode::Prepare {
+            archive: Some(_),
+            ..
+        }
+    ) {
         None
     } else if matches!(mode, Mode::Prepare { .. }) || cfg.excel {
         resources::load_current_if_present(&root).context("verify resource baseline")?
@@ -326,8 +420,14 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
         .build()?;
 
     Ok(Update {
-        config: cfg, base: base.to_owned(), root, cache, client, baseline,
-        _release_lock: release_lock, _cache_lock: cache_lock,
+        config: cfg,
+        base: base.to_owned(),
+        root,
+        cache,
+        client,
+        baseline,
+        _release_lock: release_lock,
+        _cache_lock: cache_lock,
     })
 }
 
@@ -342,9 +442,11 @@ fn install_candidate(root: &Path, candidate: Candidate) -> Result<resources::Rel
     fs::create_dir_all(&releases)?;
     let dest = releases.join(&id);
     if dest.exists() {
-        let release = resources::load_release(root, &id)
-            .context("existing immutable release is corrupt")?;
-        stage.close().context("remove redundant resource staging directory")?;
+        let release =
+            resources::load_release(root, &id).context("existing immutable release is corrupt")?;
+        stage
+            .close()
+            .context("remove redundant resource staging directory")?;
         Ok(release)
     } else {
         // 先验证 staging，再将其移入不可变发布库；失败不能留下占用 release ID 的目录。
@@ -359,19 +461,28 @@ fn install_candidate(root: &Path, candidate: Candidate) -> Result<resources::Rel
     }
 }
 
-fn report_candidate(old: Option<&resources::Release>, release: &resources::Release, archive_id: Option<&str>) -> Result<()> {
-    let client_changed = old.and_then(|old| old.manifest.client_version.as_ref())
+fn report_candidate(
+    old: Option<&resources::Release>,
+    release: &resources::Release,
+    archive_id: Option<&str>,
+) -> Result<()> {
+    let client_changed = old
+        .and_then(|old| old.manifest.client_version.as_ref())
         .map(|old| Some(old) != release.manifest.client_version.as_ref());
-    let resource_changed = old.and_then(|old| old.manifest.res_version.as_ref())
+    let resource_changed = old
+        .and_then(|old| old.manifest.res_version.as_ref())
         .map(|old| Some(old) != release.manifest.res_version.as_ref());
-    println!("{}", serde_json::to_string(&serde_json::json!({
-        "baseline": old.map(release_summary),
-        "sourceRelease": archive_id,
-        "candidate": release_summary(release),
-        "clientVersionChanged": client_changed,
-        "resVersionChanged": resource_changed,
-        "releaseChanged": old.is_none_or(|old| old.id != release.id),
-    }))?);
+    println!(
+        "{}",
+        serde_json::to_string(&serde_json::json!({
+            "baseline": old.map(release_summary),
+            "sourceRelease": archive_id,
+            "candidate": release_summary(release),
+            "clientVersionChanged": client_changed,
+            "resVersionChanged": resource_changed,
+            "releaseChanged": old.is_none_or(|old| old.id != release.id),
+        }))?
+    );
     Ok(())
 }
 
@@ -384,7 +495,8 @@ fn activate_release(root: &Path, release: &resources::Release) -> Result<()> {
     )?;
     println!(
         "resources published: release={} configs={} (effective on server restart)",
-        release.id, release.manifest.config_keys.len()
+        release.id,
+        release.manifest.config_keys.len()
     );
     Ok(())
 }
@@ -437,7 +549,8 @@ fn valid_bundle(path: &Path, size: u64, stamp: &str) -> Result<bool> {
     else {
         return Ok(false);
     };
-    if file.metadata()?.len() != size || saved["metadata"] != stamp || !saved["sha256"].is_string() {
+    if file.metadata()?.len() != size || saved["metadata"] != stamp || !saved["sha256"].is_string()
+    {
         return Ok(false);
     }
     let identity = installed_index::stamp(&file);
@@ -494,7 +607,11 @@ fn validate_bundle_bytes(bytes: &[u8], bundle: &Value) -> Result<()> {
 
 fn check_complete_package(package: &Path) -> Result<()> {
     let manifest = dtnext_data::manifest::PackageManifest::load(package)?;
-    let names: BTreeSet<_> = manifest.tables.iter().map(|table| table.name.as_str()).collect();
+    let names: BTreeSet<_> = manifest
+        .tables
+        .iter()
+        .map(|table| table.name.as_str())
+        .collect();
     let missing: Vec<_> = crate::tables::TABLE_NAMES
         .iter()
         .filter(|n| !names.contains(**n))
@@ -514,12 +631,21 @@ fn reuse_excel(
     let Some(previous) = previous else {
         return Ok(false);
     };
-    if previous.manifest.files.get("excel-input.json").map(String::as_str) == Some(fingerprint) {
+    if previous
+        .manifest
+        .files
+        .get("excel-input.json")
+        .map(String::as_str)
+        == Some(fingerprint)
+    {
         if let Some(package) = &previous.manifest.package {
             copy_tree(&previous.root.join(package), &stage.join(package))?;
             let prefix = format!("{package}/");
             manifest.files.extend(
-                previous.manifest.files.iter()
+                previous
+                    .manifest
+                    .files
+                    .iter()
                     .filter(|(path, _)| path.starts_with(&prefix))
                     .map(|(path, hash)| (path.clone(), hash.clone())),
             );
@@ -572,6 +698,7 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
-    file.persist(path).context("atomic resource file replacement")?;
+    file.persist(path)
+        .context("atomic resource file replacement")?;
     Ok(())
 }

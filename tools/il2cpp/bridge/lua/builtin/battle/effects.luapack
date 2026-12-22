@@ -1,0 +1,312 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/battle/lua/battle_buffs.lua
+-- Read-only opening snapshot. All values come from the running battle, not a simulator.
+local B=DTNEXT_BATTLE
+local M={name='battle-buffs',enabled=false,intervalMs=100}
+local get,num=B.get,B.number
+local MAX_SCAN,MAX_ROWS=512,768
+local function str(v) return type(v)=='string' and v~='' and v or nil end
+local function finite(v) return v and v==v and v<math.huge and v>-math.huge and v or nil end
+local function name(o)
+  local d=get(o,'data')
+  return str(get(d,'nameCn')) or str(get(d,'nameEn')) or str(get(d,'charId')) or str(get(d,'id'))
+end
+local function prepare()
+  local battle=CS.Torappu.Battle
+  for _,key in ipairs({'Card','DeckBuffContainer','BuffContainer','CardBuff','UnitManager','Entity'}) do
+    B.privateAccess(battle[key])
+  end
+end
+local function snapshot(c)
+  local seconds,tick=B.time(c)
+  local s={rows=B.array(),issues=B.array(),counts={global=0,card=0,unit=0},
+    stageId=str(get(c,'levelId')),seconds=finite(seconds),tick=finite(tick)}
+  -- At high speeds the first Lua update can already be several game seconds late.
+  s.late=not s.seconds or s.seconds>2
+  local issues={}
+  local function issue(code)
+    if not issues[code] then issues[code]=true;s.issues[#s.issues+1]=code end
+  end
+  local function scan(code,list,fn,enumerate)
+    if not list then issue(code);return end
+    local ok=pcall(function()
+      if enumerate then
+        local e=list:GetEnumerator()
+        for i=1,MAX_SCAN+1 do
+          if not e:MoveNext() then return end
+          if i>MAX_SCAN then issue('limit');return end
+          fn(e.Current)
+        end
+      else
+        local n=num(get(list,'Count',get(list,'count',get(list,'Length'))))
+        assert(n and n>=0)
+        if n>MAX_SCAN then issue('limit') end
+        for i=0,math.min(n,MAX_SCAN)-1 do
+          local v=list[i]; if v~=nil then fn(v) end
+        end
+      end
+    end)
+    if not ok then issue(code) end
+  end
+  local function row(group,kind,key,target,stacks,source,remaining)
+    if #s.rows>=MAX_ROWS then issue('limit');return end
+    s.counts[group]=s.counts[group]+1
+    s.rows[#s.rows+1]={group=group,kind=kind,key=str(key),target=target,stacks=finite(stacks),
+      source=source,remaining=finite(remaining)}
+  end
+  scan('global',get(c,'m_globalBuffs'),function(v)
+    row('global','global',str(get(v,'key')) or str(get(v,'name')))
+  end)
+  scan('runes',get(get(c,'m_runeManager'),'runes'),function(v)
+    local valid=get(v,'valid')
+    if valid==nil then issue('runes');return end
+    if valid then row('global','rune',get(get(v,'rData'),'key')) end
+  end,true)
+
+  local ok,deck=pcall(function() return c:GetDeck(c.playerSide) end)
+  scan('cards',ok and get(deck,'cards'),function(card)
+    local target=name(card) or str(get(card,'key')) or '未知干员'
+    scan('deckBuffs',get(get(card,'m_deckBuffContainer'),'m_deckBuffs'),function(v)
+      local data=get(get(v,'data'),'buff')
+      row('card','deck',str(get(v,'overrideBuffKey')) or str(get(data,'buffKey')) or
+        str(get(data,'templateKey')),target,num(get(v,'stackCnt')))
+    end)
+    -- Timed card entries are kept separately; the same object can be in both lists.
+    local seen={}
+    local function cardBuff(v)
+      if seen[v] then return end
+      seen[v]=true
+      local t=num(get(v,'m_remainingTime'))
+      row('card','card',get(v,'key'),target,nil,nil,t and t>0 and t or nil)
+    end
+    scan('cardBuffs',get(card,'m_cardBuffs'),cardBuff)
+    local timed=get(card,'m_timeLimitedCardBuffs')
+    if timed then scan('cardBuffs',timed,cardBuff) end
+  end)
+  local side=get(c,'playerSide')
+  local infinity=finite(num(get(CS.Torappu.Battle.Buff,'INFINITY_TIME')))
+  if side==nil then issue('units')
+  else
+    scan('units',get(get(c,'unitManager'),'characters'),function(unit)
+      local owner=get(unit,'playerSide')
+      if owner==nil then issue('units');return end
+      if owner~=side or get(unit,'isAlive')~=true then return end
+      local target=name(unit) or '未知干员'
+      scan('unitBuffs',get(get(unit,'buffContainer'),'m_buffUidMap'),function(pair)
+        local buff=pair.Value
+        local inactive=get(buff,'isFinishedOrDisabled')
+        if inactive==nil then issue('unitBuffs');return end
+        if not inactive and get(buff,'needRemove')~=true then
+          local t=num(get(buff,'remainingTime'))
+          row('unit','unit',str(get(buff,'key')) or str(get(buff,'templateKey')),target,
+            num(get(buff,'validStackCnt')) or num(get(buff,'stackCnt')),name(get(buff,'source')),
+            t and t>=0 and infinity and t<infinity and t or nil)
+        end
+      end,true)
+    end)
+  end
+  local order={global=1,rune=2,deck=3,card=4,unit=5}
+  table.sort(s.rows,function(a,b)
+    if a.kind~=b.kind then return order[a.kind]<order[b.kind] end
+    if a.target~=b.target then return (a.target or '')<(b.target or '') end
+    if a.key~=b.key then return (a.key or '')<(b.key or '') end
+    if a.source~=b.source then return (a.source or '')<(b.source or '') end
+    return (a.stacks or -1)<(b.stacks or -1)
+  end)
+  local brief={}
+  for _,r in ipairs(s.rows) do
+    if r.key then
+      local stop=utf8 and utf8.offset and utf8.offset(r.key,18)
+      brief[#brief+1]=stop and r.key:sub(1,stop-1)..'…' or r.key
+      if #brief>=2 then break end
+    end
+  end
+  if #brief>0 then s.preview=table.concat(brief,'  ·  ') end
+  return s
+end
+local function clearStronghold(self)
+  self.activeRound=nil;self.activeSeat=nil;self.nextLive=nil;self.data=nil;self.error=nil
+end
+function M:enable() self.enabled=true;self.error=nil end
+function M:disable()
+  self.enabled=false;self.controller=nil;self.untilTime=nil;self.captured=false
+  clearStronghold(self)
+end
+function M:update()
+  local c=B.context()
+  if self.controller~=c then
+    self.controller=c;self.untilTime=nil;self.captured=false
+    clearStronghold(self)
+  end
+  if get(c,'isAutoChessMode')==true then
+    local source=DTNEXT_STRONGHOLD_SOURCE
+    local round,seat
+    if source then round,seat=source.ownBattleRound(c) end
+    self.untilTime=nil
+    if not round then clearStronghold(self);return end
+    if round~=self.activeRound or seat~=self.activeSeat then
+      clearStronghold(self);self.activeRound=round;self.activeSeat=seat
+    end
+    if get(c,'isPlaying')~=true then return end
+    local now=B.clock()
+    if now<(self.nextLive or 0) then return end
+    self.nextLive=now+.35
+    local ok,value=pcall(function() prepare();return snapshot(c) end)
+    if not ok then
+      self.data=nil;self.error='未能读取本回合的原生增益';return
+    end
+    value.live=true;value.round=round;value.seat=seat
+    self.data=value;self.error=nil
+    return
+  end
+  local finished=c and get(c,'isFinished')==true
+  if finished then self.captured=false;self.data=nil end
+  if not c or finished or get(c,'isPlaying')~=true then
+    self.untilTime=nil
+    return
+  end
+  if not self.captured then
+    self.captured=true;self.data=nil;self.error=nil
+    local ok,value=pcall(function() prepare();return snapshot(c) end)
+    if not ok then self.error='未能读取当前客户端的原生增益';return end
+    self.data=value
+    self.untilTime=B.clock()+7
+  end
+end
+return M
+
+-- dtnext-module lua/builtin/battle/lua/battle_rng.lua
+-- Explicit main-thread RNG tools. No hooks, background sampling or automatic rewinds.
+local B,R=DTNEXT_BATTLE,DTNEXT_RNG
+local M={name='battle-rng',enabled=false,intervalMs=500,options={},checkpoints={}}
+local function integer(n,lo,hi)
+  return type(n)=='number' and n==n and n%1==0 and n>=lo and n<=hi
+end
+local function fail(message) error(message,0) end
+function M:clear()
+  self.controller,self.ui,self.important,self.trivial,self.session=nil,nil,nil,nil,nil
+  self.lastFrame,self.lastTime=nil,nil; self.checkpoints={}
+end
+function M:configure(options) self.options=options or {}; self.error=nil end
+function M:enable() self.enabled=true; self.error=nil; self:clear() end
+function M:disable()
+  self.enabled=false; self:clear(); self.error=nil
+  -- An explicit RNG edit is not undone when the feature is disabled.
+end
+function M:context()
+  if not self.enabled then self:clear(); return nil,'请先启用随机序列查看' end
+  local c,ui=B.context()
+  if not c or not ui or B.get(c,'isFinished',true)~=false or B.get(c,'isPlaying',false)~=true then
+    self:clear(); return nil,'等待进行中的普通战斗'
+  end
+  local kind=CS.Torappu.Battle.BattleController
+  local important,trivial=B.get(kind,'randomImp'),B.get(kind,'randomTrivial')
+  local time,frame=B.time(c)
+  local changed=c~=self.controller or ui~=self.ui or important~=self.important or trivial~=self.trivial
+    or (frame and self.lastFrame and frame<self.lastFrame) or (time and self.lastTime and time<self.lastTime)
+  if changed or not self.session then
+    self:clear()
+    DTNEXT_RNG_SESSION_COUNTER=(tonumber(DTNEXT_RNG_SESSION_COUNTER) or 0)+1
+    self.session=tostring(DTNEXT_RNG_SESSION_COUNTER)..'@'..tostring(B.clock())
+    self.controller,self.ui,self.important,self.trivial=c,ui,important,trivial
+  end
+  self.lastTime,self.lastFrame=time,frame
+  local stream=self.options.rngStream or 'important'
+  if stream~='important' and stream~='trivial' then return nil,'未知随机数流' end
+  local wrapper=self[stream]
+  if not wrapper then return nil,'当前战斗没有所选随机数流；特殊模式需要独立适配' end
+  local paused=B.get(ui,'isPaused',false)==true
+  return {controller=c,ui=ui,wrapper=wrapper,session=self.session,stream=stream,paused=paused,
+    canEdit=paused and self.options.rngAllowEdit==true,time=time,frame=frame}
+end
+function M:update()
+  if self.enabled then self:context() end
+end
+function M:previewOptions()
+  local o=self.options
+  return {mode=o.rngMode or 'double',count=o.rngCount or 8,
+    probability=(o.rngProbabilityPercent or 50)/100,min=o.rngRangeMin or 0,max=o.rngRangeMax or 100}
+end
+function M:view()
+  local context,err=self:context()
+  if not context then return {enabled=self.enabled,available=false,message=err,rows={}} end
+  local options=self:previewOptions()
+  local result={enabled=true,available=false,stream=context.stream,paused=context.paused,canEdit=context.canEdit,
+    mode=options.mode,count=options.count,probability=options.probability,min=options.min,max=options.max,
+    advanceCount=self.options.rngAdvanceCount or 1,checkpoint=self.checkpoints[context.stream]~=nil,
+    time=context.time,frame=context.frame,rows={}}
+  local ok,state=pcall(R.capture,context.wrapper)
+  if not ok then result.message=tostring(state); result.canEdit=false; return result end
+  result.available=true; result.kind=state.kind; result.fingerprint=R.fingerprint(state)
+  local cursor=state.legacy or state.base
+  result.cursor,result.cursorP=cursor.inext,cursor.inextp
+  local predicted,rows=pcall(R.preview,state,options)
+  if predicted then result.rows=rows else result.message='预测不可用：'..tostring(rows) end
+  return result
+end
+local mutations={rngRestore=true,rngAdvance=true,rngReseed=true,rngPaste=true}
+local function clipboard()
+  local value=CS.UnityEngine.GUIUtility.systemCopyBuffer
+  if type(value)~='string' then fail('剪贴板中没有文本') end
+  return value
+end
+function M:perform(key)
+  local context,err=self:context(); if not context then fail(err) end
+  local state=R.capture(context.wrapper)
+  if mutations[key] then
+    if self.options.rngAllowEdit~=true then fail('请先在战斗设置中开启“允许修改随机状态”') end
+    if not context.paused then fail('请先通过游戏原生暂停功能暂停战斗') end
+  end
+  if key=='rngCheckpoint' then
+    self.checkpoints[context.stream]={session=context.session,wrapper=context.wrapper,state=state}
+    return '已保存所选流检查点；恢复仅改变随机状态，不回退战场'
+  elseif key=='rngCopy' then
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=B.json({format='dtnext-battle-rng',version=1,
+      session=context.session,stream=context.stream,state=state})
+    return '已复制本场所选流的完整状态；编辑 JSON 后可在暂停时导入'
+  elseif key=='rngRestore' then
+    local saved=self.checkpoints[context.stream]
+    if not saved or saved.session~=context.session or saved.wrapper~=context.wrapper then fail('本场所选流尚无有效检查点') end
+    if saved.state.kind~=state.kind then fail('随机数实现已改变，检查点已失效') end
+    R.apply(context.wrapper,saved.state)
+    return '已恢复所选流随机状态；单位、技能、PRD 与战场时间未回退'
+  elseif key=='rngAdvance' then
+    local count=self.options.rngAdvanceCount or 1
+    if not integer(count,1,10000) then fail('推进次数须为 1～10000 的整数') end
+    local advanced=R.advance(state,count)
+    R.apply(context.wrapper,advanced)
+    return '已推进 '..tostring(count)..' 次 NextDouble 原始抽样'
+  elseif key=='rngReseed' then
+    local value=clipboard()
+    if #value>64 then fail('种子须为有符号 32 位十进制整数') end
+    local digits=value:match('^%s*([+-]?%d+)%s*$')
+    local seed=digits and tonumber(digits)
+    if not integer(seed,-2147483648,2147483647) then fail('种子须为有符号 32 位十进制整数') end
+    R.seed(context.wrapper,seed)
+    return '已将所选流重置为种子 '..string.format('%.0f',seed)..'；另一条流与 PRD 未重置'
+  elseif key=='rngPaste' then
+    local value=clipboard()
+    if #value>16384 then fail('随机状态 JSON 超过 16 KiB') end
+    local data,decodeError=dtnext.json_decode(value)
+    if type(data)~='table' then fail('无效随机状态 JSON：'..tostring(decodeError or '需要对象')) end
+    for field in pairs(data) do
+      if field~='format' and field~='version' and field~='session' and field~='stream' and field~='state' then
+        fail('随机状态含未知字段：'..tostring(field))
+      end
+    end
+    if data.format~='dtnext-battle-rng' or data.version~=1 then fail('不支持的随机状态格式') end
+    if data.session~=context.session or data.stream~=context.stream then fail('只可导入本场战斗、当前所选流的状态') end
+    R.validate(data.state)
+    if data.state.kind~=state.kind then fail('随机状态实现不匹配') end
+    R.apply(context.wrapper,data.state)
+    return '已导入所选流完整状态；未回退单位、技能、PRD 或战场时间'
+  end
+  fail('未知随机序列操作')
+end
+function M:action(key)
+  local ok,result=pcall(self.perform,self,key)
+  if not ok then return nil,tostring(result) end
+  return result
+end
+return M

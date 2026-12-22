@@ -1,7 +1,6 @@
 mod archive;
 mod build;
 mod desktop;
-mod licenses;
 
 use crate::git;
 use anyhow::{Context, Result, ensure};
@@ -11,6 +10,13 @@ use std::{
     env,
     path::{Path, PathBuf},
 };
+
+const PUBLIC_RELEASES: &[(&str, &str)] = &[
+    ("windows-x64-desktop", "Windows 桌面版"),
+    ("windows-x64-management", "Windows 本机管理包"),
+    ("windows-x64-core", "Windows CLI"),
+    ("linux-x64", "Linux CLI"),
+];
 
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask release", no_binary_name = true)]
@@ -52,7 +58,7 @@ enum Action {
         #[arg(long)]
         offline: bool,
     },
-    /// 核对五个发行包并生成 SHA256SUMS.txt
+    /// 核对组装部件与公开发行包，并生成公开 SHA256SUMS.txt
     VerifyAssets {
         #[arg(long)]
         directory: PathBuf,
@@ -77,11 +83,10 @@ struct Component {
     check_help: bool,
 }
 
-fn components(platform: &str, desktop_only: bool) -> Result<Vec<Component>> {
+fn components(platform: &str) -> Result<Vec<Component>> {
     let mut components = Vec::new();
     for tool in crate::tools() {
         if (platform == "windows-x64-service" && !tool.service)
-            || (desktop_only && !tool.desktop)
             || (platform == "windows-x64-gpui") != (tool.id == "gui")
         {
             continue;
@@ -202,16 +207,11 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             );
             validate_tag(&tag)?;
             let base = format!("https://github.com/{repository}/releases/download/{tag}");
-            for (title, file) in [
-                ("Windows 桌面版", "windows-x64-desktop.zip"),
-                ("Windows 本机管理版", "windows-x64-management.zip"),
-                ("Windows CLI", "windows-x64-core.zip"),
-                ("Linux CLI", "linux-x64.tar.gz"),
-                ("Windows 桌面开发组件", "windows-x64-gpui.zip"),
-            ] {
-                println!("- [{title}]({base}/dtnext-{tag}-{file})");
+            for &(platform, title) in PUBLIC_RELEASES {
+                let file = archive::package_name(platform, &tag);
+                println!("- [{title}]({base}/{file})");
             }
-            println!("- [SHA-256]({base}/SHA256SUMS.txt)");
+            println!("- [SHA-256]({base}/{})", crate::tool_catalog::RELEASE_CHECKSUMS);
             Ok(())
         }
     }

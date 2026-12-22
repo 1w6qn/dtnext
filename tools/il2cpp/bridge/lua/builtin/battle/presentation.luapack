@@ -1,0 +1,466 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/battle/lua/ui_rng.lua
+local Context=assert(DTNEXT_CONTEXT)
+function DTNEXT_UI_BATTLE(M,U,C,pages)
+  local box,make_image,label,button,tint,clock,text,active,restyle=U.box,U.make_image,U.label,U.button,U.tint,U.clock,U.text,U.active,U.restyle
+  local manager,compact=C.manager,C.compact
+  local groups={
+    {id='control',label='战斗控制与相机',sources={'battle-tools','battle-camera'}},
+    {id='enemy',label='敌方血量与详情',sources={'enemy-hp','enemy-inspector'}},
+    {id='records',label='统计、存档与采集',sources={'battle-stats','battle-buffs','battle-timeline','battle-truth'}},
+    {id='rng',label='随机序列设置',sources={'battle-rng'}},
+    {id='deploy',label='训练 · 费用与部署',sources={'battle-training'},training=true},
+    {id='formation',label='训练 · 重复部署与编队',training=true,
+      keys={'cloneSupport','allowDuplicates','formationSourceSlot','formationCopy'}},
+    {id='operators',label='训练 · 干员与技能',training=true,
+      keys={'noSp','autoSkill','godMode','atkPercent','attackSpeedPercent','infiniteAmmo'}},
+    {id='targeting',label='训练 · 索敌与清场',training=true,
+      keys={'devourEnemies','globalRange','airTargeting','trueAoe'}},
+    {id='actions',label='训练 · 战场操作',training=true,
+      keys={'retreatAll','healAll','buffUnit','spawnEnemy','convertEnemy'}},
+  }
+  local hud=DTNEXT_UI_HUD_LAYOUT
+  local initial=manager()
+  local hasStyle=hud and hud.statsSlots and initial and initial.battleMap and initial.battleMap.statsFontSize
+  if hasStyle then groups[#groups+1]={id='stats',label='输出统计 · 原位预览'} end
+  local sourceGroup,trainingGroup={},{}
+  for _,group in ipairs(groups) do
+    for _,source in ipairs(group.sources or {}) do sourceGroup[source]=group.id end
+    for _,key in ipairs(group.keys or {}) do trainingGroup[key]=group.id end
+  end
+  local function settingsFor(settings)
+    local rows,group={},M.battleGroup
+    if not group then return rows end
+    for _,row in ipairs(settings) do
+      local training=row.source=='battle-training'
+      local id=(training and trainingGroup[row.sourceKey]) or sourceGroup[row.source] or 'control'
+      if id==group.id or (training and row.sourceKey=='enabled' and group.training) then
+        rows[#rows+1]=row
+      end
+    end
+    return rows
+  end
+  local function selectGroup(group)
+    M.battleGroup=group; M.optionPage=0; M.feedback=nil; M.dirty=true; M.nextRefresh=0
+  end
+  local styleKeys={'statsEnabled','statsFontSize','statsDensity','statsAlign','statsPosition'}
+  local styleNames={'统计','字号','行距','对齐','停靠'}
+  local function nextStyle(key)
+    local mgr=manager()
+    if not mgr then return end
+    local rule=mgr.battleMap[key]
+    if not rule then return end
+    local value=mgr:Get('battle')[key]
+    if rule.type=='bool' then value=not value
+    elseif rule.type=='int' then value=value>=rule.max and rule.min or value+rule.step
+    else
+      for i,opt in ipairs(rule.options) do
+        if opt.value==value then value=rule.options[i%#rule.options+1].value;break end
+      end
+    end
+    local ok,why=mgr:SetOption('battle',key,value)
+    if not ok then M:Notify(why,'error') end
+    M.dirty=true;M.nextRefresh=0
+  end
+  local previewFields={'statsSurface','statsAnchor','statsTotal','statsLine'}
+  local function preview(show,cfg)
+    if not hasStyle then return end
+    for _,name in ipairs(previewFields) do active(M[name].gameObject,show) end
+    for _,b in ipairs(M.statsControls) do active(b.go,show) end
+    if not show then return end
+    local mgr=manager()
+    local style=mgr:Get('battle-stats') or {}
+    local font,line=hud.typography(style)
+    local anchor={296,104,416,138}
+    local area=hud.place(anchor,{0,0,712,174},{anchor},290,line*2+2,hud.statsSlots(style.position))
+    local a=CS.UnityEngine.TextAnchor
+    for i,t in ipairs({M.statsTotal,M.statsLine}) do
+      active(t.gameObject,area~=nil)
+      if area then
+        U.place(t.rectTransform,0,1,264+area[1]+2,-(256+174-area[4]+(i-1)*line+2),286,line)
+        t.fontSize=font-(i-1)*2
+        t.alignment=style.align=='center' and a.MiddleCenter or style.align=='right' and a.MiddleRight or a.MiddleLeft
+        t.resizeTextForBestFit=true;t.resizeTextMaxSize=t.fontSize;t.resizeTextMinSize=10
+      end
+    end
+    text(M.detailStatus,'示例数据 · 点击下方选项切换。空间不足时自动避让，不移动原生按钮。')
+    for i,key in ipairs(styleKeys) do
+      local value=cfg[key]
+      local rule=mgr.battleMap[key]
+      if rule.type=='bool' then value=value and '开启' or '关闭'
+      elseif rule.type=='enum' then
+        for _,opt in ipairs(rule.options) do if value==opt.value then value=opt.label;break end end
+      end
+      text(M.statsControls[i].label,styleNames[i]..' · '..tostring(value))
+    end
+  end
+  function M:RefreshRng()
+    if not M.visible or M.selected~='battle' or not M.rngView or clock()<M.nextRng then return end
+    M.nextRng=clock()+1
+    local plugin=Context.plugin('battle-rng')
+    if not plugin or type(plugin.view)~='function' then
+      M.rngCache=nil; M.rngError='等待随机序列插件加载'; return
+    end
+    local ok,result,err=pcall(plugin.view,plugin)
+    if not ok or type(result)~='table' then
+      M.rngCache=nil; M.rngError=tostring(not ok and result or err or '无法读取随机序列'); return
+    end
+    M.rngCache=result; M.rngError=nil
+  end
+  function M:RngAction(key)
+    if not M.visible or M.selected~='battle' or not M.rngView then return end
+    if key=='refresh' then
+      M.rngFeedback=nil; M.nextRng=0; M.dirty=true; M.nextRefresh=0; return
+    end
+    local cache=M.rngCache or {}
+    local write=key=='rngRestore' or key=='rngAdvance' or key=='rngReseed' or key=='rngPaste'
+    if not cache.available then M.rngFeedback=cache.message or M.rngError or '当前没有可用的战斗随机序列'
+    elseif write and not cache.canEdit then M.rngFeedback='请先暂停战斗，并在战斗设置中允许修改随机序列'
+    elseif key=='rngRestore' and not cache.checkpoint then M.rngFeedback='请先保存当前流的检查点'
+    else
+      local mgr=manager()
+      if not mgr or type(mgr.Action)~='function' then M.rngFeedback='等待插件管理器加载'
+      else
+        local ok,result,err=pcall(mgr.Action,mgr,'battle',key)
+        M.rngFeedback=not ok and tostring(result) or tostring(mgr.message or err or (result and '操作完成' or '操作失败'))
+      end
+    end
+    M.nextRng=0; M.dirty=true; M.nextRefresh=0
+  end
+  function M:PaintRng(show)
+    local group=M.battleGroup
+    active(M.rngToggle.go,M.selected=='battle' and (not group or group.id=='rng'))
+    text(M.rngToggle.label,show and (group and '‹  随机序列设置' or '‹  设置分组') or '随机序列')
+    for _,target in ipairs({M.rngSummaryText,M.rngStateText,M.rngLeftText,M.rngRightText}) do active(target.gameObject,show) end
+    active(M.rngDetailBox.gameObject,show)
+    local cache=M.rngCache or {}
+    for _,b in ipairs(M.rngButtons) do
+      active(b.go,show)
+      local allowed=cache.available and (not b.write or cache.canEdit) and (b.action~='rngRestore' or cache.checkpoint)
+      restyle(b,b.action=='refresh' and 'light' or (allowed and 'normal' or 'off'))
+    end
+    if not show then return end
+    local stream=cache.stream=='trivial' and '次要流' or '重要流'
+    local modes={double='NextDouble',value='Value（float）',dice='Dice',range='Range（整数）'}
+    local operation=modes[cache.mode] or tostring(cache.mode or '调用')
+    if cache.mode=='dice' and type(cache.probability)=='number' then operation=operation..string.format(' %.5g%%',cache.probability*100)
+    elseif cache.mode=='range' then operation=operation..' ['..tostring(cache.min)..', '..tostring(cache.max)..')' end
+    text(M.detailStatus,cache.available and (stream..'  ·  '..(cache.paused and '战斗已暂停' or '战斗进行中')..
+      '  ·  '..(cache.canEdit and '允许修改' or '只读')) or '随机序列不可用')
+    text(M.rngSummaryText,compact(M.rngError or M.rngFeedback or cache.message or
+      ('连续 '..tostring(#(cache.rows or {}))..' 次 '..operation..'；推进按钮 = '..tostring(cache.advanceCount or '—')..' 次 NextDouble'),150))
+    text(M.rngStateText,cache.available and compact(tostring(cache.kind or '')..'  ·  游标 '..tostring(cache.cursor or '—')..' / '..
+      tostring(cache.cursorP or '—')..'  ·  状态 '..tostring(cache.fingerprint or '—'),170)..string.char(10)..
+      string.format('采样时间 %s s  ·  帧 %s  ·  检查点%s',cache.time and string.format('%.3f',cache.time) or '—',
+        tostring(cache.frame or '—'),cache.checkpoint and '已保存' or '未保存') or '')
+    local left,right={},{}
+    if cache.available then
+      for i,row in ipairs(cache.rows or {}) do
+        if i>12 then break end
+        local value=type(row.value)=='boolean' and (row.value and '成功' or '失败') or tostring(row.value)
+        local line=string.format('%02d   %s%s',row.index or i,value,row.consumed==false and '  [不消耗]' or '')
+        local column=i<=6 and left or right; column[#column+1]=compact(line,95)
+      end
+    else left[1]=compact(M.rngError or cache.message or '请启用战斗辅助与随机序列查看。',180) end
+    text(M.rngLeftText,table.concat(left,string.char(10))); text(M.rngRightText,table.concat(right,string.char(10)))
+  end
+  local function reset() M.battleGroup=nil; M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0 end
+  reset()
+  local owned={'rngSummaryText','rngStateText','rngLeftText','rngRightText','rngDetailBox','rngToggle','battleGroupBack'}
+  local controls={'rngButtons','battleGroupButtons'}
+  if hasStyle then
+    for _,name in ipairs(previewFields) do owned[#owned+1]=name end
+    controls[#controls+1]='statsControls'
+  end
+  pages:register('battle',{
+    reset=reset,
+    settingsFor=settingsFor,allowReset=function() return not M.battleGroup end,
+    optionCaption=function() return '本组' end,
+    descriptionFor=function()
+      local group=M.battleGroup
+      if M.rngView then return '假定后续使用同一流、同一方法；回退随机流不会回退战场。' end
+      if not group then return '选择要调整的设置分组。' end
+      if group.training then return group.label..'　·　各训练分组共用「启用战斗训练功能」开关。' end
+      if group.id=='control' then return group.label..'　·　按键绑定可在「快捷键设置」中更改。' end
+      return group.label
+    end,
+    fields=owned,buttons=controls,
+    active=function() return M.rngView or (M.battleGroup and M.battleGroup.id=='stats') end,
+    build=function(X,CW,W,A)
+      if hasStyle then
+        M.statsSurface=box('StatsSurface',X,256,CW,174,'terminal')
+        M.statsAnchor=label('StatsAnchor',X+296,292,120,34,16,'yellow',A.MiddleCenter)
+        M.statsTotal=label('StatsTotal',X,340,286,24,18,'white',A.MiddleLeft)
+        M.statsLine=label('StatsLine',X,370,286,24,16,'text',A.MiddleLeft)
+        text(M.statsAnchor,'击杀  8 / 32')
+        text(M.statsTotal,'总伤 2.6k  /  总治疗 420')
+        text(M.statsLine,'DPS 80  ·  HPS 12')
+        M.statsControls={}
+        for i,key in ipairs(styleKeys) do
+          M.statsControls[i]=button('StatsStyle'..i,X+(i-1)*144,452,136,44,'',
+            function() nextStyle(key) end,{size=14,pad=4})
+        end
+      end
+      M.battleGroupButtons={}
+      local width=(CW-12)/2
+      for i,group in ipairs(groups) do
+        local column=(i-1)%2
+        local y=256+math.floor((i-1)/2)*54
+        M.battleGroupButtons[i]=button('BattleGroup'..group.id,X+column*(width+12),y,width,46,group.label,
+          function() selectGroup(group) end,{align=A.MiddleLeft,pad=18})
+      end
+      M.battleGroupBack=button('BattleGroupBack',X,532,168,38,'‹  设置分组',function() selectGroup(nil) end,{size=15})
+      M.rngToggle=button('RngMode',W-352,112,160,40,'随机序列',function()
+        M.rngView=not M.rngView; M.nextRng=0; M.rngFeedback=nil; M.feedback=nil; M.dirty=true; M.nextRefresh=0
+      end,{size=16})
+      M.rngSummaryText=label('RngSummary',X,250,CW,26,13,'muted',A.MiddleLeft)
+      M.rngDetailBox=box('RngDetailBox',X,282,CW,180,'terminal')
+      make_image('RngDetailMark',M.rngDetailBox.gameObject.transform,0,1,0,0,CW,2,tint('blue'))
+      M.rngStateText=label('RngState',X+16,290,CW-32,36,13,'muted')
+      M.rngLeftText=label('RngLeft',X+16,332,(CW-48)/2,122,14,'text')
+      M.rngRightText=label('RngRight',X+CW/2+8,332,(CW-48)/2,122,14,'text')
+      for _,target in ipairs({M.rngSummaryText,M.rngStateText,M.rngLeftText,M.rngRightText}) do
+        target.supportRichText=false; target.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      end
+      M.rngButtons={}
+      local function rngButton(key,caption,x,y,w,write)
+        local b=button('Rng'..key,x,y,w,38,caption,function() M:RngAction(key) end,{size=14})
+        b.action=key; b.write=write; M.rngButtons[#M.rngButtons+1]=b; return b
+      end
+      rngButton('refresh','刷新序列',X,475,169)
+      rngButton('rngCheckpoint','保存检查点',X+181,475,169)
+      rngButton('rngRestore','恢复检查点',X+362,475,169,true)
+      rngButton('rngAdvance','推进原始抽样',X+543,475,169,true)
+      rngButton('rngCopy','复制完整状态',X,532,228)
+      rngButton('rngReseed','按剪贴板种子重置',X+240,532,230,true)
+      rngButton('rngPaste','导入剪贴板状态',X+482,532,230,true)
+    end,
+    paint=function(show,cfg,selected)
+      local group=M.battleGroup
+      for _,b in ipairs(M.battleGroupButtons) do active(b.go,selected and not show and not group) end
+      local stats=show and group and group.id=='stats' or false
+      active(M.battleGroupBack.go,selected and (not show or stats) and group~=nil)
+      if show and not stats then M:RefreshRng() end
+      M:PaintRng(show and not stats)
+      preview(stats,cfg)
+    end,
+  })
+end
+
+-- dtnext-module lua/builtin/battle/lua/ui_battle_buffs.lua
+local Context=assert(DTNEXT_CONTEXT)
+function DTNEXT_UI_BATTLE_BUFFS(M,U,C,pages)
+  local perPage=8
+  local groups={'all','global','card','unit'}
+  local groupNames={'全部','全局／词条','编队卡牌','在场干员'}
+  local labels={global='全局',rune='词条',deck='编队',card='卡牌',unit='在场'}
+  local plugin=function() return Context.plugin('battle-buffs') end
+  local function filtered()
+    local p=plugin()
+    local data=p and p.data
+    local rows={}
+    if data then
+      local group=groups[M.buffFilter]
+      for _,r in ipairs(data.rows) do if group=='all' or r.group==group then rows[#rows+1]=r end end
+    end
+    return rows,data,p
+  end
+  local function reset() M.buffFilter=1;M.buffOffset=0;M.buffMessage=nil end
+  reset()
+  pages:register('combat-buffs',{
+    name='入场增益',full=true,reset=reset,
+    modeDescription='首次进入战斗时采样：全局效果、词条、本方编队与已在场干员。未部署干员不显示在场效果。',
+    fields={'buffSummary','buffBox','buffTargets','buffDetails'},buttons={'buffButtons'},
+    build=function(X,W,_,A)
+      local split=math.floor(W*.30)
+      M.buffSummary=U.label('BuffSummary',X,245,W,26,13,'muted',A.MiddleLeft)
+      M.buffBox=U.box('BuffBox',X,274,W,232,'terminal')
+      M.buffTargets=U.label('BuffTargets',X+10,282,split-14,215,13,'text')
+      M.buffDetails=U.label('BuffDetails',X+split,282,W-split-10,215,13,'text')
+      for _,l in ipairs({M.buffSummary,M.buffTargets,M.buffDetails}) do
+        l.supportRichText=false;l.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+        l.horizontalOverflow=CS.UnityEngine.HorizontalWrapMode.Overflow
+      end
+      local function button(key,offset,width,title,fn)
+        return U.button('Buff'..key,X+offset,525,width,36,title,function()
+          M.buffMessage=nil
+          local ok,err=pcall(fn)
+          if not ok then M.buffMessage=tostring(err) end
+          M.dirty=true;M.nextRefresh=0
+        end,{size=14})
+      end
+      M.buffButtons={
+        button('Enable',0,109,'启用／停用',function()
+          local mgr,p=C.manager(),plugin()
+          if not mgr or not p then error('入场增益模块未就绪',0) end
+          local cfg=mgr:Get('battle-buffs') or {}
+          local ok,err=mgr:SetOption('battle','buffsEnabled',not cfg.enabled)
+          if not ok then error(err or '配置未保存',0) end
+        end),
+        button('Filter',117,122,'切换范围',function()
+          M.buffFilter=M.buffFilter%#groups+1;M.buffOffset=0
+        end),
+        button('Prev',247,83,'上一页',function() M.buffOffset=math.max(0,M.buffOffset-perPage) end),
+        button('Next',338,83,'下一页',function()
+          local rows=filtered()
+          if M.buffOffset+perPage<#rows then M.buffOffset=M.buffOffset+perPage end
+        end),
+        button('Copy',429,141,'复制快照 JSON',function()
+          local p=plugin()
+          if not p or not p.data then error('还没有战斗快照',0) end
+          CS.UnityEngine.GUIUtility.systemCopyBuffer=DTNEXT_BATTLE.json(p.data)
+          M.buffMessage=p.data.live and '已复制本场增益采样' or '已复制全部入场效果'
+        end),
+      }
+    end,
+    paint=function(show)
+      for _,l in ipairs({M.buffSummary,M.buffBox,M.buffTargets,M.buffDetails}) do U.active(l.gameObject,show) end
+      for _,b in ipairs(M.buffButtons) do U.active(b.go,show) end
+      if not show then return end
+      local rows,data,p=filtered()
+      local maxPage=math.max(1,math.ceil(#rows/perPage))
+      M.buffOffset=math.min(M.buffOffset,(maxPage-1)*perPage)
+      local summary
+      if data then
+        summary=string.format('%s | %s | %d 项 | %d/%d 页%s%s',((p and (not p.controller or not DTNEXT_BATTLE.get(p.controller,'isPlaying') or DTNEXT_BATTLE.get(p.controller,'isFinished'))) and '上次采样 · ' or '')..(data.live and ('R'..data.round..' 本场增益') or (data.stageId or '本场战斗')),
+          groupNames[M.buffFilter],#rows,M.buffOffset/perPage+1,maxPage,
+          not data.live and data.late and ' | 较晚采样' or '',#data.issues>0 and ' | 部分数据未读取' or '')
+      elseif p and p.enabled then summary='等待进入战斗'
+      else summary='请先启用战斗辅助和入场增益' end
+      U.text(M.buffSummary,C.compact(M.buffMessage or (p and p.error) or summary,100))
+      local targets,details={'范围／干员'},{'效果 ID  ·  层数、采样时剩余时间及来源（如有）'}
+      for i=M.buffOffset+1,math.min(#rows,M.buffOffset+perPage) do
+        local r=rows[i]
+        targets[#targets+1]=C.compact(labels[r.kind]..(r.target and ' · '..r.target or ''),14)
+        local extra=(r.stacks and (' ×'..r.stacks) or '')..
+          (r.remaining and string.format(' %.1fs',r.remaining) or '')..
+          (r.source and (' ← '..C.compact(r.source,9)) or '')
+        details[#details+1]=C.compact(r.key or '无原生标识',32)..extra
+      end
+      U.text(M.buffTargets,table.concat(targets,'\n'));U.text(M.buffDetails,table.concat(details,'\n'))
+    end,
+  })
+end
+
+-- dtnext-module lua/builtin/battle/presentation/stats.lua
+local Context=assert(DTNEXT_CONTEXT)
+function DTNEXT_UI_COMBAT_STATS(M,U,C,pages)
+  local perPage=8
+  local function button(key,x,y,w,title,fn)
+    return U.button(key,x,y,w,36,title,function()
+      M.combatStatMessage=nil
+      local ok,err=pcall(fn)
+      if not ok then M.combatStatMessage=tostring(err) end
+      M.dirty=true;M.nextRefresh=0
+    end,{size=14})
+  end
+  local function meter()
+    local p=Context.plugin('battle-stats')
+    if not p then error('战斗统计模块未加载',0) end
+    return p
+  end
+  local function fmt(n)
+    if n==nil then return '—' end
+    if n>=10000000 then return string.format('%.2e',n) end
+    return string.format(n>=1000 and '%.0f' or '%.1f',n)
+  end
+  local function view(p,offset,limit)
+    if M.combatStatMode=='skill' then return p:skillView(offset,limit) end
+    return p:view(M.combatStatOrder,offset,limit)
+  end
+  local function reset()
+    M.combatStatOffset=0;M.combatStatOrder='damage';M.combatStatMode='battle';M.combatStatMessage=nil
+  end
+  reset()
+  pages:register('combat-stats',{
+    name='输出统计',full=true,reset=reset,
+    modeDescription='切换整场或技能。技能按每次生效窗口分别统计；峰值按滑动 1 战斗秒。',
+    fields={'combatStatSummary','combatStatBox','combatStatNames','combatStatDamage','combatStatHeal'},buttons={'combatStatButtons'},
+    build=function(X,CW,_,A)
+      local a=math.floor(CW*.25);local b=math.floor(CW*.38)
+      M.combatStatSummary=U.label('CombatStatsSummary',X,245,CW,26,13,'muted',A.MiddleLeft)
+      M.combatStatBox=U.box('CombatStatsBox',X,274,CW,232,'terminal')
+      M.combatStatNames=U.label('CombatStatsNames',X+10,282,a-14,215,13,'text')
+      M.combatStatDamage=U.label('CombatStatsDamage',X+a,282,b-6,215,13,'text')
+      M.combatStatHeal=U.label('CombatStatsHeal',X+a+b,282,CW-a-b-10,215,13,'text')
+      for _,l in ipairs({M.combatStatSummary,M.combatStatNames,M.combatStatDamage,M.combatStatHeal})do
+        l.supportRichText=false;l.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      end
+      local gap=6;local bw=math.floor((CW-gap*5)/6)
+      local function control(key,i,title,fn) return button(key,X+i*(bw+gap),525,bw,title,fn) end
+      M.combatStatButtons={
+        control('CombatStatsEnable',0,'启用／停用',function()
+          local mgr=C.manager()
+          if not mgr then error('插件管理器未就绪',0) end
+          local ok,err=mgr:SetOption('battle','statsEnabled',not meter().enabled)
+          if not ok then error(err or '配置未保存',0) end
+        end),
+        control('CombatStatsMode',1,'整场／技能',function()
+          M.combatStatMode=M.combatStatMode=='battle' and 'skill' or 'battle';M.combatStatOffset=0
+        end),
+        control('CombatStatsSort',2,'切换排行',function()
+          if M.combatStatMode=='skill' then M.combatStatMessage='技能视图按最近施放排序';return end
+          M.combatStatOrder=M.combatStatOrder=='damage' and 'healing' or 'damage';M.combatStatOffset=0
+        end),
+        control('CombatStatsPrev',3,'上一页',function()
+          M.combatStatOffset=math.max(0,M.combatStatOffset-perPage)
+        end),
+        control('CombatStatsNext',4,'下一页',function()
+          local data=view(meter(),M.combatStatOffset,perPage)
+          M.combatStatOffset=data.nextOffset or M.combatStatOffset
+        end),
+        control('CombatStatsCopy',5,'复制 JSON',function()
+          local data=view(meter(),0,512)
+          CS.UnityEngine.GUIUtility.systemCopyBuffer=DTNEXT_BATTLE.json(data)
+          M.combatStatMessage=M.combatStatMode=='skill' and '已复制本局所有技能统计' or '已复制本局整场统计'
+        end),
+      }
+    end,
+    paint=function(show)
+      for _,l in ipairs({M.combatStatSummary,M.combatStatBox,M.combatStatNames,M.combatStatDamage,M.combatStatHeal})do
+        U.active(l.gameObject,show)
+      end
+      for _,b in ipairs(M.combatStatButtons)do U.active(b.go,show) end
+      if not show then return end
+      local p=Context.plugin('battle-stats')
+      local data=p and view(p,M.combatStatOffset,perPage) or {}
+      if M.combatStatOffset>0 and #(data.rows or {})==0 then
+        M.combatStatOffset=0
+        if p then data=view(p,0,perPage) end
+      end
+      if M.combatStatMode=='skill' then
+        local summary
+        if not data.enabled and not data.stageId then summary='技能视图 · 请先启用输出统计'
+        else
+          summary=string.format('技能视图 · %s | %d 次 | %d/%d 页%s%s',data.stageId or '等待施放技能',
+            data.casts or 0,math.floor(M.combatStatOffset/perPage)+1,math.max(1,math.ceil((data.casts or 0)/perPage)),
+            data.partial and ' | 记录不完整' or '',data.killsAvailable==false and ' | 击杀不可读取' or '')
+        end
+        U.text(M.combatStatSummary,C.compact(M.combatStatMessage or data.message or summary,125))
+        local names,damage,healing={'干员／技能'},{'伤害 / 击杀 / 平均 DPS / 峰值'},{'治疗 / 平均 HPS / 峰值'}
+        for _,row in ipairs(data.rows or {}) do
+          names[#names+1]=C.compact(string.format('%s·%s %s',row.name,row.skillName,
+            row.active and '进行中' or string.format('%.1fs',row.seconds)),17)
+          damage[#damage+1]=string.format('%s / %s / %s / %s',fmt(row.damage),row.kills or '—',fmt(row.avgDps),fmt(row.peakDps))
+          healing[#healing+1]=string.format('%s / %s / %s',fmt(row.healing),fmt(row.avgHps),fmt(row.peakHps))..(row.partial and ' *' or '')
+        end
+        U.text(M.combatStatNames,table.concat(names,'\n'));U.text(M.combatStatDamage,table.concat(damage,'\n'))
+        U.text(M.combatStatHeal,table.concat(healing,'\n'));return
+      end
+      local summary=data.seconds and string.format('%s  |  %.1fs  |  总伤 %s  |  总治疗 %s  |  %d/%d 页%s',
+        (data.status=='finished' and '上场 · ' or '')..(data.stageId or '本场战斗'),data.seconds,fmt(data.damage),fmt(data.healing),math.floor(M.combatStatOffset/perPage)+1,
+        math.max(1,math.ceil(data.operators/perPage)),data.partial and '  |  数据不完整' or '')
+        or (data.enabled and '等待战斗' or '统计默认关闭；请先启用战斗辅助和输出统计')
+      U.text(M.combatStatSummary,C.compact(M.combatStatMessage or data.message or summary,125))
+      local names,damage,healing={'干员'},{'伤害 / 占比 / 平均 DPS / 峰值'},{'治疗 / 平均 HPS / 峰值'}
+      for _,row in ipairs(data.rows or {})do
+        names[#names+1]=C.compact(row.name,16)..(row.token and ' [召]' or '')
+        damage[#damage+1]=string.format('%s / %.1f%% / %s / %s',fmt(row.damage),row.damageShare*100,fmt(row.avgDps),fmt(row.peakDps))
+        healing[#healing+1]=string.format('%s / %s / %s',fmt(row.healing),fmt(row.avgHps),fmt(row.peakHps))
+      end
+      U.text(M.combatStatNames,table.concat(names,'\n'));U.text(M.combatStatDamage,table.concat(damage,'\n'))
+      U.text(M.combatStatHeal,table.concat(healing,'\n'))
+    end,
+  })
+end

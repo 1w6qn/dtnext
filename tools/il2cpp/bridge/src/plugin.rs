@@ -16,8 +16,7 @@ use crate::plugin::overlay::OverlayPlugin;
 
 pub mod automation;
 pub(crate) mod battle_video;
-pub mod config;
-mod config_schema;
+include!("plugin/settings.rs");
 pub mod catalog;
 pub mod lua_package;
 pub mod repository;

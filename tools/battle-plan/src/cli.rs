@@ -6,8 +6,87 @@ mod batch;
 mod workshop;
 #[path = "practice.rs"]
 mod practice;
-#[path = "session.rs"]
-mod session;
+mod session {
+    //! A cooperative stop finishes the current candidate and keeps previously
+    //! verified work. A hard cancellation still discards the interrupted result.
+    use crate::{
+        Engine, Observation, Plan,
+        flow::{Budget, Report, Search, Step, Verdict, run},
+    };
+    use std::{
+        cell::Cell,
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    #[derive(Default)]
+    pub(super) struct Input {
+        pub observation: Observation,
+        pub prior: Option<Plan>,
+        pub first_clear: bool,
+        pub pause: Option<PathBuf>,
+    }
+
+    struct Session<'a> {
+        search: &'a mut Engine,
+        first_clear: bool,
+        pause: Option<PathBuf>,
+        checked: Option<Instant>,
+        complete: Cell<bool>,
+        reason: Option<&'static str>,
+    }
+
+    impl Search for Session<'_> {
+        type Plan = Plan;
+        type Score = i64;
+        fn step(&mut self, b: &Budget) -> Step<Plan> {
+            if self.complete.get() {
+                self.reason = Some("first_clear");
+                return Step::Exhausted;
+            }
+            if let Some(path) = &self.pause
+                && self
+                    .checked
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(30))
+            {
+                self.checked = Some(Instant::now());
+                if path.is_file() {
+                    self.reason = Some("paused");
+                    return Step::Exhausted;
+                }
+            }
+            self.search.step(b)
+        }
+        fn verify(&self, plan: &Plan, b: &Budget) -> Verdict<i64> {
+            let verdict = self.search.verify(plan, b);
+            if self.first_clear && matches!(&verdict, Verdict::Complete(_)) {
+                self.complete.set(true);
+            }
+            verdict
+        }
+    }
+
+    pub(super) fn search(
+        engine: &mut Engine,
+        b: &Budget,
+        first_clear: bool,
+        pause: Option<PathBuf>,
+    ) -> (Report<Plan, i64>, Option<&'static str>) {
+        if !first_clear && pause.is_none() {
+            return (run(engine, b, |_| {}), None);
+        }
+        let mut session = Session {
+            search: engine,
+            first_clear,
+            pause,
+            checked: None,
+            complete: Cell::new(false),
+            reason: None,
+        };
+        let result = run(&mut session, b, |_| {});
+        (result, session.reason)
+    }
+}
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, serve};
@@ -28,7 +107,8 @@ use std::{
 const INPUT_LIMIT: u64 = 2 * 1024 * 1024;
 const DEFAULT_STAGE: &str = "H8-4";
 const PROTECTED: &str = "protected_or_unharmful_target";
-const PROTECTED_HINT: &str = "本关含需保护或不应作为敌人击杀的单位。当前模型不能验证其生存条件，因此不生成部署方案。";
+const PROTECTED_HINT: &str =
+    "本关含需保护或不应作为敌人击杀的单位。当前模型不能验证其生存条件，因此不生成部署方案。";
 
 fn explain(err: anyhow::Error) -> anyhow::Error {
     if err.to_string() == PROTECTED {
@@ -379,7 +459,10 @@ impl Solved {
         for action in &plan.actions {
             let op = stage.operator(&action.operator)?;
             let member = &op.member;
-            let skill = member.skill_level.filter(|&rank| rank > 0).map(|_| member.skill.unwrap_or(1));
+            let skill = member
+                .skill_level
+                .filter(|&rank| rank > 0)
+                .map(|_| member.skill.unwrap_or(1));
             let seconds = (f64::from(action.tick) / f64::from(FPS) * 100.).round() / 100.;
             guide.push(json!({
                 "tick":action.tick, "seconds":seconds, "name":op.name, "id":member.id,
@@ -458,7 +541,10 @@ fn solve(
     out.preparation_us = micros(start.elapsed());
     // Perfect plans would immediately stop the engine at the first replay.
     // For comparison rounds keep those as the GUI baseline and try fresh seeds.
-    let prior = input.prior.as_ref().filter(|p|p.outcome.end != crate::End::Perfect);
+    let prior = input
+        .prior
+        .as_ref()
+        .filter(|p| p.outcome.end != crate::End::Perfect);
     let mut engine = Engine::build(job, prior, limits.seed);
     let (mut r, reason) = session::search(&mut engine, &b, input.first_clear, input.pause);
     if compact
@@ -474,7 +560,9 @@ fn solve(
         r.overrun = b.deadline().map_or(Duration::ZERO, |d| d.elapsed());
     }
     out.finish(r, &prep)?;
-    if let Some(reason) = reason {out.stop=reason;}
+    if let Some(reason) = reason {
+        out.stop = reason;
+    }
     out.attempts = u64::from(engine.attempts());
     if let Some(err) = engine.last_error {
         out.reason = Some(err)
@@ -483,7 +571,8 @@ fn solve(
 }
 
 fn board_map(board: &crate::map::Board) -> Vec<String> {
-    board.tiles
+    board
+        .tiles
         .chunks(board.cols as usize)
         .rev()
         .map(|row| {
@@ -674,23 +763,30 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         }
         Action::Inspect(input) => {
             let e = c.stage(&input.stage)?;
-            let s = Stage::load_variant(&c, e, &Budget::unlimited(), input.variant).map_err(explain)?;
+            let s =
+                Stage::load_variant(&c, e, &Budget::unlimited(), input.variant).map_err(explain)?;
             print(&inspect(&s, &get_obs(input.observation.as_deref())?)?)?
         }
         Action::Solve(config) => {
-            let Scenario { stage, variant, observation } = config.scenario;
+            let Scenario {
+                stage,
+                variant,
+                observation,
+            } = config.scenario;
             let prior = config.resume_plan.as_deref().map(load_plan).transpose()?;
             let obs = if let Some(plan) = &prior {
                 ensure!(
                     plan.identity.stage == c.stage(&stage)?.id && plan.identity.variant == variant,
-                    "继续搜索时关卡或分支不符");
+                    "继续搜索时关卡或分支不符"
+                );
                 c.verify(plan, &Budget::unlimited())?;
                 plan.observation.clone()
             } else if let (Some(path), Some(tick)) = (config.lock_plan, config.lock_through) {
                 let old = load_plan(&path)?;
                 ensure!(
                     old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
-                    "锁定开局与当前关卡或分支不符");
+                    "锁定开局与当前关卡或分支不符"
+                );
                 let budget = Budget::unlimited();
                 let s = c.plan_stage(&old, &budget)?;
                 old.checkpoint(&s, tick, &budget)?
@@ -711,7 +807,9 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                 },
                 config.compact,
             )?;
-            if config.review && let Some(plan) = &solved.plan {
+            if config.review
+                && let Some(plan) = &solved.plan
+            {
                 let s = c.plan_stage(plan, &Budget::unlimited())?;
                 workshop::review(&s, &mut solved)?;
             }
@@ -728,7 +826,10 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                         "{} [{}] · 未得到可复验方案：{}",
                         solved.code,
                         solved.stop,
-                        solved.hint.or(solved.reason.as_deref()).unwrap_or("限时内没有完成复验")
+                        solved
+                            .hint
+                            .or(solved.reason.as_deref())
+                            .unwrap_or("限时内没有完成复验")
                     )?;
                 }
             } else {
@@ -740,7 +841,8 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         Action::Adjust(edit) => print(&edit.apply(&c)?)?,
         Action::Verify {
             plan,
-            all_variants: true, ..
+            all_variants: true,
+            ..
         } => {
             let p = plan.read(&c)?;
             let cert = crate::variants::verify_all(&c, &p, &Budget::unlimited())?;
@@ -750,7 +852,8 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         }
         Action::Verify {
             plan,
-            all_variants: false, practice,
+            all_variants: false,
+            practice,
         } => {
             let p = plan.read(&c)?;
             let b = Budget::unlimited();
@@ -759,8 +862,14 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                 "identity":p.identity,"warnings":s.warnings,"actions":p.actions.len(),"skills":p.skills.len(),
                 "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())});
             if practice {
-                result["practice"] = practice::seal(&c, &s, &p,
-                    cli.roster.as_deref().context("演习需指定所选存档的 --roster 快照")?)?;
+                result["practice"] = practice::seal(
+                    &c,
+                    &s,
+                    &p,
+                    cli.roster
+                        .as_deref()
+                        .context("演习需指定所选存档的 --roster 快照")?,
+                )?;
             }
             print(&result)?
         }
@@ -792,7 +901,10 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
             limits,
         } => {
             let b = Budget::unlimited();
-            let p = c.stage(&stage).and_then(|e| c.prepare(e, variant, &b)).map_err(explain)?;
+            let p = c
+                .stage(&stage)
+                .and_then(|e| c.prepare(e, variant, &b))
+                .map_err(explain)?;
             drop(c);
             stream(p, limits)?
         }

@@ -1,0 +1,257 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/ui/local_panels.lua
+-- Trusted, explicitly activated Lua packages may supply text for this standard view.
+function DTNEXT_UI_LOCAL(M,U,C,pages)
+  local current,rows,view,displayed=1,{},nil,nil
+  local nextRefresh,details,feedback=0,false,nil
+  local function sync(force)
+    local now=U.clock()
+    if not force and now<nextRefresh then return end
+    nextRefresh=now+1
+    local manager=C.manager()
+    local id=rows[current] and rows[current].id
+    rows=manager and manager:LocalPanelEntries() or {}
+    current=math.max(1,math.min(current,#rows))
+    if id then
+      for i,row in ipairs(rows) do if row.id==id then current=i; break end end
+    end
+    local panel=rows[current]
+    view=panel and not panel.review and not details and manager:LocalPanel(panel.id) or nil
+  end
+  local function move(delta)
+    displayed=nil
+    if delta~=0 then details=false;feedback=nil end
+    current=math.max(1,math.min(#rows,current+delta))
+    sync(true)
+    M.dirty=true; M.nextRefresh=0
+  end
+  local function perform(action)
+    local manager,row=C.manager(),rows[current]
+    if not manager or not M.visible or M.selected~='local-panels' then return end
+    if action~='safe' and displayed~=row then return end
+    if not manager.SetLocalSafeMode then feedback='请更新本地插件运行时后重试';move(0);return end
+    local ok,message
+    if action=='safe' then
+      ok,message=manager:SetLocalSafeMode(not manager.localSafe or manager:HasLocalPackages())
+    elseif not row then return
+    elseif action=='info' then
+      details=not details;feedback=nil;move(0);return
+    elseif row.review then
+      if action=='primary' and (details or row.review.permitted) then return end
+      ok,message=manager:ReviewLocal(row.id,row.review.digest,action=='primary')
+    elseif action=='primary' then
+      ok,message=manager:UnloadLocal(row.id,row.digest)
+    else
+      ok,message=manager:RollbackLocal(row.id,row.digest)
+    end
+    feedback=(ok and '' or '未完成：')..tostring(message or '已停用')
+    details=false;move(0)
+  end
+  local function disclosure(row)
+    local request=row.review
+    local compare=request and row.access and details
+    local a=request and not compare and request.access or row.access
+    local lines={}
+    if compare then
+      lines[#lines+1]='正在查看当前版本的声明，返回新权限后才可允许。'
+      lines[#lines+1]='当前版本：'..row.version
+      lines[#lines+1]=row.digest
+    elseif request then
+      lines[#lines+1]=request.permitted and '仅允许这份摘要，请在 5 分钟内重新提交原包。'
+        or '待确认 · 新代码尚未执行。请先核对发布者和完整摘要。'
+      lines[#lines+1]='新版本：'..request.version..'　当前：'..row.version
+      lines[#lines+1]=request.digest
+    elseif row.digest then
+      lines[#lines+1]=row.digest
+    end
+    if a then
+      lines[#lines+1]='兼容：'..a.compatibility
+      lines[#lines+1]='读取：'..a.reads
+      lines[#lines+1]='写入：'..a.writes
+      if request and row.access and not compare then
+        local changed={}
+        if row.access.compatibility~=a.compatibility then changed[#changed+1]='兼容版本' end
+        if row.access.reads~=a.reads then changed[#changed+1]='读取' end
+        if row.access.writes~=a.writes then changed[#changed+1]='写入' end
+        if #changed>0 then lines[#lines+1]='声明已变更：'..table.concat(changed,'、')..'。可对照旧版。' end
+      end
+      lines[#lines+1]='以上为作者声明，不是沙箱限制。仅允许自己信任的本地代码。'
+    end
+    if row.error and not request then lines[#lines+1]='异常：'..row.error end
+    return table.concat(lines,'\n')
+  end
+  pages:register('local-panels',{
+    name='本地插件',full=true,
+    description='安装与更新不会自动启用。安全模式停用全部本地包，不更改内置服务与存档。',
+    fields={'localPanelBox','localPanelTitle','localPanelText'},buttons={'localPanelButtons'},
+    build=function(X,CW,W,A)
+      M.localPanelBox=U.terminal('LocalPanels',X,208,CW,312,'yellow')
+      M.localPanelTitle=U.label('LocalPanelTitle',X+16,220,CW-32,32,16,'yellow',A.MiddleLeft)
+      M.localPanelText=U.label('LocalPanelText',X+16,262,CW-32,248,14,'text',A.UpperLeft)
+      local truncate=CS.UnityEngine.VerticalWrapMode.Truncate
+      M.localPanelTitle.supportRichText=false; M.localPanelTitle.verticalOverflow=truncate
+      M.localPanelText.supportRichText=false; M.localPanelText.verticalOverflow=truncate
+      local w=math.floor((CW-40)/6)
+      local function control(i,name,title,fn)
+        return U.button('LocalPanels'..name,X+(i-1)*(w+8),532,w,38,title,fn,{size=14})
+      end
+      M.localPanelButtons={
+        control(1,'Previous','‹ 上一个',function() move(-1) end),
+        control(2,'Next','下一个 ›',function() move(1) end),
+        control(3,'Details','权限与错误',function() perform('info') end),
+        control(4,'Apply','停用',function() perform('primary') end),
+        control(5,'Revert','回滚',function() perform('secondary') end),
+        control(6,'Safe','安全模式',function() perform('safe') end),
+      }
+    end,
+    paint=function(show)
+      for _,widget in ipairs({M.localPanelBox,M.localPanelTitle,M.localPanelText}) do U.active(widget.gameObject,show) end
+      for _,btn in ipairs(M.localPanelButtons) do U.active(btn.go,show) end
+      if not show then nextRefresh=0;displayed=nil;return end
+      sync(false)
+      local panel=rows[current]
+      local manager,buttons=C.manager(),M.localPanelButtons
+      local request=panel and panel.review
+      if request and not panel.access then details=false end
+      displayed=panel
+      U.active(buttons[1].go,current>1)
+      U.active(buttons[2].go,current<#rows)
+      U.active(buttons[3].go,panel~=nil and (not request or panel.access~=nil) and manager.SetLocalSafeMode~=nil)
+      U.active(buttons[6].go,manager and manager.SetLocalSafeMode~=nil or false)
+      U.active(buttons[4].go,panel~=nil and (request and not details and not request.permitted or (not request and panel.digest~=nil)))
+      U.active(buttons[5].go,request~=nil or (panel and panel.rollback~=nil) or false)
+      U.text(buttons[3].label,request and (details and '返回新权限' or '对照旧版')
+        or (details and '插件面板' or '权限与错误'))
+      U.text(buttons[4].label,request and '允许此包' or '停用')
+      U.text(buttons[5].label,request and '拒绝' or '回滚上一版')
+      U.text(buttons[6].label,manager and manager.localSafe and
+        (manager:HasLocalPackages() and '重试停用' or '退出安全模式') or '安全模式')
+      local title=panel and string.format('%d/%d  %s · %s',current,#rows,panel.id,view and view.title or panel.version)
+        or (manager and manager.localSafe and '安全模式 · 本地插件均已停用' or '暂无本地插件')
+      local body=panel and (view and not panel.error and table.concat(view.lines,'\n') or disclosure(panel))
+        or '手动提交本地包后，可在此进行权限确认、故障排查和回滚。'
+      U.text(M.localPanelTitle,title)
+      U.text(M.localPanelText,feedback and not request and (feedback..'\n'..body) or body)
+    end,
+  })
+end
+
+-- dtnext-module lua/ui/tasks.lua
+-- Task review belongs to the existing settings content area. Only these local
+-- callbacks can approve a proposal or acknowledge the result of a prior action.
+function DTNEXT_UI_TASKS(M,U,C,pages)
+  local T=DTNEXT_TASKS
+  local ticket,pick,showCatalog,displayed,notice=nil,1,false,nil,nil
+  local labels={proposed='提议',queued='排队',submitted='已提交',executing='客户端执行',
+    awaiting='待核对',confirmed='最终确认',unconfirmed='未能确认',stopping='取消中',
+    cancelled='已取消',expired='已过期',failed='未完成',handoff='转人工'}
+  local function refresh(text)
+    notice=text;M.dirty=true;M.nextRefresh=0
+  end
+  local function select(delta)
+    displayed=nil
+    local list=T.receipts().rows
+    local at=#list
+    for i,row in ipairs(list) do if row.ticket==ticket then at=i;break end end
+    if showCatalog then
+      local n=#T.catalog().actions
+      pick=(pick-1+delta)%n+1
+    elseif #list>0 then ticket=list[(at-1+delta)%#list+1].ticket end
+    refresh()
+  end
+  local function act(cancel)
+    if M.selected~='task-queue' or not M.visible or not displayed then return end
+    if showCatalog then
+      if cancel then return end
+      local row,why=T.propose(displayed.id)
+      if row then ticket=row.ticket;showCatalog=false end
+      displayed=nil
+      return refresh(why)
+    end
+    local current=T.receipts(displayed.ticket).rows[1]
+    if not current or current.status~=displayed.status then return refresh('状态已改变，请重新核对') end
+    local ok,why
+    if current.status=='awaiting' or cancel then ok,why=T.review(current.ticket,not cancel)
+    else ok,why=T.confirm(current.ticket) end
+    displayed=nil
+    refresh(why)
+  end
+  local function takeover()
+    if M.selected~='task-queue' or not M.visible then return end
+    local ok,why
+    if T.manual and not T.receipts().busy then ok,why=T.allowDrafts() else ok,why=T.takeover() end
+    refresh(why)
+  end
+  pages:register('task-queue',{
+    name='任务队列',full=true,
+    description='手动与 AI 共用动作目录。点击确认才提交；提交不等于成功，切档仍由你在桌面完成。',
+    fields={'queueSurface','queueHeading','queueBody','queueNotice'},buttons={'queueControls'},
+    build=function(X,CW,W,A)
+      M.queueSurface=U.terminal('PlayerTasks',X,208,CW,312,'yellow')
+      M.queueHeading=U.label('TaskTitle',X+16,218,CW-32,32,17,'yellow',A.MiddleLeft)
+      M.queueBody=U.label('TaskBody',X+16,260,CW-32,198,15,'text',A.UpperLeft)
+      M.queueNotice=U.label('TaskNotice',X+16,466,CW-32,45,14,'muted',A.UpperLeft)
+      for _,el in ipairs({M.queueHeading,M.queueBody,M.queueNotice}) do
+        el.supportRichText=false;el.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      end
+      local width=math.floor((CW-40)/6)
+      local function button(i,title,fn)
+        return U.button('PlayerTaskAction'..i,X+(i-1)*(width+8),532,width,38,title,fn,{size=14,pad=4})
+      end
+      M.queueControls={
+        button(1,'‹ 上一项',function()select(-1)end),
+        button(2,'下一项 ›',function()select(1)end),
+        button(3,'动作目录',function()showCatalog=not showCatalog;displayed=nil;refresh()end),
+        button(4,'确认提交',function()act(false)end),
+        button(5,'取消',function()act(true)end),
+        button(6,'人工接管',takeover)}
+    end,
+    paint=function(show)
+      for _,el in ipairs({M.queueSurface,M.queueHeading,M.queueBody,M.queueNotice}) do U.active(el.gameObject,show) end
+      local btn=M.queueControls
+      for _,b in ipairs(btn) do U.active(b.go,show) end
+      if not show then displayed=nil;notice=nil;return end
+      if M.openTaskTicket then
+        ticket=M.openTaskTicket;M.openTaskTicket=nil;showCatalog=false;notice=nil
+      end
+      local result=T.receipts()
+      local rows=result.rows
+      local list=showCatalog and T.catalog().actions or rows
+      local at=showCatalog and pick or #rows
+      if not showCatalog then
+        for i,row in ipairs(rows) do if row.ticket==ticket then at=i;break end end
+      end
+      local r=list[at]
+      displayed=r
+      if not showCatalog then ticket=r and r.ticket end
+      U.text(btn[3].label,showCatalog and '返回队列' or '动作目录')
+      U.text(btn[6].label,result.manual and not result.busy and '允许新草案' or '人工接管')
+      for i=1,2 do U.active(btn[i].go,#list>1) end
+      local pending=r and (r.status=='proposed' or r.status=='queued')
+      local awaiting=r and r.status=='awaiting'
+      U.active(btn[4].go,(showCatalog or pending or awaiting) and true or false)
+      U.active(btn[5].go,(pending or awaiting) and true or false)
+      U.text(btn[4].label,showCatalog and '生成草案' or awaiting and '已核对结果'
+        or (r and r.kind=='handoff') and '查看下一步' or (r and r.id=='recruit') and '原生页确认' or '确认提交')
+      U.text(btn[5].label,awaiting and '无法核对' or '取消')
+      if r then
+        local source=showCatalog and '动作目录' or ('#'..r.ticket..'  '..r.source..' / '..(labels[r.status] or r.status))
+        U.text(M.queueHeading,string.format('%d/%d    %s    ·    %s  /  %s',at,#list,source,r.area,r.title))
+        local lines={'前置  '..r.prerequisite,'影响  '..(r.preview or r.impact),'手动  '..r.nextStep}
+        if not showCatalog then
+          local history={}
+          for _,step in ipairs(r.history) do history[#history+1]=labels[step.status] or step.status end
+          lines[#lines+1]='回执  '..table.concat(history,' → ')
+          lines[#lines+1]=r.note
+        end
+        U.text(M.queueBody,table.concat(lines,'\n'))
+      else
+        U.text(M.queueHeading,'尚无任务')
+        U.text(M.queueBody,'打开「动作目录」可手动生成同一份预览，无需连接 AI。\n人工接管会取消未提交的草案，并请求停止当前运行任务。')
+      end
+      U.text(M.queueNotice,notice or (result.busy and ('当前占用：'..result.busy..'。结束后仍需你确认，不自动重放。'))
+        or (result.manual and '人工接管中，不接受 AI 新提议。') or '只保留本次会话最近 32 条记录。过期或失败后不重试。')
+    end,
+  })
+end

@@ -1,0 +1,757 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/maa/lua/maa_infrast.lua
+-- MAA Infrast: drive the native to-do list and current factory editor.
+local B,S=DTNEXT_BATTLE,DTNEXT_MAA_MALL
+local I={}
+local get=B.get
+local function fail(s) error(s,0) end
+local actions={
+  products={kind='NEW_PRODUCTS',method='_OnNewProductItemClicked'},
+  orders={kind='HAS_ORDERS',method='_OnNewOrdersItemClicked'},
+  trust={kind='NEW_FAVOR',method='_OnNewFavorItemClicked'},
+}
+local function count(v,max)
+  local n=tonumber(v)
+  if n and n>=0 and n<=max and n==math.floor(n) then return n end
+end
+local function call(o,key,...)
+  local fn=get(o,key)
+  if type(fn)~='function' then fail('缺少原生基建入口 '..key) end
+  return fn(o,...)
+end
+local function ownBase()
+  local T=CS.Torappu
+  local param=get(get(T.GameFlowController,'currentSceneBundle'),'param')
+  return param and get(param,'isVisit')==false
+end
+local function ready()
+  return get(CS.Torappu.UI.UIPageController,'isTransiting')==false and not S.blocked()
+end
+local function find(kind,flag)
+  B.privateAccess(kind)
+  local objs=CS.UnityEngine.Object.FindObjectsOfType(typeof(kind))
+  local n=count(get(objs,'Length'),32)
+  if not n then fail('无法核实基建面板') end
+  local result
+  for i=0,n-1 do
+    local item=get(objs,i)
+    if B.alive(item) and get(get(item,'gameObject'),'activeInHierarchy')==true and get(item,flag)==true then
+      if result then fail('出现多个相同基建面板') end
+      result=item
+    end
+  end
+  return result
+end
+local function board()
+  local T=CS.Torappu
+  local F=T.Building.UI.Float
+  B.privateAccess(F.BuildingFloatState)
+  local p=find(F.BuildingFloatToDoNotifyState,'isStateActive')
+  if not p then return nil end
+  local model=get(p,'m_viewModel')
+  if not model then return nil end
+  local result={}
+  local categories=T.BuildingToDoCategory
+  local kinds=T.BuildingData.BuildingToDoType
+  local key={}
+  for id,def in pairs(actions) do
+    local v=B.enum(kinds[def.kind])
+    if v==nil or key[v] then fail('基建待办类别不可核实') end
+    key[v]=id
+  end
+  local available=false
+  for _,c in ipairs({categories.NORMAL,categories.EMERGENCY}) do
+    local list=call(model,'GetNotifications',c)
+    if list then
+      available=true
+      local n=count(get(list,'Count'),80)
+      if not n then fail('基建待办列表不可核实') end
+      for k=0,n-1 do
+        local native=get(list,k)
+        local kind=key[B.enum(get(native,'type')) or -1]
+        if kind and get(native,'available')==true then
+          local num=count(get(native,'count'),99999)
+          if not num or result[kind] then fail('基建待办数量或类别不可核实') end
+          result[kind]={native=native,count=num}
+        end
+      end
+    end
+  end
+  return available and p or nil,result
+end
+local function factory()
+  local T=CS.Torappu
+  B.privateAccess(T.UI.State)
+  local p=find(T.Building.UI.Manufact.BuildingManufactHomeState,'isResumed')
+  if not p then return nil end
+  local bean=call(p,'GetCacheBean')
+  local room=get(get(bean,'selectedRoomProperty'),'Value')
+  local info=get(room,'info')
+  local snap=get(info,'serviceSnapshot')
+  local slot=get(bean,'selectedSlotId')
+  local recipe=get(get(info,'formula'),'formulaId')
+  if type(slot)~='string' or slot=='' or type(recipe)~='string' or recipe=='' then return nil end
+  local remaining=count(get(snap,'remainSolutionCount'),99999)
+  local output=count(get(snap,'outputSolutionCount'),99999)
+  local editing=get(room,'isEditing')
+  if remaining==nil or output==nil or type(editing)~='boolean' then return nil end
+  return {owner=p,bean=bean,room=room,slotId=slot,recipeId=recipe,
+    remaining=remaining,output=output,editing=editing}
+end
+local function assignment(list)
+  local n=count(get(list,'Length') or get(list,'Count'),16)
+  if not n or n==0 then fail('无法核实预设或派驻人数') end
+  local ids=B.array()
+  for i=0,n-1 do
+    local id=tonumber(get(list,i))
+    if not id or id~=math.floor(id) or (id~=-1 and (id<1 or id>2147483647)) then fail('无法核实预设干员编号') end
+    ids[#ids+1]=id
+  end
+  return ids
+end
+local function equal(a,b)
+  if #a~=#b then return false end
+  for i,id in ipairs(a) do if b[i]~=id then return false end end
+  return true
+end
+local function presets(root,slotId)
+  local building=get(root,'building')
+  local slot=get(get(building,'roomSlots'),slotId)
+  if not slot then fail('没有找到指定的基建槽位') end
+  local enum=CS.Torappu.BuildingData.RoomType
+  local kind=B.enum(get(slot,'roomId'))
+  local roomType=kind and ((kind==B.enum(enum.MANUFACTURE) and 'manufact') or (kind==B.enum(enum.TRADING) and 'trading'))
+  if not roomType then fail('目前只支持制造站和贸易站的既有预设') end
+  local room=get(get(get(building,'rooms'),roomType),slotId)
+  local list=get(room,'presetQueue')
+  local n=count(get(list,'Count'),32)
+  if not n then fail('指定房间的原生预设尚未就绪') end
+  local rows=B.array()
+  for i=0,n-1 do rows[#rows+1]={presetIndex=i,operators=assignment(get(list,i))} end
+  return {roomSlotId=slotId,roomType=roomType,operators=assignment(get(slot,'charInstIds')),rows=rows},get(building,'chars')
+end
+function I.presets(slotId)
+  if not ownBase() then fail('请先进入自己的基建') end
+  local _,_,root=S.session()
+  local data=presets(root,slotId)
+  return data
+end
+local function allowed(data,chars,index)
+  local row=data.rows[index+1]
+  local group=row and row.operators
+  if not group or #group~=#data.operators then fail('指定预设不存在或与房间槽位数量不同') end
+  local seen={}
+  for _,id in ipairs(group) do
+    if id>0 then
+      local char=get(chars,tostring(id))
+      local origin=get(char,'roomSlotId')
+      local ap=tonumber(get(char,'ap'))
+      if seen[id] or not char or not ap or ap<=0 or (origin and origin~='' and origin~=data.roomSlotId) then
+        fail('预设包含重复、不可用、疲劳或仍在其他房间的干员；不会跨房间调动')
+      end
+      seen[id]=true
+    end
+  end
+  if not next(seen) then fail('空预设不会用于清空房间') end
+  return group
+end
+local function pending(j) return j and j.status=='running' end
+I.pending=pending
+function I.view(j)
+  if not j then return {status='idle'} end
+  return {status=j.status,action=j.action,kind=j.kind,slotId=j.slotId,recipeId=j.recipeId,
+    message=j.message,before=j.before,after=j.after,presetIndex=j.presetIndex,operators=j.operators,awaiting=j.sent==true and j.status~='completed'}
+end
+function I.stop(j)
+  if pending(j) then j.status='stopped'; j.message='已停止基建任务；已提交的原生操作不会撤回'; j.owner=nil end
+end
+function I.inspect()
+  if not ownBase() then fail('请进入自己的基建') end
+  local p,items=board()
+  local f=factory()
+  if not p and not f then fail('请打开基建待办或当前制造站') end
+  local result={}
+  if p then
+    result.todo={}
+    for kind in pairs(actions) do result.todo[kind]=items[kind] and items[kind].count or 0 end
+  end
+  if f then result.factory={slotId=f.slotId,recipeId=f.recipeId,remaining=f.remaining,output=f.output,editing=f.editing} end
+  return result
+end
+function I.start(action,opts,prev)
+  if not ownBase() or not ready() then fail('请在自己的基建关闭弹窗并打开对应界面') end
+  local account,_,root=S.session()
+  if prev and prev.account==account and prev.sent and prev.status~='completed' then
+    local settled=false
+    if prev.action=='collect' then
+      local p,items=board()
+      settled=p~=nil and (items[prev.kind] and items[prev.kind].count or 0)<prev.before
+    elseif prev.action=='use_preset' then
+      local current=presets(root,prev.slotId)
+      settled=equal(current.operators,prev.operators)
+    else
+      local f=factory()
+      settled=f and f.slotId==prev.slotId and f.recipeId==prev.recipeId and f.remaining>0 and not f.editing
+    end
+    if not settled then fail('上一项基建操作结果未确认；请在原界面核实，未重发') end
+  end
+  local j={status='running',action=action,account=account,deadline=B.clock()+8}
+  if action=='collect' then
+    local p,items=board()
+    if not p then fail('请先打开基建待办列表') end
+    local item=items[opts.kind]
+    if not item or item.count==0 then return nil,{status='completed',action=action,kind=opts.kind,message='该类待办暂时没有可收取项目'} end
+    j.owner=p;j.kind=opts.kind;j.before=item.count
+  elseif action=='use_preset' then
+    local data,chars=presets(root,opts.slotId)
+    local operators=allowed(data,chars,opts.presetIndex)
+    if opts.dryRun or equal(data.operators,operators) then
+      return nil,{status=opts.dryRun and 'preview' or 'completed',action=action,slotId=opts.slotId,
+        presetIndex=opts.presetIndex,operators=operators,previousOperators=data.operators}
+    end
+    j.slotId=opts.slotId;j.presetIndex=opts.presetIndex;j.operators=operators;j.previousOperators=data.operators
+  else
+    local f=factory()
+    if not f or f.slotId~=opts.slotId or f.recipeId~=opts.recipeId or f.remaining~=0 or f.output~=0 or f.editing then
+      fail('请打开指定的空闲制造站，先收取产物并退出编辑，且保留原配方')
+    end
+    if opts.dryRun then return nil,{status='preview',action='refill',slotId=f.slotId,recipeId=f.recipeId,targetCount=opts.targetCount} end
+    j.owner=f.owner;j.slotId=f.slotId;j.recipeId=f.recipeId;j.target=opts.targetCount
+  end
+  return j
+end
+local function complete(j,after,s)
+  j.status='completed';j.after=after;j.message=s;j.owner=nil
+end
+local function step(j)
+  if B.clock()>=j.deadline then fail('等待原生基建结果超时；未重发操作') end
+  local account,_,root=S.session()
+  if account~=j.account or not ownBase() then fail('基建或游戏账号已切换') end
+  if not ready() then return end
+  if j.action=='collect' then
+    local p,items=board()
+    if not p and j.sent then return end
+    if p~=j.owner then fail('原生待办页面已切换') end
+    local item=items[j.kind]
+    local n=item and item.count or 0
+    if j.sent then
+      if n<j.before then complete(j,n,'已观察到该类待办减少') end
+    elseif n~=j.before then fail('基建待办已变化，未提交')
+    else
+      j.sent=true;j.deadline=B.clock()+35
+      call(p,actions[j.kind].method,item.native)
+    end
+    return
+  end
+  if j.action=='use_preset' then
+    local data,chars=presets(root,j.slotId)
+    if j.sent then
+      if equal(data.operators,j.operators) then complete(j,nil,'已确认房间派驻与预设一致') end
+    else
+      local operators=allowed(data,chars,j.presetIndex)
+      if not equal(data.operators,j.previousOperators) or not equal(operators,j.operators) then
+        fail('房间派驻或预设已变化，未提交')
+      end
+      j.sent=true;j.deadline=B.clock()+35
+      CS.Torappu.Building.BuildingServiceUtil.SendBuildingUsePresetQueue(j.slotId,j.presetIndex)
+    end
+    return
+  end
+  local f=factory()
+  if not f and j.sent then return end
+  if not f or f.owner~=j.owner or f.slotId~=j.slotId or f.recipeId~=j.recipeId then fail('制造站或配方已切换') end
+  if j.sent then
+    if f.remaining>0 and not f.editing then complete(j,f.remaining,'已确认制造站恢复生产') end
+    return
+  end
+  if f.editing or f.remaining~=0 or f.output~=0 then fail('制造站已变化，未补货') end
+  call(f.bean,'EditChangeCount',j.target)
+  local edit=factory()
+  local input=edit and get(edit.room,'editInfo')
+  if not edit or edit.owner~=f.owner or edit.slotId~=j.slotId or edit.recipeId~=j.recipeId then fail('制造站编辑对象已变化') end
+  if not edit.editing or get(get(input,'formula'),'formulaId')~=j.recipeId or get(input,'itemCount')~=j.target then
+    if edit.editing then call(edit.bean,'CancelEdit') end
+    fail('原生数量受配方或库存限制，未提交补货')
+  end
+  j.sent=true;j.deadline=B.clock()+90
+  call(edit.owner,'_OnConfirmEdit')
+end
+function I.tick(j)
+  if not pending(j) then return end
+  local ok,err=pcall(step,j)
+  if not ok then j.status='error'; j.message=tostring(err); j.owner=nil end
+end
+DTNEXT_MAA_INFRAST=I
+return I
+
+-- dtnext-module lua/builtin/maa/lua/maa_shift.lua
+-- Native room snapshots and one-at-a-time receipt-gated staffing.
+local B,S,P=DTNEXT_BATTLE,DTNEXT_MAA_MALL,DTNEXT_MAA_SHIFT_PLAN
+local N={}
+local get=B.get
+local function need(ok,s) if not ok then error(s,0) end end
+local function number(v) return B.number(v) end
+local function count(v,max)
+  local a=number(v);need(a and a>=0 and a<=max and a%1==0,'原生列表长度无效');return a
+end
+local facilities={POWER='Power',HIRE='Office',CONTROL='Control',MANUFACTURE='Mfg',TRADING='Trade',
+  MEETING='Reception',SHOP='Recycle',DORMITORY='Dorm',WORKSHOP='Processing'}
+local serial=0
+local function ready()
+  return get(CS.Torappu.UI.UIPageController,'isTransiting')==false and not S.blocked()
+end
+local function own()
+  local flow=CS.Torappu.GameFlowController
+  local bundle=get(flow,'currentSceneBundle')
+  need(get(flow,'currentScene')=='building' and get(get(bundle,'param'),'isVisit')==false,'请先进入自己的基建')
+  return get(bundle,'param')
+end
+local function listIds(list,cap)
+  local n=count(get(list,'Length') or get(list,'Count'),cap)
+  local ids=B.array()
+  for i=0,n-1 do
+    local id=number(get(list,i))
+    need(id and id%1==0 and (id==-1 or id>0 and id<=2147483647),'原生干员槽无效')
+    ids[#ids+1]=id
+  end
+  while #ids<cap do ids[#ids+1]=-1 end
+  return ids
+end
+local function buildingData(class)
+  local data=get(class,'data')
+  if data then return data end
+  local ok,result=pcall(function()
+    local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+    local kind=typeof(class)
+    for _=1,8 do
+      if not kind then return end
+      local property=kind:GetProperty('data',flags)
+      if property and property:GetGetMethod(true).IsStatic then return property:GetValue(nil,nil) end
+      kind=kind.BaseType
+    end
+  end)
+  return ok and result or nil
+end
+local function product(T,kind,room,data)
+  if kind=='Trade' then
+    local order=B.enum(get(room,'strategy'))
+    local types=T.BuildingData.OrderType
+    if order~=nil and order==B.enum(get(types,'O_GOLD')) then return 'LMD' end
+    if order~=nil and order==B.enum(get(types,'O_DIAMOND')) then return 'Orundum' end
+  elseif kind=='Mfg' then
+    local formula=get(get(data,'manufactFormulas'),get(room,'formulaId'))
+    local formulaType=B.enum(get(formula,'formulaType'))
+    local types=T.BuildingData.FormulaItemType
+    for key,name in pairs({F_EXP='Battle Record',F_GOLD='Pure Gold',F_EVOLVE='Dualchip',F_DIAMOND='Originium Shard'})do
+      if formulaType~=nil and formulaType==B.enum(get(types,key))then return name end
+    end
+  end
+end
+local function snapshot(withChars,withPresets)
+  local bundle=own()
+  local uid,_,root=S.session()
+  local T=CS.Torappu
+  local base=get(root,'building')
+  local ctx=get(T.Building.BuildingContextProvider,'context')
+  local model=get(ctx,'model')
+  local layout=get(model,'layout')
+  local stored=get(base,'roomSlots')
+  local state= B.enum(T.PlayerRoomSlotState.BUILT)
+  need(model and stored and state~=nil,'基建状态尚未同步')
+  local types={}
+  for key,kind in pairs(facilities)do
+    local n=B.enum(T.BuildingData.RoomType[key])
+    need(n and not types[n],'无法核对基建设施枚举');types[n]=kind
+  end
+  local out={uid=uid,bundle=bundle,model=model,rooms=B.array(),byId={},chars={},names={},owners={}}
+  local indices={}
+  local staticData=withChars and buildingData(T.BuildingData) or nil
+  for i=0,count(get(layout,'Count'),256)-1 do
+    local native=get(layout,i)
+    local id=get(native,'slotId')
+    local raw=get(stored,id)
+    local kind=types[B.enum(get(raw,'roomId')) or -1]
+    if raw and kind and B.enum(get(raw,'state'))==state then
+      local cap=count(get(native,'maxStationedNum'),16)
+      if cap>0 then
+        need(type(id)=='string' and not out.byId[id] and get(native,'isBuilt')==true,'基建房间布局不一致')
+        indices[kind]=(indices[kind] or 0)+1
+        local r={id=id,kind=kind,index=indices[kind],capacity=cap,members=listIds(get(raw,'charInstIds'),cap)}
+        if kind=='Mfg' or kind=='Trade' then
+          local field=kind=='Mfg' and 'manufact' or 'trading'
+          local data=get(get(get(base,'rooms'),field),id)
+          if withChars then r.product=product(T,kind,data,staticData) end
+          if withPresets then
+            local queues=get(data,'presetQueue')
+            r.presets={}
+            if queues then
+              for j=0,count(get(queues,'Count'),32)-1 do r.presets[#r.presets+1]=listIds(get(queues,j),cap) end
+            end
+          end
+        end
+        out.rooms[#out.rooms+1]=r;out.byId[id]=r
+        for _,id2 in ipairs(r.members)do if id2>0 then
+          need(not withChars or not out.owners[id2],'干员进驻状态冲突')
+          out.owners[id2]=id
+        end end
+      end
+    end
+  end
+  if withChars then
+    local db=get(base,'chars')
+    need(db and count(get(db,'Count'),2048)>0,'干员列表尚未同步')
+    local e=db:GetEnumerator()
+    local seen=0
+    while e:MoveNext() do
+      seen=seen+1;need(seen<=2048,'干员列表过大')
+      local cur=e.Current
+      local id=number(get(cur,'Key'))
+      need(id and id>0 and id%1==0 and id<=2147483647 and not out.chars[id],'干员实例无效')
+      local char=model:GetBuildingCharByInstId(id)
+      local at=get(get(cur,'Value'),'roomSlotId')
+      if at==''then at=nil end
+      local max=number(get(char,'displayMaxAp'))
+      local mood=number(get(char,'displayAp'))
+      local charId=get(char,'charId')
+      local name=get(char,'name')
+      local locked=not max or max<=0 or not mood or mood<0 or mood>max
+        or number(get(char,'instId'))~=id or get(char,'isTraining')~=false or get(char,'isDormLock')~=false
+        or (at~=nil and type(at)~='string')
+        or (out.byId[at] and out.owners[id]~=at) or (out.owners[id] and out.owners[id]~=at)
+      out.chars[id]={mood=not locked and mood/max or 0,room=at,locked=not not locked}
+      for _,key in ipairs({charId or '',name or ''})do
+        if type(key)=='string' and key~='' then
+          local ids=out.names[key] or {};out.names[key]=ids
+          if ids[#ids]~=id then ids[#ids+1]=id end
+        end
+      end
+    end
+  end
+  return out
+end
+local function matches(s,expected)
+  for id,members in pairs(expected)do
+    if not s.byId[id] or not P.equal(s.byId[id].members,members) then return false end
+  end
+  return true
+end
+local function same(s,j) return s.uid==j.uid and s.model==j.model and s.bundle==j.bundle end
+function N.pending(j) return j and (j.status=='running' or j.status=='stopping') end
+function N.view(j,details)
+  if not j then return {status='idle'} end
+  return {status=j.status,planId=j.planId,mode=j.mode,completed=j.completed,total=#j.steps,
+    awaiting=j.sent==true,roomSlotId=j.steps[j.index] and j.steps[j.index].roomSlotId,
+    message=j.message,rooms=details and j.decisions or nil}
+end
+function N.stop(j)
+  if N.pending(j)then
+    j.status=j.sent and 'stopping' or 'stopped'
+    j.message=j.sent and '停止后续换班，等待已提交房间回执' or '已停止，未发送下一次换班'
+  end
+end
+function N.plan(prev,opt)
+  need(not N.pending(prev),'已有换班正在运行')
+  if prev and prev.sent then
+    local current=snapshot()
+    need(same(current,prev) and matches(current,prev.steps[prev.index].after),'上一次换班回执仍未确认')
+  end
+  need(ready(),'请关闭基建弹窗并等界面稳定')
+  local s=snapshot(true,opt.mode==20000)
+  local steps,decisions,mode,threshold=P.plan(s,opt)
+  serial=serial+1
+  return {status='preview',planId=tostring(serial),uid=s.uid,bundle=s.bundle,model=s.model,
+    steps=steps,decisions=decisions,index=1,completed=0,mode=mode,threshold=threshold}
+end
+function N.apply(j,id)
+  need(j and j.status=='preview' and id==j.planId,'请先预览，使用最新 planId 执行')
+  need(ready(),'请关闭基建弹窗并等界面稳定')
+  local s=snapshot()
+  need(same(s,j),'基建或账号已切换，请重新预览')
+  local baseline={}
+  for _,r in ipairs(j.decisions)do baseline[r.roomSlotId]=r.previousOperators end
+  need(matches(s,baseline),'进驻已变化，请重新预览')
+  j.status=#j.steps==0 and 'completed' or 'running'
+  j.message=#j.steps==0 and '没有需要换班的房间' or nil
+  j.deadline=B.clock()+12
+end
+local function dispatch(j,step,s)
+  need(matches(s,step.before),'房间人员已变化，未提交下一次换班')
+  local target=s.byId[step.roomSlotId]
+  need(not step.product or step.product==target.product,'当前产物与排班预期不一致')
+  local old={}
+  for _,id in ipairs(target.members)do old[id]=true end
+  for _,id in ipairs(step.operators)do if id>0 then
+    local c=s.chars[id]
+    need(c and not c.locked and (not c.room or step.before[c.room]),'待进驻干员不可用或来源变化')
+    if not old[id] then
+      need((target.kind=='Dorm' and c.mood<1) or
+        (target.kind~='Dorm' and c.mood>0 and c.mood>=j.threshold),'待进驻干员心情已变化')
+    end
+  end end
+  for _,id in ipairs(target.members)do
+    if id>0 then need(s.chars[id] and not s.chars[id].locked,'现有进驻干员已锁定') end
+  end
+  local service=CS.Torappu.Building.BuildingServiceUtil
+  local send
+  if step.presetIndex~=nil then
+    need(target.presets and P.equal(target.presets[step.presetIndex+1],step.operators),'原生预设已变化')
+    need(type(get(service,'SendBuildingUsePresetQueue'))=='function','缺少原生预设接口')
+    send=function() service.SendBuildingUsePresetQueue(step.roomSlotId,step.presetIndex) end
+  else
+    need(type(get(service,'SendAssignCharsService'))=='function','缺少原生进驻接口')
+    local ids=CS.System.Collections.Generic.List(CS.System.Int32)()
+    for _,id in ipairs(step.operators)do ids:Add(id)end
+    send=function() service.SendAssignCharsService(step.roomSlotId,ids,nil) end
+  end
+  j.sent=true;j.deadline=B.clock()+35
+  send()
+end
+local function step(j)
+  need(B.clock()<j.deadline,j.sent and '未收到完整换班回执，不重试' or '基建忙，未提交')
+  local x=j.steps[j.index]
+  if j.sent then
+    local s=snapshot()
+    need(same(s,j),'基建或账号已切换')
+    if matches(s,x.after)then
+      j.sent=false;j.completed=j.completed+1;j.index=j.index+1
+      if j.status=='stopping' then j.status='stopped';j.message='已停止；已核实最后一次进驻回执'
+      elseif j.index>#j.steps then j.status='completed';j.message='全部进驻回执一致'
+      else j.deadline=B.clock()+12 end
+    end
+  elseif ready() then
+    local s=snapshot(true,x.presetIndex~=nil)
+    need(same(s,j),'基建或账号已切换')
+    dispatch(j,x,s)
+  end
+end
+function N.tick(j)
+  if not N.pending(j)then return end
+  local ok,err=pcall(step,j)
+  if not ok then j.status='error';j.message=tostring(err) end
+end
+DTNEXT_MAA_SHIFT=N
+return N
+
+-- dtnext-module lua/builtin/maa/lua/maa_shift_plan.lua
+-- Pure infrastructure shift planner; plans that cannot be verified are never sent.
+local B=DTNEXT_BATTLE
+local P={}
+local function fail(s) error(s,0) end
+local function need(ok,s) if not ok then fail(s) end end
+local function array(x,max)
+  need(type(x)=='table' and #x<=max,'排班数组无效')
+  local n=#x; local actual=0
+  for k in pairs(x) do need(type(k)=='number' and k%1==0 and k>=1 and k<=n,'排班数组不连续');actual=actual+1 end
+  need(actual==n,'排班数组不连续')
+  return x
+end
+local function copy(t) local r=B.array();for i,v in ipairs(t)do r[i]=v end;return r end
+function P.equal(a,b)
+  if not a or not b or #a~=#b then return false end
+  for i,v in ipairs(a)do if b[i]~=v then return false end end
+  return true
+end
+P.order={'Power','Office','Control','Mfg','Trade','Reception','Recycle','Dorm','Processing'}
+P.keys={Power='power',Office='hire',Control='control',Mfg='manufacture',Trade='trading',
+  Reception='meeting',Recycle='recycle',Dorm='dormitory',Processing='processing'}
+local function named(snapshot,v)
+  if type(v)=='number' then return snapshot.chars[v] and v end
+  need(type(v)=='string' and #v>0 and #v<=128,'干员名称或实例 ID 无效')
+  local ids=snapshot.names[v]
+  if ids and #ids==1 then return ids[1] end
+  if ids and #ids>1 then fail('干员名称不唯一，请使用实例 ID：'..v) end
+end
+local function knownKeys(t, allowed,label)
+  need(type(t)=='table',label..' 必须为对象')
+  for k in pairs(t) do need(allowed[k],label..' 不支持字段 '..tostring(k)) end
+end
+local function intersect(a,b)
+  for _,id in ipairs(a)do if id>0 and b[id]then return true end end
+  return false
+end
+function P.plan(s,opt)
+  local mode=opt.mode or 0
+  need(mode==0 or mode==10000 or mode==20000,'未知换班模式')
+  local threshold=opt.threshold or .3
+  need(type(threshold)=='number' and threshold>=0 and threshold<=1,'threshold 必须在 0 到 1 之间')
+  local requested=opt.facility and array(opt.facility,16) or P.order
+  local selected,order={},{}
+  for _,kind in ipairs(requested)do
+    need(P.keys[kind],'当前适配不支持设施 '..tostring(kind))
+    if not selected[kind] then selected[kind]=true;order[#order+1]=kind end
+  end
+  if mode==0 then order=P.order end
+  local scoped,targets,claimed,retired,decisions={},{},{},{},B.array()
+  for _,r in ipairs(s.rooms)do if selected[r.kind] then scoped[r.id]=true end end
+  local custom,groups
+  if mode==10000 then
+    local doc=opt.schedule
+    need(type(doc)=='table','自定义模式需要 schedule')
+    if doc.plans then
+      local plans=array(doc.plans,64)
+      local i=opt.plan_index or 0
+      need(type(i)=='number' and i%1==0 and i>=0 and i<#plans,'无效的排班索引')
+      custom=plans[i+1]
+    else need(opt.plan_index==nil or opt.plan_index==0,'单班排班只能使用索引 0');custom=doc end
+    knownKeys(custom,{name=true,description=true,description_post=true,period=true,duration=true,rooms=true,groups=true,drones=true,Fiammetta=true},'排班')
+    for _,key in ipairs({'drones','Fiammetta'})do
+      local feature=custom[key]
+      need(feature==nil or (type(feature)=='table' and feature.enable==false),'当前不能自动执行 '..key)
+    end
+    need(type(custom.rooms)=='table','自定义排班需要 rooms')
+    do
+      need(type(custom.rooms)=='table','rooms 必须为对象')
+      local roomKeys={}
+      for _,key in pairs(P.keys)do roomKeys[key]=true end
+      for k in pairs(custom.rooms)do need(roomKeys[k],'当前不支持排班设施 '..tostring(k))end
+    end
+    groups={}
+    for _,g in ipairs(array(custom.groups or {},64))do
+      knownKeys(g,{name=true,operators=true},'干员编组')
+      need(type(g.name)=='string' and #g.name>0 and #g.name<=128 and not groups[g.name],'干员编组名无效或重复')
+      groups[g.name]=array(g.operators,16)
+    end
+  end
+  local function eligible(id,r,used)
+    local c=s.chars[id]
+    if not c or c.locked or used[id] or claimed[id] then return false end
+    if c.room and c.room~=r.id and not scoped[c.room] then return false end
+    if r.kind=='Dorm' then return c.mood<1 and (not c.room or c.room==r.id or retired[id]) end
+    return c.mood>0 and c.mood>=threshold
+  end
+  local function roster(r,used,onlyIdle)
+    local candidates={}
+    for id,c in pairs(s.chars)do
+      if eligible(id,r,used) and (not onlyIdle or not c.room or c.room==r.id or retired[id]) then
+        candidates[#candidates+1]=id
+      end
+    end
+    table.sort(candidates,function(a,b)
+      local x,y=s.chars[a],s.chars[b]
+      if x.mood~=y.mood then
+        if r.kind=='Dorm' then return x.mood<y.mood end
+        return x.mood>y.mood
+      end
+      return a<b
+    end)
+    return candidates
+  end
+  local function desired(r,spec,fallback)
+    local got,used=B.array(),{}
+    local function add(id)
+      if #got<r.capacity and id and eligible(id,r,used) then got[#got+1]=id;used[id]=true;return true end
+    end
+    if mode==20000 then
+      local choices=r.presets or {}
+      local start=0
+      for i,t in ipairs(choices)do if P.equal(r.members,t)then start=i;break end end
+      for i=1,#choices do
+        local index=(start+i-1)%#choices+1
+        local row=choices[index]
+        local valid,seen,count=#row==r.capacity,{},0
+        for _,id in ipairs(row)do
+          if id>0 then count=count+1;if not eligible(id,r,seen) or (s.chars[id].room and s.chars[id].room~=r.id and not retired[id])then valid=false end;seen[id]=true end
+        end
+        if valid and count>0 and not P.equal(row,r.members) then return copy(row),index-1 end
+      end
+      return nil
+    elseif mode==10000 and not fallback then
+      if not spec then return nil end
+      knownKeys(spec,{skip=true,operators=true,candidates=true,autofill=true,use_operator_groups=true,sort=true,product=true},'房间排班')
+      for _,k in ipairs({'skip','autofill','use_operator_groups'})do need(spec[k]==nil or type(spec[k])=='boolean',k..' 必须为布尔值')end
+      if spec.skip==true then return nil end
+      if spec.product~=nil then need(type(spec.product)=='string' and r.product==spec.product,'当前产物与排班预期不一致：'..r.id) end
+      need(spec.sort==nil or spec.sort==true or spec.sort==false,'sort 参数无效')
+      local preferred=array(spec.operators or {},32)
+      if spec.use_operator_groups then
+        for _,g in ipairs(preferred)do
+          local members=groups[g];need(members,'未找到干员编组 '..tostring(g))
+          local group,seen,ok={}, {}, #members>0 and #members<=r.capacity
+          for _,v in ipairs(members)do
+            local id=named(s,v)
+            if not id or not eligible(id,r,seen)then ok=false else seen[id]=true;group[#group+1]=id end
+          end
+          if ok then for _,id in ipairs(group)do add(id)end;break end
+        end
+      else for _,v in ipairs(preferred)do add(named(s,v))end end
+      local alternatives=array(spec.candidates or {},32)
+      need(#alternatives==0 or spec.autofill~=true,'候补与 autofill 不可同时设置')
+      for _,v in ipairs(alternatives)do
+        local id=named(s,v); local c=s.chars[id]
+        if c and (not c.room or c.room==r.id) then add(id) end
+      end
+      if spec.autofill==true then for _,id in ipairs(roster(r,used,true))do add(id)end end
+      if #got==0 then return nil end
+      if spec.sort~=true then
+        local order,seen=B.array(),{}
+        for _,id in ipairs(r.members)do if used[id] and not seen[id]then order[#order+1]=id;seen[id]=true end end
+        for _,id in ipairs(got)do if not seen[id]then order[#order+1]=id end end
+        got=order
+      end
+    else
+      for _,id in ipairs(r.members)do if id>0 then add(id)end end
+      for _,id in ipairs(roster(r,used,true))do add(id)end
+      if #got==0 then return nil end
+      -- No forced understaffing in automatic mode if available replacements are short.
+      if r.kind~='Dorm' then
+        for _,id in ipairs(r.members)do
+          if #got<r.capacity and id>0 and not used[id] and not claimed[id] then got[#got+1]=id;used[id]=true end
+        end
+      end
+    end
+    while #got<r.capacity do got[#got+1]=-1 end
+    return got
+  end
+  for _,kind in ipairs(order)do if selected[kind] then
+    local specs=custom and custom.rooms and custom.rooms[P.keys[kind]]
+    if specs~=nil then
+      local count=0;for _,r in ipairs(s.rooms)do if r.kind==kind then count=count+1 end end
+      array(specs,64);need(#specs<=count,'排班引用不存在的房间：'..kind)
+    end
+    for _,r in ipairs(s.rooms)do if r.kind==kind then
+      local spec=specs and specs[r.index]
+      local target,preset=desired(r,spec,specs==nil)
+      if target then
+        local locked={}
+        for _,id in ipairs(r.members)do
+          if id>0 and (not s.chars[id] or s.chars[id].locked) then locked[id]=true end
+        end
+        need(not next(locked) or P.equal(r.members,target),'房间包含被锁定干员：'..r.id)
+        local wanted={}
+        for _,id in ipairs(target)do
+          if id>0 then wanted[id]=true;claimed[id]=true
+            local source=s.chars[id].room
+            if source and source~=r.id then retired[id]=nil end
+          end
+        end
+        targets[r.id]={ids=target,preset=preset,product=spec and spec.product}
+        for _,id in ipairs(r.members)do if id>0 and not wanted[id] and not claimed[id]then retired[id]=true end end
+      end
+      decisions[#decisions+1]={roomSlotId=r.id,facility=r.kind,index=r.index,operators=target or r.members,
+        previousOperators=r.members,presetIndex=preset,reason=not target and 'kept' or nil}
+    end end
+  end end
+  local virtual={}
+  for _,r in ipairs(s.rooms)do virtual[r.id]=copy(r.members) end
+  local steps=B.array()
+  for _,d in ipairs(decisions)do
+    local id=d.roomSlotId
+    local target=targets[id]
+    if target and not P.equal(virtual[id],target.ids) then
+      local step={roomSlotId=id,operators=target.ids,presetIndex=target.preset,product=target.product,before={},after={}}
+      local wanted={};for _,x in ipairs(target.ids)do if x>0 then wanted[x]=true end end
+      for _,r in ipairs(s.rooms)do if r.id~=id and intersect(virtual[r.id],wanted) then
+        need(targets[r.id],'干员仍驻扎在未调整房间：'..r.id)
+        step.before[r.id]=copy(virtual[r.id])
+        for i,x in ipairs(virtual[r.id])do if wanted[x]then virtual[r.id][i]=-1 end end
+        step.after[r.id]=copy(virtual[r.id])
+      end end
+      step.before[id]=copy(virtual[id]);step.after[id]=copy(target.ids);virtual[id]=copy(target.ids)
+      steps[#steps+1]=step
+    end
+  end
+  return steps,decisions,mode,threshold
+end
+DTNEXT_MAA_SHIFT_PLAN=P
+return P

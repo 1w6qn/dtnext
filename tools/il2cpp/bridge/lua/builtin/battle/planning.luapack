@@ -1,0 +1,1220 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/battle/lua/client_solver.lua
+local Context=assert(DTNEXT_CONTEXT)
+-- The player enters practice. Each run has exactly one source of commands.
+local B,P,V,S=DTNEXT_BATTLE,DTNEXT_TICK_POLICY,DTNEXT_CLIENT_SOLVER_REPLAY,DTNEXT_CLIENT_SOLVER_SPEED
+local Q=DTNEXT_CLIENT_SOLVER_PLAN
+local M={job=nil}
+local function get(o,k) return B.get(o,k) end
+local function same(a,b)
+  return a~=nil and b~=nil and (a==b or CS.System.Object.ReferenceEquals(a,b))
+end
+local function count(xs) return B.number(get(xs,'Count')) end
+local function integer(v) return B.number(v) or B.enum(v) end
+local function endpoint()
+  local service=assert(Context.localSession(),'requires synced local private server')
+  local uid=get(service.owner,'uid')
+  assert(type(uid)=='string' and uid~='','requires a bound local save')
+  return service.endpoint,service.owner,uid
+end
+M.localSession=endpoint
+local function context(stage,difficulty,rechecking)
+  local currentEndpoint=endpoint()
+  local hostClass=CS.Torappu.Battle.BattleInOut
+  B.privateAccess(hostClass)
+  local host=get(hostClass,'instance')
+  local input=get(host,'input')
+  local controller,ui=B.context()
+  assert(controller and ui and get(host,'hasInput')==true and get(input,'isPractise')==true
+    and get(input,'isMultipleBattle')==false and get(input,'isFastBattle')==false
+    and ((rechecking and get(controller,'isAutoReplayOn')==true)
+      or (not rechecking and get(input,'isAutoBattle')==false and get(controller,'isAutoReplayOn')==false))
+    and get(controller,'isMultiActivePlayers')==false and count(get(input,'playerDataList'))==1,
+    'requires a manual single-player practice')
+  local mode=get(controller,'gameMode')
+  local modeType=get(mode,'gameModeType')
+  assert(modeType and modeType:ToString()=='DEFAULT' and get(mode,'isOnline')==false
+    and get(mode,'isInCommonGameStage')==true and get(ui,'isGuideMode')==false
+    and same(get(ui,'controller'),controller),'unsupported native mode or guide')
+  local level=get(input,'levelData')
+  local info=get(input,'stageInfo')
+  local battleId=get(input,'battleId')
+  assert(get(info,'stageId')==stage and integer(get(input,'difficulty') or get(info,'difficulty'))==difficulty
+    and get(level,'levelId')==get(controller,'levelId')
+    and same(level,get(controller,'levelData') or get(controller,'m_levelData'))
+    and type(battleId)=='string' and battleId~='','practice stage or input mismatch')
+  assert(not Context.enabled('battle-timeline') and not Context.competingBattleTask(),'disable competing battle plugins')
+  B.privateAccess(CS.Torappu.Battle.BattleLogger)
+  local logs=get(get(controller,'logger'),'m_logs')
+  local _,tick=B.time(controller)
+  assert(tick and tick>=0 and tick%1==0 and count(logs),'native clock or operation journal unavailable')
+  return controller,ui,level,battleId,logs,tick,currentEndpoint,host
+end
+local function observeLeak(j,c,tick)
+  local scheduler=get(c,'scheduler')
+  local leaks=B.number(get(scheduler,'validMissedEnemiesCnt'))
+  if not leaks or leaks<=0 then return end
+  j.firstLeak={tick=tick,time=B.time(c),kills=B.number(get(scheduler,'killedEnemiesCnt')),leaks=leaks}
+  j.firstLeak.life=B.number(c:GetLifePoint(c.playerSide))
+end
+local function complete(j,status,reason)
+  local speedError=S.release(j)
+  if j.verification then
+    speedError=S.release(j.verification) or speedError
+    if status~='replayed_match' then
+      local cleanup=V.cancel(j.verification)
+      if cleanup then reason=(reason or 'recheck stopped')..'; '..cleanup end
+    end
+    j.verification=nil
+  end
+  if speedError then
+    if status=='replayed_match' then status='recheck_blocked' end
+    reason=(reason and (reason..'; ') or '')..speedError
+  end
+  if j.plan and reason and not j.firstDivergence and status~='cancelled' then
+    local phase=j.status=='armed' and 'configuration' or j.status=='rechecking' and 'replay'
+      or j.goalMet~=nil and 'settlement' or 'operation'
+    local index=j.journalIndex or (phase=='operation' and #j.operations+1 or nil)
+    j.firstDivergence={phase=phase,tick=j.replayTick or j.tick,actionIndex=index,
+      expected=index and j.plan.actions[index],actual=j.observedOperation,reason=reason}
+    local expected=j.firstDivergence.expected
+    if phase=='operation' and expected and expected.type=='deploy' and j.controller then
+      pcall(function() j.firstDivergence.cost=B.number(j.controller:GetCost(j.controller.playerSide)) end)
+      pcall(function() j.firstDivergence.requiredCost=j.policy.requiredCost(expected.charId) end)
+      pcall(function()
+        local units=j.controller.unitManager.characters
+        for i=0,math.min(units.count or units.Count or units.Length,2048)-1 do
+          local u=units[i]
+          local pos=u and u.isAlive and u.rootTile
+          if pos and pos.row==expected.row and pos.col==expected.col and u.data then
+            j.firstDivergence.occupiedBy=u.data.id
+            break
+          end
+        end
+      end)
+    end
+  end
+  j.status,j.reason=status,reason
+  j.policy,j.controller,j.logs,j.pending,j.owner,j.uid=nil,nil,nil,nil,nil,nil
+end
+function M.state()
+  local j=M.job
+  if not j then return {status='idle'} end
+  local plan=j.plan
+  return {experimental=true,status=j.status,reason=j.reason,stage=j.stage,difficulty=j.difficulty,tick=j.tick,
+    source=plan and 'plan' or 'live',planId=plan and plan.planId,attemptId=j.attemptId,battleId=j.id,
+    goal=plan and plan.goal,goalMet=j.goalMet,plannedActions=plan and #plan.actions,
+    windowTicks=plan and plan.windowTicks,firstDivergence=j.firstDivergence,replayOutcome=j.replayOutcome,
+    plannedResVersion=plan and plan.resVersion,clientResVersionChecked=plan and false,
+    seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
+    life=j.life,kills=j.kills,leaks=j.leaks,firstLeak=j.firstLeak,verified=j.status=='replayed_match',operations=j.operations,
+    replayTick=j.replayTick,requestedSpeed=j.requestedSpeed,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=V.canVerify(j),
+    presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
+end
+function M.start(stage,ticks,difficulty,skipStory,speed,plan)
+  assert(not M.active(),'a client-solver probe is already running')
+  local ep,owner,uid=endpoint()
+  assert(difficulty==1 or difficulty==2,'unknown difficulty')
+  assert(not B.context(),'arm before entering the selected practice')
+  local version=get(CS.UnityEngine.Application,'version')
+  if plan then Q.validate(plan,stage,difficulty,version) end
+  M.job={status='armed',stage=stage,difficulty=difficulty,endpoint=ep,owner=owner,uid=uid,maxTick=ticks,
+    requestedSpeed=S.validate(speed),operations=B.array(),missedTicks=0,deadline=B.clock()+90,
+    skipStory=skipStory==true,storySkips=0,nextStoryCheck=0,
+    clientVersion=version,plan=plan,account=uid}
+  return M.state()
+end
+function M.active()
+  local j=M.job
+  return j~=nil and (j.status=='armed' or j.status=='running' or j.status=='rechecking')
+end
+function M.verify()
+  local j=assert(M.job,'no last solution')
+  assert(V.canVerify(j),'no confirmed native win eligible for replay')
+  local ok,err=pcall(function()
+    local ep,owner,uid=endpoint()
+    local c,ui,level,id,_,_,current,host=context(j.stage,j.difficulty)
+    assert(ep==current and ep==j.endpoint and uid==j.account,'local practice endpoint or account changed')
+    if j.plan then Q.verify(j.plan,c,host,j.operations) end
+    local v=V.prepare(j,c,ui,level,id,host)
+    j.status,j.verification,j.owner,j.uid,j.reason='rechecking',v,owner,uid,nil
+    j.presentation,j.storyId,j.storySince,j.storyAttempt,j.nextStoryCheck=nil,nil,nil,nil,0
+    j.replaySpeed,j.replayTick=nil,nil
+    V.restart(v)
+  end)
+  if not ok then
+    j.status='rechecking'
+    complete(j,'recheck_blocked',tostring(err):sub(1,320))
+  end
+  return M.state()
+end
+function M.stop()
+  if M.active() then complete(M.job,'cancelled','stopped; any already submitted native operation may still execute') end
+  return M.state()
+end
+local function receive(j,n,tick)
+  local p=j.pending
+  assert(n>=#j.operations,'native operation journal was truncated')
+  if n==#j.operations then
+    if not p then return true end
+    if j.plan then
+      assert(B.time(j.controller)<=p.latestTime,'no native operation logged within plan window')
+    else
+      assert(tick-p.tick<30,'native operation not logged within 30 battle ticks')
+    end
+    return false
+  end
+  local actual=V.operation(j.logs[#j.operations])
+  j.observedOperation=actual
+  assert(p,'another source wrote a native battle operation')
+  assert(V.matches(actual,p),'native operation journal diverged')
+  p.observedTick,p.timestamp=tick,actual.timestamp
+  j.policy.confirm(p)
+  j.operations[#j.operations+1],j.pending,j.observedOperation=p,nil,nil
+  if n>#j.operations then
+    j.observedOperation=V.operation(j.logs[#j.operations])
+    error('another source wrote a native battle operation',0)
+  end
+  return true
+end
+local directions={[0]='UP',[1]='RIGHT',[2]='DOWN',[3]='LEFT'}
+local function submit(c,cmd)
+  local side=c.playerSide
+  if cmd.op==0 then
+    local facing=get(CS.Torappu.SharedConsts.Direction,directions[cmd.facing])
+    local tile=c.map:GetTile(cmd.row,cmd.col)
+    assert(tile and facing~=nil and integer(facing)==cmd.facing,'unknown native placement')
+    return c:PlayerOp_Spawn(cmd.uid,facing,tile)
+  end
+  assert(cmd.op==1 or cmd.op==2,'unsupported solver action')
+  local u=assert(Q.target(c,cmd),'operator no longer present at planned tile')
+  if cmd.op==1 then return c:PlayerOp_Withdraw(u) end
+  assert(u.skill and u.skill:IsOpTriggerable(side),'skill no longer ready')
+  return c:PlayerOp_TrigSkill(u,nil)
+end
+local function presentation(j,now)
+  -- This is checked only after binding the exact local practice. Do not
+  -- click or choose through dialogues, tutorials, branches or video screens.
+  if now<j.nextStoryCheck then return j.presentation~=nil end
+  j.nextStoryCheck=now+0.10
+  local ok,avg=pcall(function() return CS.Torappu.AVG.AVGController.instanceOrNull end)
+  if not ok then
+    ok,avg=pcall(function() return CS.Torappu.AVG.AVGController.instance end)
+  end
+  if not ok or not avg or get(avg,'isRunning')~=true then
+    j.presentation,j.storyId,j.storySince,j.storyAttempt=nil,nil,nil,nil
+    return false
+  end
+  local id=get(avg,'storyId')
+  if j.storySince==nil or id~=j.storyId then
+    j.storyId,j.storySince,j.storyAttempt=id,now,nil
+  end
+  j.presentation='waiting_for_story'
+  assert(now-j.storySince<45,'native story needs input or did not finish')
+  if not j.skipStory or j.storyAttempt or type(id)~='string' or id==''
+    or get(avg,'isSkippable')~=true or get(avg,'isRunningTutorial')~=false
+    or get(avg,'isVideoOnly')~=false then return true end
+  B.privateAccess(CS.Torappu.AVG.AVGController)
+  local decisionKnown,decision=pcall(function() return avg.m_currentDecisionCommand end)
+  if not decisionKnown or decision~=nil then return true end
+  j.storyAttempt=true
+  avg:SkipStory()
+  j.storySkips=j.storySkips+1
+  j.presentation='native_skip_requested'
+  return true
+end
+function M.frame()
+  if not M.active() then return end
+  local j=M.job
+  local ok,err=pcall(function()
+    local now=B.clock()
+    local current,owner,uid=endpoint()
+    assert(current==j.endpoint and same(owner,j.owner) and uid==j.uid,'local private session changed')
+    if j.status=='rechecking' then
+      local v=j.verification
+      assert(now<v.deadline,'native recheck timed out')
+      local observed,view=B.context()
+      if not observed or not view or same(observed,v.old) or same(view,v.oldUi) then return end
+      local c,ui,level,id,_,tick,_,host=context(j.stage,j.difficulty,true)
+      if V.advance(j,c,ui,level,id,host,tick,function() return presentation(j,now) end) then
+        complete(j,'replayed_match',nil)
+      end
+      return
+    end
+    assert(now<j.deadline,'client probe wall timeout')
+    if j.status=='armed' then
+      local observed,ui=B.context()
+      if not observed or not ui then return end
+    end
+    local c,ui,level,id,logs,tick,ep,host=context(j.stage,j.difficulty)
+    if j.status=='armed' then
+      if j.plan and get(c,'haveGameLoaded')~=true then return end
+      -- Shared controller discovery is rate-limited. An empty journal is mandatory;
+      -- any ticks already elapsed are reported, not reconstructed.
+      assert(tick<=30 and count(logs)==0 and get(c,'isFinished')==false,
+        'did not bind the beginning of an untouched practice')
+      j.seed=assert(integer(get(c,'randomSeed')),'native seed not available')
+      local map=get(c,'map')
+      local w,h=integer(get(map,'width')),integer(get(map,'height'))
+      assert(w and h and w>=1 and w<=128 and h>=1 and h<=128,'native map outside supported bounds')
+      j.controller,j.id,j.logs=c,id,logs
+      if j.plan then
+        j.policy=Q.bind(j,c,host)
+      else
+        j.policy=P(c,level,nil,{tickUs=2500,work=2400,decisions=j.maxTick,actions=128},true)
+      end
+      j.tick=-1; j.status='running'; j.deadline=B.clock()+600
+    end
+    assert(id==j.id and ep==j.endpoint and same(c,j.controller) and same(logs,j.logs)
+      and tick>=j.tick,'native battle context changed')
+    local before=j.tick
+    j.tick=tick
+    j.missedTicks=j.missedTicks+math.max(0,tick-before-1)
+    if not j.firstLeak and (tick>before or get(c,'isFinished')==true) then pcall(observeLeak,j,c,tick) end
+    local confirmed=receive(j,count(logs),tick)
+    if get(c,'isFinished')==true then
+      local result=V.outcome(c)
+      j.nativeResult,j.nativeRank,j.life,j.kills,j.leaks=result.result,result.rank,result.life,result.kills,result.leaks
+      if j.plan then
+        if not confirmed or #j.operations~=#j.plan.actions then
+          return complete(j,'unconfirmed','practice ended before all planned actions were logged')
+        end
+        V.checkJournal(j,logs)
+        assert(j.searchSpeed==j.requestedSpeed,'did not observe an active practice at the requested speed')
+        j.goalMet=j.nativeResult==1 and (j.plan.goal=='clear' or (j.life==j.plan.maxLife and j.leaks==0))
+        if not j.goalMet then return complete(j,'observed_finish','native result did not meet plan goal') end
+      end
+      complete(j,confirmed and 'observed_finish' or 'unconfirmed',nil)
+    elseif tick>=j.maxTick then complete(j,'budget_exhausted','native tick budget exhausted')
+    else
+      local story=presentation(j,now)
+      if story or get(ui,'isPaused')~=false or get(c,'isPlaying')~=true then
+        local speedError=S.release(j)
+        assert(not speedError,speedError)
+      elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false then
+        j.searchSpeed=S.ensure(j,c,j.requestedSpeed)
+        if tick>before and confirmed and #j.operations<128 then
+          local cmd,fault=j.policy.step(tick)
+          assert(not fault,fault)
+          if cmd then
+            assert(submit(c,cmd)==true,'native player operation rejected')
+            j.pending=cmd
+          end
+        end
+      end
+    end
+  end)
+  if not ok then
+    complete(j,j.status=='rechecking' and 'recheck_blocked' or 'blocked',tostring(err):sub(1,320))
+  end
+end
+DTNEXT_CLIENT_SOLVER=M
+return M
+
+-- dtnext-module lua/builtin/battle/lua/client_solver_formation.lua
+local Context=assert(DTNEXT_CONTEXT)
+-- Explicit squad-page edits only. Loading the navigation helpers does not enable MAA.
+local B,N=DTNEXT_BATTLE,DTNEXT_MAA_NAVIGATION
+local F={}
+local function optional(id)
+  assert(id==nil or type(id)=='string','invalid native identifier')
+  if id~='' then return id end
+end
+local function expect(op,field,value)
+  assert(op[field]==value,op.charId..' #'..op.instId..' '..field..' mismatch')
+end
+
+-- roster.rs omits initial badges, which have no combat effect.
+function F.effectiveEquip(id,level)
+  id=optional(id)
+  if not id then
+    assert(level==nil or level==0,'module level without module')
+    return nil,0
+  end
+  local found,info=N.staticData(CS.Torappu.UniEquipDB).equipDict:TryGetValue(id)
+  assert(found and info and info.uniEquipId==id,'unknown native module: '..id)
+  local kind=assert(B.enum(info.type),'unrecognized module type')
+  if kind==B.enum(CS.Torappu.UniEquipType.INITIAL) then
+    assert(level==1,'invalid initial badge level')
+    return nil,0
+  end
+  assert(kind==B.enum(CS.Torappu.UniEquipType.ADVANCED) and level and level>0,'invalid module')
+  return id,level
+end
+local function verifyEquip(op,id,equips)
+  id=optional(id)
+  local level=0
+  if id then
+    local found,entry=equips:TryGetValue(id)
+    assert(found and entry.locked==false and entry.hide==false,op.charId..' module unavailable')
+    level=entry.level
+  end
+  local effective,rank=F.effectiveEquip(id,level)
+  assert(effective==optional(op.uniequipId),op.charId..' module mismatch')
+  expect(op,'uniequipLevel',rank)
+end
+local function verifySkill(op,skills,base)
+  local index=op.skillIndex
+  local count=skills.Length
+  if index==-1 then
+    assert(not optional(op.skillId) and op.skillLevel==0,'invalid empty skill')
+    for i=0,count-1 do assert(skills[i].unlock==false,op.charId..' has an unlocked skill') end
+    return
+  end
+  assert(index>=0 and index<count and index%1==0,op.charId..' skill slot unavailable')
+  local skill=skills[index]
+  assert(skill.unlock==true and optional(skill.skillId),op.charId..' skill unavailable')
+  expect(op,'skillId',skill.skillId)
+  expect(op,'skillLevel',base+skill.specializeLevel)
+end
+local function verifyStats(op,model)
+  expect(op,'charId',model.charId)
+  expect(op,'phase',B.enum(model.evolvePhase))
+  expect(op,'level',model.level)
+  expect(op,'potentialRank',model.potentialRank)
+end
+local function roster(plan,buildCards)
+  local wanted,rows={},{}
+  assert(#plan.squad>=1 and #plan.squad<=12,'requires 1 to 12 owned operators')
+  for i,op in ipairs(plan.squad) do
+    assert(not wanted[op.instId],'duplicate operator instance')
+    wanted[op.instId]=i
+  end
+  N.eachOwned(nil,function(player) return wanted[player.instId] end,function(key,player,storedKey)
+    assert(tonumber(storedKey)==key,'operator instance key mismatch')
+    local i=wanted[key]
+    local op=plan.squad[i]
+    verifyStats(op,player)
+    local tmpl=optional(player.currentTmpl)
+    assert(tmpl==optional(op.tmplId),op.charId..' active form mismatch')
+    local favor=CS.Torappu.FavorDB.instance:GetFavorData(player.favorPoint)
+    expect(op,'favorPercent',favor.percent)
+    expect(op,'favorBattlePhase',favor.battlePhase)
+    verifySkill(op,player:GetCurSkills(),player.mainSkillLvl)
+    local equip=optional(player:GetEquipId(tmpl))
+    verifyEquip(op,equip,equip and player:GetEquips(tmpl))
+    rows[i]={key=key,op=op,skillId=optional(op.skillId),equipId=equip,favorPoint=player.favorPoint,
+      card=buildCards and N.ownedCard(key,player) or nil}
+  end)
+  for i,op in ipairs(plan.squad) do assert(rows[i],op.charId..' instance not owned') end
+  return rows
+end
+-- Inspect the carried skill and module on the slot itself. A fresh roster card
+-- alone would only prove what the player owns, not what the squad will use.
+local function verifyMember(row,member)
+  local op,card=row.op,member.cardModel
+  assert(member:IsEmpty()==false and member.isPredefined==false and card.chrInstId==row.key,
+    op.charId..' squad instance mismatch')
+  verifyStats(op,card)
+  assert(optional(member.currentTmpl)==optional(op.tmplId) and optional(card.tmplId)==optional(op.tmplId),
+    op.charId..' squad form mismatch')
+  assert(card.basicCharInfo.favorPoint==row.favorPoint,op.charId..' squad trust mismatch')
+  local index=member.skillIndex
+  assert(index==op.skillIndex or (op.skillIndex==-1 and index==0),op.charId..' carried skill mismatch')
+  verifySkill(op,card.skills,card.mainSkillLvl)
+  verifyEquip(op,member.equipId,card.equips)
+end
+function F.verifyRoster(plan,slots)
+  local selection={rows=roster(plan,false),verifyMember=verifyMember}
+  return N.new():verifyMembers(selection,slots,slots.Length,true)
+end
+
+local function formation(plan,team,write)
+  local solver=DTNEXT_CLIENT_SOLVER
+  solver.localSession()
+  assert(not solver.active() and not Context.enabled('maa'),'another client task owns the squad')
+  assert(type(team)=='number' and team%1==0 and team>=1 and team<=4,'team must be 1..4')
+  local nav=N.new()
+  local ctx,err=nav:snapshot()
+  assert(ctx and ctx.screen=='squad',err or 'open the target normal practice squad page')
+  DTNEXT_CLIENT_SOLVER_PLAN.validate(plan,ctx.stageId,ctx.difficulty,CS.UnityEngine.Application.version)
+  local selection=nav:resolveStage({stage_name=plan.stageId,difficulty=plan.difficulty,exactStage=true})
+  assert(selection.stage.canPractice==true,'practice unavailable')
+  selection.squadIndex=team
+  local _,bean,group,squad,members,length=nav:squadContext(selection,ctx)
+  assert(bean.currentFriendAssist==nil and not B.get(group.assistCharModel,'assistChar'),'remove support before forming')
+  local limit=selection.stage.maxSlot
+  selection.maximum=math.min(length,limit==-1 and 12 or limit)
+  local pageLimit=B.number(B.get(B.get(bean,'m_squadMaxNumInfo'),'squadMaxMemberCount'))
+  if pageLimit and pageLimit>0 then selection.maximum=math.min(selection.maximum,pageLimit) end
+  assert(#plan.squad<=selection.maximum,'squad exceeds native slot limit')
+  for i=0,length-1 do
+    if i<#plan.squad or not members[i]:IsEmpty() then
+      assert(group:CheckIfSquadSlotLocked(squad,i)==false and
+        (members[i]:IsEmpty() or members[i].isPredefined==false),'locked or predefined squad slot')
+    end
+  end
+  selection.rows=roster(plan,write)
+  selection.verifyMember=verifyMember
+  if write then
+    selection.autoSquad,selection.noAssist=true,true
+    local ticket={}
+    local status,message=nav:editSquad(selection,ctx,ticket)
+    assert(status=='pending' and (ticket.selected or ticket.applied),message)
+    return ticket.selected and 'formation_selected' or 'formation_pending',message
+  end
+  assert(group.selectedIndex==team-1,'selected squad changed')
+  nav:verifyMembers(selection,members,length,true)
+  local active=bean.currentSquad
+  if active~=members then nav:verifyMembers(selection,active,active.Length,true) end
+  if bean.allowStartBattle~=true or bean.isSquadValid~=true then
+    return 'formation_pending','native squad validation is not ready'
+  end
+  return 'formation_ready'
+end
+local function run(plan,team,write)
+  local ok,status,reason=pcall(formation,plan,team,write)
+  if not ok then reason=tostring(status); status='blocked' end
+  return {status=status,planId=B.get(plan,'planId'),team=team,reason=reason}
+end
+function F.apply(plan,team) return run(plan,team,true) end
+function F.check(plan,team) return run(plan,team,false) end
+DTNEXT_CLIENT_SOLVER_FORMATION=F
+return F
+
+-- dtnext-module lua/builtin/battle/lua/client_solver_plan.lua
+-- A sealed candidate has no fallback policy. Only a matching native log advances it.
+local B=DTNEXT_BATTLE
+local Q={}
+local facing={up=0,right=1,down=2,left=3}
+local opcode={deploy=0,stageDeploy=0,retreat=1,skill=2}
+local crateId='trap_001_crate'
+local function number(value) return B.number(value) or B.enum(value) end
+local function check(member,field,actual)
+  local expected=member[field]
+  if actual=='' then actual=nil end
+  if expected=='' then expected=nil end
+  if actual~=expected then
+    error(('%s %s mismatch: expected %s, actual %s'):format(member.charId,field,tostring(expected),tostring(actual)),0)
+  end
+end
+function Q.validate(plan,stage,difficulty,version)
+  assert(type(plan.planId)=='string' and #plan.planId==64 and plan.planId:match('^%x+$'),'invalid plan ID')
+  assert(plan.stageId==stage and plan.difficulty==difficulty and (difficulty==1 or difficulty==2),
+    'plan stage or difficulty mismatch')
+  assert(type(version)=='string' and version==plan.clientVersion,'plan client version mismatch')
+  assert((plan.goal=='clear' or plan.goal=='perfect') and plan.maxLife>0,'unsupported plan goal')
+  assert(plan.windowTicks>=1 and plan.windowTicks<=120 and plan.windowTicks%1==0,'invalid plan window')
+  assert(#plan.squad>=1 and #plan.squad<=12 and #plan.actions<=128,'unsupported plan size')
+  local members,deployed,at={},{},0
+  for _,member in ipairs(plan.squad) do
+    assert(not members[member.charId],'ambiguous plan character')
+    members[member.charId]=member
+  end
+  for i,action in ipairs(plan.actions) do
+    local member=members[action.charId]
+    assert(member or (action.type=='stageDeploy' and action.charId==crateId),'unknown character at action '..i)
+    assert(action.at>=at and action.at<math.huge,'invalid time at action '..i)
+    at=action.at
+    if action.type=='stageDeploy' then
+      assert(action.charId==crateId and action.direction=='up' and action.row%1==0 and action.col%1==0
+        and action.cost>=0,'invalid stage device at action '..i)
+    elseif action.type=='deploy' then
+      assert(not deployed[action.charId] and facing[action.direction] and action.row%1==0 and action.col%1==0,
+        'invalid deployment at action '..i)
+      deployed[action.charId]=action
+    else
+      local tile=deployed[action.charId]
+      assert(tile and (action.row==nil or action.row==tile.row) and (action.col==nil or action.col==tile.col),
+        'missing or mismatched deployment at action '..i)
+      if action.type=='retreat' then
+        deployed[action.charId]=nil
+      else
+        assert(action.type=='skill' and member.skillIndex>=0
+          and (not action.skillId or action.skillId==member.skillId),'invalid skill at action '..i)
+      end
+    end
+  end
+end
+
+-- Input slots carry account instance IDs. The controller instead uses per-battle
+-- unique IDs, and exposes the effective skill, trust phase and equipment.
+local function checkCharacter(member,data,formation)
+  assert(data.isToken==false and data.isPredefined==false and data.isAssistChar==false,
+    'expected an owned operator: '..member.charId)
+  check(member,'tmplId',data.tmplId)
+  check(member,'level',number(data.level))
+  check(member,'phase',number(data.evolvePhase))
+  check(member,'potentialRank',number(data.potentialRank))
+  check(member,'favorBattlePhase',number(data.favorBattlePhase))
+  local index=number(data.mainSkillIndex)
+  if member.skillIndex~=-1 or index~=0 then check(member,'skillIndex',index) end
+  local skill=data.mainSkill
+  if member.skillIndex==-1 then
+    assert(not skill or skill.isValid==false,'unexpected skill: '..member.charId)
+  else
+    check(member,'skillId',skill and skill.skillId)
+    check(member,'skillLevel',skill and number(skill.level))
+  end
+  local queries=data.uniEquipQueries
+  local count=queries and number(queries.Count) or 0
+  assert(count<=1,'multiple native modules: '..member.charId)
+  local id,level=nil,0
+  if count==1 then
+    local equip=queries[0]
+    id,level=formation.effectiveEquip(equip.key,number(equip.level))
+  end
+  check(member,'uniequipId',id)
+  check(member,'uniequipLevel',level)
+end
+function Q.verify(plan,c,host,operations)
+  local formation=assert(DTNEXT_CLIENT_SOLVER_FORMATION,'roster reader unavailable')
+  local input=host.input
+  assert(CS.UnityEngine.Application.version==plan.clientVersion,'plan client version changed')
+  assert(input.stageInfo.levelId==plan.levelId,'plan level ID mismatch')
+  assert(input.isPredefinedSquad==false and input.stageInfo.canPractice==true
+    and input.stageInfo.isPredefineFlag==false,'plan requires a normal practice')
+  assert(number(c.maxLifePoint)==plan.maxLife,'maximum life differs from plan')
+  assert(formation.verifyRoster(plan,input.squadLocalData),'entry squad mismatch')
+  local players=c.playerDataList
+  assert(number(players.Count)==1 and players[0].playerSide==c.playerSide,'unexpected native player side')
+  local chars=players[0].characters
+  assert(number(chars.Length)==#plan.squad,'native squad size mismatch')
+  local expected,ids,used={},{},{}
+  for _,member in ipairs(plan.squad) do expected[member.charId]=member end
+  for i=0,#plan.squad-1 do
+    local data=chars[i]
+    local member=assert(expected[data.id],'unexpected native operator '..tostring(data.id))
+    checkCharacter(member,data,formation)
+    local uid=assert(number(data.uniqueId),'missing native operator ID')
+    assert(not used[uid],'duplicate native operator ID')
+    ids[data.id],used[uid],expected[data.id]=uid,true,nil
+  end
+  for i,operation in ipairs(operations) do
+    if plan.actions[i].type=='stageDeploy' then
+      assert(operation.stageCard and operation.charId==crateId and not used[operation.uid],
+        'invalid stage device identity at action '..i)
+    else
+      assert(ids[operation.charId]==operation.uid,'native operator ID changed at action '..i)
+    end
+  end
+  return ids
+end
+
+function Q.target(c,cmd)
+  local units,side=c.unitManager.characters,c.playerSide
+  -- Torappu.UnorderedArray exposes the occupied prefix as lowercase count.
+  local n=assert(number(units.count or units.Count or units.Length),'native character count unavailable')
+  for i=0,math.min(n,2048)-1 do
+    local u=units[i]
+    if u and u.isAlive and u.data and u.data.uniqueId==cmd.uid and u.data.id==cmd.charId
+        and (u.playerSide==side or CS.System.Object.ReferenceEquals(u.playerSide,side)) then
+      local pos=u.gridPosition or u.rootTile
+      if pos and pos.row==cmd.row and pos.col==cmd.col then return u end
+    end
+  end
+end
+
+local function findCard(c,uid,charId)
+  local cards=c:GetDeck(c.playerSide).cards
+  for i=0,(cards.Count or cards.Length)-1 do
+    local card=cards[i]
+    if card and card.uniqueId==uid and card.data.id==charId then return card end
+  end
+end
+-- 关卡装置不在自有编队内，按本局牌组重新绑定，不能套用上一局 UID。
+local function stageCard(c,action)
+  local cards=c:GetDeck(c.playerSide).cards
+  local selected
+  for i=0,(cards.Count or cards.Length)-1 do
+    local card=cards[i]
+    if card and card.data.id==crateId and card.readyToSpawn then
+      assert(number(card.cost)==action.cost,'stage device cost differs from plan')
+      if not selected or card.uniqueId<selected.uniqueId then selected=card end
+    end
+  end
+  return selected
+end
+local function ready(c,cmd)
+  if cmd.op==0 then
+    local card=findCard(c,cmd.uid,cmd.charId)
+    return card and card.readyToSpawn and card.cost<=c:GetCost(c.playerSide)
+      and card:CheckBuildable(c.map:GetTile(cmd.row,cmd.col),true,true,false)
+  end
+  local u=Q.target(c,cmd)
+  if not u then return false end
+  if cmd.op==1 then return B.get(u,'manuallyWithdrawable',B.get(u,'withdrawable'))==true end
+  return u.skill and u.skill:IsOpTriggerable(c.playerSide)
+end
+function Q.bind(j,c,host)
+  local plan=j.plan
+  local ids=Q.verify(plan,c,host,j.operations)
+  assert(number(c:GetLifePoint(c.playerSide))==plan.maxLife,'initial life differs from plan')
+  for i,action in ipairs(plan.actions) do
+    if opcode[action.type]==0 then
+      assert(action.row>=0 and action.row<c.map.height and action.col>=0 and action.col<c.map.width
+        and c.map:GetTile(action.row,action.col),'invalid native tile at action '..i)
+    end
+  end
+  local deployed={}
+  local function step(tick)
+    local i=#j.operations+1
+    local action=plan.actions[i]
+    if not action then return end
+    local now=assert(B.time(c),'native play time unavailable')
+    if now<action.at then return end
+    local delta=B.number(B.get(CS.Torappu.Battle.BattleController,'deltaPlayTime',B.get(c,'deltaPlayTime')))
+    assert(delta and delta>0,'native frame duration unavailable')
+    local latest=action.at+plan.windowTicks*delta
+    assert(now<=latest,'missed native time window at action '..i)
+    local tile=opcode[action.type]==0 and action or deployed[action.charId]
+    local uid=ids[action.charId]
+    local device=action.type=='stageDeploy'
+    if device then
+      local card=stageCard(c,action)
+      if not card then return end
+      uid=assert(number(card.uniqueId),'missing device identity')
+    end
+    local cmd={op=opcode[action.type],uid=uid,charId=action.charId,stageCard=device or nil,
+      tick=tick,row=tile.row,col=tile.col,facing=facing[action.direction],actionIndex=i,
+      plannedTime=action.at,submittedTime=now,latestTime=latest}
+    if ready(c,cmd) then return cmd end
+  end
+  local function confirm(cmd)
+    assert(cmd.timestamp>=cmd.submittedTime and cmd.timestamp<=cmd.latestTime,
+      'native action timestamp outside plan window at action '..cmd.actionIndex)
+    if cmd.op==0 and not cmd.stageCard then deployed[cmd.charId]=cmd
+    elseif cmd.op==1 then deployed[cmd.charId]=nil end
+  end
+  local function requiredCost(charId)
+    return B.number(B.get(findCard(c,ids[charId],charId),'cost'))
+  end
+  return {step=step,confirm=confirm,requiredCost=requiredCost}
+end
+DTNEXT_CLIENT_SOLVER_PLAN=Q
+return Q
+
+-- dtnext-module lua/builtin/battle/lua/client_solver_policy.lua
+-- Plan one native action on the battle thread without modifying replay state.
+local function newPolicy(controller, level, _flags, limits, _live)
+  local side, map = controller.playerSide, controller.map
+  local time = CS.UnityEngine.Time
+  local function size(xs) return assert(xs.Count or xs.Length or xs.count, 'native collection count unavailable') end
+  local function now() return time.realtimeSinceStartupAsDouble * 1000000 end
+  local function direction(dr, dc)
+    if math.abs(dc) >= math.abs(dr) then return dc >= 0 and 1 or 3 end
+    return dr >= 0 and 2 or 0
+  end
+
+  -- Static defensive squares use only the native map and route endpoints. No wave times or commands.
+  local goals, seen, groundExits = {}, {}, {}
+  local walk = CS.Torappu.MotionMode.WALK
+  for i = 0, math.min(size(level.routes), 128) - 1 do
+    local route = level.routes[i]
+    if route then
+      local start, goal = route.startPosition, route.endPosition
+      local dr, dc = start.row - goal.row, start.col - goal.col
+      local key = goal.row * 128 + goal.col
+      if (dr ~= 0 or dc ~= 0) and not seen[key] and #goals < 12 then
+        seen[key] = #goals + 1
+        goals[#goals + 1] = {row=goal.row, col=goal.col, dr=dr, dc=dc}
+      end
+      if seen[key] and route.motionMode == walk then groundExits[key] = seen[key] end
+    end
+  end
+  local splitLanes = false
+  for _, a in ipairs(goals) do
+    for _, b in ipairs(goals) do
+      if groundExits[a.row * 128 + a.col] and groundExits[b.row * 128 + b.col]
+        and math.abs(a.row-b.row) + math.abs(a.col-b.col) >= 3 then splitLanes = true end
+    end
+  end
+  assert(#goals > 0, 'no native defensive route endpoint')
+  local lowland = CS.Torappu.TileData.HeightType.LOWLAND
+  local terrain, sites = {}, {}
+  local function isLow(row,col)
+    if row < 0 or row >= map.height or col < 0 or col >= map.width then return false end
+    local key = row * map.width + col
+    if terrain[key] == nil then
+      local tile = map:GetTile(row,col)
+      terrain[key] = tile ~= nil and tile.heightType == lowland
+    end
+    return terrain[key]
+  end
+  -- Estimate the ground covered in front of a high tile once, outside the tick budget.
+  -- A single enemy's current position can point away from the rest of a junction.
+  local axes = {{1,0},{0,1},{-1,0},{0,-1}}
+  local function coverage(row,col,preferred)
+    local best, facing = 0, preferred
+    for offset=0,3 do
+      local dir = (preferred+offset)%4
+      local dr,dc = axes[dir+1][1],axes[dir+1][2]
+      local n = 0
+      for depth=1,3 do
+        for lateral=-1,1 do
+          if isLow(row+depth*dr+lateral*dc,col+depth*dc-lateral*dr) then n=n+1 end
+        end
+      end
+      if n>best then best,facing=n,dir end
+    end
+    return best,facing
+  end
+  for _, goal in ipairs(goals) do
+    local ranked = {}
+    for dr = -3, 3 do
+      for dc = -3, 3 do
+        local d = math.abs(dr) + math.abs(dc)
+        local row, col = goal.row + dr, goal.col + dc
+        if d > 0 and d <= 5 and row >= 0 and col >= 0 and row < map.height and col < map.width then
+          local tile = map:GetTile(row, col)
+          if tile then
+            local dot = dr * goal.dr + dc * goal.dc
+            local score = d * 32 - dot / (math.abs(goal.dr) + math.abs(goal.dc))
+            local facing = direction(goal.dr,goal.dc)
+            local high = tile.heightType ~= lowland
+            if high then
+              local covered
+              covered,facing = coverage(row,col,facing)
+              score = score - 64 * covered
+            end
+            ranked[#ranked + 1] = {tile=tile, row=row, col=col, score=score, facing=facing, high=high}
+          end
+        end
+      end
+    end
+    table.sort(ranked, function(a,b)
+      if a.score ~= b.score then return a.score < b.score end
+      if a.row ~= b.row then return a.row < b.row end
+      return a.col < b.col
+    end)
+    sites[#sites + 1] = ranked
+  end
+
+  local decisions, actions, firstError = 0, 0, nil
+  local issuedSkills = {}
+  local reserveCards, previousCost, costChangedAt = {}, nil, 0
+  local function isReserve(card)
+    local key = card.uniqueId
+    if reserveCards[key] == nil then
+      local branch = card.data.subProfessionData
+      local id = branch and branch.subProfessionId
+      reserveCards[key] = id == 'merchant' or id == 'executor'
+    end
+    return reserveCards[key]
+  end
+  local workStop, timeStop = {}, {}
+  local deadline, remaining = 0, 0
+  local function check()
+    remaining = remaining - 1
+    if remaining < 0 then error(workStop, 0) end
+    if now() >= deadline then error(timeStop, 0) end
+  end
+  local function make(tick, op, data, row, col, facing, dp, cost)
+    check()
+    return {tick=tick,op=op,uid=data.uniqueId,charId=data.id,row=row,col=col,facing=facing,
+      dp=dp,cost=cost}
+  end
+  -- Allocate the next ground defender using only live units and their current routes.
+  local roles = CS.Torappu.ProfessionCategory
+  local function guardExit(units, enemies, target)
+    local guarded, distance, approaching = {}, {}, {}
+    for i = 0, size(units) - 1 do
+      check()
+      local u = units[i]
+      if u and u.isAlive and u.playerSide == side and u.blockCnt > 0 then
+        local pos = u.rootTile
+        if pos and pos.heightType == lowland then
+          for j, goal in ipairs(goals) do
+            check()
+            if math.abs(pos.row-goal.row) + math.abs(pos.col-goal.col) <= 2 then guarded[j] = true end
+          end
+        end
+      end
+    end
+    if not next(guarded) then return target end
+    for i = 0, math.min(size(enemies), 32) - 1 do
+      check()
+      local enemy = enemies[i]
+      local pos = enemy and enemy.isAlive and enemy.rootTile
+      if pos then
+        local cursor = enemy.cursor
+        local route = (cursor and cursor.route) or enemy.originRoute
+        if route and route.motionMode == walk then
+          local goal = route.data.endPosition
+          local j = groundExits[goal.row * 128 + goal.col]
+          local d = math.abs(pos.row-goal.row) + math.abs(pos.col-goal.col)
+          if j and d < (distance[j] or math.huge) then distance[j], approaching[j] = d, pos end
+        end
+      end
+    end
+    local best, score = target, math.huge
+    for offset = 0, #goals - 1 do
+      check()
+      local j = 1 + (target-1+offset) % #goals
+      local g = goals[j]
+      if groundExits[g.row * 128 + g.col] then
+        -- A covered exit with an enemy one tile away can still outrank a quiet opening.
+        local priority = math.min(distance[j] or 6, 6) + (guarded[j] and 4 or 0)
+        if priority < score then best, score = j, priority end
+      end
+    end
+    return best, approaching[best]
+  end
+  local function choose(tick)
+    check()
+    local money = controller:GetCost(side)
+    if money ~= previousCost then previousCost, costChangedAt = money, tick end
+    local units = controller.unitManager.characters
+    for i = 0, size(units) - 1 do
+      check()
+      local u = units[i]
+      if u and u.isAlive and u.playerSide == side and u.data and u.data.uniqueId >= 2147483648 then
+        local skill = u.skill
+        local uid = u.data.uniqueId
+        -- This policy does not place traps. Reserve trapmaster activations for explicit plans.
+        local branch = u.data.subProfessionData
+        if skill and skill.spEnough and not skill.isAffecting and skill.owner
+          and not (branch and branch.subProfessionId == 'traper') and skill:IsOpTriggerable(side) then
+          if issuedSkills[uid] ~= u then
+            local pos = u.gridPosition or u.rootTile
+            return make(tick, 2, u.data, pos.row, pos.col, 0, money, 0), u
+          end
+        else
+          issuedSkills[uid] = nil
+        end
+      end
+    end
+    local cards, available, reserves = controller:GetDeck(side).cards, {}, {}
+    for i = 0, size(cards) - 1 do
+      check()
+      local card = cards[i]
+      if card and card.uniqueId >= 2147483648 and card.readyToSpawn and card.cost <= money then
+        local group = isReserve(card) and reserves or available
+        group[#group + 1] = card
+      end
+    end
+    if #available == 0 and #reserves == 0 then return nil end
+    -- Follow the enemy closest to an exit. Native readiness and placement are checked again on this tick.
+    local enemies, closest, target, threat = controller.unitManager.enemies, math.huge, 1, nil
+    for i = 0, math.min(size(enemies), 32) - 1 do
+      check()
+      local enemy = enemies[i]
+      local pos = enemy and enemy.isAlive and enemy.rootTile
+      if pos then
+        for j, goal in ipairs(goals) do
+          check()
+          local dist = math.abs(pos.row-goal.row) + math.abs(pos.col-goal.col)
+          if dist < closest then closest, target, threat = dist, j, pos end
+        end
+      end
+    end
+    -- A merchant consumes future DP, and an executor may need redeploying. Preserve a
+    -- near-affordable standing unit unless an enemy is at the exit or income has stalled.
+    local gap = math.huge
+    if #reserves > 0 and closest > 1 and tick - costChangedAt < 90 then
+      for i = 0, size(cards) - 1 do
+        check()
+        local card = cards[i]
+        if card and card.uniqueId >= 2147483648 and card.cost > money
+          and card.readyToSpawnWithoutCheckCost and not isReserve(card) then
+          gap = math.min(gap, card.cost - money)
+        end
+      end
+    end
+    for _, card in ipairs(reserves) do
+      if gap > card.cost then available[#available + 1] = card end
+    end
+    local guardTarget, guardThreat
+    for _, card in ipairs(available) do
+      local chosen, incoming = target, threat
+      if splitLanes then
+        local role = card.data.profession
+        if role == roles.PIONEER or role == roles.WARRIOR or role == roles.TANK or role == roles.SPECIAL then
+          if not guardTarget then guardTarget, guardThreat = guardExit(units, enemies, target) end
+          chosen = guardTarget
+          if chosen ~= target or guardThreat then incoming = guardThreat end
+        end
+      end
+      for offset = 0, #goals - 1 do
+        for _, site in ipairs(sites[1+(chosen-1+offset)%#goals]) do
+          check()
+          if card:CheckBuildable(site.tile, true, true, false) then
+            local facing = site.facing
+            if not site.high and incoming and (incoming.row ~= site.row or incoming.col ~= site.col) then
+              facing = direction(incoming.row-site.row, incoming.col-site.col)
+            end
+            return make(tick, 0, card.data, site.row, site.col, facing, money, card.cost)
+          end
+        end
+      end
+    end
+  end
+  local function step(tick)
+    if decisions >= limits.decisions or actions >= limits.actions or firstError then return end
+    local start = now()
+    decisions = decisions + 1
+    deadline, remaining = start + limits.tickUs, limits.work
+    local ok, cmd, skillOwner = pcall(choose, tick)
+    local elapsed = now() - start
+    if not ok then
+      if cmd ~= workStop and cmd ~= timeStop then
+        firstError = tostring(cmd):sub(1,256)
+        return nil,firstError
+      end
+      return
+    end
+    if elapsed >= limits.tickUs then return end
+    if cmd then
+      actions = actions + 1
+      if skillOwner then issuedSkills[cmd.uid] = skillOwner end
+    end
+    return cmd
+  end
+  return {step=step, confirm=function(cmd)
+    if cmd.op==0 and reserveCards[cmd.uid] then reserveCards[cmd.uid]=false end
+  end}
+end
+
+if DTNEXT_BATTLE then DTNEXT_TICK_POLICY=newPolicy end
+return newPolicy
+
+-- dtnext-module lua/builtin/battle/lua/client_solver_speed.lua
+-- A speed lease belongs to one controller and one solver phase.
+local B=DTNEXT_BATTLE
+local S={default=4}
+local allowed={[2]=true,[4]=true,[8]=true,[16]=true,[32]=true}
+function S.validate(value)
+  if value==nil then return S.default end
+  assert(type(value)=='number' and allowed[value],'speed must be 2, 4, 8, 16 or 32')
+  return value
+end
+local function scale(c) return B.number(B.get(c,'timeScale')) end
+function S.owns(owner,c)
+  local lease=owner.solverSpeed
+  return lease~=nil and lease.controller==c and B.get(c,'speedLevel')==lease.appliedLevel
+    and scale(c)==lease.target
+end
+function S.ensure(owner,c,target)
+  target=S.validate(target)
+  local lease=owner.solverSpeed
+  if lease then
+    assert(lease.target==target and S.owns(owner,c),'battle speed changed outside solver')
+    return target
+  end
+  local levels=CS.Torappu.Battle.SpeedLevel
+  local standard,fast=levels.STANDARD,levels.FAST
+  local level,value=B.get(c,'speedLevel'),scale(c)
+  assert(standard~=nil and fast~=nil,'native battle speed levels are unavailable')
+  assert((level==standard and value==1) or (level==fast and value==2),
+    'disable custom battle speed before using the solver')
+  lease={controller=c,beforeLevel=level,beforeScale=value,target=target,
+    appliedLevel=target==2 and fast or level,changed=value~=target}
+  owner.solverSpeed=lease
+  if lease.changed then
+    if target==2 then
+      c.speedLevel=fast
+    else
+      -- Change only this battle's clock, never Unity's global time scale.
+      c.timeScale=target
+    end
+    lease.writtenScale=scale(c)
+  end
+  assert(S.owns(owner,c),'native battle engine did not accept the requested speed')
+  return target
+end
+function S.release(owner)
+  local lease=owner.solverSpeed
+  owner.solverSpeed=nil
+  if not lease or not lease.changed then return end
+  local c=lease.controller
+  local ok,err=pcall(function()
+    if not B.alive(c) or B.get(c,'speedLevel')~=lease.appliedLevel then return end
+    local value=scale(c)
+    local partial=lease.target==2 and lease.writtenScale==nil and value==lease.beforeScale
+    if value==lease.target or (lease.writtenScale~=nil and value==lease.writtenScale) or partial then
+      if lease.target==2 then c.speedLevel=lease.beforeLevel else c.timeScale=lease.beforeScale end
+      assert(B.get(c,'speedLevel')==lease.beforeLevel and scale(c)==lease.beforeScale,'original speed not restored')
+    end
+  end)
+  if not ok then return tostring(err) end
+end
+DTNEXT_CLIENT_SOLVER_SPEED=S
+return S
+
+-- dtnext-module lua/builtin/battle/replay/operation_replay.lua
+-- Re-run the last observed win in a fresh native scene. Never simulate a tick.
+local B,S=DTNEXT_BATTLE,DTNEXT_CLIENT_SOLVER_SPEED
+local V={}
+local function get(o,k) return B.get(o,k) end
+local function number(v) return B.number(v) or B.enum(v) end
+local function same(a,b)
+  return a~=nil and b~=nil and (a==b or CS.System.Object.ReferenceEquals(a,b))
+end
+local function required(o,k)
+  return assert(number(get(o,k)),'native replay field unavailable: '..k)
+end
+function V.outcome(c)
+  local scheduler=get(c,'scheduler')
+  return {result=required(c,'gameResult'),rank=required(c,'battleRank'),
+    life=assert(number(c:GetLifePoint(c.playerSide)),'native result life unavailable'),
+    kills=required(scheduler,'killedEnemiesCnt'),leaks=required(scheduler,'validMissedEnemiesCnt')}
+end
+function V.canVerify(j)
+  if j.status~='observed_finish' or j.nativeResult~=1 or j.firstDivergence then return false end
+  if j.plan then return j.goalMet==true and #j.operations==#j.plan.actions end
+  return #j.operations>0
+end
+function V.operation(row)
+  local sign,pos=get(row,'signiture'),get(row,'pos')
+  local op=required(row,'op')
+  return {op=op,timestamp=required(row,'timestamp'),uid=required(sign,'uniqueId'),charId=get(sign,'charId'),
+    row=required(pos,'row'),col=required(pos,'col'),facing=op==0 and required(row,'direction') or nil}
+end
+function V.matches(actual,old)
+  return actual.op==old.op and (old.timestamp==nil or actual.timestamp==old.timestamp)
+    and actual.uid==old.uid and actual.charId==old.charId and actual.row==old.row and actual.col==old.col
+    and (old.op~=0 or actual.facing==old.facing)
+end
+function V.checkJournal(j,logs)
+  local n=number(get(logs,'Count') or get(logs,'Length'))
+  assert(n==#j.operations,'native journal length differs from captured operations')
+  for i,old in ipairs(j.operations) do
+    j.journalIndex=i
+    local actual=V.operation(logs[i-1])
+    j.observedOperation=actual
+    assert(V.matches(actual,old),'native journal differs at action '..i)
+    j.journalIndex,j.observedOperation=nil,nil
+  end
+end
+local function ownsInput(v,input)
+  return get(input,'battleId')==v.id and get(input,'isAutoBattle')==true
+    and same(get(get(input,'autoBattleJournal'),'logs'),v.logs)
+end
+local function restore(v)
+  if not v.leased then return end
+  local input=v.host.input
+  if ownsInput(v,input) then
+    input.autoBattleJournal=v.original
+    input.isAutoBattle=false
+    v.host.input=input
+    assert(not v.host.input.isAutoBattle,'could not restore original practice input')
+  else
+    assert(get(input,'battleId')~=v.id or get(input,'isAutoBattle')==false,
+      'another replay replaced the practice input')
+  end
+  v.leased=false
+end
+function V.cancel(v)
+  -- The new scene can already be live before the plugin sees its first
+  -- frame. Claim it only while the input still proves this lease owns it.
+  local found,c=pcall(function()
+    if v.controller then return v.controller end
+    local current=B.context()
+    if ownsInput(v,v.host.input) and current and not same(current,v.old)
+      and same(get(current,'levelData') or get(current,'m_levelData'),v.level)
+      and get(current,'isAutoReplayOn')==true and required(current,'randomSeed')==v.seed then
+      return current
+    end
+  end)
+  local restored,err=pcall(restore,v)
+  local stopped,stopErr=pcall(function()
+    if found and c and B.alive(c) and get(c,'isAutoReplayOn')==true
+      and get(c,'isFinished')==false then c:CancelAutoReplayIfOn() end
+  end)
+  if not restored then return tostring(err) end
+  if not stopped then return tostring(stopErr) end
+end
+function V.prepare(j,c,ui,level,id,host)
+  assert(V.canVerify(j),'no confirmed native win eligible for replay')
+  assert(get(c,'isFinished')==true and id==j.id and required(c,'randomSeed')==j.seed,
+    'original practice is no longer open')
+  local expected=V.outcome(c)
+  assert(expected.result==j.nativeResult and expected.rank==j.nativeRank and expected.life==j.life
+    and expected.kills==j.kills and expected.leaks==j.leaks,'original practice result changed')
+  local journal=c.logger:AchieveJournal(c)
+  local logs=assert(journal.logs,'native solution journal unavailable')
+  assert(required(journal,'randomSeed')==j.seed,'original journal seed changed')
+  V.checkJournal(j,logs)
+  local copy=CS.System.Activator.CreateInstance(logs:GetType())
+  for i=1,#j.operations do copy:Add(logs[i-1]) end
+  journal.logs=copy
+  local meta=journal.metadata
+  -- Disable time-driven native replay finish; require real engine settlement.
+  meta.standardPlayTime=86400
+  journal.metadata=meta
+  local entry=host.input
+  local v={host=host,id=id,level=level,old=c,oldUi=ui,logs=copy,
+    journal=journal,original=entry.autoBattleJournal,expected=expected,
+    deadline=B.clock()+45,leased=false,seenFull=false,count=#j.operations,seed=j.seed}
+  return v
+end
+function V.restart(v)
+  local input=v.host.input
+  assert(input.battleId==v.id and input.isAutoBattle==false,'practice input changed before replay')
+  input.autoBattleJournal=v.journal
+  input.isAutoBattle=true
+  v.leased=true
+  v.host.input=input
+  assert(ownsInput(v,v.host.input),'native replay did not take ownership of practice input')
+  v.oldUi:PrepareThenRestartGame()
+end
+local function queues(v,c)
+  if not v.waiting or not v.retry then
+    local replay=assert(get(c,'replayController'),'native replay controller unavailable')
+    local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+    local t=replay:GetType()
+    v.waiting=assert(t:GetField('m_pendingLogs',flags)):GetValue(replay)
+    v.retry=assert(t:GetField('m_readyLogs',flags)):GetValue(replay)
+  end
+  return required(v.waiting,'Count'),required(v.retry,'Count')
+end
+function V.advance(j,c,ui,level,id,host,tick,presentation)
+  local v=j.verification
+  local now=B.clock()
+  assert(now<v.deadline,'native recheck timed out')
+  assert(same(host,v.host) and id==v.id and same(level,v.level),'practice changed during recheck')
+  if same(c,v.old) or same(ui,v.oldUi) then return end
+  if get(c,'haveGameLoaded')~=true then return end
+  if not v.controller then
+    assert(ownsInput(v,host.input) and get(c,'isAutoReplayOn')==true
+      and required(c,'randomSeed')==j.seed,'native replay did not use the intended journal and seed')
+    if j.plan then
+      assert(tick<=30 and get(c,'isFinished')==false and number(c:GetLifePoint(c.playerSide))==j.plan.maxLife,
+        'replay did not start from the planned initial state')
+      DTNEXT_CLIENT_SOLVER_PLAN.verify(j.plan,c,host,j.operations)
+    end
+    v.controller=c
+    restore(v)
+    v.deadline=now+600
+  else
+    assert(same(c,v.controller),'recheck controller was replaced')
+  end
+  j.replayTick=tick
+  assert(get(c,'isAutoReplayOn')==true and c:IsAutoBattleUnsync()==false,'native replay desynchronized')
+  if v.count==0 then
+    assert(required(get(get(c,'logger'),'m_logs'),'Count')==0,'unexpected operation in empty replay')
+  end
+  local pending,retry=queues(v,c)
+  assert(retry==0 and pending>=0 and pending<=(v.remaining or v.count),
+    'native replay has unresolved or foreign operations')
+  if v.remaining and pending<v.remaining then
+    assert(S.owns(v,c),'native replay consumed actions outside the requested speed')
+  end
+  v.remaining=pending
+  if not v.seenFull then
+    assert(pending==v.count,'could not observe the full native replay queue before consumption')
+    V.checkJournal(j,v.waiting:ToArray())
+    v.seenFull=true
+  end
+  if get(c,'isFinished')==false then
+    local story=presentation and presentation()
+    if story or get(ui,'isPaused')~=false or get(c,'isPlaying')~=true then
+      local speedError=S.release(v)
+      assert(not speedError,speedError)
+    elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false then
+      j.replaySpeed=S.ensure(v,c,j.requestedSpeed)
+    end
+  end
+  if get(c,'isFinished')==true then
+    assert(pending==0 and j.replaySpeed==j.requestedSpeed,'native replay did not prove execution at the requested speed')
+    local actual=V.outcome(c)
+    j.replayOutcome=actual
+    for _,key in ipairs({'result','rank','life','kills','leaks'}) do
+      assert(actual[key]==v.expected[key],'native recheck result differs: '..key)
+    end
+    return true
+  end
+end
+DTNEXT_CLIENT_SOLVER_REPLAY=V
+return V

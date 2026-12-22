@@ -10,10 +10,9 @@ use clap::Parser;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-mod comparison;
+include!("cli_reports.rs");
 mod planner;
 mod proof_cover;
-mod roster_sample;
 
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
@@ -93,7 +92,11 @@ struct Args {
     ])]
     verify_optimal_proof: Option<PathBuf>,
     /// 从上次报告重放可行班表作为搜索起点，不采信报告的最优标记或上界。
-    #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
+    #[arg(
+        long,
+        requires = "prove_optimal",
+        conflicts_with = "verify_optimal_proof"
+    )]
     proof_witness: Option<PathBuf>,
     /// Independently rule out a better schedule within this exact root prefix.
     #[arg(long, value_delimiter = ',', requires = "prove_optimal",
@@ -117,10 +120,18 @@ struct Args {
     #[arg(long, requires = "proof_witness")]
     resume_exploration: bool,
     /// 追加保存或读取待查前沿；即使尚无可行班表也可续查，不提供证明。
-    #[arg(long, requires = "prove_optimal", conflicts_with = "resume_exploration")]
+    #[arg(
+        long,
+        requires = "prove_optimal",
+        conflicts_with = "resume_exploration"
+    )]
     proof_exploration_journal: Option<PathBuf>,
     /// 仅试跑另一份报告里的决策，按当前配置重新算收益，不继承其分数或证明。
-    #[arg(long, requires = "prove_optimal", conflicts_with = "verify_optimal_proof")]
+    #[arg(
+        long,
+        requires = "prove_optimal",
+        conflicts_with = "verify_optimal_proof"
+    )]
     proof_policy_candidate: Option<PathBuf>,
     /// 重放见证后试换末班（槽位:座号）或双班的首班（1/槽位:座号），只改善可行下界。
     #[arg(long, requires = "prove_optimal", conflicts_with_all = ["proof_unpruned", "verify_optimal_proof", "resume_exploration", "proof_exploration_journal", "proof_root_cell", "proof_root_range", "proof_root_cover", "proof_root_cells"])]
@@ -286,17 +297,25 @@ fn parse_root_range(raw: &str) -> std::result::Result<[usize; 2], String> {
     let (left, right) = raw.split_once(':').ok_or("expected LO:HI (HI exclusive)")?;
     let lo = left.parse::<usize>().map_err(|_| "invalid lower digit")?;
     let hi = right.parse::<usize>().map_err(|_| "invalid upper digit")?;
-    if lo >= hi { return Err("root cell range requires LO < HI".into()); }
+    if lo >= hi {
+        return Err("root cell range requires LO < HI".into());
+    }
     Ok([lo, hi])
 }
 
 fn main_inner() -> Result<()> {
     let args = Args::parse();
     if args.sample_all_operators {
-        let dir = args.package.as_deref().context("sample requires --package")?;
+        let dir = args
+            .package
+            .as_deref()
+            .context("sample requires --package")?;
         let package = Package::open(dir)?;
         dtnext_rules_base::mood::validate_raw_mood_scale(&package)?;
-        serde_json::to_writer(std::io::stdout().lock(), &roster_sample::fixture(&package, args.sample_phase_cap.map(usize::from))?)?;
+        serde_json::to_writer(
+            std::io::stdout().lock(),
+            &roster_sample::fixture(&package, args.sample_phase_cap.map(usize::from))?,
+        )?;
         println!();
         return Ok(());
     }
@@ -328,33 +347,50 @@ fn main_inner() -> Result<()> {
         .map(read_proof)
         .transpose()?;
     let seed = args.proof_witness.as_deref().map(read_proof).transpose()?;
-    let candidate = args.proof_policy_candidate.as_deref().map(read_proof).transpose()?;
+    let candidate = args
+        .proof_policy_candidate
+        .as_deref()
+        .map(read_proof)
+        .transpose()?;
     let live = args.save.as_deref() == Some(Path::new("-"));
     let mut source = None;
     let user = if live {
         ensure!(
-            !args.prove_optimal && !verifying && args.compare.is_empty()
-                && !args.check_tree && !args.check_quality && args.check_seat.is_none(),
+            !args.prove_optimal
+                && !verifying
+                && args.compare.is_empty()
+                && !args.check_tree
+                && !args.check_quality
+                && args.check_seat.is_none(),
             "在线快照只用于日常排班"
         );
         use base64::{engine::general_purpose::STANDARD, Engine};
         const LIMIT: u64 = 8 * 1024 * 1024;
         const WIRE_LIMIT: u64 = 260 * 1024;
         let mut wire = Vec::new();
-        std::io::stdin().lock().take(WIRE_LIMIT + 1).read_to_end(&mut wire)?;
+        std::io::stdin()
+            .lock()
+            .take(WIRE_LIMIT + 1)
+            .read_to_end(&mut wire)?;
         ensure!(wire.len() as u64 <= WIRE_LIMIT, "基建投影超过传输限制");
-        let envelope: serde_json::Value = dtnext_json::from_slice(&wire).context("无法读取基建快照")?;
+        let envelope: serde_json::Value =
+            dtnext_json::from_slice(&wire).context("无法读取基建快照")?;
         ensure!(envelope["encoding"] == "gzip+base64", "基建投影编码不匹配");
         let expected = envelope["bytes"].as_u64().context("缺少基建投影长度")?;
         ensure!((1..=LIMIT).contains(&expected), "基建投影过大");
         let packed = STANDARD.decode(envelope["payload"].as_str().context("缺少基建投影")?)?;
         let mut data = Vec::new();
-        flate2::read::GzDecoder::new(packed.as_slice()).take(expected + 1).read_to_end(&mut data)?;
+        flate2::read::GzDecoder::new(packed.as_slice())
+            .take(expected + 1)
+            .read_to_end(&mut data)?;
         ensure!(data.len() as u64 == expected, "基建快照不完整");
-        let mut view: serde_json::Value = dtnext_json::from_slice(&data).context("无法读取基建投影")?;
+        let mut view: serde_json::Value =
+            dtnext_json::from_slice(&data).context("无法读取基建投影")?;
         ensure!(
-            view["schema"] == 1 && view["stateVersion"].is_u64()
-                && view["contentHash"].is_string() && view["user"]["status"]["uid"] == "1"
+            view["schema"] == 1
+                && view["stateVersion"].is_u64()
+                && view["contentHash"].is_string()
+                && view["user"]["status"]["uid"] == "1"
                 && view["user"]["building"]["roomSlots"].is_object(),
             "基建投影与当前存档不符，请刷新后重试"
         );
@@ -373,10 +409,16 @@ fn main_inner() -> Result<()> {
     let package = Package::open(dir).with_context(|| format!("open {}", dir.display()))?;
     dtnext_rules_base::mood::validate_raw_mood_scale(&package)?;
     if let Some((hash, _)) = &source {
-        ensure!(hash.as_str() == Some(package.content_hash.as_str()), "本机服务与所选资源版本不一致，请切换到正在使用的资源");
+        ensure!(
+            hash.as_str() == Some(package.content_hash.as_str()),
+            "本机服务与所选资源版本不一致，请切换到正在使用的资源"
+        );
     }
     let mut resumed = None;
-    let input_hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes.as_slice()));
+    let input_hash = format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(bytes.as_slice())
+    );
     let mut report = if args.compare.is_empty() {
         let mut options = match &verification {
             Some(report) => report.configuration.clone(),
@@ -384,10 +426,20 @@ fn main_inner() -> Result<()> {
         };
         args.apply_overrides(&mut options);
         if let Some(path) = args.resume_day.as_deref() {
-            resumed = Some(planner::resume::prepare(path, &input_hash, &state, &package, &mut options)?);
+            resumed = Some(planner::resume::prepare(
+                path,
+                &input_hash,
+                &state,
+                &package,
+                &mut options,
+            )?);
         }
-        anyhow::ensure!(!args.proof_trade_first || args.proof_root_cover.is_some() || args.proof_root_cells.is_some(),
-            "--proof-trade-first requires a cursorVersion:5 --proof-root-cover or --proof-root-cells manifest");
+        anyhow::ensure!(
+            !args.proof_trade_first
+                || args.proof_root_cover.is_some()
+                || args.proof_root_cells.is_some(),
+            "--proof-trade-first requires a cursorVersion:5 --proof-root-cover or --proof-root-cells manifest"
+        );
         let check = if args.prove_optimal || verifying {
             planner::Check::Proof(proof::Request {
                 limit: args.proof_budget.unwrap_or(20_000),
@@ -401,9 +453,12 @@ fn main_inner() -> Result<()> {
                 journal: args.proof_exploration_journal.clone(),
                 candidate,
                 refine_seed_seats: args.proof_refine_seed_seat,
-                root_cell: (!args.proof_root_cell.is_empty() || args.proof_root_range.is_some()).then(|| proof::RootCell {
-                    prefix: args.proof_root_cell, next_digit: args.proof_root_range, tail: None,
-                }),
+                root_cell: (!args.proof_root_cell.is_empty() || args.proof_root_range.is_some())
+                    .then(|| proof::RootCell {
+                        prefix: args.proof_root_cell,
+                        next_digit: args.proof_root_range,
+                        tail: None,
+                    }),
                 preparation: None,
             })
         } else if let Some(seat) = args.check_seat {
@@ -423,13 +478,17 @@ fn main_inner() -> Result<()> {
                 proof_cover::scan(path, &state, &package, options, request)?
             }
             (None, None, check) => match planner::solve(
-                resumed.as_ref().map(|(copy, _)| copy).unwrap_or(&state), &package, options, true, check
+                resumed.as_ref().map(|(copy, _)| copy).unwrap_or(&state),
+                &package,
+                options,
+                true,
+                check,
             ) {
                 Ok(result) => result.details.expect("requested a full plan"),
                 Err(error) => match error.downcast::<proof::EmptyCell>() {
                     Ok(cell) => cell.report(),
                     Err(other) => return Err(other),
-                }
+                },
             },
             _ => unreachable!("clap requires --prove-optimal for --proof-root-cover"),
         }

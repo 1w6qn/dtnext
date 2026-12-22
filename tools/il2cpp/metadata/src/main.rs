@@ -1,11 +1,9 @@
 mod compare;
-mod coverage;
-mod diagnostics;
+include!("inspection.rs");
 mod export;
 mod members;
 mod relations;
 mod session;
-mod stats;
 mod values;
 
 use anyhow::{bail, Context, Result};

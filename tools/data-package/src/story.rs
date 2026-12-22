@@ -1,7 +1,207 @@
 //! 只读本机安装的 AVG 文本，不启动客户端。
 
 mod catalogue;
-mod rift_orders;
+mod rift_orders {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use anyhow::{Context, Result, bail, ensure};
+    use serde_json::{Value, json};
+
+    fn directive(line: &str) -> Result<(&str, BTreeMap<&str, &str>)> {
+        let inner = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+            .context("AVG control must fit on one bracketed line")?;
+        let Some((op, rest)) = inner.split_once('(') else {
+            return Ok((inner.trim(), BTreeMap::new()));
+        };
+        let mut rest = rest
+            .strip_suffix(')')
+            .context("AVG control has malformed parentheses")?
+            .trim();
+        let mut args = BTreeMap::new();
+        while !rest.is_empty() {
+            let (name, value) = rest
+                .split_once('=')
+                .context("AVG directive argument requires =")?;
+            let name = name.trim();
+            let quoted = value
+                .trim_start()
+                .strip_prefix('"')
+                .context("AVG directive argument is not quoted")?;
+            let mut escaped = false;
+            let close = quoted
+                .char_indices()
+                .find_map(|(i, c)| {
+                    if escaped {
+                        escaped = false;
+                        None
+                    } else if c == '\\' {
+                        escaped = true;
+                        None
+                    } else {
+                        (c == '"').then_some(i)
+                    }
+                })
+                .context("unterminated AVG directive argument")?;
+            let value = &quoted[..close];
+            ensure!(
+                args.insert(name, value).is_none(),
+                "duplicate AVG argument {name}"
+            );
+            let tail = quoted[close + 1..].trim();
+            if tail.is_empty() {
+                break;
+            }
+            rest = tail
+                .strip_prefix(',')
+                .context("AVG directive argument separator is invalid")?
+                .trim();
+            ensure!(!rest.is_empty(), "trailing comma in AVG directive");
+        }
+        Ok((op.trim(), args))
+    }
+
+    fn token(s: &str) -> bool {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'#'))
+    }
+
+    pub(super) fn projection(script_id: &str, source: &str) -> Result<Value> {
+        ensure!(token(script_id), "invalid native AVG script ID");
+        let mut topic = None;
+        let mut parent = BTreeMap::new();
+        let mut predicates = BTreeMap::new();
+        let mut conditions = BTreeMap::new();
+        let mut current = None;
+        let mut terminal = BTreeMap::new();
+        let mut root_seen = false;
+        for line in source.trim_start_matches('\u{feff}').lines().map(str::trim) {
+            if !line.starts_with('[') || line.starts_with("[//") {
+                continue;
+            }
+            let (op, args) = directive(line)?;
+            let str_arg = |key| {
+                args.get(key)
+                    .copied()
+                    .filter(|v| token(v))
+                    .with_context(|| format!("missing or invalid {op}.{key}"))
+            };
+            match op {
+                "header" => {
+                    ensure!(
+                        topic.replace(str_arg("actId")?).is_none(),
+                        "multiple AVG headers"
+                    );
+                }
+                "decision" => {
+                    let choices: Vec<_> = args
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            key.strip_prefix("value")
+                                .filter(|suffix| {
+                                    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+                                })
+                                .map(|_| *value)
+                        })
+                        .collect();
+                    ensure!(!choices.is_empty(), "AVG decision has no native values");
+                    if current.is_none() {
+                        ensure!(!root_seen, "multiple root decisions in the same AVG");
+                        root_seen = true;
+                    }
+                    for choice in choices {
+                        ensure!(
+                            token(choice) && parent.insert(choice, current).is_none(),
+                            "duplicate or invalid AVG decision value {choice}"
+                        );
+                    }
+                }
+                "predicate" => {
+                    let selected = str_arg("references")?;
+                    ensure!(
+                        parent.contains_key(selected),
+                        "AVG predicate references an unknown decision"
+                    );
+                    ensure!(
+                        predicates
+                            .insert(selected, args.get("visibleCondition").copied())
+                            .is_none(),
+                        "duplicate AVG predicate {selected}"
+                    );
+                    current = Some(selected);
+                }
+                "condition" => {
+                    ensure!(
+                        str_arg("key")? == "checkriftordered",
+                        "unsupported AVG condition"
+                    );
+                    ensure!(
+                        conditions.insert(str_arg("references")?, ()).is_none(),
+                        "duplicate AVG condition"
+                    );
+                }
+                "orderrift" => {
+                    let branch = current.context("AVG order has no decision predicate")?;
+                    ensure!(
+                        terminal.insert(branch, str_arg("riftId")?).is_none(),
+                        "multiple AVG orders in the same branch"
+                    );
+                }
+                "end" => {
+                    ensure!(args.is_empty(), "AVG end has unexpected arguments");
+                    current = None;
+                }
+                _ => bail!("unsupported AVG control: {op}"),
+            }
+        }
+        let topic = topic.context("AVG requires a native actId")?;
+        ensure!(
+            root_seen && !terminal.is_empty() && terminal.len() <= 64,
+            "empty or oversized AVG order graph"
+        );
+        let mut output = Vec::new();
+        let mut cases = BTreeSet::new();
+        for (leaf, rift) in terminal {
+            ensure!(
+                !parent.values().any(|branch| *branch == Some(leaf)),
+                "AVG order must terminate its branch"
+            );
+            let mut path = vec![];
+            let mut cursor = Some(leaf);
+            let mut when_reserved = None;
+            while let Some(step) = cursor {
+                ensure!(
+                    path.len() < 16 && !path.contains(&step),
+                    "cyclic or oversized AVG order path"
+                );
+                path.push(step);
+                if let Some(c) = predicates.get(step).copied().flatten() {
+                    let (name, requires) =
+                        c.strip_prefix('!').map_or((c, true), |name| (name, false));
+                    ensure!(conditions.contains_key(name), "unknown AVG condition {c}");
+                    ensure!(
+                        when_reserved.is_none_or(|v| v == requires),
+                        "conflicting AVG conditions"
+                    );
+                    when_reserved = Some(requires);
+                }
+                cursor = parent.get(step).copied().flatten();
+            }
+            path.reverse();
+            let when_reserved =
+                when_reserved.context("AVG order is not gated by reservation state")?;
+            ensure!(
+                cases.insert((when_reserved, path.clone())),
+                "duplicate complete AVG path"
+            );
+            output.push(json!({"whenReserved":when_reserved,"path":path,"rift":rift}));
+        }
+        Ok(json!({(script_id):{"topic":topic,"orders":output}}))
+    }
+}
 use dtnext_data::resources::sha256;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,6 +226,9 @@ pub(crate) enum Command {
     List {
         #[arg(long)]
         game_dir: PathBuf,
+        /// 匹配安装原包时才读取剧情标题和分类。
+        #[arg(long, value_name = "DIR")]
+        package: Option<PathBuf>,
         /// 按剧情 ID、章节名、标题或关卡编号筛选。
         #[arg(long)]
         search: Option<String>,
@@ -34,6 +237,9 @@ pub(crate) enum Command {
     Read {
         #[arg(long)]
         game_dir: PathBuf,
+        /// 匹配安装原包时才读取剧情标题和分类。
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["plain", "rift_revisits"])]
+        package: Option<PathBuf>,
         #[arg(long)]
         id: String,
         /// list 返回的可选资源包定位信息。
@@ -135,8 +341,8 @@ impl Inventory {
         let manifest = paths.active_manifest()?;
         let prefer_hot = manifest.hot;
         let (manifest_bytes, hot_manifest) = if prefer_hot {
-            let bytes = read_local(root, &manifest.path, MAX_MANIFEST)
-                .context("无法读取热更新资源清单")?;
+            let bytes =
+                read_local(root, &manifest.path, MAX_MANIFEST).context("无法读取热更新资源清单")?;
             let list: Manifest =
                 dtnext_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
             (bytes, Some(list))
@@ -454,7 +660,11 @@ fn print_json(value: &serde_json::Value) -> Result<()> {
 
 pub(crate) fn run(command: Command) -> Result<()> {
     match command {
-        Command::List { game_dir, search } => {
+        Command::List {
+            game_dir,
+            package,
+            search,
+        } => {
             let inventory = Inventory::open(&game_dir)?;
             let query = search.unwrap_or_default().trim().to_ascii_lowercase();
             let mut stories = BTreeMap::new();
@@ -467,43 +677,64 @@ pub(crate) fn run(command: Command) -> Result<()> {
                             if review.observe(&mut asset) {
                                 continue;
                             }
-                            let Some((id, text)) = story_text(asset) else { continue };
-                            stories.entry((id, sha256(text.as_bytes()))).or_insert_with(|| {
-                                (name, text.len(), header_title(&text).map(str::to_owned))
-                            });
+                            let Some((id, text)) = story_text(asset) else {
+                                continue;
+                            };
+                            stories
+                                .entry((id, sha256(text.as_bytes())))
+                                .or_insert_with(|| {
+                                    (name, text.len(), header_title(&text).map(str::to_owned))
+                                });
                         }
                     }
                     Err(_) => unreadable_bundles += 1,
                 }
             }
             inventory.verify_manifest()?;
-            let entries = review.entries();
+            let entries = review.entries(package.as_deref())?;
             let mut counts = BTreeMap::new();
             for (id, _) in stories.keys() {
                 *counts.entry(id.to_ascii_lowercase()).or_insert(0) += 1;
             }
-            let stories: Vec<_> = stories.into_iter().filter_map(|((id, hash), (bundle, bytes, header))| {
-                let key = id.to_ascii_lowercase();
-                let duplicates = counts[&key] > 1;
-                let entry = if duplicates { None } else { entries.get(&key).and_then(Option::as_ref) };
-                let mut title = entry.and_then(|row| row.title.clone()).or(header).unwrap_or_else(|| id.clone());
-                if duplicates {
-                    title.push_str(&format!(" · {}", &hash[..8]));
-                }
-                let category = entry.and_then(|row| row.category);
-                (key.contains(&query) || title.to_ascii_lowercase().contains(&query)
-                    || category.is_some_and(|label| label.contains(&query)))
+            let stories: Vec<_> = stories
+                .into_iter()
+                .filter_map(|((id, hash), (bundle, bytes, header))| {
+                    let key = id.to_ascii_lowercase();
+                    let duplicates = counts[&key] > 1;
+                    let entry = if duplicates {
+                        None
+                    } else {
+                        entries.get(&key).and_then(Option::as_ref)
+                    };
+                    let mut title = entry
+                        .and_then(|row| row.title.clone())
+                        .or(header)
+                        .unwrap_or_else(|| id.clone());
+                    if duplicates {
+                        title.push_str(&format!(" · {}", &hash[..8]));
+                    }
+                    let category = entry.and_then(|row| row.category);
+                    (key.contains(&query)
+                        || title.to_ascii_lowercase().contains(&query)
+                        || category.is_some_and(|label| label.contains(&query)))
                     .then_some(Story {
-                        id, title, sha256: hash, category, category_source: category.map(|_| "storyReview"),
-                        bundle, bytes,
+                        id,
+                        title,
+                        sha256: hash,
+                        category,
+                        category_source: category.map(|_| "storyReview"),
+                        bundle,
+                        bytes,
                     })
-            }).collect();
+                })
+                .collect();
             print_json(
                 &json!({"versionId":inventory.version_id,"stories":stories,"sourceId":inventory.source_id(),"missingBundles":inventory.missing_bundles,"unreadableBundles":unreadable_bundles}),
             )
         }
         Command::Read {
             game_dir,
+            package,
             id,
             bundle,
             sha256: expected,
@@ -516,7 +747,10 @@ pub(crate) fn run(command: Command) -> Result<()> {
             ensure!(valid_id(id), "剧情 ID 格式不合法，请从列表选择");
             let inventory = Inventory::open(&game_dir)?;
             if let Some(expected) = &source_id {
-                ensure!(*expected == inventory.source_id(), "游戏资源已变化，请刷新剧情目录");
+                ensure!(
+                    *expected == inventory.source_id(),
+                    "游戏资源已变化，请刷新剧情目录"
+                );
             }
             if let Some(name) = bundle.as_ref() {
                 ensure!(
@@ -524,7 +758,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     "剧情资源包未安装或已更新，请重新读取目录"
                 );
             }
-            let lookup_review = !plain && !rift_revisits && (source_id.is_none() || bundle.is_none());
+            let lookup_review = package.is_some();
             let mut matches = BTreeMap::new();
             let mut named_versions = BTreeSet::new();
             let mut review = catalogue::Review::default();
@@ -544,12 +778,18 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     {
                         continue;
                     }
-                    let Some((name, source)) = story_text(asset) else { continue };
+                    let Some((name, source)) = story_text(asset) else {
+                        continue;
+                    };
                     let hash = sha256(source.as_bytes());
                     if lookup_review {
                         named_versions.insert((name.clone(), hash.clone()));
                     }
-                    if selected && expected.as_ref().is_none_or(|wanted| wanted.eq_ignore_ascii_case(&hash)) {
+                    if selected
+                        && expected
+                            .as_ref()
+                            .is_none_or(|wanted| wanted.eq_ignore_ascii_case(&hash))
+                    {
                         matches.entry((name, hash)).or_insert(source);
                     }
                 }
@@ -587,14 +827,19 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 }
                 Ok(())
             } else {
-                let entries = review.entries();
+                let entries = review.entries(package.as_deref())?;
                 let entry = if named_versions.len() == 1 {
-                    entries.get(&name.to_ascii_lowercase()).and_then(Option::as_ref)
+                    entries
+                        .get(&name.to_ascii_lowercase())
+                        .and_then(Option::as_ref)
                 } else {
                     None
                 };
                 let category = entry.and_then(|row| row.category);
-                let title = entry.and_then(|row| row.title.as_deref()).or_else(|| header_title(source)).unwrap_or(&name);
+                let title = entry
+                    .and_then(|row| row.title.as_deref())
+                    .or_else(|| header_title(source))
+                    .unwrap_or(&name);
                 let current_source = source_id.unwrap_or_else(|| inventory.source_id());
                 print_json(
                     &json!({"id":name,"title":title,"sha256":hash,"sourceId":current_source,"category":category,"categorySource":category.map(|_| "storyReview"),"text":view,"raw":raw,"versionId":inventory.version_id}),

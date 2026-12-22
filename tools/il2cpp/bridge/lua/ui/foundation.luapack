@@ -1,0 +1,316 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/ui/widgets.lua
+-- Shared UGUI widgets and terminal style tokens. Unity types are resolved only when used.
+local function bind(M)
+  local function color(r, g, b, a)
+    return CS.UnityEngine.Color(r, g, b, a or 1)
+  end
+
+  local function alive(object)
+    if object == nil then return false end
+    local ok, value = pcall(function() return CS.UnityEngine.Object.op_Implicit(object) end)
+    if ok then return value == true end
+    ok, value = pcall(function() return not CS.UnityEngine.Object.op_Equality(object, nil) end)
+    if ok then return value == true end
+    -- 未导出 Unity 运算符时，name 仍会访问原生对象并拒绝已销毁的包装。
+    ok, value = pcall(function() return object.name ~= nil end)
+    return ok and value == true
+  end
+
+  local function make_go(name, parent)
+    local go = CS.UnityEngine.GameObject(name)
+    local ok, rect = pcall(function()
+      local result = go:AddComponent(typeof(CS.UnityEngine.RectTransform))
+      if parent ~= nil then
+        go.transform:SetParent(parent, false)
+        if parent.gameObject.layer~=nil then go.layer=parent.gameObject.layer end
+      end
+      return result
+    end)
+    if not ok then
+      pcall(function() go:SetActive(false) end)
+      pcall(function() CS.UnityEngine.Object.Destroy(go) end)
+      error(rect, 0)
+    end
+    return go, rect
+  end
+
+  local function place(rect, ax, ay, px, py, w, h, pivotx, pivoty)
+    local anchor = CS.UnityEngine.Vector2(ax, ay)
+    rect.anchorMin = anchor
+    rect.anchorMax = anchor
+    rect.pivot = CS.UnityEngine.Vector2(pivotx or 0, pivoty or 1)
+    rect.anchoredPosition = CS.UnityEngine.Vector2(px, py)
+    rect.sizeDelta = CS.UnityEngine.Vector2(w, h)
+  end
+
+  local function make_image(name, parent, ax, ay, px, py, w, h, tint)
+    local go, rect = make_go(name, parent)
+    place(rect, ax, ay, px, py, w, h)
+    local image = go:AddComponent(typeof(CS.UnityEngine.UI.Image))
+    image.color = tint
+    image.raycastTarget = false
+    return image, rect
+  end
+
+  local function make_text(name, parent, ax, ay, px, py, w, h, size, tint, align, font)
+    local go, rect = make_go(name, parent)
+    place(rect, ax, ay, px, py, w, h)
+    local text = go:AddComponent(typeof(CS.UnityEngine.UI.Text))
+    text.font = font or M.font
+    text.fontSize = size
+    text.color = tint
+    text.supportRichText = true
+    text.alignment = align or CS.UnityEngine.TextAnchor.UpperLeft
+    text.horizontalOverflow = CS.UnityEngine.HorizontalWrapMode.Wrap
+    text.verticalOverflow = CS.UnityEngine.VerticalWrapMode.Overflow
+    text.lineSpacing = 1.18
+    text.raycastTarget = false
+    text.text = ""
+    return text, rect
+  end
+
+  local function clock()
+    local ok, value=pcall(function() return CS.UnityEngine.Time.realtimeSinceStartup end)
+    return ok and value or M.tick/30
+  end
+  local function text(target,value)
+    value=tostring(value or '')
+    if target.text~=value then target.text=value; M.textWrites=M.textWrites+1 end
+  end
+  local function active(target,value)
+    local show=not not value
+    if target.activeSelf~=show then target:SetActive(show) end
+  end
+  local PALETTE={bg={.061,.078,.098,.965},header={.035,.048,.067,.99},sidebar={.073,.091,.115,.99},
+    surface={.105,.138,.168,.96},terminal={.042,.061,.082,.95},control={.166,.216,.26,1},tab={.11,.14,.175,1},
+    selection={.16,.23,.28,1},line={.18,.24,.29,1},edge={.30,.41,.47,1},white={.98,.99,1,1},
+    text={.88,.92,.95,1},muted={.64,.72,.78,1},dim={.50,.585,.65,1},black={.04,.055,.07,1},
+    paper={.88,.92,.94,1},ink={.13,.285,.35,1},ember={1,.58,.20,1},mint={.31,.93,.82,1},
+    yellow={1,.815,.24,1},blue={.36,.81,1,1},blueFill={.08,.35,.49,1},blueEdge={.42,.85,1,1},
+    red={1,.46,.41,1},clear={0,0,0,0}}
+  local function tint(token)
+    local c=PALETTE[token]; return color(c[1],c[2],c[3],c[4])
+  end
+  local STYLES={normal={'control','text','edge'},primary={'blueFill','white','blueEdge'},light={'white','black','yellow'},
+    off={'tab','muted','clear'},warn={'yellow','black','black'},tab={'tab','text','clear'},tabOn={'selection','white','yellow'},
+    nav={'clear','text','clear'},navOn={'paper','black','clear'},
+    relay={'surface','white','clear'},recent={'selection','white','mint'},focus={'control','white','ember'},
+    core={'paper','black','ember'},coreOn={'white','black','mint'}}
+  local function restyle(b,style)
+    if b.style==style then return end
+    local s=STYLES[style]; b.style=style
+    b.image.color=tint(s[1]); b.label.color=tint(s[2]); b.edge.color=tint(s[3])
+  end
+  local function box(name,x,y,w,h,token)
+    return make_image(name,M.panel.transform,0,1,x,-y,w,h,tint(token))
+  end
+  local function terminal(name,x,y,w,h,accent)
+    local image=box(name,x,y,w,h,'terminal')
+    make_image(name..'Mark',image.gameObject.transform,0,1,0,0,w,2,tint(accent or 'yellow'))
+    return image
+  end
+  local function label(name,x,y,w,h,size,token,align,font)
+    return make_text(name,M.panel.transform,0,1,x,-y,w,h,size,tint(token),align,font)
+  end
+  local function button(name,x,y,w,h,caption,callback,opts)
+    opts=opts or {}
+    local image,rect=box(name,x,y,w,h,'control')
+    local edge=make_image(name..'Edge',image.gameObject.transform,0,0,0,2,w,2,tint('edge'))
+    local pad=opts.pad or 12
+    local labelText=make_text(name..'Label',image.gameObject.transform,0,1,pad,0,w-2*pad,h,opts.size or 16,tint('text'),
+      opts.align or CS.UnityEngine.TextAnchor.MiddleCenter,opts.font)
+    text(labelText,caption)
+    local result={rect=rect,image=image,label=labelText,edge=edge,go=image.gameObject,callback=callback}
+    restyle(result,opts.style or 'normal')
+    M.controls[#M.controls+1]=result; return result
+  end
+  return {color=color,alive=alive,make_go=make_go,place=place,make_image=make_image,make_text=make_text,clock=clock,text=text,active=active,tint=tint,restyle=restyle,box=box,terminal=terminal,label=label,button=button}
+end
+DTNEXT_UI_WIDGETS=bind
+
+-- dtnext-module lua/ui/pages.lua
+-- Pages declare their navigation, owned widgets and render hook without owning the host canvas.
+local P={}
+P.__index=P
+
+function P.new(state,alive)
+  return setmetatable({state=state,alive=alive,order={},byId={},navEntries={}},P)
+end
+
+function P:register(id,page)
+  assert(type(id)=='string' and id:match('^[a-z][a-z0-9%-]*$') and not self.byId[id],'invalid or duplicate UI page')
+  assert(type(page)=='table','page descriptor must be a table')
+  self.order[#self.order+1]=id
+  self.byId[id]=page
+  self.navEntries[id]={id=id}
+end
+
+function P:resetSelection()
+  for _,id in ipairs(self.order) do
+    local page=self.byId[id]
+    if page.reset then page.reset() end
+  end
+end
+
+function P:get(id)
+  return self.byId[id]
+end
+
+function P:fillNavigation(entries)
+  for _,id in ipairs(self.order) do
+    local page=self.byId[id]
+    if page.name and (not page.available or page.available()) then
+      local entry=self.navEntries[id]
+      entry.name=page.name
+      entries[id]=entry
+    end
+  end
+end
+
+function P:active(id)
+  local page=self.byId[id]
+  if not page then return false end
+  if page.active then return page.active()==true end
+  return page.full==true
+end
+
+function P:build(...)
+  for _,id in ipairs(self.order) do
+    local page=self.byId[id]
+    if page.build then page.build(...) end
+  end
+end
+
+function P:built()
+  for _,id in ipairs(self.order) do
+    local page=self.byId[id]
+    if page.built and not page.built() then return false end
+    for _,key in ipairs(page.fields or {}) do
+      local widget=self.state[key]
+      -- Buttons are Lua wrappers; Unity liveness applies to their GameObject.
+      if type(widget)=='table' and widget.go then widget=widget.go end
+      if not self.alive(widget) then return false end
+    end
+    for _,key in ipairs(page.buttons or {}) do
+      local buttons=self.state[key]
+      if not buttons or next(buttons)==nil then return false end
+      for _,button in pairs(buttons) do
+        if not self.alive(button.go) then return false end
+      end
+    end
+  end
+  return true
+end
+
+function P:clear()
+  for _,id in ipairs(self.order) do
+    local page=self.byId[id]
+    for _,key in ipairs(page.fields or {}) do self.state[key]=nil end
+    for _,key in ipairs(page.buttons or {}) do self.state[key]=nil end
+  end
+end
+
+function P:paint(selected,cfg,plugins)
+  for _,id in ipairs(self.order) do
+    local page=self.byId[id]
+    if page.paint then page.paint(id==selected and self:active(id),cfg,id==selected,plugins) end
+  end
+end
+
+DTNEXT_UI_PAGES=P
+
+-- dtnext-module lua/ui/window.lua
+-- PC window geometry only; do not overwrite the game's saved graphics settings.
+local W={}
+W.settings={
+  {type='action',key='smaller',label='缩小窗口（保持当前比例）',button='−15%'},
+  {type='action',key='larger',label='放大窗口（保持当前比例）',button='+15%'},
+  {type='action',key='fit',label='适应屏幕（保持当前比例）',button='适应'},
+  {type='action',key='custom',label='应用剪贴板宽高，例如 1280x720',button='应用'},
+  {type='action',key='restore',label='恢复本次启动调整前的窗口大小',button='恢复'},
+}
+local function dimension(v)
+  return type(v)=='number' and v>=1 and v<=32768 and v%1==0 and v or nil
+end
+local function desktop(U)
+  local ok,res=pcall(function() return U.Screen.currentResolution end)
+  local w,h=ok and res and dimension(res.width),ok and res and dimension(res.height)
+  if w and h then return w,h end
+  local d=U.Display and U.Display.main
+  return d and dimension(d.systemWidth),d and dimension(d.systemHeight)
+end
+local function status(w,h)
+  return string.format('%d × %d',w,h)
+end
+function W.update(state,now)
+  local p=state.pending
+  if not p then return false end
+  local screen=CS.UnityEngine.Screen
+  if screen.fullScreen==false and screen.width==p.w and screen.height==p.h then
+    state.message='已调整为 '..status(p.w,p.h)
+    state.pending=nil
+    if p.restore then state.original=nil end
+    return true
+  end
+  if now>=p.deadline or screen.fullScreen==true then
+    state.message='游戏未确认请求的窗口大小；没有重试'
+    state.pending=nil
+    return true
+  end
+  return false
+end
+function W.status(state)
+  local screen=CS.UnityEngine.Screen
+  if screen.fullScreen==true then return '全屏模式。请在游戏设置中切换到窗口模式。' end
+  local w,h=dimension(screen.width),dimension(screen.height)
+  if not w or not h then return '等待游戏窗口就绪' end
+  if state.pending then return '当前 '..status(w,h)..'，正在调整到 '..status(state.pending.w,state.pending.h) end
+  return '当前窗口 '..status(w,h)
+end
+function W.action(state,key,now)
+  local U=CS.UnityEngine
+  local screen=U.Screen
+  W.update(state,now)
+  if state.pending then return nil,'请等待上一次窗口调整完成' end
+  if screen.fullScreen~=false then return nil,'请先在游戏设置中切换到窗口模式' end
+  local w,h=dimension(screen.width),dimension(screen.height)
+  if not w or not h then return nil,'无法读取当前窗口宽高' end
+  local dw,dh=desktop(U)
+  if not dw or not dh then return nil,'无法确认显示器大小，未调整窗口' end
+  local maxW,maxH=dw-64,dh-96
+  local minW,minH=640,360
+  local x,y
+  if key=='custom' then
+    local clip=U.GUIUtility.systemCopyBuffer
+    if type(clip)=='string' and #clip<=64 then
+      local a,b=clip:gsub('×','x'):match('^%s*(%d+)%s*[xX]%s*(%d+)%s*$')
+      x,y=dimension(tonumber(a)),dimension(tonumber(b))
+    end
+    if not x or not y then return nil,'请先复制宽x高，例如 1280x720' end
+  elseif key=='restore' then
+    if not state.original then return nil,'本次还未调整过窗口' end
+    x,y=state.original.w,state.original.h
+    maxW,maxH=dw,dh; minW,minH=1,1
+  elseif key=='smaller' or key=='larger' or key=='fit' then
+    local requested=key=='smaller' and .85 or key=='larger' and 1.15 or math.huge
+    local low,high=math.max(minW/w,minH/h),math.min(maxW/w,maxH/h)
+    if low>high then return nil,'当前宽高比无法放进显示器，请输入自定义宽高' end
+    local factor=math.max(low,math.min(high,requested))
+    x,y=math.floor(w*factor+.5),math.floor(h*factor+.5)
+  else return nil,'未知窗口操作' end
+  if x<minW or y<minH or x>maxW or y>maxH then
+    return nil,'目标窗口超出可用范围（'..status(minW,minH)..' 至 '..status(maxW,maxH)..'）'
+  end
+  if key=='smaller' and (x>w or y>h) then return nil,'当前窗口已达到最小范围' end
+  if key=='larger' and (x<w or y<h) then return nil,'当前窗口已接近显示器边界，请使用适应屏幕' end
+  if x==w and y==h then return '窗口已是 '..status(w,h) end
+  -- The stock Unity operation is deferred until the frame finishes.
+  screen.SetResolution(x,y,false)
+  state.original=state.original or {w=w,h=h}
+  state.pending={w=x,h=y,deadline=now+4,restore=key=='restore'}
+  state.message='正在调整到 '..status(x,y)
+  return state.message
+end
+DTNEXT_UI_WINDOW=W

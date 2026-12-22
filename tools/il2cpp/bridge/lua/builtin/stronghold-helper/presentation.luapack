@@ -1,0 +1,308 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/stronghold-helper/lua/stronghold_dashboard.lua
+-- Plain dashboard text, kept separate from native UI construction.
+local D={waveRowsPerPage=7}
+local function num(value,format) return type(value)=='number' and string.format(format or '%.0f',value) or '—' end
+local function label(value,limit)
+  value=tostring(value or '—'):gsub('[%c]',' ')
+  -- Truncate on UTF-8 boundaries; the native Text also has bounded wrapping.
+  local out,at={},1
+  for _=1,limit or 22 do
+    if at>#value then return table.concat(out) end
+    local b=value:byte(at); local size=b<128 and 1 or (b<224 and 2 or (b<240 and 3 or 4))
+    out[#out+1]=value:sub(at,at+size-1); at=at+size
+  end
+  return table.concat(out)..(at<=#value and '…' or '')
+end
+local sides={ally='我方',enemy='敌方',uncertain='假设敏感',timeout='超时未分胜负',mutual='同归于尽'}
+function D.format(view)
+  if not view or not view.available then
+    return '卫戍协议辅助\n'..label(view and view.reason or '等待只读快照',42)..
+      '\n\n进入自己的卫戍棋盘后启用。\n仅在交战中估算当前存活单位。',
+      '预测边界\n简化普攻消耗战，不是原生战斗回放。\n不提供未经校准的胜率。\n不会自动操作、花费资源或修改随机数。',
+      view and view.reason or '等待卫戍协议场景'
+  end
+  local snapshot=view.snapshot or {}; local economy=snapshot.economy or {}; local round=snapshot.roundStatus or {}
+  local left={'回合 '..num(snapshot.round)..'  ·  '..label(snapshot.activityId,24),
+    '生命 '..num(economy.hp)..'  ·  金币 '..num(economy.coins)..'  ·  商店 Lv.'..num(economy.shopLevel),
+    '部署上限 '..num(economy.deploymentLimit)..'  ·  已漏 '..num(round.escaped)..'  ·  扣血 '..num(round.lostHp),
+    '回合剩余敌人 '..num(round.remaining)..' / '..num(round.total),''}
+  local counts={ally=0,enemy=0}; local shown=0
+  for _,unit in ipairs(snapshot.units or {}) do counts[unit.side]=(counts[unit.side] or 0)+1 end
+  left[#left+1]='当前存活  我方 '..counts.ally..' / 敌方 '..counts.enemy
+  for _,unit in ipairs(snapshot.units or {}) do
+    if shown<6 then
+      left[#left+1]=(unit.side=='ally' and '友 ' or '敌 ')..label(unit.name,12)..'  HP '..num(unit.hp)
+      shown=shown+1
+    end
+  end
+  if #(snapshot.units or {})>shown then left[#left+1]='其余单位请复制快照查看' end
+  local p=view.prediction or {}; local right={'当前交战结果估算（低可信度）'}
+  if view.stale then right[#right+1]='快照已过期，请刷新后查看估算。'
+  elseif not p.available then right[#right+1]=label(p.reason or '当前无法估算',38)
+  else
+    right[#right+1]=p.winner=='ally' and '各假设均偏向我方清除当前敌方'
+      or (p.winner=='enemy' and '各假设均偏向敌方清除当前我方' or (sides[p.winner] or '无法判断'))
+    local names={physical='未知全物理',arts='未知全法术',baseline='已知类型',unfavorable='我方不利假设',favorable='我方有利假设'}
+    for _,scenario in ipairs(p.scenarios or {}) do
+      right[#right+1]=(names[scenario.id] or label(scenario.name,10))..'：'..
+        (sides[scenario.winner] or '未完成')..' '..num(scenario.elapsedSeconds,'%.1f')..'s'
+    end
+  end
+  right[#right+1]=''; right[#right+1]='只估算已生成单位的普攻消耗。'
+  right[#right+1]='未识别攻击 '..num(snapshot.unknownAttackCount)..' 个，分物／法假设。'
+  right[#right+1]='技能倍率、技能释放、羁绊触发未覆盖。'
+  right[#right+1]='不模拟位移、射程、阻挡、漏怪及后续波次。'
+  right[#right+1]='不能据此断言卫戍回合的实际胜负。'
+  local status='只读快照 '..num(view.ageSeconds,'%.1f')..' 秒前  ·  '..(snapshot.playing and '交战中' or '非交战阶段')
+  if view.stale then status=status..'  ·  快照已过期，请刷新' end
+  return table.concat(left,'\n'),table.concat(right,'\n'),status
+end
+
+function D.formatWaves(view,selectedRound,selectedPage)
+  local waves=view and view.waves
+  if not waves or not waves.available or view.stale or not waves.rounds or #waves.rounds==0 then
+    local reason=view and view.stale and '清单已过期，请刷新。'
+      or (waves and waves.reason) or (view and view.reason) or '等待本局敌波清单'
+    return '出怪预览\n'..reason,'本地卫戍协议\n进入棋盘后读取本局已生成的敌波清单。',reason
+  end
+  local rounds=waves.rounds
+  local index=1
+  while index<#rounds and rounds[index].round<(selectedRound or waves.currentRound) do index=index+1 end
+  local wave=rounds[index]
+  local left={'普通回合出怪  ·  当前回合 '..num(waves.currentRound)}
+  local start=math.max(1,math.min(index-4,#rounds-8))
+  for i=start,math.min(start+8,#rounds) do
+    local row=rounds[i]
+    left[#left+1]=(i==index and '▶  ' or '     ')..'第 '..num(row.round)..' 回合   '..num(row.total)..' 个敌人'..(row.relation=='current' and '  当前' or '  后续')
+  end
+
+  local totals,groups={},{}
+  for _,action in ipairs(wave.actions) do
+    local group=totals[action.enemyKey]
+    if not group then
+      group={key=action.enemyKey,name=action.name,count=0}
+      totals[action.enemyKey]=group; groups[#groups+1]=group
+    end
+    group.count=group.count+action.count
+  end
+  table.sort(groups,function(a,b)
+    if a.count~=b.count then return a.count>b.count end
+    return a.key<b.key
+  end)
+  local pageCount=math.max(1,math.ceil(#groups/D.waveRowsPerPage))
+  local page=math.max(1,math.min(selectedPage or 1,pageCount))
+  local rows={}
+  for i=(page-1)*D.waveRowsPerPage+1,math.min(page*D.waveRowsPerPage,#groups) do
+    rows[#rows+1]=groups[i]
+  end
+  return table.concat(left,'\n'),'第 '..num(wave.round)..' 回合  ·  '..num(wave.total)..' 个敌人',
+    '本局已生成清单  ·  '..num(view.ageSeconds,'%.1f')..' 秒前',
+    rounds[index-1] and rounds[index-1].round,rounds[index+1] and rounds[index+1].round,
+    {round=wave.round,rows=rows,page=page,pageCount=pageCount}
+end
+function D.formatTeammates(view,selectedSeat)
+  if not view or not view.players then
+    return '队友状态\n'..label(view and view.reason or '等待队友监控',32),
+      '只读监控\n仅使用客户端已同步的队友状态。','队友监控'
+  end
+  local index=1
+  for i,p in ipairs(view.players) do if p.seat==selectedSeat then index=i; break end end
+  local p=view.players[index]
+  local left={'队友 '..num(p.seat)..'  ·  第 '..num(view.round)..' 回合',
+    (p.connection or '连接状态未知')..'  /  '..(p.state or '进度未知'),
+    '生命 '..num(p.hp)..'  /  商店等级 '..num(p.shopLevel)}
+  if p.board then
+    left[#left+1]='棋子 '..num(p.board.count)..'  /  已装装备 '..num(p.board.equipped)
+    left[#left+1]='生效盟约 '..num(p.board.bonds)
+  else
+    left[#left+1]='整备详情：请在游戏中观战该队友。'
+  end
+  local t=p.totals
+  left[#left+1]='已观察到的变化'
+  left[#left+1]='准备 '..num(t.ready or 0)..'  /  商店等级 +'..num(t.level or 0)..'  /  连接 '..num(t.connection or 0)
+  left[#left+1]='新增 '..num(t.added or 0)..'  /  移除 '..num(t.removed or 0)
+  left[#left+1]='位置／朝向 '..num(t.moved or 0)..'  /  装备 '..num(t.gear or 0)
+  local right={'最近的状态变化'}
+  for _,event in ipairs(p.events) do
+    right[#right+1]='R'..num(event.round)..'  '..event.label..(event.count>1 and ' ×'..num(event.count) or '')
+  end
+  if #right==1 then right[#right+1]='未观察到变化。' end
+  local nextSeat=#view.players>1 and view.players[index%#view.players+1].seat or nil
+  return table.concat(left,'\n'),table.concat(right,'\n'),
+    '只统计本页打开后观察到的变化，不等同于完整操作日志。',nextSeat
+end
+
+DTNEXT_STRONGHOLD_DASHBOARD=D
+return D
+
+-- dtnext-module lua/builtin/stronghold-helper/lua/ui_stronghold.lua
+local Context=assert(DTNEXT_CONTEXT)
+function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
+  local box,label,button,text,active=U.box,U.label,U.button,U.text,U.active
+  local manager=C.manager
+  local dashboard=DTNEXT_STRONGHOLD_DASHBOARD
+  local rows,pageControls={},{}
+  local waveRound,wavePage
+  local peerSeat,nextPeer,refreshPeers
+  function M:ResetStrongholdView()
+    self.strongholdWaves=nil; self.strongholdTeammates=nil; self.strongholdSettings=nil
+    self.strongholdWaveRound=nil; self.strongholdPreviousRound=nil; self.strongholdNextRound=nil
+    waveRound,wavePage=nil,nil
+    peerSeat,nextPeer,refreshPeers=nil,nil,nil
+  end
+  local function enemyName(key)
+    local ok,name=pcall(function() return CS.Torappu.EnemyDB.instance:GetEnemyName(key) end)
+    if ok and type(name)=='string' and name~='' then return name:gsub('[%c]',' ') end
+  end
+  local function enemyIcon(key)
+    local ok,sprite=pcall(function() return CS.Torappu.DataConvertUtil.LoadEnemyIcon(key) end)
+    if ok and U.alive(sprite) then return sprite end
+  end
+  local function paintRows(detail)
+    for i,row in ipairs(rows) do
+      local enemy=detail and detail.rows[i]
+      local key=enemy and enemy.key
+      if row.key~=key then
+        row.key=key
+        row.icon.sprite=key and enemyIcon(key) or nil
+        row.icon.enabled=row.icon.sprite~=nil
+        row.fallbackName=key and not enemy.name and enemyName(key) or nil
+      end
+      if enemy then
+        text(row.name,enemy.name or row.fallbackName or key)
+        text(row.count,'×'..enemy.count)
+      end
+      active(row.go,enemy~=nil)
+    end
+    local paged=detail and detail.pageCount>1
+    active(pageControls.caption.gameObject,paged)
+    active(pageControls.previous.go,paged and detail.page>1)
+    active(pageControls.next.go,paged and detail.page<detail.pageCount)
+    if paged then text(pageControls.caption,detail.page..' / '..detail.pageCount) end
+  end
+  pages:register('stronghold-helper',{
+    fields={'strongholdBox','strongholdLeft','strongholdRight'}, buttons={'strongholdButtons','strongholdWaveButtons','strongholdEnemyRows','strongholdEnemyPageButtons','strongholdTeammateButtons'},
+    active=function() return not M.strongholdSettings end,
+    build=function(X,CW,W,A)
+      M.strongholdBox=box('StrongholdBox',X,250,CW,270,'terminal')
+      M.strongholdLeft=label('StrongholdRoster',X+12,258,CW/2-20,254,14,'text')
+      M.strongholdRight=label('StrongholdForecast',X+CW/2+4,258,CW/2-16,254,14,'text')
+      M.strongholdLeft.supportRichText=false; M.strongholdRight.supportRichText=false
+      local rx,rw=X+CW/2+4,CW/2-16
+      M.strongholdEnemyRows=rows
+      for i=1,dashboard.waveRowsPerPage do
+        local y=282+(i-1)*27
+        local plate=box('StrongholdEnemyRow'..i,rx,y,rw,25,i%2==0 and 'surface' or 'terminal')
+        local parent=plate.gameObject.transform
+        local icon=U.make_image('EnemyPortrait',parent,0,1,2,-1,24,24,U.tint('white'))
+        icon.preserveAspect=true
+        local align=CS.UnityEngine.TextAnchor
+        local _,mask=U.make_go('EnemyNameClip',parent)
+        U.place(mask,0,1,31,0,rw-81,25)
+        mask.gameObject:AddComponent(typeof(CS.UnityEngine.UI.RectMask2D))
+        local name=U.make_text('EnemyName',mask,0,1,0,0,rw-81,25,14,U.tint('text'),align.MiddleLeft)
+        name.supportRichText=false
+        name.horizontalOverflow=CS.UnityEngine.HorizontalWrapMode.Overflow
+        local count=U.make_text('EnemyCount',parent,0,1,rw-48,0,44,25,14,U.tint('yellow'),align.MiddleRight)
+        rows[i]={go=plate.gameObject,icon=icon,name=name,count=count}
+      end
+      pageControls.caption=label('StrongholdEnemyPage',rx+68,480,rw-136,28,13,'muted',CS.UnityEngine.TextAnchor.MiddleCenter)
+      pageControls.previous=button('StrongholdEnemyPagePrev',rx,480,64,28,'前一页',function()
+        wavePage=math.max(1,(wavePage or 1)-1); M.dirty=true; M.nextRefresh=0
+      end,{size=13,pad=4})
+      pageControls.next=button('StrongholdEnemyPageNext',rx+rw-64,480,64,28,'后一页',function()
+        wavePage=(wavePage or 1)+1; M.dirty=true; M.nextRefresh=0
+      end,{size=13,pad=4})
+      M.strongholdEnemyPageButtons={pageControls.previous,pageControls.next}
+      M.strongholdButtons={}
+      local strongholdWidth=CW/5
+      for i,spec in ipairs({{'predict','刷新看板'},{'copy','复制看板数据'},{'waves','出怪预览'},{'teammates','队友监控'},{'settings','插件设置'}}) do
+        local key=spec[1]
+        M.strongholdButtons[key]=button('Stronghold-'..key,X+(i-1)*strongholdWidth,532,strongholdWidth-8,38,spec[2],function()
+          if key=='settings' then M.strongholdSettings=not M.strongholdSettings; M.optionPage=0
+          elseif key=='teammates' then M.strongholdTeammates=true; peerSeat,nextPeer,refreshPeers=nil,nil,true
+          elseif key=='waves' then M.strongholdWaves=true; M.strongholdWaveRound=nil; waveRound,wavePage=nil,nil
+          elseif manager() then manager():Action('stronghold-helper',key) end
+          M.dirty=true; M.nextRefresh=0
+        end,{size=15})
+      end
+      M.strongholdTeammateButtons={}
+      local peerWidth=CW/3
+      for i,spec in ipairs({{'back','返回交战估算'},{'next','切换队友'},{'refresh','刷新队友数据'}}) do
+        local key=spec[1]
+        M.strongholdTeammateButtons[key]=button('Stronghold-Teammates-'..key,X+(i-1)*peerWidth,532,peerWidth-8,38,spec[2],function()
+          if key=='back' then M.strongholdTeammates=false
+          elseif key=='next' then peerSeat=nextPeer
+          else refreshPeers=true end
+          M.dirty=true; M.nextRefresh=0
+        end,{size=15})
+      end
+      M.strongholdWaveButtons={}
+      local waveWidth=CW/5
+      for i,spec in ipairs({{'back','返回交战估算'},{'previous','上一回合'},{'next','下一回合'},
+        {'predict','刷新清单'},{'copy','复制看板数据'}}) do
+        local key=spec[1]
+        M.strongholdWaveButtons[key]=button('Stronghold-Waves-'..key,X+(i-1)*waveWidth,532,waveWidth-8,38,spec[2],function()
+          if key=='back' then M.strongholdWaves=false
+          elseif key=='previous' then M.strongholdWaveRound=M.strongholdPreviousRound
+          elseif key=='next' then M.strongholdWaveRound=M.strongholdNextRound
+          elseif manager() then manager():Action('stronghold-helper',key) end
+          M.dirty=true; M.nextRefresh=0
+        end,{size=15})
+      end
+    end,
+    paint=function(show,cfg,selected)
+      active(M.strongholdBox.gameObject,show)
+      active(M.strongholdLeft.gameObject,show); active(M.strongholdRight.gameObject,show)
+      local strongholdWaves=show and M.strongholdWaves==true
+      local teammates=show and M.strongholdTeammates==true
+      for key,b in pairs(M.strongholdButtons) do
+        active(b.go,(show and not strongholdWaves and not teammates) or (selected and key=='settings' and M.strongholdSettings==true))
+      end
+      text(M.strongholdButtons.settings.label,M.strongholdSettings and '返回辅助看板' or '插件设置')
+      local detail
+      if show then
+        local helper=Context.plugin('stronghold-helper')
+        local ok,view=pcall(function()
+          if not helper then return {reason='等待卫戍协议辅助加载'} end
+          if teammates then
+            if not helper.teammates then return {reason='请先更新客户端桥'} end
+            return helper:teammates(refreshPeers)
+          end
+          return helper:view()
+        end)
+        refreshPeers=nil
+        if not ok then view={reason=tostring(view)} end
+        local left,right,status
+        if teammates then
+          left,right,status,nextPeer=dashboard.formatTeammates(view,peerSeat)
+        elseif strongholdWaves then
+          if not (view and not view.stale and view.waves and view.waves.available) then
+            M.strongholdWaveRound=nil; waveRound,wavePage=nil,nil
+          end
+          left,right,status,M.strongholdPreviousRound,M.strongholdNextRound,detail=
+            dashboard.formatWaves(view,M.strongholdWaveRound,wavePage)
+          if detail and waveRound~=detail.round and (wavePage or 1)~=1 then
+            left,right,status,M.strongholdPreviousRound,M.strongholdNextRound,detail=
+              dashboard.formatWaves(view,M.strongholdWaveRound,1)
+          end
+          waveRound,wavePage=detail and detail.round,detail and detail.page
+        else
+          left,right,status=dashboard.format(view)
+        end
+        text(M.strongholdLeft,left); text(M.strongholdRight,right)
+        text(M.detailStatus,status)
+      end
+      paintRows(detail)
+      for key,b in pairs(M.strongholdTeammateButtons) do
+        active(b.go,teammates and (key~='next' or nextPeer~=nil))
+      end
+      for key,b in pairs(M.strongholdWaveButtons) do
+        active(b.go,strongholdWaves and (key~='previous' or M.strongholdPreviousRound~=nil)
+          and (key~='next' or M.strongholdNextRound~=nil))
+      end
+    end,
+  })
+end

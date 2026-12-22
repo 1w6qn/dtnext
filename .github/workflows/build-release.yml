@@ -184,12 +184,14 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           notes=$(cargo +"$RUST_VERSION" xtask release notes --repository "$GH_REPO" --tag "$tag")
-          gh release create "$tag" \
-            "release-assets/dtnext-$tag-windows-x64-desktop.zip" \
-            "release-assets/dtnext-$tag-windows-x64-management.zip" \
-            "release-assets/dtnext-$tag-windows-x64-core.zip" \
-            "release-assets/dtnext-$tag-windows-x64-gpui.zip" \
-            "release-assets/dtnext-$tag-linux-x64.tar.gz" \
-            release-assets/SHA256SUMS.txt \
+          sums=release-assets/SHA256SUMS.txt
+          files=()
+          while read -r digest file extra; do
+            [[ "$digest" =~ ^[0-9a-f]{64}$ && "$file" =~ ^dtnext-[A-Za-z0-9._-]+[.](zip|tar[.]gz)$ ]]
+            [[ "$file" == "dtnext-$tag-"* && -z "$extra" && -f "release-assets/$file" ]]
+            files+=("release-assets/$file")
+          done < "$sums"
+          test "${#files[@]}" -gt 0
+          gh release create "$tag" "${files[@]}" "$sums" \
             --repo "$GH_REPO" --verify-tag --notes "$notes" --generate-notes --draft --title "DoctorateNext $tag"
           gh release edit "$tag" --repo "$GH_REPO" --draft=false

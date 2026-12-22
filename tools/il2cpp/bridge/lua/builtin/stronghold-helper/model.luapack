@@ -1,0 +1,584 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/stronghold-helper/lua/stronghold_source.lua
+local Context=assert(DTNEXT_CONTEXT)
+-- Read the existing AutoChess scene only. No singleton creation, hooks or game requests.
+local B=DTNEXT_BATTLE
+local S={}
+local function get(o,k) return B.get(o,k) end
+local function fail(message) error(message,0) end
+local function number(value,label,optional)
+  local n=B.number(value)
+  if n and n==n and math.abs(n)<math.huge then return n end
+  if not optional then fail('无法读取'..label) end
+end
+local function text(value,fallback)
+  if type(value)~='string' or value=='' then return fallback end
+  value=value:gsub('[%c]',' ')
+  local stop=160
+  while #value>stop and value:byte(stop+1)>=128 and value:byte(stop+1)<192 do stop=stop-1 end
+  return value:sub(1,stop)
+end
+local function staticExisting(class)
+  -- Generic singleton getters are not always exported on the xLua class wrapper.
+  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),26)
+  local kind=typeof(class)
+  for _=1,8 do
+    if not kind then break end
+    local property=kind:GetProperty('instanceOrNull',flags)
+    if property and property:GetGetMethod(true).IsStatic then return property:GetValue(nil,nil) end
+    kind=kind.BaseType
+  end
+  fail('当前版本未提供只读 instanceOrNull 入口')
+end
+local function each(list,limit,fn)
+  local count=number(get(list,'Count') or get(list,'Length') or get(list,'count'),'单位列表长度')
+  if count%1~=0 or count<0 or count>limit then fail('单位列表超过安全上限') end
+  for index=0,count-1 do
+    local item=list[index]
+    if item==nil then fail('单位列表有空洞，未生成不完整预测') end
+    fn(item)
+  end
+end
+local function optionalNumber(object,key) return number(get(object,key),key,true) end
+local function attackType(unit)
+  -- Read the concrete ability's protected property through reflection. Do not
+  -- call the abstract base getter or install hotfixes/private-access wrappers.
+  local ok,value=pcall(function()
+    local ability=get(unit,'attack') or get(unit,'combat')
+    if not ability then return nil end
+    -- Heal/RangedHeal are not AbstractBasicAttack subclasses.
+    if typeof(CS.Torappu.Battle.Abilities.Heal):IsAssignableFrom(ability:GetType()) then return 'heal' end
+    local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+    local kind=ability:GetType()
+    for _=1,12 do
+      if not kind then break end
+      local property=kind:GetProperty('damageType',flags)
+      if property then return property:GetValue(ability,nil) end
+      kind=kind.BaseType
+    end
+  end)
+  if not ok or value==nil then return 'unknown' end
+  if value=='heal' then return 'heal' end
+  local enum=CS.Torappu.Battle.DamageType
+  local code=B.enum(value)
+  for _,pair in ipairs({{'PHYSICAL','physical'},{'MAGICAL','arts'},{'PURE','true'},{'HEAL','heal'},{'ELEMENT','element'},{'NONE','none'}}) do
+    local native=B.enum(get(enum,pair[1]))
+    if native~=nil and native==code then return pair[2] end
+  end
+  return 'unknown'
+end
+function S.context()
+  local controller=B.context()
+  if not controller or get(controller,'isAutoChessMode')~=true then return nil,'等待卫戍协议场景' end
+  local center=staticExisting(CS.Torappu.Battle.DataCenter.AutoChessDataCenter)
+  if not center then return nil,'等待卫戍协议数据中心' end
+  local phase=staticExisting(CS.Torappu.Battle.AutoChess.AutoChessGameStatus)
+  return {controller=controller,center=center,phase=phase}
+end
+
+function S.localSession()
+  return Context.syncedService()~=nil
+end
+
+-- The Stronghold controller persists between rounds. Use the actual native
+-- round and viewed seat, not controller identity or the generic battle timer.
+function S.ownBattleRound(c)
+  if get(c,'isAutoChessMode')~=true
+    or get(c,'isFinished')~=false then return end
+  local ok,view=pcall(function()
+    if Context.localSession() then return S.context() end
+  end)
+  if not ok or not view or view.controller~=c then return end
+  local center=view.center
+  local own=optionalNumber(center,'selfPlayerIndex')
+  local round=optionalNumber(center,'currentRound')
+  if not own or own<0 or own%1~=0 or own~=optionalNumber(center,'playerViewIndex')
+    or not round or round<1 or round%1~=0
+    or get(center,'inObMode')~=false or get(center,'isMultiPlayerHelp')~=false
+    or get(view.phase,'inSelfBattleState')~=true
+    or get(get(center,'battleStatus'),'battleFinished')~=false then return end
+  return round,own
+end
+
+-- Resolve ordinary/boss rounds using the native mode's actual turn table.
+-- Round numbers and enemy types alone cannot distinguish a boss round.
+local function ordinaryTurns(center)
+  local dictionary=get(get(center,'gameData'),'turnInfoDataDict')
+  local mode=get(center,'modeId')
+  if not dictionary or type(mode)~='string' or mode=='' then return nil end
+  local modes=dictionary:GetEnumerator()
+  local function find()
+    while modes:MoveNext() do
+      local row=modes.Current
+      if row.Key==mode then return row.Value end
+    end
+  end
+  local ok,turns=pcall(find)
+  pcall(function() modes:Dispose() end)
+  if not ok or not turns then return nil end
+  local result={}
+  local entries=turns:GetEnumerator()
+  local readable=pcall(function()
+    while entries:MoveNext() do
+      local pair=entries.Current
+      local key=B.number(pair.Key)
+      local boss=get(pair.Value,'isBossTurn')
+      if key and key>=1 and key<=64 and type(boss)=='boolean' then result[key]=not boss end
+    end
+  end)
+  pcall(function() entries:Dispose() end)
+  if readable and next(result) then return result end
+end
+
+function S.enemyWaves(context)
+  if not S.localSession() then return {available=false,reason='出怪预览仅在本地服务会话开放'} end
+  local center=context.center
+  local round=optionalNumber(center,'currentRound')
+  if not round or round<1 or round%1~=0 then return {available=false,reason='等待卫戍回合初始化'} end
+  local own=optionalNumber(center,'selfPlayerIndex')
+  local viewed=optionalNumber(center,'playerViewIndex')
+  if get(center,'inObMode') or not own or own<1 or viewed~=own then
+    return {available=false,reason='仅预览本地玩家的普通回合'}
+  end
+  local ordinary=ordinaryTurns(center)
+  if not ordinary then return {available=false,reason='等待原生回合类型数据'} end
+  local manager=staticExisting(CS.Torappu.Battle.AutoChess.AutoChessGameManager)
+  local levels=get(manager,'levelEnemyManager')
+  local plan=get(levels,'allRoundEnemyData')
+  if get(manager,'dataCenter')~=center or not plan then
+    return {available=false,reason='等待本局敌波清单'}
+  end
+
+  local rounds,seen=B.array(),{}
+  local handbook=get(get(CS.Torappu.EnemyHandBookDB,'data'),'enemyData')
+  local names={}
+  local function enemyName(key)
+    if names[key]==nil then
+      local ok,found,info=pcall(function()
+        if not handbook then return false end
+        return handbook:TryGetValue(key)
+      end)
+      names[key]=ok and found and text(get(info,'name')) or false
+    end
+    return names[key] or nil
+  end
+  local iterator=plan:GetEnumerator()
+  local ok,err=pcall(function()
+    local roundCount,actionCount=0,0
+    while iterator:MoveNext() do
+      roundCount=roundCount+1
+      local pair=iterator.Current
+      local index=number(get(pair,'Key'),'敌波回合')
+      if roundCount>64 or index%1~=0 or index<1 or seen[index] then fail('敌波回合清单无效') end
+      seen[index]=true
+      if index>=round and ordinary[index]==true then
+        local wave={round=index,relation=index==round and 'current' or 'upcoming',total=0,actions=B.array()}
+        each(get(pair,'Value'),1024,function(row)
+          local enemyKey=get(row,'enemyKey')
+          local count=number(get(row,'count'),'敌人数')
+          local enemyType=number(get(row,'enemyType'),'敌人类型')
+          local actionIndex=number(get(row,'actionIndex'),'出怪动作编号')
+          actionCount=actionCount+1
+          if type(enemyKey)~='string' or enemyKey=='' or #enemyKey>128 or enemyKey:find('[%c]')
+            or count%1~=0 or count<1 or wave.total+count>1024 or actionCount>1024
+            or enemyType%1~=0 or enemyType<0 or actionIndex%1~=0 or actionIndex<0
+            or optionalNumber(row,'round')~=index then fail('敌波条目缺失或超出范围') end
+          wave.total=wave.total+count
+          wave.actions[#wave.actions+1]={enemyKey=enemyKey,count=count,enemyType=enemyType,
+            actionIndex=actionIndex,name=enemyName(enemyKey)}
+        end)
+        if #wave.actions>0 then rounds[#rounds+1]=wave end
+      end
+    end
+  end)
+  pcall(function() iterator:Dispose() end)
+  if not ok then error(err,0) end
+  if #rounds==0 then return {available=false,reason='当前及后续普通回合暂无已生成的敌波'} end
+  table.sort(rounds,function(a,b) return a.round<b.round end)
+  return {available=true,source='client-round-enemy-plan',scope='ordinary-rounds',currentRound=round,playerViewIndex=viewed,rounds=rounds}
+end
+
+function S.capture(context)
+  local c,center=context.controller,context.center
+  local result={available=true,schema='dtnext-stronghold-snapshot/v1',readOnly=true,
+    capturedAt=B.clock(),activityId=text(get(center,'actId')),modeId=text(get(center,'modeId')),
+    round=optionalNumber(center,'currentRound'),units=B.array(),warnings=B.array(),
+    spectating=get(center,'inObMode'),
+    helping=get(center,'isMultiPlayerHelp'),selfBattle=get(context.phase,'inSelfBattleState'),
+    bossRound=get(center,'inBossRound'),playing=get(c,'isPlaying'),finished=get(c,'isFinished')}
+  result.time,result.frame=B.time(c)
+  local player=get(center,'selfPlayerData')
+  if player then
+    result.economy={hp=optionalNumber(player,'hp'),coins=optionalNumber(player,'shopCoin'),
+      shopLevel=optionalNumber(player,'shopLevel'),deploymentLimit=optionalNumber(player,'maxDeploymentCnt')}
+  end
+  local status=get(center,'battleStatus')
+  result.roundStatus={total=optionalNumber(status,'enemyCntInTotal'),remaining=optionalNumber(status,'curEnemyCnt'),
+    escaped=optionalNumber(status,'enemyEscapedDisplay'),lostHp=optionalNumber(status,'lostHpDisplay'),
+    finished=get(status,'battleFinished')}
+  if result.playing~=true or result.finished~=false or result.roundStatus.finished~=false then
+    result.forecastBlocked='仅在进行中的交战阶段估算，准备与结算阶段只显示信息'
+  elseif result.helping~=false or result.spectating~=false or result.bossRound~=false
+    or result.selfBattle~=true then
+    result.forecastBlocked='协战、观战、首领回合或模式状态不明，当前模型不作结果判断'
+  end
+  local ownIndex=optionalNumber(center,'selfPlayerIndex')
+  local viewIndex=optionalNumber(center,'playerViewIndex')
+  result.playerViewIndex=viewIndex
+  if ownIndex==nil or viewIndex~=ownIndex then result.forecastBlocked='当前不是自己的棋盘视角' end
+  if result.forecastBlocked then return result end
+  local side=get(c,'playerSide')
+  local ally=B.enum(get(CS.Torappu.Battle.SideType,'ALLY'))
+  local enemy=B.enum(get(CS.Torappu.Battle.SideType,'ENEMY'))
+  if side==nil or ally==nil or enemy==nil or ally==enemy then fail('无法核实棋盘与阵营枚举') end
+  local units=get(get(c,'unitManager'),'allUnits')
+  local seen,foreign,unknownSide,unknownAttack={},0,0,0
+  each(units,2048,function(unit)
+    if get(unit,'isAlive')~=true then return end
+    if get(unit,'playerSide')~=side then foreign=foreign+1; return end
+    local power=B.enum(get(unit,'side'))
+    if power~=ally and power~=enemy then unknownSide=unknownSide+1; return end
+    if #result.units>=64 then fail('当前存活单位超过 64，未截断阵容预测') end
+    local uid=number(get(unit,'instanceUid'),'单位标识')
+    if uid%1~=0 or uid<0 or seen[uid] then fail('单位标识无效或重复') end
+    seen[uid]=true
+    local data=get(unit,'data')
+    local speed=number(get(unit,'attackSpeed'),'攻击速度')
+    local base=number(get(unit,'baseAttackTime'),'基础攻击间隔')
+    if speed<=0 or base<=0 then fail('当前单位攻击间隔不可用于模型') end
+    local point=get(unit,'footMapPosition')
+    local x,y=optionalNumber(point,'x'),optionalNumber(point,'y')
+    if not x or not y then x,y=nil,nil end
+    local damage=attackType(unit)
+    if damage=='element' then result.forecastBlocked='存在元素伤害单位，当前模型不支持' end
+    if damage=='unknown' then unknownAttack=unknownAttack+1 end
+    result.units[#result.units+1]={id=tostring(uid),name=text(get(data,'nameCn')) or text(get(data,'name'))
+        or text(get(data,'charId')) or text(get(data,'id')) or ('单位 '..tostring(uid)),
+      side=power==ally and 'ally' or 'enemy',hp=number(get(unit,'hp'),'生命值'),
+      maxHp=number(get(unit,'maxHp'),'最大生命值'),atk=damage=='none' and 0 or number(get(unit,'atk'),'攻击力'),
+      def=number(get(unit,'def'),'防御力'),resistance=number(get(unit,'magicResistance'),'法术抗性'),
+      interval=base*100/speed,damageType=(damage=='none' or damage=='element') and 'unknown' or damage,x=x,y=y}
+  end)
+  table.sort(result.units,function(a,b) return a.id<b.id end)
+  if foreign>0 then result.forecastBlocked='存在其他棋盘存活单位，无法核实当前交战的完整归属' end
+  if unknownSide>0 then result.forecastBlocked='存在中立或复合阵营单位，当前模型不支持' end
+  result.unknownAttackCount=unknownAttack
+  if unknownAttack>0 then result.warnings[#result.warnings+1]='部分伤害类型尚未核实，分别按未知攻击全物理／全法术估算；其中可能含治疗单位' end
+  result.warnings[#result.warnings+1]='只覆盖当前已生成单位；未生成波次、技能、羁绊触发、位移、射程、阻挡与漏怪均未模拟'
+  return result
+end
+DTNEXT_STRONGHOLD_SOURCE=S
+return S
+
+-- dtnext-module lua/builtin/stronghold-helper/lua/stronghold_predictor.lua
+-- Read-only, deterministic basic-attack approximation. This is neither the
+-- official native battle model nor a calibrated probability of winning.
+local M={}
+local MODEL='basic-attrition-v1'
+local MAX_UNITS,MAX_EVENTS=64,4096
+local MAX_STAT,MAX_COORDINATE=1e12,1e6
+local MIN_INTERVAL,MAX_INTERVAL=0.001,3600
+local EPSILON=1e-9
+local DISCLAIMER='这不是胜率，不能代表实际卫戍协议胜负。'
+local DAMAGE_TYPES={physical=true,arts=true,['true']=true,heal=true,unknown=true}
+
+local function finite(value)
+  return type(value)=='number' and value==value and value~=math.huge and value~=-math.huge
+end
+local function inRange(value,minimum,maximum)
+  return finite(value) and value>=minimum and value<=maximum
+end
+local function plainTable(value)
+  return type(value)=='table' and getmetatable(value)==nil
+end
+local function unitArray(value)
+  if type(value)~='table' then return false end
+  local meta=getmetatable(value)
+  if meta==nil then return true end
+  -- The bridge uses this inert tag when serializing empty JSON arrays.
+  return plainTable(meta) and rawget(meta,'__jsonArray')==true
+    and next(meta)=='__jsonArray' and next(meta,'__jsonArray')==nil
+end
+local function reject(reason)
+  error(reason,0)
+end
+local function stableId(value)
+  if type(value)=='string' and #value>0 and #value<=256 and value:find('%S') then return value end
+  if inRange(value,-9007199254740991,9007199254740991) and value==math.floor(value) then
+    return string.format('%.0f',value==0 and 0 or value)
+  end
+  reject('单位 ID 必须是非空字符串（最多 256 字节）或安全整数')
+end
+local function normalize(snapshot,options)
+  if not plainTable(snapshot) or not unitArray(snapshot.units) then reject('缺少可读取的单位数组') end
+  if options~=nil and not plainTable(options) then reject('预测选项必须是普通表') end
+  local horizon=options and options.horizonSeconds
+  if horizon==nil then horizon=120 end
+  if not inRange(horizon,30,300) or horizon~=math.floor(horizon) then
+    reject('horizonSeconds 必须是 30–300 的整数秒')
+  end
+  -- Iterate keys only to validate the array shape. No iteration order affects
+  -- normalization, arithmetic, target choice, or the resulting scenarios.
+  local count,validShape=0,true
+  for key in next,snapshot.units do
+    count=count+1
+    if count>MAX_UNITS then reject('单位数量超过 64，拒绝截断快照') end
+    if not inRange(key,1,MAX_UNITS) or key~=math.floor(key) then validShape=false end
+  end
+  if not validShape then reject('单位列表必须是连续数组') end
+  if count==0 then reject('单位数组为空') end
+  local units,seen={},{}
+  local sides={ally={count=0,alive=0},enemy={count=0,alive=0}}
+  local unknown=false
+  for index=1,count do
+    local unit=rawget(snapshot.units,index)
+    if not plainTable(unit) then reject('单位列表不连续或单位不可读取') end
+    local id=stableId(unit.id)
+    if seen[id] then reject('单位 ID 重复（字符串与数字 ID 按同一文本识别）') end
+    seen[id]=true
+    if type(unit.name)~='string' or #unit.name==0 or #unit.name>256 or not unit.name:find('%S') then
+      reject('单位名称缺失或超过 256 字节')
+    end
+    if unit.side~='ally' and unit.side~='enemy' then reject('单位 side 必须是 ally 或 enemy') end
+    if not inRange(unit.maxHp,0,MAX_STAT) or unit.maxHp==0
+      or not inRange(unit.hp,0,unit.maxHp) then reject('生命值必须满足 0 ≤ hp ≤ maxHp ≤ 1e12 且 maxHp > 0') end
+    if not inRange(unit.atk,0,MAX_STAT) or not inRange(unit.def,0,MAX_STAT) then
+      reject('攻击力与防御力必须是 0–1e12 的有限数值')
+    end
+    if not inRange(unit.resistance,0,100) then reject('法术抗性必须是 0–100 的百分比') end
+    if not inRange(unit.interval,MIN_INTERVAL,MAX_INTERVAL) then
+      reject('攻击间隔必须是 0.001–3600 的有限秒数')
+    end
+    if type(unit.damageType)~='string' or not DAMAGE_TYPES[unit.damageType] then
+      reject('伤害类型缺失或无效，须为 physical / arts / true / heal / unknown')
+    end
+    if (unit.x==nil)~=(unit.y==nil) then reject('单位坐标 x / y 必须同时提供或同时缺省') end
+    if unit.x~=nil and (not inRange(unit.x,-MAX_COORDINATE,MAX_COORDINATE)
+      or not inRange(unit.y,-MAX_COORDINATE,MAX_COORDINATE)) then
+      reject('单位坐标必须是绝对值不超过 1e6 的有限数值')
+    end
+    units[#units+1]={id=id,name=unit.name,side=unit.side,hp=unit.hp,maxHp=unit.maxHp,
+      atk=unit.atk,def=unit.def,resistance=unit.resistance,interval=unit.interval,
+      damageType=unit.damageType,x=unit.x,y=unit.y}
+    local side=sides[unit.side]
+    side.count=side.count+1
+    if unit.hp>0 then side.alive=side.alive+1 end
+    if unit.damageType=='unknown' then unknown=true end
+  end
+  if sides.ally.count==0 or sides.enemy.count==0 then reject('缺少我方或敌方单位') end
+  if sides.ally.alive==0 or sides.enemy.alive==0 then reject('我方或敌方已全部阵亡，不能作交战预测') end
+  table.sort(units,function(a,b) return a.id<b.id end)
+  return units,horizon,unknown
+end
+local function totals(units)
+  local result={ally={hp=0,maxHp=0,count=0,aliveCount=0,rawDps=0,rawHps=0},
+    enemy={hp=0,maxHp=0,count=0,aliveCount=0,rawDps=0,rawHps=0}}
+  for index=1,#units do
+    local unit=units[index]
+    local side=result[unit.side]
+    side.hp=side.hp+unit.hp
+    side.maxHp=side.maxHp+unit.maxHp
+    side.count=side.count+1
+    if unit.hp>0 then
+      side.aliveCount=side.aliveCount+1
+      if unit.damageType=='heal' then side.rawHps=side.rawHps+unit.atk/unit.interval
+      else side.rawDps=side.rawDps+unit.atk/unit.interval end
+    end
+  end
+  return result
+end
+local function targetOrders(units)
+  local result={}
+  for sourceIndex=1,#units do
+    local source=units[sourceIndex]
+    local healing=source.damageType=='heal'
+    local order={byId={},unpositioned={}}
+    local distances={}
+    for index=1,#units do
+      local target=units[index]
+      if healing and target.side==source.side or not healing and target.side~=source.side then
+        order.byId[#order.byId+1]=index
+        if source.x~=nil then
+          if target.x==nil then order.unpositioned[#order.unpositioned+1]=index
+          else
+            local dx,dy=source.x-target.x,source.y-target.y
+            distances[#distances+1]={index=index,distance=dx*dx+dy*dy}
+          end
+        end
+      end
+    end
+    if source.x~=nil then
+      table.sort(distances,function(a,b)
+        if a.distance~=b.distance then return a.distance<b.distance end
+        return a.index<b.index
+      end)
+      order.byDistance={}
+      for index=1,#distances do order.byDistance[index]=distances[index].index end
+    end
+    result[sourceIndex]=order
+  end
+  return result
+end
+local function chooseTarget(units,order,healing)
+  local candidates=order.byDistance or order.byId
+  if order.byDistance then
+    for index=1,#order.unpositioned do
+      local target=units[order.unpositioned[index]]
+      if target.hp>0 and (not healing or target.hp<target.maxHp) then candidates=order.byId; break end
+    end
+  end
+  for index=1,#candidates do
+    local target=units[candidates[index]]
+    if target.hp>0 and (not healing or target.hp<target.maxHp) then return candidates[index] end
+  end
+end
+local function damage(source,target,unknownType)
+  local kind=source.damageType
+  if kind=='true' then return source.atk end
+  local physical=math.max(source.atk-target.def,source.atk*0.05)
+  local arts=math.max(source.atk*(1-target.resistance/100),source.atk*0.05)
+  if kind=='physical' or kind=='unknown' and unknownType=='physical' then return physical end
+  if kind=='arts' or kind=='unknown' and unknownType=='arts' then return arts end
+  if unknownType=='min' then return math.min(physical,arts) end
+  return math.max(physical,arts)
+end
+local function outcome(units)
+  local ally,enemy=false,false
+  for index=1,#units do
+    local unit=units[index]
+    if unit.hp>0 then
+      if unit.side=='ally' then ally=true else enemy=true end
+    end
+  end
+  if not ally and not enemy then return 'mutual' end
+  if not ally then return 'enemy' end
+  if not enemy then return 'ally' end
+end
+local function simulate(original,horizon,config,orders)
+  local units={}
+  for index=1,#original do
+    local unit=original[index]
+    units[index]={id=unit.id,side=unit.side,hp=unit.hp,maxHp=unit.maxHp,atk=unit.atk,
+      def=unit.def,resistance=unit.resistance,interval=unit.interval,damageType=unit.damageType,
+      x=unit.x,y=unit.y,turn=0}
+  end
+  local result={id=config.id,name=config.name,unknownDamageType=config.unknownDamageType,
+    unknownAlly=config.unknownAlly,unknownEnemy=config.unknownEnemy,
+    allyOutputMultiplier=config.allyOutputMultiplier,enemyOutputMultiplier=config.enemyOutputMultiplier,
+    events=0,truncated=false,elapsedSeconds=0}
+  while true do
+    local winner=outcome(units)
+    if winner then result.winner=winner; break end
+    local nextTime=nil
+    for index=1,#units do
+      local unit=units[index]
+      if unit.hp>0 and unit.atk>0 then
+        local ready=unit.turn*unit.interval
+        if nextTime==nil or ready<nextTime then nextTime=ready end
+      end
+    end
+    if nextTime==nil or nextTime>horizon+EPSILON then
+      result.winner='timeout'; result.elapsedSeconds=horizon; break
+    end
+    local due={}
+    for index=1,#units do
+      local unit=units[index]
+      if unit.hp>0 and unit.atk>0 and unit.turn*unit.interval<=nextTime+EPSILON then due[#due+1]=index end
+    end
+    -- Never partially settle a simultaneous batch just to fit the budget.
+    if result.events+#due>MAX_EVENTS then
+      result.winner='uncertain'; result.truncated=true
+      result.reason='每场景 4096 次单位行动预算不足，未结算下一同时刻事件，也不判断胜者'
+      break
+    end
+    local changes={}
+    for index=1,#units do changes[index]=0 end
+    for index=1,#due do
+      local source=units[due[index]]
+      local healing=source.damageType=='heal'
+      local targetIndex=chooseTarget(units,orders[due[index]],healing)
+      if targetIndex then
+        local multiplier=source.side=='ally' and config.allyOutputMultiplier or config.enemyOutputMultiplier
+        if healing then changes[targetIndex]=changes[targetIndex]+source.atk*multiplier
+        else
+          local unknownType=source.side=='ally' and config.unknownAlly or config.unknownEnemy
+          changes[targetIndex]=changes[targetIndex]-damage(source,units[targetIndex],unknownType)*multiplier
+        end
+      end
+      source.turn=source.turn+1
+    end
+    for index=1,#units do
+      local unit=units[index]
+      unit.hp=math.max(0,math.min(unit.maxHp,unit.hp+changes[index]))
+    end
+    result.events=result.events+#due
+    result.elapsedSeconds=math.min(nextTime,horizon)
+  end
+  result.totals=totals(units)
+  return result
+end
+local function scenarios(unknown)
+  local result={}
+  local function add(id,name,kind,allyType,enemyType,allyOutput,enemyOutput)
+    result[#result+1]={id=id,name=name,unknownDamageType=kind,unknownAlly=allyType,unknownEnemy=enemyType,
+      allyOutputMultiplier=allyOutput,enemyOutputMultiplier=enemyOutput}
+  end
+  if unknown then
+    add('physical','未知伤害全按物理','physical','physical','physical',1,1)
+    add('arts','未知伤害全按法术','arts','arts','arts',1,1)
+  else add('baseline','当前伤害类型基线','none','physical','physical',1,1) end
+  add('unfavorable','我方输出 0.8 / 敌方 1.2（未知类型取不利包络）','envelope','min','max',0.8,1.2)
+  add('favorable','我方输出 1.2 / 敌方 0.8（未知类型取有利包络）','envelope','max','min',1.2,0.8)
+  return result
+end
+local function assumptions(unknown)
+  local result={
+    '非官方原生模型，也未按真实战斗校准胜率；仅观察当前单位快照的简化消耗战方向。'..DISCLAIMER,
+    '各单位初始普攻就绪，之后按固定间隔行动；同一时刻（1e-9 秒容差）先按结算前生命值选目标，再同时结算。',
+    '每次行动在来源及全部候选目标都有坐标时选欧氏距离最近者，否则按稳定 ID；距离相同也按稳定 ID。',
+    '物理伤害为 max(攻击力－防御力, 攻击力×5%)，法术伤害为 max(攻击力×(1－法抗/100), 攻击力×5%)；真实伤害不减免。',
+    '治疗按攻击力恢复同阵营受伤存活单位（包括自身），选择规则同上；与伤害同时叠加，不复活已阵亡单位。',
+    '同刻多个攻击可能集中溢出伤害，不在批次内重新选敌；输出敏感性倍率作用于减伤后的伤害及治疗量。',
+    '不模拟位移、攻击范围、阻挡、技能、SP、召唤、装备或羁绊未来触发、漏怪和未出怪。',
+    '每场景最多处理 4096 次存活且攻击力大于零的单位行动（包括无可治疗目标的行动）；预算不足时整批停算，不推断胜者。',
+    'totals 的 count / maxHp 包含快照中已阵亡单位，aliveCount 单列存活数；rawDps 为存活非治疗单位的未减伤攻击力/间隔之和，rawHps 单列治疗。',
+    '仅在全部场景结果相同时给出该简化结果；输出倍率场景不是概率、统计置信区间或已校准胜率。'
+  }
+  if unknown then result[#result+1]='未知伤害分别运行全物理与全法术基线；不利/有利敏感性场景逐击取物理/法术伤害较低或较高值，构造类型包络。' end
+  return result
+end
+function M.predict(snapshot,options)
+  local ok,result=pcall(function()
+    local units,horizon,unknown=normalize(snapshot,options)
+    local result={available=true,model=MODEL,confidence='low',winner='uncertain',horizonSeconds=horizon,
+      scenarios={},totals=totals(units),assumptions=assumptions(unknown),truncated=false}
+    local configurations=scenarios(unknown)
+    -- No movement is modeled, so candidate orders are shared by every event
+    -- and scenario instead of rebuilding them on each attack.
+    local orders=targetOrders(units)
+    local agreed=nil
+    for index=1,#configurations do
+      local scenario=simulate(units,horizon,configurations[index],orders)
+      result.scenarios[index]=scenario
+      if index==1 then agreed=scenario.winner
+      elseif agreed~=scenario.winner then agreed='uncertain' end
+      if scenario.truncated then result.truncated=true end
+    end
+    result.winner=agreed
+    local directions={ally='各场景均为我方清除当前敌方',enemy='各场景均为敌方清除当前我方',
+      mutual='各场景均为双方同时全部阵亡',timeout='各场景在 '..horizon..' 秒内均未分出胜负',
+      uncertain='场景结果不一致，无法判断交战方向'}
+    if result.truncated then
+      result.winner='uncertain'
+      result.reason='至少一个场景达到事件预算，无法判断交战方向'
+      result.summary='简化交战预测：事件预算不足，无法判断。'..DISCLAIMER
+    else result.summary='简化交战预测：'..directions[result.winner]..'。'..DISCLAIMER end
+    return result
+  end)
+  if ok then return result end
+  return {available=false,model=MODEL,confidence='low',winner='uncertain',reason=tostring(result),
+    summary='简化交战预测不可用：'..tostring(result)..'。'..DISCLAIMER,scenarios={},assumptions=assumptions(false)}
+end
+DTNEXT_STRONGHOLD_PREDICTOR=M
+return M

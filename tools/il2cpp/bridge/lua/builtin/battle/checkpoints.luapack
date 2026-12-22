@@ -1,0 +1,652 @@
+-- DTNext source pack. Each marked section is loaded as its own named Lua chunk.
+
+-- dtnext-module lua/builtin/battle/checkpoints/frame_preview.lua
+-- Session-only thumbnails. Never capture the desktop or write to disk.
+local B=DTNEXT_BATTLE
+local P={}
+local LIMIT_WIDTH,LIMIT_HEIGHT,MAX_PIXELS=480,270,16777216
+function P.destroy(texture)
+  if not texture then return end
+  pcall(function() texture:Release() end)
+  pcall(function() CS.UnityEngine.Object.Destroy(texture) end)
+end
+function P.valid(texture)
+  if not texture then return false end
+  local ok,valid=pcall(function() return texture:IsCreated() end)
+  return ok and valid==true
+end
+local function restore(request)
+  if not request.hidden then return end
+  request.hidden=false
+  pcall(function()
+    if B.alive(request.canvas) and request.canvas.enabled==false then request.canvas.enabled=true end
+  end)
+end
+local function take()
+  local U=CS.UnityEngine
+  local width,height=B.number(U.Screen.width),B.number(U.Screen.height)
+  assert(width and height and width>=16 and height>=16 and width*height<=MAX_PIXELS,'unsupported screen size')
+  local r=math.min(1,LIMIT_WIDTH/width,LIMIT_HEIGHT/height)
+  local w,h=math.max(1,math.floor(width*r)),math.max(1,math.floor(height*r))
+  local previous=U.RenderTexture.active
+  local full,small
+  local ok,err=pcall(function()
+    local format=U.RenderTextureFormat.ARGB32
+    full=assert(U.RenderTexture.GetTemporary(width,height,0,format))
+    small=U.RenderTexture(w,h,0,format)
+    small.filterMode=U.FilterMode.Bilinear
+    assert(small:Create(),'thumbnail allocation failed')
+    U.ScreenCapture.CaptureScreenshotIntoRenderTexture(full)
+    U.Graphics.Blit(full,small)
+  end)
+  pcall(function() U.RenderTexture.active=previous end)
+  if full then pcall(U.RenderTexture.ReleaseTemporary,full) end
+  if not ok then P.destroy(small); error(err,0) end
+  return small,w,h
+end
+function P.cancel(request,reason)
+  if not request or request.done then return end
+  request.done=true
+  restore(request)
+  if request.handle and B.alive(request.ui) then
+    pcall(function() request.ui:StopCoroutine(request.handle) end)
+  end
+  request.point.previewStatus=reason or 'unavailable'
+end
+function P.start(request)
+  local point=request.point
+  point.previewStatus='pending'
+  local function finish()
+    local ok,texture,w,h=pcall(function()
+      assert(request.stillValid(),'the recorded frame is no longer paused')
+      if request.hidden then
+        assert(B.alive(request.canvas) and request.canvas.enabled==false,'overlay changed during capture')
+      end
+      return take()
+    end)
+    restore(request)
+    request.done=true
+    if ok then
+      point.texture,point.previewWidth,point.previewHeight=texture,w,h
+      point.previewStatus='ready'
+    else
+      point.previewStatus='unavailable'
+    end
+  end
+  -- xLua implements IEnumerator through Current / MoveNext. Wait one complete
+  -- frame with our overlay hidden before reading Unity's composed game view.
+  local step=0
+  local iterator={MoveNext=function(self)
+    if request.done then return false end
+    step=step+1
+    if step==1 then self.Current=nil; return true end
+    if step==2 then
+      local ok,wait=pcall(function() return CS.UnityEngine.WaitForEndOfFrame() end)
+      if not ok or not wait then
+        request.done=true; point.previewStatus='unavailable'; return false
+      end
+      local ready=pcall(function()
+        assert(request.stillValid(),'frame changed before capture')
+        if B.alive(request.canvas) and request.canvas.enabled==true then
+          request.hidden=true; request.canvas.enabled=false
+        end
+      end)
+      if not ready then
+        restore(request); request.done=true; point.previewStatus='unavailable'; return false
+      end
+      self.Current=wait; return true
+    end
+    self.Current=nil
+    finish()
+    return false
+  end,Reset=function(self) step=0; self.Current=nil end}
+  local ok=pcall(function()
+    request.handle=assert(request.ui:StartCoroutine(iterator))
+  end)
+  if not ok then P.cancel(request) end
+end
+DTNEXT_BATTLE_FRAME_PREVIEW=P
+return P
+
+-- dtnext-module lua/builtin/battle/checkpoints/timeline.lua
+local Context=assert(DTNEXT_CONTEXT)
+local B,R,P=DTNEXT_BATTLE,DTNEXT_RNG,DTNEXT_BATTLE_FRAME_PREVIEW
+local M={name='battle-timeline',enabled=false,intervalMs=200,points={}}
+local MAX_POINTS,MAX_TICKS,MAX_LOGS=24,18000,4096
+
+local function practice()
+  if not Context.localSession() then return end
+  local kind=CS.Torappu.Battle.BattleInOut
+  B.privateAccess(kind)
+  local host=B.get(kind,'instance')
+  local input=B.get(host,'input')
+  local id=B.get(input,'battleId')
+  if B.get(host,'hasInput')==true and B.get(input,'isPractise')==true
+    and B.get(input,'isMultipleBattle')==false and B.get(input,'isFastBattle')==false
+    and type(id)=='string' and id~='' then return host,input,id end
+end
+
+local function compatible(controller,ui,input)
+  local mode=B.get(controller,'gameMode')
+  local name=B.get(mode,'gameModeType')
+  return B.get(ui,'controller')==controller and B.get(ui,'isGuideMode')==false
+    and B.get(controller,'isMultiActivePlayers')==false and name and name:ToString()=='DEFAULT'
+    and B.get(mode,'isOnline')==false and B.get(mode,'isInCommonGameStage')==true
+    and B.get(B.get(input,'levelData'),'levelId')==B.get(controller,'levelId')
+    and B.get(B.get(input,'playerDataList'),'Count')==1
+end
+
+local function conflict()
+  return Context.competingBattleTask() or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active())
+end
+
+local function rngState(kind)
+  local state=R.capture(CS.Torappu.Battle.BattleController[kind])
+  -- LegacyRandom seeds its unused System.Random base independently on each load.
+  return B.json({kind=state.kind,state=state.legacy or state.base})
+end
+
+local function fingerprint(controller)
+  return {hash=assert(B.number(controller:TakeSnapshotAsHashCode())),
+    cost=controller:GetCost(controller.playerSide),life=controller:GetLifePoint(controller.playerSide),
+    important=rngState('randomImp'),trivial=rngState('randomTrivial')}
+end
+
+local function nativeLogs(controller)
+  B.privateAccess(CS.Torappu.Battle.BattleLogger)
+  return assert(controller.logger.m_logs,'原生战斗日志不可用')
+end
+
+function M:clear()
+  if self.preview then P.cancel(self.preview); self.preview=nil end
+  for _,point in ipairs(self.points) do P.destroy(point.texture) end
+  self.controller,self.ui,self.battleId,self.sessionId=nil,nil,nil,nil
+  self.branchId,self.lastBranch,self.lastTick=1,1,nil
+  self.points={}; self.message=nil; self.saveBlocked=false
+end
+
+function M:enable() self.enabled=true; self:clear() end
+
+function M:context()
+  if not self.enabled then return nil,'帧存档已停用' end
+  local host,input,id=practice()
+  local controller,ui=B.context()
+  if not host or not controller or not ui or not compatible(controller,ui,input)
+    or B.get(controller,'isFinished')~=false or B.get(controller,'isPlaying')~=true
+    or B.get(controller,'isAutoReplayOn')~=false or B.get(input,'isAutoBattle')~=false then
+    self:clear()
+    return nil,'请进入本机私服的普通单人演习'
+  end
+  local time,tick=B.time(controller)
+  if not tick or not time then return nil,'战斗时钟未就绪' end
+  if controller~=self.controller or ui~=self.ui or id~=self.battleId or tick<(self.lastTick or 0) then
+    self:clear()
+    DTNEXT_TIMELINE_SESSION=(DTNEXT_TIMELINE_SESSION or 0)+1
+    self.controller,self.ui,self.battleId,self.sessionId=controller,ui,id,DTNEXT_TIMELINE_SESSION
+  end
+  self.lastTick=tick
+  return {controller=controller,ui=ui,host=host,input=input,time=time,tick=tick}
+end
+
+function M:view()
+  local ctx,reason
+  if not self.travel then ctx,reason=self:context() end
+  local points={}
+  for i,point in ipairs(self.points) do
+    points[i]={id=point.id,branchId=point.branchId,tick=point.tick,time=point.time}
+  end
+  local ready=ctx and not self.preview and not conflict()
+  local paused=ctx and B.get(ctx.ui,'isPaused')==true and B.get(ctx.controller,'isPaused')==true
+  local canAct=not not (ready and paused)
+  return {sessionId=self.sessionId,branchId=self.sessionId and self.branchId,tick=self.lastTick,points=points,capturing=self.preview~=nil,limit=MAX_POINTS,
+    available=ctx~=nil,busy=self.travel~=nil,canAct=canAct,canSave=canAct and not self.saveBlocked and #points<MAX_POINTS,
+    canPause=not not (ready and not paused),
+    message=self.travel and ('正在重演至第 '..self.travel.point.tick..' 帧')
+      or reason or (conflict() and '请先停用 MAA、训练、随机序列修改或求解') or self.message}
+end
+
+local function restoreInput(travel)
+  if not travel.inputPending then return end
+  local input=travel.host.input
+  if input.battleId==travel.battleId and input.isAutoBattle then
+    local sameLogs=CS.System.Object.ReferenceEquals(input.autoBattleJournal.logs,travel.point.journal.logs)
+    assert(sameLogs,'演习入口已被另一项回放占用')
+    input.autoBattleJournal=travel.originalJournal
+    input.isAutoBattle=false
+    travel.host.input=input
+    assert(travel.host.input.isAutoBattle==false,'恢复原演习入口失败')
+  end
+  travel.inputPending=false
+end
+
+local function pause(ui,controller,value)
+  ui:SetPaused(value,true,true)
+  assert(ui.isPaused==value and controller.isPaused==value,'原生战斗暂停状态不可控')
+end
+
+function M:abort(message)
+  local travel=self.travel
+  if travel then
+    local restored,reason=pcall(restoreInput,travel)
+    if not restored then message=message..'；'..tostring(reason) end
+    if B.alive(travel.controller) and B.alive(travel.ui) then
+      local stopped,err=pcall(function()
+        if travel.controller.isAutoReplayOn then travel.controller:CancelAutoReplayIfOn() end
+        if travel.controller.isPlaying and not travel.controller.isFinished then
+          pause(travel.ui,travel.controller,true)
+          travel.controller.speedLevel=travel.speed
+        end
+      end)
+      if not stopped then message=message..'；'..tostring(err) end
+      if travel.compatible then
+        self.controller,self.ui=travel.controller,travel.ui
+        local _,tick=B.time(self.controller)
+        self.lastTick=tick
+        self.saveBlocked=true
+        message=message..'；可重新选择已保存的检查点'
+      end
+    end
+  end
+  self.travel=nil; self.message=message
+end
+
+function M:disable()
+  if self.travel then self:abort('穿梭已取消') end
+  self.enabled=false; self:clear()
+end
+
+function M:thumbnail(id)
+  for _,point in ipairs(self.points) do
+    if point.id==id then
+      if P.valid(point.texture) then return point.texture,point.previewWidth,point.previewHeight end
+      return nil,nil,nil,point.previewStatus
+    end
+  end
+end
+
+function M:save(ctx)
+  assert(not self.saveBlocked,'请先成功回到一个检查点')
+  assert(#self.points<MAX_POINTS,'本场演习最多保存 '..MAX_POINTS..' 个检查点')
+  assert(ctx.tick<=MAX_TICKS,'当前战斗帧超过可重演上限')
+  local controller=ctx.controller
+  local journal=controller.logger:AchieveJournal(controller)
+  local logs=assert(journal.logs,'战斗日志不可用')
+  assert(logs.Count<=MAX_LOGS and journal.randomSeed==controller.randomSeed,'战斗日志超限或种子已改变')
+  local copy=CS.System.Activator.CreateInstance(logs:GetType())
+  for i=0,logs.Count-1 do copy:Add(logs[i]) end
+  journal.logs=copy
+  local metadata=journal.metadata
+  -- Keep the native auto-finish callback outside the bounded replay window.
+  metadata.standardPlayTime=86400
+  journal.metadata=metadata
+  local state=fingerprint(controller)
+  DTNEXT_TIMELINE_POINT=(DTNEXT_TIMELINE_POINT or 0)+1
+  local point={id=DTNEXT_TIMELINE_POINT,branchId=self.branchId,tick=ctx.tick,time=ctx.time,
+    journal=journal,state=state}
+  self.points[#self.points+1]=point
+  self.message='已保存第 '..ctx.tick..' 帧'
+  local request={point=point,ui=ctx.ui,deadline=B.clock()+2.5,canvas=DTNEXT_OVERLAY and DTNEXT_OVERLAY.canvas}
+  self.preview=request
+  request.stillValid=function()
+    local host,input,id=practice()
+    local c,ui=B.context()
+    if self.preview~=request or not self.enabled or conflict() or host~=ctx.host or id~=self.battleId
+      or c~=ctx.controller or ui~=ctx.ui or not compatible(c,ui,input)
+      or B.get(ui,'isPaused')~=true or B.get(c,'isPaused')~=true or B.get(c,'isFinished')~=false then return false end
+    local _,tick=B.time(c)
+    if tick~=point.tick or B.get(c,'isAutoReplayOn')~=false or B.get(input,'isAutoBattle')~=false then return false end
+    local current=fingerprint(c)
+    for key,value in pairs(point.state) do if current[key]~=value then return false end end
+    return true
+  end
+  P.start(request)
+  if request.done then self.preview=nil end
+end
+
+function M:begin(ctx,point,fork)
+  local travel={host=ctx.host,originalJournal=ctx.input.autoBattleJournal,battleId=self.battleId,point=point,fork=fork,
+    oldController=ctx.controller,oldUi=ctx.ui,deadline=B.clock()+35,speed=ctx.controller.speedLevel}
+  local input=ctx.host.input
+  input.autoBattleJournal=point.journal
+  input.isAutoBattle=true
+  self.travel=travel
+  travel.inputPending=true
+  -- The scene loader restores initial unit IDs and uses the journal seed before building the map.
+  ctx.host.input=input
+  assert(ctx.host.input.isAutoBattle==true,'无法为原生场景装载回放')
+  ctx.ui:PrepareThenRestartGame()
+  self.message=nil
+end
+
+function M:action(kind,id)
+  if self.travel then return false,'正在读档' end
+  if self.preview then return false,'正在获取存档画面' end
+  local ctx,reason=self:context()
+  if not ctx then return false,reason end
+  if conflict() then return false,'请先停用 MAA、训练、随机序列修改或求解' end
+  if kind=='pause' then
+    local ok,err=pcall(pause,ctx.ui,ctx.controller,true)
+    if ok then self.message='已暂停，可以保存当前帧'; return true,self.message end
+    return false,tostring(err)
+  end
+  if not ctx.ui.isPaused or not ctx.controller.isPaused then return false,'请先暂停战斗' end
+  local ok,err=pcall(function()
+    if kind=='save' then self:save(ctx); return end
+    assert(kind=='jump' or kind=='fork' or kind=='delete','未知的存档操作')
+    for i,point in ipairs(self.points) do
+      if point.id==id then
+        if kind=='delete' then
+          P.destroy(point.texture); table.remove(self.points,i)
+          self.message='已删除第 '..point.tick..' 帧存档'
+        else self:begin(ctx,point,kind=='fork') end
+        return
+      end
+    end
+    error('检查点已失效',0)
+  end)
+  if not ok then
+    if not self.travel then return false,tostring(err) end
+    self:abort(tostring(err))
+    return false,self.message
+  end
+  return true,self.message
+end
+
+function M:advance(travel)
+  local host,input,id=practice()
+  assert(host==travel.host and id==travel.battleId,'演习会话已改变')
+  local native=CS.Torappu.Battle
+  local ui=B.get(native.UI.UIController,'instance')
+  local controller=B.get(ui,'controller')
+  if B.alive(ui) and B.alive(controller) and ui~=travel.oldUi and controller~=travel.oldController
+    and B.get(controller,'haveGameLoaded')==true then travel.controller,travel.ui=controller,ui end
+  assert(B.clock()<travel.deadline,'重演超时')
+  assert(not conflict(),'战斗修改插件已启用')
+  if controller~=travel.controller or ui~=travel.ui or not travel.controller then return end
+  assert(compatible(controller,ui,input),'重开的场景与原演习不匹配')
+  travel.compatible=true
+  restoreInput(travel)
+  if not controller.isPlaying then assert(not controller.isFinished,'战斗已结束'); return end
+  assert(controller.isAutoReplayOn and controller.randomSeed==travel.point.journal.randomSeed,'原生回放未使用检查点种子')
+  local _,tick=B.time(controller)
+  local point=travel.point
+  assert(tick and tick<=point.tick,'原生回放已越过检查点')
+  if tick<point.tick then
+    B.privateAccess(native.BattleController)
+    pause(ui,controller,false)
+    local sliceEnd=B.clock()+.006
+    local through=math.min(point.tick,tick+64)
+    repeat
+      -- ManualFrameTick reaches the same native tick routine but is disabled in normal gameplay.
+      controller:OnTick()
+      local _,nextTick=B.time(controller)
+      assert(nextTick==tick+1 and controller.isPlaying and not controller.isFinished,'原生重演未按帧推进')
+      tick=nextTick
+    until tick==through or B.clock()>=sliceEnd
+  end
+  pause(ui,controller,true)
+  self.lastTick=tick
+  assert(not controller:IsAutoBattleUnsync(),'原生操作日志失步')
+  if tick~=point.tick then return end
+
+  local replay=assert(controller.replayController,'原生回放控制器不可用')
+  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+  local replayType=replay:GetType()
+  assert(replayType:GetField('m_pendingLogs',flags):GetValue(replay).Count==0
+    and replayType:GetField('m_readyLogs',flags):GetValue(replay).Count==0,'检查点仍有未消费的操作')
+  local current=fingerprint(controller)
+  for key,value in pairs(point.state) do
+    assert(current[key]==value,'重演状态与检查点不一致（'..key..'）')
+  end
+  controller:CancelAutoReplayIfOn()
+  assert(not controller.isAutoReplayOn,'未能恢复手动操作')
+  controller.speedLevel=travel.speed
+  local logs=nativeLogs(controller)
+  logs:Clear()
+  for i=0,point.journal.logs.Count-1 do logs:Add(point.journal.logs[i]) end
+  self.controller,self.ui=controller,ui
+  if travel.fork then
+    self.lastBranch=self.lastBranch+1; self.branchId=self.lastBranch
+  else self.branchId=point.branchId end
+  self.travel=nil; self.saveBlocked=false
+  self.message='已读档至第 '..point.tick..' 帧，解除暂停即可继续'
+end
+
+function M:frame()
+  local request=self.preview
+  if request then
+    if not request.done and B.clock()>=request.deadline then P.cancel(request) end
+    if request.done then
+      self.preview=nil
+      local overlay=DTNEXT_OVERLAY
+      if overlay then overlay.dirty=true; overlay.nextRefresh=0 end
+    end
+  end
+  if self.travel then
+    local ok,err=pcall(self.advance,self,self.travel)
+    if not ok then self:abort(tostring(err)) end
+  end
+end
+
+function M:update()
+  if self.sessionId and not self.travel then self:context() end
+end
+
+return M
+
+-- dtnext-module lua/builtin/battle/presentation/timeline.lua
+local Context=assert(DTNEXT_CONTEXT)
+function DTNEXT_UI_BATTLE_TIMELINE(M,U,C,pages)
+  local perPage=5
+  local offset,selectedId,sessionId,feedback,failed,confirmId=0,nil,nil,nil,false,nil
+  local function reset()
+    offset,selectedId,sessionId,feedback,failed,confirmId=0,nil,nil,nil,false,nil
+  end
+  local function view()
+    local plugin=Context.plugin('battle-timeline')
+    if not plugin then return {message='帧存档模块未就绪'} end
+    local ok,data=pcall(plugin.view,plugin)
+    if not ok then return {message='帧存档读取失败：'..tostring(data)} end
+    if sessionId~=data.sessionId then
+      reset()
+      sessionId=data.sessionId
+    end
+    return data,plugin
+  end
+  local function pointById(data,id)
+    for i,point in ipairs(data.points or {}) do
+      if point.id==id then return point,i end
+    end
+  end
+  local function ready(button,enabled,style)
+    button.ready=enabled
+    U.restyle(button,enabled and (style or 'normal') or 'off')
+  end
+  local function action(kind)
+    local data,plugin=view()
+    if not plugin or data.busy or data.capturing then return end
+    if kind=='pause' then
+      if not data.canPause then return end
+    elseif not data.canAct then return end
+    local id
+    if kind=='save' then
+      if not data.canSave then return end
+    elseif kind~='pause' then
+      local point=pointById(data,selectedId)
+      if not point then return end
+      id=point.id
+    end
+    if kind=='delete' and confirmId~=id then confirmId=id; return end
+    confirmId=nil
+    local ok,message=plugin:action(kind,id)
+    if not ok then error(message or '存档操作失败',0) end
+    if kind=='save' then
+      local saved=plugin.points[#plugin.points]
+      if saved then selectedId=saved.id; offset=math.floor((#plugin.points-1)/perPage)*perPage end
+    elseif kind=='delete' then selectedId=nil end
+    feedback=message
+  end
+
+  local fields={'frameSummary','frameStatus','frameList','frameEmpty','framePage','framePreviewBox',
+    'framePreviewText','frameCaption'}
+  pages:register('combat-timeline',{
+    name='帧存档',full=true,reset=reset,
+    description='本机单人演习内保存和读取指定帧。离开本场后不保留。',
+    fields=fields,buttons={'frameRows','frameControls'},
+    build=function(X,W,_,A)
+      local listWidth=math.floor(W*.44)
+      local imageX,imageW=X+listWidth+12,W-listWidth-12
+      local previewY,previewH=274,214
+      M.frameSummary=U.label('FrameSummary',X,208,W,28,15,'text',A.MiddleLeft)
+      M.frameStatus=U.label('FrameStatus',X,240,W,30,13,'muted',A.MiddleLeft)
+      M.frameList=U.box('FrameList',X,previewY,listWidth,previewH,'terminal')
+      M.frameEmpty=U.label('FrameEmpty',X,previewY,listWidth,previewH,15,'muted',A.MiddleCenter)
+      M.framePreviewBox=U.box('FramePreviewBox',imageX,previewY,imageW,previewH,'terminal')
+      M.framePreviewText=U.label('FramePreviewText',imageX,previewY,imageW,previewH,15,'muted',A.MiddleCenter)
+      M.framePage=U.label('FramePage',X,494,listWidth-138,30,13,'muted',A.MiddleLeft)
+      M.frameCaption=U.label('FrameCaption',imageX,494,imageW,30,13,'text',A.MiddleCenter)
+      M.frameStatus.supportRichText=false
+      M.frameStatus.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      U.text(M.frameEmpty,'还没有帧存档')
+
+      local ok,raw=pcall(function()
+        local go,rect=U.make_go('FramePreview',M.framePreviewBox.gameObject.transform)
+        U.place(rect,.5,.5,0,0,1,1,.5,.5)
+        local result=go:AddComponent(typeof(CS.UnityEngine.UI.RawImage))
+        result.raycastTarget=false
+        return result
+      end)
+      M.framePreview=ok and raw or nil
+      local function button(id,x,y,w,h,label,fn,align)
+        local control
+        control=U.button('FrameSave'..id,x,y,w,h,label,function()
+          if not control.ready then return end
+          feedback,failed=nil,false
+          local passed,err=pcall(fn,control)
+          if not passed then feedback,failed='操作失败：'..tostring(err),true end
+          M.dirty=true; M.nextRefresh=0
+        end,{size=14,align=align})
+        control.label.supportRichText=false
+        return control
+      end
+      M.frameRows={}
+      for i=1,perPage do
+        M.frameRows[i]=button('Point'..i,X+8,285+(i-1)*39,listWidth-16,34,'',function(row)
+          local data=view()
+          if pointById(data,row.pointId) then selectedId,confirmId=row.pointId,nil end
+        end,A.MiddleLeft)
+      end
+      local width=math.floor((W-32)/5)
+      local controls={}
+      controls.toggle=button('Toggle',X,533,width,36,'启用帧存档',function()
+        local mgr=C.manager()
+        local cfg=mgr and mgr:Get('battle-timeline')
+        local data,plugin=view()
+        if not cfg or not plugin or data.busy or data.capturing then return end
+        if not cfg.enabled and not mgr:Get('battle').enabled then
+          local ok,message=mgr:SetEnabled('battle',true)
+          if not ok then error(message or '无法启用战斗插件',0) end
+        end
+        local ok,message=mgr:SetOption('battle','timelineEnabled',not cfg.enabled)
+        if not ok then error(message or '配置未保存',0) end
+      end)
+      controls.save=button('Save',X+width+8,533,width,36,'保存当前帧',function()
+        local data=view()
+        action(data.canPause and 'pause' or 'save')
+      end)
+      controls.jump=button('Jump',X+2*(width+8),533,width,36,'读取选中帧',function() action('jump') end)
+      controls.fork=button('Fork',X+3*(width+8),533,width,36,'读档并开分支',function() action('fork') end)
+      controls.delete=button('Delete',X+4*(width+8),533,width,36,'删除',function() action('delete') end)
+      controls.prev=button('Prev',X+listWidth-132,494,62,30,'上页',function()
+        offset=math.max(0,offset-perPage); confirmId=nil
+      end)
+      controls.next=button('Next',X+listWidth-62,494,62,30,'下页',function()
+        local data=view()
+        if offset+perPage<#(data.points or {}) then offset=offset+perPage; confirmId=nil end
+      end)
+      M.frameControls=controls
+      M.framePreviewSize={w=imageW-12,h=previewH-12}
+    end,
+    paint=function(show)
+      for _,key in ipairs(fields) do
+        if M[key] and (not show or (key~='framePreviewText' and key~='frameEmpty')) then
+          U.active(M[key].gameObject,show)
+        end
+      end
+      local controls,rows=M.frameControls,M.frameRows
+      for _,button in pairs(controls) do U.active(button.go,show) end
+      local raw=M.framePreview
+      if not show then
+        if raw then
+          U.active(raw.gameObject,false)
+          if raw.texture~=nil then raw.texture=nil end
+        end
+        for _,row in ipairs(rows) do U.active(row.go,false) end
+        return
+      end
+
+      local data,plugin=view()
+      local points=data.points or {}
+      local pageCount=math.max(1,math.ceil(#points/perPage))
+      offset=math.min(offset,(pageCount-1)*perPage)
+      local selected=pointById(data,selectedId)
+      if not selected then selectedId,confirmId=nil,nil end
+      U.active(M.frameEmpty.gameObject,#points==0)
+      for i,row in ipairs(rows) do
+        local point=points[offset+i]
+        row.pointId=point and point.id
+        U.active(row.go,point~=nil)
+        ready(row,point~=nil,row.pointId==selectedId and 'light' or 'tab')
+        if point then
+          U.text(row.label,string.format('第 %d 帧  ·  %.2f 秒  ·  分支 %d',point.tick,point.time,point.branchId))
+        end
+      end
+      local texture,w,h,preview
+      if selected and plugin and raw then texture,w,h,preview=plugin:thumbnail(selected.id) end
+      if raw then
+        if raw.texture~=texture then
+          raw.texture=texture
+          if texture then
+            local space=M.framePreviewSize
+            local ratio=math.min(space.w/w,space.h/h)
+            raw.rectTransform.sizeDelta=CS.UnityEngine.Vector2(w*ratio,h*ratio)
+          end
+        end
+        U.active(raw.gameObject,texture~=nil)
+      end
+      U.active(M.framePreviewText.gameObject,not texture)
+      U.text(M.framePreviewText,not selected and '选中一条存档查看画面'
+        or (preview=='pending' and '正在截取该帧…' or '此存档没有可用画面，仍可读档'))
+      U.text(M.frameCaption,selected and ('第 '..selected.tick..' 帧 · 分支 '..selected.branchId) or '存档画面')
+      U.text(M.frameSummary,string.format('当前 %s 帧  ·  分支 %s  ·  存档 %d / %d',
+        tostring(data.tick or '—'),tostring(data.branchId or '—'),#points,data.limit or 24))
+      U.text(M.framePage,string.format('%d / %d 页',math.floor(offset/perPage)+1,pageCount))
+
+      local mgr=C.manager()
+      local cfg=mgr and mgr:Get('battle-timeline')
+      local hub=mgr and mgr:Get('battle')
+      local enabled=cfg and cfg.enabled and hub and hub.enabled
+      local canAct=data.canAct and not data.busy and not data.capturing
+      local status=(data.busy and data.message) or (data.capturing and '已保存，正在获取同一帧画面…')
+        or (failed and feedback) or (confirmId and selected and ('再次点击确认删除第 '..selected.tick..' 帧'))
+        or data.message or feedback
+      if not status then
+        if not enabled then status='帧存档已停用'
+        elseif not data.available then status='请进入本机单人演习'
+        elseif data.canPause then status='暂停后可存档和读档'
+        elseif #points>=(data.limit or 24) then status='存档已满，删除一条后可以继续保存' end
+      end
+      U.text(M.frameStatus,C.compact(status,144))
+      U.text(controls.toggle.label,enabled and '停用' or '启用帧存档')
+      U.text(controls.save.label,data.canPause and '暂停战斗' or '保存当前帧')
+      U.text(controls.delete.label,confirmId and '确认删除' or '删除')
+      ready(controls.toggle,cfg and plugin and not data.busy and not data.capturing)
+      ready(controls.save,not data.busy and not data.capturing and (data.canSave or data.canPause),'primary')
+      ready(controls.jump,canAct and selected~=nil)
+      ready(controls.fork,canAct and selected~=nil)
+      ready(controls.delete,canAct and selected~=nil,confirmId and 'warn' or nil)
+      ready(controls.prev,offset>0)
+      ready(controls.next,offset+perPage<#points)
+    end,
+  })
+end

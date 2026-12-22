@@ -2,8 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod editor;
-mod mail;
-mod saves;
+include!("players/actions.rs");
 
 #[derive(Clone, PartialEq)]
 enum Tab {

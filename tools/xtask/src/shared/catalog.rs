@@ -1,24 +1,74 @@
 use std::{collections::BTreeSet, path::Path, process::Command};
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 // 启动器只随发行包构建，不注册为开发工具。
 pub const LAUNCHER: &str = "DoctorateNext.exe";
 
 pub const PROJECT_LICENSE_FILES: &[&str] = &["LICENSE", "NOTICE", "tools/apk-build/LICENSE"];
 
+pub const GAMEPLAY_CATALOGS: &[&str] = &["data/rlv2.json", "data/drop.json"];
+
+pub const RELEASE_MANIFEST: &str = "build-manifest.json";
+pub const RELEASE_CHECKSUMS: &str = "SHA256SUMS.txt";
 pub const DESKTOP_INVENTORY_FIELD: &str = "runtimeInventory";
 pub const DESKTOP_INVENTORY_VERSION: u64 = 2;
 
-const DESKTOP_RUNTIME_FILES: &[&str] = &[
-    "data/rlv2.json",
-    "data/drop.json",
+const DESKTOP_VENDOR_LICENSES: &[&str] = &[
     "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
     "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
 ];
 
 pub fn desktop_static_files() -> impl Iterator<Item = &'static str> {
-    PROJECT_LICENSE_FILES.iter().chain(DESKTOP_RUNTIME_FILES).copied()
+    PROJECT_LICENSE_FILES
+        .iter()
+        .chain(GAMEPLAY_CATALOGS)
+        .chain(DESKTOP_VENDOR_LICENSES)
+        .copied()
+}
+
+#[derive(Clone, Copy)]
+pub enum DesktopBundle {
+    Full,
+    Management,
+}
+
+impl DesktopBundle {
+    pub fn parse(platform: &str) -> Result<Self> {
+        match platform {
+            "windows-x64-desktop" => Ok(Self::Full),
+            "windows-x64-management" => Ok(Self::Management),
+            _ => bail!("需要同类型的 Windows 桌面包"),
+        }
+    }
+
+    pub fn platform(self) -> &'static str {
+        match self {
+            Self::Full => "windows-x64-desktop",
+            Self::Management => "windows-x64-management",
+        }
+    }
+
+    pub fn entries(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        tools()
+            .filter(move |tool| {
+                tool.id != "gui"
+                    && tool.desktop
+                    && (matches!(self, Self::Full) || tool.service)
+            })
+            .map(|tool| (tool.id, tool.windows_path()))
+            .chain([("gui", required("gui").windows_path()), ("launcher", LAUNCHER)])
+    }
+
+    pub fn files(self) -> impl Iterator<Item = String> {
+        desktop_static_files()
+            .chain([RELEASE_MANIFEST, RELEASE_CHECKSUMS])
+            .map(str::to_owned)
+            .chain(
+                self.entries()
+                    .flat_map(|(_, file)| [file.to_owned(), format!("{file}.version.json")]),
+            )
+    }
 }
 
 pub struct Tool {

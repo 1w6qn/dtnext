@@ -1,7 +1,244 @@
-#[path = "stats.rs"]
-mod stats;
-#[path = "maxed.rs"]
-mod maxed;
+mod stats {
+    //! Model documented, unconditional flat attributes only. Complex parts,
+    //! summons and modified talents require native validation.
+    use super::{Member, Module};
+    use anyhow::{Context, Result, ensure};
+    use dtnext_data::{Package, Record};
+
+    #[derive(Default)]
+    pub(super) struct Bonus {
+        pub hp: i32,
+        pub attack: i32,
+        pub defense: i32,
+        pub res: i32,
+        pub cost: i32,
+        pub speed: i32,
+        pub block: i32,
+    }
+    impl Bonus {
+        fn record(&mut self, key: &str, value: f32) -> Result<()> {
+            ensure!(
+                value.is_finite() && value.abs() <= 100000. && value.fract() == 0.,
+                "干员加成不是可表示的整值"
+            );
+            let field = match key {
+                "MAX_HP" | "max_hp" => &mut self.hp,
+                "ATK" | "atk" => &mut self.attack,
+                "DEF" | "def" => &mut self.defense,
+                "MAGIC_RESISTANCE" | "magic_resistance" => &mut self.res,
+                "COST" | "cost" => &mut self.cost,
+                "ATTACK_SPEED" | "attack_speed" => &mut self.speed,
+                "BLOCK_CNT" | "block_cnt" => &mut self.block,
+                _ => return Ok(()),
+            };
+            *field = (*field).checked_add(value as i32).context("干员加成超限")?;
+            Ok(())
+        }
+
+        pub fn read(pkg: &Package, row: Record<'_>, m: &Member) -> Result<Self> {
+            let mut bonus = Self::default();
+            if let Some(points) = m.favor_points {
+                let (_, phase) = favor(pkg, points)?;
+                favor_bonus(row, phase, &mut bonus)?;
+            }
+            for rank in row
+                .records("PotentialRanks")
+                .take(usize::from(m.potential_rank.unwrap_or(0)))
+            {
+                let Some(attrs) = rank.table("Buff").and_then(|b| b.table("Attributes")) else {
+                    continue;
+                };
+                for modifier in attrs.records("AttributeModifiers") {
+                    // FlatBuffers omit default-valued scalars, including ADDITION and MAX_HP.
+                    let operation = pkg.enum_name(
+                        "enum__Torappu_AttributeModifierData_AttributeModifier_FormulaItemType",
+                        modifier.i64("FormulaItem").unwrap_or_default(),
+                    );
+                    if operation != Some("ADDITION")
+                        || modifier.bool("LoadFromBlackboard") == Some(true)
+                        || modifier.bool("FetchBaseValueFromSourceEntity") == Some(true)
+                    {
+                        continue;
+                    }
+                    let key = pkg
+                        .enum_name(
+                            "enum__Torappu_AttributeType",
+                            modifier.i64("AttributeType").unwrap_or_default(),
+                        )
+                        .context("潜能加成类型不在当前内容包中")?;
+                    bonus.record(key, modifier.f32("Value").unwrap_or_default())?;
+                }
+            }
+            if let Some(module) = &m.module
+                && module.advanced(pkg)?
+            {
+                let data = pkg
+                    .record("battle_equip_table", "Equips", &module.id)
+                    .and_then(|record| {
+                        record
+                            .records("Phases")
+                            .find(|phase| phase.i64("EquipLevel") == Some(module.level.into()))
+                    })
+                    .context("已选模组在当前发布中没有对应等级数据")?;
+                for pair in data.records("AttributeBlackboard") {
+                    bonus.record(
+                        pair.str("Key").context("缺少模组属性名")?,
+                        pair.f32("Value").unwrap_or_default(),
+                    )?;
+                }
+            }
+            Ok(bonus)
+        }
+    }
+    /// FavorFrames map actual points to display percent and battle rank.
+    /// Per-character FavorKeyFrames clamp by their own last level (not 200%).
+    pub(crate) fn favor(pkg: &Package, points: u32) -> Result<(i64, i64)> {
+        let root = pkg
+            .root_record("favor_table", "clz_Torappu_FavorTable")
+            .context("缺少信赖表")?;
+        let selected = root
+            .records("FavorFrames")
+            .filter_map(|frame| frame.table("Data"))
+            .filter(|data| data.i64("FavorPoint").unwrap_or_default() <= i64::from(points))
+            .max_by_key(|data| data.i64("FavorPoint").unwrap_or_default())
+            .context("无法确定信赖档位")?;
+        Ok((
+            selected.i64("Percent").unwrap_or_default(),
+            selected.i64("BattlePhase").unwrap_or_default(),
+        ))
+    }
+
+    fn favor_bonus(row: Record<'_>, phase: i64, bonus: &mut Bonus) -> Result<()> {
+        let frames = row.records("FavorKeyFrames");
+        let level = |r: &Record<'_>| r.i64("Level").unwrap_or_default();
+        let before = frames
+            .clone()
+            .filter(|f| level(f) <= phase)
+            .max_by_key(level)
+            .context("缺少信赖属性起点")?;
+        let after = frames
+            .filter(|f| level(f) >= phase)
+            .min_by_key(level)
+            .unwrap_or(before);
+        let (lo, hi) = (level(&before), level(&after));
+        let a = before.table("Data").context("缺少起始信赖属性")?;
+        let b = after.table("Data").context("缺少终止信赖属性")?;
+        let ratio = if hi == lo {
+            0.0
+        } else {
+            (phase - lo) as f64 / (hi - lo) as f64
+        };
+        for (key, attr) in [("MaxHp", "MAX_HP"), ("Atk", "ATK"), ("Def_", "DEF")] {
+            let (x, y) = (
+                a.i64(key).unwrap_or_default() as f64,
+                b.i64(key).unwrap_or_default() as f64,
+            );
+            bonus.record(attr, (x + (y - x) * ratio).round() as f32)?;
+        }
+        Ok(())
+    }
+
+    impl Module {
+        pub(crate) fn advanced(&self, pkg: &Package) -> Result<bool> {
+            let data = pkg
+                .record("uniequip_table", "EquipDict", &self.id)
+                .context("所选模组不在当前发布中")?;
+            match pkg.enum_name(
+                "enum__Torappu_UniEquipType",
+                data.i64("Type").unwrap_or_default(),
+            ) {
+                Some("INITIAL") if self.level == 1 => Ok(false),
+                Some("ADVANCED") if (1..=3).contains(&self.level) => Ok(true),
+                _ => anyhow::bail!("所选模组类型或等级不正确"),
+            }
+        }
+    }
+}
+mod maxed {
+    //! Deterministic full-training trial. Select exactly one normal module per
+    //! operator, never stack branches or silently borrow another form's module.
+    use super::{Member, Module};
+    use anyhow::{Context, Result, ensure};
+    use dtnext_data::{Package, Record};
+    use std::collections::BTreeMap;
+
+    pub(super) struct Maxed {
+        favor: u32,
+        modules: BTreeMap<String, (i64, Module)>,
+    }
+    impl Maxed {
+        pub(super) fn load(pkg: &Package) -> Result<Self> {
+            let favor = pkg
+                .root_record("favor_table", "clz_Torappu_FavorTable")
+                .and_then(|r| r.i64("MaxFavor"))
+                .context("缺少本版信赖上限")?
+                .try_into()?;
+            let mut modules = BTreeMap::<String, (i64, Module)>::new();
+            for id in pkg
+                .keys("uniequip_table", "EquipDict")
+                .context("缺少本版模组表")?
+            {
+                let entry = pkg
+                    .record("uniequip_table", "EquipDict", &id)
+                    .context("缺少模组记录")?;
+                if entry.bool("IsSpecialEquip") == Some(true)
+                    || pkg.enum_name(
+                        "enum__Torappu_UniEquipType",
+                        entry.i64("Type").unwrap_or_default(),
+                    ) != Some("ADVANCED")
+                {
+                    continue;
+                }
+                let owner = entry
+                    .str("TmplId")
+                    .filter(|id| !id.is_empty())
+                    .or_else(|| entry.str("CharId"))
+                    .context("模组未绑定干员")?;
+                let order = entry.i64("CharEquipOrder").unwrap_or(i64::MAX);
+                if modules
+                    .get(owner)
+                    .is_some_and(|(prior, m)| (*prior, &m.id) <= (order, &id))
+                {
+                    continue;
+                }
+                let level = pkg
+                    .record("battle_equip_table", "Equips", &id)
+                    .and_then(|record| {
+                        record
+                            .records("Phases")
+                            .filter_map(|r| r.i64("EquipLevel"))
+                            .max()
+                    })
+                    .with_context(|| format!("缺少模组 {id} 的战斗等级"))?
+                    .try_into()?;
+                modules.insert(owner.into(), (order, Module { id, level }));
+            }
+            Ok(Self { favor, modules })
+        }
+
+        pub(super) fn apply(&self, row: Record<'_>, m: &mut Member) -> Result<()> {
+            m.favor_points = Some(self.favor);
+            let potential = row.i64("MaxPotentialLevel").unwrap_or(0);
+            ensure!(
+                usize::try_from(potential)? <= row.records("PotentialRanks").count(),
+                "潜能配置不完整"
+            );
+            m.potential_rank = Some(potential.try_into()?);
+            m.module = self.modules.get(&m.id).map(|(_, m)| m.clone());
+            if let Some(slot) = row.records("Skills").next() {
+                let max = 1
+                    + row.records("AllSkillLvlup").count()
+                    + slot.records("SpecializeLevelUpData").count();
+                m.skill_level = Some(max.try_into()?);
+                m.skill = Some(1);
+            } else {
+                m.skill_level = None;
+                m.skill = None;
+            }
+            Ok(())
+        }
+    }
+}
 pub(crate) use stats::favor;
 use crate::source::read_file;
 use anyhow::{Context, Result, bail, ensure};
@@ -65,11 +302,16 @@ pub enum Roster {
     Selected(Vec<Member>),
 }
 pub(crate) fn favor_points(ch: &Value) -> Result<Option<u32>> {
-    ch.get("favorPoint").filter(|v| !v.is_null()).map(|v|{
-        let points = v.as_f64().filter(|n| n.is_finite() && *n >= 0. && *n <= f64::from(u32::MAX))
-            .context("信赖点数不可用")?;
-        Ok(points.floor() as u32)
-    }).transpose()
+    ch.get("favorPoint")
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            let points = v
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0. && *n <= f64::from(u32::MAX))
+                .context("信赖点数不可用")?;
+            Ok(points.floor() as u32)
+        })
+        .transpose()
 }
 
 impl Roster {
@@ -134,7 +376,8 @@ impl Roster {
                         {
                             skill = None;
                             skill_level = None;
-                        } else if let Some(m) = slot.get("specializeLevel").filter(|v| !v.is_null()) {
+                        } else if let Some(m) = slot.get("specializeLevel").filter(|v| !v.is_null())
+                        {
                             let mastery = m
                                 .as_u64()
                                 .filter(|rank| *rank <= 3)
@@ -148,17 +391,35 @@ impl Roster {
                         }
                     }
                 }
-                let potential_rank = ch.get("potentialRank").filter(|v| !v.is_null())
-                    .map(|v| v.as_u64().filter(|n| *n <= 5).map(|n| n as u8)
-                        .context("potentialRank 必须为 0–5")).transpose()?;
-                let module = ch["currentEquip"].as_str().filter(|id| !id.is_empty())
+                let potential_rank = ch
+                    .get("potentialRank")
+                    .filter(|v| !v.is_null())
+                    .map(|v| {
+                        v.as_u64()
+                            .filter(|n| *n <= 5)
+                            .map(|n| n as u8)
+                            .context("potentialRank 必须为 0–5")
+                    })
+                    .transpose()?;
+                let module = ch["currentEquip"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
                     .map(|id| -> Result<Module> {
                         let equip = &ch["equip"][id];
-                        ensure!(equip["locked"] != true && equip["locked"] != 1, "模组尚未解锁：{id}");
-                        let level = equip["level"].as_u64().filter(|n| *n <= 3)
+                        ensure!(
+                            equip["locked"] != true && equip["locked"] != 1,
+                            "模组尚未解锁：{id}"
+                        );
+                        let level = equip["level"]
+                            .as_u64()
+                            .filter(|n| *n <= 3)
                             .with_context(|| format!("已选模组 {id} 缺少有效等级，请刷新存档"))?;
-                        Ok(Module { id: id.into(), level: level as u8 })
-                    }).transpose()?;
+                        Ok(Module {
+                            id: id.into(),
+                            level: level as u8,
+                        })
+                    })
+                    .transpose()?;
                 selected.push(Member {
                     id: id.into(),
                     phase,
@@ -295,14 +556,16 @@ impl OperatorPool {
         for (id, mut m) in requested {
             let row = pkg
                 .record("character_table", "Characters", &id)
-                .or_else(||pkg.record("char_patch_table", "PatchChars", &id))
+                .or_else(|| pkg.record("char_patch_table", "PatchChars", &id))
                 .with_context(|| format!("未知干员: {id}"))?;
             ensure!(
                 id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
                 "不可用的干员: {id}"
             );
             if let Some(trial) = &trial {
-                trial.apply(row, &mut m).with_context(|| format!("满配试算配置不完整: {id}"))?;
+                trial
+                    .apply(row, &mut m)
+                    .with_context(|| format!("满配试算配置不完整: {id}"))?;
             }
             if !max_base {
                 validate_slot(pkg, &row, &m).with_context(|| format!("技能配置无效: {id}"))?
@@ -346,15 +609,28 @@ fn eligible(row: &Record<'_>, m: &Member) -> bool {
 }
 
 fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
-    ensure!(m.potential_rank.is_none_or(|rank| rank <= 5), "潜能等级不正确");
+    ensure!(
+        m.potential_rank.is_none_or(|rank| rank <= 5),
+        "潜能等级不正确"
+    );
     if let Some(module) = &m.module {
-        let entry = pkg.record("uniequip_table", "EquipDict", &module.id)
+        let entry = pkg
+            .record("uniequip_table", "EquipDict", &module.id)
             .context("所选模组不在当前发布中")?;
-        let owner = entry.str("TmplId").filter(|s| !s.is_empty()).or_else(||entry.str("CharId"));
-        ensure!(owner==Some(m.id.as_str()), "所选模组与干员职业不符");
+        let owner = entry
+            .str("TmplId")
+            .filter(|s| !s.is_empty())
+            .or_else(|| entry.str("CharId"));
+        ensure!(owner == Some(m.id.as_str()), "所选模组与干员职业不符");
         if module.advanced(pkg)? {
-            let requirement = (entry.i64("UnlockEvolvePhase").unwrap_or_default(),entry.i64("UnlockLevel").unwrap_or_default());
-            ensure!((i64::from(m.phase),i64::from(m.level))>=requirement,"干员未达到所选模组的解锁等级");
+            let requirement = (
+                entry.i64("UnlockEvolvePhase").unwrap_or_default(),
+                entry.i64("UnlockLevel").unwrap_or_default(),
+            );
+            ensure!(
+                (i64::from(m.phase), i64::from(m.level)) >= requirement,
+                "干员未达到所选模组的解锁等级"
+            );
         }
     }
     let rank = m.skill_level.unwrap_or_default();
@@ -407,19 +683,25 @@ impl NormalAttackTypes {
         let Some(table) = pkg.root_record("gamedata_const", "clz_Torappu_GameDataConsts") else {
             return Self::default();
         };
-        Self(table.records("SubProfessionDamageTypePairs").filter_map(|row| {
-            let id = row.nonempty_str("Key")?;
-            let effect = match pkg.enum_name(
-                "enum__Torappu_SubProfessionAttackType", row.i64_or_zero("Value"),
-            )? {
-                "PHYSICAL" => Effect::Physical,
-                "MAGICAL" => Effect::Arts,
-                "HEAL" => Effect::Heal,
-                // A baseline NONE does not make this branch an attack model.
-                _ => return None,
-            };
-            Some((id.to_owned(), effect))
-        }).collect())
+        Self(
+            table
+                .records("SubProfessionDamageTypePairs")
+                .filter_map(|row| {
+                    let id = row.nonempty_str("Key")?;
+                    let effect = match pkg.enum_name(
+                        "enum__Torappu_SubProfessionAttackType",
+                        row.i64_or_zero("Value"),
+                    )? {
+                        "PHYSICAL" => Effect::Physical,
+                        "MAGICAL" => Effect::Arts,
+                        "HEAL" => Effect::Heal,
+                        // A baseline NONE does not make this branch an attack model.
+                        _ => return None,
+                    };
+                    Some((id.to_owned(), effect))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -446,17 +728,21 @@ fn build(
     // Baseline damage classification does not establish targeting mechanics.
     // Retain the original positive list of modelled branches.
     let (air, aoe) = match kind {
-        "fastshot" | "longrange" | "closerange" | "siegesniper" | "lord"
-        | "corecaster" | "slower" | "underminer" | "primcaster" | "funnel" => (true, false),
+        "fastshot" | "longrange" | "closerange" | "siegesniper" | "lord" | "corecaster"
+        | "slower" | "underminer" | "primcaster" | "funnel" => (true, false),
         "bombarder" => (false, true),
         "aoesniper" | "splashcaster" => (true, true),
-        "artsfghter" | "physician" | "ringhealer" | "wandermedic" | "healer"
-        | "centurion" | "fighter" | "fearless" | "sword" | "protector" | "guardian" | "pioneer"
-        | "charger" | "artsprotector" | "agent" | "shotprotector" | "primguard"
-        | "primprotector" | "instructor" | "crusher" => (false, false),
+        "artsfghter" | "physician" | "ringhealer" | "wandermedic" | "healer" | "centurion"
+        | "fighter" | "fearless" | "sword" | "protector" | "guardian" | "pioneer" | "charger"
+        | "artsprotector" | "agent" | "shotprotector" | "primguard" | "primprotector"
+        | "instructor" | "crusher" => (false, false),
         _ => bail!("unsupported_archetype:{kind}"),
     };
-    let effect = pkg.cached_projection(|| NormalAttackTypes::load(pkg)).0.get(kind).copied()
+    let effect = pkg
+        .cached_projection(|| NormalAttackTypes::load(pkg))
+        .0
+        .get(kind)
+        .copied()
         .with_context(|| format!("unsupported_normal_attack_type:{kind}"))?;
     let tile: u8 = row.i64("Position").unwrap_or_default().try_into()?;
     ensure!((1..=3).contains(&tile), "unsupported_position");
@@ -496,12 +782,18 @@ fn build(
             b.f32(key).unwrap_or_default() as f64,
         ) as f32
     };
-    let bonus=stats::Bonus::read(pkg,row,&member)?;
+    let bonus = stats::Bonus::read(pkg, row, &member)?;
     let hp = int("MaxHp").checked_add(bonus.hp).context("生命值超限")?;
     let attack = int("Atk").checked_add(bonus.attack).context("攻击力超限")?;
-    let defense = int("Def").checked_add(bonus.defense).context("防御力超限")?;
+    let defense = int("Def")
+        .checked_add(bonus.defense)
+        .context("防御力超限")?;
     let cost = int("Cost").checked_add(bonus.cost).context("费用超限")?;
-    let block = u8::try_from(int("BlockCnt").checked_add(bonus.block).context("阻挡数超限")?)?;
+    let block = u8::try_from(
+        int("BlockCnt")
+            .checked_add(bonus.block)
+            .context("阻挡数超限")?,
+    )?;
     let base_attack_time = float("BaseAttackTime");
     let attack_speed = float("AttackSpeed") + bonus.speed as f32;
     let interval = period(base_attack_time, attack_speed)?;
@@ -552,7 +844,9 @@ fn build(
         air,
         aoe,
         air_first: kind == "fastshot",
-        res: (float("MagicResistance").round() as i32).checked_add(bonus.res).context("法抗超限")?,
+        res: (float("MagicResistance").round() as i32)
+            .checked_add(bonus.res)
+            .context("法抗超限")?,
         hits: match kind {
             "centurion" | "crusher" => block.max(1),
             "ringhealer" => 3,
@@ -746,7 +1040,9 @@ impl Traits {
         let mut vars = BTreeMap::new();
         if let Some(t) = row.table("Trait") {
             for c in t.records("Candidates") {
-                if c.i64("RequiredPotentialRank").unwrap_or_default() > i64::from(m.potential_rank.unwrap_or(0)) {
+                if c.i64("RequiredPotentialRank").unwrap_or_default()
+                    > i64::from(m.potential_rank.unwrap_or(0))
+                {
                     continue;
                 }
                 if let Some(u) = c.table("UnlockCondition") {

@@ -1,6 +1,8 @@
-use super::{archive, components, git, provenance};
+use super::{archive, git, provenance};
 use crate::{
-    tool_catalog::{DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, desktop_static_files},
+    tool_catalog::{
+        DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, DesktopBundle, desktop_static_files,
+    },
     version_stamp::digest,
 };
 use anyhow::{Context, Result, ensure};
@@ -42,29 +44,19 @@ pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<&str>) -> Result
         manifest[DESKTOP_INVENTORY_FIELD].as_u64() == Some(DESKTOP_INVENTORY_VERSION),
         "无效的桌面文件清单版本"
     );
-    let base = if manifest["platform"] == "windows-x64-management" {
-        "windows-x64-service"
-    } else {
-        "windows-x64-core"
-    };
-    let mut expected = components(base, true)?;
-    expected.extend(components("windows-x64-gpui", true)?);
+    let platform = manifest["platform"].as_str().context("缺少桌面平台")?;
+    let bundle = DesktopBundle::parse(platform)?;
     let rows = manifest["components"]
         .as_array()
         .context("缺少桌面组件清单")?;
-    ensure!(rows.len() == expected.len(), "桌面组件数量不符");
-    let mut paths = desktop_static_files().map(str::to_owned).collect::<Vec<_>>();
-    paths.extend(["build-manifest.json", "SHA256SUMS.txt"].map(String::from));
-    for component in expected {
+    ensure!(rows.len() == bundle.entries().count(), "桌面组件数量不符");
+    for (id, path) in bundle.entries() {
         ensure!(
-            rows.iter()
-                .any(|row| row["id"] == component.id && row["file"] == component.path),
-            "桌面清单组件不符 {}",
-            component.id
+            rows.iter().any(|row| row["id"] == id && row["file"] == path),
+            "桌面清单组件不符 {id}"
         );
-        paths.push(format!("{}.version.json", component.path));
-        paths.push(component.path);
     }
+    let mut paths = bundle.files().collect::<Vec<_>>();
     paths.sort_unstable();
     files.sort_unstable();
     ensure!(paths == files, "桌面包包含未登记的文件或缺少必要文件");
@@ -78,13 +70,9 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
     } else {
         "windows-x64-core"
     };
-    let bundle = if management {
-        "windows-x64-management"
-    } else {
-        "windows-x64-desktop"
-    };
+    let bundle = if management { DesktopBundle::Management } else { DesktopBundle::Full };
     let mut manifest = json!({
-        "schema":1,"release":label,"commit":commit,"dirty":false,"platform":bundle,
+        "schema":1,"release":label,"commit":commit,"dirty":false,"platform":bundle.platform(),
         "builtAt":Utc::now().to_rfc3339(),"sources":{},"components":[],
         (DESKTOP_INVENTORY_FIELD): DESKTOP_INVENTORY_VERSION,
     });
@@ -100,20 +88,16 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
             let rows = part.manifest["components"]
                 .as_array()
                 .context("缺少组件清单")?;
-            let selection = if management && platform == core {
-                "windows-x64-service"
-            } else {
-                platform
-            };
-            for component in components(selection, true)? {
-                let path = &component.path;
-                let id = &component.id;
-                let mut matches = rows.iter().filter(|row| row["id"] == id.as_str());
+            let desktop_part = platform == "windows-x64-gpui";
+            for (id, path) in bundle.entries()
+                .filter(|(id, _)| matches!(*id, "gui" | "launcher") == desktop_part)
+            {
+                let mut matches = rows.iter().filter(|row| row["id"] == id);
                 let row = matches
                     .next()
                     .with_context(|| format!("清单缺少组件 {id}"))?;
                 ensure!(
-                    matches.next().is_none() && row["file"] == path.as_str(),
+                    matches.next().is_none() && row["file"] == path,
                     "无效的组件清单 {id}"
                 );
                 let sidecar = format!("{path}.version.json");
@@ -123,7 +107,7 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
                 let (size, sha) = digest(&stage.join(path))?;
                 ensure!(
                     stamp["schema"] == 1
-                        && stamp["id"] == id.as_str()
+                        && stamp["id"] == id
                         && stamp["release"] == label
                         && stamp["commit"] == commit
                         && stamp["dirty"] == false

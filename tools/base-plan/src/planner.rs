@@ -13,25 +13,19 @@ use serde_json::{Value, json};
 use dtnext_rules_base::building_timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
 
 mod boost;
-mod candidates;
-mod daily;
+include!("planner/planning.rs");
+include!("planner/continuation.rs");
 pub use daily::DailyOptions;
-mod history;
 use history::History;
 mod model;
-mod operations;
+include!("planner/trace.rs");
 mod orundum;
 pub(crate) mod proof;
 mod reference;
-mod replay;
 pub use orundum::OrundumPlan;
 mod report;
 pub(crate) use report::SolvedPlan;
 use report::{ShiftActions, ShiftDetail, Step};
-mod schedule;
-mod search;
-mod timeline;
-pub(crate) mod resume;
 use schedule::Shift;
 use schedule::VisitSchedule;
 
@@ -210,21 +204,43 @@ struct OpeningPrefix {
 
 impl OpeningPrefix {
     fn apply(
-        state: &mut PlayerState, actions: &[Action], start: i64, cached: &mut Option<Self>,
-        mut extend: impl FnMut(&mut PlayerState, &[Action], i64, &mut BTreeSet<String>, &mut Vec<Value>) -> Result<bool>,
+        state: &mut PlayerState,
+        actions: &[Action],
+        start: i64,
+        cached: &mut Option<Self>,
+        mut extend: impl FnMut(
+            &mut PlayerState,
+            &[Action],
+            i64,
+            &mut BTreeSet<String>,
+            &mut Vec<Value>,
+        ) -> Result<bool>,
     ) -> Result<Option<(Vec<Value>, usize)>> {
         let (prefix, last) = actions.split_at(actions.len().saturating_sub(1));
         if prefix.is_empty() {
             let mut staff_rooms = BTreeSet::new();
             let mut applied = Vec::new();
-            return Ok(extend(state, actions, start, &mut staff_rooms, &mut applied)?
-                .then_some((applied, staff_rooms.len())));
+            return Ok(
+                extend(state, actions, start, &mut staff_rooms, &mut applied)?
+                    .then_some((applied, staff_rooms.len())),
+            );
         }
-        if cached.as_ref().is_none_or(|known| known.start != start || known.actions != prefix) {
+        if cached
+            .as_ref()
+            .is_none_or(|known| known.start != start || known.actions != prefix)
+        {
             let mut staff_rooms = BTreeSet::new();
             let mut applied = Vec::new();
-            if !extend(state, prefix, start, &mut staff_rooms, &mut applied)? { return Ok(None); }
-            *cached = Some(Self { start, actions: prefix.to_vec(), state: state.fork(), staff_rooms, applied });
+            if !extend(state, prefix, start, &mut staff_rooms, &mut applied)? {
+                return Ok(None);
+            }
+            *cached = Some(Self {
+                start,
+                actions: prefix.to_vec(),
+                state: state.fork(),
+                staff_rooms,
+                applied,
+            });
         } else if let Some(known) = cached {
             *state = known.state.fork();
         }
@@ -356,15 +372,21 @@ impl Model<'_> {
     fn experience_quantum(&self) -> i64 {
         self.exp_items.values().fold(0_i64, |mut gcd, &value| {
             let mut remaining = value;
-            while remaining != 0 { (gcd, remaining) = (remaining, gcd % remaining); }
+            while remaining != 0 {
+                (gcd, remaining) = (remaining, gcd % remaining);
+            }
             gcd
         })
     }
 
     fn balances(&self, state: &mut PlayerState) -> Result<[i64; 3]> {
-        let exp = self.exp_items.iter().try_fold(0_i64, |sum, (id, value)| {
-            sum.checked_add(state.inventory_count(id).checked_mul(*value)?)
-        }).ok_or_else(|| anyhow::anyhow!("经验库存超出精确验证的数值范围"))?;
+        let exp = self
+            .exp_items
+            .iter()
+            .try_fold(0_i64, |sum, (id, value)| {
+                sum.checked_add(state.inventory_count(id).checked_mul(*value)?)
+            })
+            .ok_or_else(|| anyhow::anyhow!("经验库存超出精确验证的数值范围"))?;
         Ok([
             state.wallet_balance(WalletCurrency::Gold),
             exp,
@@ -374,7 +396,11 @@ impl Model<'_> {
 
     fn score(&self, lmd: i64, exp: i64) -> (i128, i64, i64) {
         match self.options.objective {
-            Objective::Lmd => (i128::from(lmd), if self.options.min_exp == 0 { 0 } else { exp }, 0),
+            Objective::Lmd => (
+                i128::from(lmd),
+                if self.options.min_exp == 0 { 0 } else { exp },
+                0,
+            ),
             Objective::Experience => (i128::from(exp), lmd, 0),
             Objective::Balanced => (
                 i128::from(lmd) * i128::from(self.options.lmd_weight)
@@ -386,18 +412,38 @@ impl Model<'_> {
     }
 
     fn drone_rank(&self, drones: i64) -> i64 {
-        if self.drain_natural_drones { drones } else { -drones }
+        if self.drain_natural_drones {
+            drones
+        } else {
+            -drones
+        }
     }
 
-    fn terminal_rank(&self, lmd: i64, exp: i64, drones: i64, changes: usize, bars: i64) -> candidates::Rank {
+    fn terminal_rank(
+        &self,
+        lmd: i64,
+        exp: i64,
+        drones: i64,
+        changes: usize,
+        bars: i64,
+    ) -> candidates::Rank {
         let (main, secondary, tertiary) = self.score(lmd, exp);
-        (main, secondary, tertiary, self.drone_rank(drones), -(changes as i128), bars, 0)
+        (
+            main,
+            secondary,
+            tertiary,
+            self.drone_rank(drones),
+            -(changes as i128),
+            bars,
+            0,
+        )
     }
 
     fn rank(&self, node: &Node, terminal: bool) -> candidates::Rank {
         let effort = i128::from(self.options.daily.cost_per_room) * node.staff_room_changes as i128;
         if terminal {
-            let mut rank = self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
+            let mut rank =
+                self.terminal_rank(node.lmd, node.exp, node.drones, node.changes, node.bars);
             rank.0 -= effort;
             return rank;
         }
@@ -418,12 +464,7 @@ impl Model<'_> {
     }
 
     fn tick(&self, state: &mut PlayerState, ts: i64) -> Result<()> {
-        building::tick_elapsed(
-            state,
-            self.tick,
-            ts,
-            CURRENT_VERSION,
-        )?;
+        building::tick_elapsed(state, self.tick, ts, CURRENT_VERSION)?;
         Ok(())
     }
 
@@ -471,10 +512,15 @@ impl Model<'_> {
                 let active =
                     state.get_i64(&["building", "rooms", "MANUFACTURE", &r.id, "state"]) == Some(1);
                 if r.production.enabled && r.production.options.len() >= 2 {
-                    let choices: Vec<_> = r.production.options.iter().map(|recipe|
-                        (!active || current.as_ref() != Some(recipe))
-                            .then(|| Action::Formula(r.id.clone(), recipe.clone(), None))
-                    ).collect();
+                    let choices: Vec<_> = r
+                        .production
+                        .options
+                        .iter()
+                        .map(|recipe| {
+                            (!active || current.as_ref() != Some(recipe))
+                                .then(|| Action::Formula(r.id.clone(), recipe.clone(), None))
+                        })
+                        .collect();
                     recipe_choices.push(choices);
                 }
                 for (choice, recipe) in r.production.options.iter().enumerate() {
@@ -492,8 +538,10 @@ impl Model<'_> {
                     room_candidates[index].push(vec![action]);
                 }
             }
-            if !r.auto_assignment || self.options.max_staff_rooms_per_shift == Some(0)
-                || self.options.max_total_staff_room_changes == Some(0) {
+            if !r.auto_assignment
+                || self.options.max_staff_rooms_per_shift == Some(0)
+                || self.options.max_total_staff_room_changes == Some(0)
+            {
                 continue;
             }
             if seats[index].len() > r.seats {
@@ -591,8 +639,14 @@ impl Model<'_> {
                     room_candidates[index].push(actions);
                 }
             }
-            if r.kind == "TRADING" && team.len() >= 2 && team[0] > 0 && team[1] > 0
-                && !team[..2].iter().any(|id| self.options.daily.locked_staff.contains(id)) {
+            if r.kind == "TRADING"
+                && team.len() >= 2
+                && team[0] > 0
+                && team[1] > 0
+                && !team[..2]
+                    .iter()
+                    .any(|id| self.options.daily.locked_staff.contains(id))
+            {
                 team.swap(0, 1);
                 room_candidates[index].push(vec![Action::Assign(r.id.clone(), team)]);
             }
@@ -600,7 +654,10 @@ impl Model<'_> {
         if !preferred.is_empty() {
             proposals.push(preferred.clone());
         }
-        let alternate: Vec<_> = recipe_choices.iter().filter_map(|pair| pair[1].clone()).collect();
+        let alternate: Vec<_> = recipe_choices
+            .iter()
+            .filter_map(|pair| pair[1].clone())
+            .collect();
         if !alternate.is_empty() {
             proposals.push(alternate.clone());
         }
@@ -611,7 +668,10 @@ impl Model<'_> {
             proposals.push(refreshed_all.clone());
             if !alternate.is_empty() {
                 proposals.push(
-                    alternate.into_iter().chain(refreshed_all.iter().cloned()).collect(),
+                    alternate
+                        .into_iter()
+                        .chain(refreshed_all.iter().cloned())
+                        .collect(),
                 );
             }
             if !preferred.is_empty() || !strategies.is_empty() {
@@ -653,7 +713,12 @@ impl Model<'_> {
                 }
             }
         }
-        for rank in 0..room_candidates.iter().map(Vec::len).max().unwrap_or_default() {
+        for rank in 0..room_candidates
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or_default()
+        {
             for options in &room_candidates {
                 if proposals.len() >= limit {
                     proposals.truncate(limit);
@@ -684,8 +749,8 @@ impl Model<'_> {
     fn gold_orders(&self, state: &mut PlayerState) -> Vec<GoldOrder<'_>> {
         let mut result = Vec::new();
         for r in self.rooms.iter().filter(|r| r.kind == "TRADING") {
-            let Some(Value::Array(stock)) = state
-                .get(&["building", "rooms", "TRADING", &r.id, "stock"])
+            let Some(Value::Array(stock)) =
+                state.get(&["building", "rooms", "TRADING", &r.id, "stock"])
             else {
                 continue;
             };
@@ -695,7 +760,9 @@ impl Model<'_> {
     }
 
     fn deliver(&self, state: &mut PlayerState, end: i64) -> Result<Vec<Value>> {
-        let available = state.inventory_count(GOLD_BAR).saturating_sub(self.delivery_floor);
+        let available = state
+            .inventory_count(GOLD_BAR)
+            .saturating_sub(self.delivery_floor);
         let orders = self.gold_orders(state);
         let mut deliveries = Vec::new();
         for choice in best_deliveries(&orders, available) {
@@ -744,7 +811,8 @@ impl Model<'_> {
     ) -> Result<Option<(Vec<Value>, usize)>> {
         let mut staff_rooms = BTreeSet::new();
         let mut applied = Vec::new();
-        Ok(self.extend_actions(state, actions, start, &mut staff_rooms, &mut applied)?
+        Ok(self
+            .extend_actions(state, actions, start, &mut staff_rooms, &mut applied)?
             .then_some((applied, staff_rooms.len())))
     }
 
@@ -790,11 +858,16 @@ impl Model<'_> {
                         "O_DIAMOND"
                     };
                     let outcome = rules::trading::change_strategy_with_constants(
-                        state, self.trading, slot, strategy,
+                        state,
+                        self.trading,
+                        slot,
+                        strategy,
                     )?;
                     if !outcome.room_found
-                        || state.get_str(&["building", "rooms", "TRADING", slot, "strategy"])
-                            .as_deref() != Some(strategy)
+                        || state
+                            .get_str(&["building", "rooms", "TRADING", slot, "strategy"])
+                            .as_deref()
+                            != Some(strategy)
                     {
                         return Ok(false);
                     }
@@ -832,9 +905,11 @@ impl Model<'_> {
 
     fn staff_limit(&self, parent: &Node) -> usize {
         let per_shift = self.options.max_staff_rooms_per_shift.unwrap_or(usize::MAX);
-        self.options.max_total_staff_room_changes.map_or(per_shift, |cap| {
-            per_shift.min(cap.saturating_sub(parent.staff_room_changes))
-        })
+        self.options
+            .max_total_staff_room_changes
+            .map_or(per_shift, |cap| {
+                per_shift.min(cap.saturating_sub(parent.staff_room_changes))
+            })
     }
 
     fn evaluate(
@@ -846,7 +921,16 @@ impl Model<'_> {
         enforce_production: bool,
         orundum_active: Option<bool>,
     ) -> Result<Option<Node>> {
-        self.evaluate_with_opening(parent, actions, shift, drone_budget, enforce_production, orundum_active, None, None)
+        self.evaluate_with_opening(
+            parent,
+            actions,
+            shift,
+            drone_budget,
+            enforce_production,
+            orundum_active,
+            None,
+            None,
+        )
     }
 
     /// 证明只可在班初动作全部结算后，用必要条件排除分支。
@@ -910,16 +994,24 @@ impl Model<'_> {
         }
         required.extend_from_slice(actions);
         let actions = match opening_prefix {
-            Some(prefix) => OpeningPrefix::apply(state, &required, start, prefix,
-                |s, steps, at, rooms, applied| self.extend_actions(s, steps, at, rooms, applied))?,
+            Some(prefix) => OpeningPrefix::apply(
+                state,
+                &required,
+                start,
+                prefix,
+                |s, steps, at, rooms, applied| self.extend_actions(s, steps, at, rooms, applied),
+            )?,
             None => self.apply_actions(state, &required, start)?,
         };
-        let Some((applied, staff_rooms_changed)) = actions
-        else {
+        let Some((applied, staff_rooms_changed)) = actions else {
             return Ok(None);
         };
-        if staff_rooms_changed > self.staff_limit(parent) { return Ok(None); }
-        if opening_feasible.is_some_and(|check| !check(state)) { return Ok(None); }
+        if staff_rooms_changed > self.staff_limit(parent) {
+            return Ok(None);
+        }
+        if opening_feasible.is_some_and(|check| !check(state)) {
+            return Ok(None);
+        }
         next.staff_room_changes += staff_rooms_changed;
         let before_tick = drone_balance(state);
         self.tick(state, end)?;
@@ -965,7 +1057,11 @@ impl Model<'_> {
             };
             let available = allowance
                 .saturating_sub(next.drones)
-                .min(drone_balance(state).saturating_sub(self.options.daily.reserve_drones).max(0))
+                .min(
+                    drone_balance(state)
+                        .saturating_sub(self.options.daily.reserve_drones)
+                        .max(0),
+                )
                 .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
             let mut used = 0;
             if available > 0
@@ -1032,9 +1128,12 @@ impl Model<'_> {
         let [lmd, exp, orundum] = self.balances(state)?;
         let lmd_delta = lmd.saturating_sub(lmd_before);
         next.lmd = next.lmd.saturating_add(lmd_delta);
-        let exp_delta = exp.checked_sub(exp_before)
+        let exp_delta = exp
+            .checked_sub(exp_before)
             .ok_or_else(|| anyhow::anyhow!("班次经验差额超出精确验证的数值范围"))?;
-        next.exp = next.exp.checked_add(exp_delta)
+        next.exp = next
+            .exp
+            .checked_add(exp_delta)
             .ok_or_else(|| anyhow::anyhow!("累计经验差额超出精确验证的数值范围"))?;
         let orundum_delta = orundum.saturating_sub(orundum_before);
         next.orundum = next.orundum.saturating_add(orundum_delta);
@@ -1046,10 +1145,7 @@ impl Model<'_> {
             })
             .collect();
         for (id, &spent) in &orundum_materials_spent {
-            let total = next
-                .orundum_materials_spent
-                .entry(id.clone())
-                .or_default();
+            let total = next.orundum_materials_spent.entry(id.clone()).or_default();
             *total = total.saturating_add(spent);
             if self
                 .options
@@ -1145,32 +1241,49 @@ fn sample_recipe_combinations(choices: &[Vec<Option<Action>>], budget: usize) ->
         return Vec::new();
     }
     let plan = |select: &dyn Fn(usize) -> usize| {
-        choices.iter().enumerate().filter_map(|(i, row)| row[select(i)].clone()).collect()
+        choices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row[select(i)].clone())
+            .collect()
     };
     if choices.iter().all(|row| row.len() == 2) {
-        if let Some(count) = 1usize.checked_shl(n as u32).filter(|count| *count - 2 <= budget) {
-            return (1..count - 1).map(|mask| plan(&|i| (mask >> i) & 1)).collect();
+        if let Some(count) = 1usize
+            .checked_shl(n as u32)
+            .filter(|count| *count - 2 <= budget)
+        {
+            return (1..count - 1)
+                .map(|mask| plan(&|i| (mask >> i) & 1))
+                .collect();
         }
         return (0..budget.min(n.saturating_mul(n - 1)))
             .map(|k| {
                 let offset = k / (n - 1);
                 let split = 1 + k % (n - 1);
                 plan(&|i| usize::from((i + offset) % n < split))
-            }).collect();
+            })
+            .collect();
     }
-    let width = choices.iter().try_fold(1_usize, |total, row| total.checked_mul(row.len()));
+    let width = choices
+        .iter()
+        .try_fold(1_usize, |total, row| total.checked_mul(row.len()));
     if let Some(width) = width.filter(|&w| w <= budget) {
         let mut stride = 1;
-        let strides: Vec<_> = choices.iter().map(|row| {
-            let previous = stride;
-            stride *= row.len();
-            previous
-        }).collect();
-        (0..width).map(|k| plan(&|i| (k / strides[i]) % choices[i].len())).collect()
+        let strides: Vec<_> = choices
+            .iter()
+            .map(|row| {
+                let previous = stride;
+                stride *= row.len();
+                previous
+            })
+            .collect();
+        (0..width)
+            .map(|k| plan(&|i| (k / strides[i]) % choices[i].len()))
+            .collect()
     } else {
-        (0..budget).map(|k|
-            plan(&|i| ((i + k % n) % n + k / n) % choices[i].len())
-        ).collect()
+        (0..budget)
+            .map(|k| plan(&|i| ((i + k % n) % n + k / n) % choices[i].len()))
+            .collect()
     }
 }
 
@@ -1263,10 +1376,18 @@ impl Options {
             "beam must be 1..=12 and branches 2..=96"
         );
         ensure!(self.refine_rounds <= 6, "refine-rounds must be 0..=6");
-        ensure!(self.max_total_staff_room_changes.is_none_or(|n| n <= 4096),
-            "max_total_staff_room_changes must be 0..=4096");
-        ensure!(!self.drain_natural_drones || self.max_drones == 0, "natural drones and a fixed drone budget cannot be combined");
-        ensure!((0..=2000).contains(&self.max_drones), "max-drones must be 0..=2000");
+        ensure!(
+            self.max_total_staff_room_changes.is_none_or(|n| n <= 4096),
+            "max_total_staff_room_changes must be 0..=4096"
+        );
+        ensure!(
+            !self.drain_natural_drones || self.max_drones == 0,
+            "natural drones and a fixed drone budget cannot be combined"
+        );
+        ensure!(
+            (0..=2000).contains(&self.max_drones),
+            "max-drones must be 0..=2000"
+        );
         ensure!(
             (1..=8).contains(&self.boost_beam),
             "boost-beam must be 1..=8"
@@ -1276,12 +1397,19 @@ impl Options {
                 && self.shift_pattern.iter().all(|h| (1..=24).contains(h)),
             "shift_pattern must contain at most 24 intervals of 1..=24 hours"
         );
-        for production in self.default_production.iter().chain(self.room_production.values()) {
+        for production in self
+            .default_production
+            .iter()
+            .chain(self.room_production.values())
+        {
             if let Production::Formulas(list) = production {
                 let distinct: BTreeSet<_> = list.formulas.iter().collect();
-                ensure!((1..=8).contains(&list.formulas.len()) && distinct.len() == list.formulas.len()
-                    && list.formulas.iter().all(|r| !r.is_empty()),
-                    "formula choices must contain 1..=8 distinct formula IDs");
+                ensure!(
+                    (1..=8).contains(&list.formulas.len())
+                        && distinct.len() == list.formulas.len()
+                        && list.formulas.iter().all(|r| !r.is_empty()),
+                    "formula choices must contain 1..=8 distinct formula IDs"
+                );
             }
         }
         ensure!(
@@ -1297,8 +1425,7 @@ impl Options {
             "weights must be 0..=1000 and not both zero"
         );
         ensure!(
-            self
-                .max_drones_per_shift
+            self.max_drones_per_shift
                 .is_none_or(|d| (0..=2000).contains(&d)),
             "max_drones_per_shift must be 0..=2000"
         );
@@ -1322,8 +1449,10 @@ pub(crate) fn solve(
     check: Check,
 ) -> Result<SolvedPlan> {
     let calendar = options.validate()?;
-    ensure!(options.daily.is_empty() || matches!(&check, Check::None),
-        "日常锁定、无人机保留量和操作权重不参与最优性核验");
+    ensure!(
+        options.daily.is_empty() || matches!(&check, Check::None),
+        "日常锁定、无人机保留量和操作权重不参与最优性核验"
+    );
     let mut state = snapshot.fork();
     ensure!(
         state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
@@ -1345,13 +1474,16 @@ pub(crate) fn solve(
         .checked_add(options.hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("time overflow"))?;
     let finish = options.daily.until.unwrap_or(horizon);
-    ensure!(start < finish && finish <= horizon, "剩余时段已结束或超过计划范围");
+    ensure!(
+        start < finish && finish <= horizon,
+        "剩余时段已结束或超过计划范围"
+    );
     let shifts = schedule::shifts(calendar, start, finish)?;
     let formulas = rules::load_manufact_formulas(package);
     let constants = rules::accrue::load_building_constants(package)
         .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
     let trading = rules::load_trading_constants(package)
-            .ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
+        .ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
     let clue = rules::clue::load_clue_constants(package)?;
     let tick = BuildingTickResources {
         formulas: &formulas,
@@ -1360,12 +1492,7 @@ pub(crate) fn solve(
         clue: Some(&clue),
         package: Some(package),
     };
-    building::tick_elapsed(
-        &mut state,
-        tick,
-        start,
-        CURRENT_VERSION,
-    )?;
+    building::tick_elapsed(&mut state, tick, start, CURRENT_VERSION)?;
     let opening_drones = drone_balance(&mut state);
     let budget = if options.drain_natural_drones {
         i64::MAX
@@ -1384,18 +1511,30 @@ pub(crate) fn solve(
         );
     }
     if !options.daily.material_floor.is_empty() {
-        let plan = options.orundum.as_mut().ok_or_else(|| anyhow::anyhow!("库存保留线需要选定搓玉配方"))?;
+        let plan = options
+            .orundum
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("库存保留线需要选定搓玉配方"))?;
         for (id, &floor) in &options.daily.material_floor {
             let stock = state.inventory_count(id);
-            ensure!((0..=stock).contains(&floor), "材料 {id} 现存 {stock}，无法保留 {floor}，请刷新后调整");
+            ensure!(
+                (0..=stock).contains(&floor),
+                "材料 {id} 现存 {stock}，无法保留 {floor}，请刷新后调整"
+            );
             let available = stock - floor;
             let cap = plan.material_budget.entry(id.clone()).or_insert(available);
             *cap = (*cap).min(available);
         }
     }
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
-    let mut model =
-        Model::from_building(package, &options, tick, &mut state, starting_bars, with_details)?;
+    let mut model = Model::from_building(
+        package,
+        &options,
+        tick,
+        &mut state,
+        starting_bars,
+        with_details,
+    )?;
     let mut opening = state.fork();
     let baseline = Node {
         state,
@@ -1423,7 +1562,11 @@ pub(crate) fn solve(
         None
     };
     let mut proof = None;
-    let search::SearchResult { baseline, best, evaluated } = if let Check::Proof(request) = check {
+    let search::SearchResult {
+        baseline,
+        best,
+        evaluated,
+    } = if let Check::Proof(request) = check {
         let (result, report) = proof::run(&mut model, baseline, &shifts, budget, request)?;
         proof = Some(report);
         result
@@ -1439,13 +1582,15 @@ pub(crate) fn solve(
             }
         })?
     };
-    let replay = model.verify(&opening, &best, true)
+    let replay = model
+        .verify(&opening, &best, true)
         .map_err(|e| anyhow::anyhow!("planned actions failed offline replay: {e:#}"))?;
     if let Some((seat, initial)) = seat_check {
         reference = Some(reference::seat(&model, initial, &best, &seat)?);
     }
     if with_details {
-        model.verify(&opening, &baseline, false)
+        model
+            .verify(&opening, &baseline, false)
             .map_err(|e| anyhow::anyhow!("baseline failed offline replay: {e:#}"))?;
     }
     let objective = model.rank(&best, true).0;
