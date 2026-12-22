@@ -1,0 +1,64 @@
+use super::*;
+use crate::rlv2::{EV_SACRIFICE, rogue_3::{chaos, modes, progress, totem}};
+
+pub(in crate::rlv2::battle) struct Rogue3;
+
+impl StartRules for Rogue3 {
+    fn before_moved_squad(&self, state: &mut PlayerState, pkg: &Package, _squad: &Value) -> RuleResult {
+        modes::refresh_investigation_tasks(state, pkg)
+    }
+    fn moved_loadout(&self, p: &mut MovePhase<'_, '_>, loadout: &mut Loadout) -> RuleResult {
+        let zone_key = p.fight.zone.to_string();
+        loadout.boxes = chaos::battle_boxes(p.detail, p.current, p.fight.stage, p.fight.id)?;
+        if p.current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP") {
+            monthly::visit_node(p.state, p.pkg, p.kind);
+        }
+        chaos::node_rewards(p.state, p.pkg, p.detail, p.current, p.kind, p.fight.x, p.fight.now, p.event_index)?;
+        p.player["property"] = p.current["player"]["property"].clone();
+        let (runes, chars) = loadout_effects(p.state, p.pkg, p.current, p.map, p.fight);
+        loadout.runes.extend(runes);
+        loadout.temporary_chars = chars;
+        Ok(())
+    }
+    fn moved_ready(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
+        if let Some(id) = modes::investigation(p.current) {
+            let battle = &mut p.player["pending"][0]["content"]["battle"];
+            battle["isFailProtect"] = json!(modes::retreat_cost(p.pkg, p.current, p.kind).is_some());
+            if id == 3 { battle["chestCnt"] = json!(chest_count(&battle["boxInfo"])); }
+        }
+        Ok(())
+    }
+    fn accepts_queued_node(&self, node: &Value) -> bool {
+        node["stage"].as_str().is_some_and(|stage| {
+            matches!(stage, "ro3_ev_8" | "ro3_ev_9")
+                || node["type"].as_i64() == Some(EV_SACRIFICE) && stage.starts_with("ro3_e_")
+        })
+    }
+    fn queued_after_defaults(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
+        let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
+        let boxes = chaos::battle_boxes(p.detail, &current, p.fight.stage, p.fight.id)?;
+        if let Some(id) = modes::investigation(&current) {
+            let kind = p.map["zones"][p.fight.zone.to_string()]["nodes"][p.fight.node]["type"].i64_or_zero();
+            battle.insert("isFailProtect".into(), json!(modes::retreat_cost(p.pkg, &current, kind).is_some()));
+            if id == 3 { battle.insert("chestCnt".into(), json!(chest_count(&boxes))); }
+        }
+        battle.insert("boxInfo".into(), boxes);
+        let (runes, chars) = loadout_effects(p.state, p.pkg, &current, p.map, p.fight);
+        if !chars.is_empty() { battle.insert("tmpChar".into(), Value::Array(chars)); }
+        if let Some(existing) = battle.get_mut("unKeepBuff").and_then(Value::as_array_mut) {
+            existing.extend(runes);
+        }
+        Ok(())
+    }
+}
+
+fn loadout_effects(state: &mut PlayerState, pkg: &Package, current: &Value, map: &Value, fight: &Start<'_>) -> (Vec<Value>, Vec<Value>) {
+    let mut runes = chaos::battle_runes(pkg, current, fight.zone);
+    runes.extend(progress::battle_runes(state, pkg, current));
+    let mut chars = Vec::new();
+    if let Some(node) = chaos::battle_node(state, map, &fight.zone.to_string(), fight.node) {
+        runes.extend(totem::battle_runes(pkg, current, &node));
+        chars = totem::battle_temp_chars(pkg, current, &node, fight.now);
+    }
+    (runes, chars)
+}

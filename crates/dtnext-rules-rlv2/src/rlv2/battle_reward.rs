@@ -3,30 +3,8 @@ use dtnext_rules_core::prelude::*;
 use super::exploration::refresh_cursor_fog;
 use super::*;
 
-pub(super) fn gain_rogue_3_totem(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &mut Value,
-    id: &str,
-    now: i64,
-) -> RuleResult {
-    let totem = some_or!(current.pointer("/module/totem").filter(|totem| totem.is_object()), return Ok(()));
-    let mut pieces = totem["totemPiece"].as_array().cloned().unwrap_or_default();
-    let index = pieces.iter()
-        .filter_map(|piece| piece["index"].as_str()?.strip_prefix("t_")?.parse::<usize>().ok())
-        .max().unwrap_or(pieces.len()).saturating_add(1);
-    let index = format!("t_{index}");
-    let mut piece = json!({"id": id, "index": index, "used": false, "ts": now});
-    super::rogue_3_progress::mark_collected(state, pkg, "totem", id, now)?;
-    if let Some(affix) = super::rogue_3_chaos::totem_affix(current, pkg, &index) {
-        super::rogue_3_progress::mark_collected(state, pkg, "affix", &affix, now)?;
-        piece["affix"] = json!(affix);
-    }
-    pieces.push(piece);
-    current["module"]["totem"]["totemPiece"] = Value::Array(pieces);
-    run_counter_add(state, &["samiTotem"], 1);
-    Ok(())
-}
+pub(super) use super::battle::policy::claim::gain_rogue_3_totem;
+use super::battle::policy::{BattleRules, claim::{ClaimAction, ClaimPhase}};
 
 pub(super) fn recruit_ticket_variant(
     pkg: &Package,
@@ -35,16 +13,8 @@ pub(super) fn recruit_ticket_variant(
     ticket_id: &str,
     source: &str,
 ) -> String {
-    if theme == "rogue_5" {
-        for buff in super::rogue_5_copper::active_buffs(pkg, current) {
-            if buff.key == "change_reward" && buff.text("from").as_deref() == Some(ticket_id)
-                && buff.text("mask").is_none_or(|mask| mask.split(',').any(|part| part.trim() == source))
-            {
-                if let Some(id) = buff.text("to") {
-                    return id;
-                }
-            }
-        }
+    if let Some(id) = BattleRules::for_theme(theme).claim.ticket_override(pkg, current, ticket_id, source) {
+        return id;
     }
     for (_, buffs) in active_relic_buffs(pkg, current, theme) {
         if let Some(variant) = buffs.into_iter().find_map(|buff| {
@@ -72,15 +42,11 @@ pub(super) fn append_recruit_ticket_rewards(
     battle_id: &str,
     rewards: &mut Vec<Value>,
 ) -> RuleResult {
-    if theme == "rogue_6" {
-        return Ok(());
-    }
+    let hooks = BattleRules::for_theme(theme).claim;
+    if !hooks.awards_recruit_tickets() { return Ok(()); }
     let current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     let mut pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
-    if theme == super::rogue_4_mechanics::THEME {
-        let current = super::rogue_4_mechanics::current(state)?;
-        super::rogue_4_challenge::filter_tickets(&current, &mut pool);
-    }
+    hooks.filter_tickets(state, &mut pool)?;
     if pool.is_empty() {
         return Ok(());
     }
@@ -121,11 +87,7 @@ pub(super) fn append_recruit_ticket_rewards(
         .and_then(|group| group.get_mut("items"))
         .and_then(Value::as_array_mut)
     {
-        let preferred = match super::rogue_2_modes::investigation(&current) {
-            Some(11) => Some("rogue_2_recruit_ticket_special"),
-            Some(12) => Some("rogue_2_recruit_ticket_support"),
-            _ => None,
-        };
+        let preferred = hooks.special_ticket(&current);
         if let Some(ticket) = preferred.filter(|id| {
             pool.iter().any(|item| item.as_str() == *id)
                 && pool_config.as_ref().and_then(|config| config.weight(PoolKind::RecruitTicket, id)) != Some(0)
@@ -301,77 +263,38 @@ fn choose_battle_reward_inner(
     else {
         return Ok((false, Vec::new()));
     };
-    if theme == "rogue_1" && item["_actual_id"].as_str() == Some("1234") {
-        let group = index.to_string();
-        let path = ["rlv2", "run", "dramaRewards", &group];
-        let actual = crate::ext::ext_get(state, &path)
-            .filter(Value::is_string).or_bad_request("当前剧目奖励已失效")?;
-        item["_actual_id"] = actual;
-        crate::ext::ext_remove(state, &path)?;
-    }
-    let mission_before = (theme == "rogue_2").then(|| super::rogue_2_commission::resource(&player, &current)).flatten();
-    let treasure = theme == "rogue_2" && item["id"].as_str() == Some("rogue_2_treasure");
-    if treasure {
-        use super::economy::{ResourceQuote, SpendKind, locked_chest_quote};
-        let quote = match sub {
-            0 => Some(locked_chest_quote(&detail, &theme)?),
-            1 => Some(ResourceQuote::single(SpendKind::Reroll, 1)?),
-            _ => None,
+    let hooks = BattleRules::for_theme(&theme).claim;
+    let pushes = {
+        let mut phase = ClaimPhase {
+            state, pkg, player: &mut player, current: &mut current, theme: &theme, detail: &detail,
+            pool: pool_config.as_ref(), now, index, sub,
         };
-        if let Some(quote) = quote {
-            item["_actual_id"].as_str().filter(|id| !id.is_empty()).or_bad_request("当前漂流秘匣没有已生成的奖励")?;
-            RuleError::reject_if(!quote.can_pay_parts(&player, &current), "开启漂流秘匣所需资源不足")?;
-            // RunRewards charges the authored key once. Only the alternate
-            // dice path consumes here before staging its continuation.
-            if sub == 1 {
-                quote.pay_parts(&mut player, &mut current)?;
-            }
+        let plan = hooks.preflight(&mut phase, &mut item)?;
+        if let Some(group) = pending.events_mut()[pos]
+            .get_mut("content")
+            .and_then(|c| c.get_mut("battleReward"))
+            .and_then(|b| b.get_mut("rewards"))
+            .and_then(Value::as_array_mut)
+            .and_then(|rewards| rewards.get_mut(group_pos))
+        {
+            group["done"] = json!(1);
         }
-    }
-    if let Some(group) = pending.events_mut()[pos]
-        .get_mut("content")
-        .and_then(|c| c.get_mut("battleReward"))
-        .and_then(|b| b.get_mut("rewards"))
-        .and_then(Value::as_array_mut)
-        .and_then(|rewards| rewards.get_mut(group_pos))
-    {
-        group["done"] = json!(1);
-    }
-    pending.install(&mut player);
-    let pushes = if treasure && sub != 0 {
-        Vec::new()
-    } else {
-        use super::economy::{ResourceQuote, TradePlan};
-        let rewards = RunRewards::new(pkg, &theme, &detail, now);
-        TradePlan::new(ResourceQuote::default(), vec![item.clone()])
-            .commit(&rewards, state, &mut player, &mut current)?
+        pending.install(phase.player);
+        let pushes = if plan.action == ClaimAction::Grant {
+            use super::economy::{ResourceQuote, TradePlan};
+            let rewards = RunRewards::new(pkg, &theme, &detail, now);
+            TradePlan::new(ResourceQuote::default(), vec![item.clone()])
+                .commit(&rewards, phase.state, phase.player, phase.current)?
+        } else {
+            Vec::new()
+        };
+        hooks.granted(&mut phase, &item, plan)?;
+        pushes
     };
-    if theme == "rogue_1" {
-        super::rogue_1_endings::update_route(&current, &mut player);
-    }
-    if treasure && sub == 1 {
-        super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
-        super::rogue_2_combat::on_spend_dice(pkg, &mut current, 1);
-        let seq = next_event_index(state)?;
-        let content = dice_event_content(
-            pkg, &theme, now, seq, &current, &detail, "rogue_2_dicegroup_9",
-            false, 0, Vec::new(), pool_config.as_ref(),
-        );
-        crate::ext::ext_set(state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
-        let mut pending = PendingQueue::from_player(&player);
-        let insert_at = pending.find_kind("BATTLE_REWARD").map_or(0, |(position, _)| position);
-        pending.insert(insert_at, pending_event("DICE", seq, content));
-        pending.install(&mut player);
-        player["state"] = json!("PENDING");
-        set_event_seq(state, seq + 1)?;
-    }
-    if theme == "rogue_2" {
-        super::rogue_2_commission::resources(&mut player, &current, mission_before);
-    }
     current["player"] = player;
     // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
     refresh_cursor_fog(state, &mut current)?;
-    scrap::removal_delta(state, &current)?;
+    hooks.before_map_update(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
     common::refresh_missions(state, pkg)?;
     Ok((true, pushes))
@@ -401,9 +324,8 @@ fn finish_battle_reward_inner(
     RuleError::reject_if(pos != 0, "当前还有未完成的奖励事件")?;
     let event_index = reward.field_str("index").unwrap_or_default().to_string();
     pending.events_mut().remove(pos);
-    if theme == "rogue_1" {
-        crate::ext::ext_remove(state, &["rlv2", "run", "dramaRewards"])?;
-    }
+    let hooks = BattleRules::for_theme(&theme).claim;
+    hooks.close_markers(state)?;
     let still_pending = !pending.is_empty();
     pending.install(&mut player);
     player["state"] = json!(if still_pending {
@@ -423,27 +345,20 @@ fn finish_battle_reward_inner(
         )?.apply_transition(&mut player, &mut pushes);
     }
 
-    if theme == "rogue_6" {
-        map_changed |=
-            super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
-    }
+    map_changed |= hooks.post_transition(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     current["player"] = player.clone();
     state.save_part("player", player)?;
     if map_changed {
-        scrap::removal_delta(state, &current)?;
+        hooks.before_map_update(state, &current)?;
         state.save_part("map", &current["map"])?;
-        if theme == "rogue_6" {
+        if hooks.persists_module_with_map() {
             state.save_part("module", &current["module"])?;
         }
     }
-    if matches!(theme.as_str(), "rogue_5" | super::rogue_4_mechanics::THEME) {
-        for (section, before) in [("module", module_before), ("inventory", inventory_before)] {
-            if current.get(section) != before.as_ref() {
-                state.save_part(section, &current[section])?;
-            }
-        }
-        if theme == super::rogue_4_mechanics::THEME && current.get("troop") != troop_before.as_ref() {
-            state.save_part("troop", &current["troop"])?;
+    let parts = hooks.persist_changed_parts();
+    for (section, before) in [("module", module_before), ("inventory", inventory_before), ("troop", troop_before)] {
+        if parts.contains(&section) && current.get(section) != before.as_ref() {
+            state.save_part(section, &current[section])?;
         }
     }
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，

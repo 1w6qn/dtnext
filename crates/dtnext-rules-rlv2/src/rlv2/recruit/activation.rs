@@ -46,7 +46,8 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     let ticket = some_or!(current["inventory"]["recruit"].get(id), return Ok(false));
     let ticket_state = ticket["state"].as_i64().or_internal("招募券状态缺失或无效")?;
     let initial = ticket["from"].as_str() == Some("initial");
-    if matches!(theme.as_str(), "rogue_1" | "rogue_6") && initial && !rogue_6_initial_ticket_ready(current, id) {
+    let rules=policy::require(&theme)?.recruit;
+    if rules.wait_for_initial_group && initial && !rogue_6_initial_ticket_ready(current,id) {
         return Ok(false);
     }
     if ticket_state == 1 {
@@ -56,15 +57,10 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
         return Ok(false);
     }
     let ticket_id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
-    if theme == "rogue_2" && ticket_id == "rogue_2_custom_ticket_purify" {
-        let choices = crate::rlv2::rogue_2_combat::purify_candidates(current);
-        open_ticket(current, id, choices);
-        ensure_recruit_pending(state, &mut current["player"], id)?;
-        return Ok(true);
-    }
-    if theme == "rogue_5" && ticket_id == crate::rlv2::rogue_5_mechanics::BORROW_TICKET {
-        let choices = crate::rlv2::rogue_5_mechanics::candle_candidates(current);
-        open_ticket(current, id, choices);
+    if let Some(special)=rules.special_ticket(Some(ticket_id)) {
+        let choices=(special.candidates)(current);
+        open_ticket(current,id,choices);
+        if special.add_pending {ensure_recruit_pending(state,&mut current["player"],id)?;}
         return Ok(true);
     }
     let (info, upgrade_only) = some_or!(ticket_definition(&detail, ticket_id), return Ok(false));
@@ -84,25 +80,21 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     let effects = band_recruit_effect(state, pkg, current);
     let mut owned = std::collections::BTreeMap::new();
 
-    let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") {
+    let candle_discount=if !rules.allow_stash_assist && ticket["from"].as_str()==Some("stash"){
         2
     } else {
         0
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
-    let run_seed = if theme == "rogue_6" {
-        crate::rlv2::rogue_6_opening::run_seed(state, current) as i64
-    } else {
-        now
-    };
+    let run_seed=rules.run_seed.map_or(now,|seed|seed(state,current));
     let free = info.list("ExtraFreeRarity").and_then(|list| list.i64(0));
     let guaranteed = if temporary {
         rarities.i64(0)
     } else if free.is_some() {
         free
-    } else if theme == "rogue_6" && initial && ticket_id == ROGUE_6_RANDOM_TICKET {
-        Some(4)
-    } else if crate::rlv2::rogue_4_challenge::guaranteed_temporary(current, initial, ticket_id) {
+    } else if let Some((_,rarity))=rules.forced_starting_ticket.filter(|(id,_)|initial && *id==ticket_id) {
+        Some(rarity)
+    } else if rules.qualified_temporary.is_some_and(|test|test(current,initial,ticket_id)) {
         Some(3)
     } else {
         None
@@ -120,11 +112,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
                 return Err(RuleError::bad_request("没有符合条件的临时干员"));
             }
         } else if info.i64_or_zero("ExtraEliteNum") == 0 {
-            let mut candidates = if !initial && theme == "rogue_3" {
-                crate::rlv2::rogue_3_totem::temporary_recruit_rarities(pkg, current)
-            } else {
-                BTreeSet::new()
-            };
+            let mut candidates=rules.artifice_rarities.filter(|_|!initial).map_or_else(BTreeSet::new,|pick|pick(pkg,current));
             if candidates.is_empty() {
                 let start = current["game"]["start"].as_i64().unwrap_or(run_seed);
                 let mut rng = SeededRng::new(seed(start, &theme, &format!("temporary|{id}")));
@@ -175,7 +163,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
                 chars.insert(format!("guest:{inst}"), source);
             }
         }
-        if theme == "rogue_2" && current["game"]["mode"].as_str() == Some("MONTH_TEAM") {
+        if rules.monthly_troop && current["game"]["mode"].as_str()==Some("MONTH_TEAM") {
             if let Some(mapped) = current["troop"]["chars"].as_object().and_then(|troop| {
                 troop.values().find(|member| member["type"].as_str() == Some("MONTHLY"))
             }) {
@@ -249,7 +237,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
                     );
                     let base =
                         base + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, true) + recruit_effects.cost_delta
-                            + crate::rlv2::rogue_4_challenge::upgrade_hope(current, true);
+                            + rules.challenge_upgrade_cost.map_or(0,|cost|cost(current,true));
                     let cost =
                         crate::rlv2::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
                     let mut result = build_recruit_candidate(
@@ -271,7 +259,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
                     result["upgradePhase"] = json!(1);
                     result["isUpgrade"] = json!(true);
                     result["troopInstId"] = json!(inst);
-                    result["type"] = if theme == "rogue_2" && existing["type"].as_str() == Some("MONTHLY") {
+                    result["type"] = if rules.monthly_troop && existing["type"].as_str()==Some("MONTHLY") {
                         json!("MONTHLY")
                     } else {
                         json!("UPGRADE")
@@ -304,7 +292,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
                 );
             }
             let base = base_hope(&theme, rarity, false)
-                + if new_pricing { crate::rlv2::rogue_4_mechanics::tinman_recruit_hope_delta(&theme, &source) } else { 0 };
+                + if new_pricing { rules.operator_discount.map_or(0,|delta|delta(&theme,&source)) } else { 0 };
             let base = base
                 + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, false)
                 + recruit_effects.cost_delta
@@ -328,7 +316,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
             if recruit_effects.limited_direct_upgrade && !tactical_upgrade {
                 limited_direct_options.push(index.to_string());
             }
-            if theme == "rogue_6" {
+            if rules.prepare_direct.is_some() {
                 owned.insert(char_id.to_owned(), source);
             }
             rows.push((rarity, result));

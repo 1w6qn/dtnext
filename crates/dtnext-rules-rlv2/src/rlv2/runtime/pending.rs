@@ -1,6 +1,7 @@
 //! Ordered pending events. The wire format stays as an array of client events;
 //! admission and editing the array are deliberately separate from player state.
 use dtnext_rules_core::prelude::*;
+use super::profile::choice as selection;
 
 #[derive(Default)]
 pub(in crate::rlv2) struct PendingQueue(Vec<Value>);
@@ -121,13 +122,13 @@ pub(in crate::rlv2) fn scene_content(event: &Value) -> Option<&Value> {
 
 /// Scene-specific barriers. Only the prefix before the *first* scene is
 /// relevant. The priority below is by kind, not by position in that prefix.
-pub(in crate::rlv2) struct BarrierPolicy<'a> {
-    theme: &'a str,
+pub(in crate::rlv2) struct BarrierPolicy {
+    gates: selection::SceneBarriers,
 }
 
-impl<'a> BarrierPolicy<'a> {
-    pub(in crate::rlv2) fn for_theme(theme: &'a str) -> Self {
-        Self { theme }
+impl BarrierPolicy {
+    pub(in crate::rlv2) fn for_theme(theme: &str) -> Self {
+        Self { gates: selection::for_theme(theme).barriers }
     }
 
     pub(in crate::rlv2) fn first_scene<'p>(
@@ -142,31 +143,16 @@ impl<'a> BarrierPolicy<'a> {
     }
 
     fn check_prefix(&self, current: &Value, before: &[Value]) -> RuleResult<()> {
-        let theme = self.theme;
-        if matches!(theme, "rogue_5" | "rogue_6") && before.iter().any(|event| {
-            event["type"] == "USE_STASHED_TICKET"
-                || crate::rlv2::recruit::pending_ticket_index(event).is_some_and(|index| {
-                    let ticket = &current["inventory"]["recruit"][index];
-                    ticket["from"] == "stash"
-                        || ticket["id"] == crate::rlv2::rogue_5_mechanics::BORROW_TICKET
-                })
-        }) {
+        if before.iter().any(|event| self.gates.is_stash_prompt(current, event)) {
             return Err(RuleError::bad_request("请先处理当前招募券"));
         }
-        if matches!(theme, "rogue_2" | "rogue_3" | "rogue_5" | "rogue_6")
-            && before.iter().any(|event| event["type"] == "EXPEDITION")
-        {
+        if self.gates.expedition && before.iter().any(|event| event["type"] == "EXPEDITION") {
             return Err(RuleError::bad_request("请先处理先行一步"));
         }
-        if theme == "rogue_6" && before.iter().any(|event| {
-            event["type"] == "SACRIFICE" && crate::rlv2::rogue_6_relic_exchange::is_relic(event)
-        }) {
-            return Err(RuleError::bad_request("请先处理当前收藏品交换"));
-        }
-        if theme == "rogue_5" && before.iter().any(|event| {
-            matches!(event.field_str("type"), Some("DRAW_COPPER" | "CHANGE_COPPER" | "GILD_COPPER" | "SACRIFICE"))
-        }) {
-            return Err(RuleError::bad_request("请先处理当前界园事件"));
+        if let Some(exchange) = self.gates.exchange {
+            if before.iter().any(|event| exchange.blocks(event)) {
+                return Err(RuleError::bad_request(exchange.message()));
+            }
         }
         Ok(())
     }

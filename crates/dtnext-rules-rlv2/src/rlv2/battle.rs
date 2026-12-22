@@ -16,7 +16,9 @@ mod damage;
 mod experience;
 mod rewards;
 mod setup;
-use damage::{Damage, Life};
+pub(super) mod policy;
+use policy::{BattleRules, finish::{BattlePhase, FinishInput, FinishRules, Resolution}, start::{MovePhase, QueuePhase}};
+use damage::Damage;
 pub use facts::BattleOutcome;
 pub(super) use facts::logged_counter;
 
@@ -44,20 +46,15 @@ pub fn move_and_battle_start(
     to: &Value,
     squad: &Value,
 ) -> RuleResult<String> {
-    match current_theme(state).as_deref() {
-        Some("rogue_6") => return Err(RuleError::bad_request("黑流树海必须使用网格移动开战")),
-        Some("rogue_2") => super::rogue_2_events::validate_squad(state, squad)?,
-        Some("rogue_5") => super::rogue_5_mechanics::validate_squad(state, squad)?,
-        _ => {}
-    }
+    let theme = current_theme(state).unwrap_or_default();
+    let hooks = BattleRules::for_theme(&theme).start;
+    hooks.validate_move()?;
+    hooks.validate_squad(state, squad)?;
     RunTxn::apply(state, |candidate| {
         let id = start_battle_at_node(candidate, pkg, now, to)?;
-        super::rogue_3_modes::refresh_investigation_tasks(candidate, pkg)?;
-        super::rogue_2_modes::record_squad(candidate, squad)?;
-        super::rogue_2_progress::record_squad(candidate, squad)?;
+        hooks.before_moved_squad(candidate, pkg, squad)?;
         record_battle_squad(candidate, squad)?;
-        super::rogue_5_progress::update_challenge(candidate, pkg)?;
-        super::rogue_2_commission::record_lineup(candidate, pkg, squad)?;
+        hooks.after_moved_squad(candidate, pkg, squad)?;
         Ok(id)
     })
 }
@@ -106,20 +103,15 @@ fn start_battle_for_landing(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, theme: &str,
     mut current: Value, landing: LandingPlan,
 ) -> RuleResult<String> {
+    let hooks = BattleRules::for_theme(theme).start;
     let pool_config = active_pool_config(state, theme)?;
     let mut player = common::player_from_current(&current)?;
     let mut map = current.get("map").cloned().or_bad_request("当前没有地图")?;
     let (zone, x, y) = (landing.zone, landing.x, landing.y);
-    let zone_key = landing.zone_key.as_str();
     let node_index = landing.index.as_str();
     let (node_type, public_type, stage_zone) = (landing.kind, landing.public_kind, landing.stage_zone);
     let detail = common::theme_detail(pkg, theme)?;
-    let story_stage = if theme == "rogue_2" && node_type == 4 && (5..=6).contains(&zone) {
-        Some(super::rogue_2_story::boss_stage(&current, zone)
-            .or_bad_request("尚未解锁该层结局关卡")?.to_owned())
-    } else {
-        None
-    };
+    let story_stage = hooks.stage_override(&current, zone, node_type)?;
     let stage_id = match story_stage.or_else(|| landing.public_stage.clone()).or_else(|| landing.truth_stage.clone()) {
         Some(stage) => stage,
         None => {
@@ -141,25 +133,18 @@ fn start_battle_for_landing(
             )?
         }
     };
-    if theme == "rogue_6" && super::rogue_6_story::stage_ending(&stage_id, zone, &current).is_none() {
-        // A regular nonterminal victory needs EXP and ingots. Reject before
-        // advancing the cursor or consuming a route key, not after the fight.
-        super::rogue_6_battle::base_award(&stage_id)?;
-    }
+    hooks.preflight_stage(&stage_id, zone, &current)?;
     let cost = landing.begin(state, pkg, theme, &detail, &mut current, now)?;
     let sky_zone = landing.sky;
     let key_edge = cost.key_edge;
-    if theme == super::rogue_4_mechanics::THEME {
-        player["property"] = current["player"]["property"].clone();
-    }
+    hooks.landed_property(&current, &mut player);
     if let Some(spend) = &cost.key_spend {
         match spend {
             RouteKeySpend::Vision => {
                 state.save_present(&current, &["module"])?;
             }
             RouteKeySpend::Consumable => {
-                let cost = detail.table("GameConst").and_then(|row| row.i64("UnlockRouteItemCount")).unwrap_or(1).max(1);
-                super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "KEY_POINT", cost);
+                hooks.spent_route_item(pkg, &detail, &current, &mut player);
                 state.save_present(&current, &["inventory"])?;
             }
         }
@@ -167,119 +152,37 @@ fn start_battle_for_landing(
     landing.project_node(&mut map, now, Some(&stage_id))?;
     landing.reveal(state, &mut map)?;
     let event_index = next_event_index(state)?;
-    let sky_battle = sky_zone && stage_id.starts_with("ro5_sv_");
+    let sky_battle = hooks.sky_visit(sky_zone, &stage_id);
     let battle_id = if sky_battle {
         battle_id_for(now, &format!("{theme}|{event_index}"), zone, x, y)
     } else {
         battle_id_for(now, theme, zone, x, y)
     };
-    if theme == super::rogue_4_mechanics::THEME {
-        super::rogue_4_relics::node_rewards(
-            state, pkg, &detail, &mut current, &mut player, node_type, now, event_index,
-        )?;
-        super::rogue_4_challenge::after_node(state, pkg, &mut current, &mut player, node_type, now)?;
-    }
-    let sanity = state
-        .get(&["rlv2", "current", "module", "san", "sanity"])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(100);
-    landing.install_cursor(&mut player);
-    if theme == "rogue_5" && !sky_zone {
-        super::monthly::visit_node(state, pkg, node_type);
-    }
-    let mut runes = super::training_effects::battle_runes(state, pkg, theme, zone);
-    if theme == "rogue_5" {
-        runes.extend(super::rogue_5_combat::battle_runes(pkg, &current, &stage_id, zone));
-        if super::rogue_5_combat::update_copper_owned(pkg, &mut current) {
-            state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
-        }
-    }
-    if theme == "rogue_1" {
-        runes.extend(super::development::rogue_1_battle_runes(state, pkg));
-    }
-    if theme == super::rogue_4_mechanics::THEME {
-        runes.extend(super::rogue_4_mechanics::development_runes(state, pkg));
-        runes.extend(super::rogue_4_era::battle_runes(pkg, &current, zone));
-        runes.extend(super::rogue_4_challenge::battle_runes(&current, zone));
-    }
-    if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
-        super::rogue_2_modes::progress(pkg, &current, &mut player, "NODE_ENTER", name, 1);
-    }
-    let (dice_roll, boxes) = if theme == "rogue_2" {
-        super::rogue_2_commission::enter(&mut player, node_type, key_edge);
-        super::rogue_2_commission::runes(&player, &mut runes);
-        super::rogue_2_combat::variation_runes(&current, zone, &mut runes);
-        super::rogue_2_combat::start_values(pkg, &detail, &current, &mut player, &stage_id, zone, now, event_index)?
-    } else if theme == "rogue_3" {
-        (json!([1]), super::rogue_3_chaos::battle_boxes(&detail, &current, &stage_id, &battle_id)?)
-    } else { (json!([1]), json!({})) };
-    if theme == "rogue_3"
-        && current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP")
+    let fight = setup::Start { id: &battle_id, stage: &stage_id, zone, node: node_index, x, y, now };
     {
-        super::monthly::visit_node(state, pkg, node_type);
-    }
-    let mut rogue_3_temp_chars = Vec::new();
-    if theme == "rogue_3" {
-        super::rogue_3_chaos::node_rewards(state, pkg, &detail, &mut current, node_type, x, now, event_index)?;
-        player["property"] = current["player"]["property"].clone();
-        runes.extend(super::rogue_3_chaos::battle_runes(pkg, &current, zone));
-        runes.extend(super::rogue_3_progress::battle_runes(state, pkg, &current));
-        if let Some(node) = super::rogue_3_chaos::battle_node(state, &map, zone_key, node_index) {
-            runes.extend(super::rogue_3_totem::battle_runes(pkg, &current, &node));
-            rogue_3_temp_chars = super::rogue_3_totem::battle_temp_chars(pkg, &current, &node, now);
-        }
-    }
-    let mut pending = PendingQueue::from_player(&player);
-    let survey_chests = (theme == "rogue_3" && super::rogue_3_modes::investigation(&current) == Some(3))
-        .then(|| chest_count(&boxes));
-    pending.extend([setup::Loadout { dice: dice_roll, boxes, temporary_chars: rogue_3_temp_chars, sanity, runes }.moved(event_index)]);
-    pending.install(&mut player);
-    if theme == "rogue_3" && super::rogue_3_modes::investigation(&current).is_some() {
-        let battle = &mut player["pending"][0]["content"]["battle"];
-        battle["isFailProtect"] = json!(super::rogue_3_modes::retreat_cost(pkg, &current, node_type).is_some());
-        if let Some(count) = survey_chests {
-            battle["chestCnt"] = json!(count);
-        }
-    }
-    if theme == "rogue_5" {
-        let battle = &mut player["pending"][0]["content"]["battle"];
-        if sky_battle {
-            super::portal::sky_battle::prepare(state, zone_key, node_index, &stage_id, now, battle)?;
-        } else {
-            battle["enemyHpInfo"] = super::rogue_5_mechanics::enemy_hp_info(state);
-        }
-    }
-    if theme == "rogue_1" {
-        super::monthly::visit_node(state, pkg, node_type);
-        super::rogue_1_battle::move_resources(state, pkg, &current, &mut player, zone, true)?;
-        let mut battle = player["pending"][0]["content"]["battle"].take();
-        super::rogue_1_battle::start(
-            pkg, &mut current, &mut player, &detail, &stage_id, &battle_id, &mut battle, now,
-        );
-        player["pending"][0]["content"]["battle"] = battle;
-        state.set_value(&["rlv2", "current", "buff", "capsule"], current["buff"]["capsule"].take())?;
-    }
-    if theme == super::rogue_4_mechanics::THEME {
-        let boxes = super::rogue_4_relics::battle_boxes(pkg, &detail, &current, &stage_id, seed(now, &theme, &battle_id))?;
-        let battle = &mut player["pending"][0]["content"]["battle"];
-        if super::rogue_4_challenge::id(&current) == Some(12) {
-            battle["chestCnt"] = json!(chest_count(&boxes));
-        }
-        battle["boxInfo"] = boxes;
-        battle["isFailProtect"] = json!(super::rogue_4_rescue::protection(
-            pkg, &detail, &current, zone, &map["zones"][zone_key]["nodes"][node_index], &stage_id,
-        ).is_some());
-        super::rogue_4_refresh::project(state, pkg, &current, &mut map["zones"][zone_key]);
-        for section in ["inventory", "troop"] {
-            if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
-                state.set_value(&["rlv2", "current", section], &current[section])?;
-            }
-        }
+        let mut phase = MovePhase {
+            state, pkg, detail: &detail, current: &mut current, player: &mut player, map: &mut map,
+            fight: &fight, kind: node_type, event_index, key_edge, sky: sky_zone, sky_battle,
+        };
+        hooks.node_entry(&mut phase)?;
+        let sanity = phase.state.get(&["rlv2", "current", "module", "san", "sanity"])
+            .and_then(|value| value.as_i64()).unwrap_or(100);
+        landing.install_cursor(phase.player);
+        hooks.before_moved_loadout(&mut phase);
+        let mut loadout = setup::Loadout {
+            dice: json!([1]), boxes: json!({}), temporary_chars: Vec::new(), sanity,
+            runes: super::training_effects::battle_runes(phase.state, pkg, theme, zone),
+        };
+        hooks.moved_loadout(&mut phase, &mut loadout)?;
+        let mut pending = PendingQueue::from_player(phase.player);
+        pending.extend([loadout.moved(event_index)]);
+        pending.install(phase.player);
+        hooks.moved_ready(&mut phase)?;
     }
     state.save_part("player", player)?;
     state.save_part("map", map)?;
     state.save_changed(&current, "module", &cost.module_before_visit)?;
-    setup::Start { id:&battle_id, stage:&stage_id, zone, node:node_index, x, y, now }.save(state, None)?;
+    fight.save(state, None)?;
     super::collection::visit_node(state, pkg, now, node_type)?;
     Ok(battle_id)
 }
@@ -292,15 +195,11 @@ pub fn start_queued_battle(
     squad: &Value,
 ) -> RuleResult<String> {
     RunTxn::apply(state, |candidate| {
-        match current_theme(candidate).as_deref() {
-            Some("rogue_2") => super::rogue_2_events::validate_squad(candidate, squad)?,
-            Some("rogue_5") => super::rogue_5_mechanics::validate_squad(candidate, squad)?,
-            _ => {}
-        }
+        let theme = current_theme(candidate).unwrap_or_default();
+        let hooks = BattleRules::for_theme(&theme).start;
+        hooks.validate_squad(candidate, squad)?;
         let id = start_queued_battle_inner(candidate, pkg, now, stage_id, squad)?;
-        super::rogue_2_commission::record_lineup(candidate, pkg, squad)?;
-        super::rogue_2_modes::record_squad(candidate, squad)?;
-        super::rogue_2_progress::record_squad(candidate, squad)?;
+        hooks.queued_squad(candidate, pkg, squad)?;
         record_battle_squad(candidate, squad)?;
         Ok(id)
     })
@@ -314,10 +213,8 @@ fn start_queued_battle_inner(
     squad: &Value,
 ) -> RuleResult<String> {
     let theme = common::require_playable_theme(state, pkg)?;
-    if theme == "rogue_6" && super::rogue_6_mechanics::hunt_waiting(state) {
-        let battle_id = super::rogue_6_mechanics::start_hunt(state, now, stage_id, None)?;
-        super::mercenary::record_squad(state, squad)?;
-        super::rogue_6_battle::prepare(state, pkg, squad)?;
+    let hooks = BattleRules::for_theme(&theme).start;
+    if let Some(battle_id) = hooks.start_extra(state, pkg, now, stage_id, squad)? {
         return Ok(battle_id);
     }
     let mut player = common::require_player(state)?;
@@ -339,35 +236,19 @@ fn start_queued_battle_inner(
     ) else {
         return Err(RuleError::bad_request("当前游标位置无效"));
     };
-    let story_battle = theme == "rogue_6"
-        && super::rogue_6_story::battle_event(state).as_deref() == queued_id
-        && queued_id.is_some();
-    let hunt_mark = story_battle
-        && crate::ext::ext_get(state, super::rogue_6_relics::HUNT_MARK_EVENT)
-        .is_some_and(|index| index.as_str() == queued_id);
+    let marker = hooks.queued_marker(state, queued_id);
     let mut map = state.run_part("map").or_bad_request("当前没有地图")?;
     let zone_key = zone.to_string();
     let (node_index, node_stage) = zone_nodes(&map, &zone_key)?
         .iter()
         .find(|(_, node)| {
             node_position_is(node, x, y)
-                && (story_battle
-                    || (theme == super::rogue_3_story::THEME
-                        && node["stage"].as_str().is_some_and(|stage| {
-                            matches!(stage, "ro3_ev_8" | "ro3_ev_9")
-                                || node["type"].as_i64() == Some(EV_SACRIFICE) && stage.starts_with("ro3_e_")
-                        }))
-                    || (theme == "rogue_5"
-                        && super::rogue_5_mechanics::queued_stage(node["stage"].str_or_empty()))
+                && (marker.story || hooks.accepts_queued_node(node)
                     || node["type"].as_i64() == Some(32)
                     || (matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
                         && node["stage"].as_str().is_some_and(|stage| {
                             super::map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
-                        }))
-                    || (theme == super::rogue_4_mechanics::THEME
-                        && node["stage"] == super::rogue_4_rescue::TERMINAL_STAGE)
-                    || (matches!(theme.as_str(), "rogue_4" | "rogue_6")
-                        && node["type"].as_i64() == Some(262_144)))
+                        })))
         })
         .map(|(index, node)| {
             (
@@ -406,120 +287,28 @@ fn start_queued_battle_inner(
         }
     }
 
-    RuleError::internal_if(story_battle && stage_missing, "命运节点缺少已选关卡")?;
+    RuleError::internal_if(marker.story && stage_missing, "命运节点缺少已选关卡")?;
     let battle_id = battle_id_for(now, &theme, zone, x, y);
     let battle = pending.events_mut()[event_index]
         .get_mut("content")
         .and_then(|content| content.get_mut("battle"))
         .and_then(Value::as_object_mut).or_bad_request("战斗事件数据无效")?;
     battle.insert("state".to_string(), json!(1));
-    if theme == "rogue_2" {
-        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        if super::rogue_2_combat::update_battle_layers(pkg, &mut current, None) {
-            state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
-        }
-        let detail = pkg.rogue_detail(&theme).or_internal("水月主题配置缺失")?;
-        let (dice, boxes) = super::rogue_2_combat::start_values(pkg, &detail, &current, &mut player, &stage, zone, now, 0)?;
-        let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
-        super::rogue_2_commission::runes(&player, &mut runes);
-        super::rogue_2_combat::variation_runes(&current, zone, &mut runes);
-        battle.insert("diceRoll".into(), dice);
-        battle.insert("boxInfo".into(), boxes);
-        battle.insert("sanity".into(), json!(super::rogue_2_combat::light(&current)));
-        battle.insert("unKeepBuff".into(), json!(runes));
-    }
-    if theme == "rogue_5" {
-        battle.insert("enemyHpInfo".into(), super::rogue_5_mechanics::enemy_hp_info(state));
-        let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
-        if let Some(mut current) = state.get(&["rlv2", "current"]) {
-            runes.extend(super::rogue_5_combat::battle_runes(pkg, &current, &stage, zone));
-            if super::rogue_5_combat::update_copper_owned(pkg, &mut current) {
-                state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
-            }
-        }
-        battle.insert("unKeepBuff".into(), json!(runes));
-    }
-    if theme == super::rogue_4_mechanics::THEME {
-        let mut runes = super::rogue_4_mechanics::development_runes(state, pkg);
-        if let Some(current) = state.get(&["rlv2", "current"]) {
-            runes.extend(super::rogue_4_era::battle_runes(pkg, &current, zone));
-            runes.extend(super::rogue_4_challenge::battle_runes(&current, zone));
-            let boxes = super::rogue_4_relics::battle_boxes(pkg, &detail, &current, &stage, seed(now, &theme, &battle_id))?;
-            if super::rogue_4_challenge::id(&current) == Some(12) {
-                battle.insert("chestCnt".into(), json!(chest_count(&boxes)));
-            }
-            battle.insert("boxInfo".into(), boxes);
-            let protect = super::rogue_4_rescue::protection(
-                pkg, &detail, &current, zone, &map["zones"][&zone_key]["nodes"][&node_index], &stage,
-            ).is_some();
-            battle.insert("isFailProtect".into(), json!(protect));
-        }
-        battle.insert("unKeepBuff".into(), json!(runes));
-    }
-    if (theme == "rogue_6" && stage.starts_with("ro6_duel_"))
-        || (theme == super::rogue_4_mechanics::THEME
-            && map["zones"][&zone_key]["nodes"][&node_index]["type"].as_i64() == Some(262_144))
-        || (theme == "rogue_5" && (super::rogue_5_mechanics::trial(&stage) || super::rogue_5_mechanics::duel(&stage)))
+    let fight = setup::Start { id: &battle_id, stage: &stage, zone, node: &node_index, x, y, now };
     {
-        battle.insert("isFailProtect".into(), json!(true));
-    }
-    setup::Loadout::complete_queued(battle, || super::training_effects::battle_runes(state, pkg, &theme, zone));
-    if theme == "rogue_3" {
-        let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        let boxes = super::rogue_3_chaos::battle_boxes(&detail, &current, &stage, &battle_id)?;
-        if let Some(id) = super::rogue_3_modes::investigation(&current) {
-            let kind = map["zones"][&zone_key]["nodes"][&node_index]["type"].i64_or_zero();
-            battle.insert("isFailProtect".into(), json!(super::rogue_3_modes::retreat_cost(pkg, &current, kind).is_some()));
-            if id == 3 {
-                battle.insert("chestCnt".into(), json!(chest_count(&boxes)));
-            }
-        }
-        battle.insert("boxInfo".into(), boxes);
-        let mut runes = super::rogue_3_chaos::battle_runes(pkg, &current, zone);
-        runes.extend(super::rogue_3_progress::battle_runes(state, pkg, &current));
-        if let Some(node) = super::rogue_3_chaos::battle_node(state, &map, &zone_key, &node_index) {
-            runes.extend(super::rogue_3_totem::battle_runes(pkg, &current, &node));
-            let chars = super::rogue_3_totem::battle_temp_chars(pkg, &current, &node, now);
-            if !chars.is_empty() {
-                battle.insert("tmpChar".into(), Value::Array(chars));
-            }
-        }
-        if let Some(existing) = battle.get_mut("unKeepBuff").and_then(Value::as_array_mut) {
-            existing.extend(runes);
-        }
-    }
-    pending.install(&mut player);
-    if theme == "rogue_1" {
-        let mut current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-        let mut battle = player["pending"][event_index]["content"]["battle"].take();
-        super::rogue_1_battle::start(
-            pkg, &mut current, &mut player, &detail, &stage, &battle_id, &mut battle, now,
-        );
-        player["pending"][event_index]["content"]["battle"] = battle;
-        state.set_value(&["rlv2", "current", "buff", "capsule"], current["buff"]["capsule"].take())?;
+        let mut phase = QueuePhase { state, pkg, detail: &detail, player: &mut player, map: &map, fight: &fight, theme: &theme };
+        hooks.queued_authored(&mut phase, battle)?;
+        setup::Loadout::complete_queued(battle, || super::training_effects::battle_runes(phase.state, pkg, &theme, zone));
+        hooks.queued_after_defaults(&mut phase, battle)?;
+        pending.install(phase.player);
+        hooks.queued_ready(&mut phase, event_index)?;
     }
     state.save_part("player", player)?;
     if stage_missing {
         state.save_part("map", map)?;
     }
-    setup::Start { id:&battle_id, stage:&stage, zone, node:&node_index, x, y, now }.save(state, Some(hunt_mark))?;
-    if theme == "rogue_5" && (super::rogue_5_mechanics::trial(&stage) || super::rogue_5_mechanics::duel(&stage)) {
-        crate::ext::ext_set(
-            state,
-            &["rlv2", "battle", "candleSquad"],
-            json!(super::rogue_5_mechanics::squad_members(squad)),
-        )?;
-    }
-    if story_battle {
-        super::rogue_6_story::battle_started(state)?;
-    }
-    if hunt_mark {
-        crate::ext::ext_remove(state, super::rogue_6_relics::HUNT_MARK_EVENT)?;
-    }
-    if theme == "rogue_6" {
-        super::mercenary::record_squad(state, squad)?;
-        super::rogue_6_battle::prepare(state, pkg, squad)?;
-    }
+    fight.save(state, Some(marker.hunt))?;
+    hooks.after_queue_save(state, pkg, &stage, squad, marker)?;
     Ok(battle_id)
 }
 
@@ -545,8 +334,10 @@ pub fn battle_finish(
     outcome: &BattleOutcome,
 ) -> RuleResult<BattleFinishOutcome> {
     RunTxn::apply(state, |candidate| {
-        let result = battle_finish_inner(candidate, pkg, now, outcome)?;
-        super::rogue_3_modes::refresh_investigation_tasks(candidate, pkg)?;
+        let theme = current_theme(candidate).unwrap_or_default();
+        let rules = BattleRules::for_theme(&theme);
+        let result = battle_finish_inner(candidate, pkg, now, outcome, rules)?;
+        rules.finish.after_action(candidate, pkg)?;
         Ok(result)
     })
 }
@@ -556,807 +347,142 @@ fn battle_finish_inner(
     pkg: &crate::Context<'_>,
     now: i64,
     outcome: &BattleOutcome,
+    rules: &BattleRules,
 ) -> RuleResult<BattleFinishOutcome> {
     let theme = common::require_theme(state)?;
     let mut player = common::require_player(state)?;
     RuleError::reject_if(player.field_str("state") != Some("PENDING"), "当前没有进行中的集成战略战斗")?;
     let pending = PendingQueue::from_player(&player);
-    let (_, started) = pending.find_kind("BATTLE")
-        .or_bad_request("当前没有进行中的集成战略战斗")?;
-    let battle_event = started["index"].as_str().map(str::to_owned);
+    let (_, started) = pending.find_kind("BATTLE").or_bad_request("当前没有进行中的集成战略战斗")?;
+    let battle_event = started["index"].as_str();
     let snapshot = crate::ext::ext_get(state, &["rlv2", "battle"]).or_bad_request("战斗上下文已丢失")?;
     let zone = snapshot.field_i64("zone").unwrap_or(0);
-    let node_index = snapshot.field_str("node")
-        .unwrap_or_default()
-        .to_string();
-    let node = state.get(&[
-        "rlv2",
-        "current",
-        "map",
-        "zones",
-        &zone.to_string(),
-        "nodes",
-        &node_index,
-    ]);
-    let node_type = node
-        .as_ref()
-        .and_then(|node| node.get("type"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let zone_end = node
-        .as_ref()
-        .and_then(|node| node.get("zone_end"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let stage = snapshot.field_str("stage")
-        .unwrap_or_default();
+    let node_index = snapshot.field_str("node").unwrap_or_default();
+    let node = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "nodes", node_index]);
+    let kind = node.as_ref().and_then(|node| node.field_i64("type")).unwrap_or(0);
+    let zone_end = node.as_ref().and_then(|node| node.field_bool("zone_end")).unwrap_or(false);
+    let stage = snapshot.field_str("stage").unwrap_or_default();
     let hunt = snapshot.field_bool("hunt") == Some(true);
     let hunt_boss = snapshot.field_bool("huntBoss") == Some(true);
-    let ending = match theme.as_str() {
-        "rogue_1" => state
-            .get(&["rlv2", "current"])
-            .and_then(|current| super::rogue_1_endings::stage_ending(&current, zone, stage))
-            .map(str::to_owned),
-        super::rogue_4_mechanics::THEME => state
-            .get(&["rlv2", "current"])
-            .and_then(|current| super::rogue_4_story::stage_ending(&current, zone, stage))
-            .map(str::to_owned),
-        "rogue_2" => state
-            .get(&["rlv2", "current"])
-            .and_then(|current| super::rogue_2_story::stage_ending(&current, zone, stage))
-            .map(str::to_owned),
-        super::rogue_3_story::THEME => {
-            let current = state.get(&["rlv2", "current"]).or_internal("萨米对局状态缺失")?;
-            super::rogue_3_story::stage_ending(stage, zone, &current).map(str::to_owned)
-        }
-        "rogue_5" => super::training::rogue_5_ending(pkg, stage),
-        "rogue_6" => {
-            let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            super::rogue_6_story::stage_ending(stage, zone, &current).map(str::to_owned)
-        }
-        _ => None,
+    // Battle counts do not follow map arrival counts. A roaming hunt is not a clear.
+    let battle_slot = if hunt && !hunt_boss { None }
+        else if kind & 4 != 0 { Some("boss") }
+        else if kind & 2 != 0 { Some("elite") }
+        else if kind & 1 != 0 { Some("normal") } else { None };
+    let battle = FinishInput {
+        theme: &theme, snapshot: &snapshot, started, event: battle_event, outcome, stage,
+        node_index, node: node.as_ref(), kind, zone, zone_end, hunt, hunt_boss, battle_slot, now,
     };
-    let terminal_rogue_4 = theme == super::rogue_4_mechanics::THEME
-        && stage == super::rogue_4_rescue::TERMINAL_STAGE
-        && state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
-            .is_some_and(|zone| zone == super::rogue_4_rescue::TERMINAL_ZONE);
-    let final_battle = if terminal_rogue_4 {
-        true
-    } else if theme == super::rogue_3_story::THEME {
-        ending.is_some() && state.get(&["rlv2", "current"])
-            .is_none_or(|current| super::rogue_3_story::next_floor(&current, zone).is_none())
-    } else if matches!(theme.as_str(), "rogue_1" | "rogue_2" | super::rogue_4_mechanics::THEME | "rogue_6") {
-        ending.is_some()
-    } else if theme == "rogue_5" {
-        zone_end && ending.is_some()
-            && state.get(&["rlv2", "current"])
-                .is_none_or(|current| !super::rogue_5_mechanics::continues(&current, zone))
-    } else {
-        zone_end || node_type & 4 != 0
-    };
-    let island = theme == "rogue_6"
-        && !hunt
-        && super::rogue_6_story::is_island(state, &zone.to_string(), &node_index);
-    let duel = theme == "rogue_6" && stage.starts_with("ro6_duel_");
-    let candle_trial = theme == "rogue_5" && super::rogue_5_mechanics::trial(stage);
-    let sky_battle = theme == "rogue_5" && stage.starts_with("ro5_sv_");
-    let rogue_4_duel = theme == super::rogue_4_mechanics::THEME && node_type == 262_144;
-    let rogue_4_draw = rogue_4_duel && outcome.duel.tied()
-        && !outcome.give_up && !outcome.interrupt;
-    let rogue_5_duel = theme == "rogue_5" && super::rogue_5_mechanics::duel(stage);
-    let rogue_5_draw = rogue_5_duel && outcome.duel.tied()
-        && !outcome.give_up && !outcome.interrupt;
-    let rogue_5_recall = theme == "rogue_5" && stage == super::rogue_5_mechanics::RECALL_STAGE;
-    let rogue_5_base = (theme == "rogue_5")
-        .then(|| super::rogue_5_combat::base_rewards(stage, zone, node_type))
-        .flatten();
-    use setup::VictoryRule;
-    let rule = if duel || sky_battle {
-        VictoryRule::Perfect
-    } else if rogue_4_duel {
-        VictoryRule::Duel { accept_unreported_perfect: true, require_reported_victory: false }
-    } else if rogue_5_duel {
-        VictoryRule::Duel { accept_unreported_perfect: false, require_reported_victory: true }
-    } else {
-        VictoryRule::Reported { requires_played_out: super::runtime::profile::Topic::parse(&theme).is_some() }
-    };
-    let mut victory = rule.victory(outcome);
-    let mut battle_damage = Damage::default();
-    let mut rogue_2_battle = super::rogue_2_combat::PostBattle::default();
-    if theme == "rogue_2" {
-        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        super::rogue_2_commission::battle_dice(pkg, &mut current, &mut player, started, outcome);
-        rogue_2_battle = super::rogue_2_combat::finish(
-            state, pkg, &mut current, &mut player, zone, outcome,
-            !final_battle && !zone_end && node_type & 4 == 0,
-        )?;
-        battle_damage = rogue_2_battle.damage.into();
-        super::rogue_2_archive::lose_hp(state, rogue_2_battle.hp_cost);
-        if rogue_2_battle.protected || player["property"]["hp"]["current"].as_i64() == Some(0) {
-            victory = false;
-        }
-        for (kind, count) in [("GOLD", rogue_2_battle.gold), ("POPULATION", rogue_2_battle.hope)] {
-            if count > 0 {
-                super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_GET", kind, count);
-            }
-        }
-        super::rogue_2_archive::battle(state, pkg, &snapshot, outcome, stage, victory, battle_damage.hp)?;
-        super::rogue_2_commission::battle(pkg, &mut player, &snapshot, outcome, victory);
-        if victory && snapshot["caerulaHighmore"].as_bool() == Some(true) {
-            run_counter_add(state, &["highmoreWins"], 1);
-        }
-        if victory {
-            run_counter_add(state, &["wonStages", stage], 1);
-        }
-    }
-    if theme == super::rogue_4_mechanics::THEME && !rogue_4_duel && !outcome.give_up && !outcome.interrupt {
-        let life = Life::before(&player);
-        // leftHp 已按敌人的目标价值结算，漏敌人数另用于任务计数。
-        let loss = outcome.hp_left.map_or_else(
-            || outcome.rogue_4().map_or(0, |f| f.exit_damage),
-            |left| life.missing(left),
-        );
-        battle_damage = life.split(loss);
-        battle_damage.apply(&mut player);
-        victory &= life.survives(battle_damage);
-    }
-    if terminal_rogue_4 {
-        victory = false;
-        super::rogue_4_rescue::mark_terminal_defeat(state)?;
-    }
-    if theme == "rogue_5" && !candle_trial && !rogue_5_duel && !sky_battle
-        && !outcome.give_up && !outcome.interrupt
-    {
-        if let Some(left) = outcome.hp_left {
-            let life = Life::before(&player);
-            battle_damage = life.split(life.missing(left));
-            battle_damage.apply(&mut player);
-            victory &= life.survives(battle_damage);
-        }
-    }
-    let mut observed_hp_loss = None;
-    let rogue_1 = if theme == "rogue_1" {
-        let effects = super::rogue_1_battle::finish(
-            state, &mut player, &started["content"]["battle"], outcome, victory,
-        )?;
-        battle_damage = (effects.shield_loss, effects.hp_loss).into();
-        victory &= !effects.lethal;
-        run_counter_add(state, &["enemyEscapes"], outcome.leaked_enemies);
-        effects
-    } else {
-        Default::default()
-    };
-    let mut rogue_3_perfect = outcome.perfect();
-    // 官服结算摘要的战斗次数与轨迹到达数不一致，不能从 trace 推导。
-    let battle_slot = if hunt && !hunt_boss {
-        None
-    } else if node_type & 4 != 0 {
-        Some("boss")
-    } else if node_type & 2 != 0 {
-        Some("elite")
-    } else if node_type & 1 != 0 {
-        Some("normal")
-    } else {
-        None
-    };
-    if let Some(slot) = battle_slot.filter(|_| theme != "rogue_6") {
-        run_counter_add(state, &["battles", slot], 1);
-    }
-    run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
-    let event_index = next_event_index(state)?;
+    let hooks = rules.finish;
+    let mut resolved = Resolution::new(hooks.describe(state, pkg, &battle)?, outcome);
     let mut push_messages = Vec::new();
-    let mut rogue_3_hp_delta = 0;
-    if theme == "rogue_3" && !outcome.interrupt
-        && (!outcome.give_up || state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("CHALLENGE"))
-    {
-        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        if let Some(left) = outcome.hp_left {
-            let life = Life::before(&player);
-            let portal_leak = if super::rogue_3_story::portal_variation(&current, &zone.to_string()) == Some("variation_6") {
-                outcome.leaked_enemies
-            } else {
-                0
-            };
-            battle_damage = life.split(life.missing(left).saturating_add(portal_leak));
-            battle_damage.apply(&mut player);
-            rogue_3_perfect = battle_damage.hp == 0;
-            victory &= life.survives(battle_damage);
-        }
-        rogue_3_perfect &= victory;
-        let before = current["module"]["chaos"]["value"].i64_or_zero();
-        super::rogue_3_chaos::battle_result(&mut current, pkg, rogue_3_perfect);
-        super::rogue_3_chaos::growth_reward(state, pkg, &current, &mut player, before);
-        super::rogue_3_chaos::record_changes(state, pkg, &current, now)?;
-        state.save_part("module", &current["module"])?;
-        super::rogue_3_modes::record_battle(state, &snapshot, outcome, victory, rogue_3_perfect);
-        if !victory {
-            discard_shop_loot(&mut player, node_type);
-            player["property"]["conPerfectBattle"] = json!(0);
-        }
-        // 撤退和终局都不进入常规胜利奖励，但调查熟练度仍按本场击杀结算。
-        if (!victory || final_battle) && super::rogue_3_modes::investigation(&current).is_some() {
-            let detail = pkg.rogue_detail(&theme).or_internal("缺少萨米主题内容")?;
-            let rows = super::rogue_3_modes::level_table(&detail, &current).or_internal("缺少调查等级表")?;
-            let exp = super::rogue_3_modes::battle_exp(state, pkg, &current, node_type, outcome, victory, stage)
-                .or_internal("缺少调查击杀熟练度配置")?;
-            let exp = super::rogue_3_progress::battle_exp(state, pkg, &current, exp);
-            let bonuses = experience::held_experience(pkg, &current, "rogue_3_exp");
-            let before = player["property"]["level"].as_i64().unwrap_or(1);
-            let earn = apply_battle_exp(&mut player["property"], &rows, rogue_3_perfect, &bonuses, Some(exp));
-            run_counter_add(state, &["samiExp"], earn["exp"].i64_or_zero());
-            if !victory && !final_battle && super::rogue_3_modes::retreat(
-                state, pkg, &current, &mut player, node_type, battle_event.as_deref(), zone, &node_index,
-            )? {
-                let levels = player["property"]["level"].as_i64().unwrap_or(before) - before;
-                if levels > 0 {
-                    let mut groups = Vec::new();
-                    let battle_id = snapshot["battleId"].str_or_empty();
-                    super::rogue_3_modes::level_rewards(&detail, &current, battle_id, now, levels, &mut groups);
-                    for group in groups {
-                        push_messages.extend(RunRewards::new(pkg, &theme, &detail, now)
-                            .item(state, &mut player, &mut current, &group["items"][0])?);
-                    }
-                    state.save_part("player", player)?;
-                    for key in ["inventory", "buff", "module", "troop"] {
-                        if let Some(value) = current.get(key) {
-                            if state.get(&["rlv2", "current", key]).as_ref() != Some(value) {
-                                state.set_value(&["rlv2", "current", key], value)?;
-                            }
-                        }
-                    }
-                }
-                return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
-            }
-        }
-        if victory {
-            rogue_3_hp_delta = super::rogue_3_chaos::victory_effects(
-                state, pkg, &mut current, &mut player, snapshot["battleId"].str_or_empty(),
-            )?;
-            run_counter_add(state, &["wonStages", stage], 1);
-            if rogue_3_perfect {
-                super::rogue_3_progress::perfect_battle(state, pkg, &current["game"], &mut player);
-            }
-        }
+    let mut phase = BattlePhase { state, pkg, battle: &battle, player: &mut player, pushes: &mut push_messages };
+    hooks.early_damage(&mut phase, &mut resolved)?;
+    if hooks.counts_attempt() { battle.record_battle_type(phase.state); }
+    run_counter_add(phase.state, &["killEnemy"], outcome.kill_cnt);
+    let event_index = next_event_index(phase.state)?;
+    if hooks.after_attempt(&mut phase, &mut resolved)? {
+        return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
     }
-    let rogue_6_current = if theme == "rogue_6" {
-        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        if !duel && !outcome.give_up && !outcome.interrupt && outcome.rogue_6().map_or(0, |f| f.dog_exits) > 0
-        {
-            let before = current["module"]["gridZone"]["stepRemain"].clone();
-            super::rogue_6_difficulty::apply_battle_ap_penalty(
-                pkg,
-                &mut current,
-                outcome.rogue_6().map_or(0, |f| f.dog_exits),
-            );
-            let after = &current["module"]["gridZone"]["stepRemain"];
-            if *after != before {
-                state.set_value(
-                    &["rlv2", "current", "module", "gridZone", "stepRemain"],
-                    after,
-                )?;
-            }
-        }
-        if !duel && outcome.played_out() {
-            if let Some(left) = outcome.hp_left {
-                let life = Life::before(&player);
-                battle_damage = life.split(life.missing(left));
-                battle_damage.apply(&mut player);
-                observed_hp_loss = Some(battle_damage.hp);
-            } else if outcome.perfect() {
-                observed_hp_loss = Some(0);
-            }
-            let extra = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
-            battle_damage.add(extra);
-            observed_hp_loss = observed_hp_loss.map(|loss| loss.saturating_add(extra.1));
-        }
-        if battle_damage.hp > 0
-            && player["property"]["hp"]["current"].as_i64()
-                == Some(0)
-        {
-            victory = false;
-        }
-        if !outcome.give_up && !outcome.interrupt {
-            super::rogue_6_relic_archive::record_battle(
-                state,
-                pkg,
-                &current,
-                &snapshot,
-                stage,
-                victory,
-                observed_hp_loss,
-            )?;
-        }
-        Some(current)
-    } else {
-        None
-    };
-    // 以结算后的实际扣血为准，仅损失护盾仍算完美。
-    let perfect = victory && match theme.as_str() {
-        "rogue_3" => rogue_3_perfect && battle_damage.hp == 0,
-        _ => outcome.perfect_after_damage(battle_damage.pair()),
-    };
-    if let Some(mut current) = rogue_6_current {
-        if matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
-            && map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
-        {
-            super::rogue_6_battle::settle_shop_loot(&mut player, outcome)?;
-            super::rogue_6_battle::close_shop(
-                state, &current, &zone.to_string(), &node_index, victory,
-            )?;
-        }
-        push_messages.extend(scrap::on_battle(&mut current, perfect)?);
-        scrap::save(state, &current)?;
-        if let Some(leave) = super::mercenary::retire(state, &snapshot)? {
-            push_messages.push(leave);
-        }
-        if duel && victory {
-            let deployed = outcome.deployments.keys().cloned().collect();
-            super::rogue_6_battle::lock_deployed(state, pkg, &snapshot, &deployed)?;
-        }
-    }
-    if theme == "rogue_6" || (matches!(theme.as_str(), super::rogue_4_mechanics::THEME | "rogue_5") && !outcome.give_up && !outcome.interrupt) {
-        if theme == "rogue_5" {
-            run_counter_add(state, &["enemyEscapes"], outcome.leaked_enemies);
-        }
-        for (branch, counts) in [
-            ("charDeployments", &outcome.deployments),
-            ("skillTriggers", &outcome.skill_triggers),
-            ("enemyKills", &outcome.enemy_kills),
-        ] {
-            for (id, count) in counts {
-                run_counter_add(state, &[branch, id], *count);
-                if branch == "charDeployments" {
-                    if id.starts_with("char_") {
-                        run_counter_add(state, &["deployments"], *count);
-                    }
-                    if theme == "rogue_5" && id.starts_with("token_10020_ling_soul") {
-                        run_counter_add(state, &["summonDeployments", "char_2023_ling"], *count);
-                    }
-                }
-            }
-        }
-        if victory {
-            run_counter_add(state, &["wonStages", stage], 1);
-            if theme == "rogue_6" && node_type == 134_217_728 {
-                run_counter_add(state, &["visitedNodeTypes", "BATTLE_SAVAGE"], 1);
-            }
-        }
-        if theme == "rogue_4" {
-            run_counter_add(state, &["sarkaz", "enemyEscape"], outcome.leaked_enemies);
-        }
-    }
-    if theme == "rogue_2" && !outcome.give_up && !outcome.interrupt {
-        push_messages.extend(super::rogue_2_story::after_battle(state, pkg, &mut player, zone, outcome, now)?);
-    }
-    if let Some(facts) = outcome.rogue_6().filter(|_| outcome.played_out()) {
-        push_messages.extend(super::rogue_6_story::after_battle(
-            state,
-            pkg,
-            &mut player,
-            stage,
-            island,
-            victory,
-            &facts.ending,
-            now,
-        )?);
-    }
-    if theme == "rogue_6" && victory && !matches!(stage, "ro6_b_5" | "ro6_b_5_b") {
-        if let Some(slot) = battle_slot {
-            run_counter_add(state, &["battles", slot], 1);
-        }
-    }
-    if victory && matches!(theme.as_str(), "rogue_5" | "rogue_6") {
-        let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        super::training::victory(
-            state,
-            &current,
-            &snapshot,
-            node_type,
-            zone,
-            &node_index,
-            outcome.radian_kill_event,
-        )?;
-    }
-    if theme == "rogue_5" && !outcome.give_up && !outcome.interrupt {
-        if let Some(detail) = pkg.rogue_detail(&theme) {
-            super::rogue_5_mechanics::settle_stele(
-                state,
-                pkg,
-                &detail,
-                outcome.rogue_5().is_some_and(|f| f.body_defeated),
-                outcome.rogue_5().and_then(|f| f.body_hp),
-                now,
-            )?;
-        }
-    }
-    if victory {
-        let candle_chars: &[String] = if candle_trial {
-            outcome.rogue_5().map_or(&[], |f| f.candle_survivors.as_slice())
-        } else if theme == "rogue_5" && matches!(stage, "ro5_duel_3" | "ro5_duel_4") {
-            outcome.rogue_5().map_or(&[], |f| f.duel_candle_chars.as_slice())
-        } else {
-            &[]
-        };
-        let gained = super::rogue_5_mechanics::apply_battle_candles(state, &snapshot, candle_chars)?;
-        if theme == "rogue_5" {
-            super::rogue_5_combat::advance_battle_layers(state, pkg, sky_battle, gained)?;
-        }
-    }
-    if theme == "rogue_6" && !outcome.give_up && !outcome.interrupt {
-        let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        let before = current["inventory"].clone();
-        push_messages.extend(super::rogue_6_relics::triggers::battle_layers(
-            state,
-            pkg,
-            &mut current,
-            &mut player,
-            stage,
-            snapshot["battleId"].str_or_empty(),
-            victory,
-            perfect,
-            hunt,
-            outcome.rogue_6().map_or(0, |f| f.artifact_kills),
-            now,
-        )?);
-        if current["inventory"] != before {
-            state.save_part("inventory", current["inventory"].take())?;
-        }
-    }
-    if hunt {
-        push_messages.extend(super::rogue_6_mechanics::finish_hunt(
-            state,
-            pkg,
-            &mut player,
-            victory,
-            now,
-        )?);
-    }
-    if theme == "rogue_6" && victory && !hunt {
-        let wandering = super::portal::is_wandering_resident(state, zone, &node_index);
-        push_messages.extend(super::portal::settle_resident_victory(
-            state,
-            zone,
-            &node_index,
-        )?);
-        if !wandering {
-            push_messages.extend(super::rogue_6_mechanics::clear_weather(
-                state,
-                pkg,
-                &mut player,
-                zone,
-                &node_index,
-                now,
-            )?);
-        }
-    }
-    run_counter_add(state, &["perfectBattle"], i64::from(perfect));
-    let streak = player["property"]["conPerfectBattle"].i64_or_zero();
-    player["property"]["conPerfectBattle"] = json!(if perfect { streak.saturating_add(1) } else { 0 });
-    let mut recovered = 0;
-    if theme == super::rogue_4_mechanics::THEME && !victory && !final_battle
-        && !outcome.give_up && !outcome.interrupt
-    {
-        if let (Some(node), Some(detail)) = (node.as_ref(), pkg.rogue_detail(&theme)) {
-            let current = super::rogue_4_mechanics::current(state)?;
-            if let Some(protection) = super::rogue_4_rescue::protection(pkg, &detail, &current, zone, node, stage) {
-                recovered = protection.consume(state, &mut player, zone, &node_index)?;
-            }
-        }
-    }
-    let fail_protect = ["rlv2", "run", "battleFailProtected"];
-    if theme == "rogue_6"
-        && !victory
-        && !outcome.give_up
-        && !outcome.interrupt
-        && !final_battle
-        && !zone_end
-        && !duel
-        && !hunt
-        && node_type & 4 == 0
-        && crate::ext::ext_get_i64(state, &fail_protect).unwrap_or(0) == 0
-        && state.get(&["rlv2", "current"]).is_some_and(|current| {
-            !super::rogue_6_relics::buffs(pkg, &current, "battle_fail_protect").is_empty()
-        })
-    {
-        let before = player["property"]["hp"]["current"].i64_or_zero();
-        add_hp(&mut player, "current", 1);
-        clamp_hp_current(&mut player);
-        let after = player["property"]["hp"]["current"].as_i64()
-            .unwrap_or(before);
-        if after > before {
-            recovered = after - before;
-            crate::ext::ext_set_i64(state, &fail_protect, 1)?;
-            if let Some(mut current) = state.get(&["rlv2", "current"]) {
-                super::rogue_6_relics::mark_used(&mut current, "rogue_6_relic_legacy_94");
-                state.set_value(
-                    &["rlv2", "current", "inventory", "relic"],
-                    current["inventory"]["relic"].take(),
-                )?;
-            }
-        }
-    }
-    let has_reward = (victory && !final_battle)
-        || duel
-        || sky_battle
-        || candle_trial
-        || rogue_5_duel
-        || rogue_4_duel
-        || recovered > 0
-        || rogue_2_battle.protected;
-    if !victory && theme != "rogue_3" {
-        discard_shop_loot(&mut player, node_type);
-    }
-    let event = if has_reward {
-        let rogue_6_base = (theme == "rogue_6" && victory)
-            .then(|| super::rogue_6_battle::base_award(stage)).transpose()?;
-        let Some(detail) = pkg.rogue_detail(&theme) else {
-            return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-        };
-        let rows = if theme == "rogue_3" {
-            state.get(&["rlv2", "current"])
-                .as_ref()
-                .and_then(|current| super::rogue_3_modes::level_table(&detail, current))
-                .unwrap_or_else(|| player_level_table(&detail))
-        } else {
-            player_level_table(&detail)
-        };
-        let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = if !victory && !rogue_5_draw {
-            json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
-        } else {
-            let before = property["level"].as_i64().unwrap_or(1);
-            let experience = experience::Experience::prepare(
-                state, pkg, &theme, outcome, stage, zone, node_type, victory, perfect,
-                rogue_1.capsule, rogue_5_base, rogue_6_base,
-            )?;
-            let earn = apply_battle_exp(&mut property, &rows, perfect, &experience.bonuses, experience.base);
-            if theme == "rogue_3" {
-                run_counter_add(state, &["samiExp"], earn["exp"].i64_or_zero());
-            }
-            if theme == "rogue_2" {
-                run_counter_add(state, &["expEarned"], earn["exp"].i64_or_zero());
-                run_counter_add(state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-                super::rogue_2_archive::record_capacity(state, &property)?;
-                if let Some(current) = state.get(&["rlv2", "current"]) {
-                    super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_GET", "POPULATION", earn["populationMax"].i64_or_zero());
-                }
-            }
-            if theme == "rogue_1" {
-                run_counter_add(state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-                run_counter_add(state, &["phantomExp"], earn["exp"].i64_or_zero());
-            }
-            if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
-                run_counter_add(
-                    state,
-                    &["levelUps"],
-                    (property["level"].as_i64().unwrap_or(before) - before).max(0),
-                );
-            }
-            if theme == "rogue_6" {
-                run_counter_add(
-                    state,
-                    &["hopeGained"],
-                    earn["populationMax"].i64_or_zero(),
-                );
-                super::rogue_6_relic_archive::record_max(
-                    state,
-                    "maxCapacity",
-                    property["capacity"].i64_or_zero(),
-                )?;
-            }
-            earn
-        };
-        if battle_damage != Damage::default() {
-            earn["damage"] = json!(battle_damage.hp);
-            for (key, damage) in [("shield", battle_damage.shield), ("hp", battle_damage.hp)] {
-                earn[key] = json!(earn[key].as_i64().unwrap_or(0).saturating_sub(damage));
-            }
-        }
-        if recovered > 0 {
-            earn["hp"] = json!(earn["hp"].i64_or_zero() + recovered);
-        }
-        if rogue_3_hp_delta != 0 {
-            earn["hp"] = json!(earn["hp"].i64_or_zero() + rogue_3_hp_delta);
-        }
-        if rogue_1.hp_reward > 0 {
-            earn["hp"] = json!(earn["hp"].i64_or_zero() + rogue_1.hp_reward);
-        }
-        if rogue_2_battle.hp != 0 {
-            earn["hp"] = json!(earn["hp"].i64_or_zero() + rogue_2_battle.hp);
-        }
-        if rogue_2_battle.hope != 0 {
-            earn["populationMax"] = json!(earn["populationMax"].i64_or_zero() + rogue_2_battle.hope);
-        }
-        if theme == "rogue_2" && perfect {
-            let hp = property["hp"]["current"].i64_or_zero() - rogue_2_battle.hp;
-            super::rogue_2_progress::perfect_battle_shield(state, pkg, &mut property, &mut earn, hp);
-        }
-        if theme == "rogue_6"
-            && (victory || duel || recovered > 0)
-            && !outcome.give_up
-            && !outcome.interrupt
-        {
-            if let Some(current) = state.get(&["rlv2", "current"]) {
-                super::rogue_6_bands::command_recovery(pkg, &current, &mut property, &mut earn);
-            }
-        }
-        let before_level = player["property"]["level"].as_i64().unwrap_or(1);
-        player["property"] = property;
-        let mut rogue_5_loot = (0, 0);
-        if theme == "rogue_5" && victory {
-            if let Some(mut current) = state.get(&["rlv2", "current"]) {
-                super::rogue_5_combat::level_rewards(state, pkg, &mut current, &mut player, before_level, now)?;
-                if !rogue_5_duel {
-                    super::rogue_5_combat::battle_recovery(pkg, &current, &mut player, &mut earn);
-                }
-                let (loot, sculpture_damage) = super::rogue_5_combat::settle_battle_loot(
-                    state, pkg, &current, outcome, &mut player, &mut earn,
-                );
-                rogue_5_loot = loot;
-                if sculpture_damage {
-                    push_messages.push(push::empty("rlv2BattleEventSimpleEvilTemple"));
-                }
-            }
-        }
-        let rogue_4_rewards = if theme == super::rogue_4_mechanics::THEME {
-            let mut current = super::rogue_4_mechanics::current(state)?;
-            let level = player["property"]["level"].as_i64().unwrap_or(before_level);
-            let battle_id = snapshot["battleId"].str_or_empty();
-            let rewards = if victory || rogue_4_draw {
-                super::rogue_4_mechanics::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, rogue_4_draw, perfect)?
-            } else {
-                Vec::new()
-            };
-            super::rogue_4_relics::battle_finished(
-                state, pkg, &detail, &mut current, &mut player, stage, node_type,
-                victory, perfect, outcome, before_level, level, now,
-            )?;
-            super::rogue_4_mechanics::finish_battle(pkg, &mut current, before_level, level);
-            if victory {
-                super::rogue_4_era::extend(&mut current, outcome.rogue_4().map_or(0, |f| f.maze_exits));
-                if outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
-                    push_messages.extend(super::rogue_4_era::start_prosperity(state, pkg, &mut current, now)?);
-                }
-                push_messages.extend(super::rogue_4_story::battle_story(
-                    state, pkg, &mut current, &detail, &mut player, stage, outcome, now,
-                )?);
-            }
-            for section in ["inventory", "module", "troop", "buff", "map"] {
-                if !current[section].is_null() {
-                    state.set_value(&["rlv2", "current", section], current[section].take())?;
-                }
-            }
-            rewards
-        } else {
-            Vec::new()
-        };
-        if theme == "rogue_6" {
-            if let Some(current) = state.get(&["rlv2", "current"]) {
-                super::rogue_6_relics::triggers::level_rewards(
-                    pkg,
-                    &current,
-                    &mut player,
-                    before_level,
-                );
-            }
-        }
-        if theme != "rogue_2" {
-            record_step_battle(state, &player, &snapshot, victory, perfect, battle_damage.hp, earn["exp"].as_i64())?;
-        }
-        let gold = rogue_6_base.map_or(0, |(_, gold)| gold);
-        let gold = if theme == "rogue_6" && victory {
-            state.get(&["rlv2", "current"]).map_or(gold, |current| {
-                super::rogue_6_relics::triggers::battle_gold(state, pkg, &current, gold)
-            })
-        } else {
-            gold
-        };
-        let reward_event = rewards::RewardPlan {
-            theme: &theme, stage, zone, node_index: &node_index, node_type, zone_end,
-            snapshot: &snapshot, outcome, player: &player, before_level, detail: &detail,
-            victory, hunt, hunt_boss, island, duel, sky_battle, candle_trial,
-            rogue_4_draw, rogue_5_draw, rogue_5_duel, rogue_5_recall, rogue_5_base, rogue_5_loot,
-            rogue_1: &rogue_1, rogue_4_rewards, gold,
-        }.event(state, pkg, now, event_index, earn)?;
 
-        if theme == "rogue_1" {
-            super::rogue_1_opening::refresh_mission(state, pkg, &mut player);
-        }
-        reward_event
+    // Perfect is a result of actual rule-applied damage, not a copy of client status.
+    let perfect = resolved.perfect(outcome);
+    hooks.after_verdict(&mut phase, &mut resolved, perfect)?;
+    run_counter_add(phase.state, &["perfectBattle"], i64::from(perfect));
+    let streak = phase.player["property"]["conPerfectBattle"].i64_or_zero();
+    phase.player["property"]["conPerfectBattle"] = json!(if perfect { streak.saturating_add(1) } else { 0 });
+    resolved.recovered = hooks.recovery(&mut phase, &resolved)?;
+    let has_reward = resolved.queues_reward();
+    if !resolved.victory && !hooks.owns_defeat_shop_cleanup() { phase.discard_shop_loot(); }
+
+    let event = if has_reward {
+        build_reward_event(&mut phase, &mut resolved, rules, perfect, event_index)?
     } else {
-        state.set_value(
-            &["rlv2", "current", "player", "property"],
-            &player["property"],
-        )?;
-        if victory {
-            if let Some(ending) = ending.as_deref() {
-                player["toEnding"] = json!(ending);
-                state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
-                if theme == "rogue_2" {
-                    super::rogue_2_story::record_endbook_battle(state, stage, ending, outcome.rogue_2().map_or(0, |f| f.endbook))?;
-                }
-            }
-            if theme == "rogue_2" {
-                if let Some(current) = state.get(&["rlv2", "current"]) {
-                    let ending = player["toEnding"].str_or_empty().to_owned();
-                    super::rogue_2_modes::finish_investigation(pkg, &current, &mut player, &snapshot, &ending);
-                    if !player["innerMission"].is_null() {
-                        state.set_value(&["rlv2", "current", "player", "innerMission"], &player["innerMission"])?;
-                    }
-                }
-            }
-        }
-        if theme != "rogue_2" {
-            record_step_battle(state, &player, &snapshot, victory, perfect, battle_damage.hp, None)?;
-        }
-        if theme == "rogue_1" {
-            super::rogue_1_opening::refresh_mission(state, pkg, &mut player);
-        } else if theme == "rogue_3" {
-            super::rogue_3_modes::refresh_investigation_tasks(state, pkg)?;
-            if let Some(tasks) = state.get(&["rlv2", "current", "player", "innerMission"]) {
-                player["innerMission"] = tasks;
-            }
-        } else if theme == super::rogue_4_mechanics::THEME
-            && state.get(&["rlv2", "current", "game", "mode"]).as_ref().and_then(Value::as_str) == Some("CHALLENGE")
-        {
-            // 摘要尚未生成，结局任务取本场确认的结局，不能读上一份 brief。
-            let current = super::rogue_4_mechanics::current(state)?;
-            let cleared = ending.as_deref().filter(|_| victory);
-            player["innerMission"] = super::rogue_4_challenge::tasks(state, pkg, &current, cleared)?;
-        } else if theme == "rogue_5" {
-            if let Some(missions) = super::rogue_5_progress::challenge_missions(state, pkg) {
-                player["innerMission"] = missions;
-            }
-        }
-        if matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_5") && !player["innerMission"].is_null() {
-            state.set_value(&["rlv2", "current", "player", "innerMission"], &player["innerMission"])?;
-        }
-        let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
-        let event = summary.event(state, event_index)?;
-        summary.save_brief(state)?;
-        event
+        build_terminal_event(&mut phase, &resolved, hooks, perfect, event_index)?
     };
-    player["pending"].as_array().or_internal("战斗结算时待办队列缺失")?;
-    let mut pending = PendingQueue::from_player(&player);
+    phase.player["pending"].as_array().or_internal("战斗结算时待办队列缺失")?;
+    let mut pending = PendingQueue::from_player(phase.player);
     let position = pending.as_slice().iter().position(|event| {
-        event["type"].as_str() == Some("BATTLE") && event["index"].as_str() == battle_event.as_deref()
+        event["type"].as_str() == Some("BATTLE") && event["index"].as_str() == battle_event
     }).or_internal("战斗结算时待办事件缺失")?;
     pending.replace_at(position, event);
-    pending.install(&mut player);
-    player["state"] = json!("PENDING");
-    if duel {
-        super::portal::finish_duel_node(state, zone, &node_index)?;
-    }
-    if sky_battle {
-        super::portal::sky_battle::settle(
-            state, zone, &node_index, stage,
-            outcome.sky().and_then(|f| f.snapshot.as_ref()), outcome.sky().and_then(|f| f.counts), victory,
-        )?;
-        if !victory {
-            crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "failedBattle"], 1)?;
-        }
-    }
+    pending.install(phase.player);
+    phase.player["state"] = json!("PENDING");
+    hooks.before_player_save(&mut phase, &resolved)?;
+
     state.save_part("player", player)?;
-    super::collection::battle_finished(state, pkg, now, &snapshot, outcome, victory, perfect)?;
-    if has_reward {
-        super::rogue_4_challenge::update(state, pkg)?;
-        super::rogue_5_progress::update_challenge(state, pkg)?;
-    }
+    super::collection::battle_finished(state, pkg, now, &snapshot, outcome, resolved.victory, perfect)?;
+    if has_reward { hooks.after_reward_commit(state, pkg)?; }
     crate::ext::ext_remove(state, &["rlv2", "battle"])?;
-    Ok(BattleFinishOutcome {
-        victory,
-        final_battle,
-        push_messages,
-    })
+    Ok(BattleFinishOutcome { victory: resolved.victory, final_battle: resolved.verdict.final_battle, push_messages })
 }
 
-// 开战时客户端已经收到免费货架。即使失败保护允许继续探索，也不能在领奖后返回该货架。
-fn discard_shop_loot(player: &mut Value, node_type: i64) {
-    if matches!(node_type, EV_BATTLE_SHOP | EV_SHOP) {
-        if let Some(pending) = player["pending"].as_array_mut() {
-            pending.retain(|event| event["type"] != "BATTLE_SHOP");
+fn build_reward_event(
+    p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, rules: &BattleRules, perfect: bool, seq: i64,
+) -> RuleResult<Value> {
+    let b = p.battle;
+    let hooks = rules.finish;
+    hooks.prepare_award(b, r)?;
+    let detail = p.pkg.rogue_detail(b.theme)
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{}", b.theme)))?;
+    let rows = hooks.level_rows(p.state, &detail);
+    let mut property = p.player.get("property").cloned().unwrap_or_else(|| json!({}));
+    let mut earn = if r.victory || hooks.draws_earn_experience() && r.verdict.special.is_draw(b.outcome) {
+        let before = property["level"].as_i64().unwrap_or(1);
+        let xp = hooks.experience(p, r, perfect)?;
+        let earn = apply_battle_exp(&mut property, &rows, perfect, &xp.bonuses, xp.base);
+        hooks.record_gain(p, &property, &earn, before)?;
+        earn
+    } else {
+        json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
+    };
+    if r.damage != Damage::default() {
+        earn["damage"] = json!(r.damage.hp);
+        for (key, damage) in [("shield", r.damage.shield), ("hp", r.damage.hp)] {
+            earn[key] = json!(earn[key].as_i64().unwrap_or(0).saturating_sub(damage));
         }
     }
+    for (key, gain) in [("hp", r.recovered), ("hp", r.hp_gain), ("populationMax", r.hope_gain)] {
+        if gain != 0 { earn[key] = json!(earn[key].i64_or_zero() + gain); }
+    }
+    hooks.apply_gain(p, r, &mut property, &mut earn, perfect)?;
+    let before_level = p.player["property"]["level"].as_i64().unwrap_or(1);
+    p.player["property"] = property;
+    let mut extras = hooks.reward_effects(p, r, &detail, &mut earn, before_level, perfect)?;
+    if hooks.record_trace() {
+        record_step_battle(p.state, p.player, b.snapshot, r.victory, perfect, r.damage.hp, earn["exp"].as_i64())?;
+    }
+    extras.currency = hooks.reward_currency(p, r);
+    let reward = rewards::RewardRequest {
+        state: p.state, pkg: p.pkg, battle: b, result: r, player: p.player, before_level,
+        detail: &detail, extras,
+    }.event(rules.rewards, seq, earn)?;
+    hooks.reward_ready(p);
+    Ok(reward)
+}
+
+fn build_terminal_event(
+    p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, hooks: &dyn FinishRules, perfect: bool, seq: i64,
+) -> RuleResult<Value> {
+    p.state.set_value(&["rlv2", "current", "player", "property"], &p.player["property"])?;
+    if r.victory {
+        if let Some(ending) = r.verdict.ending.as_deref() {
+            p.player["toEnding"] = json!(ending);
+            p.state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
+            hooks.ending_verified(p, ending)?;
+        }
+    }
+    hooks.before_summary(p, r)?;
+    if hooks.record_trace() {
+        record_step_battle(p.state, p.player, p.battle.snapshot, r.victory, perfect, r.damage.hp, None)?;
+    }
+    if hooks.summary_mission(p, r)? && !p.player["innerMission"].is_null() {
+        p.state.set_value(&["rlv2", "current", "player", "innerMission"], &p.player["innerMission"])?;
+    }
+    let summary = super::settle::build_summary(p.state, p.pkg, p.battle.now, i64::from(r.victory))?;
+    let event = summary.event(p.state, seq)?;
+    summary.save_brief(p.state)?;
+    Ok(event)
 }
 
 fn record_step_battle(

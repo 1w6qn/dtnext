@@ -71,7 +71,7 @@ fn rogue_2_tactical_band(pkg: &Package, theme: &str, id: &str) -> bool {
         .selected(Phase::Recruit).rows("direct_upgrade").next().is_some()
 }
 
-pub(super) fn freeze_rogue_2_tactical_upgrades(
+pub(super) fn freeze_tactical_upgrades(
     state: &mut PlayerState,
     pkg: &Package,
     band: &str,
@@ -146,7 +146,7 @@ pub(super) fn rogue_2_tactical_upgrades(
         .filter_map(|slot| slot["id"].as_str())
         .find(|id| rogue_2_tactical_band(pkg, "rogue_2", id));
     match band {
-        Some(id) => freeze_rogue_2_tactical_upgrades(state, pkg, id),
+        Some(id) => freeze_tactical_upgrades(state, pkg, id),
         None => Ok(BTreeSet::new()),
     }
 }

@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::economy::{ResourceQuote,SpendKind};
+use super::economy::{ResourceQuote,SpendKind,policy};
 use super::runtime::{Decision,RunTxn};
 use super::*;
 use dtnext_rules_core::character::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -43,6 +43,153 @@ pub use candidate::repair_recruit_skills;
 pub use activation::active_recruit_ticket;
 pub(super) use activation::activate_recruit_ticket_in_current;
 pub use activation::repair_pending_reward_tickets;
+
+
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum TicketEffect { Cure, Candle }
+
+#[derive(Clone,Copy)]
+struct SpecialTicket {
+    id:&'static str,
+    effect:TicketEffect,
+    candidates:fn(&Value)->Vec<Value>,
+    prepare:fn(&mut PlayerState,&Value,&mut Value)->RuleResult<Option<String>>,
+    add_pending:bool,
+}
+#[derive(Clone,Copy)]
+enum RecruitCounter { NewOperator, BeyondOpening, None }
+type DirectRecruit=fn(&mut PlayerState,&Package,&Value,&mut Value)->RuleResult;
+type BindRecruit=fn(&Package,&mut Value,&str,bool,&mut Value,&str,&mut Vec<Value>);
+type TrackRoster=fn(&mut PlayerState,&Package,&Value,&mut Value,bool)->RuleResult;
+type TrackOpening=fn(&mut PlayerState,&Package,&mut Value,&Value,i64,bool,bool,bool);
+
+#[derive(Clone,Copy)]
+pub(in crate::rlv2) struct RecruitRules {
+    pub wait_for_initial_group:bool,
+    allow_stash_assist:bool,
+    check_assist_rarity:bool,
+    monthly_troop:bool,
+    run_seed:Option<fn(&mut PlayerState,&Value)->i64>,
+    forced_starting_ticket:Option<(&'static str,i64)>,
+    qualified_temporary:Option<fn(&Value,bool,&str)->bool>,
+    artifice_rarities:Option<fn(&Package,&Value)->BTreeSet<i64>>,
+    operator_discount:Option<fn(&str,&Value)->i64>,
+    challenge_upgrade_cost:Option<fn(&Value,bool)->i64>,
+    refresh_progress:Option<fn(&mut PlayerState,&Package)->RuleResult>,
+    special:Option<SpecialTicket>,
+    counter:RecruitCounter,
+    prepare_direct:Option<DirectRecruit>,
+    bind:Option<BindRecruit>,
+    recruited:Option<fn(&Package,&Value,&mut Value,&Value)>,
+    roster:Option<TrackRoster>,
+    opening:Option<TrackOpening>,
+    troop_refresh:Option<fn(&mut PlayerState,&Package)->RuleResult>,
+}
+
+impl RecruitRules {
+    fn special_ticket(self,id:Option<&str>)->Option<SpecialTicket> {
+        self.special.filter(|ticket|Some(ticket.id)==id)
+    }
+
+    fn count(self,state:&mut PlayerState,ticket:&Value,upgrade:bool,cure:bool) {
+        let track=match self.counter {
+            RecruitCounter::NewOperator=>!upgrade && !cure,
+            RecruitCounter::BeyondOpening=>ticket["from"]!="initial",
+            RecruitCounter::None=>false,
+        };
+        if track {run_counter_add(state,&["recruits"],1);}
+    }
+}
+
+fn prepare_cure(_state:&mut PlayerState,current:&Value,candidate:&mut Value)->RuleResult<Option<String>> {
+    let inst=candidate["troopInstId"].str_or_empty().to_owned();
+    let Some(operator)=current["troop"]["chars"].get(&inst).filter(|op|op["charId"]==candidate["charId"]) else {
+        return Ok(None);
+    };
+    let mut after=operator.clone();
+    if !super::rogue_2_combat::purify(&mut after) {return Ok(None);}
+    after["isCure"]=json!(true);
+    after["isUpgrade"]=json!(false);
+    after["population"]=json!(0);
+    after["troopInstId"]=json!(inst);
+    *candidate=after;
+    Ok(Some(inst))
+}
+
+fn prepare_candle(state:&mut PlayerState,current:&Value,candidate:&mut Value)->RuleResult<Option<String>> {
+    let inst=candidate["troopInstId"].str_or_empty().to_owned();
+    let Some(ch)=current["troop"]["chars"].get(&inst)
+        .filter(|ch|ch["charId"]==candidate["charId"] && !super::rogue_5_mechanics::candled(ch)) else {
+        return Ok(None);
+    };
+    *candidate=ch.clone();
+    super::rogue_5_mechanics::set_candle(candidate);
+    super::rogue_5_mechanics::borrow_candle(state)?;
+    run_counter_add(state,&["candledChars"],1);
+    Ok(Some(inst))
+}
+
+fn prepare_band_recruit(state:&mut PlayerState,pkg:&Package,current:&Value,result:&mut Value)->RuleResult {
+    let effects=band_recruit_effect(state,pkg,current);
+    if let Some(source)=owned_operator(state,result) {
+        effects.reconcile_direct_recruit(pkg,&source,result);
+        // 招募成功后才提交次数，进阶、助战和临时招募不扣。
+        if effects.allows_direct_recruit(pkg,result) {
+            effects.project_direct_recruit(pkg,&source,result);
+            let key=super::rogue_6_bands::DIRECT_RECRUITS_USED;
+            let used=crate::ext::ext_get_i64(state,key).unwrap_or(0);
+            crate::ext::ext_set_i64(state,key,used.saturating_add(1))?;
+        }
+    }
+    Ok(())
+}
+
+fn record_commission_roster(state:&mut PlayerState,pkg:&Package,current:&Value,player:&mut Value,upgrade:bool)->RuleResult {
+    super::rogue_2_commission::recruited(player,upgrade);
+    if upgrade {run_counter_add(state,&["caerulaUpgrades"],1);}
+    super::rogue_2_archive::record_roster(state,pkg,&current["troop"]["chars"])
+}
+
+const PLAIN_RECRUIT:RecruitRules=RecruitRules{
+    wait_for_initial_group:false,allow_stash_assist:true,check_assist_rarity:false,monthly_troop:false,run_seed:None,
+    forced_starting_ticket:None,qualified_temporary:None,artifice_rarities:None,operator_discount:None,
+    challenge_upgrade_cost:None,refresh_progress:None,special:None,counter:RecruitCounter::None,prepare_direct:None,
+    bind:None,recruited:None,roster:None,opening:None,troop_refresh:None,
+};
+pub(in crate::rlv2) const RECRUIT_1:RecruitRules=RecruitRules{
+    wait_for_initial_group:true,opening:Some(super::rogue_1_opening::recruit),..PLAIN_RECRUIT
+};
+pub(in crate::rlv2) const RECRUIT_2:RecruitRules=RecruitRules{
+    special:Some(SpecialTicket {
+        id:"rogue_2_custom_ticket_purify",effect:TicketEffect::Cure,candidates:super::rogue_2_combat::purify_candidates,
+        prepare:prepare_cure,add_pending:true,
+    }),
+    counter:RecruitCounter::NewOperator,monthly_troop:true,recruited:Some(super::rogue_2_modes::recruit),
+    roster:Some(record_commission_roster),..PLAIN_RECRUIT
+};
+pub(in crate::rlv2) const RECRUIT_3:RecruitRules=RecruitRules {
+    artifice_rarities:Some(super::rogue_3_totem::temporary_recruit_rarities),
+    refresh_progress:Some(super::rogue_3_modes::refresh_investigation_tasks),..PLAIN_RECRUIT
+};
+pub(in crate::rlv2) const RECRUIT_4:RecruitRules=RecruitRules{
+    troop_refresh:Some(super::rogue_4_mechanics::refresh_troop),
+    qualified_temporary:Some(super::rogue_4_challenge::guaranteed_temporary),
+    operator_discount:Some(super::rogue_4_mechanics::tinman_recruit_hope_delta),
+    challenge_upgrade_cost:Some(super::rogue_4_challenge::upgrade_hope),..PLAIN_RECRUIT
+};
+pub(in crate::rlv2) const RECRUIT_5:RecruitRules=RecruitRules{
+    allow_stash_assist:false,special:Some(SpecialTicket{
+        id:super::rogue_5_mechanics::BORROW_TICKET,effect:TicketEffect::Candle,
+        candidates:super::rogue_5_mechanics::candle_candidates,prepare:prepare_candle,add_pending:false,
+    }),..PLAIN_RECRUIT
+};
+pub(in crate::rlv2) const RECRUIT_6:RecruitRules=RecruitRules{
+    wait_for_initial_group:true,check_assist_rarity:true,counter:RecruitCounter::BeyondOpening,prepare_direct:Some(prepare_band_recruit),
+    run_seed:Some(|state,current|super::rogue_6_opening::run_seed(state,current) as i64),forced_starting_ticket:Some((ROGUE_6_RANDOM_TICKET,4)),
+    bind:Some(|pkg,current,id,upgrade,result,inst,pushes|{
+        super::rogue_6_relics::bind_recruit(pkg,current,id,upgrade,result,inst,pushes);
+    }),..PLAIN_RECRUIT
+};
 
 pub(super) const RETIRED_TROOP_INST: &[&str] = &["rlv2", "run", "retiredTroopInst"];
 
@@ -147,7 +294,7 @@ pub(super) fn add_recruit_ticket_entry(
     let (from, need_assist) = match source {
         TicketSource::Shop => ("shop", false),
         TicketSource::Battle => ("battle", false),
-        TicketSource::Stash => ("stash", current["game"]["theme"] != "rogue_5"),
+        TicketSource::Stash => ("stash", policy::require(ticket_theme(current)?)?.recruit.allow_stash_assist),
     };
     let recruit = current.pointer_mut("/inventory/recruit")
         .and_then(Value::as_object_mut).or_internal("对局招募券库存缺失或无效")?;
@@ -247,6 +394,11 @@ impl RecruitOutcome {
 }
 
 /// 官服 res1051 的响应保留候选序号，入队后才按编队顺序分配实例号。
+fn refresh_recruit_progress(state:&mut PlayerState,pkg:&Package)->RuleResult {
+    if let Some(update)=current_theme(state).as_deref().and_then(policy::of).and_then(|p|p.recruit.refresh_progress) {update(state,pkg)?;}
+    Ok(())
+}
+
 pub fn recruit_char(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -257,7 +409,7 @@ pub fn recruit_char(
     RunTxn::decide(state,|candidate|{
         let outcome=recruit_char_inner(candidate,pkg,now,ticket_index,option_id)?;
         if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
-        super::rogue_3_modes::refresh_investigation_tasks(candidate,pkg)?;
+        refresh_recruit_progress(candidate,pkg)?;
         Ok(Decision::Commit(outcome))
     })
 }
@@ -288,8 +440,8 @@ fn recruit_char_inner(
     if ticket_state != 1 {
         return Ok(RecruitOutcome::empty());
     }
-    let is_rogue_6 = current["game"]["theme"].as_str() == Some("rogue_6");
-    if (is_rogue_6 || current["game"]["theme"].as_str() == Some("rogue_1"))
+    let rules=policy::require(ticket_theme(&current)?)?.recruit;
+    if rules.wait_for_initial_group
         && ticket["from"].as_str() == Some("initial")
         && !rogue_6_initial_ticket_ready(&current, ticket_index)
     {
@@ -303,41 +455,13 @@ fn recruit_char_inner(
     else {
         return Ok(RecruitOutcome::empty());
     };
-    let candle_only = current["game"]["theme"].as_str() == Some("rogue_5")
-        && ticket["id"].as_str() == Some(super::rogue_5_mechanics::BORROW_TICKET);
-    let cure_only = current["game"]["theme"].as_str() == Some("rogue_2")
-        && ticket["id"].as_str() == Some("rogue_2_custom_ticket_purify");
-    let custom_only = candle_only || cure_only;
-    let upgrade = result["isUpgrade"].as_bool() == Some(true);
-    let existing = if cure_only {
-        let inst = result["troopInstId"].str_or_empty().to_owned();
-        let Some(operator) = current["troop"]["chars"].get(&inst)
-            .filter(|operator| operator["charId"] == result["charId"])
-        else {
-            return Ok(RecruitOutcome::empty());
-        };
-        result = operator.clone();
-        if !super::rogue_2_combat::purify(&mut result) {
-            return Ok(RecruitOutcome::empty());
-        }
-        result["isCure"] = json!(true);
-        result["isUpgrade"] = json!(false);
-        result["population"] = json!(0);
-        result["troopInstId"] = json!(inst);
-        Some(inst)
-    } else if candle_only {
-        let inst = result["troopInstId"].str_or_empty()
-            .to_owned();
-        let Some(ch) = current["troop"]["chars"]
-            .get(&inst)
-            .filter(|ch| ch["charId"] == result["charId"] && !super::rogue_5_mechanics::candled(ch))
-        else {
-            return Ok(RecruitOutcome::empty());
-        };
-        result = ch.clone();
-        super::rogue_5_mechanics::set_candle(&mut result);
-        super::rogue_5_mechanics::borrow_candle(state)?;
-        run_counter_add(state, &["candledChars"], 1);
+    let special=rules.special_ticket(ticket["id"].as_str());
+    let candle_only=special.is_some_and(|s|s.effect==TicketEffect::Candle);
+    let cure_only=special.is_some_and(|s|s.effect==TicketEffect::Cure);
+    let custom_only=special.is_some();
+    let upgrade=result["isUpgrade"].as_bool()==Some(true);
+    let existing=if let Some(special)=special {
+        let Some(inst)=(special.prepare)(state,&current,&mut result)? else {return Ok(RecruitOutcome::empty())};
         Some(inst)
     } else if upgrade {
         let inst = result["troopInstId"].str_or_empty()
@@ -364,19 +488,7 @@ fn recruit_char_inner(
         }
         None
     };
-    if current["game"]["theme"].as_str() == Some("rogue_6") && !upgrade {
-        let effects = band_recruit_effect(state, pkg, &current);
-        if let Some(source) = owned_operator(state, &result) {
-            effects.reconcile_direct_recruit(pkg, &source, &mut result);
-            // 招募成功后才能使用；同队职业共用次数，进阶、助战、临时招募不扣。
-            if effects.allows_direct_recruit(pkg, &result) {
-                effects.project_direct_recruit(pkg, &source, &mut result);
-                let key = super::rogue_6_bands::DIRECT_RECRUITS_USED;
-                let used = crate::ext::ext_get_i64(state, key).unwrap_or(0);
-                crate::ext::ext_set_i64(state, key, used.saturating_add(1))?;
-            }
-        }
-    }
+    if let Some(prepare)=rules.prepare_direct.filter(|_|!upgrade) {prepare(state,pkg,&current,&mut result)?;}
     project_capped_skills(pkg, &mut result);
     result["instId"] = json!(option_id);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
@@ -386,9 +498,9 @@ fn recruit_char_inner(
         None => next_troop_inst(state, &troop_chars)?.to_string(),
     };
     let mut pushes = Vec::new();
-    if current["game"]["theme"].as_str() == Some("rogue_6") {
-        current["inventory"] = inventory;
-        super::rogue_6_relics::bind_recruit(
+    if let Some(bind)=rules.bind {
+        current["inventory"]=inventory;
+        bind(
             pkg,
             &mut current,
             ticket["id"].str_or_empty(),
@@ -426,28 +538,13 @@ fn recruit_char_inner(
         record_recruit(state, &current, &ticket, &result, cost)?;
     }
     ticket["result"] = result.clone();
-    if current["game"]["theme"].as_str() == Some("rogue_2") && !upgrade && !cure_only {
-        run_counter_add(state, &["recruits"], 1);
-    }
-    if current["game"]["theme"].as_str() == Some("rogue_6")
-        && ticket["from"].as_str() != Some("initial")
-    {
-        run_counter_add(state, &["recruits"], 1);
-    }
+    rules.count(state,&ticket,upgrade,cure_only);
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     let module_before = current["module"].clone();
-    if !custom_only && !upgrade {
-        super::rogue_2_modes::recruit(pkg, &current, &mut player, &result);
-    }
-    if current["game"]["theme"].as_str() == Some("rogue_2") && !cure_only {
-        super::rogue_2_commission::recruited(&mut player, upgrade);
-        if upgrade {
-            run_counter_add(state, &["caerulaUpgrades"], 1);
-        }
-        super::rogue_2_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
-    }
+    if let Some(track)=rules.recruited.filter(|_|!custom_only&&!upgrade) {track(pkg,&current,&mut player,&result);}
+    if let Some(roster)=rules.roster.filter(|_|!cure_only) {roster(state,pkg,&current,&mut player,upgrade)?;}
     if !custom_only {
         super::training_effects::after_recruit(
             state,
@@ -459,8 +556,8 @@ fn recruit_char_inner(
             &mut pushes,
         )?;
     }
-    if current["game"]["theme"] == "rogue_1" {
-        super::rogue_1_opening::recruit(
+    if let Some(opening)=rules.opening {
+        opening(
             state, pkg, &mut player, &result, cost,
             upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD" | "THIRD_LOW")),
         );
@@ -479,7 +576,7 @@ fn recruit_char_inner(
     state.save_part("player", player)?;
     state.save_part("inventory", inventory)?;
     state.save_part("troop", troop)?;
-    super::rogue_4_mechanics::refresh_troop(state, pkg)?;
+    if let Some(refresh)=rules.troop_refresh {refresh(state,pkg)?;}
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !custom_only && !upgrade {
         scrap::on_recruit(state)?;
@@ -520,7 +617,7 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> RuleResult<boo
             state.save_part("player", current["player"].take())?;
             return Ok(true);
         }
-        if matches!(theme, "rogue_1" | "rogue_6")
+        if policy::require(theme)?.recruit.wait_for_initial_group
             && ticket["from"] == "initial"
             && !rogue_6_initial_ticket_ready(current, id)
         {

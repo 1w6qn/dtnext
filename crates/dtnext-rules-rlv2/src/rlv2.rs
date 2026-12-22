@@ -139,7 +139,6 @@ use scene::{
     item_pool_kind,
     scene_choice_available,
     scene_choice_available_id,
-    theme_number,
 };
 
 mod battle;

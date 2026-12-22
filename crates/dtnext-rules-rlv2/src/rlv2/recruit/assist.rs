@@ -8,7 +8,7 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
         .and_then(Value::as_str)
         == Some("INIT")
         && ticket.field_bool("needAssist") == Some(true)
-        && (!matches!(current["game"]["theme"].as_str(), Some("rogue_1" | "rogue_6"))
+        && (!current["game"]["theme"].as_str().and_then(policy::of).is_some_and(|p|p.recruit.wait_for_initial_group)
             || ticket["index"]
                 .as_str()
                 .is_some_and(|id| rogue_6_initial_ticket_ready(current, id)))
@@ -117,7 +117,7 @@ pub fn get_ticket_assist_list(
             let rarity = pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .and_then(|row| row.i64("Rarity"));
-            if theme == "rogue_6"
+            if policy::of(&theme).is_some_and(|p|p.recruit.check_assist_rarity)
                 && !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity))
             {
                 continue;
@@ -131,7 +131,7 @@ pub fn get_ticket_assist_list(
                 let new_pricing = revision >= 2;
                 let best_profession_only = revision >= 3 && char_id == AMIYA;
                 let base = base_hope(&theme, rarity, false)
-                    + if new_pricing { crate::rlv2::rogue_4_mechanics::tinman_recruit_hope_delta(&theme, source) } else { 0 };
+                    + if new_pricing { policy::require(&theme).ok().and_then(|p|p.recruit.operator_discount).map_or(0,|delta|delta(&theme,source)) } else { 0 };
                 let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
                 let effects = candidate_effects(
                     state,
@@ -261,7 +261,7 @@ pub fn recruit_assist_char(
     RunTxn::decide(state,|candidate|{
         let outcome=recruit_assist_char_inner(candidate,pkg,now,ticket_index,profession,assist_uid,assist_char_id)?;
         if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
-        crate::rlv2::rogue_3_modes::refresh_investigation_tasks(candidate,pkg)?;
+        refresh_recruit_progress(candidate,pkg)?;
         Ok(Decision::Commit(outcome))
     })
 }
@@ -276,6 +276,7 @@ fn recruit_assist_char_inner(
     assist_char_id: &str,
 ) -> RuleResult<RecruitOutcome> {
     let theme = common::require_theme(state)?;
+    let rules=policy::require(&theme)?.recruit;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
     let mut inventory = some_or!(current.get("inventory").cloned(), return Ok(RecruitOutcome::empty()));
@@ -340,7 +341,7 @@ fn recruit_assist_char_inner(
     };
     if crate::rlv2::mercenary::in_troop(&current, assist_char_id, false)
         || !matching_profession
-        || (theme == "rogue_6"
+        || (rules.check_assist_rarity
             && !pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
                 .and_then(|row| row.i64("Rarity"))
@@ -368,10 +369,10 @@ fn recruit_assist_char_inner(
         crate::ext::ext_set(state, &["rlv2", "run", "assistUpgrade", &troop_index.to_string()], upgrade)?;
     }
     let mut pushes = Vec::new();
-    if current["game"]["theme"].as_str() == Some("rogue_6") {
-        current["inventory"] = inventory;
-        let upgrade = result["isUpgrade"].as_bool() == Some(true);
-        crate::rlv2::rogue_6_relics::bind_recruit(
+    if let Some(bind)=rules.bind {
+        current["inventory"]=inventory;
+        let upgrade=result["isUpgrade"].as_bool()==Some(true);
+        bind(
             pkg,
             &mut current,
             ticket["id"].str_or_empty(),
@@ -406,19 +407,14 @@ fn recruit_assist_char_inner(
     record_recruit(state, &current, &ticket, &result, cost)?;
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
     ticket["result"] = result.clone();
-    if theme == "rogue_2" && !upgrade {
-        run_counter_add(state, &["recruits"], 1);
-    }
-    if theme == "rogue_6" && ticket["from"].as_str() != Some("initial") {
-        run_counter_add(state, &["recruits"], 1);
-    }
+    rules.count(state,&ticket,upgrade,false);
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     current["troop"] = troop;
     let module_before = current["module"].clone();
-    if theme == "rogue_1" {
-        crate::rlv2::rogue_1_opening::recruit(
+    if let Some(opening)=rules.opening {
+        opening(
             state,
             pkg,
             &mut player,
@@ -429,16 +425,8 @@ fn recruit_assist_char_inner(
             false,
         );
     }
-    if !upgrade {
-        crate::rlv2::rogue_2_modes::recruit(pkg, &current, &mut player, &result);
-    }
-    if theme == "rogue_2" {
-        crate::rlv2::rogue_2_commission::recruited(&mut player, upgrade);
-        if upgrade {
-            run_counter_add(state, &["caerulaUpgrades"], 1);
-        }
-        crate::rlv2::rogue_2_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
-    }
+    if let Some(track)=rules.recruited.filter(|_|!upgrade){track(pkg,&current,&mut player,&result);}
+    if let Some(roster)=rules.roster{roster(state,pkg,&current,&mut player,upgrade)?;}
     crate::rlv2::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
     if current["module"] != module_before {
         state.save_part("module", &current["module"])?;
@@ -448,7 +436,7 @@ fn recruit_assist_char_inner(
     state.save_part("player", player)?;
     state.save_part("inventory", &current["inventory"])?;
     state.save_part("troop", &current["troop"])?;
-    crate::rlv2::rogue_4_mechanics::refresh_troop(state, pkg)?;
+    if let Some(refresh)=rules.troop_refresh{refresh(state,pkg)?;}
     scrap::on_recruit(state)?;
     crate::rlv2::training::recruit(state, &current, &result, candle)?;
     crate::rlv2::collection::recruit(state, pkg, now, assist_char_id)?;

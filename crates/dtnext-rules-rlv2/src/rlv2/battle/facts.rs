@@ -1,4 +1,5 @@
 use super::super::*;
+use super::policy::{BattleRules, report::{SkyReport, ThemeFacts}};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 
@@ -106,42 +107,7 @@ impl BattleFacts {
 #[derive(Debug, Clone)]
 pub struct BattleOutcome {
     pub common: BattleFacts,
-    theme: ThemeFacts,
-}
-
-#[derive(Debug, Clone, Default)]
-enum ThemeFacts {
-    #[default]
-    None,
-    Rogue1(rogue_1_battle::Rogue1BattleFacts),
-    Rogue2(Rogue2Facts),
-    Rogue3(i64),
-    Rogue4(rogue_4_relics::BattleFacts),
-    Rogue5(rogue_5_mechanics::Rogue5BattleFacts, SkyFacts),
-    Rogue6(Rogue6Facts),
-}
-
-#[derive(Debug, Clone)]
-pub(in crate::rlv2) struct Rogue2Facts {
-    pub knight_lost: bool,
-    pub healing: i64,
-    pub drifter_escapes: i64,
-    pub endbook: u8,
-    pub relic_kills: i64,
-}
-
-#[derive(Debug, Clone)]
-pub(in crate::rlv2) struct Rogue6Facts {
-    pub dog_exits: i64,
-    pub trader_escaped: bool,
-    pub ending: rogue_6_story::ExplorerBattleFacts,
-    pub artifact_kills: i64,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(in crate::rlv2) struct SkyFacts {
-    pub snapshot: Option<portal::sky_battle::SkyBattleSnapshot>,
-    pub counts: Option<[i32; 2]>,
+    pub(super) theme: ThemeFacts,
 }
 
 impl std::ops::Deref for BattleOutcome {
@@ -160,113 +126,13 @@ impl BattleOutcome {
         sky_snapshot: Option<&str>,
     ) -> RuleResult<Self> {
         let active = crate::ext::ext_get(state, &["rlv2", "battle"]);
-        let sky_battle = active.as_ref().is_some_and(|battle| {
-            battle["stage"]
-                .as_str()
-                .is_some_and(|stage| stage.starts_with("ro5_sv_"))
-        });
-        RuleError::reject_if(
-            sky_battle
-                && report["battleId"].as_str()
-                    != active.as_ref().and_then(|b| b["battleId"].as_str()),
-            "战报与当前祸乱战斗不匹配",
-        )?;
-        let theme = match current_theme(state).as_deref() {
-            Some("rogue_1") => ThemeFacts::Rogue1(rogue_1_battle::report(pkg, report)),
-            Some("rogue_2") => ThemeFacts::Rogue2(Rogue2Facts {
-                knight_lost: rogue_2_story::knight_lost(report),
-                healing: report["battleData"]["stats"]["totalHeal"]
-                    .as_f64()
-                    .map_or(0, |heal| (heal.max(0.0) * 1000.0).round() as i64),
-                drifter_escapes: rogue_2_archive::drifter_escapes(report),
-                endbook: rogue_2_story::endbook_battle_facts(report),
-                relic_kills: logged_counter(report, rogue_2_combat::BATTLE_KILL_COUNTER),
-            }),
-            Some("rogue_3") => ThemeFacts::Rogue3(
-                state
-                    .get(&["rlv2", "current"])
-                    .map_or(0, |c| rogue_3_chaos::box_gold(pkg, &c, report)),
-            ),
-            Some("rogue_4") => ThemeFacts::Rogue4(rogue_4_relics::battle_facts(pkg, report)),
-            Some("rogue_5") => {
-                let sky = if sky_battle {
-                    SkyFacts {
-                        snapshot: sky_snapshot.and_then(portal::sky_battle::decode),
-                        counts: portal::sky_battle::counts(report),
-                    }
-                } else {
-                    SkyFacts::default()
-                };
-                ThemeFacts::Rogue5(rogue_5_mechanics::battle_report(report), sky)
-            }
-            Some("rogue_6") => ThemeFacts::Rogue6(Rogue6Facts {
-                dog_exits: rogue_6_difficulty::dog_exit_count(report),
-                trader_escaped: rogue_6_battle::trader_escaped(report),
-                ending: rogue_6_story::battle_facts(pkg, report),
-                artifact_kills: rogue_6_relics::triggers::artifact_kills(report),
-            }),
-            _ => ThemeFacts::None,
-        };
+        let sky = SkyReport::match_active(active.as_ref(), report, sky_snapshot)?;
+        let theme = current_theme(state).unwrap_or_default();
+        let theme = BattleRules::for_theme(&theme).report.read(state, pkg, report, sky);
         Ok(Self {
             common: BattleFacts::from_report(report),
             theme,
         })
-    }
-
-    pub(in crate::rlv2) fn rogue_1(&self) -> Option<&rogue_1_battle::Rogue1BattleFacts> {
-        if let ThemeFacts::Rogue1(facts) = &self.theme {
-            Some(facts)
-        } else {
-            None
-        }
-    }
-
-    pub(in crate::rlv2) fn rogue_2(&self) -> Option<&Rogue2Facts> {
-        if let ThemeFacts::Rogue2(facts) = &self.theme {
-            Some(facts)
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn totem_box_gold(&self) -> i64 {
-        if let ThemeFacts::Rogue3(gold) = &self.theme {
-            *gold
-        } else {
-            0
-        }
-    }
-
-    pub(in crate::rlv2) fn rogue_4(&self) -> Option<&rogue_4_relics::BattleFacts> {
-        if let ThemeFacts::Rogue4(facts) = &self.theme {
-            Some(facts)
-        } else {
-            None
-        }
-    }
-
-    pub(in crate::rlv2) fn rogue_5(&self) -> Option<&rogue_5_mechanics::Rogue5BattleFacts> {
-        if let ThemeFacts::Rogue5(facts, _) = &self.theme {
-            Some(facts)
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn sky(&self) -> Option<&SkyFacts> {
-        if let ThemeFacts::Rogue5(_, facts) = &self.theme {
-            Some(facts)
-        } else {
-            None
-        }
-    }
-
-    pub(in crate::rlv2) fn rogue_6(&self) -> Option<&Rogue6Facts> {
-        if let ThemeFacts::Rogue6(facts) = &self.theme {
-            Some(facts)
-        } else {
-            None
-        }
     }
 
     pub(in crate::rlv2) fn perfect(&self) -> bool {

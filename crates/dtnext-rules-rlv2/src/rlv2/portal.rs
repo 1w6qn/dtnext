@@ -4,10 +4,15 @@ mod sky;
 pub(super) mod sky_battle;
 
 use dtnext_rules_core::prelude::*;
-use super::runtime::{RunTxn, pending::PendingQueue};
+use super::runtime::RunTxn;
+use super::exploration::policy;
 use super::*;
 
-pub(super) use hidden::{destination as hidden_destination, enter_rogue_2, enter_hidden, require_rogue_2_layout, leave as leave_hidden};
+pub(super) use hidden::{enter_rogue_2, enter_hidden, require_rogue_2_layout, leave as leave_hidden};
+
+pub(super) fn hidden_destination(theme: &str, choice: &str) -> Option<String> {
+    (policy::for_theme(theme)?.portal.hidden_destination)(choice)
+}
 pub(super) use sky::{
     battle_rewards as sky_battle_rewards, change_ap as change_sky_ap,
     choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,
@@ -51,28 +56,18 @@ pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now
 fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
+    let rules = current["game"]["theme"].as_str().and_then(policy::for_theme).map(|rules| &rules.portal);
     // 返回来源地图会消耗返回点，必须先保留当前节点尚未完成的选择。
     if player["state"] != "WAIT_MOVE"
         || player["pending"].as_array().is_some_and(|events| !events.is_empty())
     {
-        return Err(RuleError::bad_request(match current["game"]["theme"].as_str() {
-            Some("rogue_6") => "请先完成黑潭当前节点",
-            Some("rogue_5") => "请先完成岁兽残识当前节点",
-            _ => "请先完成特殊区域当前节点",
-        }));
+        return Err(RuleError::bad_request(rules.map_or("请先完成隐藏区域当前节点", |portal| portal.blocked_return)));
     }
     let inventory_before = current.get("inventory").cloned();
     RuleError::reject_if(!leave_special(state, pkg, &mut current, &mut player)?, "当前不在可离开的特殊区域")?;
     current["player"] = player.clone();
-    if current["game"]["theme"].as_str() == Some("rogue_5") {
-        let detail = pkg.rogue_detail("rogue_5").or_internal("界园内容包缺失")?;
-        let advance = super::choice::advance_after_sky_return(
-            state, pkg, now, &detail, &mut current, &mut player, "sky-return",
-        )?;
-        player["state"] = json!(advance.next_state);
-        let mut pending = PendingQueue::default();
-        pending.extend(advance.events);
-        pending.install(&mut player);
+    if let Some(rules) = rules {
+        (rules.after_special)(state, pkg, now, &mut current, &mut player)?;
     }
     state.save_part("player", player)?;
     state.save_changed(&current, "inventory", &inventory_before)?;
@@ -100,21 +95,20 @@ pub fn grid_move_and_battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> RuleResult<Vec<Value>> {
-    let hunt = super::rogue_6_mechanics::hunt_waiting(state);
+    let hunt = common::require_theme(state).ok().as_deref().and_then(policy::for_theme)
+        .and_then(|rules| rules.portal.hunt.as_ref()).filter(|hunt| (hunt.waiting)(state));
     let queued = state.get(&["rlv2", "current", "player", "pending"])
         .and_then(|pending| pending.pointer("/0/content/battle/state").and_then(Value::as_i64))
         == Some(0);
-    if hunt || queued {
+    if hunt.is_some() || queued {
         let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         let node = cursor_node(&current).map(|cursor| cursor.index).or_internal("待战斗节点位置缺失")?;
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
         RuleError::reject_if(!same_node, "待战斗事件不能移动至其它节点")?;
         return RunTxn::apply(state, |candidate| {
-            if hunt {
-                super::rogue_6_mechanics::start_hunt(candidate, now, stage_id, Some(battle_id))?;
-                super::mercenary::record_squad(candidate, squad)?;
-                super::rogue_6_battle::prepare(candidate, pkg, squad)?;
+            if let Some(hunt) = hunt {
+                (hunt.start)(candidate, pkg, now, stage_id, squad, battle_id)?;
             } else {
                 super::battle::start_queued_battle(candidate, pkg, now, stage_id, squad)?;
                 let mut battle = crate::ext::ext_get(candidate, &["rlv2", "battle"])

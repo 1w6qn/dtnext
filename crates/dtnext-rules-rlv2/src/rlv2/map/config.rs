@@ -150,8 +150,7 @@ impl FloorConfig {
 
 fn can_draw(theme: &str, zone: i64, ty: i64) -> bool {
     match (theme, zone) {
-        ("rogue_4", 2..) => rogue_4_allowed(zone, ty)
-            && rogue_4_layout(zone).iter().any(|column| column.is_none()),
+        ("rogue_4", 2..) => rogue_4::permits_random_node(zone, ty),
         ("rogue_6", _) => rogue_6_types(zone).iter().any(|&(kind, _, _)| {
             kind == ty || (zone == 1 && ty == SHOP && kind == BATTLE_SHOP)
         }),

@@ -102,7 +102,7 @@ pub(in crate::rlv2) fn check_entry(
                 .list("TeamChars")
                 .and_then(|chars| chars.table(0))
                 .and_then(|char| char.str("TeamCharId")).or_internal("追忆映射干员内容缺失")?;
-            Some(super::super::rogue_6_opening::monthly_character(pkg, char_id)?)
+            Some(super::super::monthly::build_character(pkg, char_id)?)
         }
         CHALLENGE if grade == 0 => {
             if outer["collect"]["mode"][CHALLENGE]["state"].as_i64() != Some(1)

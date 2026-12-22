@@ -1,4 +1,5 @@
 use super::*;
+use super::runtime::profile::choice as selection;
 use dtnext_rules_core::prelude::{RuleError, RuleOptionExt, RuleResult};
 
 /// Projection written to the client and persisted on the scene event. Resolving
@@ -71,11 +72,7 @@ pub(super) fn scene_choices(
             .collect()
     });
     let menu = native
-        .or_else(|| rogue_4_story::scene_options(detail, scene_id))
-        .or_else(|| rogue_2_story::scene_options(detail, scene_id))
-        .or_else(|| rogue_2_events::scene_options(detail, scene_id))
-        .or_else(|| rogue_3_exchange::scene_options(detail, scene_id))
-        .or_else(|| rogue_3_story::scene_options(detail, scene_id))
+        .or_else(|| selection::menu::established_choices(detail, scene_id))
         .or_else(|| catalog::menu(scene_id));
     if let Some(ids) = &menu {
         RuleError::reject_if(

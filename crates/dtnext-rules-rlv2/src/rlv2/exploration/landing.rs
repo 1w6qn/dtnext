@@ -57,7 +57,8 @@ pub(in crate::rlv2) fn plan_grid_landing(
     target: crate::rlv2::portal::GridLanding<'_>,
     intent: LandingIntent,
 ) -> RuleResult<LandingPlan> {
-    resolve_landing(state, current, "rogue_6", target.position(), intent, Some(&target))
+    let theme = current["game"]["theme"].as_str().or_bad_request("缺少当前主题")?;
+    resolve_landing(state, current, theme, target.position(), intent, Some(&target))
 }
 
 fn resolve_landing(
@@ -69,6 +70,8 @@ fn resolve_landing(
     grid: Option<&crate::rlv2::portal::GridLanding<'_>>,
 ) -> RuleResult<LandingPlan> {
     let topology = map::topology(theme).or_bad_request("缺少当前主题的地图驱动")?;
+    let profile = policy::require(theme)?;
+    let rules = &profile.movement;
     RuleError::reject_if((topology == map::MapTopology::WalkableGrid) != grid.is_some(),"当前主题不支持这条移动入口")?;
     let player = current.get("player").or_bad_request("当前没有进行中的集成战略对局")?;
     RuleError::reject_if(player.field_str("state") != Some("WAIT_MOVE"), "当前不处于可移动状态")?;
@@ -83,7 +86,7 @@ fn resolve_landing(
     let nodes = zone_map["nodes"].as_object().or_bad_request("当前层地图不存在")?;
     let graph = ZoneGraph::new(nodes);
     let portal_zone = zone_map.field_str("id").is_some_and(|id| id.starts_with("zone_s_"));
-    let (index, node) = if let Some(grid) = grid {
+    let (index, node): (String, Value) = if let Some(grid) = grid {
         RuleError::reject_if(zone != grid.zone(), "当前网格区域已改变")?;
         let index = grid.id();
         let node = nodes.get(index).filter(|node| node_position_is(node, x, y))
@@ -116,18 +119,18 @@ fn resolve_landing(
     let hidden = node.field_i64("visibility") == Some(HIDE_BATTLE);
     match intent {
         LandingIntent::Scene => RuleError::reject_if(
-            base_battle || (hidden && !portal_zone && !(theme == "rogue_6" && kind == DUEL)),
+            base_battle || (hidden && !portal_zone && !(rules.hidden_duel_is_scene && kind == DUEL)),
             "目标节点需要开战，请使用 /rlv2/moveAndBattleStart",
         )?,
         LandingIntent::Battle => {
-            let duel = !matches!(theme, "rogue_4" | "rogue_5") && [kind, public_kind].contains(&DUEL);
-            let resident = theme == "rogue_6" && [kind, public_kind].contains(&RESIDENT);
+            let duel = rules.duel_is_battle && [kind, public_kind].contains(&DUEL);
+            let resident = rules.resident_is_battle && [kind, public_kind].contains(&RESIDENT);
             RuleError::reject_if(!(base_battle || duel || resident || hidden), "目标节点不是战斗节点")?;
         }
     }
-    let sky = super::super::portal::is_sky_zone(current, zone);
+    let sky = profile.portal.branch.as_ref().is_some_and(|branch| (branch.contains)(current, zone));
     let stage_zone = if intent == LandingIntent::Battle && zone_map["type"] == "SP" {
-        super::super::portal::sky_origin_zone(state)
+        profile.portal.branch.as_ref().and_then(|branch| (branch.origin)(state))
             .or_else(|| crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone_key])
                 .and_then(|origin| origin.field_i64("returnZone")))
             .unwrap_or(zone)
@@ -163,31 +166,26 @@ impl LandingPlan {
         current: &mut Value,
         now: i64,
     ) -> RuleResult<LandingCost> {
+        let profile = policy::require(theme)?;
+        let rules = &profile.movement;
         let key_edge = match &self.route {
             Route::Column { from, entry_x } if !self.sky => {
                 let nodes = current["map"]["zones"][&self.zone_key]["nodes"].as_object()
                     .or_bad_request("当前层地图不存在")?;
-                check_reachable(nodes, from, self.x, self.y, *entry_x, copper_vertical(pkg, current))?
+                check_reachable(nodes, from, self.x, self.y, *entry_x, (rules.vertical)(pkg, current))?
             }
             _ => false,
         };
-        if map::has_move_load(theme) {
-            super::super::rogue_4_mechanics::check_move(current)?;
-            RuleError::reject_if(current["troop"]["hasExpeditionReturn"] == true, "请先确认派遣干员归队")?;
-        }
+        (rules.check_move)(current)?;
         let key_spend = if key_edge { spend_route_key(pkg, theme, detail, current)? } else { None };
         let module_before_visit = (self.intent == LandingIntent::Battle)
             .then(|| current.get("module").cloned()).flatten();
-        if map::has_move_load(theme) {
-            super::super::rogue_4_mechanics::move_cost(current);
-            if key_spend.is_some() {
-                run_counter_add(state, &["sarkaz", "openRoad"], 1);
-            }
-            if self.intent == LandingIntent::Scene {
-                super::super::rogue_4_upgrade::on_enter(state, pkg, current, self.kind, now)?;
-            }
+        (rules.commit_move)(
+            state, pkg, current, self, key_spend.is_some(), self.intent == LandingIntent::Scene, now,
+        )?;
+        if let Some(branch) = profile.portal.branch.as_ref() {
+            (branch.visit)(state, current, self.zone, &self.index, self.intent == LandingIntent::Battle)?;
         }
-        super::super::portal::visit_sky(state, current, self.zone, &self.index, self.intent == LandingIntent::Battle)?;
         Ok(LandingCost { key_spend, key_edge, module_before_visit })
     }
 

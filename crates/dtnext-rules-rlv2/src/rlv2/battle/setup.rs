@@ -70,6 +70,7 @@ impl Loadout {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum VictoryRule {
     Reported {
         requires_played_out: bool,

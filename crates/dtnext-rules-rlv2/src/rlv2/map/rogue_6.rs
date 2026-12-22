@@ -1,3 +1,4 @@
+use super::StageCandidates;
 use crate::rlv2::content::RogueTables;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::{
@@ -611,4 +612,8 @@ fn boss_stage(
         .into_iter()
         .find(|stage| stage == &base)
         .ok_or_else(|| RuleError::internal(format!("黑流树海缺少首领关卡：{base}")))
+}
+
+pub(super) fn override_stage_candidates(_: &Record<'_>, _: i64, kind: PoolKind, _: &str) -> StageCandidates {
+    if kind == PoolKind::StageBoss { StageCandidates::AlreadyBound } else { StageCandidates::Standard }
 }

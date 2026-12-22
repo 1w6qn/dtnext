@@ -3,6 +3,8 @@ use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote, SpendKind, TradePlan};
 use super::runtime::{pending::PendingQueue, RunTxn};
 use super::*;
+use super::runtime::profile::{choice as selection, Topic};
+use selection::rolls;
 
 pub fn dice_choice(
     state: &mut PlayerState,
@@ -20,6 +22,7 @@ fn apply_dice_choice(
     choice: &str,
 ) -> RuleResult<Vec<Value>> {
     let theme = common::require_theme(state)?;
+    let hooks = selection::for_theme(&theme).dice;
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
@@ -39,17 +42,9 @@ fn apply_dice_choice(
     let old_result = dice.get("result").cloned().or_bad_request("骰子结果缺失")?;
     match choice {
         "LEAVE" => {
-            if theme == "rogue_2" {
-                super::rogue_2_progress::note_roll(state, &old_result)?;
-            }
             let module_before = current.get("module").cloned();
-            let troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
-            if theme == "rogue_2" && dice["_isSancheck"].as_bool() != Some(true) {
-                let highest = dice["_history"].array_items()
-                    .chain(std::iter::once(&old_result)).filter_map(|result| result["diceRoll"].as_i64()).max().unwrap_or(0);
-                super::rogue_2_commission::rolled(&mut player, highest);
-            }
-            let mission_before = (theme == "rogue_2").then(|| super::rogue_2_commission::resource(&player, &current)).flatten();
+            let troop_before = hooks.track_archive().then(|| current["troop"].clone());
+            let mission_before = hooks.before_leave(state, &current, &mut player, &dice, &old_result)?;
             let inventory_before = current.get("inventory").cloned();
             let buff_before = current.get("buff").cloned();
             let mut troop_changed = false;
@@ -68,12 +63,9 @@ fn apply_dice_choice(
                 for virtue in virtues.iter().filter_map(Value::as_str) {
                     if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
                         squad.push(json!(virtue));
-                        if theme == "rogue_2" {
-                            virtue_rewards.extend(super::rogue_2_modes::virtue_relics(
-                                state, pkg,
-                                &detail, &current, virtue, now, &event_index, pool_config.as_ref(),
-                            ));
-                        }
+                        virtue_rewards.extend(hooks.virtue_rewards(
+                            state, pkg, &detail, &current, virtue, now, &event_index, pool_config.as_ref(),
+                        ));
                     }
                 }
                 buff["squadBuff"] = Value::Array(squad);
@@ -84,17 +76,11 @@ fn apply_dice_choice(
             let pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
                 &RunRewards::new(pkg, &theme, &detail, now), state, &mut player, &mut current,
             )?;
-            if theme == "rogue_2" {
-                super::rogue_2_commission::resources(&mut player, &current, mission_before);
-                super::rogue_2_progress::note_symbols(state, &current)?;
-            }
+            hooks.after_grants(state, &mut player, &current, mission_before)?;
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
             let mut pending = PendingQueue::from_player(&player);
             let _ = pending.consume_kind(&event_index, "DICE");
-            if theme == "rogue_2" {
-                super::rogue_2_combat::finish_treasure_roll(state, &event_index, &old_result, pending.events_mut())?;
-                crate::ext::ext_remove(state, &["rlv2", "run", "wish", &event_index])?;
-            }
+            hooks.continue_leave(state, pending.events_mut(), &event_index, &old_result)?;
             // 商店只在 DICE LEAVE 时按最终骰点换货。
             let refresh_marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"]);
             let refresh_target = refresh_marker
@@ -141,9 +127,7 @@ fn apply_dice_choice(
                 }
             }
             let next_state = if pending.is_empty() {
-                if theme == "rogue_2" && dice["_isSancheck"] == true {
-                    troop_changed |= super::rogue_2_events::prepare_return(state, pkg, &mut current, &player);
-                }
+                troop_changed |= hooks.on_empty_queue(state, pkg, &mut current, &player, &dice);
                 "WAIT_MOVE"
             } else {
                 "PENDING"
@@ -165,9 +149,7 @@ fn apply_dice_choice(
             let reroll_count = dice.field_i64("rerollCount").unwrap_or(0);
             RuleError::reject_if(reroll_count <= 0, "当前骰子没有可重投次数")?;
             let quote = ResourceQuote::single(SpendKind::Reroll, 1)?;
-            let wish = (theme == "rogue_2").then(|| {
-                crate::ext::ext_get(state, &["rlv2", "run", "wish", &event_index])
-            }).flatten();
+            let wish = hooks.read_wish(state, &event_index);
             RuleError::reject_if(!quote.can_pay_parts(&player, &current), "骰子数量不足，无法重投")?;
             let mut history = dice.field_array("_history")
                 .cloned()
@@ -187,7 +169,7 @@ fn apply_dice_choice(
             );
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
                 let roll = new_result["diceRoll"].i64_or_zero();
-                new_result["reward"] = json!(super::rogue_2_combat::wish_rewards(state, pkg, &detail, &current, chosen, roll, now, &event_index));
+                new_result["reward"] = json!(rolls::wish_rewards(state, pkg, &detail, &current, chosen, roll, now, &event_index));
             }
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
@@ -202,15 +184,11 @@ fn apply_dice_choice(
             if wish.is_none() {
                 player["diceRerollUsed"] = json!(true);
             }
-            let mission_before = super::rogue_2_commission::resource(&player, &current);
-            super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
+            let mission_before = hooks.before_reroll(pkg, &current, &mut player);
             quote.pay_parts(&mut player, &mut current)?;
             player["state"] = json!("PENDING");
             pending.install(&mut player);
-            if theme == "rogue_2" {
-                super::rogue_2_combat::on_spend_dice(pkg, &mut current, 1);
-                super::rogue_2_commission::resources(&mut player, &current, mission_before);
-            }
+            hooks.after_reroll(pkg, &mut current, &mut player, mission_before);
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
@@ -258,9 +236,7 @@ fn apply_dice_mutation(
     }
     let changed = !gained.is_empty();
     if changed {
-        if mutation_id.starts_with("rogue_2_mutation_") {
-            super::rogue_2_progress::note_mutation(state, mutation_id, gained)?;
-        }
+        rolls::persist_mutation(state, mutation_id, gained)?;
         troop["chars"] = Value::Object(troop_chars);
         current["troop"] = troop;
     }
@@ -318,7 +294,7 @@ pub(super) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<Str
 
 /// 倾听呼唤使用可在所有灯火档掷出启示的专属骰组。
 pub(super) fn challenge_group(current: &Value, group: &str) -> Option<String> {
-    if !matches!(super::rogue_2_modes::investigation(current), Some(5..=8)) {
+    if !rolls::enhanced_dice(current) {
         return None;
     }
     let num = group
@@ -383,7 +359,7 @@ fn mutation_candidates(current: &Value) -> Vec<String> {
 fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String> {
     let rows = some_or!(detail.list("SquadBuffData"), return Vec::new());
     let prefix = format!("{theme}_virtue_");
-    let enhanced = matches!(super::rogue_2_modes::investigation(current), Some(5..=8));
+    let enhanced = rolls::enhanced_dice(current);
     let mut out = Vec::new();
     for row in rows.records() {
         if let Some(key) = row.str("Key") {
@@ -404,7 +380,7 @@ pub(super) fn grant_immediate_mutation(
     now: i64,
     source: &str,
 ) -> RuleResult {
-    let theme = super::rogue_2_story::THEME;
+    let theme = Topic::Rogue2.id();
     let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
     let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &super::difficulty_effects::mutations(pkg,current,detail), 1);
     if let Some(id) = ids.first() {
@@ -416,7 +392,7 @@ pub(super) fn grant_immediate_mutation(
 pub(super) fn grant_immediate_virtues(
     detail: &Record<'_>, current: &mut Value, now: i64, source: &str, count: usize,
 ) {
-    let theme = super::rogue_2_story::THEME;
+    let theme = Topic::Rogue2.id();
     let mut pool = virtue_pool(detail, theme, current);
     let squad = &mut current["buff"]["squadBuff"];
     if !squad.is_array() {

@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::economy::{ResourceQuote, SpendKind, credit_gold};
+use super::economy::{ResourceQuote, SpendKind, credit_gold, policy};
 use super::runtime::{Decision,RunTxn};
 use super::*;
 
@@ -23,6 +23,112 @@ struct BankTerms {
     rogue_4_fee_cap: i64, rogue_4_upgraded_fee_cap: i64,
     rogue_1_reward_items: std::collections::BTreeMap<String, String>,
 }
+
+
+#[derive(Clone,Copy)]
+pub(in crate::rlv2) struct BankRules {
+    pub deferred_open: bool,
+    pub keyed_exchange: bool,
+    pub normal_only: bool,
+    suspended_in_presets: bool,
+    suspended_monthly: bool,
+    forbid_challenge: bool,
+    boss_must_be_present: bool,
+    archive_unlock: bool,
+    recording: RecordBasis,
+    fee: WithdrawFee,
+    deposit_hook: Option<fn(&mut Value,i64)>,
+    saved_deposit: Option<fn(&mut PlayerState,&Package,&Record<'_>,&str,i64)->RuleResult>,
+    before_grant: fn(&ResourceQuote,&mut Value,&mut Value,&mut Value)->RuleResult,
+    convert_grant: fn(&Package,&Value,i64)->i64,
+    after_grant: Option<fn(&mut PlayerState,&Package)->RuleResult>,
+    pub limit_override: Option<fn(&Package,&Record<'_>,&Value)->RuleResult<i64>>,
+    trader_return: bool,
+}
+#[derive(Clone,Copy)]
+enum RecordBasis { Maximum, Total, MaximumForItem }
+#[derive(Clone,Copy)]
+enum WithdrawFee { StepTable, Uncapped, NativeLimit, ResearchCap }
+
+impl BankRules {
+    pub(in crate::rlv2) fn suspended(self,mode:Option<&str>)->bool {
+        (self.suspended_in_presets && matches!(mode,Some("MONTH_TEAM"|"CHALLENGE")))
+            || (self.suspended_monthly && mode==Some("MONTH_TEAM"))
+    }
+    fn allowed(self,mode:Option<&str>)->bool {
+        mode!=Some("MONTH_TEAM") && (!self.forbid_challenge || mode!=Some("CHALLENGE"))
+            && (!self.normal_only || mode==Some("NORMAL")) && !self.suspended(mode)
+    }
+    pub(in crate::rlv2) fn visible_investment(self,mode:Option<&str>)->bool {
+        !self.suspended(mode) && (!self.keyed_exchange || !matches!(mode,Some("MONTH_TEAM"|"CHALLENGE")))
+    }
+    fn progress(self, record:i64,total:i64,reward_type:Option<&str>)->i64 {
+        match self.recording {
+            RecordBasis::Maximum=>record,
+            RecordBasis::Total=>total,
+            RecordBasis::MaximumForItem=>if reward_type==Some("UNLOCK_ITEM"){record}else{total},
+        }
+    }
+    fn quote_fee(self,terms:&BankTerms,current:&Value,n:i64,native_limit:i64)->i64 {
+        let n=n.max(1);
+        match self.fee {
+            WithdrawFee::StepTable=>terms.rogue_1_withdraw_fees[(n as usize).min(terms.rogue_1_withdraw_fees.len())-1],
+            WithdrawFee::Uncapped=>n,
+            WithdrawFee::NativeLimit if native_limit>0=>n.min(terms.withdraw_fee_cap),
+            WithdrawFee::NativeLimit=>1,
+            WithdrawFee::ResearchCap=>{
+                let upgraded=super::rogue_4_upgrade::unlocked(current,"BATTLE_SHOP","node_update_10");
+                n.min(if upgraded {terms.rogue_4_upgraded_fee_cap} else {terms.rogue_4_fee_cap})
+            }
+        }
+    }
+}
+
+fn pay_keyed_bank(quote:&ResourceQuote,player:&mut Value,current:&mut Value,bank:&mut Value)->RuleResult {
+    let before=super::rogue_2_commission::resource(player,current);
+    quote.pay_bank_parts(player,current,bank)?;
+    super::rogue_2_commission::resources(player,current,before);
+    Ok(())
+}
+fn archive_keyed_bank(state:&mut PlayerState,pkg:&Package,detail:&Record<'_>,theme:&str,now:i64)->RuleResult {
+    let path=&["rlv2","outer",theme];
+    let mut outer=state.get(path).unwrap_or_default();
+    super::rogue_2_archive::project(state,pkg,detail,&mut outer,now);
+    state.set_value(path,outer)?;
+    Ok(())
+}
+const BASIC_BANK:BankRules=BankRules {
+    deferred_open:false,keyed_exchange:false,normal_only:false,suspended_in_presets:false,suspended_monthly:false,
+    forbid_challenge:false,boss_must_be_present:false,archive_unlock:false,
+    recording:RecordBasis::Maximum,fee:WithdrawFee::NativeLimit,deposit_hook:None,saved_deposit:None,
+    before_grant:ResourceQuote::pay_bank_parts,convert_grant:|_,_,n|n,after_grant:None,limit_override:None,
+    trader_return:false,
+};
+pub(in crate::rlv2) const BANK_1:BankRules=BankRules {
+    deferred_open:true,forbid_challenge:true,fee:WithdrawFee::StepTable,..BASIC_BANK
+};
+pub(in crate::rlv2) const BANK_2:BankRules=BankRules {
+    keyed_exchange:true,forbid_challenge:true,archive_unlock:true,
+    deposit_hook:Some(super::rogue_2_commission::gold_spent),saved_deposit:Some(archive_keyed_bank),
+    before_grant:pay_keyed_bank,..BASIC_BANK
+};
+pub(in crate::rlv2) const BANK_3:BankRules=BankRules {
+    forbid_challenge:true,fee:WithdrawFee::Uncapped,..BASIC_BANK
+};
+pub(in crate::rlv2) const BANK_4:BankRules=BankRules {
+    normal_only:true,suspended_in_presets:true,fee:WithdrawFee::ResearchCap,
+    limit_override:Some(rogue_4_withdraw_limit),trader_return:true,..BASIC_BANK
+};
+pub(in crate::rlv2) const BANK_5:BankRules=BankRules {
+    suspended_in_presets:true,recording:RecordBasis::Total,
+    convert_grant:|pkg,current,n|super::rogue_5_copper::gain_count(pkg,current,"rogue_5_gold",n),
+    after_grant:Some(super::rogue_5_progress::update_challenge),..BASIC_BANK
+};
+pub(in crate::rlv2) const BANK_6:BankRules=BankRules {
+    suspended_monthly:true,boss_must_be_present:true,recording:RecordBasis::MaximumForItem,
+    archive_unlock:true,saved_deposit:Some(|state,pkg,_,_,now|super::rogue_6_relic_archive::sync(state,pkg,now)),
+    ..BASIC_BANK
+};
 
 fn local_terms(pkg: &Package) -> RuleResult<&'static BankTerms> {
     if !pkg.allows_custom_rlv2_rules() {
@@ -142,21 +248,15 @@ fn load_bank(state: &mut PlayerState, theme: &str) -> Value {
 }
 
 fn bank_shop(theme: &str, current: &Value, permission: &str) -> RuleResult<Option<(Value, Value)>> {
-    let mode = current["game"]["mode"].as_str();
-    if mode == Some("MONTH_TEAM")
-        || (matches!(theme, "rogue_1" | "rogue_2" | "rogue_3") && mode == Some("CHALLENGE"))
-        || (theme == super::rogue_4_mechanics::THEME && mode != Some("NORMAL"))
-        || super::shop::investment_suspended(theme, current)
-    {
-        return Ok(None);
-    }
+    let rules=policy::require(theme)?.bank;
+    if !rules.allowed(current["game"]["mode"].as_str()) { return Ok(None); }
     let player = common::player_from_current(current)?;
     let pending = common::pending_slice(&player);
     if pending_has_battle(pending) || find_shop_event(pending) != Some(0) {
         return Ok(None);
     }
     let shop = shop_content(&pending[0]).or_bad_request("商店事件内容缺失")?;
-    if (theme == "rogue_6" && shop["hasBoss"] == false)
+    if (rules.boss_must_be_present && shop["hasBoss"] == false)
         || shop["bank"]["open"] != true
         || shop["bank"][permission] != true
     {
@@ -200,9 +300,9 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         _ => Default::default(),
     };
 
-    let rogue_1 = theme == "rogue_1";
+    let rules=policy::require(&theme)?.bank;
     let mut can_withdraw = has_bank_effect(pkg, &detail, "UNLOCK_WITHDRAW", |id| rewards.contains_key(id));
-    let mut can_battle = !rogue_1 && has_bank_effect(pkg, &detail, "UNLOCK_SHOP_BATTLE", |id| rewards.contains_key(id));
+    let mut can_battle = !rules.deferred_open && has_bank_effect(pkg, &detail, "UNLOCK_SHOP_BATTLE", |id| rewards.contains_key(id));
     if let Some(rows) = detail.list("BankRewards") {
         for i in 0..rows.len() {
             let Some(row) = rows.table(i) else { continue };
@@ -214,13 +314,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
             let threshold =
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
-            let archive_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6");
-            let use_record = match theme.as_str() {
-                "rogue_5" => false,
-                "rogue_6" => reward_type == Some("UNLOCK_ITEM"),
-                _ => true,
-            };
-            let progress = if use_record { record } else { total_put };
+            let progress=rules.progress(record,total_put,reward_type);
             if progress < threshold {
                 continue;
             }
@@ -228,7 +322,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
             match reward_type {
                 Some("UNLOCK_WITHDRAW") => can_withdraw = true,
                 Some("UNLOCK_SHOP_BATTLE") => can_battle = true,
-                Some("UNLOCK_ITEM") if !archive_unlock => {
+                Some("UNLOCK_ITEM") if !rules.archive_unlock => {
                     let desc = bank_reward_field_str(&row, "Desc", "desc").unwrap_or_default();
                     let named = [('【','】'), ('「','」'), ('“','”')].iter().find_map(|&(l, r)| {
                         let (_, rest) = desc.split_once(l)?;
@@ -236,7 +330,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
                         (!tail.contains(l)).then(|| item_id_by_name(&detail, name)).flatten()
                     });
                     let id = named.or_else(|| {
-                        if !rogue_1 || !pkg.allows_custom_rlv2_rules() { return None; }
+                        if !rules.deferred_open || !pkg.allows_custom_rlv2_rules() { return None; }
                         local_terms(pkg).ok()?.rogue_1_reward_items.get(reward_id).map(String::as_str)
                             .filter(|id| detail.dict_record("Items", id).is_some())
                     }).or_bad_request("银行奖励未指定唯一可解锁的原包物品；未消耗投资")?;
@@ -249,15 +343,13 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     bank["reward"] = Value::Object(rewards);
 
     quote.pay_parts(&mut player,&mut current)?;
-    if theme == "rogue_2" {
-        super::rogue_2_commission::gold_spent(&mut player, 1);
-    }
+    if let Some(on_deposit)=rules.deposit_hook { on_deposit(&mut player,1); }
     if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
         let put = status.field_i64("bankPut").unwrap_or(0);
         status.insert("bankPut".into(), json!(put + 1));
     }
     let mut broken = false;
-    if rogue_1 {
+    if rules.deferred_open {
         let event_index = player["pending"][0]["index"].str_or_empty();
         let mut rng = SeededRng::new(seed(now, &theme, &format!("bank-put|{event_index}|{total_put}")));
         broken = rng_chance(&mut rng, local_terms(pkg)?.rogue_1_stop_chance);
@@ -271,20 +363,12 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         .or_else(|| detail.table("GameConst").and_then(|row| row.i64("BankDrawLimit")))
         .unwrap_or(0);
     let withdrawn = bank_view["withdraw"].i64_or_zero();
-    bank_view["canWithdraw"] = json!(can_withdraw && (theme == "rogue_2" || limit <= 0 || withdrawn < limit));
+    bank_view["canWithdraw"] = json!(can_withdraw && (rules.keyed_exchange || limit <= 0 || withdrawn < limit));
     shop["canBattle"] = json!(can_battle);
     replace_shop_content(&mut player["pending"][0], shop);
     state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
-    if theme == "rogue_6" {
-        super::rogue_6_relic_archive::sync(state, pkg, now)?;
-    }
-    if theme == "rogue_2" {
-        let path = &["rlv2", "outer", theme.as_str()];
-        let mut outer = state.get(path).unwrap_or_default();
-        super::rogue_2_archive::project(state, pkg, &detail, &mut outer, now);
-        state.set_value(path, outer)?;
-    }
+    if let Some(after_deposit)=rules.saved_deposit { after_deposit(state,pkg,&detail,&theme,now)?; }
     run_counter_add(state, &["bankPut"], 1);
     Ok(true)
 }
@@ -299,15 +383,6 @@ pub(super) fn rogue_4_withdraw_limit(pkg: &Package, detail: &Record<'_>, current
         return Ok(limit);
     }
     Ok(local_terms(pkg)?.rogue_4_base_limit)
-}
-
-fn bank_withdraw_fee(terms: &BankTerms, theme: &str, n: i64, bank_draw_limit: i64) -> i64 {
-    let n = n.max(1);
-    if theme == "rogue_1" {
-        let steps = &terms.rogue_1_withdraw_fees;
-        return steps[(n as usize).min(steps.len()) - 1];
-    }
-    if theme == "rogue_3" { n } else if bank_draw_limit > 0 { n.min(terms.withdraw_fee_cap) } else { 1 }
 }
 
 /// `/rlv2/bankWithdraw`：fee_add 每次换 1 锭并扣除递增余额；exchange 按 count 一换一。
@@ -350,32 +425,21 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     } else {
         None
     };
-    let rogue_4 = theme == super::rogue_4_mechanics::THEME;
+    let rules=policy::require(&theme)?.bank;
     let withdraw_before = shop["bank"]["withdraw"].i64_or_zero();
     let bank_draw_limit = detail
         .table("GameConst")
         .and_then(|consts| consts.i64("BankDrawLimit"))
         .unwrap_or(0)
         .max(0);
-    let withdraw_limit = if rogue_4 {
-        rogue_4_withdraw_limit(pkg, &detail, &current)?
+    let withdraw_limit = if let Some(limit)=rules.limit_override {
+        limit(pkg,&detail,&current)?
     } else {
         shop["bank"]["withdrawLimit"].as_i64()
             .unwrap_or(bank_draw_limit)
     };
     let terms = (!exchange).then(|| local_terms(pkg)).transpose()?;
-    let rogue_4_fee_upgrade = rogue_4 && super::rogue_4_upgrade::unlocked(&current, "BATTLE_SHOP", "node_update_10");
-    let fee = |draw_number: i64| {
-        let terms = terms.expect("exchange withdrawals do not call the fee-add calculation");
-        if rogue_4 {
-            let cap = if rogue_4_fee_upgrade {
-                terms.rogue_4_upgraded_fee_cap
-            } else { terms.rogue_4_fee_cap };
-            draw_number.clamp(1, cap)
-        } else {
-            bank_withdraw_fee(terms, &theme, draw_number, bank_draw_limit)
-        }
-    };
+    let fee=|index|rules.quote_fee(terms.expect("exchange withdrawals never compute a fee"),&current,index,bank_draw_limit);
     let (total_spent, taken) = if exchange {
         let taken = requested.min(current_bank);
         (taken, taken)
@@ -401,32 +465,24 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     if taken <= 0 {
         return Ok(false);
     }
-    let mission_before = (theme == "rogue_2").then(|| super::rogue_2_commission::resource(&player, &current)).flatten();
     let mut quote=ResourceQuote::single(SpendKind::BankGold,total_spent)?;
     if let Some(key)=exchange_cost { quote.add(SpendKind::Consumable(key.to_owned()),1)?; }
-    quote.pay_bank_parts(&mut player,&mut current,&mut bank)?;
+    let withdraw_after=withdraw_before+taken;
+    let next_cost=if exchange {withdraw_after.max(1)} else {fee(withdraw_after+1)};
+    (rules.before_grant)(&quote,&mut player,&mut current,&mut bank)?;
     bank["show"] = json!(true);
-    if theme == "rogue_2" {
-        super::rogue_2_commission::resources(&mut player, &current, mission_before);
-    }
-    let gain = if theme == "rogue_5" {
-        super::rogue_5_copper::gain_count(pkg, &current, "rogue_5_gold", taken)
-    } else {
-        taken
-    };
+    let gain=(rules.convert_grant)(pkg,&current,taken);
     credit_gold(state,&mut player,&theme,gain,true);
-    let withdraw_after = withdraw_before + taken;
     let bank_view = &mut shop["bank"];
     bank_view["withdraw"] = json!(withdraw_after);
-    let next_cost = if exchange { withdraw_after.max(1) } else { fee(withdraw_after + 1) };
     bank_view["cost"] = json!(next_cost);
     if !exchange && withdraw_limit > 0 && withdraw_after >= withdraw_limit {
         bank_view["canWithdraw"] = json!(false);
     }
-    if theme != "rogue_1" || crate::ext::ext_get_i64(state, ROGUE_1_BANK_BROKEN) != Some(1) {
+    if !rules.deferred_open || crate::ext::ext_get_i64(state, ROGUE_1_BANK_BROKEN) != Some(1) {
         bank_view["canPut"] = json!(true);
     }
-    if rogue_4 {
+    if rules.limit_override.is_some() {
         bank_view["withdrawLimit"] = json!(withdraw_limit);
     }
     replace_shop_content(&mut player["pending"][0], shop);
@@ -436,15 +492,13 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
         state.save_part("inventory", &current["inventory"])?;
     }
     run_counter_add(state, &["bankWithdraw"], taken);
-    if theme == "rogue_5" {
-        super::rogue_5_progress::update_challenge(state, pkg)?;
-    }
+    if let Some(update)=rules.after_grant { update(state,pkg)?; }
     Ok(true)
 }
 
 /// 驮兽离队奖励在进层时已入包，确认只清除展示标记。
 pub fn confirm_trader_return(state: &mut PlayerState) -> RuleResult<bool> {
-    if common::require_theme(state)? != super::rogue_4_mechanics::THEME {
+    if !policy::require(&common::require_theme(state)?)?.bank.trader_return {
         return Ok(false);
     }
     state.remove_value_with_delta(&["rlv2", "current", "player", "traderReturn"])

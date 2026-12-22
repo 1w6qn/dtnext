@@ -80,7 +80,7 @@ pub(in crate::rlv2) fn check_entry(
             RuleError::reject_if(!played_normal(&outer) && saved(mode, grade) == 0, "请先进行一次常规行动")?;
             let char_id = monthly::monthly_character(pkg, detail, THEME, predefined, now)
                 .or_bad_request("该界园游客尚未开放")?;
-            return super::super::rogue_6_opening::practitioner_character(pkg, char_id).map(Some);
+            return super::super::monthly::build_character(pkg, char_id).map(Some);
         }
         "CHALLENGE" if grade == 0 => {
             if highest_clear(&outer).is_none() && saved(mode, grade) == 0

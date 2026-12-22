@@ -1,0 +1,236 @@
+use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
+use crate::rlv2::{PoolKind, SeededRng, active_pool_config, pool_index, rng_chance, seed, rogue_5::copper};
+use super::*;
+use crate::rlv2::{content::RogueTables, portal::sky_battle, push, rogue_5::{combat, mechanics, progress}, training};
+
+pub(in crate::rlv2::battle) struct Rogue5;
+impl FinishRules for Rogue5 {
+    fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        let ending = training::rogue_5_ending(pkg, b.stage);
+        let final_battle = b.zone_end && ending.is_some()
+            && state.get(&["rlv2", "current"]).is_none_or(|current| !mechanics::continues(&current, b.zone));
+        let special = if b.stage.starts_with("ro5_sv_") { Encounter::Sky }
+            else if mechanics::trial(b.stage) { Encounter::CandleTrial }
+            else if mechanics::duel(b.stage) { Encounter::GroupDuel }
+            else if b.stage == mechanics::RECALL_STAGE { Encounter::Recall }
+            else { Encounter::Regular };
+        let mut v = Verdict { ending, final_battle, special, base_award: combat::base_rewards(b.stage, b.zone, b.kind), ..Verdict::default() };
+        if special == Encounter::Sky { v.rule = VictoryRule::Perfect; }
+        if special == Encounter::GroupDuel { v.rule = VictoryRule::Duel { accept_unreported_perfect: false, require_reported_victory: true }; }
+        Ok(v)
+    }
+    fn early_damage(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution) -> RuleResult {
+        let report = p.battle.outcome;
+        if !matches!(r.verdict.special, Encounter::CandleTrial | Encounter::GroupDuel | Encounter::Sky) && report.played_out() {
+            if let Some(left) = report.hp_left {
+                let life = Life::before(p.player);
+                let loss = life.missing(left);
+                r.deduct(p.player, life, loss);
+            }
+        }
+        Ok(())
+    }
+    fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
+        let b = p.battle;
+        if b.outcome.played_out() {
+            run_counter_add(p.state, &["enemyEscapes"], b.outcome.leaked_enemies);
+            p.deployment_stats(|state, id, count| {
+                if id.starts_with("token_10020_ling_soul") {
+                    run_counter_add(state, &["summonDeployments", "char_2023_ling"], count);
+                }
+            });
+            if r.victory { run_counter_add(p.state, &["wonStages", b.stage], 1); }
+        }
+        if r.victory { p.record_training_victory()?; }
+        if b.outcome.played_out() {
+            if let Some(detail) = p.pkg.rogue_detail(b.theme) {
+                mechanics::settle_stele(p.state, p.pkg, &detail,
+                    b.outcome.rogue_5().is_some_and(|f| f.body_defeated),
+                    b.outcome.rogue_5().and_then(|f| f.body_hp), b.now)?;
+            }
+        }
+        if r.victory {
+            let chars: &[String] = if r.verdict.special == Encounter::CandleTrial {
+                b.outcome.rogue_5().map_or(&[], |f| f.candle_survivors.as_slice())
+            } else if matches!(b.stage, "ro5_duel_3" | "ro5_duel_4") {
+                b.outcome.rogue_5().map_or(&[], |f| f.duel_candle_chars.as_slice())
+            } else { &[] };
+            let gained = mechanics::apply_battle_candles(p.state, b.snapshot, chars)?;
+            combat::advance_battle_layers(p.state, p.pkg, r.verdict.special == Encounter::Sky, gained)?;
+        }
+        Ok(())
+    }
+    fn draws_earn_experience(&self) -> bool { true }
+    fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
+        let b = p.battle;
+        let base = r.verdict.base_award.map_or(0, |(exp, _)| exp);
+        let bonuses = p.state.get(&["rlv2", "current"]).as_ref().map_or_else(Vec::new, |current| {
+            combat::exp_bonus(p.state, p.pkg, current, b.stage, b.kind)
+        });
+        Ok(Experience { base: Some(combat::apply_bonus(base, &bonuses)), bonuses: Vec::new() })
+    }
+    fn record_gain(&self, p: &mut BattlePhase<'_, '_, '_>, property: &Value, _earn: &Value, before: i64) -> RuleResult {
+        track_level_ups(p.state, property, before);
+        Ok(())
+    }
+    fn reward_effects(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, _detail: &Record<'_>, earn: &mut Value, before: i64, _perfect: bool) -> RuleResult<RewardExtras> {
+        let mut extra = RewardExtras::default();
+        if r.victory {
+            if let Some(mut current) = p.state.get(&["rlv2", "current"]) {
+                combat::level_rewards(p.state, p.pkg, &mut current, p.player, before, p.battle.now)?;
+                if r.verdict.special != Encounter::GroupDuel { combat::battle_recovery(p.pkg, &current, p.player, earn); }
+                let (loot, sculpture_damage) = combat::settle_battle_loot(p.state, p.pkg, &current, p.battle.outcome, p.player, earn);
+                extra.loot = loot;
+                if sculpture_damage { p.pushes.push(push::empty("rlv2BattleEventSimpleEvilTemple")); }
+            }
+        }
+        Ok(extra)
+    }
+    fn summary_mission(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution) -> RuleResult<bool> {
+        if let Some(missions) = progress::challenge_missions(p.state, p.pkg) { p.player["innerMission"] = missions; }
+        Ok(true)
+    }
+    fn before_player_save(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult {
+        if r.verdict.special == Encounter::Sky {
+            let b = p.battle;
+            sky_battle::settle(p.state, b.zone, b.node_index, b.stage,
+                b.outcome.sky().and_then(|f| f.snapshot.as_ref()), b.outcome.sky().and_then(|f| f.counts), r.victory)?;
+            if !r.victory { crate::ext::ext_set_i64(p.state, &["rlv2", "run", "sky", "failedBattle"], 1)?; }
+        }
+        Ok(())
+    }
+    fn after_reward_commit(&self, state: &mut PlayerState, pkg: &Package) -> RuleResult { progress::update_challenge(state, pkg) }
+}
+
+impl RewardRules for Rogue5 {
+    fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+        let b = p.battle;
+        let (state, pkg, detail, stage, now, snapshot) = (p.state, p.pkg, p.detail, b.stage, b.now, b.snapshot);
+        let (outcome, zone, node_type, theme) = (b.outcome, b.zone, b.kind, b.theme);
+        let kind = p.result.verdict.special;
+        let base_award = p.result.verdict.base_award;
+        let loot = p.extras.loot;
+        if kind == Encounter::Sky {
+            let current = state
+                .get(&["rlv2", "current"])
+                .or_internal("岁兽残识对局缺失")?;
+            let mut rewards = crate::rlv2::portal::sky_battle_rewards(
+                state,
+                detail,
+                &current,
+                now,
+                snapshot["battleId"].str_or_empty(),
+            )?;
+            combat::append_gold(
+                pkg,
+                &current,
+                base_award.map_or(0, |base| base.1),
+                &mut rewards,
+            );
+            let copper_gift = copper::battle_drops(pkg, &current, &mut rewards);
+            combat::tag_rewards(&mut rewards, loot, copper_gift);
+            return Ok(rewards);
+        }
+        let group_duel = kind == Encounter::GroupDuel;
+        let candle_trial = kind == Encounter::CandleTrial;
+        let recall = kind == Encounter::Recall;
+        let mut rewards = Vec::new();
+        if let Some(current) = state.get(&["rlv2", "current"]) {
+            combat::append_gold(
+                pkg,
+                &current,
+                base_award.map_or(0, |base| base.1),
+                &mut rewards,
+            );
+            if group_duel {
+                rewards.extend(combat::duel_rewards(
+                    state,
+                    pkg,
+                    detail,
+                    snapshot,
+                    outcome.duel.group,
+                    true,
+                    now,
+                )?);
+            }
+        }
+        let mut rewards = mechanics::battle_rewards(
+            detail,
+            stage,
+            now,
+            snapshot["battleId"].str_or_empty(),
+            rewards,
+        );
+        let ordinary = !group_duel && !candle_trial && !recall && stage != "ro5_dv_5";
+        if ordinary {
+            crate::rlv2::battle_reward::append_recruit_ticket_rewards(
+                state,
+                pkg,
+                detail,
+                theme,
+                now,
+                snapshot["battleId"].str_or_empty(),
+                &mut rewards,
+            )?;
+            let key = format!("battle-copper|{}", snapshot["battleId"]);
+            let mut rng = SeededRng::new(seed(now, theme, &key));
+            let elite = node_type & 2 != 0;
+            if elite || (node_type & 1 != 0 && rng_chance(&mut rng, 0.3)) {
+                if let Some((id, _)) =
+                    copper::stock_coin(detail, now, &key, !elite && zone <= 2)
+                {
+                    rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": 1, "sub": 0}]}));
+                }
+            }
+            if elite {
+                let current = state
+                    .get(&["rlv2", "current"])
+                    .or_internal("界园对局缺失")?;
+                let pool = mechanics::relic_pool(state, detail, &current, false);
+                let config = active_pool_config(state, theme)?;
+                if let Some(index) =
+                    pool_index(&mut rng, &pool, config.as_ref(), PoolKind::ItemRelic)
+                {
+                    let id = &pool[index];
+                    rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": 1, "sub": 0}]}));
+                }
+            }
+        }
+        let copper_gift = if ordinary || group_duel {
+            state.get(&["rlv2", "current"]).and_then(|current| {
+                copper::battle_drops(pkg, &current, &mut rewards)
+            })
+        } else {
+            None
+        };
+        combat::tag_rewards(&mut rewards, loot, copper_gift);
+        Ok(rewards)
+    }
+    fn drawn(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+        let (state, pkg, detail, snapshot, outcome, now) = (p.state, p.pkg, p.detail, p.battle.snapshot, p.battle.outcome, p.battle.now);
+        let base_award = p.result.verdict.base_award;
+        let mut rewards = Vec::new();
+        let copper_gift = if let Some(current) = state.get(&["rlv2", "current"]) {
+            combat::append_gold(
+                pkg,
+                &current,
+                base_award.map_or(0, |base| base.1),
+                &mut rewards,
+            );
+            copper::battle_drops(pkg, &current, &mut rewards)
+        } else {
+            None
+        };
+        rewards.extend(combat::duel_rewards(
+            state,
+            pkg,
+            detail,
+            snapshot,
+            outcome.duel.group,
+            false,
+            now,
+        )?);
+        combat::tag_rewards(&mut rewards, (0, 0), copper_gift);
+        Ok(rewards)
+    }
+}

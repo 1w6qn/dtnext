@@ -161,7 +161,7 @@ pub(in crate::rlv2) fn check_entry(
             RuleError::reject_if(!practitioner_unlocked(state, &outer), "请先完成一次常规行动")?;
             let id = args.predefined_id.as_deref().unwrap_or_default();
             let char_id = monthly::practitioner(pkg, detail, id, now).or_bad_request("该实践者列表未开放")?;
-            monthly_character(pkg, char_id).map(Some)
+            monthly::build_character(pkg, char_id).map(Some)
         }
         _ => Err(RuleError::bad_request("黑流树海不支持此行动模式和保密等级")),
     }
@@ -172,30 +172,6 @@ pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> RuleResult {
         state.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
     }
     crate::rlv2::settle::clear_current(state)
-}
-
-pub(in crate::rlv2) use practitioner_character as monthly_character;
-
-pub(in crate::rlv2) fn practitioner_character(pkg: &Package, id: &str) -> RuleResult<Value> {
-    let mut character = mercenary::character(pkg, id, 1).or_internal("实践者养成数据缺失")?;
-    character["type"] = json!("MONTHLY");
-    character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
-    if character["evolvePhase"].as_i64() == Some(2) {
-        character["upgradeLimited"] = json!(true);
-        character["upgradePhase"] = json!(0);
-        for skill in character["skills"].as_array_mut().into_iter().flatten() {
-            skill["specializeLevel"] = json!(3);
-        }
-        if let Some(equip) = dtnext_rules_core::equipment::char_equips(pkg, id)
-            .into_iter()
-            .find(|equip| equip.show_phase == 2)
-        {
-            character["equip"][&equip.id] = json!({"hide":0,"locked":0,"level":3});
-            character["currentEquip"] = json!(equip.id);
-        }
-    }
-    Ok(character)
 }
 
 fn practitioner_relic(id: &str) -> Option<&'static str> {

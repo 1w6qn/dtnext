@@ -1,5 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
+pub(in crate::rlv2) mod policy;
 
 use super::battle_reward::gain_rogue_3_totem;
 use super::*;
@@ -220,46 +221,91 @@ pub(super) fn locked_chest_quote(detail:&Record<'_>,_theme:&str)->RuleResult<Res
     ResourceQuote::single(SpendKind::Consumable(id.to_owned()),count)
 }
 
-fn record_capacity(state: &mut PlayerState, theme: &str, player: &Value) -> RuleResult {
-    let property = &player["property"];
-    match theme {
-        "rogue_2" => super::rogue_2_archive::record_capacity(state, property),
-        "rogue_6" => super::rogue_6_relic_archive::record_max(
-            state, "maxCapacity", property["capacity"].i64_or_zero(),
-        ),
-        _ => Ok(()),
+
+#[derive(Clone,Copy)]
+enum CreditCounter { Omit, WhileExploring, AfterOpeningZone, Collection, All }
+#[derive(Clone,Copy)]
+enum DebitCounter { Omit, WhileExploring, All }
+
+#[derive(Clone,Copy)]
+pub(in crate::rlv2) struct WalletRules {
+    credit:fn(&mut PlayerState,&mut Value,i64),
+    count_credit:CreditCounter,
+    count_debit:DebitCounter,
+    count_bank_receipt:bool,
+    shop_gold:Option<fn(&mut PlayerState,&mut Value,i64)>,
+    shop_hp:Option<fn(&mut PlayerState,i64)>,
+    record_capacity:Option<fn(&mut PlayerState,&Value)->RuleResult>,
+    adjust_award:Option<fn(&Package,&Value,&str,i64)->i64>,
+}
+
+const BASE_WALLET:WalletRules=WalletRules {
+    credit:|_,player,n|add_property_i64(player,"gold",n),
+    count_credit:CreditCounter::Omit,count_debit:DebitCounter::Omit,count_bank_receipt:false,
+    shop_gold:None,shop_hp:None,record_capacity:None,adjust_award:None,
+};
+fn count_shop_gold(state:&mut PlayerState,_player:&mut Value,count:i64) {run_counter_add(state,&["goldSpent"],count);}
+pub(in crate::rlv2) const WALLET_1:WalletRules=WalletRules{
+    count_credit:CreditCounter::WhileExploring,count_debit:DebitCounter::WhileExploring,
+    shop_gold:Some(count_shop_gold),..BASE_WALLET
+};
+pub(in crate::rlv2) const WALLET_2:WalletRules=WalletRules{
+    count_credit:CreditCounter::AfterOpeningZone,
+    shop_gold:Some(|state,player,n|{
+        super::rogue_2_commission::gold_spent(player,n);
+        super::rogue_2_archive::shop_spend(state,n);
+    }),shop_hp:Some(super::rogue_2_archive::lose_hp),
+    record_capacity:Some(super::rogue_2_archive::record_capacity),..BASE_WALLET
+};
+pub(in crate::rlv2) const WALLET_3:WalletRules=WalletRules{
+    credit:super::rogue_3_modes::grant_gold,..BASE_WALLET
+};
+pub(in crate::rlv2) const WALLET_4:WalletRules=WalletRules{
+    count_credit:CreditCounter::Collection,count_debit:DebitCounter::All,shop_gold:Some(count_shop_gold),..BASE_WALLET
+};
+pub(in crate::rlv2) const WALLET_5:WalletRules=WalletRules{
+    count_credit:CreditCounter::All,count_debit:DebitCounter::All,count_bank_receipt:true,shop_gold:Some(count_shop_gold),
+    shop_hp:Some(|state,n|run_counter_add(state,&["hpSpent"],n)),adjust_award:Some(super::rogue_5_copper::gain_count),..BASE_WALLET
+};
+pub(in crate::rlv2) const WALLET_6:WalletRules=WalletRules{
+    count_debit:DebitCounter::All,shop_gold:Some(count_shop_gold),
+    record_capacity:Some(|state,p|super::rogue_6_relic_archive::record_max(state,"maxCapacity",p["capacity"].i64_or_zero())),..BASE_WALLET
+};
+fn wallet(theme:&str)->WalletRules {policy::of(theme).map_or(BASE_WALLET,|rules|rules.wallet)}
+
+pub(super) fn record_shop_payment(state:&mut PlayerState,player:&mut Value,theme:&str,currency:&SpendKind,n:i64) {
+    let w=wallet(theme);
+    match currency {
+        SpendKind::Gold=>{if let Some(record)=w.shop_gold{record(state,player,n);}}
+        SpendKind::Hp{..}=>{if let Some(record)=w.shop_hp{record(state,n);}}
+        _=>{}
     }
 }
 
-pub(super) fn credit_gold(
-    state:&mut PlayerState,player:&mut Value,theme:&str,count:i64,bank_receipt:bool,
-) {
-    let rogue_1_exploring=theme=="rogue_1" && player["state"]!="INIT";
-    if theme == "rogue_3" {
-        super::rogue_3_modes::grant_gold(state, player, count);
-    } else {
-        add_property_i64(player, "gold", count);
-    }
+fn record_capacity(state:&mut PlayerState,theme:&str,player:&Value)->RuleResult {
+    if let Some(record)=wallet(theme).record_capacity {record(state,&player["property"])?;}
+    Ok(())
+}
+
+pub(super) fn credit_gold(state:&mut PlayerState,player:&mut Value,theme:&str,count:i64,bank_receipt:bool) {
+    let rules=wallet(theme);
+    (rules.credit)(state,player,count);
     if bank_receipt {
-        if theme == "rogue_5" { run_counter_add(state,&["goldGained"],count); }
+        if rules.count_bank_receipt {run_counter_add(state,&["goldGained"],count);}
         return;
     }
-    if rogue_1_exploring && count > 0 {
-        run_counter_add(state, &["goldGained"], count);
-    }
-    if theme == super::rogue_4_mechanics::THEME && count > 0 {
-        run_counter_add(state, &["sarkaz", "goldGained"], count);
-    }
-    if theme == "rogue_2" && count > 0
-        && player["cursor"]["zone"].i64_or_zero() > 0
-    {
-        run_counter_add(state, &["goldEarned"], count);
-    }
-    if (matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") || rogue_1_exploring) && count < 0 {
-        run_counter_add(state, &["goldSpent"], count.saturating_neg());
-    }
-    if theme == "rogue_5" && count > 0 {
-        run_counter_add(state, &["goldGained"], count);
+    let exploring=player["state"]!="INIT";
+    if count>0 {
+        match rules.count_credit {
+            CreditCounter::WhileExploring if exploring=>run_counter_add(state,&["goldGained"],count),
+            CreditCounter::Collection=>run_counter_add(state,&["sarkaz","goldGained"],count),
+            CreditCounter::AfterOpeningZone if player["cursor"]["zone"].i64_or_zero()>0=>run_counter_add(state,&["goldEarned"],count),
+            CreditCounter::All=>run_counter_add(state,&["goldGained"],count),
+            _=>{}
+        }
+    } else if count<0 && (matches!(rules.count_debit,DebitCounter::All)
+        || (exploring && matches!(rules.count_debit,DebitCounter::WhileExploring))) {
+        run_counter_add(state,&["goldSpent"],count.saturating_neg());
     }
 }
 
@@ -274,11 +320,7 @@ fn grant_reward_item(
 ) -> RuleResult<Vec<Value>> {
     let RunRewards { pkg, theme, detail, now } = grant;
     let mut pushes = Vec::new();
-    let count = if theme == "rogue_5" {
-        super::rogue_5_copper::gain_count(pkg, current, id, count)
-    } else {
-        count
-    };
+    let count=wallet(theme).adjust_award.map_or(count,|adjust|adjust(pkg,current,id,count));
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {
         super::rogue_2_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);

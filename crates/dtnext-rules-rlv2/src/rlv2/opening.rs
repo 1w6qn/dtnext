@@ -7,7 +7,7 @@ use dtnext_rules_core::random::SeededRng;
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
 use super::random::{pick_pool_n, pool_index};
 use super::{
-    development, rogue_5_copper, mode_id, rogue_3_chaos, seed,
+    development, mode_id, seed,
     training_effects,
 };
 
@@ -474,6 +474,18 @@ pub(super) fn pick_band_grant(
         .unwrap_or_else(|| relic_id.to_string())
 }
 
+type ChaosThreshold = fn(&Package, &str, i64, Option<&str>) -> Option<i64>;
+
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) struct ModuleHooks {
+    pub chaos_threshold: Option<ChaosThreshold>,
+    pub copper: Option<fn() -> Value>,
+}
+
+impl ModuleHooks {
+    pub const NONE: Self = Self { chaos_threshold: None, copper: None };
+}
+
 /// 除 DicePredefines 外，内容包只提供模块常量与候选池，未提供完整初值。
 pub(super) fn module_state(
     pkg: &Package,
@@ -482,6 +494,7 @@ pub(super) fn module_state(
     mode_grade: i64,
     predefined: Option<&str>,
     unlocked: Option<&Value>,
+    hooks: ModuleHooks,
 ) -> Value {
     let Some(module) = pkg.rogue_module(theme) else {
         return json!({});
@@ -497,7 +510,9 @@ pub(super) fn module_state(
             + unlocked_dice_points(pkg, theme, unlocked);
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
-    if let Some(threshold) = module.table("Chaos").and_then(|_|rogue_3_chaos::initial_threshold(pkg, mode, mode_grade, predefined)) {
+    if let Some(threshold) = hooks.chaos_threshold
+        .filter(|_| module.table("Chaos").is_some())
+        .and_then(|threshold| threshold(pkg, mode, mode_grade, predefined)) {
         out.insert(
             "chaos".into(),
             json!({
@@ -545,8 +560,8 @@ pub(super) fn module_state(
     if module.table("NodeUpgrade").is_some() {
         out.insert("nodeUpgrade".into(), json!({ "nodeTypeInfoMap": {} }));
     }
-    if module.table("Copper").is_some() {
-        out.insert("copper".into(), rogue_5_copper::projection());
+    if let Some(projection) = hooks.copper.filter(|_| module.table("Copper").is_some()) {
+        out.insert("copper".into(), projection());
     }
     if module.table("Wrath").is_some() {
         out.insert("wrath".into(), json!({ "wraths": [], "newWrath": -1 }));

@@ -190,3 +190,21 @@ fn draw_stage(pool: &[String], unused: &mut Vec<String>, rng: &mut Rng) -> RuleR
     }
     Ok(unused.remove(rng.below(unused.len())))
 }
+
+pub(in crate::rlv2) fn generate_run_zone(
+    pkg: &Package, theme: &str, zone: i64, seed: u64, config: Option<&RunMapConfig>, options: Rogue5FloorOptions,
+) -> RuleResult<(Value, Option<Value>)> {
+    with_main_floor(pkg, theme, zone, seed, config, |detail, seed, rules, _| {
+        Ok((generate(detail, zone, seed, rules, options)?, None))
+    })
+}
+
+pub(super) fn override_stage_candidates(detail: &Record<'_>, zone: i64, kind: PoolKind, prefix: &str) -> StageCandidates {
+    if kind == PoolKind::StageBoss {
+        StageCandidates::AlreadyBound
+    } else if matches!(zone, 6 | 7) {
+        StageCandidates::Actual(battle_pool(detail, zone, prefix))
+    } else {
+        StageCandidates::Standard
+    }
+}

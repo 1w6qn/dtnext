@@ -1,6 +1,5 @@
 //! 挑战结算的 game.challenge 形状仅有官服 706 单个样本。
 
-use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use crate::rlv2::content::RogueTables;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -8,8 +7,8 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::common::{self, default_ending, mode_id};
 use super::runtime::{RunTxn, pending::PendingQueue, profile::Topic};
-mod policy;
-use policy::{GrowthCurrency, SettlementPolicy};
+pub(super) mod policy;
+use policy::{FloorScore, GrowthCurrency, RecordPhase, ScoreInput, SettlementPolicy};
 
 // DTNext 本地基础计分；难度倍率单独读取当前主题的 Difficulties。
 struct BaseScoring;
@@ -27,11 +26,12 @@ impl BaseScoring {
     const FEISHI_RETURN_BONUS: i64 = 1;
     const ROGUE_5_SPECIAL_DISPLAY_EFFICIENCY: f64 = 1.2000000000000002;
 
-    fn breakdown(rogue_6: bool, zones: i64, counts: [i64; 6]) -> [[i64; 2]; 7] {
-        let floors = if rogue_6 { &Self::ROGUE_6_FLOOR } else { &Self::FLOOR };
+    fn breakdown(floors: FloorScore, zones: i64, counts: [i64; 6]) -> [[i64; 2]; 7] {
+        let grid = matches!(floors, FloorScore::Grid);
+        let floors = if grid { &Self::ROGUE_6_FLOOR } else { &Self::FLOOR };
         let tier = zones.clamp(0, floors.len() as i64 - 1);
         let mut detail = [[0, 0]; 7];
-        detail[0] = [if rogue_6 { tier.min(Self::ROGUE_6_DISPLAY_FLOOR_CAP) } else { tier }, floors[tier as usize]];
+        detail[0] = [if grid { tier.min(Self::ROGUE_6_DISPLAY_FLOOR_CAP) } else { tier }, floors[tier as usize]];
         for ((row, n), weight) in detail[1..].iter_mut().zip(counts).zip([
             Self::STEP, Self::NORMAL_BATTLE, Self::ELITE_BATTLE, Self::BOSS_BATTLE, Self::ITEM, Self::RECRUIT,
         ]) {
@@ -131,7 +131,11 @@ fn game_settle_inner(
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
-    apply_topic_record(state, pkg, policy, &current, &mut outer, &brief, &record, success == 1, mode_grade, now)?;
+    let rules = policy.rules();
+    rules.hooks.record(RecordPhase {
+        state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
+        normal: policy.normal(), success: success == 1, grade: mode_grade, now,
+    })?;
     let bp_from = outer_get_i64(&outer, "bp", "point");
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
@@ -164,7 +168,6 @@ fn game_settle_inner(
     )?;
     let mut final_points = bp_to;
     let mut mission_samples = 0;
-    let mut relic_samples = 0;
     let cap = bp_cap.unwrap_or(i64::MAX);
     if policy.tracks_monthly_objectives() {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
@@ -173,16 +176,12 @@ fn game_settle_inner(
         )?;
         final_points = bp_to.saturating_add(mission_samples);
     }
-    if theme == "rogue_2" {
-        let collected = super::rogue_2_progress::settle(
-            state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
-        )?;
-        relic_samples = collected.saturating_mul(super::rogue_2_progress::COLLECTION_SAMPLES)
-            .min(cap.saturating_sub(final_points).max(0));
-        final_points = final_points.saturating_add(relic_samples);
-        super::rogue_2_modes::sync_outer(pkg, &mut outer, now);
-    }
-    let run_mode = if theme == "rogue_1" { current["game"]["mode"].str_or_empty() } else { mode.as_str() };
+    let relic_samples = rules.hooks.collection_samples(RecordPhase {
+        state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
+        normal: policy.normal(), success: success == 1, grade: mode_grade, now,
+    }, cap.saturating_sub(final_points).max(0))?;
+    final_points = final_points.saturating_add(relic_samples);
+    let run_mode = if policy.uses_live_predefined_mode() { current["game"]["mode"].str_or_empty() } else { mode.as_str() };
     let predefined = super::predefined::Predefined {
         state, pkg, current: &current, outer: &mut outer, theme: &theme, now,
     };
@@ -195,11 +194,10 @@ fn game_settle_inner(
         final_points = result.as_ref().and_then(|team| team.pointer("/bp/to"))
             .and_then(Value::as_i64).unwrap_or(bp_from);
     }
-    if theme == "rogue_6" {
-        super::rogue_6_relic_archive::settle(
-            state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
-        )?;
-    }
+    rules.hooks.archive(RecordPhase {
+        state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
+        normal: policy.normal(), success: success == 1, grade: mode_grade, now,
+    })?;
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("point".into(), json!(final_points));
     }
@@ -211,9 +209,7 @@ fn game_settle_inner(
         theme: &theme, mode: &mode, success: success == 1, score: score_i64, record: &record,
     };
     (pkg.services.medals)(state, pkg, now, &settlement)?;
-    if theme == "rogue_5" && mode == "NORMAL" && success == 1 {
-        crate::rlv2::rogue_5::mechanics::record_ending(state, &brief)?;
-    }
+    rules.hooks.after_medals(state, &brief, policy.normal() && success == 1)?;
     crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
     let sp_operator_info = (pkg.services.progress)(state, pkg, now, &settlement)?;
     crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
@@ -249,39 +245,6 @@ fn game_settle_inner(
         relic_samples,
         sp_operator_info,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_topic_record(
-    state: &mut PlayerState, pkg: &crate::Context<'_>, policy: SettlementPolicy<'_>,
-    current: &Value, outer: &mut Value, brief: &Value, record: &Value, success: bool, grade: i64, now: i64,
-) -> RuleResult {
-    match policy.topic {
-        Topic::Rogue1 => {
-            super::rogue_1::endings::settle(state, pkg, current, outer, brief, record, success)?;
-            super::rogue_1::opening::sync_modes(pkg, outer, now);
-        }
-        Topic::Rogue2 if success => {
-            let detail = pkg.rogue_detail(policy.topic.id()).or_internal("水月与深蓝之树主题缺失")?;
-            super::rogue_2::story::record_clear(state, &detail, outer, brief, now)?;
-        }
-        Topic::Rogue3 => super::rogue_3::progress::settle(state, pkg, outer, current, brief, success, now)?,
-        Topic::Rogue4 => super::rogue_4::progress::settle(state, pkg, outer, current, brief, success, now)?,
-        Topic::Rogue5 if policy.normal() => super::rogue_5::progress::settle_normal(state, pkg, outer, brief, success, now)?,
-        Topic::Rogue6 => {
-            super::rogue_6::progress::settle(state, pkg, outer, current, brief, success, now)?;
-            if policy.normal() {
-                super::rogue_6::opening::settle_normal_opening(state, pkg, current, outer, grade, success)?;
-                if let Some(Value::Object(discovered)) = crate::ext::ext_get(state, &["rlv2", "run", "scrapDiscovered"]) {
-                    for id in discovered.keys() {
-                        outer["collect"]["scrap"][id] = json!({"state":2,"progress":[]});
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -329,7 +292,7 @@ fn apply_growth(
         } else {
             crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0)
         };
-        if theme == "rogue_4" {
+        if policy.growth_cost_score_cap() {
             let cost = outer_get_i64(outer, "buff", "pointCost");
             let score_cap = growth_left.saturating_add(cost).saturating_mul(ratio);
             buff_score_after = buff_score_after.min(score_cap).max(buff_score_before);
@@ -357,115 +320,23 @@ fn apply_growth(
         outer["buff"]["pointOwned"] = json!(point_owned);
         score["gp"] = json!(earned);
         score["gpChange"] = json!([point_owned_before, point_owned]);
-        if theme == "rogue_6" && success == 1 {
-            let bonus = native_growth::run(state, pkg, "rogue_6", Growth::EndingInvestment);
-            super::trader::credit_bank_bonus(outer, &detail, bonus)?;
+        if success == 1 {
+            policy.rules().hooks.growth_bonus(state, pkg, outer, &detail)?;
         }
     }
     Ok(buff_score_after)
-}
-
-fn rogue_5_passed_with_sky_return(
-    state: &mut PlayerState, pkg: &Package, current: &Value, brief: &Value, success: i64,
-) -> Option<i64> {
-    if current["game"]["mode"].as_str() != Some("NORMAL")
-        || brief["mode"].as_str() != Some("NORMAL")
-        || brief["over"].as_bool() != Some(true)
-        || brief["success"].as_i64() != Some(success)
-        || !matches!(success, 0 | 1)
-    {
-        return None;
-    }
-    let zone = current.pointer("/player/cursor/zone")?.as_i64()?;
-    let key = zone.to_string();
-    let base_id = format!("zone_{zone}");
-    let map = current.pointer("/map/zones")?.as_object()?;
-    let ordinary = map.get(&key)?;
-    let id = ordinary["id"].as_str()?;
-    if zone <= 0
-        || ordinary["index"].as_i64() != Some(zone)
-        || ordinary.get("type").is_some()
-        || (id != base_id.as_str() && id != format!("{base_id}_b").as_str())
-        || brief["endZoneId"].as_str() != Some(base_id.as_str())
-    {
-        return None;
-    }
-
-    // 天途额外层分只计入已核实的返回路径。
-    let sky = current.pointer("/module/sky/zones")?.as_object()?;
-    let private = crate::ext::ext_get(state, &["rlv2", "run", "sky"])?;
-    let private_maps = private.get("maps")?.as_object()?;
-    if private.get("entry").is_some() || sky.is_empty() || sky.len() != private_maps.len()
-        || sky.contains_key(&key)
-    {
-        return None;
-    }
-    let mut sky_ids = Vec::with_capacity(sky.len());
-    for (key, row) in sky {
-        let authored_id = row["id"].as_str()?;
-        let visible = map.get(key)?;
-        let index = key.parse::<i64>().ok()?;
-        let origin = private_maps.get(key)?["origin"].as_i64()?.to_string();
-        if visible["id"].as_str() != Some(authored_id)
-            || visible["type"].as_str() != Some("SP")
-            || visible["index"].as_i64() != Some(index)
-            || row["ap"].as_i64() != Some(0)
-            || !row["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
-            || !visible["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
-        {
-            return None;
-        }
-        sky_ids.push(authored_id);
-    }
-
-    let detail = pkg.rogue_detail("rogue_5")?;
-    if sky_ids.iter().any(|id| !BaseScoring::FEISHI_RETURN_ZONES.contains(id)
-        || detail.dict_record("Zones", id).and_then(|row| row.str("Id")) != Some(*id)) {
-        return None;
-    }
-    let bonus = BaseScoring::FEISHI_RETURN_BONUS;
-    let entered = crate::ext::ext_get(state, &["rlv2", "run", "enteredZones"])?;
-    let entered = entered.as_object()?;
-    let passed = match crate::ext::ext_get(state, &["rlv2", "run", "passedZones"]) {
-        Some(value) => value.as_i64()?,
-        None if zone == 1 => 0,
-        None => return None,
-    };
-    if entered.len() != usize::try_from(passed).ok()?.checked_add(1)?
-        || !entered.contains_key("zone_1")
-        || !entered.contains_key(&base_id)
-        || entered.values().any(|n| n.as_i64() != Some(1))
-    {
-        return None;
-    }
-    if success == 1 {
-        let node = super::cursor_node(current)?.node;
-        if node["zone_end"].as_bool() != Some(true)
-            || super::rogue_5_mechanics::continues(current, zone)
-            || super::training::rogue_5_ending(pkg, node["stage"].as_str()?)?.as_str()
-                != brief["ending"].as_str()?
-        {
-            return None;
-        }
-    }
-    Some(passed.saturating_add(success).saturating_add(bonus))
 }
 
 fn local_score_breakdown(
     state: &mut PlayerState, pkg: &Package, theme: &str, mode: &str,
     record: &Value, brief: &Value, success: i64, current: &Value,
 ) -> RuleResult<[[i64; 2]; 7]> {
-    let rogue_6 = theme == "rogue_6";
+    let rules = SettlementPolicy::new(theme, mode)?.rules();
+    let input = ScoreInput { mode, record, brief, success, current };
     // 换层后到首个节点前，trace 尚未包含已进入的新层。
     let passed = crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
         .unwrap_or(0).saturating_add(i64::from(success == 1));
-    let zones = if theme == "rogue_5" && mode == "NORMAL" {
-        rogue_5_passed_with_sky_return(state, pkg, current, brief, success).unwrap_or(passed)
-    } else if theme == super::rogue_3_story::THEME && mode != "NORMAL" {
-        record_i64(record, "cntZone") - i64::from(success != 1)
-    } else {
-        passed
-    }.max(0);
+    let zones = rules.hooks.score_zones(state, pkg, &input, passed).max(0);
     let steps = if record.field_i64("cntArrivedNode")
         .is_some()
     {
@@ -478,36 +349,8 @@ fn local_score_breakdown(
     let normal = record_i64(record, "cntBattleNormal");
     let elite = record_i64(record, "cntBattleElite");
     let boss = record_i64(record, "cntBattleBoss");
-    let (steps, items, recruits) = if rogue_6 {
-        let get = |state: &mut PlayerState, key| {
-            crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
-        };
-        (steps.saturating_add(get(state, "emptySteps")), get(state, "items"), get(state, "recruits"))
-    } else if theme == "rogue_1" {
-        let collected = ["capsuleList", "activeToolList"].into_iter()
-            .filter_map(|field| record[field].as_array())
-            .map(|items| items.len() as i64)
-            .sum::<i64>();
-        let relics = crate::ext::ext_get_i64(state, &["rlv2", "run", "items"])
-            .unwrap_or_else(|| progress_items(state, current));
-        (steps, relics.saturating_add(collected), progress_recruits(state, current))
-    } else if matches!(theme, "rogue_4" | "rogue_5") && mode == "NORMAL" {
-        // 分队与收藏品共用槽位；战术道具则会覆盖 trap，按实际发放次数计分。
-        let obtained = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"])
-            .unwrap_or_else(|| {
-                let held = record["relicList"].as_array().map_or_else(
-                    || relic_and_band(&current["inventory"]).1.len(),
-                    Vec::len,
-                ) as i64;
-                let tools = run_counter(state, &["rlv2", "run", "activeTools"]);
-                let lost = lost_traded_relic_count(state, pkg, current);
-                held.saturating_add(tools).saturating_add(lost)
-            });
-        (steps, obtained, progress_recruits(state, current))
-    } else {
-        (steps, progress_items(state, current), progress_recruits(state, current))
-    };
-    Ok(BaseScoring::breakdown(rogue_6, zones, [steps, normal, elite, boss, items, recruits]))
+    let (steps, items, recruits) = rules.hooks.score_activity(state, pkg, &input, steps);
+    Ok(BaseScoring::breakdown(rules.floors, zones, [steps, normal, elite, boss, items, recruits]))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -531,37 +374,8 @@ fn build_score(
     let bp_from = outer_get_i64(outer, "bp", "point");
     let buff_score_before = outer_get_i64(outer, "buff", "score");
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
-    let (efficiency, bp_cnt) = if theme == "rogue_1" {
-        let percent = crate::rlv2::development::rogue_1_efficiency(pkg, outer.pointer("/buff/unlocked"));
-        (percent as f64 / 100.0, if matches!(mode, "NORMAL" | "EASY" | "HARD") {
-            score.saturating_mul(percent) / 100
-        } else {
-            0
-        })
-    } else if theme == "rogue_6" {
-        let percent = crate::rlv2::development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked"));
-        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
-    } else if theme == "rogue_4" {
-        let percent = crate::rlv2::rogue_4::progress::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked"));
-        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
-    } else if theme == "rogue_3" {
-        let percent = crate::rlv2::rogue_3::progress::sample_efficiency(state, pkg);
-        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
-    } else if theme == "rogue_2" {
-        let percent = crate::rlv2::rogue_2::progress::sample_efficiency(pkg, outer);
-        (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
-    } else if theme == "rogue_5" {
-        if mode == "NORMAL" {
-            let percent = crate::rlv2::development::rogue_5_settlement_percent(
-                pkg, outer.pointer("/buff/unlocked"), &current["game"],
-            )?;
-            (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
-        } else {
-            (BaseScoring::ROGUE_5_SPECIAL_DISPLAY_EFFICIENCY, 0)
-        }
-    } else {
-        return Err(RuleError::bad_request(format!("集成战略主题缺少结算规则：{theme}")));
-    };
+    let (efficiency, bp_cnt) = SettlementPolicy::new(theme, mode)?.rules().hooks
+        .sample_multiplier(state, pkg, current, outer, mode)?.apply(score);
     let accumulation_after = advance_buff_score(buff_score_before, score, growth_score_cap);
     Ok(json!({
         "detail": detail,
@@ -623,11 +437,7 @@ fn exchange_score_path(current: &Value) -> Option<&'static [&'static str]> {
     if current["game"]["mode"] != "NORMAL" {
         return None;
     }
-    match current["game"]["theme"].as_str()? {
-        "rogue_4" => Some(&["rlv2", "run", "sarkaz", "exchangeScore"]),
-        "rogue_5" => Some(&["rlv2", "run", "jiyuan", "exchangeScore"]),
-        _ => None,
-    }
+    Topic::parse(current["game"]["theme"].as_str()?)?.profile().settlement.exchange_receipts
 }
 
 pub(super) fn start_exchange_score(
@@ -723,7 +533,9 @@ pub(super) fn record_recruit(
     result: &Value,
     cost: i64,
 ) -> RuleResult {
-    if current["game"]["theme"] == "rogue_2" {
+    if current["game"]["theme"].as_str().and_then(Topic::parse)
+        .is_some_and(|topic| !topic.profile().settlement.summary.trace_recruit_record)
+    {
         return Ok(());
     }
     let (key, entry) = if result["isUpgrade"] == true {
@@ -761,17 +573,8 @@ fn build_detail_str(
     let mut object = Map::new();
     object.insert("brief".into(), brief.clone());
     object.insert("troopChars".into(), troop_chars);
-    if theme == "rogue_2" {
-        let san_end = brief["endProperty"]["san"].i64_or_zero();
-        let virtue = record
-            .get("squadBuff")
-            .filter(|value| value.is_array())
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        super::rogue_2_progress::history(state, san_end, &mut object);
-        object.insert("virtue".into(), virtue);
-        object.insert("special".into(), json!({}));
-    } else {
+    let profile = Topic::parse(theme).ok_or_else(invalid)?.profile();
+    if !profile.settlement.hooks.history(state, brief, record, &mut object) {
         let current = state.get(&["rlv2", "current"]).ok_or_else(common::no_run)?;
         let trace = current["player"]["trace"].as_array().map(Vec::as_slice).unwrap_or_default();
         let map = &current["map"];
@@ -975,6 +778,7 @@ pub fn build_summary(
     common::require_current_settlement_policy(state, pkg)?;
     let current = state.get(&["rlv2", "current"]).ok_or_else(common::no_run)?;
     let theme = current_theme(&current).ok_or_else(invalid)?;
+    let rules = Topic::parse(&theme).ok_or_else(invalid)?.profile().settlement;
     let game = current.get("game").cloned().unwrap_or_else(|| json!({}));
     let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
@@ -982,8 +786,6 @@ pub fn build_summary(
     let trace = player.field_array("trace")
         .cloned()
         .unwrap_or_default();
-    let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
-    let buff = current.get("buff").cloned().unwrap_or_else(|| json!({}));
     let inventory = current
         .get("inventory")
         .cloned()
@@ -1057,44 +859,9 @@ pub fn build_summary(
         }
     }
 
-    let vision = module["vision"]["value"].i64_or_zero();
-    let chaos = module
-        .pointer("/chaos/chaosList")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    let totem_list: Vec<Value> = module["totem"]["totemPiece"].as_array()
-        .map(|pieces| {
-            pieces
-                .iter()
-                .filter_map(|piece| piece.get("id").cloned())
-                .collect()
-        })
-        .unwrap_or_default();
-    let squad_buff = buff.get("squadBuff").cloned().unwrap_or_else(|| json!([]));
-
-    // 黑流树海的预告目标可变化；实际结局只取当场终战。
-    let ending = if success == 1 && theme == "rogue_6" {
-        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-        let actual = stage.as_ref().and_then(Value::as_str)
-            .and_then(|stage| crate::rlv2::rogue_6::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
-            .or_internal("黑流树海胜利结算没有结局关卡")?;
-        let detail = pkg.rogue_detail(&theme).or_internal("黑流树海主题缺失")?;
-        RuleError::internal_if(detail.dict_record("Endings", actual).is_none(), "黑流树海结局不在内容包中")?;
-        actual.to_owned()
-    } else if success == 1 && theme == "rogue_2" {
-        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-        stage.as_ref().and_then(Value::as_str)
-            .and_then(|stage| crate::rlv2::rogue_2::story::stage_ending(&current, battle_zone.unwrap_or_default(), stage))
-            .or_internal("水月与深蓝之树胜利结算没有结局关卡")?.to_owned()
-    } else if success == 1 && theme == "rogue_3" {
-        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-        stage.as_ref().and_then(Value::as_str)
-            .and_then(|stage| crate::rlv2::rogue_3::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
-            .or_internal("萨米胜利结算没有结局关卡")?.to_owned()
-    } else if success == 1 {
-        player.field_str("toEnding")
-            .filter(|ending| !ending.is_empty())
-            .map(str::to_string)
+    let ending = if success == 1 {
+        rules.hooks.verified_ending(state, pkg, &current, battle_zone.unwrap_or_default())?
+            .or_else(|| player.field_str("toEnding").filter(|ending| !ending.is_empty()).map(str::to_owned))
             .unwrap_or_else(|| default_ending(&theme))
     } else {
         String::new()
@@ -1107,13 +874,13 @@ pub fn build_summary(
         .filter(|start| *start > 0)
         .unwrap_or(now);
     let cursor_zone = cursor.field_i64("zone").unwrap_or(1);
-    let ended_zone = if theme == "rogue_2" && success == 1 {
+    let ended_zone = if rules.summary.from_last_visited_on_win && success == 1 {
         zone_order.last().copied().or(battle_zone)
     } else {
         battle_zone
     }
     .unwrap_or(cursor_zone);
-    let end_zone_id = matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_6")
+    let end_zone_id = rules.summary.authored_end_zone
         .then(|| current["map"]["zones"][ended_zone.to_string()]["id"].as_str())
         .flatten().map(str::to_owned).unwrap_or_else(|| format!("zone_{ended_zone}"));
 
@@ -1122,17 +889,7 @@ pub fn build_summary(
     end_property.insert("gold".into(), json!(gold));
     end_property.insert("populationCost".into(), json!(population_cost));
     end_property.insert("populationMax".into(), json!(population_max));
-    match theme.as_str() {
-        "rogue_2" => {
-            let san = super::rogue_2_combat::light(&current);
-            end_property.insert("san".into(), json!(san));
-        }
-        "rogue_3" => {
-            end_property.insert("vision".into(), json!(vision));
-            end_property.insert("chaos".into(), chaos.clone());
-        }
-        _ => {}
-    }
+    rules.hooks.end_property(&current, &mut end_property);
 
     let (inner_mission, inner_mission_process) = inner_mission_fields(&player);
     let mut brief = Map::new();
@@ -1150,21 +907,17 @@ pub fn build_summary(
     brief.insert("startTs".into(), json!(start_ts));
     brief.insert("endTs".into(), json!(now));
     brief.insert("endZoneId".into(), json!(end_zone_id));
-    if matches!(theme.as_str(), "rogue_4" | "rogue_6") {
+    if rules.summary.seed_and_failure {
         let seed = crate::ext::ext_get(state, &["rlv2","run","seed"]).unwrap_or_else(|| json!(""));
         brief.insert("seed".into(), seed);
-        let fail_ending = if theme == "rogue_4" && success == 0 {
-            crate::rlv2::rogue_4::rescue::fail_ending(state)
-        } else {
-            ""
-        };
+        let fail_ending = if success == 0 { rules.hooks.failure_ending(state) } else { "" };
         brief.insert("failEnding".into(), json!(fail_ending));
     }
     brief.insert("endProperty".into(), Value::Object(end_property));
     brief.insert("innerMission".into(), json!(inner_mission));
     brief.insert("innerMissionProcess".into(), inner_mission_process);
     // 官方 rogue_1 / rogue_3 有该键（恒 null），rogue_2 没有（抓包逐键比对）。
-    if theme != "rogue_2" {
+    if rules.summary.mission_addition {
         brief.insert(
             "innerMissionProcessAddition".into(),
             player
@@ -1209,33 +962,12 @@ pub fn build_summary(
         .filter(Value::is_array)
         .unwrap_or_else(|| json!([]));
     record.insert("activeToolList".into(), active_tools);
-    if theme == "rogue_1" || theme == "rogue_3" {
+    if rules.summary.show_explore_tools {
         record.insert("exploreToolList".into(), json!(explore_tools));
     }
     record.insert("zones".into(), Value::Array(zones));
     record.insert("nodeMission".into(), node_mission_map(&player));
-    match theme.as_str() {
-        "rogue_2" => {
-            record.insert("squadBuff".into(), squad_buff);
-            // 水月抓包均为空数组，尚无非空样本。
-            record.insert("charBuff".into(), json!(char_buff_list(&troop)));
-        }
-        "rogue_3" => {
-            record.insert("totemList".into(), json!(totem_list));
-        }
-        "rogue_6" => {
-            for (domain, key) in [
-                ("main", "cntWeatherMainGain"),
-                ("sub", "cntWeatherSubGain"),
-                ("clear", "cntWeatherMainClear"),
-            ] {
-                let counts = crate::ext::ext_get(state, &["rlv2", "run", "domains", domain])
-                    .unwrap_or_else(|| json!({}));
-                record.insert(key.into(), counts);
-            }
-        }
-        _ => {}
-    }
+    rules.hooks.record_fields(state, &current, &mut record);
 
     let record = Value::Object(record);
     let settlement_mode = game["mode"].as_str().or_bad_request("集成战略对局缺少模式")?;

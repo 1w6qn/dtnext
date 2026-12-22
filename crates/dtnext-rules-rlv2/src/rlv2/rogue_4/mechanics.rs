@@ -811,7 +811,7 @@ pub(in crate::rlv2) fn narrator(
     }
     let id = predefined.unwrap_or_default();
     let char_id = super::super::monthly::narrator(pkg, detail, id, now).or_bad_request("讲述者尚未开放")?;
-    let mut character = super::super::rogue_6_opening::monthly_character(pkg, char_id)?;
+    let mut character = super::super::monthly::build_character(pkg, char_id)?;
     if let Some(template) = detail
         .list("MonthSquad")
         .and_then(|rows| dict_entry(rows, id))

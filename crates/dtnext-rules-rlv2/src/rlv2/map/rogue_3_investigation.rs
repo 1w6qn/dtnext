@@ -52,7 +52,7 @@ fn columns(routes: &Routes, id: u8, floor: i64, seed: u64, rules: &FloorConfig) 
         return route.iter().map(|&slot| (slot, 1)).collect();
     }
     let mut heights = match floor {
-        1 => rogue_3_opening_heights(seed),
+        1 => rogue_3::opening_heights(seed),
         2 => zone_heights(seed, "rogue_3", floor, 3, 3, rules),
         3 | 4 => zone_heights(seed, "rogue_3", floor, 4, 4, rules),
         _ => zone_heights(seed, "rogue_3", floor, 5, 4, rules),
@@ -168,7 +168,7 @@ pub(in crate::rlv2) fn generate_investigation(
             }
         }
     }
-    grid.mask_rogue_3();
+    grid.mask_column_truth();
     let vertical = match id {
         7 => Vertical::None,
         10 => Vertical::ChanceFrom(1, 0.5),

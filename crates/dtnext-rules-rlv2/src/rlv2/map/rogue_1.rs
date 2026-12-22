@@ -359,3 +359,13 @@ pub(crate) fn refresh_rogue_1_fog(
     }
     changed
 }
+
+pub(super) fn override_stage_candidates(detail: &Record<'_>, zone: i64, kind: PoolKind, _: &str) -> StageCandidates {
+    if kind != PoolKind::StageBoss {
+        StageCandidates::Standard
+    } else if zone >= 5 {
+        StageCandidates::AlreadyBound
+    } else {
+        StageCandidates::Actual(midgame_boss_pool(detail))
+    }
+}
