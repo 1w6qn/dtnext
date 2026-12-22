@@ -296,13 +296,19 @@ pub(in crate::rlv2) fn battle_exp(
             .max(0)
             .saturating_mul(scores.first().copied().unwrap_or(0)),
     );
-    let node_factor = match kind {
-        _ if !won => 100,
-        1 if challenge == 6 && stage.starts_with("ro3_b_") => 300,
-        2 => 150,
-        4 => 300,
-        _ => 100,
+    let node = if challenge == 6 && kind == 1 && stage.starts_with("ro3_b_") {
+        // The escort preset places a leader encounter on an ordinary tile.
+        Some("BATTLE_BOSS")
+    } else {
+        pkg.enum_name("enum__Torappu_RoguelikeEventType", kind)
     };
+    let node_factor = if won {
+        relic_buffs(pkg, THEME, "rogue_3_feature_explore").into_iter().flatten()
+            .filter(|buff| buff.key == "node_extra_exp" && buff.label_value("node") == node)
+            .filter_map(|buff| buff.num("ratio"))
+            .filter(|ratio| ratio.is_finite() && *ratio >= -1.0)
+            .fold(100i64, |factor, ratio| factor.saturating_add((ratio * 100.0).round() as i64))
+    } else { 100 };
     let mut mode_factor = match challenge {
         8..=10 => 120,
         11..=13 => 150,

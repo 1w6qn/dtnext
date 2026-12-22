@@ -48,9 +48,14 @@ pub(super) fn refresh_missions(state: &mut PlayerState, pkg: &Package) -> RuleRe
 pub(super) fn resolve_event<T>(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<T> {
-    super::runtime::RunTxn::resolve(state, pkg, apply)
+    super::runtime::RunTxn::resolve(state, pkg, |candidate| {
+        let result = apply(candidate)?;
+        super::endbook::note_current_scene(candidate, pkg, now)?;
+        Ok(result)
+    })
 }
 
 /// The e79 handbook supplies race labels but omits its EnemyTags vector.

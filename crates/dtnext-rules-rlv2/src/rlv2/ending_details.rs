@@ -101,13 +101,15 @@ where T: Serialize + serde::de::DeserializeOwned {
 }
 
 pub(in crate::rlv2) fn note_scene_choice(
-    state: &mut PlayerState, pkg: &Package, current: &Value, scene_id: &str, choice_id: &str,
+    state: &mut PlayerState, pkg: &Package, current: &Value, scene_id: &str, choice_id: &str, now: i64,
 ) -> RuleResult {
     let Some(index) = current_step(current) else { return Ok(()); };
-    let Some(detail) = current["game"]["theme"].as_str().and_then(|id| pkg.rogue_detail(id)) else { return Ok(()); };
+    let Some(theme) = current["game"]["theme"].as_str() else { return Ok(()); };
+    let Some(detail) = pkg.rogue_detail(theme) else { return Ok(()); };
     if detail.dict_record("ChoiceScenes", scene_id).is_none()
         || detail.dict_record("Choices", choice_id).is_none()
     { return Ok(()); }
+    super::endbook::note_scene_entered(state, pkg, theme, &detail, scene_id, now)?;
     let authored_details = detail.records("EndingDetailList").filter_map(|row| {
         if row.str("ChoiceSceneId") != Some(scene_id) { return None; }
         let params = row.list("ParamList")?;

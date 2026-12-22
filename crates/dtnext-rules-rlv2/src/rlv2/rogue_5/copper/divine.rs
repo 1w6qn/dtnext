@@ -1,6 +1,7 @@
 use dtnext_rules_core::some_or;
 use super::*;
 use crate::rlv2::battle_reward::RunRewards;
+use crate::rlv2::economy::{ResourceQuote, SpendKind};
 
 const PATH: &[&str] = &["rlv2", "run", "copperDivine"];
 
@@ -69,16 +70,24 @@ fn selector(choice: &str) -> Option<(&str, u16)> {
 }
 
 pub(in crate::rlv2) fn choice_available(
+    pkg: Option<&Package>,
+    detail: &Record<'_>,
     current: &Value,
     player: &Value,
     choice: &str,
     description: &str,
 ) -> Option<bool> {
+    if choice == "choice_ro5_lokk56_2" {
+        return pkg.map(|pkg| qualifies_for_yan_gate(pkg, current));
+    }
     if matches!(choice, "choice_ro5_heaven3_6" | "choice_ro5_heaven3_7") {
         return Some(true);
     }
     if lk(choice, 8) {
-        return Some(true);
+        return Some(shield_trade(description).is_some_and(|(hp, _)| {
+            ResourceQuote::single(SpendKind::HpMax { clamp: true }, hp)
+                .is_ok_and(|quote| quote.can_pay_parts(player, current))
+        }));
     }
     if choice == "choice_ro5_lokk56_10" {
         return Some(player["cursor"]["zone"].as_i64().is_some_and(|zone| {
@@ -107,6 +116,12 @@ pub(in crate::rlv2) fn choice_available(
         _ => {}
     }
     selector(choice)?;
+    if let Some((flower, minimum)) = held_suit_limit(detail, choice) {
+        let allowed = pkg.map(|pkg| holds_suit(pkg, current, flower, minimum).unwrap_or(false));
+        if allowed == Some(false) {
+            return Some(false);
+        }
+    }
     let required = [
         ("亥食灶", "rogue_5_relic_explore_10"),
         ("寅诗壶", "rogue_5_relic_explore_11"),
@@ -118,6 +133,35 @@ pub(in crate::rlv2) fn choice_available(
     });
     let has = required.is_none_or(|id| has_relic(current, id));
     Some(has && crate::rlv2::choice_costs_affordable(current, player, description))
+}
+
+fn shield_trade(description: &str) -> Option<(i64, i64)> {
+    let (life, shield) = description.strip_prefix("消耗<@ro5.lose>")?
+        .split_once("</>目标生命值上限，获得<@ro5.get>")?;
+    let life = life.parse().ok().filter(|&amount| amount > 0)?;
+    let shield = shield.strip_suffix("</>护盾，通过本节点")?.parse().ok().filter(|&amount| amount > 0)?;
+    Some((life, shield))
+}
+
+// Participation checks possession; the subsequent draw still decides success.
+fn held_suit_limit(detail: &Record<'_>, choice: &str) -> Option<(bool, usize)> {
+    let row = detail.dict_record("Choices", choice)?;
+    let locked = row.str("LockedCoverDesc")?.strip_prefix("（持有至少<@ro5.lose>")?;
+    let (minimum, suit) = locked.split_once("</>枚")?;
+    let flower = match suit {
+        "花钱时可选）" => true,
+        "厉钱时可选）" => false,
+        _ => return None,
+    };
+    Some((flower, minimum.parse().ok().filter(|&amount| amount > 0)?))
+}
+
+fn holds_suit(pkg: &Package, current: &Value, flower: bool, minimum: usize) -> RuleResult<bool> {
+    let module = document(pkg, "Copper").or_bad_request("原包缺少通宝目录")?;
+    let bag = current["module"]["copper"]["bag"].as_object().or_bad_request("通宝钱盒缺失")?;
+    let coins = records(&module, "CopperData");
+    let held = coin_counts(pkg, &coins, bag, bag.keys())?;
+    Ok(if flower { held.flower } else { held.hazard } >= minimum)
 }
 
 fn result(coin: &Coins, family: &str, id: u16, outcome: &mut Outcome) -> u16 {
@@ -498,8 +542,20 @@ pub(in crate::rlv2) fn project_options(
 fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     let has_yan = |record: &Record<'_>| record.str("NationId") == Some("yan");
-    current["troop"]["chars"].object_values()
-        .filter_map(|char| char["charId"].as_str())
+    let Some(detail) = pkg.rogue_detail(THEME) else { return false; };
+    // The original accepted ticket result is retained after recruitment; it
+    // remains evidence when that operator is dispatched or no longer present.
+    current["inventory"]["recruit"].object_values()
+        .filter(|ticket| ticket["state"].as_i64() == Some(2))
+        .filter(|ticket| ticket["id"].as_str().is_some_and(|id| {
+            detail.dict_record("RecruitTickets", id).is_some()
+                && recruit::custom_ticket_effect(pkg, &detail, id).is_none()
+        }))
+        .filter_map(|ticket| {
+            let result = ticket.get("result")?;
+            (result.field_bool("isUpgrade") != Some(true) && result.field_bool("isCure") != Some(true))
+                .then(|| result["charId"].as_str()).flatten()
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter_map(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
@@ -527,6 +583,9 @@ pub(in crate::rlv2) fn begin(
     now: i64,
 ) -> RuleResult<Option<Value>> {
     let (family, id) = some_or!(selector(choice), return Ok(None));
+    if let Some((flower, minimum)) = held_suit_limit(detail, choice) {
+        RuleError::reject_if(!holds_suit(pkg, current, flower, minimum)?, "持有的通宝币制不满足检定条件")?;
+    }
     let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     let bag = current["module"]["copper"]["bag"]
@@ -954,19 +1013,11 @@ pub(in crate::rlv2) fn followup(
             grant(state, pkg, detail, current, player, GOLD, -5, now)?;
         }
         _ if lk(choice, 8) => {
-            let before = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
-            player["property"]["hp"]["max"] = json!(before.saturating_sub(1).max(1));
-            clamp_hp_current(player);
-            grant(
-                state,
-                pkg,
-                detail,
-                current,
-                player,
-                "rogue_5_shield",
-                4,
-                now,
-            )?;
+            let (hp, shield) = detail.dict_record("Choices", choice)
+                .and_then(|row| row.nonempty_str("Description"))
+                .and_then(shield_trade).or_bad_request("原包无法确认生命上限与护盾交换")?;
+            ResourceQuote::single(SpendKind::HpMax { clamp: true }, hp)?.pay_parts(player, current)?;
+            grant(state, pkg, detail, current, player, "rogue_5_shield", shield, now)?;
         }
         _ if lk(choice, 10) => {
             grant(

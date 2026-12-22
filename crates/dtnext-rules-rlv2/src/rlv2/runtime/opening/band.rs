@@ -164,7 +164,10 @@ pub(in crate::rlv2) fn choose_band(
             .with_package(pkg)
             .with_band(&id)
             .selected(Phase::Opening);
-        let hp_id = format!("{theme}_hp");
+        let detail = pkg.rogue_detail(&theme).or_internal("当前主题开局数据缺失")?;
+        let hp_id = crate::rlv2::economy::NativeResource::Hp.id(&detail);
+        let vision_id = (theme == "rogue_3").then(|| detail.table("GameConst")
+            .and_then(|row| row.nonempty_str("KeyItemId"))).flatten();
         for effect in effects.opening() {
             match effect {
                 OpeningEffect::SetDice { id } => {
@@ -185,7 +188,7 @@ pub(in crate::rlv2) fn choose_band(
                         obj.insert("maxLevel".into(), json!(cur + delta));
                     }
                 }
-                OpeningEffect::ItemCover { id, count } if id == hp_id => match rules.hp_cover {
+                OpeningEffect::ItemCover { id, count } if Some(id) == hp_id => match rules.hp_cover {
                     HpCover::Ignore => {}
                     HpCover::Current => grant.property["hp"]["current"] = json!(count),
                     HpCover::CurrentAndMax => {
@@ -198,7 +201,7 @@ pub(in crate::rlv2) fn choose_band(
                             continue;
                         }
                     }
-                    if id.ends_with("_vision") {
+                    if Some(id) == vision_id {
                         let cap = match rules.max_vision {
                             Some(max) => Some(max(pkg, &grant.inventory)),
                             None => vision_max(pkg, &theme),
@@ -206,7 +209,7 @@ pub(in crate::rlv2) fn choose_band(
                         let value = vision_value(&grant.module).saturating_add(count);
                         set_vision_value(&mut grant.module, value, cap);
                     } else {
-                        apply_resource_gain(&mut grant.property, id, count);
+                        apply_resource_gain(&mut grant.property, &detail, id, count);
                     }
                 }
                 _ => {}

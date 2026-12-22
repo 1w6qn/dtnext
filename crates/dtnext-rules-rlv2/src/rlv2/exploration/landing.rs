@@ -189,7 +189,7 @@ impl LandingPlan {
             state, pkg, current, self, key_spend.is_some(), self.intent == LandingIntent::Scene, now,
         )?;
         if let Some(branch) = profile.portal.branch.as_ref() {
-            (branch.visit)(state, current, self.zone, &self.index, self.intent == LandingIntent::Battle)?;
+            (branch.visit)(state, pkg, current, self.zone, &self.index, self.intent == LandingIntent::Battle)?;
         }
         Ok(LandingCost { key_spend, key_edge, module_before_visit })
     }

@@ -26,6 +26,42 @@ fn ordinary(p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
     Ok(groups)
 }
 
+/// Add options only to a collectible reward that has already been rolled.
+/// The caller supplies that group's actual pool and an independent RNG.
+pub(in crate::rlv2) fn extend_collectible_choices<'a>(
+    pkg: &Package, current: &Value, items: &mut Vec<Value>,
+    pool: impl IntoIterator<Item = &'a str>, config: Option<&crate::rlv2::RunPoolConfig>,
+    rng: &mut crate::rlv2::SeededRng,
+) {
+    use crate::rlv2::{PoolKind, pool_index};
+    let Some(theme) = current["game"]["theme"].as_str() else { return; };
+    if items.is_empty() { return; }
+    let count = content::inventory_buffs(pkg, current, theme, false)
+        .filter(|buff| buff.key == "battle_extra_relic")
+        .filter_map(|buff| buff.num("count"))
+        .filter(|n| n.is_finite() && n.fract() == 0.0 && *n > 0.0)
+        .fold(0usize, |sum, n| sum.saturating_add(n as usize));
+    if count == 0 { return; }
+
+    let mut shown = items.iter().filter_map(|item| item.field_str("id"))
+        .map(|id| content::effective_relic_id(pkg, current, id).to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut remaining: Vec<String> = pool.into_iter()
+        .filter(|id| !shown.contains(content::effective_relic_id(pkg, current, id)))
+        .map(str::to_owned).collect();
+    let mut sub = items.iter().filter_map(|item| item.field_i64("sub")).max().unwrap_or(-1);
+    for _ in 0..count.min(remaining.len()) {
+        let Some(index) = pool_index(rng, &remaining, config, PoolKind::ItemRelic) else { break; };
+        let id = remaining.remove(index);
+        let public = content::effective_relic_id(pkg, current, &id).to_owned();
+        remaining.retain(|id| content::effective_relic_id(pkg, current, id) != public);
+        if shown.insert(public) {
+            sub = sub.saturating_add(1);
+            items.push(json!({"id":id,"count":1,"sub":sub}));
+        }
+    }
+}
+
 impl RewardRequest<'_, '_, '_> {
     /// Build the one public pending event, after resource and level effects have been projected.
     pub(super) fn event(self, rules: &dyn RewardRules, seq: i64, earn: Value) -> RuleResult<Value> {

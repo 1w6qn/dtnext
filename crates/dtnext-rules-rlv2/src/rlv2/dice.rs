@@ -143,6 +143,7 @@ fn apply_dice_choice(
             state.save_changed(&current, "inventory", &inventory_before)?;
             state.save_changed(&current, "module", &module_before)?;
             state.save_changed(&current, "buff", &buff_before)?;
+            super::endbook::note_current_scene(state, pkg, now)?;
             Ok(pushes)
         }
         "REROLL" => {

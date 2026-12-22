@@ -223,6 +223,15 @@ pub(in crate::rlv2) fn initialise_outer(
         }
     }
     sync_unlocks(&mut outer, pkg, detail, now);
+    // Old successful results can repair missing gallery keys. A previously
+    // stored picture is neither evidence of a clear nor something to revoke.
+    for (ending, _) in dtnext_data::record::key_values(detail.list("Endings")) {
+        if ["NORMAL", "MONTH_TEAM"].into_iter()
+            .any(|mode| outer["record"]["endingCnt"][mode][ending].i64_or_zero() > 0)
+        {
+            crate::rlv2::endbook::project_ending_picture(pkg, detail, THEME, &mut outer, ending, now);
+        }
+    }
     super::super::growth_bands::for_package(pkg).sync_outer(THEME, detail, &mut outer, now);
     if outer != before {
         state.set_value(OUTER, outer)?;
@@ -262,15 +271,9 @@ pub(crate) fn settle(
             );
         }
     }
-    if let Some(row) = success.then(|| detail.dict_record("Endings", ending)).flatten() {
+    if success && detail.dict_record("Endings", ending).is_some() {
         increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
-        if let Some(cg) = row.nonempty_str("BgId")
-            .filter(|id| crate::rlv2::endbook::released(pkg, &detail, "PIC", id, None, now))
-        {
-            let slot = &mut outer["collect"]["pic"][cg];
-            *slot = json!(slot.i64_or_zero().max(1));
-        }
-        crate::rlv2::endbook::project_clear(pkg, &detail, outer, current, ending, now);
+        crate::rlv2::endbook::project_clear(pkg, &detail, THEME, outer, current, ending, now);
         crate::rlv2::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
         if mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);

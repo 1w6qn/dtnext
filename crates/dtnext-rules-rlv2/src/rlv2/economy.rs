@@ -223,6 +223,7 @@ impl TradePlan {
 enum GrantOrigin {
     Standard,
     LevelUp,
+    PostedBattle,
 }
 
 #[derive(Clone, Copy)]
@@ -241,6 +242,10 @@ impl<'a> RunRewards<'a> {
 
     pub(super) fn from_level_up(self) -> Self {
         Self { origin: GrantOrigin::LevelUp, ..self }
+    }
+
+    pub(super) fn from_posted_battle(self) -> Self {
+        Self { origin: GrantOrigin::PostedBattle, ..self }
     }
 
     pub(super) fn item(
@@ -296,7 +301,7 @@ fn count_band_shop_gold(state: &mut PlayerState, player: &mut Value, count: i64)
 }
 pub(in crate::rlv2) const WALLET_1:WalletRules=WalletRules{
     count_credit:CreditCounter::WhileExploring,count_debit:DebitCounter::WhileExploring,
-    shop_gold:Some(count_shop_gold),..BASE_WALLET
+    shop_gold:Some(count_shop_gold),adjust_award:Some(super::rogue_1_battle::award_gold),..BASE_WALLET
 };
 pub(in crate::rlv2) const WALLET_2:WalletRules=WalletRules{
     count_credit:CreditCounter::AfterOpeningZone,
@@ -370,8 +375,16 @@ fn grant_reward_item(
     let RunRewards { pkg, theme, detail, now, origin } = grant;
     let mut pushes = Vec::new();
     let count = match origin {
-        GrantOrigin::Standard => wallet(theme).adjust_award.map_or(count, |adjust| adjust(pkg, current, id, count)),
         GrantOrigin::LevelUp => count,
+        GrantOrigin::PostedBattle if theme == "rogue_1" => count,
+        _ => wallet(theme).adjust_award.map_or(count, |adjust| adjust(pkg, current, id, count)),
+    };
+    // Opening a posted reward settles the visible amount. Secondary awards
+    // from the granted item itself have not been priced and remain live grants.
+    let grant = if matches!(origin, GrantOrigin::PostedBattle) {
+        RunRewards { origin: GrantOrigin::Standard, ..grant }
+    } else {
+        grant
     };
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {
@@ -492,7 +505,9 @@ fn grant_reward_item(
                 let initial_layer = if theme == "rogue_5" && count > 0 {
                     content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten()
                         .find_map(|effect| {
-                            if effect.key != "layer_after_battle_data" || effect.text("src").as_deref() != Some(id) {
+                            if !matches!(effect.key.as_str(), "layer_after_battle_data" | "layer_select_choice")
+                                || effect.text("src").as_deref() != Some(id)
+                            {
                                 return None;
                             }
                             let init = effect.num("init")?;
@@ -553,7 +568,7 @@ fn grant_reward_item(
                         }
                         let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
                         match roguelike_item_type(pkg, detail, &resource).as_deref() {
-                            Some("HP") => apply_resource_gain(&mut player["property"], &resource, amount as i64),
+                            Some("HP") => apply_resource_gain(&mut player["property"], detail, &resource, amount as i64),
                             Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP" | "UPGRADE_TICKET") => {
                                 pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
                             }
@@ -760,6 +775,11 @@ fn grant_reward_item(
         }
         "WRATH" if theme == "rogue_5" && count > 0 => {
             super::rogue_5_copper::gain_wrath(state, pkg, current, id)?;
+        }
+        "STASH_RECRUIT_LIMIT" if theme == "rogue_5" => {
+            if count != 0 {
+                super::training_effects::adjust_stash(detail, &mut current["inventory"], count)?;
+            }
         }
         "KEY_POINT" | "ACTIVE_TOOL" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
         | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT" | "EXPLORE_TOOL"

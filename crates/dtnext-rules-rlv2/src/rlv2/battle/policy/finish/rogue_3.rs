@@ -1,3 +1,4 @@
+use crate::rlv2::battle::setup::FailureProtection;
 use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
 use crate::rlv2::rogue_3::totem;
 use super::*;
@@ -36,6 +37,9 @@ impl FinishRules for Rogue3 {
         p.state.save_part("module", &current["module"])?;
         modes::record_battle(p.state, p.pkg, b.snapshot, report, r.victory, perfect);
         if !r.victory {
+            if report.played_out() {
+                chaos::defeat_layers(p.state, p.pkg, &mut current, b.snapshot["battleId"].str_or_empty())?;
+            }
             p.discard_shop_loot();
             p.player["property"]["conPerfectBattle"] = json!(0);
         }
@@ -71,6 +75,19 @@ impl FinishRules for Rogue3 {
             if perfect { progress::perfect_battle(p.state, p.pkg, &current["game"], p.player); }
         }
         Ok(false)
+    }
+    fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
+        let b = p.battle;
+        // A successful investigation retreat already returns from after_attempt.
+        if !r.victory && !r.protected && !r.verdict.final_battle && b.outcome.played_out() {
+            if let (Some(detail), Some(current)) = (p.pkg.rogue_detail(b.theme), p.state.get(&["rlv2", "current"])) {
+                if let Some(effect) = FailureProtection::at(p.pkg, &detail, &current, b.theme, b.stage, b.node, true) {
+                    r.hp_gain = r.hp_gain.saturating_add(effect.consume(p.state, p.player)?);
+                    r.protected = true;
+                }
+            }
+        }
+        Ok(())
     }
     fn owns_defeat_shop_cleanup(&self) -> bool { true }
     fn level_rows(&self, state: &mut PlayerState, detail: &Record<'_>) -> Vec<LevelRow> {

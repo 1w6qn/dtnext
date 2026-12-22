@@ -60,6 +60,7 @@ pub fn get_ticket_assist_list(
         .and_then(|record| record.int_lists("MaxLevel"))
         .unwrap_or_default();
     let band_effects = band_recruit_effect(state, pkg, &current);
+    let ticket_direct = activation::native_ticket_direct_upgrade(pkg, &detail, &theme, &ticket_id);
     let initial = ticket["from"].as_str() == Some("initial");
     let limit = pkg
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
@@ -117,9 +118,7 @@ pub fn get_ticket_assist_list(
             let rarity = pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .and_then(|row| row.i64("Rarity"));
-            if policy::of(&theme).is_some_and(|p|p.recruit.check_assist_rarity)
-                && !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity))
-            {
+            if !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity)) {
                 continue;
             }
             let Some(mut recruit) =
@@ -150,9 +149,9 @@ pub fn get_ticket_assist_list(
                     once_slots_by_option
                         .insert(effect_key.clone(), effects.recruit_cost_once_slots);
                 }
-                if effects.direct_upgrade && source["evolvePhase"].as_i64() == Some(2) {
+                if (ticket_direct || effects.direct_upgrade) && source["evolvePhase"].as_i64() == Some(2) {
                     project_direct_upgrade(source, &mut recruit);
-                    if effects.limited_direct_upgrade {
+                    if !ticket_direct && effects.limited_direct_upgrade {
                         limited_direct_options.push(effect_key);
                     }
                 }
@@ -341,13 +340,23 @@ fn recruit_assist_char_inner(
     };
     if crate::rlv2::mercenary::in_troop(&current, assist_char_id, false)
         || !matching_profession
-        || (rules.check_assist_rarity
-            && !pkg
-                .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
-                .and_then(|row| row.i64("Rarity"))
-                .is_some_and(|rarity| ticket_allows_rarity(&info, rarity)))
+        || !pkg
+            .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
+            .and_then(|row| row.i64("Rarity"))
+            .is_some_and(|rarity| ticket_allows_rarity(&info, rarity))
     {
         return Ok(RecruitOutcome::empty());
+    }
+    // Reapply the deterministic ticket capability to the original assistance
+    // snapshot, not to the operator on this account, and keep the ASSIST origin.
+    if activation::native_ticket_direct_upgrade(pkg, &detail, &theme, ticket_id) {
+        let orig = &cached["orig"];
+        if let Some(source) = orig["assistSlotIndex"].as_u64()
+            .and_then(|slot| orig["assistCharList"].get(slot as usize))
+            .filter(|source| source["charId"] == assist_char_id && source["evolvePhase"] == 2)
+        {
+            project_direct_upgrade(source, &mut result);
+        }
     }
     let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
     result["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);

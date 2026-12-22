@@ -1,5 +1,5 @@
 use super::*;
-use crate::rlv2::{EV_SACRIFICE, rogue_3::{chaos, modes, progress, totem}};
+use crate::rlv2::{battle::setup::FailureProtection, EV_SACRIFICE, rogue_3::{chaos, modes, progress, totem}};
 
 pub(in crate::rlv2::battle) struct Rogue3;
 
@@ -21,10 +21,14 @@ impl StartRules for Rogue3 {
         Ok(())
     }
     fn moved_ready(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
+        let node = p.map["zones"][p.fight.zone.to_string()]["nodes"].get(p.fight.node);
+        let relic = FailureProtection::at(p.pkg, p.detail, p.current, "rogue_3", p.fight.stage, node, true).is_some();
+        let battle = &mut p.player["pending"][0]["content"]["battle"];
         if let Some(id) = modes::investigation(p.current) {
-            let battle = &mut p.player["pending"][0]["content"]["battle"];
-            battle["isFailProtect"] = json!(modes::retreat_cost(p.pkg, p.current, p.kind).is_some());
+            battle["isFailProtect"] = json!(relic || modes::retreat_cost(p.pkg, p.current, p.kind).is_some());
             if id == 3 { battle["chestCnt"] = json!(chest_count(&battle["boxInfo"])); }
+        } else if relic {
+            battle["isFailProtect"] = json!(true);
         }
         Ok(())
     }
@@ -37,10 +41,14 @@ impl StartRules for Rogue3 {
     fn queued_after_defaults(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
         let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         let boxes = chaos::battle_boxes(p.detail, &current, p.fight.stage, p.fight.id)?;
+        let node = p.map["zones"][p.fight.zone.to_string()]["nodes"].get(p.fight.node);
+        let relic = FailureProtection::at(p.pkg, p.detail, &current, "rogue_3", p.fight.stage, node, true).is_some();
         if let Some(id) = modes::investigation(&current) {
-            let kind = p.map["zones"][p.fight.zone.to_string()]["nodes"][p.fight.node]["type"].i64_or_zero();
-            battle.insert("isFailProtect".into(), json!(modes::retreat_cost(p.pkg, &current, kind).is_some()));
+            let kind = node.map_or(0, |row| row["type"].i64_or_zero());
+            battle.insert("isFailProtect".into(), json!(relic || modes::retreat_cost(p.pkg, &current, kind).is_some()));
             if id == 3 { battle.insert("chestCnt".into(), json!(chest_count(&boxes))); }
+        } else if relic {
+            battle.insert("isFailProtect".into(), json!(true));
         }
         battle.insert("boxInfo".into(), boxes);
         let (runes, chars) = loadout_effects(p.state, p.pkg, p.detail, &current, p.map, p.fight);

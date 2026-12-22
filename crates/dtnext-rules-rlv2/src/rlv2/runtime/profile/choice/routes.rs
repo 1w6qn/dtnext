@@ -92,6 +92,53 @@ pub(in crate::rlv2) fn vision_choice_allows(
     )
 }
 
+fn music_round(row: &ChoiceRow) -> Option<(u8, usize)> {
+    let number = row.id.strip_prefix("choice_3_")?.parse::<u8>().ok()?;
+    if !(1..=5).contains(&number) || row.ty != 3 { return None; }
+    let chance = row.description.strip_prefix("消耗<@ro.lose>3</>源石锭，<@ro1.get>")?
+        .strip_suffix("%</>概率获得“那个东西”")?.parse().ok()?;
+    (1..=100).contains(&chance).then_some(())?;
+    (number != 5 || chance == 100).then_some((number, chance))
+}
+
+pub(in crate::rlv2) fn castle_music_menu(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let suffix = scene.strip_prefix("scene_3_")?;
+    let row = detail.dict_record("ChoiceScenes", scene)?;
+    if row.str("Title") != Some("音乐挑战") { return None; }
+    if suffix == "5" {
+        let reward = engine::scene::find_choice(detail, "choice_3_6")?;
+        return (reward.item_id == "rogue_1_relic_m03" && reward.ty == 4)
+            .then(|| vec![reward.id]);
+    }
+    let step = if suffix == "enter" { 0 } else { suffix.parse::<u8>().ok()? };
+    if step >= 5 { return None; }
+    let row = engine::scene::find_choice(detail, &format!("choice_3_{}", step + 1))?;
+    music_round(&row)?;
+    let leave = if step == 0 { "choice_3_7" } else { "choice_3_8" };
+    detail.dict_record("Choices", leave)?;
+    Some(vec![row.id, leave.into()])
+}
+
+pub(in crate::rlv2) fn authored_chance_destination(
+    detail: &Record<'_>, theme: &str, scene: &Value, row: &ChoiceRow, now: i64, index: &str,
+) -> RuleResult<Option<String>> {
+    if theme == "rogue_2" {
+        return engine::rogue_2_events::feeding_branch(detail, scene, row, now, index);
+    }
+    if theme != "rogue_1" || !matches!(row.id.as_str(),
+        "choice_3_1" | "choice_3_2" | "choice_3_3" | "choice_3_4" | "choice_3_5") {
+        return Ok(None);
+    }
+    let (round, chance) = music_round(row).or_bad_request("原包缺少音乐挑战本轮的明确概率")?;
+    let origin = if round == 1 { "scene_3_enter".to_owned() } else { format!("scene_3_{}", round - 1) };
+    RuleError::reject_if(scene["id"].as_str() != Some(origin.as_str()), "音乐挑战选项不属于当前轮")?;
+    let mut rng = engine::SeededRng::new(engine::seed(now, theme, &format!("music|{index}|{round}")));
+    let next = if engine::rng_below(&mut rng, 100) < chance { 5 } else { round };
+    let next = format!("scene_3_{next}");
+    RuleError::reject_if(castle_music_menu(detail, &next).is_none(), "原包缺少音乐挑战对应的续幕")?;
+    Ok(Some(next))
+}
+
 pub(in crate::rlv2) fn project_destination(theme: &str, now: i64, index: &str, row: &mut ChoiceRow) {
     if row.id == "choice_ro3_ex3_1" {
         let mut rng = engine::SeededRng::new(engine::seed(now, theme, index));

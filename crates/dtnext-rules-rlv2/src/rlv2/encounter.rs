@@ -32,11 +32,11 @@ pub(super) struct ProjectedChoice {
 }
 
 impl ProjectedChoice {
-    pub(super) fn select(scene: &Value, id: &str) -> RuleResult<Self> {
+    pub(super) fn select(scene: &Value, id: &str, authored_condition: Option<bool>) -> RuleResult<Self> {
         let choices = scene["choices"].as_object().or_bad_request("当前场景没有可选选项")?;
         let selected = choices.get(id).and_then(Value::as_i64)
             .ok_or_else(|| RuleError::bad_request(format!("场景选项不存在：{id}")))?;
-        RuleError::reject_if(selected == 0, "该场景选项当前不可选择")?;
+        RuleError::reject_if(!authored_condition.unwrap_or(selected != 0), "该场景选项当前不可选择")?;
         let rewards = scene.get("choiceAdditional")
             .and_then(|additional| additional.get(id))
             .and_then(|choice| choice.get("rewards"))

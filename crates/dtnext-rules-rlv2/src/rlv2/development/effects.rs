@@ -67,6 +67,12 @@ pub(in crate::rlv2) enum Effect {
     PassageMaxHp,
     ExpandedViewpoint,
     CarryThreshold,
+    ExpeditionEntryHope,
+    DuelEntryIdeas,
+    StashEntryHope,
+    FirstSkyAp,
+    PerfectFragment,
+    ScrapOptions,
 }
 
 // The selectors are not gameplay effects. Once selected, every effect below is a
@@ -123,7 +129,9 @@ impl Effect {
             CarryThreshold => (At::Map, "carry_threshold_rarity", "value"),
             PassageMaxHp => (At::EnterFloor, "zone_into_reward", "count"),
             MerchantRollPrice => (At::ShopDice, "shop_discount", "up"),
-            PerfectShield | PerfectHeal => (At::AfterBattle, "gain_on_perfect", "count"),
+            PerfectShield | PerfectHeal | PerfectFragment => (At::AfterBattle, "gain_on_perfect", "count"),
+            ExpeditionEntryHope | DuelEntryIdeas | StashEntryHope => (At::EnterNode, "node_into_reward", "count"),
+            FirstSkyAp => (At::EnterSpecialArea, "secret_into_reward_once", "count"),
             ThirdFloorVision | FirstFloorAp => (At::EnterFloor, "zone_into_reward", "count"),
             MerchantRefresh => (At::Shop, "allow_merchant_refresh", "count"),
             SkyRefresh => (At::SkyShop, "allow_merchant_refresh", "count"),
@@ -136,7 +144,7 @@ impl Effect {
             ExpandedMap => (At::Map, "expand_special_floors", "value"),
             RestKits | RestHeal => (At::EnterSafeHouse, "node_into_reward", "count"),
             EndingInvestment => (At::Ending, "add_investment", "count"),
-            CoinOptions | TotemOptions => (At::BattleReward, "extra_reward_choices", "count"),
+            CoinOptions | TotemOptions | ScrapOptions => (At::BattleReward, "extra_reward_choices", "count"),
             KeepCopper => (At::CopperDraw, "allow_keep_copper", "value"),
             ScrapExchange => (At::Sacrifice, "allow_scrap_exchange", "value"),
             ExchangeExtra => (At::Sacrifice, "add_exchange_count", "count"),
@@ -175,22 +183,29 @@ impl Effect {
             buff.entries
                 .push((key.to_owned(), None, Some(value.to_owned())))
         };
+        let const_id = match self {
+            PerfectShield | OpeningShield => Some("ShieldItemId"),
+            PerfectHeal | RestHeal | OpeningHp => Some("HpItemId"),
+            OpeningIdeas | Rogue4ReturnIdeas | DuelEntryIdeas | OpeningKeys | ThirdFloorVision => Some("KeyItemId"),
+            OpeningKits | RestKits => Some("DivinationKitItemId"),
+            OpeningGold | LegacyGold | MerchantRollPrice => Some("GoldItemId"),
+            PassageMaxHp => Some("MaxHpItemId"),
+            OpeningHope | ExpeditionEntryHope | StashEntryHope => Some("PopulationItemId"),
+            SquadCapacity => Some("SquadCapacityItemId"),
+            CommandExp => Some("ExpItemId"),
+            _ => None,
+        };
+        let detail = || {
+            use crate::rlv2::content::RogueTables;
+            pkg.rogue_detail(theme)
+        };
+        if let Some(field) = const_id {
+            label("id", detail()?.table("GameConst")?.nonempty_str(field)?);
+        }
         let item = match self {
-            Attack | Defense | MaxHp | DeployLimit | TemporaryHp | GrowthPoints => None,
-            PerfectShield | OpeningShield => Some("shield"),
-            PerfectHeal | RestHeal | OpeningHp => Some("hp"),
-            OpeningIdeas | Rogue4ReturnIdeas => Some("fragment_I_1"),
             OpeningLoad => Some("max_weight"),
             OpeningDice => Some("dice"),
-            OpeningKits | RestKits => Some("divinationkit"),
-            OpeningGold | LegacyGold | MerchantRollPrice => Some("gold"),
-            PassageMaxHp => Some("hpmax"),
-            OpeningHope => Some("population"),
-            OpeningKeys => Some("key"),
-            SquadCapacity => Some("squad_capacity"),
-            CommandExp => Some("exp"),
             StashLimit => Some("stash_recruit_limit"),
-            ThirdFloorVision => Some("vision"),
             FirstFloorAp => Some("ap"),
             _ => None,
         };
@@ -205,6 +220,17 @@ impl Effect {
             FirstFloorAp => label("zone", "zone_1"),
             CoinOptions => label("reward", "copper"),
             TotemOptions => label("reward", "totem"),
+            ScrapOptions => label("reward", "scrap"),
+            PerfectFragment => label("reward", "fragment"),
+            ExpeditionEntryHope => label("node", "EXPEDITION"),
+            DuelEntryIdeas => label("node", "DUEL"),
+            StashEntryHope => label("node", "STASHED_RECRUIT"),
+            FirstSkyAp => {
+                use crate::rlv2::content::RogueTables;
+                let item = pkg.rogue_module(theme)?.table("Sky")?
+                    .table("ModuleConsts")?.nonempty_str("SkyApItemId")?;
+                label("id", item);
+            }
             _ => {}
         }
         Some(buff)
@@ -257,6 +283,11 @@ fn parse(text: &str) -> Option<(Effect, When, i64)> {
         (MerchantRefresh, "“诡意行商”节点可以刷新", "次商品"),
         (ThirdFloorVision, "进入第三层时，抗干扰指数+", ""),
         (CoinOptions, "通宝掉落时可选项+", ""),
+        (ScrapOptions, "战斗获得零件时额外增加", "个可选项"),
+        (ExpeditionEntryHope, "进入先行一步节点获得", "希望"),
+        (DuelEntryIdeas, "进入狭路相逢节点获得", "缕构想"),
+        (StashEntryHope, "进入“指点迷津”，希望+", ""),
+        (FirstSkyAp, "首次进入岁兽残识时，剩余烛火+", ""),
         (RestKits, "每次进入“安全的角落”节点时，票券+", ""),
         (RestHeal, "进入“安全的角落”时回复", "点目标生命值"),
         (ExchangeExtra, "“失与得”节点可交换次数+", ""),
@@ -314,22 +345,28 @@ fn parse(text: &str) -> Option<(Effect, When, i64)> {
             WishReroll
         }
         "心胜于物分队完成地区委托后可额外选择一次奖励" => CommissionExtra,
+        "完美作战时，额外掉落一缕思绪" => PerfectFragment,
         _ => return None,
     };
     Some((flag, When::Always, 1))
+}
+
+fn carry_threshold(pkg: &Package, theme: &str, text: &str) -> Option<(Effect, When, RelicBuff)> {
+    let (stars, value) = text.split_once("负荷干员提升的临界值+")?;
+    let tiers = stars.split('、')
+        .map(|s| number(s.strip_suffix('星')?).filter(|n| (1..=6).contains(n)))
+        .collect::<Option<Vec<_>>>()?;
+    let mut buff = Effect::CarryThreshold.record(pkg, theme, number(value)?)?;
+    buff.entries.push(("rarity".into(), None, Some(tiers.into_iter().map(|n| (n - 1).to_string()).collect::<Vec<_>>().join(","))));
+    Some((Effect::CarryThreshold, When::Always, buff))
 }
 
 // A linked (free) development node is not active just because the numeric
 // difficulty was reached: its permanent predecessor must also have been learned.
 fn linked_record(pkg: &Package, theme: &str, text: &str) -> Option<(Effect, When, RelicBuff)> {
     use Effect::*;
-    if let Some((stars, value)) = text.split_once("负荷干员提升的临界值+") {
-        let tiers = stars.split('、')
-            .map(|s| number(s.strip_suffix('星')?).filter(|n| (1..=6).contains(n)))
-            .collect::<Option<Vec<_>>>()?;
-        let mut buff = CarryThreshold.record(pkg, theme, number(value)?)?;
-        buff.entries.push(("rarity".into(), None, Some(tiers.into_iter().map(|n| (n - 1).to_string()).collect::<Vec<_>>().join(","))));
-        return Some((CarryThreshold, When::Always, buff));
+    if let Some(raise) = carry_threshold(pkg, theme, text) {
+        return Some(raise);
     }
     if let Some(range) = text
         .strip_prefix("“先行一步”节点派遣的队员可带来")
@@ -342,8 +379,9 @@ fn linked_record(pkg: &Package, theme: &str, text: &str) -> Option<(Effect, When
         }
         let mut b = RelicBuff::scalar("range_reward", "min", low as f64);
         b.entries.push(("max".into(), Some(high as f64), None));
-        b.entries
-            .push(("id".into(), None, Some(format!("{theme}_gold"))));
+        use crate::rlv2::{content::RogueTables, economy::NativeResource};
+        let gold = NativeResource::Gold.id(&pkg.rogue_detail(theme)?)?;
+        b.entries.push(("id".into(), None, Some(gold.to_owned())));
         return Some((ScoutGold, When::Always, b));
     }
     if text == "“羽瞰点”揭露的视野范围变大" {
@@ -462,15 +500,17 @@ fn index(pkg: &Package) -> Arc<Index> {
                         let clause = clause
                             .find("，每次进入")
                             .map_or(clause, |at| &clause[at + '，'.len_utf8()..]);
-                        if let Some((key, when, amount)) = parse(clause) {
-                            if let Some(buff) = key.record(pkg, theme, amount) {
-                                rows.entry(key).or_default().push(Grant {
-                                    node: id.to_owned(),
-                                    when,
-                                    min_grade: None,
-                                    buff,
-                                });
-                            }
+                        let parsed = carry_threshold(pkg, theme, clause).or_else(|| {
+                            let (effect, when, n) = parse(clause)?;
+                            Some((effect, when, effect.record(pkg, theme, n)?))
+                        });
+                        if let Some((effect, when, buff)) = parsed {
+                            rows.entry(effect).or_default().push(Grant {
+                                node: id.to_owned(),
+                                when,
+                                min_grade: None,
+                                buff,
+                            });
                         }
                     }
                 }
@@ -722,10 +762,10 @@ pub(in crate::rlv2) fn run(
 pub(in crate::rlv2) fn carry_raises(pkg: &Package, unlocked: Option<&Value>, game: &Value) -> [i64; 6] {
     let mut raises = [0i64; 6];
     if game["theme"] != "rogue_4" || game["mode"] != "NORMAL" { return raises; }
-    let Some(grade) = game["modeGrade"].as_i64() else { return raises; };
     let effect = Effect::CarryThreshold;
-    let buffs = selected(pkg, "rogue_4", unlocked, effect, None, Some(grade));
     let spec = effect.contract();
+    let mut buffs = BuffSet::default();
+    project_phase(pkg, "rogue_4", unlocked, game, spec.phase.name(), None, &mut buffs);
     for buff in buffs.iter(spec.phase.name(), spec.key) {
         if let Some((tiers, value)) = buff.label_value("rarity").zip(buff.num(spec.param)) {
             for tier in tiers.split(',').filter_map(|n| n.parse::<usize>().ok()) {

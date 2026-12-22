@@ -477,23 +477,28 @@ pub(in crate::rlv2) fn battle_layers(
                 bump_layer(current, &slot, &effect, 1);
             }
         }
-        for (slot, id, effect) in active_entries(pkg, current, "layer_after_battle_data") {
-            let salt = format!("relic-stack|{id}|{battle_id}");
-            let delta = match effect.text("suffix").as_deref() {
-                Some("rogue6Relic60KillCnt") => kills,
-                None => i64::from(
-                    SeededRng::new(seed(now, THEME, &salt)).next_f64()
-                        < effect.num("prob").unwrap_or(1.),
-                ),
-                _ => 0,
-            };
-            bump_layer(
-                current,
-                &slot,
-                &effect,
-                delta.saturating_mul(positive(&effect, "scale")),
-            );
+    }
+    // The caller accepts only completed attempts. Only authored rows with
+    // is_success additionally require a win; resolved kills are not undone.
+    for (slot, id, effect) in active_entries(pkg, current, "layer_after_battle_data") {
+        if !victory && positive(&effect, "is_success") > 0 {
+            continue;
         }
+        let salt = format!("relic-stack|{id}|{battle_id}");
+        let delta = match effect.text("suffix").as_deref() {
+            Some("rogue6Relic60KillCnt") => kills,
+            None => i64::from(
+                SeededRng::new(seed(now, THEME, &salt)).next_f64()
+                    < effect.num("prob").unwrap_or(1.),
+            ),
+            _ => 0,
+        };
+        bump_layer(
+            current,
+            &slot,
+            &effect,
+            delta.saturating_mul(positive(&effect, "scale")),
+        );
     }
     if hunt && victory {
         for (slot, _, effect) in active_entries(pkg, current, "layer_zone_end_battle")

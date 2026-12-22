@@ -240,7 +240,7 @@ pub(crate) fn settle_normal(
         let mut bonus = native_growth::run(state, pkg, THEME, Growth::EndingInvestment);
         if let Some(current) = state.get(&["rlv2", "current"]) {
             if detail.dict_record("Endings", ending).is_some() {
-                crate::rlv2::endbook::project_clear(pkg, &detail, outer, &current, ending, now);
+                crate::rlv2::endbook::project_clear(pkg, &detail, THEME, outer, &current, ending, now);
             }
             if let Some(effect) = content::inventory_buffs(pkg, &current, THEME, false)
                 .find(|effect| effect.key == "game_pass_count_item_to_bank")

@@ -17,13 +17,25 @@ fn candle_hope_discount(detail: &Record<'_>, current: &Value) -> i64 {
         .map_or(2, |(_, discount)| discount)
 }
 
-pub(super) fn native_ticket_direct_upgrade(detail: &Record<'_>, theme: &str, id: &str) -> bool {
-    if theme != "rogue_6" { return false; }
-    let Some(group) = id.strip_prefix("rogue_6_recruit_ticket_5star_double_")
-        .and_then(|suffix| suffix.strip_suffix("_candle").unwrap_or(suffix).strip_suffix("_vip"))
-    else { return false };
+pub(super) fn native_ticket_direct_upgrade(pkg: &Package, detail: &Record<'_>, theme: &str, id: &str) -> bool {
+    let prefix = format!("{theme}_recruit_ticket_");
+    let Some(code) = id.strip_prefix(&prefix) else { return false };
+    let base = code.strip_suffix("_candle").unwrap_or(code);
+    let Some(block) = base.strip_suffix("_vip") else { return false };
+    let group = match (theme, block.strip_prefix("double_"), block.strip_prefix("5star_double_")) {
+        ("rogue_4" | "rogue_5" | "rogue_6", Some(group), _) | ("rogue_6", _, Some(group)) => group,
+        _ => return false,
+    };
     if !matches!(group, "1" | "2" | "3" | "4") { return false; }
-    detail.dict_record("RecruitTickets", id).is_some()
+    if base != code && detail.dict_record("StashableTickets", &format!("{prefix}{base}"))
+        .and_then(|ticket| ticket.str("StashedTicketId")) != Some(id)
+    {
+        return false;
+    }
+    roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+        && detail.dict_record("RecruitTickets", id).is_some_and(|row| {
+            row.str("Id") == Some(id) && row.list("ProfessionList").is_some_and(|jobs| jobs.len() == 2)
+        })
         && detail.dict_record("Items", id).and_then(|item| item.str("Usage"))
             .is_some_and(|usage| usage.ends_with("，所有干员招募时直接就是直升的状态"))
 }
@@ -123,12 +135,14 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
         free
     } else if let Some((_,rarity))=rules.forced_starting_ticket.filter(|(id,_)|initial && *id==ticket_id) {
         Some(rarity)
+    } else if let Some(rarity) = initial::marked_starting_rarity(&detail, current, ticket) {
+        Some(rarity)
     } else if rules.qualified_temporary.is_some_and(|test|test(current,initial,ticket_id)) {
         Some(3)
     } else {
         None
     };
-    let ticket_direct = !upgrade_only && native_ticket_direct_upgrade(&detail, &theme, ticket_id);
+    let ticket_direct = !upgrade_only && native_ticket_direct_upgrade(pkg, &detail, &theme, ticket_id);
     let direct_temporary = ticket_direct
         || (temporary && ticket_id.strip_suffix("_candle").unwrap_or(ticket_id).ends_with("_up"));
     let mut temporary_chars = Vec::new();

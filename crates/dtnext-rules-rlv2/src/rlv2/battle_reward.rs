@@ -317,7 +317,7 @@ fn choose_battle_reward_inner(
         pending.install(phase.player);
         let pushes = if plan.action == ClaimAction::Grant {
             use super::economy::{ResourceQuote, TradePlan};
-            let rewards = RunRewards::new(pkg, &theme, &detail, now);
+            let rewards = RunRewards::new(pkg, &theme, &detail, now).from_posted_battle();
             TradePlan::new(ResourceQuote::default(), vec![item.clone()])
                 .commit(&rewards, phase.state, phase.player, phase.current)?
         } else {
@@ -341,7 +341,7 @@ pub fn finish_battle_reward(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    common::resolve_event(state, pkg, |state| finish_battle_reward_inner(state, pkg, now))
+    common::resolve_event(state, pkg, now, |state| finish_battle_reward_inner(state, pkg, now))
 }
 
 fn finish_battle_reward_inner(

@@ -70,6 +70,43 @@ impl Loadout {
     }
 }
 
+pub(super) struct FailureProtection {
+    slot: String,
+    hp: i64,
+}
+
+impl FailureProtection {
+    pub(super) fn at(
+        pkg: &Package, detail: &Record<'_>, current: &Value, theme: &str,
+        stage: &str, node: Option<&Value>, exclude_leaders: bool,
+    ) -> Option<Self> {
+        let node = node?;
+        if node.field_bool("zone_end") == Some(true)
+            || exclude_leaders && (node["type"].i64_or_zero() & 4 != 0
+                || detail.dict_record("Stages", stage).is_some_and(|row| row.i64_or_zero("IsBoss") != 0))
+        {
+            return None;
+        }
+        // Use the same stable held-slot order as other collectibles. The
+        // package specifies neither a higher-HP preference nor a shared charge.
+        content::active_relic_buffs(pkg, current, theme).find_map(|(slot, buffs)| {
+            let hp = buffs.iter().filter(|buff| buff.key == "battle_fail_protect")
+                .filter_map(|buff| buff.num("hp")).find(|hp| {
+                    hp.is_finite() && hp.fract() == 0.0 && *hp > 0.0 && *hp <= f64::from(i32::MAX)
+                })?;
+            Some(Self { slot: slot.to_owned(), hp: hp as i64 })
+        })
+    }
+
+    pub(super) fn consume(self, state: &mut PlayerState, player: &mut Value) -> RuleResult<i64> {
+        let before = player["property"]["hp"]["current"].i64_or_zero();
+        add_hp(player, "current", self.hp);
+        clamp_hp_current(player);
+        state.set_value(&["rlv2", "current", "inventory", "relic", &self.slot, "used"], json!(true))?;
+        Ok(player["property"]["hp"]["current"].i64_or_zero().saturating_sub(before).max(0))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum VictoryRule {
     Reported {

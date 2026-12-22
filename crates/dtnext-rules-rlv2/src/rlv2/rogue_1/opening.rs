@@ -376,8 +376,8 @@ pub(in crate::rlv2) fn choose_support(
         _ => return Err(out_of_order()),
     };
     let item = json!({"id":id,"type":"ITEM","count":count});
-    let push_messages = if id == "rogue_1_hp" {
-        apply_resource_gain(&mut player["property"], &id, count);
+    let push_messages = if super::super::economy::NativeResource::Hp.id(detail) == Some(id.as_str()) {
+        apply_resource_gain(&mut player["property"], detail, &id, count);
         Vec::new()
     } else {
         RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, &mut current, &item)?

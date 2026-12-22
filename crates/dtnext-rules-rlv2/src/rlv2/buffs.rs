@@ -45,6 +45,8 @@ phases! {
     BattleReward => "battleReward",
     Map => "map",
     EnterFloor => "enterFloor",
+    EnterNode => "enterNode",
+    EnterSpecialArea => "enterSpecialArea",
     EnterViewpoint => "enterViewpoint",
     EnterSafeHouse => "enterSafeHouse",
     Recruit => "recruit",

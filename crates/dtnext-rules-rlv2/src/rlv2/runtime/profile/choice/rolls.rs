@@ -51,6 +51,7 @@ impl DiceHooks {
         if self.track_archive() {
             engine::rogue_2_combat::finish_treasure_roll(state, detail, index, result, pending)?;
             engine::rogue_2_events::confirm_royal_roll(state, index)?;
+            engine::rogue_2_events::confirm_story_dice(state, index, result)?;
             crate::ext::ext_remove(state, &["rlv2", "run", "wish", index])?;
         }
         Ok(())
@@ -106,4 +107,4 @@ pub(in crate::rlv2) fn enhanced_dice(current: &Value) -> bool {
 }
 
 pub(in crate::rlv2) use engine::rogue_2_combat::wish_rewards;
-pub(in crate::rlv2) use engine::rogue_2_events::{royal_choice, royal_roll};
+pub(in crate::rlv2) use engine::rogue_2_events::{is_story_dice_choice, royal_choice, royal_roll, story_dice_route};

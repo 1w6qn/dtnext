@@ -157,6 +157,7 @@ pub(in crate::rlv2) fn resolve(
     }
     ext_remove(&mut candidate, EXCHANGE)?;
     candidate.save_part("player", player)?;
+    crate::rlv2::endbook::note_current_scene(&mut candidate, pkg, now)?;
     *state = candidate;
     Ok(Vec::new())
 }

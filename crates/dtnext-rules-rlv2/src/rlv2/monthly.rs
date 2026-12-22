@@ -216,6 +216,25 @@ fn run_count(state: &mut PlayerState, key: &str) -> i64 {
     crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
 }
 
+const CLEARED_GRID_ZONES: &[&str] = &["rlv2", "run", "monthlyClearedGridZones"];
+
+/// A real main-grid exit (or verified ending) completes a zone once. The
+/// legacy score counter also includes travel that is not a completed zone.
+pub(in crate::rlv2) fn record_completed_grid_zone(
+    state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64,
+) -> RuleResult {
+    let game = &current["game"];
+    let key = zone.to_string();
+    let mapped = &current["map"]["zones"][&key];
+    if game["theme"] == THEME && (1000..1006).contains(&zone)
+        && mapped["index"].as_i64() == Some(zone) && mode_tracks_objectives(pkg, game)
+    {
+        let path = [CLEARED_GRID_ZONES, &[key.as_str()]].concat();
+        crate::ext::ext_set_i64(state, &path, 1)?;
+    }
+    Ok(())
+}
+
 fn task_progress(
     state: &mut PlayerState, row: &Record<'_>, theme: &str, record: &Value, won: bool,
 ) -> Option<i64> {
@@ -251,6 +270,8 @@ fn task_progress(
         "PassNodeSkyType" => return Some(keyed(state, "visitedSkyNodeTypes")),
         "PassNodeType" => return Some(keyed(state, "visitedNodeTypes")),
         "PassEnding" => return Some(i64::from(won)),
+        "PassFloor" if theme == THEME => return Some(crate::ext::ext_get(state, CLEARED_GRID_ZONES)
+            .map_or(0, |zones| zones.object_values().filter(|fact| fact.as_i64() == Some(1)).count() as i64)),
         "PassFloor" => return Some(run_count(state, "passedZones") + i64::from(won)),
         "GainItem" if parameter == "RELIC" => "gainedRelics",
         "GainItem" if parameter == "ACTIVE_TOOL" => "activeTools",

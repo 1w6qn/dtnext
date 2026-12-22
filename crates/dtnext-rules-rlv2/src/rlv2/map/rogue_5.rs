@@ -9,6 +9,7 @@ pub(crate) struct Rogue5FloorOptions {
     pub merchant_paths: bool,
     pub expanded: bool,
     pub long_box: bool,
+    pub zone_replacements: Vec<(String, String)>,
     pub expedition: bool,
     pub duel: bool,
 }
@@ -151,12 +152,17 @@ pub(super) fn generate(
             }
         }
     }
-    let variant =
-        (options.expanded && matches!(zone, 1 | 2 | 6)) || (options.long_box && zone == 4);
-    let zone_id = if variant {
-        format!("zone_{zone}_b")
+    let base_id = format!("zone_{zone}");
+    let mut replacements = options.zone_replacements.iter().filter_map(|(from, to)| {
+        (from == &base_id && detail.dict_record("Zones", to).is_some()).then_some(to.as_str())
+    });
+    let replacement = replacements.next().filter(|target| replacements.all(|other| other == *target));
+    let zone_id = if let Some(id) = replacement {
+        id.to_owned()
+    } else if options.expanded && matches!(zone, 1 | 2 | 6) {
+        format!("{base_id}_b")
     } else {
-        format!("zone_{zone}")
+        base_id
     };
     detail.dict_record("Zones", &zone_id).or_bad_request("当前原包缺少界园区域")?;
     Ok(grid.into_zone_with_id(&zone_id))

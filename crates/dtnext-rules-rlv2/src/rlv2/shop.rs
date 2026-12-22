@@ -72,7 +72,37 @@ struct StockView<'a,'p> {
 fn present_copper_prices(pkg:&Package,detail:&Record<'_>,current:&Value,node:&Value,
     _rules:&ShelfRules,_has:&dyn Fn(&str)->bool,goods:&mut [Value],rng:&mut SeededRng,
 ) {
-    if node.is_object() {super::rogue_5_mechanics::discount_shop(pkg,detail,current,goods,rng);}
+    if node.is_object() {
+        super::rogue_5_mechanics::discount_shop(pkg, detail, current, goods, rng);
+    }
+    quote_midday_merchant(pkg, detail, current, goods);
+}
+
+// The native second tier prices all ordinary merchant goods. The other
+// tiers do not specify the rare shelf slots or the free-offer probability.
+fn quote_midday_merchant(pkg: &Package, detail: &Record<'_>, current: &Value, goods: &mut [Value]) {
+    let active = current["module"]["wrath"]["wraths"].array_items()
+        .filter_map(Value::as_str).find_map(|id| {
+            let row = super::difficulty_effects::module_row(pkg, "rogue_5", "Wrath", "WrathData", id)?;
+            (row.nonempty_str("Group") == Some("rogue_5_wrath_3")).then_some(row)
+        });
+    let Some(row) = active.filter(|row| {
+        row.i64("Level") == Some(2) && row.bool("IsPacified") != Some(true)
+    }) else { return; };
+    let Some(percent) = row.nonempty_str("FunctionDesc")
+        .and_then(|s| s.strip_prefix("诡意行商商品售价提升"))
+        .and_then(|s| s.strip_suffix(['％', '%']))
+        .and_then(|s| s.parse::<i64>().ok()).filter(|n| (1..=100).contains(n))
+    else { return; };
+    let Some(gold) = NativeResource::Gold.id(detail) else { return; };
+    for good in goods.iter_mut().filter(|good| good["priceId"].as_str() == Some(gold)) {
+        let Some(price) = good["priceCount"].as_i64().filter(|&price| price > 0) else { continue; };
+        // Keep the shop's existing ceiling of a fractional posted price.
+        let Some(next) = price.checked_mul(100 + percent).and_then(|n| n.checked_add(99)).map(|n| n / 100)
+        else { continue; };
+        good["priceCount"] = json!(next);
+        good["displayPriceChg"] = json!(good["origCost"].as_i64() != Some(next));
+    }
 }
 fn present_investment_prices(pkg:&Package,_detail:&Record<'_>,current:&Value,_node:&Value,
     rules:&ShelfRules,has:&dyn Fn(&str)->bool,goods:&mut [Value],rng:&mut SeededRng,

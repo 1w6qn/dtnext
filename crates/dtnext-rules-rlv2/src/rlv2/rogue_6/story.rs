@@ -239,29 +239,24 @@ pub(in crate::rlv2) fn is_island(state: &mut PlayerState, zone: &str, node: &str
 
 pub(in crate::rlv2) fn stage_scene(
     state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
     current: &Value,
     node: &Value,
     kind: i64,
-) -> Option<&'static str> {
+) -> Option<String> {
+    if let Some(attachments) = node["attach"].as_array() {
+        let node_type = pkg.enum_name("enum__Torappu_RoguelikeEventType", kind)?;
+        let mut scenes = attachments.iter().filter_map(Value::as_str)
+            .filter_map(|id| relic_buffs(pkg, THEME, id))
+            .flatten()
+            .filter(|buff| buff.key == "change_node_content" && buff.label_value("node") == Some(node_type))
+            .filter_map(|buff| buff.text("id"))
+            .filter(|id| detail.dict_record("ChoiceScenes", id).is_some());
+        let scene = scenes.next()?;
+        return scenes.all(|other| other == scene).then_some(scene);
+    }
     if kind != INCIDENT {
-        return None;
-    }
-    let marked = node["attach"].as_array();
-    if marked
-        .into_iter()
-        .flatten()
-        .any(|id| id.as_str() == Some("rogue_6_bubble_02"))
-    {
-        return Some("scene_ro6_bomb1_enter");
-    }
-    if marked
-        .into_iter()
-        .flatten()
-        .any(|id| id.as_str() == Some("rogue_6_bubble_05"))
-    {
-        return Some("scene_ro6_chimera2_enter");
-    }
-    if marked.is_some() {
         return None;
     }
     if crate::ext::ext_get_i64(state, EXPLORER) == Some(1)
@@ -269,7 +264,7 @@ pub(in crate::rlv2) fn stage_scene(
         && !has_relic(current, OMEN)
         && !has_relic(current, PACT)
     {
-        return Some("scene_ro6_revive_enter");
+        return Some("scene_ro6_revive_enter".to_owned());
     }
     if has_relic(current, PILGRIMAGE)
         && !has_relic(current, BLUEPRINT)
@@ -290,7 +285,7 @@ pub(in crate::rlv2) fn stage_scene(
             4,
         ) == 0
     {
-        return Some("scene_ro6_end5_enter");
+        return Some("scene_ro6_end5_enter".to_owned());
     }
     None
 }

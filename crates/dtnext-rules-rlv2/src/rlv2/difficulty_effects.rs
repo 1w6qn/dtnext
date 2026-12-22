@@ -66,6 +66,13 @@ impl Effects {
     pub(super) fn opening_relic(&self) -> Option<&str> {
         self.text("opening", "init_mode_relic", "id")
     }
+    pub(super) fn castle_floor_rewards<'a>(
+        &'a self, zone: &'a str,
+    ) -> impl Iterator<Item = (&'a str, i64)> + 'a {
+        self.rows.iter(Phase::EnterFloor.name(), "zone_into_reward_pool")
+            .filter(move |buff| buff.label_value("zone") == Some(zone))
+            .filter_map(|buff| Some((buff.label_value("pool")?, buff.num("count")? as i64)))
+    }
     pub(super) fn gild_grade(&self) -> Option<&str> {
         self.text("copper", "gild.probability", "level")
     }
@@ -408,6 +415,28 @@ fn interpret(pkg: &Package, theme: &str, t: &str, detail: &Record<'_>, e: &mut E
     }
     match theme {
         "rogue_1" => {
+            if let Some((name, reward)) = t.strip_prefix("进入【")
+                .and_then(|text| text.split_once("】时，随机获得"))
+            {
+                let mut zones = key_values(detail.list("Zones"))
+                    .filter(|(id, row)| row.str("Name") == Some(name)
+                        && id.strip_prefix("zone_").is_some_and(|n| n.parse::<i64>().is_ok()));
+                if let Some((zone, _)) = zones.next().filter(|_| zones.next().is_none()) {
+                    let pools: &[&str] = match reward {
+                        "一份剧作家手稿" => &["playwright_manuscript"],
+                        "一个负面效果收藏品和一个特殊的正面效果收藏品" => {
+                            &["negative_relic", "special_positive_relic"]
+                        }
+                        _ => &[],
+                    };
+                    for pool in pools {
+                        let mut buff = RelicBuff::scalar("zone_into_reward_pool", "count", 1.0);
+                        buff.entries.push(("zone".into(), None, Some(zone.to_owned())));
+                        buff.entries.push(("pool".into(), None, Some((*pool).to_owned())));
+                        e.rows.push(Phase::EnterFloor.name(), buff);
+                    }
+                }
+            }
             for (token, key) in [
                 ("初始随机获得一份剧作家手稿", "start.manuscript"),
                 ("初始改为随机获得一个负面效果收藏品", "start.negative"),

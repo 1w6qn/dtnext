@@ -294,6 +294,32 @@ pub(in crate::rlv2) fn prepare(
     Ok(events.finish(THEME))
 }
 
+fn authored_support<'a>(
+    pkg: &Package,
+    detail: &Record<'a>,
+    choice: &str,
+) -> RuleResult<(&'a str, i64, i64)> {
+    let parse = || {
+        let row = detail.dict_record("Choices", choice)?;
+        let id = row.table("DisplayData")?.nonempty_str("ItemId")?;
+        let desc = row.nonempty_str("Description")?;
+        let positive = |n: &str| n.parse::<i64>().ok().filter(|n| *n > 0);
+        match choice {
+            "choice_ro6_startbuff_2" if super::super::economy::NativeResource::Gold.id(detail) == Some(id) => {
+                let amount = desc.strip_prefix("获得<@ro6.get>")?.strip_suffix("</>源石锭")?;
+                Some((id, positive(amount)?, 0))
+            }
+            "choice_ro6_startbuff_3" if roguelike_item_type(pkg, detail, id).as_deref() == Some("MAX_WEIGHT") => {
+                let (cost, amount) = desc.strip_prefix("消耗<@ro6.lose>")?.strip_suffix("</>")?
+                    .split_once("</>源石锭，零件箱容量<@ro6.get>+")?;
+                Some((id, positive(amount)?, positive(cost)?))
+            }
+            _ => None,
+        }
+    };
+    parse().or_internal("原包未提供可验证的黑流开局支援奖励")
+}
+
 pub(in crate::rlv2) fn choose_support(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -333,10 +359,6 @@ pub(in crate::rlv2) fn choose_support(
 
     let mut pushes = Vec::new();
     match choice {
-        "choice_ro6_startbuff_3" => {
-            RuleError::reject_if(player["property"]["gold"].i64_or_zero() < 6, "源石锭不足")?;
-            add_property_i64(&mut player, "gold", -6);
-        }
         "choice_ro6_startbuff_4" => {
             RuleError::reject_if(player["property"]["hp"]["max"].i64_or_zero() <= 2, "目标生命上限不足")?;
             add_hp(&mut player, "max", -2);
@@ -350,8 +372,14 @@ pub(in crate::rlv2) fn choose_support(
     }
 
     let item = match choice {
-        "choice_ro6_startbuff_2" => Some(("rogue_6_gold".into(), 8)),
-        "choice_ro6_startbuff_3" => Some(("rogue_6_max_weight".into(), 2)),
+        "choice_ro6_startbuff_2" | "choice_ro6_startbuff_3" => {
+            use super::super::economy::{ResourceQuote, SpendKind};
+            let (id, amount, cost) = authored_support(pkg, detail, choice)?;
+            if cost > 0 {
+                ResourceQuote::single(SpendKind::Gold, cost)?.pay_parts(&mut player, &mut current)?;
+            }
+            Some((id.to_owned(), amount))
+        }
         "choice_ro6_startbuff_1" | "choice_ro6_startbuff_4" | "choice_ro6_startbuff_5" | "choice_ro6_startbuff_6" => {
             // The original description specifies a rarity/category, not pool membership.
             return Err(super::reward_pools::missing(choice));

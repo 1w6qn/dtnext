@@ -9,29 +9,32 @@ pub(super) fn has_relic(current: &Value, id: &str) -> bool {
     current["inventory"]["relic"].object_values().any(|item| item.field_str("id") == Some(id))
 }
 
-pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i64) {
+pub(super) fn apply_resource_gain(property: &mut Value, detail: &Record<'_>, item_id: &str, amount: i64) {
     if amount == 0 {
         return;
     }
     let obj = some_or!(property.as_object_mut(), return);
+    let constants = some_or!(detail.table("GameConst"), return);
+    let is = |field| constants.nonempty_str(field) == Some(item_id);
     let add = |map: &mut Map<String, Value>, key: &str| {
         let next = map.field_i64(key).unwrap_or(0) + amount;
         map.insert(key.to_owned(), json!(next));
     };
-    if item_id.ends_with("_hp") || item_id.ends_with("_hpmax") {
+    if is("HpItemId") || is("MaxHpItemId") {
         if let Some(hp) = obj.get_mut("hp").and_then(Value::as_object_mut) {
-            if item_id.ends_with("_hp") {
+            if is("HpItemId") {
                 add(hp, "current");
             }
             add(hp, "max");
         }
-    } else if item_id.ends_with("_population") {
+    } else if is("PopulationItemId") {
         if let Some(population) = obj.get_mut("population").and_then(Value::as_object_mut) {
             add(population, "max");
         }
-    } else if item_id.ends_with("_squad_capacity") {
-        add(obj, "capacity");
-    } else if let Some((_, key @ ("gold" | "exp" | "shield"))) = item_id.rsplit_once('_') {
+    } else if let Some((_, key)) = [
+        ("GoldItemId", "gold"), ("ExpItemId", "exp"),
+        ("ShieldItemId", "shield"), ("SquadCapacityItemId", "capacity"),
+    ].into_iter().find(|(field, _)| is(field)) {
         add(obj, key);
     }
 }

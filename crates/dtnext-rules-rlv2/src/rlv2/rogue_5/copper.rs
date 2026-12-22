@@ -146,7 +146,7 @@ fn initial_bag(
     current["module"]["copper"] = projection();
     let difficulty = difficulty_effects::current(pkg,current);
     let challenge = current["game"]["predefined"].str_or_empty();
-    let mut ids = challenge_coins(challenge).unwrap_or_else(|| {
+    let mut ids = challenge_coins(pkg, challenge, coins)?.unwrap_or_else(|| {
         let mut base = vec![BLANK.to_owned()];
         base.extend((6..=10).map(|i| format!("rogue_5_copper_B_{i:02}_a")));
         base
@@ -187,7 +187,26 @@ fn initial_bag(
     Ok(())
 }
 
-fn challenge_coins(challenge: &str) -> Option<Vec<String>> {
+fn starting_gild<'a>(pkg: &'a Package, challenge: &str) -> RuleResult<&'a str> {
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
+    let row = detail.dict_record("Challenges", challenge).or_internal("缺少当前挑战的初始品相")?;
+    let name = dtnext_data::record::strings(row.list("ChallengeConditionDes"))
+        .find_map(|text| text.strip_prefix("初始携带的通宝附带品相")
+            .and_then(|text| text.strip_suffix("（不包括来自分队的通宝）")))
+        .or_internal("无法确定当前挑战初始通宝的品相")?;
+    let copper = document(pkg, "Copper").or_internal("缺少通宝数据")?;
+    let variants = records(&copper, "CopperGildTypeData");
+    let mut matches = variants.into_iter().filter(|(_, row)| row.str("GildName") == Some(name));
+    let (id, _) = matches.next().or_internal("缺少当前挑战的品相编号")?;
+    RuleError::internal_if(matches.next().is_some(), "当前挑战的品相编号不唯一")?;
+    Ok(id)
+}
+
+fn challenge_coins(
+    pkg: &Package,
+    challenge: &str,
+    coins: &BTreeMap<&str, Record<'_>>,
+) -> RuleResult<Option<Vec<String>>> {
     let suffixes: &[&str] = match challenge {
         "rogue_5_challenge_01" => &[
             "S_3_a", "B_06_a", "B_06_a", "B_06_a", "B_06_a", "R_04_a", "R_11_a", "S_8_a", "R_08_a",
@@ -200,13 +219,9 @@ fn challenge_coins(challenge: &str) -> Option<Vec<String>> {
         "rogue_5_challenge_04" => &[
             "B_09_a", "B_09_a", "B_09_a", "B_09_a", "B_09_a", "B_09_a", "B_09_a", "U_8_a", "U_9_a",
         ],
-        "rogue_5_challenge_05" => &[
-            "B_06_i", "B_07_i", "B_08_i", "B_09_i", "B_10_i", "B_01_i", "B_01_i", "B_01_i",
-            "B_01_i",
-        ],
-        "rogue_5_challenge_06" => &[
-            "B_06_j", "B_07_j", "B_08_j", "B_09_j", "B_10_j", "B_01_i", "B_01_j", "B_01_j",
-            "B_01_j",
+        "rogue_5_challenge_05" | "rogue_5_challenge_06" => &[
+            "B_06_a", "B_07_a", "B_08_a", "B_09_a", "B_10_a", "B_01_a", "B_01_a", "B_01_a",
+            "B_01_a",
         ],
         "rogue_5_challenge_07" => &["B_06_a", "B_07_a", "B_08_a", "B_09_a", "B_10_a", "S_1_l"],
         "rogue_5_challenge_08" => &["B_06_a", "B_07_a", "B_08_a", "B_09_a", "B_10_a", "S_4_l"],
@@ -215,14 +230,28 @@ fn challenge_coins(challenge: &str) -> Option<Vec<String>> {
             "F_14_a", "B_07_a", "B_07_a", "B_07_a", "B_07_a", "B_07_a", "B_07_a", "R_02_a",
             "R_10_a",
         ],
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(
-        suffixes
-            .iter()
-            .map(|id| format!("rogue_5_copper_{id}"))
-            .collect(),
-    )
+    let mut ids: Vec<_> = suffixes.iter().map(|id| format!("rogue_5_copper_{id}")).collect();
+    if matches!(challenge, "rogue_5_challenge_05" | "rogue_5_challenge_06") {
+        let gild = starting_gild(pkg, challenge)?;
+        let module = document(pkg, "Copper").or_internal("缺少通宝数据")?;
+        // ChangeCopperMap aliases share the real coin's group and appearance.
+        let aliases: BTreeSet<_> = module.records("ChangeCopperMap")
+            .filter_map(|row| row.str("Key")).collect();
+        for id in &mut ids {
+            let group = coins.get(id.as_str()).and_then(|row| row.nonempty_str("GroupId"))
+                .or_internal("挑战初始通宝缺少原生品类")?;
+            let mut variants = coins.iter().filter(|(id, row)| {
+                !aliases.contains(*id) && row.str("GroupId") == Some(group)
+                    && row.str("GildTypeId") == Some(gild)
+            });
+            let (variant, _) = variants.next().or_internal("挑战初始通宝缺少指定品相")?;
+            RuleError::internal_if(variants.next().is_some(), "挑战初始通宝的指定品相不唯一")?;
+            *id = (*variant).to_owned();
+        }
+    }
+    Ok(Some(ids))
 }
 
 fn coin_instance(pkg: &Package, coin: &Record<'_>, id: &str, now: i64) -> Value {
@@ -1242,6 +1271,7 @@ pub fn copper_command(
     candidate.save_part("module", current["module"].take())?;
     candidate.save_part("inventory", current["inventory"].take())?;
     super::super::rogue_5_progress::update_challenge(&mut candidate, pkg)?;
+    crate::rlv2::endbook::note_current_scene(&mut candidate, pkg, now)?;
     *state = candidate;
     Ok(result)
 }

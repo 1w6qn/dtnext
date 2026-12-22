@@ -307,7 +307,7 @@ pub(in crate::rlv2) struct BranchRules {
     pub(in crate::rlv2) contains: fn(&Value, i64) -> bool,
     pub(in crate::rlv2) origin: fn(&mut PlayerState) -> Option<i64>,
     pub(in crate::rlv2) scene: fn(&mut PlayerState, i64, &str) -> Option<String>,
-    pub(in crate::rlv2) visit: fn(&mut PlayerState, &mut Value, i64, &str, bool) -> RuleResult,
+    pub(in crate::rlv2) visit: fn(&mut PlayerState, &Package, &mut Value, i64, &str, bool) -> RuleResult,
 }
 
 type HuntStart = fn(&mut PlayerState, &crate::Context<'_>, i64, &str, &Value, &str) -> RuleResult;

@@ -75,6 +75,10 @@ fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
         rogue_5_copper::agent::grant_node_rewards(
             v.state, v.pkg, v.detail, v.current, v.landing.zone, &v.landing.index, v.landing.kind, v.index, v.now,
         )?;
+        if !portal::is_sky_zone(v.current, v.landing.zone) {
+            let node = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind);
+            super::super::development::grant_node_growth(v.state, v.pkg, v.detail, v.current, node, v.now)?;
+        }
     }
     Ok(())
 }

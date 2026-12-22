@@ -127,9 +127,108 @@ pub(in crate::rlv2) fn project_terminal(
     }
 }
 
+const STORY_DICE: &[&str] = &["rlv2", "run", "authoredStoryDice"];
+
+pub(in crate::rlv2) fn is_story_dice_choice(choice: &str) -> bool {
+    choice == "choice_ro2_liar1_1" || choice.strip_prefix("choice_ro2_9_")
+        .and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| n == 1 || (3..=12).contains(&n))
+}
+
+pub(in crate::rlv2) fn story_dice_route(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, choice: &str,
+    index: &str, result: &mut Value,
+) -> RuleResult<Option<String>> {
+    if !is_story_dice_choice(choice) { return Ok(None); }
+    let doctor = choice == "choice_ro2_liar1_1";
+    let title = if doctor { "医者之志" } else { "信念" };
+    let dice = pkg.rogue_module(THEME).and_then(|module| module.table("Dice"))
+        .or_bad_request("原包缺少本次场景骰规则")?;
+    let group = dice.records("DiceChoices").find(|rule| rule.str("Key") == Some(choice))
+        .and_then(|rule| rule.nonempty_str("Value")).or_bad_request("原包缺少本次场景骰组")?;
+    RuleError::reject_if(result["diceRuleGroupId"].as_str() != Some(group), "场景骰组不符")?;
+    let id = result["diceEventId"].as_str().or_bad_request("场景缺少骰子结果")?.to_owned();
+    let rule = dice.dict_record("DiceEvents", &id)
+        .filter(|rule| rule.str("DiceGroupId") == Some(group) && rule.str("DiceEndingScene") == Some(title))
+        .or_bad_request("原包没有对应的场景骰结果")?;
+    let good = match pkg.enum_name("enum__Torappu_DiceResultClass", rule.i64_or_zero("DiceResultClass")) {
+        Some("GOOD") => true,
+        Some("BAD" | "NORMAL") => false,
+        _ => return Err(RuleError::bad_request("原包场景骰结果无法辨识")),
+    };
+    let next = if doctor {
+        let book = "rogue_2_relic_grace_60";
+        RuleError::reject_if(detail.dict_record("Items", book).and_then(|item| item.str("Name")) != Some("便携经书"),
+            "原包缺少医者之志的固定经书奖励")?;
+        result["reward"] = json!([{"id":book,"count":1}]);
+        // Both results describe separate rewards. The shared follow-up copy
+        // is intentional; it does not make their random pools interchangeable.
+        "scene_ro2_liar1_1"
+    } else if good {
+        "scene_ro2_9_3"
+    } else if choice == "choice_ro2_9_1" {
+        "scene_ro2_9_1"
+    } else {
+        "scene_ro2_9_4"
+    };
+    scene_options(detail, next).or_bad_request("原包缺少该场景骰的后续阶段")?;
+    if doctor || good {
+        // The native row identifies this result, but not the reward candidates
+        // and weights. Never substitute an ordinary archive roll for it.
+        let mut path = STORY_DICE.to_vec();
+        path.push(index);
+        ext_set(state, &path, json!({"choice":choice,"diceEventId":id,"reward":"unresolved","confirmed":false}))?;
+    }
+    Ok(Some(next.into()))
+}
+
+pub(in crate::rlv2) fn confirm_story_dice(state: &mut PlayerState, index: &str, result: &Value) -> RuleResult {
+    let mut path = STORY_DICE.to_vec();
+    path.push(index);
+    if let Some(mut record) = ext_get(state, &path) {
+        if record["diceEventId"].as_str() == result["diceEventId"].as_str() {
+            record["confirmed"] = json!(true);
+            ext_set(state, &path, record)?;
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn feeding_branch(
+    detail: &Record<'_>, scene: &Value, row: &scene::ChoiceRow, now: i64, index: &str,
+) -> RuleResult<Option<String>> {
+    if row.id != "choice_ro2_8_3" { return Ok(None); }
+    RuleError::reject_if(row.ty != 3 || scene["id"] != "scene_ro2_8_2", "当前不在设身处地的继续喂食阶段")?;
+    let chance: usize = row.description.strip_prefix("消耗<@ro2.lose>2</>目标生命，只有<@ro2.lose>")
+        .and_then(|copy| copy.strip_suffix("%</>概率喂食成功"))
+        .and_then(|text| text.parse().ok()).filter(|n| (1..=100).contains(n))
+        .or_bad_request("原包缺少继续喂食的概率")?;
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("feed|{index}")));
+    let next = if rng_below(&mut rng, 100) < chance { "scene_ro2_8_1" } else { "scene_ro2_8_4" };
+    scene_options(detail, next).or_bad_request("原包缺少喂食所需续幕")?;
+    Ok(Some(next.into()))
+}
+
 pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
-    detail.dict_record("ChoiceScenes", scene)?;
+    let authored = detail.dict_record("ChoiceScenes", scene)?;
+    let established: Option<&[&str]> = match (family, step, authored.str("Title")) {
+        ("8", "enter", Some("设身处地")) => Some(&["choice_ro2_8_1", "choice_ro2_8_2"]),
+        // These choices have the same authored success destination. A native
+        // two-profession offer still needs an actual recorded proposal.
+        ("8", "1", Some("设身处地")) => Some(&["choice_ro2_8_4", "choice_ro2_8_5", "choice_ro2_8_6", "choice_ro2_8_7"]),
+        ("8", "2", Some("设身处地")) => Some(&["choice_ro2_8_3", "choice_ro2_8_2"]),
+        ("8", "3" | "4", Some("设身处地")) => Some(&["choice_ro2_8_8"]),
+        ("9", "enter", Some("信念")) => Some(&["choice_ro2_9_1", "choice_ro2_9_2"]),
+        // Optional retries have no native selection weights. The authored
+        // no-fee retry is distinct from the selected optional menu.
+        ("9", "1", Some("信念")) => Some(&["choice_ro2_9_12", "choice_leave"]),
+        ("9", "2" | "3" | "4" | "5", Some("信念")) => Some(&["choice_leave"]),
+        _ => None,
+    };
+    if let Some(options) = established {
+        return options.iter().all(|id| detail.dict_record("Choices", id).is_some())
+            .then(|| options.iter().map(|id| (*id).to_owned()).collect());
+    }
     if let Some(options) = super::super::catalog::menu(scene) {
         return Some(options);
     }

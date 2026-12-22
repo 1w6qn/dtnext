@@ -81,7 +81,6 @@ type TrackOpening=fn(&mut PlayerState,&Package,&mut Value,&Value,i64,bool,bool,b
 pub(in crate::rlv2) struct RecruitRules {
     pub wait_for_initial_group:bool,
     allow_stash_assist:bool,
-    check_assist_rarity:bool,
     record_professions:bool,
     monthly_troop:bool,
     run_seed:Option<fn(&mut PlayerState,&Value)->i64>,
@@ -179,7 +178,7 @@ fn record_commission_roster(state:&mut PlayerState,pkg:&Package,current:&Value,p
 }
 
 const PLAIN_RECRUIT:RecruitRules=RecruitRules{
-    wait_for_initial_group:false,allow_stash_assist:true,check_assist_rarity:false,record_professions:false,monthly_troop:false,run_seed:None,
+    wait_for_initial_group:false,allow_stash_assist:true,record_professions:false,monthly_troop:false,run_seed:None,
     forced_starting_ticket:None,qualified_temporary:None,artifice_rarities:None,operator_discount:None,
     challenge_upgrade_cost:None,refresh_progress:None,special:None,counter:RecruitCounter::None,prepare_direct:None,
     bind:None,recruited:None,roster:None,opening:None,troop_refresh:None,
@@ -212,7 +211,7 @@ pub(in crate::rlv2) const RECRUIT_5:RecruitRules=RecruitRules{
     }),..PLAIN_RECRUIT
 };
 pub(in crate::rlv2) const RECRUIT_6:RecruitRules=RecruitRules{
-    wait_for_initial_group:true,check_assist_rarity:true,counter:RecruitCounter::BeyondOpening,prepare_direct:Some(prepare_band_recruit),
+    wait_for_initial_group:true,counter:RecruitCounter::BeyondOpening,prepare_direct:Some(prepare_band_recruit),
     run_seed:Some(|state,current|super::rogue_6_opening::run_seed(state,current) as i64),forced_starting_ticket:Some((ROGUE_6_RANDOM_TICKET,4)),
     bind:Some(|pkg,current,id,upgrade,result,inst,pushes|{
         super::rogue_6_relics::bind_recruit(pkg,current,id,upgrade,result,inst,pushes);
@@ -519,7 +518,7 @@ fn recruit_char_inner(
     };
     let direct_from_ticket = result["type"].as_str() == Some("UPGRADE_BONUS")
         && ticket["id"].as_str().is_some_and(|id| {
-            activation::native_ticket_direct_upgrade(&detail, current["game"]["theme"].str_or_empty(), id)
+            activation::native_ticket_direct_upgrade(pkg, &detail, current["game"]["theme"].str_or_empty(), id)
         });
     if let Some(prepare) = rules.prepare_direct.filter(|_| !upgrade && !direct_from_ticket) {
         prepare(state, pkg, &current, &mut result)?;

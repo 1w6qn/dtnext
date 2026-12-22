@@ -159,6 +159,27 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
         return Some(options);
     }
 
+    if matches!(family, "rec1" | "normal12") {
+        let title = if family == "rec1" { "刀口舔血" } else { "表达欲" };
+        if detail.dict_record("ChoiceScenes", scene)?.str("Title") != Some(title) {
+            return None;
+        }
+        let count = if family == "rec1" { 4 } else { 3 };
+        if step == "enter" {
+            let offers: &[usize] = if family == "rec1" { &[1, 2, 3, 4] } else { &[2, 3] };
+            let choices: Vec<_> = offers.iter().map(|index| format!("choice_ro4_{family}_{index}")).collect();
+            let prefix = format!("scene_ro4_{family}_");
+            return choices.iter().all(|choice| {
+                detail.dict_record("Choices", choice)
+                    .and_then(|row| row.nonempty_str("NextSceneId"))
+                    .is_some_and(|id| id.starts_with(&prefix) && id != scene
+                        && detail.dict_record("ChoiceScenes", id).and_then(|row| row.str("Title")) == Some(title))
+            }).then_some(choices);
+        }
+        return step.parse::<usize>().ok().filter(|n| (1..=count).contains(n))
+            .map(|_| vec!["choice_leave".into()]);
+    }
+
     // The terminal encounter's eggs and epilogue each have a single native scene.
     // There is no intermediate scene to which a same-family terminal choice could belong.
     if step == "enter" && (family.strip_prefix("egg").is_some_and(|n| n.parse::<u8>().is_ok()) || family == "end3") {

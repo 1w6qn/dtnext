@@ -56,6 +56,38 @@ pub(in crate::rlv2) fn project_item(pkg: &Package, theme: &str, current: &Value,
     }
 }
 
+pub(in crate::rlv2) fn dual_recruit_choice(theme: &str, row: &engine::scene::ChoiceRow) -> bool {
+    matches!((theme, row.id.as_str()),
+        ("rogue_1", "choice_recruit1_1" | "choice_recruit2_1")
+        | ("rogue_2", "choice_ro2_recruit1_1" | "choice_ro2_recruit2_1" | "choice_ro2_8_7")
+        | ("rogue_3", "choice_ro3_rec1_1")
+        | ("rogue_4", "choice_ro4_rec1_1"))
+        && row.ty == 5 && row.func_icon == "recruit" && row.item_id.is_empty()
+        && row.description.contains("招募一名干员（从随机2个职业中选择）")
+}
+
+pub(in crate::rlv2) fn valid_dual_recruit_offer(
+    pkg: &Package, detail: &Record<'_>, theme: &str, rewards: &[Value],
+) -> bool {
+    let [reward] = rewards else { return false; };
+    let Some(id) = reward["id"].as_str() else { return false; };
+    let Some(suffix) = id.strip_prefix(theme).and_then(|s| s.strip_prefix("_recruit_ticket_double_")) else {
+        return false;
+    };
+    let Some(ticket) = detail.dict_record("RecruitTickets", id) else { return false; };
+    matches!(suffix, "1" | "2" | "3" | "4")
+        && reward.get("count").is_none_or(|n| n.as_i64() == Some(1))
+        && reward.get("type").is_none_or(|kind| kind == "ITEM")
+        && engine::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+        && ticket.list("ProfessionList").is_some_and(|professions| {
+            professions.len() == 2
+                && professions.i64(0).is_some() && professions.i64(1).is_some()
+                && professions.i64(0) != professions.i64(1)
+        })
+        && detail.dict_record("Items", id).and_then(|item| item.str("Usage"))
+            .is_some_and(|copy| copy.starts_with("招募一个") && copy.ends_with("干员") && copy.contains('或'))
+}
+
 /// These compound choices describe one recruitment in addition to the resource
 /// in DisplayData. The original ticket catalogue confirms the exact subtype.
 pub(in crate::rlv2) fn authored_compound_recruit(

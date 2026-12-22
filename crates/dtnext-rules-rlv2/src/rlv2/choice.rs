@@ -673,7 +673,9 @@ fn pinned_scene_content_inner(
         .ok_or_else(||RuleError::bad_request(format!("没有为当前场景定义可用菜单：{scene_id}")))?;
     for id in ids {
         let choice = some_or!(rows.iter().find(|choice| choice.id == id), continue);
-        let enabled = scene::scene_choice_available_with_pkg(pkg, current, player, detail, choice);
+        let theme = current["game"]["theme"].as_str().unwrap_or_default();
+        let enabled = scene::scene_choice_available_with_pkg(pkg, current, player, detail, choice)
+            && !rewards::dual_recruit_choice(theme, choice);
         menu.insert(id, enabled, Vec::new());
     }
     let mut scene = menu.finish(scene_id);
@@ -682,6 +684,29 @@ fn pinned_scene_content_inner(
 }
 
 pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
+    // This existing load-time hook also refreshes the one old native light
+    // threshold that could leave a legitimate open menu disabled on reconnect.
+    if current["game"]["theme"] == "rogue_2" {
+        let id = "choice_ro2_san1_2";
+        if let Some(detail) = pkg.rogue_detail("rogue_2") {
+            let allowed = scene::find_choice(&detail, id)
+                .and_then(|row| scene::authored_choice_condition(current, &detail, &row));
+            if let Some(allowed) = allowed {
+                if let Some(pending) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) {
+                    for event in pending.iter_mut().filter(|event| event["type"] == "SCENE") {
+                        if event["content"]["scene"]["id"] == "scene_ro2_san1_enter" {
+                            if let Some(flag) = event.pointer_mut("/content/scene/choices")
+                                .and_then(|choices| choices.get_mut(id)).filter(|flag| flag.is_i64())
+                            {
+                                *flag = json!(i64::from(allowed));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     if current["game"]["theme"] != "rogue_6" || recruit::stashed_ticket_count(current) != 0 {
         return;
     }
@@ -885,7 +910,7 @@ pub(super) fn sky_return_if_exhausted(
     seed_event_index: &str,
 ) -> RuleResult<Option<LeaveAdvance>> {
     let zone = player["cursor"]["zone"].i64_or_zero();
-    if !super::portal::sky_leave_if_exhausted(state, current, player, zone)? {
+    if !super::portal::sky_leave_if_exhausted(state, pkg, current, player, zone)? {
         return Ok(None);
     }
     advance_after_sky_return(state, pkg, now, detail, current, player, seed_event_index).map(Some)
@@ -1002,7 +1027,7 @@ pub fn select_choice(
     now: i64,
     choice: &str,
 ) -> RuleResult<SelectChoiceOutcome> {
-    common::resolve_event(state, pkg, |state| select_choice_inner(state, pkg, now, choice))
+    common::resolve_event(state, pkg, now, |state| select_choice_inner(state, pkg, now, choice))
 }
 
 /// The accepted wire event, its original slot, and its already projected
@@ -1019,9 +1044,11 @@ impl ChoicePlan {
         theme: &str, current: &Value, player: &Value, detail: &Record<'_>, choice: &str,
     ) -> RuleResult<Self> {
         let pending = BarrierPolicy::for_theme(theme).first_scene(current, player)?;
-        let projected = encounter::ProjectedChoice::select(pending.content()?, choice)?;
         let row = scene::find_choice(detail, choice)
             .ok_or_else(|| RuleError::bad_request(format!("未知的场景选项：{choice}")))?;
+        let projected = encounter::ProjectedChoice::select(
+            pending.content()?, choice, scene::authored_choice_condition(current, detail, &row),
+        )?;
         Ok(Self { event: pending.event.clone(), position: pending.position, row, projected })
     }
 }
@@ -1083,6 +1110,12 @@ fn apply_choice_plan(
         && (rogue_1_route
             || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
     routes::project_destination(&theme, now, &event_index, &mut data);
+    let authored_chance = routes::authored_chance_destination(
+        &detail, &theme, scene, &data, now, &event_index,
+    )?;
+    if let Some(next) = &authored_chance {
+        data.next_scene.clone_from(next);
+    }
     let quiet_room = if let Some(grid) = rules.grid {
         grid.prepare_quiet_room(pkg, scene, &mut data, now, &event_index)?
     } else {
@@ -1134,7 +1167,7 @@ fn apply_choice_plan(
     // private receipt back with the rest of the selection.
     if event_type == "SCENE" {
         if let Some(scene_id) = scene["id"].as_str() {
-            super::ending_details::note_scene_choice(state, pkg, &current, scene_id, choice)?;
+            super::ending_details::note_scene_choice(state, pkg, &current, scene_id, choice, now)?;
         }
     }
     if grid_quest {
@@ -1291,7 +1324,16 @@ fn apply_choice_plan(
     let mut push_messages = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
     let mut additional_rewards = projected.into_rewards();
+    if rewards::dual_recruit_choice(&theme, &data) {
+        RuleError::reject_if(!rewards::valid_dual_recruit_offer(pkg, &detail, &theme, &additional_rewards),
+            "原包未给出本次双职业招募候选，未扣除资源")?;
+    }
     let royal_choice = theme == Topic::Rogue2.id() && rolls::royal_choice(choice);
+    let story_dice = theme == Topic::Rogue2.id() && rolls::is_story_dice_choice(choice);
+    if story_dice {
+        // These proposals were not authenticated against an outcome-specific pool.
+        additional_rewards.clear();
+    }
     let royal_preview = if royal_choice { std::mem::take(&mut additional_rewards) } else { Vec::new() };
     if theme == Topic::Rogue4.id() && rewards::grants_story_reward(choice) {
         additional_rewards.clear();
@@ -1326,11 +1368,13 @@ fn apply_choice_plan(
             if theme == Topic::Rogue3.id() {
                 routes::sync_vision_cap(&mut current, pkg);
             }
+        } else if let Some(cost) = scene::authored_idea_cost(&data).filter(|_| theme == Topic::Rogue4.id()) {
+            super::rogue_4_mechanics::consume_item(&mut current, scene::GARDEN_IDEA, cost)?;
         } else if theme == "rogue_5" && choice == "choice_ro5_market_32" {
             let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
             player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));
             clamp_hp_current(&mut player);
-        } else if !divine_applied && (event_type == "GAME_INIT_SUPPORT" || rogue_1_node == 128
+        } else if !divine_applied && (authored_chance.is_some() || event_type == "GAME_INIT_SUPPORT" || rogue_1_node == 128
             || (is_incident && (theme == "rogue_1" || incident_has_cost(&data.description)))
             || vision_choice_fee
             || (choice.starts_with("choice_ro4_ent3_") && incident_has_cost(&data.description))
@@ -1389,7 +1433,7 @@ fn apply_choice_plan(
             additional_rewards.clear();
         }
         let previewed_rewards = !additional_rewards.is_empty();
-        let mut deterministic_items = if divine_applied || trade_failed || redeemed || royal_choice {
+        let mut deterministic_items = if divine_applied || trade_failed || redeemed || royal_choice || story_dice {
             Vec::new()
         } else if let Some(rewards) = rewards::encounter_fixed_rewards(choice)
             .or_else(|| rewards::exchange_reward(state, &detail, &current, choice, now))
@@ -1407,9 +1451,6 @@ fn apply_choice_plan(
         };
         if theme == "rogue_2" {
             rewards::add_commission_rewards(state, pkg, &detail, &current, choice, now, &mut deterministic_items);
-            if choice == "choice_ro2_liar1_1" {
-                add_choice_reward(&mut deterministic_items, "rogue_2_relic_grace_60".into(), 1);
-            }
             if !previewed_rewards {
                 if let Some(relic) = rewards::encounter_relic(choice, now, &event_index) {
                     deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
@@ -1500,6 +1541,11 @@ fn apply_choice_plan(
             random_support,
         }.apply(state, pkg, &theme, &detail, &mut player, &mut current, now, &mut items)?);
     }
+    if theme == Topic::Rogue5.id() && event_type == "SCENE" {
+        if let Some(scene_id) = scene["id"].as_str() {
+            super::rogue_5::combat::record_choice_layers(pkg, &mut current, scene_id, choice);
+        }
+    }
     let mut map_changed = rules.story.apply(routes::AfterSelection {
         state, pkg, detail: &detail, current: &mut current, player: &mut player,
         choice: &data, now, finale_scene: rogue_1_route, pushes: &mut push_messages,
@@ -1514,7 +1560,7 @@ fn apply_choice_plan(
     let mut events: Vec<Value> = Vec::new();
     let mut relic_exchange = None;
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
-    RuleError::reject_if(royal_choice && choice_dice_group.is_none(), "原包缺少诸王不再的骰子规则")?;
+    RuleError::reject_if((royal_choice || story_dice) && choice_dice_group.is_none(), "原包缺少本次场景骰规则")?;
     let mut exchange = rules.exchange.plan(flow::ExchangeRequest {
         state, pkg, detail: &detail, current: &current, player: &player, event: &event, row: &data,
     })?;
@@ -1885,7 +1931,10 @@ fn apply_choice_plan(
                 } else {
                     None
                 };
-                let next_scene = if let Some(scene) = royal_scene.as_deref() {
+                let story_scene = rolls::story_dice_route(
+                    state, pkg, &detail, choice, &format!("e_{seq}"), &mut dice["dice"]["result"],
+                )?;
+                let next_scene = if let Some(scene) = royal_scene.as_deref().or(story_scene.as_deref()) {
                     scene
                 } else if knight_dice {
                     if dice["dice"]["result"]["diceEventId"].as_str()

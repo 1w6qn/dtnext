@@ -4,7 +4,10 @@ use dtnext_rules_core::prelude::*;
 use super::{ChoiceRules, SceneStyle};
 
 type NativeMenu = fn(&Record<'_>, &str) -> Option<Vec<String>>;
-const NATIVE_MENUS: [NativeMenu; 6] = [
+const NATIVE_MENUS: [NativeMenu; 9] = [
+    blackstream_reward_claim,
+    authored_one_step_menus,
+    super::routes::castle_music_menu,
     super::grid::authored_task_menu,
     engine::rogue_4_story::scene_options,
     engine::rogue_2_story::scene_options,
@@ -12,6 +15,47 @@ const NATIVE_MENUS: [NativeMenu; 6] = [
     engine::rogue_3_exchange::scene_options,
     engine::rogue_3_story::scene_options,
 ];
+
+fn authored_one_step_menus(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let (family, step) = scene.strip_prefix("scene_")?.rsplit_once('_')?;
+    let (title, count, native_menu): (&str, usize, &[usize]) = match family {
+        "blood2" => ("以血还血", 3, &[1, 2, 3]),
+        // Only the fixed branches have sufficient source data in this package.
+        "bottle3" => ("废品地摊", 3, &[1, 3]),
+        "bottle4" => ("“鉴赏家”", 4, &[1, 2, 3, 4]),
+        "recruit1" => ("委托冒险者", 3, &[1, 2, 3]),
+        "recruit2" => ("“皇家争执”", 2, &[1, 2]),
+        "ro2_blood2" => ("残存微光", 3, &[1, 2, 3]),
+        "ro2_recruit1" => ("重返家园", 3, &[1, 2, 3]),
+        "ro2_recruit2" => ("引火之木", 2, &[1, 2]),
+        "ro3_rec1" => ("野外生存专家", 3, &[1, 2, 3]),
+        _ => return None,
+    };
+    let row = detail.dict_record("ChoiceScenes", scene)?;
+    if row.str("Title") != Some(title) { return None; }
+    let expected = |index: usize| {
+        let option = format!("choice_{family}_{index}");
+        let end = format!("scene_{family}_{index}");
+        (detail.dict_record("Choices", &option)?.str("NextSceneId") == Some(end.as_str())
+            && detail.dict_record("ChoiceScenes", &end)?.str("Title") == Some(title)).then_some(option)
+    };
+    if step == "enter" {
+        return native_menu.iter().map(|&index| expected(index)).collect();
+    }
+    let step = step.parse::<usize>().ok().filter(|n| (1..=count).contains(n))?;
+    expected(step)?;
+    Some(vec!["choice_leave".into()])
+}
+
+fn blackstream_reward_claim(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let choice = match scene {
+        "scene_ro6_normal4_26" => "choice_ro6_normal4_26",
+        "scene_ro6_normal4_27" => "choice_leave",
+        _ => return None,
+    };
+    (detail.dict_record("ChoiceScenes", scene)?.str("Title") == Some("被歌颂的影子")
+        && detail.dict_record("Choices", choice).is_some()).then(|| vec![choice.into()])
+}
 
 pub(in crate::rlv2) fn established_choices(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     // These established menus recognize their native scene ID. The order is
@@ -21,7 +65,7 @@ pub(in crate::rlv2) fn established_choices(detail: &Record<'_>, scene: &str) -> 
 
 impl ChoiceRules {
     pub(in crate::rlv2) fn existing_condition(
-        self, current: &Value, player: &Value, detail: &Record<'_>, row: &ChoiceRow,
+        self, pkg: Option<&Package>, current: &Value, player: &Value, detail: &Record<'_>, row: &ChoiceRow,
     ) -> Option<bool> {
         let id = row.id.as_str();
         if self.grid.is_some() && row.ty == engine::choice::CHOICE_USE_STASHED_TICKET {
@@ -32,7 +76,7 @@ impl ChoiceRules {
                 // A success condition is not an additional participation fee.
                 current["module"]["copper"]["bag"].as_object().is_some_and(|bag| !bag.is_empty())
             }))
-            .or_else(|| engine::rogue_5_copper::divine_choice_available(current, player, id, &row.description))
+            .or_else(|| engine::rogue_5_copper::divine_choice_available(pkg, detail, current, player, id, &row.description))
             .or_else(|| engine::rogue_4_story::choice_condition(current, id))
             .or_else(|| engine::portal::sky_choice_condition(current, player, row))
             .or_else(|| engine::rogue_3_story::choice_condition(current, id))

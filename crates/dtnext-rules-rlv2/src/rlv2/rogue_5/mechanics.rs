@@ -268,11 +268,15 @@ pub(in crate::rlv2) fn floor_options(state: &mut PlayerState, pkg: &Package) -> 
     let merchant_paths = map_buffs.iter("map", "must_vert_path_node_type")
         .filter_map(|buff| buff.text("node_type"))
         .any(|types| types.split(',').any(|ty| ty.trim() == "BATTLE_SHOP"));
+    let zone_replacements = map_buffs.iter("map", "map_gen_change_zone")
+        .filter_map(|buff| Some((buff.text("zone_id_from")?, buff.text("zone_id_to")?)))
+        .collect();
     crate::rlv2::map::Rogue5FloorOptions {
         winding_paths: native_growth::run(state, pkg, THEME, Growth::WindingPaths) > 0,
         merchant_paths,
         expanded: native_growth::run(state, pkg, THEME, Growth::ExpandedMap) > 0,
         long_box,
+        zone_replacements,
         expedition: long_box || native_growth::run(state, pkg, THEME, Growth::Expedition) > 0,
         duel: native_growth::run(state, pkg, THEME, Growth::Duel) > 0,
     }

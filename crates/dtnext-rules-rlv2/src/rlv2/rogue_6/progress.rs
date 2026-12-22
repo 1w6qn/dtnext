@@ -330,7 +330,10 @@ pub(crate) fn settle(
                     .map(|row| row.count)
             })
             .fold(0_i64, i64::saturating_add);
-        endbook::project_witnessed_clear(pkg, &detail, outer, ending, count, now);
+        endbook::project_witnessed_clear(pkg, &detail, THEME, outer, ending, count, now);
+        if let Some(zone) = current["player"]["cursor"]["zone"].as_i64() {
+            monthly::record_completed_grid_zone(state, pkg, current, zone)?;
+        }
     }
     if mode != "NORMAL" {
         return Ok(());

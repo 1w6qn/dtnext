@@ -62,6 +62,40 @@ pub(in crate::rlv2) fn zone_has(current: &Value, zone: &str, variation: &str) ->
         .any(|entry| entry.as_str() == Some(variation))
 }
 
+fn fusion_number(
+    detail: &Record<'_>, current: &Value, zone: &str, prefix: &str, unit: &str,
+) -> Option<i64> {
+    let mut values = current["map"]["zones"][zone]["variation"].array_items()
+        .filter_map(Value::as_str)
+        .filter_map(|id| detail.dict_record("FusionData", id))
+        .filter_map(|fusion| super::super::difficulty_effects::number_after(fusion.str("FunctionDesc")?, prefix, unit))
+        .filter(|amount| *amount > 0);
+    let amount = values.next()?;
+    values.all(|other| other == amount).then_some(amount)
+}
+
+fn award_gold_in_zone(detail: &Record<'_>, current: &Value, zone: &str, amount: i64) -> i64 {
+    if amount <= 0 {
+        return amount;
+    }
+    let times = fusion_number(detail, current, zone, "获取的源石锭也变为", "倍").unwrap_or(1);
+    amount.saturating_mul(times)
+}
+
+// Only newly earned gold reaches this wallet hook. A posted battle receipt
+// already has its earning-floor multiplier; bank credits/refunds bypass it.
+pub(in crate::rlv2) fn award_gold(pkg: &Package, current: &Value, id: &str, amount: i64) -> i64 {
+    if id != GOLD || amount <= 0 {
+        return amount;
+    }
+    let Some(zone) = current["player"]["cursor"]["zone"].as_i64() else {
+        return amount;
+    };
+    pkg.rogue_detail(THEME).map_or(amount, |detail| {
+        award_gold_in_zone(&detail, current, &zone.to_string(), amount)
+    })
+}
+
 const GOLD_ON_ENTRY: &[&str] = &["rlv2", "run", "paranoiaEntryGold"];
 
 pub(in crate::rlv2) fn move_resources(
@@ -101,10 +135,9 @@ pub(in crate::rlv2) fn move_resources(
         lose_hp(player, 1);
         gold += 2;
     }
-    if zone_has(current, &zone, "variation_18") {
-        gold *= 2;
-    }
     if gold > 0 {
+        let gold = pkg.rogue_detail(THEME)
+            .map_or(gold, |detail| award_gold_in_zone(&detail, current, &zone, gold));
         add_property_i64(player, "gold", gold);
         run_counter_add(state, &["goldGained"], gold);
     }
@@ -462,23 +495,18 @@ pub(in crate::rlv2) fn battle_rewards(
     let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-reward|{battle_id}")));
     let mut rewards = Vec::new();
     if let Some((_, base_gold)) = base_rewards(stage, zone, node_type, false) {
-        let gold_multiplier = if zone_has(&current, &zone_key, "variation_18") {
-            2
-        } else {
-            1
-        };
         let mut bonuses = relic_modifiers(pkg, &current, "up_reward", GOLD);
         if effects.capsule == 2 {
             bonuses.push(50);
         }
         let gold = apply_percentages(base_gold as f64, &bonuses).round().max(0.0) as i64;
-        reward(&mut rewards, GOLD, gold.saturating_mul(gold_multiplier), false);
+        reward(&mut rewards, GOLD, award_gold_in_zone(detail, &current, &zone_key, gold), false);
         if effects.boxes > 0 {
             let box_value = if effects.capsule == 15 { 6 } else { 1 };
             reward(
                 &mut rewards,
                 GOLD,
-                effects.boxes.saturating_mul(box_value * gold_multiplier),
+                award_gold_in_zone(detail, &current, &zone_key, effects.boxes.saturating_mul(box_value)),
                 true,
             );
         }
@@ -500,8 +528,13 @@ pub(in crate::rlv2) fn battle_rewards(
         for _ in 0..(i64::from(elite || node_type == 4)
             + i64::from(effects.capsule == 20 || (effects.capsule == 16 && effects.hp_loss > 0)))
         {
-            if let Some(id) = random_relic(state, detail, &current, &mut rng, false) {
-                reward(&mut rewards, &id, 1, false);
+            let pool = relic_candidates(state, detail, &current, false);
+            if let Some(&id) = pool.get(rng_below(&mut rng, pool.len())) {
+                let index = rewards.len();
+                let mut items = vec![json!({"id":id,"count":1,"sub":0})];
+                let mut extras = SeededRng::new(seed(now, THEME, &format!("clover|{battle_id}|{index}")));
+                crate::rlv2::battle::extend_collectible_choices(pkg, &current, &mut items, pool, None, &mut extras);
+                rewards.push(json!({"index":index,"done":0,"items":items}));
             }
         }
         if node_type & 7 != 0 {
@@ -570,6 +603,12 @@ pub(in crate::rlv2) fn random_relic(
     rng: &mut SeededRng,
     rare: bool,
 ) -> Option<String> {
+    draw(rng, relic_candidates(state, detail, current, rare)).map(str::to_owned)
+}
+
+fn relic_candidates<'a>(
+    state: &mut PlayerState, detail: &Record<'a>, current: &Value, rare: bool,
+) -> Vec<&'a str> {
     let mut pool = Vec::new();
     for (id, item) in key_values(detail.list("Items")) {
         if item.i64("Type") != Some(9)
@@ -587,7 +626,7 @@ pub(in crate::rlv2) fn random_relic(
         }
         pool.push(id);
     }
-    draw(rng, pool).map(str::to_owned)
+    pool
 }
 
 pub(in crate::rlv2) fn relic_unlocked(state: Option<i64>, unlock_desc: Option<&str>) -> bool {
@@ -641,7 +680,9 @@ fn reprice(
 ) {
     let gold = super::super::shop::shop_gold_id(detail, THEME);
     let discount = relic_modifiers(pkg, current, "shop_discount", &gold);
-    if discount.is_empty() && !matches!(capsule, 11 | 24) {
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero().to_string();
+    let surcharge = fusion_number(detail, current, &zone, "商店的定价+", "%").unwrap_or(0);
+    if discount.is_empty() && surcharge == 0 && !matches!(capsule, 11 | 24) {
         return;
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-prices|{event}|{bought}")));
@@ -657,8 +698,9 @@ fn reprice(
         let Some(base) = good["origCost"].as_i64() else { continue };
         // 当店取得铁锤后从货位原价重算，避免重复叠加上次结账的剧目折扣。
         let shelf = (base as f64 * good["_retainDiscount"].as_f64().unwrap_or(1.0)).ceil();
-        let cost = apply_percentages(shelf, &discount).ceil().max(0.0) as i64;
-        let price = (cost.saturating_mul(percent) + 99) / 100;
+        let cost = (apply_percentages(shelf, &discount) * (1.0 + surcharge as f64 / 100.0))
+            .ceil().max(0.0) as i64;
+        let price = cost.saturating_mul(percent).saturating_add(99) / 100;
         good["priceCount"] = json!(price);
         good["displayPriceChg"] = json!(price != base);
     }
@@ -716,12 +758,30 @@ pub(in crate::rlv2) fn node_enter(
     current: &mut Value,
     zone: i64,
     node_type: i64,
+    first_visit: bool,
     now: i64,
     event: i64,
 ) -> RuleResult {
     let capsule = drama_id(current);
     let mut player = current["player"].clone();
     move_resources(state, pkg, current, &mut player, zone, false)?;
+    if first_visit {
+        // Pay the real first landing, even if it has no drama or leads to a
+        // subsequent scripted battle. The landing and its visited stamp commit together.
+        let grants = active_buffs(pkg, current)
+            .filter(|buff| buff.key == "node_into_reward"
+                && buff.label_value("node").is_some_and(|nodes| nodes.split(',').any(|node| node.trim() == "NOBAT")))
+            .filter_map(|buff| {
+                let id = buff.text("id")?;
+                detail.dict_record("Items", &id)?;
+                let count = buff.num("count")?;
+                (count.is_finite() && count > 0.0 && count.fract() == 0.0 && count <= f64::from(i32::MAX))
+                    .then_some((id, count as i64))
+            }).collect::<Vec<_>>();
+        for (id, count) in grants {
+            RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, count)?;
+        }
+    }
     current["player"] = player.clone();
     let mut more = Vec::new();
     let mut retain = false;

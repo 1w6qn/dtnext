@@ -29,6 +29,9 @@ fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
             rogue_1_endings::note_archive_floor(f.state, f.pkg, f.current, f.player, f.source_zone)?;
         }
         rogue_1_battle::cross_zone(f.state, f.player)?;
+        if !f.entry.recalled && !f.entry.retained && f.source_zone != f.entry.next_zone {
+            record_authored_floor_gifts(f)?;
+        }
         if !f.entry.retained && crate::rlv2::battle::layers::advance(f.pkg, f.current, "rogue_1", "layer_zone_in_up_elite_down", |_, buff| {
             buff.num("up_layer").map(|n| n as i64)
         }) {
@@ -38,6 +41,23 @@ fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
         if f.current["buff"].get("capsule").is_some_and(|capsule| !capsule.is_null()) {
             f.current["buff"]["capsule"] = Value::Null;
             f.state.set_value(&["rlv2", "current", "buff", "capsule"], Value::Null)?;
+        }
+    }
+    Ok(())
+}
+
+fn record_authored_floor_gifts(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
+    let zone_key = f.entry.next_zone.to_string();
+    let Some(zone) = f.current["map"]["zones"][&zone_key].field_str("id") else {
+        return Ok(());
+    };
+    let effects = crate::rlv2::difficulty_effects::current(f.pkg, f.current);
+    for (pool, count) in effects.castle_floor_rewards(zone) {
+        // The authored description supplies the trigger, category and count.
+        // Do not take a random item from a guessed pool or block floor entry.
+        let path = ["rlv2", "run", "deferredCastleFloorRewards", zone, pool];
+        if crate::ext::ext_get(f.state, &path).is_none() {
+            crate::ext::ext_set(f.state, &path, json!({"count":count}))?;
         }
     }
     Ok(())
@@ -68,7 +88,10 @@ fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
             (buff.label_value("node") == Some(kind)).then_some(1)
         });
     }
-    rogue_1_battle::node_enter(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.landing.kind, v.now, v.index)
+    let first_visit = v.first_visit();
+    rogue_1_battle::node_enter(
+        v.state, v.pkg, v.detail, v.current, v.landing.zone, v.landing.kind, first_visit, v.now, v.index,
+    )
 }
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
     let scene = rogue_1_endings::scene(v.state, v.pkg, v.current, v.landing.zone, v.landing.kind, &v.landing.index, v.pool)?;

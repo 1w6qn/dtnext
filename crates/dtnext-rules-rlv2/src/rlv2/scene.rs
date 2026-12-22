@@ -74,6 +74,59 @@ pub(super) fn garden_hp_copper_exchange(choice: &ChoiceRow) -> bool {
         && choice.description.contains("</>目标生命值，交换<@ro5.get>1枚</>通宝")
 }
 
+// Narrow revalidation for old snapshots produced by the former text parser.
+// These are still choices in the pending menu, not new choices or rerolls.
+pub(super) fn authored_choice_condition(
+    current: &Value, detail: &Record<'_>, choice: &ChoiceRow,
+) -> Option<bool> {
+    let theme = current["game"]["theme"].as_str()?;
+    let owns_all = |ids: &[&str]| {
+        ids.iter().all(|id| detail.dict_record("Items", id).is_some() && has_relic(current, id))
+    };
+    match (theme, choice.id.as_str(), choice.locked.as_str()) {
+        ("rogue_1", "choice_blood2_1", "需要<@ro1.get>友谊之证</>") =>
+            Some(owns_all(&["rogue_1_relic_m07"])),
+        ("rogue_1", "choice_bottle3_1" | "choice_bottle4_2", "需要<@ro1.get>《坎德之花》</>") =>
+            Some(owns_all(&["rogue_1_relic_m13"])),
+        ("rogue_1", "choice_bottle4_1", "需要<@ro1.get>《坎德之花》</>和<@ro1.get>《麻木与庸俗》</>") =>
+            Some(owns_all(&["rogue_1_relic_m13", "rogue_1_relic_m14"])),
+        ("rogue_1", "choice_bottle4_3", "需要<@ro1.get>《麻木与庸俗》</>") =>
+            Some(owns_all(&["rogue_1_relic_m14"])),
+        ("rogue_2", "choice_ro2_blood2_1", "（需要<@ro2.get>达里奥的提灯</>）") =>
+            Some(owns_all(&["rogue_2_relic_grace_76"])),
+        ("rogue_2", "choice_ro2_san1_2", "（需要<@ro2.get>50</>灯火）")
+            if choice.ty == 2 && choice.next_scene == "scene_ro2_san1_2" =>
+            Some(current["module"]["san"]["sanity"].i64_or_zero() >= 50),
+        ("rogue_2", "choice_ro2_liar1_1", "")
+            if choice.ty == 4 && choice.next_scene == "scene_ro2_liar1_1"
+                && choice.description.ends_with("以后会惹来什么<@ro2.lose>麻烦</>") => Some(true),
+        ("rogue_6", "choice_ro6_normal4_26", "")
+            if choice.ty == 4 && choice.item_id == "rogue_6_relic_artifact_4"
+                && choice.description == "获得收藏品<@ro6.lose>犬植浆</>" =>
+            Some(detail.dict_record("Items", &choice.item_id).is_some()),
+        ("rogue_4", _, "") => authored_idea_cost(choice).map(|cost| {
+            detail.dict_record("Items", GARDEN_IDEA).and_then(|row| row.str("Name")) == Some("构想")
+                && current["module"]["fragment"]["fragments"].object_values().filter(|entry| {
+                    entry["id"] == GARDEN_IDEA && entry.field_bool("used") != Some(true)
+                }).take(cost as usize).count() == cost as usize
+        }),
+        _ => None,
+    }
+}
+
+pub(super) const GARDEN_IDEA: &str = "rogue_4_fragment_I_1";
+
+pub(super) fn authored_idea_cost(choice: &ChoiceRow) -> Option<i64> {
+    let item = match choice.id.as_str() {
+        "choice_ro4_rec1_2" => "rogue_4_recruit_ticket_all",
+        "choice_ro4_normal12_2" => "rogue_4_relic_explore_7",
+        _ => return None,
+    };
+    (choice.ty == 4 && choice.item_id == item).then_some(())?;
+    choice.description.strip_prefix("消耗<@ro4.lose>")?
+        .split_once("缕</>构想，")?.0.parse().ok().filter(|&amount| amount > 0)
+}
+
 pub(super) fn scene_choice_available(
     current: &Value,
     player: &Value,
@@ -87,6 +140,9 @@ pub(super) fn scene_choice_available_with_pkg(
     pkg: Option<&Package>, current: &Value, player: &Value, detail: &Record<'_>, choice: &ChoiceRow,
 ) -> bool {
     let theme = current["game"]["theme"].as_str().unwrap_or_default();
+    if let Some(allowed) = authored_choice_condition(current, detail, choice) {
+        return allowed;
+    }
     if theme == "rogue_5" {
         if garden_hp_copper_exchange(choice) {
             // The base/花团锦簇 fees are authored, but without native exchange
@@ -105,10 +161,10 @@ pub(super) fn scene_choice_available_with_pkg(
     }
     if let Some(allowed) = pkg.and_then(|pkg| routes::vision_choice_allows(pkg, theme, current, &choice.id)) {
         return allowed
-            && rules.existing_condition(current, player, detail, choice).unwrap_or(true)
+            && rules.existing_condition(pkg, current, player, detail, choice).unwrap_or(true)
             && choice_costs_affordable(current, player, &choice.description);
     }
-    if let Some(available) = rules.existing_condition(current, player, detail, choice) {
+    if let Some(available) = rules.existing_condition(pkg, current, player, detail, choice) {
         return available;
     }
     let condition = if !choice.locked.is_empty() {
@@ -627,7 +683,8 @@ pub(super) fn build_scene_content(
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
-        let enabled = scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice);
+        let enabled = scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice)
+            && !rewards::dual_recruit_choice(theme, choice);
         let rewards = if enabled {
             roll_choice_rewards(
                 state, pkg,

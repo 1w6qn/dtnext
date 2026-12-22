@@ -1,6 +1,6 @@
 use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
 use super::*;
-use crate::rlv2::{battle::experience, buffs::{EffectQuery, Phase, Stack, View}, rogue_1::{battle, endings, opening}};
+use crate::rlv2::{battle::{experience, setup::FailureProtection}, content::{self, RogueTables}, rogue_1::{battle, endings, opening}};
 
 pub(in crate::rlv2::battle) struct Rogue1;
 impl FinishRules for Rogue1 {
@@ -21,6 +21,14 @@ impl FinishRules for Rogue1 {
     }
     fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
         let b = p.battle;
+        if !r.victory && !r.protected && !r.verdict.final_battle && b.outcome.played_out() {
+            if let (Some(detail), Some(current)) = (p.pkg.rogue_detail(b.theme), p.state.get(&["rlv2", "current"])) {
+                if let Some(effect) = FailureProtection::at(p.pkg, &detail, &current, b.theme, b.stage, b.node, false) {
+                    r.hp_gain = r.hp_gain.saturating_add(effect.consume(p.state, p.player)?);
+                    r.protected = true;
+                }
+            }
+        }
         if r.victory && b.outcome.played_out()
             && p.pkg.enum_name("enum__Torappu_RoguelikeEventType", b.kind) == Some("BATTLE_ELITE")
         {
@@ -41,11 +49,33 @@ impl FinishRules for Rogue1 {
             bonuses.push(if matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "EASY")) {
                 experience::paid(p.state, p.pkg, &current, b.theme).into_iter().sum()
             } else { 0 });
-            let held = View::for_run(p.pkg, &current).held(Phase::AfterBattle, false);
-            bonuses.extend(held.percentages(EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", "rogue_1_exp")));
-            if b.kind & 4 != 0 {
-                bonuses.extend(held.percentages(EffectQuery::new("node_extra_exp", "ratio", Stack::Sum).with_label("node", "BATTLE_BOSS")));
+            let detail = p.pkg.rogue_detail(b.theme);
+            let mut node_bonuses = Vec::new();
+            let boss = b.kind & 4 != 0;
+            for (slot, buffs) in content::active_relic_buffs(p.pkg, &current, b.theme) {
+                let factors: Vec<_> = buffs.iter().filter(|buff| {
+                    boss && buff.key == "node_extra_exp" && buff.label_value("node") == Some("BATTLE_BOSS")
+                }).filter_map(|buff| buff.num("ratio")).collect();
+                let override_factor = detail.as_ref()
+                    .and_then(|detail| current["inventory"]["relic"][slot]["id"].as_str()
+                        .and_then(|id| detail.dict_record("Items", id)))
+                    .and_then(|item| item.str("Usage"))
+                    .and_then(|text| crate::rlv2::difficulty_effects::number_after(
+                        text, "险路恶敌中获得的指挥经验变为", "倍",
+                    ));
+                // A replacement in the item's own text overrides only that
+                // item's normal penalty. Unrelated modifiers still multiply.
+                let replaces_own_penalty = override_factor.is_some_and(|factor| {
+                    factors.iter().any(|ratio| (1.0 + ratio - factor as f64).abs() < 0.0001)
+                });
+                bonuses.extend(buffs.iter()
+                    .filter(|buff| buff.key == "up_reward" && buff.label_value("id") == Some("rogue_1_exp"))
+                    .filter_map(|buff| buff.num("up"))
+                    .filter(|up| !replaces_own_penalty || *up >= 0.0)
+                    .map(|up| (up * 100.0).round() as i64));
+                node_bonuses.extend(factors.into_iter().map(|ratio| (ratio * 100.0).round() as i64));
             }
+            bonuses.extend(node_bonuses);
         } else { bonuses.push(0); }
         if r.capsule == 3 { bonuses.push(100); }
         let base = battle::base_rewards(b.stage, b.zone, b.kind, perfect).map(|(exp, _)| exp);

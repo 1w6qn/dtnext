@@ -1036,6 +1036,7 @@ pub(in crate::rlv2) fn battle_rewards(
     outcome: &super::super::battle::BattleOutcome,
     draw: bool,
     perfect: bool,
+    extra_fragments: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut rewards = Vec::new();
     let mut grant = |id: &str, count| {
@@ -1080,9 +1081,12 @@ pub(in crate::rlv2) fn battle_rewards(
     if !items.is_empty() {
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
-    Ok(if draw {
-        rewards
-    } else {
-        super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, node_type, outcome, perfect, rewards, now)
-    })
+    if !draw {
+        rewards = super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, node_type, outcome, perfect, rewards, now);
+        for _ in 0..extra_fragments {
+            let Some(id) = super::super::rogue_4_weights::battle_fragment(pkg, current, &mut rng) else { break; };
+            rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
+        }
+    }
+    Ok(rewards)
 }

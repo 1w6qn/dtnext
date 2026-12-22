@@ -43,7 +43,7 @@ fn leave_special(
     if grid::leave(state, current, player, zone)? {
         return Ok(true);
     }
-    if sky::leave(state, current, player, zone)? {
+    if sky::leave(state, pkg, current, player, zone)? {
         return Ok(true);
     }
     hidden::leave(state, pkg, current, player, zone)

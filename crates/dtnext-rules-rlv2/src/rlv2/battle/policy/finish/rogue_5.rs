@@ -215,8 +215,12 @@ impl RewardRules for Rogue5 {
                 if let Some(index) =
                     pool_index(&mut rng, &pool, config.as_ref(), PoolKind::ItemRelic)
                 {
-                    let id = &pool[index];
-                    rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": 1, "sub": 0}]}));
+                    let mut items = vec![json!({"id":pool[index],"count":1,"sub":0})];
+                    let mut extras = SeededRng::new(seed(now, theme, &format!("clover|{}", snapshot["battleId"])));
+                    crate::rlv2::battle::extend_collectible_choices(
+                        pkg, &current, &mut items, pool.iter().map(String::as_str), config.as_ref(), &mut extras,
+                    );
+                    rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
                 }
             }
         }

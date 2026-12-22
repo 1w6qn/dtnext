@@ -16,6 +16,7 @@ mod facts;
 mod damage;
 mod experience;
 mod rewards;
+pub(super) use rewards::extend_collectible_choices;
 mod setup;
 pub(super) mod policy;
 use policy::{BattleRules, finish::{BattlePhase, FinishInput, FinishRules, Resolution}, start::{MovePhase, QueuePhase}};

@@ -449,6 +449,7 @@ pub(crate) fn record_clear(
             common::record_band(outer, band, ending, grade, grade);
         }
     }
+    endbook::project_ending_picture(pkg, detail, THEME, outer, ending, now);
     let books = some_or!(super::archive::archive_rows(detail, "Endbook"), return Ok(()));
     let Some(book) = books.records()
         .filter_map(|row| row.table("Value"))
@@ -456,12 +457,6 @@ pub(crate) fn record_clear(
     else {
         return Ok(());
     };
-    if let Some(cg) = book.nonempty_str("CgId")
-        .filter(|id| endbook::released(pkg, detail, "PIC", id, None, now))
-    {
-        let row = &mut outer["collect"]["pic"][cg];
-        *row = json!(row.as_i64().unwrap_or(0).max(1));
-    }
     let clears = outer["record"]["endingCnt"].object_entries()
         .filter_map(|(_, counts)| counts[ending].as_i64())
         .fold(0_i64, i64::saturating_add);

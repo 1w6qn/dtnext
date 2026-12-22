@@ -1,4 +1,5 @@
-use dtnext_rules_core::some_or;
+use dtnext_rules_core::{prelude::{PlayerState, RuleResult}, some_or};
+use dtnext_rules_core::tables::{STORY_REVIEW_META_ROOT_CLASS, STORY_REVIEW_META_TABLE};
 use crate::rlv2::content::RogueTables;
 use dtnext_data::{Package, Record, record::key_values};
 use super::common::enrollment_open;
@@ -48,18 +49,89 @@ fn book<'p>(detail: &Record<'p>, ending: &str) -> Option<Record<'p>> {
         .find(|row| row.str("EndingId") == Some(ending))
 }
 
-fn project_pic(pkg: &Package, detail: &Record<'_>, book: &Record<'_>, outer: &mut Value, now: i64) {
-    if let Some(cg) = book.nonempty_str("CgId").filter(|id| released(pkg, detail, "PIC", id, None, now)) {
-        let slot = &mut outer["collect"]["pic"][cg];
-        *slot = json!(slot.as_i64().unwrap_or(0).max(1));
+/// Picture ids are the keys of a theme's archive. They are not necessarily the
+/// resource paths (which can even be reused from another theme).
+fn native_picture<'a>(
+    pkg: &'a Package, theme: &str, kind: &str, matches: impl Fn(&str, &Record<'_>) -> bool,
+) -> Option<&'a str> {
+    let root = pkg.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS)?;
+    let components = root.table("ActArchiveData")?.dict_record("Components", theme)?.table("Pic")?;
+    let resources = root.table("ActArchiveResData")?;
+    let mut candidates = key_values(resources.list("Pics")).filter_map(|(id, row)| {
+        if row.str("Id") != Some(id)
+            || row.i64("Type").and_then(|value| pkg.enum_name("enum__Torappu_ActArchivePicType", value))
+                != Some(kind)
+            || !matches(id, &row)
+        { return None; }
+        let component = components.dict_record("Pics", id)?;
+        (component.str("PicId") == Some(id)).then_some(id)
+    });
+    let found = candidates.next()?;
+    candidates.next().is_none().then_some(found)
+}
+
+pub(super) fn project_ending_picture(
+    pkg: &Package, detail: &Record<'_>, theme: &str, outer: &mut Value, ending: &str, now: i64,
+) {
+    let Some(row) = detail.dict_record("Endings", ending) else { return; };
+    let Some((_, variant)) = ending.split_once("_ending_") else { return; };
+    let subtype = format!("{theme}_ending_{variant}");
+    let background = row.nonempty_str("BgId");
+    let cg = book(detail, ending).and_then(|book| book.nonempty_str("CgId"));
+    let Some(id) = native_picture(pkg, theme, "ENDING_IMAGE", |id, picture| {
+        picture.str("SubType") == Some(subtype.as_str())
+            && [background, cg].into_iter().flatten().any(|reference| {
+                reference == id || picture.nonempty_str("AssetPath") == Some(reference)
+            })
+    }) else { return; };
+    if released(pkg, detail, "PIC", id, None, now) && outer["collect"]["pic"][id].as_i64().unwrap_or(0) < 1 {
+        outer["collect"]["pic"][id] = json!(1);
     }
 }
 
+/// A committed scene, not the list of possible scenes or future outcomes.
+pub(super) fn note_scene_entered(
+    state: &mut PlayerState, pkg: &Package, theme: &str, detail: &Record<'_>,
+    scene_id: &str, now: i64,
+) -> RuleResult {
+    let Some(background) = detail.dict_record("ChoiceScenes", scene_id)
+        .and_then(|row| row.nonempty_str("Background")) else { return Ok(()); };
+    let Some(conditions) = detail.table("ArchiveUnlockCond") else { return Ok(()); };
+    let Some(id) = native_picture(pkg, theme, "ROGUE_IMAGE", |id, picture| {
+        picture.nonempty_str("AssetPath") == Some(background)
+            && conditions.dict_record("UnlockCondDesc", id).is_some_and(|row| {
+                row.str("Description") == Some("继续探索以解锁")
+                    && row.i64("ArchiveType").and_then(|value| pkg.enum_name("enum__Torappu_ActArchiveType", value))
+                        == Some("PIC")
+            })
+    }) else { return Ok(()); };
+    let path = ["rlv2", "outer", theme, "collect", "pic", id];
+    if released(pkg, detail, "PIC", id, None, now) && state.get_i64_or_zero(&path) < 1 {
+        state.set_i64(&path, 1)?;
+    }
+    Ok(())
+}
+
+/// Called by successful exploration reducers after installing the actual
+/// scene. A continuation is not opened while it is behind a pending event.
+pub(in crate::rlv2) fn note_current_scene(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    if state.get_str(&["rlv2", "current", "player", "state"]).as_deref() != Some("PENDING")
+        || state.get_i64_or_zero(&["rlv2", "current", "player", "cursor", "zone"]) <= 0
+    { return Ok(()); }
+    let Some(pending) = state.get(&["rlv2", "current", "player", "pending"]) else { return Ok(()); };
+    let Some(scene) = pending.get(0).filter(|event| event["type"] == "SCENE")
+        .and_then(|event| event.pointer("/content/scene/id")).and_then(Value::as_str)
+    else { return Ok(()); };
+    let Some(theme) = super::current_theme(state) else { return Ok(()); };
+    let Some(detail) = pkg.rogue_detail(&theme) else { return Ok(()); };
+    note_scene_entered(state, pkg, &theme, &detail, scene, now)
+}
+
 pub(in crate::rlv2) fn project_witnessed_clear(
-    pkg: &Package, detail: &Record<'_>, outer: &mut Value, ending: &str, count: i64, now: i64,
+    pkg: &Package, detail: &Record<'_>, theme: &str, outer: &mut Value, ending: &str, count: i64, now: i64,
 ) {
+    project_ending_picture(pkg, detail, theme, outer, ending, now);
     let Some(book) = book(detail, ending) else { return; };
-    project_pic(pkg, detail, &book, outer, now);
     for row in book.records("ClientEndbookItemDatas") {
         let Some(id) = row.nonempty_str("EndBookId") else { continue; };
         if !released(pkg, detail, "ENDBOOK", id, row.str("EnrollId"), now) { continue; }
@@ -81,11 +153,11 @@ fn carried_relic(detail: &Record<'_>, current: &Value, display: &str) -> bool {
 /// Invoke after a real selected ending succeeds, not after merely seeing its
 /// route. Unknown story pointers and unobserved battle conditions stay locked.
 pub(in crate::rlv2) fn project_clear(
-    pkg: &Package, detail: &Record<'_>, outer: &mut Value, current: &Value,
+    pkg: &Package, detail: &Record<'_>, theme: &str, outer: &mut Value, current: &Value,
     ending: &str, now: i64,
 ) {
+    project_ending_picture(pkg, detail, theme, outer, ending, now);
     let Some(book) = book(detail, ending) else { return; };
-    project_pic(pkg, detail, &book, outer, now);
     let name = detail.dict_record("Endings", ending).and_then(|row| row.nonempty_str("Name"));
     for row in book.records("ClientEndbookItemDatas") {
         let (Some(id), Some(condition)) = (row.nonempty_str("EndBookId"), row.nonempty_str("UnlockDesc"))

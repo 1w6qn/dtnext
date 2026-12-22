@@ -586,6 +586,8 @@ pub(in crate::rlv2) fn enter(
         return Err(RuleError::bad_request("当前节点不是黑潭入口"));
     }
     require_new_portal_layout(state, pkg, return_zone)?;
+    let initial_ap = crate::rlv2::rogue_6_mechanics::secret_entry_ap(pkg, detail, &zone_id)
+        .or_internal("当前内容包没有该黑潭区域的唯一步数奖励")?;
     let return_step_remain = grid.field_i64("stepRemain").unwrap_or(20);
 
     let random_seed = seed(
@@ -625,8 +627,7 @@ pub(in crate::rlv2) fn enter(
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();
     current_candidate["module"]["gridZone"]["zones"][&module_key] = module_zone;
-    current_candidate["module"]["gridZone"]["stepRemain"] =
-        json!(template.action.unwrap_or(if (7..=9).contains(&family) { 3 } else { 2 }));
+    current_candidate["module"]["gridZone"]["stepRemain"] = json!(initial_ap);
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
     current_candidate["map"]["zones"][&zone_key_str] = map_zone;
     if family == 6 {

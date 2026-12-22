@@ -56,6 +56,7 @@ pub(in crate::rlv2) fn enter(
     state.save_part("module", current["module"].take())?;
     state.save_part("inventory", current["inventory"].take())?;
     state.save_part("player", player)?;
+    crate::rlv2::endbook::note_current_scene(state, pkg, now)?;
     Ok(pushes)
 }
 

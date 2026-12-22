@@ -121,10 +121,19 @@ pub(in crate::rlv2) fn entry_supported(choice: &str) -> bool {
     choice_zone(choice).is_some()
 }
 
-fn is_repeatable(kind: i64) -> bool {
-    [SHOP, SACRIFICE, ENTERTAINMENT, MARKET]
-        .iter()
-        .any(|repeatable| repeatable.value == kind)
+fn sky_module(pkg: &Package) -> Option<Record<'_>> {
+    pkg.rogue_module("rogue_5")?.table("Sky")
+}
+
+fn sky_ap_item<'a>(module: &Record<'a>) -> Option<&'a str> {
+    module.table("ModuleConsts")?.nonempty_str("SkyApItemId")
+}
+
+fn is_repeatable(pkg: &Package, kind: i64) -> bool {
+    pkg.enum_name("enum__Torappu_RoguelikeSkyZoneNodeType", kind)
+        .and_then(|id| sky_module(pkg)?.dict_record("NodeData", id))
+        .filter(|row| row.i64("EvtType") == Some(kind))
+        .and_then(|row| row.bool("IsRepeatedly")) == Some(true)
 }
 
 fn node_key(x: i64, y: i64) -> String {
@@ -672,13 +681,13 @@ pub(in crate::rlv2) fn enter(
     let return_zone = return_cursor["zone"].as_i64().or_bad_request("当前来源区域无效")?;
     RuleError::reject_if(is_zone(current, return_zone), "当前已在岁兽残识")?;
     let sky = current.pointer("/module/sky").or_bad_request("当前对局没有岁兽残识模块")?;
+    let first_visit = sky["zones"].as_object().is_none_or(Map::is_empty)
+        && crate::ext::ext_get_i64(state, &["rlv2", "run", "skyEntries"]).unwrap_or(0) == 0;
     let zone_key = next_zone_key(current, sky, zone_id)?;
     let key = zone_key.to_string();
-    let module = pkg.rogue_module("rogue_5")
-        .and_then(|record| record.table("Sky")).or_internal("岁兽残识模块数据缺失")?;
+    let module = sky_module(pkg).or_internal("岁兽残识模块数据缺失")?;
     let constants = module.table("ModuleConsts");
-    let ap_item = constants.and_then(|record| record.str("SkyApItemId"))
-        .filter(|id| !id.is_empty()).or_bad_request("原包缺少岁兽残识行动点物品")?;
+    let ap_item = sky_ap_item(&module).or_bad_request("原包缺少岁兽残识行动点物品")?;
     let mut rng = SeededRng::new(seed(now, "rogue_5", &format!("sky|{choice}|{zone_id}|{zone_key}")));
     let meta_path = ["rlv2", "run", "sky", "maps", &key];
     let (mut sky_zone, meta) = match (
@@ -704,8 +713,12 @@ pub(in crate::rlv2) fn enter(
     let origin = meta["origin"].as_i64().or_internal("岁兽残识起点缺失")?;
     let revealed_before = current.pointer(&zone_path(zone_key)).map_or(0, revealed);
     let (bonus, reveal) = super::super::training_effects::sky_bonus(state, current);
+    let growth = if first_visit {
+        use super::super::development::{effects::{self, Effect}, run_nodes};
+        effects::amount(pkg, "rogue_5", run_nodes(state, "rogue_5").as_ref(), Effect::FirstSkyAp, None)
+    } else { 0 };
     let ap = stored_ap(current, ap_item)
-        .saturating_add(bonus)
+        .saturating_add(bonus).saturating_add(growth)
         .saturating_add(apply_entry_buffs(state, pkg, current, return_zone, ap_item, &mut sky_zone, &mut rng)?);
     let path = ["rlv2", "run", "sky", "copperReveal"];
     if let Some(count) = crate::ext::ext_get(state, &path).and_then(|value| value.as_u64()) {
@@ -724,6 +737,7 @@ pub(in crate::rlv2) fn enter(
     crate::ext::ext_set(state, ENTRY, return_cursor)?;
     player["cursor"] = json!({"zone":zone_key,"position":{"x":origin / 100,"y":origin % 100}});
     run_counter_add(state, &["skyEntries"], 1);
+    rogue_5_combat::on_enter_sky(pkg, current);
     Ok(())
 }
 
@@ -741,6 +755,7 @@ pub(in crate::rlv2) fn change_ap(current: &mut Value, player: &Value, amount: i6
 
 pub(in crate::rlv2) fn visit(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     zone: i64,
     index: &str,
@@ -756,7 +771,7 @@ pub(in crate::rlv2) fn visit(
     let player = current["player"].clone();
     let position = &player["cursor"]["position"];
     let same = matches!((position["x"].as_i64(), position["y"].as_i64()), (Some(x), Some(y)) if node_key(x, y) == index);
-    RuleError::reject_if(same && !(can_retry || is_repeatable(kind)), "已经在该节点")?;
+    RuleError::reject_if(same && !(can_retry || is_repeatable(pkg, kind)), "已经在该节点")?;
     RuleError::reject_if(ap(current, zone) <= 0, "岁兽残识烛火不足")?;
     if kind == TRIAL_GATE.value {
         crate::ext::ext_set(state, &["rlv2", "run", "sky", "trialFrom"], position.clone())?;
@@ -798,7 +813,7 @@ pub(in crate::rlv2) fn finish(
         return Ok(Vec::new());
     };
     let kind = node["type"].i64_or_zero();
-    let newly_completed = node["state"].as_i64() == Some(SKY_UNLOCK) && !is_repeatable(kind);
+    let newly_completed = node["state"].as_i64() == Some(SKY_UNLOCK) && !is_repeatable(pkg, kind);
     if newly_completed {
         node["state"] = json!(SKY_CLOSE);
     }
@@ -900,6 +915,7 @@ fn node_completion_rewards(
 
 pub(in crate::rlv2) fn leave_if_exhausted(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     player: &mut Value,
     zone: i64,
@@ -907,11 +923,12 @@ pub(in crate::rlv2) fn leave_if_exhausted(
     if ap(current, zone) > 0 {
         return Ok(false);
     }
-    leave(state, current, player, zone)
+    leave(state, pkg, current, player, zone)
 }
 
 pub(in crate::rlv2) fn leave(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     player: &mut Value,
     zone: i64,
@@ -920,10 +937,26 @@ pub(in crate::rlv2) fn leave(
         return Ok(false);
     }
     let cursor = crate::ext::ext_get(state, ENTRY).or_internal("岁兽残识返回位置缺失")?;
+    let remaining = ap(current, zone);
+    if remaining > 0 && keeps_candle(pkg, &current["game"]) {
+        let item = sky_module(pkg).and_then(|module| sky_ap_item(&module))
+            .or_bad_request("原包缺少岁兽残识行动点物品")?;
+        consumable_add(current, item, remaining);
+    }
     current["module"]["sky"]["zones"][zone.to_string()]["ap"] = json!(0);
     player["cursor"] = cursor;
     crate::ext::ext_remove(state, ENTRY)?;
     Ok(true)
+}
+
+fn keeps_candle(pkg: &Package, game: &Value) -> bool {
+    if game["theme"] != "rogue_5" || game["mode"] != "CHALLENGE" { return false; }
+    game["predefined"].as_str().and_then(|id| {
+        pkg.rogue_detail("rogue_5")?.dict_record("Challenges", id)
+    }).is_some_and(|challenge| {
+        dtnext_data::record::strings(challenge.list("ChallengeConditionDes"))
+            .any(|clause| clause == "离开岁兽残识时不再清空烛火")
+    })
 }
 
 pub(in crate::rlv2) fn battle_rewards(

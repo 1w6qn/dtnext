@@ -68,7 +68,11 @@ impl FinishRules for Rogue4 {
         let battle_id = b.snapshot["battleId"].str_or_empty();
         let draw = r.verdict.special.is_draw(b.outcome);
         let groups = if r.victory || draw {
-            mechanics::battle_rewards(p.pkg, &current, b.now, battle_id, b.kind, b.outcome, draw, perfect)?
+            let bonus = if perfect && !draw {
+                use crate::rlv2::development::effects::{self, Effect};
+                effects::run(p.state, p.pkg, b.theme, Effect::PerfectFragment)
+            } else { 0 };
+            mechanics::battle_rewards(p.pkg, &current, b.now, battle_id, b.kind, b.outcome, draw, perfect, bonus)?
         } else { Vec::new() };
         relics::battle_finished(p.state, p.pkg, detail, &mut current, p.player, b.stage, b.kind, r.victory, perfect, b.outcome, before, level, b.now)?;
         mechanics::finish_battle(p.pkg, &mut current, before, level);

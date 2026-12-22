@@ -251,7 +251,7 @@ fn open_landing(
             visit.state.save_part("inventory", &visit.current["inventory"])?;
         }
     }
-    Ok(())
+    super::endbook::note_current_scene(visit.state, pkg, now)
 }
 
 fn open_node_shop(

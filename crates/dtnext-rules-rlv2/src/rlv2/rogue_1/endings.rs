@@ -210,6 +210,7 @@ pub(crate) fn settle(
     let ending = brief["ending"].as_str().filter(|id| ENDINGS.contains(id));
     if success {
         if let Some(ending) = ending {
+            super::super::endbook::project_ending_picture(pkg, &detail, THEME, outer, ending, now);
             if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
                 common::record_band(outer, band, ending, grade, 0);
             }

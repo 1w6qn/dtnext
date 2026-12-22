@@ -64,6 +64,7 @@ fn enter_grid(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<Vec<Value>> {
         state.save_part("troop", &current["troop"])?;
     }
     if !recalled {
+        super::monthly::record_completed_grid_zone(state, pkg, current, zone)?;
         super::training::pass_zone(state, current, zone)?;
         if zone > 0 {
             super::collection::pass_zone(state, pkg, now)?;
@@ -89,7 +90,8 @@ fn before_stock(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
 }
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
     let scene = rogue_6_mechanics::fifth_floor_scene(v.state, v.landing.zone, &v.landing.index)?
-        .or_else(|| rogue_6_story::stage_scene(v.state, v.current, &v.landing.node, v.landing.kind));
+        .map(str::to_owned)
+        .or_else(|| rogue_6_story::stage_scene(v.state, v.pkg, v.detail, v.current, &v.landing.node, v.landing.kind));
     let duel = if v.landing.kind == event_kind::DUEL {
         match v.landing.node["stage"].as_str() {
             Some("ro6_duel_1") => Some("scene_ro6_sala1_enter"),
@@ -97,7 +99,7 @@ fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
             _ => None,
         }
     } else { None };
-    Ok(scene.or(duel).map(str::to_owned))
+    Ok(scene.or_else(|| duel.map(str::to_owned)))
 }
 fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
     rogue_6_difficulty::project_exit_choices(v.pkg, v.current, scene);

@@ -82,6 +82,28 @@ fn recruit_group_desc(detail: &Record<'_>, group: &str) -> Option<String> {
     None
 }
 
+fn random_group_rarity(detail: &Record<'_>) -> Option<i64> {
+    let desc = recruit_group_desc(detail, "recruit_group_random")?;
+    let rank = desc.strip_prefix("三张随机的招募券，其中一张必定出现")?
+        .strip_suffix("星临时招募")?;
+    match rank {
+        "4" => Some(3),
+        "5" => Some(4),
+        _ => None,
+    }
+}
+
+pub(super) fn marked_starting_rarity(detail: &Record<'_>, current: &Value, ticket: &Value) -> Option<i64> {
+    if ticket["from"] != "initial" || ticket["mustExtra"].as_i64() != Some(1)
+        || current["game"]["mode"] == "MONTH_TEAM"
+    {
+        return None;
+    }
+    let rarity = random_group_rarity(detail)?;
+    let info = detail.dict_record("RecruitTickets", ticket["id"].as_str()?)?;
+    ticket_allows_rarity(&info, rarity).then_some(rarity)
+}
+
 fn pick_recruit_tickets(
     pkg: &Package,
     theme: &str,
@@ -91,7 +113,6 @@ fn pick_recruit_tickets(
     now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
-    let _ = pkg;
     if theme == crate::rlv2::rogue_4_mechanics::THEME {
         if let Some(tickets) = crate::rlv2::rogue_4_challenge::initial_tickets(select) {
             return tickets.into_iter().map(str::to_owned).collect();
@@ -132,6 +153,18 @@ fn pick_recruit_tickets(
         }
     }
     let desc = recruit_group_desc(detail, select).unwrap_or_default();
+    if theme == "rogue_3" && select == "ro3_recruit_group_c1" {
+        if let Some(name) = desc.strip_prefix("两张").filter(|name| !name.is_empty()) {
+            let mut matches = dtnext_data::record::key_values(detail.list("Items"))
+                .filter(|(id, item)| item.str("Name") == Some(name)
+                    && roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+                    && detail.dict_record("RecruitTickets", id).is_some());
+            if let Some((id, _)) = matches.next().filter(|_| matches.next().is_none()) {
+                return vec![id.to_owned(), id.to_owned()];
+            }
+        }
+        return Vec::new();
+    }
     if desc.is_empty() {
         return pick_pool_n(
             rng_seed,
@@ -430,6 +463,21 @@ fn choose_initial_recruit_set_inner(
         )
     };
     let regular_count = picked.len();
+    let guaranteed_slot = if !is_monthly && matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5")
+        && select == "recruit_group_random"
+    {
+        if let Some(rarity) = random_group_rarity(&detail) {
+            let eligible: Vec<_> = picked.iter().enumerate().filter_map(|(slot, id)| {
+                let info = detail.dict_record("RecruitTickets", id)?;
+                if !ticket_allows_rarity(&info, rarity) { return None; }
+                let roles = ticket_professions(pkg, &info);
+                (!temporary_pool(pkg, &current, &roles, Some(rarity)).is_empty()).then_some(slot)
+            }).collect();
+            let start = current["game"]["start"].as_i64().unwrap_or(now);
+            let mut rng = SeededRng::new(seed(start, &theme, "initial-group-guarantee"));
+            eligible.get(rng_below(&mut rng, eligible.len())).copied()
+        } else { None }
+    } else { None };
     picked.extend(initial_recruit_bonus_tickets(
         pkg,
         &theme,
@@ -459,7 +507,8 @@ fn choose_initial_recruit_set_inner(
                 "result": null,
                 "ts": now,
                 "from": "initial",
-                "mustExtra": i64::from((is_rogue_6 && ticket == ROGUE_6_RANDOM_TICKET) || (theme == "rogue_1" && ticket.ends_with("_sp"))),
+                "mustExtra": i64::from(guaranteed_slot == Some(order) || (is_rogue_6 && ticket == ROGUE_6_RANDOM_TICKET)
+                    || (theme == "rogue_1" && ticket.ends_with("_sp"))),
                 "needAssist": theme != "rogue_1" || order < regular_count,
             }),
         );

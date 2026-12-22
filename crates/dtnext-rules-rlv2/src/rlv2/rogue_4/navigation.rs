@@ -277,7 +277,12 @@ fn reroll_candidate(
 /// 战斗节点走 moveAndBattleStart，普通移动不能触发战斗。
 
 fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
-    rogue_4_mechanics::on_node(v.state, v.pkg, v.detail, v.current, v.landing.kind, v.now, v.index)
+    rogue_4_mechanics::on_node(v.state, v.pkg, v.detail, v.current, v.landing.kind, v.now, v.index)?;
+    if v.first_visit() {
+        let node = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind);
+        super::super::development::grant_node_growth(v.state, v.pkg, v.detail, v.current, node, v.now)?;
+    }
+    Ok(())
 }
 fn custom_event(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<Value>> {
     if v.landing.kind != rogue_4_mechanics::EV_ALCHEMY {

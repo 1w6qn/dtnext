@@ -362,6 +362,22 @@ pub(in crate::rlv2) fn discover_domain(state: &mut PlayerState, section: &str, i
     Ok(())
 }
 
+/// 黑潭的初始步数属于目标区域，不属于承载该区域的地图模板。
+pub(in crate::rlv2) fn secret_entry_ap(pkg: &Package, detail: &Record<'_>, zone: &str) -> Option<i64> {
+    const AP: &str = "rogue_6_ap";
+    detail.dict_record("Items", AP)?;
+    let buffs = relic_buffs(pkg, THEME, "rogue_6_feature_ap_1")?;
+    let mut matches = buffs.iter().filter(|buff| {
+        buff.key == "secret_into_reward"
+            && buff.label_value("zone") == Some(zone)
+            && buff.label_value("id") == Some(AP)
+    });
+    let amount = matches.next()?.num("count")?;
+    (matches.next().is_none() && amount.is_finite() && amount > 0.0
+        && amount.fract() == 0.0 && amount <= f64::from(i32::MAX))
+        .then_some(amount as i64)
+}
+
 pub(in crate::rlv2) fn enter_floor(
     state: &mut PlayerState,
     pkg: &Package,

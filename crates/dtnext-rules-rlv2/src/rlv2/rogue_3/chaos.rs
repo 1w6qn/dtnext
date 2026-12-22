@@ -768,6 +768,26 @@ pub(in crate::rlv2) fn chaos_exp_bonus(pkg: &Package, current: &Value) -> i64 {
     }).sum()
 }
 
+/// A completed defeat can stack resources explicitly awarded after a battle,
+/// but it does not roll victory rewards or increment elite-victory counters.
+pub(in crate::rlv2) fn defeat_layers(
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, battle_id: &str,
+) -> RuleResult {
+    let mut rng = rng_for(current, &format!("battle-defeat-layer|{battle_id}"));
+    if crate::rlv2::battle::layers::advance(pkg, current, THEME, "layer_after_battle_data", |_, buff| {
+        if buff.text("suffix").is_some()
+            || buff.num("is_success").is_some_and(|value| value != 0.0)
+            || !rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0))
+        {
+            return None;
+        }
+        Some(buff.num("scale").unwrap_or(1.0) as i64)
+    }) {
+        state.save_part("inventory", &current["inventory"])?;
+    }
+    Ok(())
+}
+
 pub(in crate::rlv2) fn victory_effects(
     state: &mut PlayerState,
     pkg: &Package,
@@ -947,7 +967,12 @@ pub(in crate::rlv2) fn battle_rewards(
     if boss || elite || rng.next_f64() < 0.35 {
         let pool = relic_pool(state, detail, current, now);
         if let Some(id) = pick(&pool, &mut rng) {
-            groups.push(vec![json!({"id":id,"count":1,"sub":0})]);
+            let mut items = vec![json!({"id":id,"count":1,"sub":0})];
+            let mut extras = rng_for(current, &format!("clover|{salt}"));
+            crate::rlv2::battle::extend_collectible_choices(
+                pkg, current, &mut items, pool.iter().map(String::as_str), None, &mut extras,
+            );
+            groups.push(items);
         }
     }
     Ok(groups)

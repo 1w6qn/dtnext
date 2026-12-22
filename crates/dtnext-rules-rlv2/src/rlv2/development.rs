@@ -109,6 +109,29 @@ pub(in crate::rlv2) fn run_nodes(state: &mut PlayerState, theme: &str) -> Option
     })
 }
 
+/// The committed first landing is the sole owner of these node rewards.
+pub(in crate::rlv2) fn grant_node_growth(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    detail: &Record<'_>,
+    current: &mut Value,
+    node: Option<&str>,
+    now: i64,
+) -> RuleResult {
+    let Some(node) = node else { return Ok(()); };
+    let Some(theme) = current["game"]["theme"].as_str().map(str::to_owned) else { return Ok(()); };
+    let learned = run_nodes(state, &theme);
+    let active = View::for_run(pkg, current).with_unlocked(learned.as_ref()).paid_growth(Phase::EnterNode);
+    let mut player = current["player"].take();
+    for row in active.rows("node_into_reward").filter(|row| row.label_value("node") == Some(node)) {
+        if let Some((id, count)) = row.label_value("id").zip(row.num("count")) {
+            super::RunRewards::new(pkg, &theme, detail, now).give(state, &mut player, current, id, count as i64)?;
+        }
+    }
+    current["player"] = player;
+    Ok(())
+}
+
 pub(super) fn run_unlocked(state: &mut PlayerState) -> Option<Value> {
     run_nodes(state, THEME)
 }
@@ -156,7 +179,11 @@ pub(super) fn apply_rogue_5_initial(pkg: &Package, unlocked: Option<&Value>, gam
     let shield = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningShield,None);
     let hope = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningHope,None);
     super::add_property_i64(player,"shield",shield);
-    super::apply_resource_gain(&mut player["property"], "rogue_5_population", hope);
+    if let Some(detail) = pkg.rogue_detail("rogue_5") {
+        if let Some(id) = super::economy::NativeResource::Hope.id(&detail) {
+            super::apply_resource_gain(&mut player["property"], &detail, id, hope);
+        }
+    }
     apply_paid_opening(pkg, "rogue_5", unlocked, player, &[
         Effect::OpeningGold, Effect::SquadCapacity, Effect::OpeningHp,
     ]);

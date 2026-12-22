@@ -11,6 +11,28 @@ fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
     content::inventory_buffs(pkg, current, THEME, false).collect()
 }
 
+/// Called only after the validated transition into an actual sky visit.
+pub(in crate::rlv2) fn on_enter_sky(pkg: &Package, current: &mut Value) {
+    crate::rlv2::battle::layers::advance(pkg, current, THEME, "layer_teleport_in", |_, _| Some(1));
+}
+
+/// The caller has accepted this choice from its actual pending scene. Only
+/// the held slot named by the package's upgrade list changes; nothing is reissued.
+pub(in crate::rlv2) fn record_choice_layers(
+    pkg: &Package, current: &mut Value, scene_id: &str, choice_id: &str,
+) -> bool {
+    if current["game"]["theme"].as_str() != Some(THEME) { return false; }
+    let Some(detail) = pkg.rogue_detail(THEME) else { return false; };
+    if detail.dict_record("ChoiceScenes", scene_id).is_none()
+        || detail.dict_record("Choices", choice_id).is_none()
+    {
+        return false;
+    }
+    crate::rlv2::battle::layers::advance(pkg, current, THEME, "layer_select_choice", |_, buff| {
+        buff.label_value("choices")?.split(',').any(|id| id.trim() == choice_id).then_some(1)
+    })
+}
+
 pub(in crate::rlv2) fn level_rewards(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -630,19 +652,32 @@ fn wrath_runes(pkg: &Package, current: &Value) -> Vec<Value> {
                     }
                 }
             }
-            ("11", true) => {
-                if let Some(cost) = num("初始部署费用", "") {
-                    runes.attr("level_init_cost_add", &[("value", cost)]);
+            ("11", _) => {
+                if desc.starts_with("所有干员形象不可见") {
+                    // Same native appearance-only ability as Sami, Sarkaz
+                    // and Blackstream. Unlike the combat invisibility flag,
+                    // this does not change targeting or attackability.
+                    runes.prefab("char_ability_new", "rogue_3_SetSpineColorBalck", &[]);
+                }
+                if pacified {
+                    if let Some(cost) = num("初始部署费用", "") {
+                        runes.attr("level_init_cost_add", &[("value", cost)]);
+                    }
                 }
             }
             ("12", _) => {
                 let marker = if pacified { "所有干员每" } else { "所有岁阵营干员每" };
                 if let Some(interval) = num(marker, "秒回复一点技力") {
-                    let mut labels = vec![("key", "rogue_5_sp_recovery_with_tag")];
-                    if !pacified {
-                        labels.push(("selector.tag", "sui"));
+                    let numbers = [("interval", interval), ("sp_value", 1.0)];
+                    if pacified {
+                        // This native template still counts deployed Sui
+                        // operators but does not end on a non-Sui receiver.
+                        let mut recipients = vec![("selector.side", "ally")];
+                        recipients.extend_from_slice(OPERATORS);
+                        runes.targeted("rogue_5_sp_recovery_with_tag[exclude_self]", &numbers, &recipients);
+                    } else {
+                        runes.targeted("rogue_5_sp_recovery_with_tag", &numbers, &[("selector.tag", "sui")]);
                     }
-                    runes.emit("global_buff_normal", &[("interval", interval), ("sp_value", 1.0)], &labels);
                 }
             }
             _ => {}
