@@ -1,4 +1,6 @@
 use dtnext_rules_core::prelude::*;
+use super::economy::{ResourceQuote, SpendKind, credit_gold};
+use super::runtime::{Decision,RunTxn};
 use super::*;
 
 /// 内容包 BankRewards 的字段兼容读取（schema 为 PascalCase，旧包可能 camelCase）。
@@ -164,18 +166,19 @@ fn bank_shop(theme: &str, current: &Value, permission: &str) -> RuleResult<Optio
 }
 
 pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
-    state.try_update(|candidate| bank_put_inner(candidate, pkg, now))
+    RunTxn::decide(state, |candidate| {
+        let changed=bank_put_inner(candidate,pkg,now)?;
+        Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
+    })
 }
 
 fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
-    let current = common::require_current(state)?;
+    let mut current = common::require_current(state)?;
     let (mut player, mut shop) = some_or!(bank_shop(&theme, &current, "canPut")?, return Ok(false));
-    let gold = player["property"]["gold"].i64_or_zero();
-    if gold < 1 {
-        return Ok(false);
-    }
+    let quote=ResourceQuote::single(SpendKind::Gold,1)?;
+    if !quote.can_pay_parts(&player,&current) { return Ok(false); }
 
     let mut bank = load_bank(state, &theme);
     let bank_max = bank_capacity(&detail)?;
@@ -245,7 +248,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     }
     bank["reward"] = Value::Object(rewards);
 
-    player["property"]["gold"] = json!(gold - 1);
+    quote.pay_parts(&mut player,&mut current)?;
     if theme == "rogue_2" {
         super::rogue_2_commission::gold_spent(&mut player, 1);
     }
@@ -309,6 +312,13 @@ fn bank_withdraw_fee(terms: &BankTerms, theme: &str, n: i64, bank_draw_limit: i6
 
 /// `/rlv2/bankWithdraw`：fee_add 每次换 1 锭并扣除递增余额；exchange 按 count 一换一。
 pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>) -> RuleResult<bool> {
+    RunTxn::decide(state,|candidate|{
+        let changed=bank_withdraw_inner(candidate,pkg,count)?;
+        Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
+    })
+}
+
+fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64>) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
@@ -333,8 +343,10 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
         let Some(key) = constants.and_then(|row| row.str("BankCostId")).filter(|id| !id.is_empty()) else {
             return Ok(false);
         };
-        let count = some_or!(current["inventory"]["consumable"][key].as_i64().filter(|&n| n > 0), return Ok(false));
-        Some((key, count - 1))
+        if !ResourceQuote::single(SpendKind::Consumable(key.to_owned()),1)?.can_pay_parts(&player,&current) {
+            return Ok(false);
+        }
+        Some(key)
     } else {
         None
     };
@@ -390,11 +402,10 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
         return Ok(false);
     }
     let mission_before = (theme == "rogue_2").then(|| super::rogue_2_commission::resource(&player, &current)).flatten();
-    if let Some((key, remaining)) = exchange_cost {
-        current["inventory"]["consumable"][key] = json!(remaining);
-    }
+    let mut quote=ResourceQuote::single(SpendKind::BankGold,total_spent)?;
+    if let Some(key)=exchange_cost { quote.add(SpendKind::Consumable(key.to_owned()),1)?; }
+    quote.pay_bank_parts(&mut player,&mut current,&mut bank)?;
     bank["show"] = json!(true);
-    bank["current"] = json!(current_bank - total_spent);
     if theme == "rogue_2" {
         super::rogue_2_commission::resources(&mut player, &current, mission_before);
     }
@@ -403,14 +414,7 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
     } else {
         taken
     };
-    if theme == "rogue_3" {
-        super::rogue_3_modes::grant_gold(state, &mut player, gain);
-    } else {
-        add_property_i64(&mut player, "gold", gain);
-    }
-    if theme == "rogue_5" {
-        run_counter_add(state, &["goldGained"], gain);
-    }
+    credit_gold(state,&mut player,&theme,gain,true);
     let withdraw_after = withdraw_before + taken;
     let bank_view = &mut shop["bank"];
     bank_view["withdraw"] = json!(withdraw_after);

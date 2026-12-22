@@ -28,7 +28,7 @@ pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutc
     if outcome.give_up || outcome.interrupt {
         return Ok(());
     }
-    if outcome.rogue_6_trader_escaped {
+    if outcome.rogue_6().is_some_and(|f| f.trader_escaped) {
         let gold = player["property"]["gold"].i64_or_zero().clamp(0, 99);
         add_property_i64(player, "gold", -gold);
         if let Some(pending) = player["pending"].as_array_mut() {

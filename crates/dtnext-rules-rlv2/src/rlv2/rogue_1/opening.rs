@@ -334,28 +334,26 @@ pub(in crate::rlv2) fn finish_initial_event(
             .ok_or_else(out_of_order);
     }
     let event = pending.remove(0);
-    state.try_update(|candidate| {
-        match event["type"].as_str() {
-            Some("GAME_INIT_MODE_RELIC") => {
-                super::super::opening::grant_mode_relics(
-                    candidate, pkg, now, THEME, &mut current, &mut player, &event,
-                )?;
-            }
-            Some("GAME_INIT_TEAM") => {
-                let team = crate::ext::ext_get(candidate, INITIAL_TEAM).ok_or_else(out_of_order)?;
-                for character in team.as_array().ok_or_else(out_of_order)? {
-                    let id = character["instId"].as_i64().ok_or_else(out_of_order)?;
-                    current["troop"]["chars"][id.to_string()] = character.clone();
-                }
-                crate::ext::ext_remove(candidate, INITIAL_TEAM)?;
-            }
-            _ => return Err(out_of_order()),
+    match event["type"].as_str() {
+        Some("GAME_INIT_MODE_RELIC") => {
+            super::super::opening::grant_mode_relics(
+                state, pkg, now, THEME, &mut current, &mut player, &event,
+            )?;
         }
-        candidate.save_part("player", player)?;
-        candidate.save_part("inventory", &current["inventory"])?;
-        candidate.save_part("troop", &current["troop"])?;
-        Ok(true)
-    })
+        Some("GAME_INIT_TEAM") => {
+            let team = crate::ext::ext_get(state, INITIAL_TEAM).ok_or_else(out_of_order)?;
+            for character in team.as_array().ok_or_else(out_of_order)? {
+                let id = character["instId"].as_i64().ok_or_else(out_of_order)?;
+                current["troop"]["chars"][id.to_string()] = character.clone();
+            }
+            crate::ext::ext_remove(state, INITIAL_TEAM)?;
+        }
+        _ => return Err(out_of_order()),
+    }
+    state.save_part("player", player)?;
+    state.save_part("inventory", &current["inventory"])?;
+    state.save_part("troop", &current["troop"])?;
+    Ok(true)
 }
 
 pub(in crate::rlv2) fn choose_support(

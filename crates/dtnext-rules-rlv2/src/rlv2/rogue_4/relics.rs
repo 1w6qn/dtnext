@@ -462,16 +462,16 @@ pub(in crate::rlv2) fn battle_boxes(
     current: &Value,
     stage: &str,
     battle_seed: u64,
-) -> Value {
+) -> RuleResult<Value> {
     if super::super::rogue_4_challenge::id(current) == Some(12) {
         return super::super::rogue_4_challenge::battle_boxes(current, pkg, stage, battle_seed);
     }
     let boost = if super::super::rogue_4_era::prosperity(current) { 2.0 } else { 1.0 };
-    super::super::battle::roll_chests(detail, stage, &mut SeededRng::new(battle_seed), boost, None)
+    super::super::battle::roll_chests(detail, stage, &mut SeededRng::new(battle_seed), boost, false)
 }
 
 fn chest_gold(pkg: &Package, current: &Value, outcome: &super::super::battle::BattleOutcome) -> i64 {
-    let facts = &outcome.rogue_4;
+    let Some(facts) = outcome.rogue_4() else { return 0; };
     // 击破拟态装置只唤醒巧械，奖励在巧械阵亡时发放。
     let machine_kills = outcome
         .enemy_kills
@@ -562,7 +562,7 @@ pub(in crate::rlv2) fn battle_finished(
     if outcome.give_up || outcome.interrupt {
         return Ok(());
     }
-    if outcome.rogue_4.trader_died {
+    if outcome.rogue_4().is_some_and(|f| f.trader_died) {
         if let Some(slot) = newest_slot(current, super::wish::BELL) {
             current["inventory"]["relic"].as_object_mut().expect("relic slot").remove(&slot);
             state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
@@ -671,9 +671,7 @@ pub(in crate::rlv2) fn battle_drops(
     append_drop(
         &mut rewards,
         super::super::rogue_4_mechanics::IDEA,
-        outcome
-            .rogue_4
-            .thorns
+        outcome.rogue_4().map_or(0, |f| f.thorns)
             .saturating_add(weeping.saturating_mul(3)),
     );
     let inspiring = !current["module"]["fragment"]["currInspiration"].is_null();

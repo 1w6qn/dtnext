@@ -258,21 +258,12 @@ pub fn recruit_assist_char(
     assist_uid: &str,
     assist_char_id: &str,
 ) -> RuleResult<RecruitOutcome> {
-    let mut candidate = state.fork();
-    let outcome = recruit_assist_char_inner(
-        &mut candidate,
-        pkg,
-        now,
-        ticket_index,
-        profession,
-        assist_uid,
-        assist_char_id,
-    )?;
-    if outcome.changed {
-        crate::rlv2::rogue_3_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-        *state = candidate;
-    }
-    Ok(outcome)
+    RunTxn::decide(state,|candidate|{
+        let outcome=recruit_assist_char_inner(candidate,pkg,now,ticket_index,profession,assist_uid,assist_char_id)?;
+        if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
+        crate::rlv2::rogue_3_modes::refresh_investigation_tasks(candidate,pkg)?;
+        Ok(Decision::Commit(outcome))
+    })
 }
 
 fn recruit_assist_char_inner(
@@ -362,7 +353,7 @@ fn recruit_assist_char_inner(
     crate::rlv2::training_effects::project_char(state, &theme, assist_char_id, &mut result);
     project_capped_skills(pkg, &mut result);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
-        prepare_recruit(&current, &result)?;
+        prepare_recruit(&mut current, &result)?;
     let troop_index = next_troop_inst(state, &troop_chars)?;
     if result["upgradeLimited"] == true {
         let orig = &cached["orig"];

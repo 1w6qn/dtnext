@@ -7,7 +7,8 @@ use dtnext_rules_core::character::{
 };
 use crate::ext::{ext_get, ext_set};
 use dtnext_rules_core::random::SeededRng;
-use super::{RelicBuff, relic_buffs, rng_below, rng_chance, seed};
+use super::buffs::{OperatorTarget, Phase, View, list_contains};
+use super::{RelicBuff, rng_below, rng_chance, seed};
 
 const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 
@@ -66,8 +67,8 @@ fn hope_discount(buff: &RelicBuff) -> bool {
 }
 
 fn rogue_2_tactical_band(pkg: &Package, theme: &str, id: &str) -> bool {
-    theme == "rogue_2" && crate::rlv2::buffs::View::new(theme).with_package(pkg).with_band(id)
-        .selected_at("recruit").any(|buff| buff.key == "direct_upgrade")
+    theme == "rogue_2" && View::new(theme).with_package(pkg).with_band(id)
+        .selected(Phase::Recruit).rows("direct_upgrade").next().is_some()
 }
 
 pub(super) fn freeze_rogue_2_tactical_upgrades(
@@ -110,12 +111,11 @@ pub(super) fn freeze_rogue_2_tactical_upgrades(
     let mut rng = SeededRng::new(seed(start, "rogue_2", &format!("tactical-upgrade|{band}")));
     let mut upgraded = BTreeSet::new();
     // 每条 direct_upgrade 对适用职业分别抽样，重复条目不放回，单条的 count 共用一次判定。
-    for buff in crate::rlv2::buffs::View::new("rogue_2").with_package(pkg).with_band(band).selected_at("recruit")
-        .filter(|buff| buff.key == "direct_upgrade")
-    {
-        let rarity = integer(&buff, "rarity");
-        let count = integer(&buff, "count").max(0) as usize;
-        let professions = some_or!(buff.text("profession"), continue);
+    let operations = View::new("rogue_2").with_package(pkg).with_band(band).selected(Phase::Recruit);
+    for buff in operations.rows("direct_upgrade") {
+        let rarity = integer(buff, "rarity");
+        let count = integer(buff, "count").max(0) as usize;
+        let professions = some_or!(buff.label_value("profession"), continue);
         for profession in professions.split(',').map(str::trim) {
             let pool = some_or!(pools.get_mut(&(rarity, profession.to_owned())), continue);
             let selected: Vec<_> = (0..count.min(pool.len()))
@@ -124,7 +124,7 @@ pub(super) fn freeze_rogue_2_tactical_upgrades(
                     pool.swap_remove(index)
                 })
                 .collect();
-            if roll_chance(&mut rng, &buff) {
+            if roll_chance(&mut rng, buff.num("pr")) {
                 upgraded.extend(selected);
             }
         }
@@ -159,6 +159,41 @@ pub(super) struct CandidateEffects {
     pub(super) recruit_cost_once_slots: Vec<String>,
 }
 
+/// A candidate receives a quote, not a consumed collectible. The committed
+/// recruit operation marks only the selected once-slots and limited upgrade.
+enum Operation<'a> {
+    Cost { delta: Option<i64>, once: bool },
+    ProfessionUpgrade { target: &'a str },
+    ChanceUpgrade { probability: Option<f64>, has_candidates: bool, limit: Option<i64> },
+}
+
+impl<'a> Operation<'a> {
+    fn read(buff: &'a RelicBuff, upgrading: bool, location: Option<&str>) -> Option<Self> {
+        let delta = buff.num("delta").map(|value| value as i64);
+        Some(match (upgrading, buff.key.as_str()) {
+            (false, "recruit_cost" | "recruit_cost_sub_profession")
+            | (true, "upgrade_cost" | "upgrade_cost_sub_profession") => Self::Cost { delta, once: false },
+            (false, "recruit_cost_zone") | (true, "upgrade_cost_zone") => {
+                let zones = buff.label_value("zone_list")?;
+                if !location.is_some_and(|zone| list_contains(zones, zone)) {
+                    return None;
+                }
+                Self::Cost { delta, once: false }
+            }
+            (false, "recruit_cost_once") => Self::Cost { delta, once: true },
+            (false, "dynamic_update") if buff.num("value").is_some_and(|value| value > 0.0) => {
+                Self::ProfessionUpgrade { target: buff.label_value("key")?.strip_prefix("recruit_upgrade_")? }
+            }
+            (false, "direct_upgrade" | "limited_direct_upgrade") => Self::ChanceUpgrade {
+                probability: buff.num("pr"),
+                has_candidates: buff.num("count").is_some_and(|count| count > 0.0),
+                limit: (buff.key == "limited_direct_upgrade").then(|| integer(buff, "limit")),
+            },
+            _ => return None,
+        })
+    }
+}
+
 pub(super) fn candidate_effects(
     pkg: &Package,
     current: &Value,
@@ -179,7 +214,13 @@ pub(super) fn candidate_effects(
     let rarity = operator.i64("Rarity");
     let rarity_name = rarity.and_then(|value| pkg.enum_name(RARITY_ENUM, value));
     let profession = record_profession(pkg, &operator);
-    let sub_profession = operator.str("SubProfessionId");
+    let target = OperatorTarget {
+        rarity,
+        rarity_name,
+        profession,
+        sub_profession: operator.str("SubProfessionId"),
+    };
+    let definitions = View::new(theme).with_package(pkg);
     let relics = some_or!(current["inventory"]["relic"].as_object(), return CandidateEffects::default());
 
     let mut slots: Vec<_> = relics.iter().collect();
@@ -206,93 +247,62 @@ pub(super) fn candidate_effects(
         if !relic_id.starts_with(theme) {
             continue;
         }
-        let buffs = some_or!(relic_buffs(pkg, theme, relic_id), continue);
-
-        for buff in &buffs {
-            let base_matches = matches_operator(buff, rarity, rarity_name, profession, sub_profession);
-            if !base_matches
-                && !(hope_discount(buff) && alternative_professions.iter().any(|form| {
-                    matches_operator(buff, rarity, rarity_name, form.profession, form.sub_profession.as_deref())
+        for buff in definitions.definition(Phase::Recruit, relic_id).into_buffs() {
+            let discount = hope_discount(&buff);
+            if !target.accepts(&buff)
+                && !(discount && alternative_professions.iter().any(|form| {
+                    OperatorTarget {
+                        profession: form.profession,
+                        sub_profession: form.sub_profession.as_deref(),
+                        ..target
+                    }.accepts(&buff)
                 }))
             {
                 continue;
             }
-
-            if best_profession_only && hope_discount(buff)
-                && (buff.text("profession").is_some() || buff.text("sub_profession").is_some())
-            {
-                let applicable = match (upgrading, buff.key.as_str()) {
-                    (false, "recruit_cost" | "recruit_cost_sub_profession")
-                    | (true, "upgrade_cost" | "upgrade_cost_sub_profession") => true,
-                    (false, "recruit_cost_zone") | (true, "upgrade_cost_zone") => zone_matches(buff, zone_id),
-                    (false, "recruit_cost_once") => !excluded_once_slots.iter().any(|slot| slot == slot_id),
-                    _ => false,
-                };
-                if applicable {
-                    let delta = buff.num("delta").unwrap_or_default() as i64;
-                    let single_use = (buff.key == "recruit_cost_once").then(|| slot_id.clone());
-                    // 同价优先使用常驻减免，不浪费一次性藏品。
-                    if strongest_profession.as_ref().is_none_or(|(best, prior)| {
-                        delta < *best || (delta == *best && prior.is_some() && single_use.is_none())
-                    }) {
-                        strongest_profession = Some((delta, single_use));
+            let Some(op) = Operation::read(&buff, upgrading, zone_id) else { continue };
+            match op {
+                Operation::Cost { delta, once } => {
+                    if once && excluded_once_slots.iter().any(|slot| slot == slot_id) {
+                        continue;
                     }
-                }
-                continue;
-            }
-
-            match buff.key.as_str() {
-                "recruit_cost" if !upgrading => {
-                    add_delta(&mut result.cost_delta, buff.num("delta"));
-                }
-                "upgrade_cost" if upgrading => {
-                    add_delta(&mut result.cost_delta, buff.num("delta"));
-                }
-                "recruit_cost_sub_profession" if !upgrading => {
-                    add_delta(&mut result.cost_delta, buff.num("delta"));
-                }
-                "upgrade_cost_sub_profession" if upgrading => {
-                    add_delta(&mut result.cost_delta, buff.num("delta"));
-                }
-                "recruit_cost_zone" if !upgrading && zone_matches(buff, zone_id) => {
-                    add_delta(&mut result.cost_delta, buff.num("delta"));
-                }
-                "upgrade_cost_zone" if upgrading && zone_matches(buff, zone_id) => {
-                    add_delta(&mut result.cost_delta, buff.num("delta"));
-                }
-                "recruit_cost_once" if !upgrading => {
-                    if !excluded_once_slots.iter().any(|slot| slot == slot_id) {
-                        if let Some(delta) = buff.num("delta") {
-                            add_delta(&mut result.cost_delta, Some(delta));
+                    let Some(delta) = delta else { continue };
+                    let profession_only = buff.label_value("profession").is_some()
+                        || buff.label_value("sub_profession").is_some();
+                    if best_profession_only && discount && profession_only {
+                        let single_use = once.then(|| slot_id.clone());
+                        if strongest_profession.as_ref().is_none_or(|(best, prior)| {
+                            delta < *best || (delta == *best && prior.is_some() && single_use.is_none())
+                        }) {
+                            strongest_profession = Some((delta, single_use));
+                        }
+                    } else {
+                        result.cost_delta = result.cost_delta.saturating_add(delta);
+                        if once {
                             once_slots.insert(slot_id.clone());
                         }
                     }
                 }
-                "dynamic_update" if !upgrading => {
-                    if rarity.is_some_and(|rarity| rarity >= 3)
-                        && dynamic_update_matches(buff, profession)
+                Operation::ProfessionUpgrade { target } => {
+                    if rarity.is_some_and(|r| r >= 3)
+                        && profession.is_some_and(|p| p.eq_ignore_ascii_case(target))
                     {
                         result.direct_upgrade = true;
                     }
                 }
-                "direct_upgrade"
-                    if !upgrading && !result.direct_upgrade && !rogue_2_tactical_band(pkg, theme, relic_id) =>
-                {
-                    if has_candidate_count(buff) && roll_chance(&mut rng, buff) {
+                Operation::ChanceUpgrade { probability, has_candidates, limit } => {
+                    if result.direct_upgrade {
+                        continue;
+                    }
+                    let eligible = match limit {
+                        Some(max_uses) => limited_direct_used < max_uses,
+                        None => !rogue_2_tactical_band(pkg, theme, relic_id),
+                    };
+                    if eligible && has_candidates && roll_chance(&mut rng, probability) {
                         result.direct_upgrade = true;
+                        result.limited_direct_upgrade = limit.is_some();
                     }
                 }
-                "limited_direct_upgrade"
-                    if !upgrading
-                        && !result.direct_upgrade
-                        && limited_direct_used < integer(buff, "limit") =>
-                {
-                    if has_candidate_count(buff) && roll_chance(&mut rng, buff) {
-                        result.direct_upgrade = true;
-                        result.limited_direct_upgrade = true;
-                    }
-                }
-                _ => {}
             }
         }
     }
@@ -305,78 +315,10 @@ pub(super) fn candidate_effects(
     result
 }
 
-fn matches_operator(
-    buff: &RelicBuff,
-    rarity: Option<i64>,
-    rarity_name: Option<&str>,
-    profession: Option<&str>,
-    sub_profession: Option<&str>,
-) -> bool {
-    if let Some(values) = buff.text("rarity") {
-        let matches = values.split(',').map(str::trim).any(|value| {
-            value
-                .parse::<i64>()
-                .ok()
-                .is_some_and(|value| Some(value) == rarity)
-                || rarity_name.is_some_and(|name| name == value)
-        });
-        if !matches {
-            return false;
-        }
-    } else if let Some(value) = buff.num("rarity") {
-        if rarity != Some(value as i64 - 1) {
-            return false;
-        }
-    }
-
-    if let Some(values) = buff.text("profession") {
-        if !profession.is_some_and(|name| contains_value(&values, name)) {
-            return false;
-        }
-    }
-    if let Some(values) = buff.text("sub_profession") {
-        if !sub_profession.is_some_and(|name| contains_value(&values, name)) {
-            return false;
-        }
-    }
-
-    true
-}
-
-fn contains_value(values: &str, expected: &str) -> bool {
-    values
-        .split(',')
-        .map(str::trim)
-        .any(|value| value.eq_ignore_ascii_case(expected))
-}
-
-fn zone_matches(buff: &RelicBuff, zone_id: Option<&str>) -> bool {
-    let zones = some_or!(buff.text("zone_list"), return false);
-    zone_id.is_some_and(|zone| contains_value(&zones, zone))
-}
-
-fn dynamic_update_matches(buff: &RelicBuff, profession: Option<&str>) -> bool {
-    let key = some_or!(buff.text("key"), return false);
-    let target = some_or!(key.strip_prefix("recruit_upgrade_"), return false);
-    buff.num("value").is_some_and(|value| value > 0.0)
-        && profession.is_some_and(|name| name.eq_ignore_ascii_case(target))
-}
-
-fn has_candidate_count(buff: &RelicBuff) -> bool {
-    buff.num("count").is_some_and(|count| count > 0.0)
-}
-
-fn roll_chance(rng: &mut SeededRng, buff: &RelicBuff) -> bool {
-    let probability = some_or!(buff.num("pr"), return false);
-    rng_chance(rng, probability.clamp(0.0, 1.0))
+fn roll_chance(rng: &mut SeededRng, probability: Option<f64>) -> bool {
+    probability.is_some_and(|p| rng_chance(rng, p.clamp(0.0, 1.0)))
 }
 
 fn integer(buff: &RelicBuff, key: &str) -> i64 {
     buff.num(key).unwrap_or_default() as i64
-}
-
-fn add_delta(total: &mut i64, delta: Option<f64>) {
-    if let Some(delta) = delta {
-        *total = total.saturating_add(delta as i64);
-    }
 }

@@ -434,8 +434,8 @@ pub(in crate::rlv2) fn battle(
     }
     lose_hp(state, loss);
     max(state, "maxBattleHpLost", loss)?;
-    count(state, "healing", outcome.rogue_2_healing);
-    count(state, DRIFTER, outcome.rogue_2_drifter_escapes);
+    count(state, "healing", outcome.rogue_2().map_or(0, |f| f.healing));
+    count(state, DRIFTER, outcome.rogue_2().map_or(0, |f| f.drifter_escapes));
     for id in [
         "enemy_2028_syevil",
         "enemy_2031_syboy",

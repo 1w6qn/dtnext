@@ -298,7 +298,7 @@
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:rogue_2.geneChance"
+            "value": 0.2
           }
         ]
       }
@@ -317,7 +317,7 @@
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:rogue_2.geneGroupChance"
+            "value": 0.25
           }
         ]
       }
@@ -371,7 +371,7 @@
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:rogue_2.driftCacheChance"
+            "value": 0.14
           }
         ]
       }
@@ -480,7 +480,7 @@
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:rogue_3.baseTotemChoices"
+            "value": 2
           }
         ]
       }
@@ -538,6 +538,7 @@
     }
   ],
   "tables": {
+    "battleChests": { "typeWeights": [9, 3, 1], "guaranteedCount": 2 },
     "rogue_6.surprise": {
       "oneIn": 1000,
       "branches": {
@@ -616,7 +617,351 @@
           4,
           35
         ]
-      ]
+      ],
+      "alchemy_rare_tiers": [
+        [
+          3,
+          12
+        ],
+        [
+          4,
+          18
+        ]
+      ],
+      "battle_groups": {
+        "normal": [
+          [
+            [
+              2,
+              false,
+              []
+            ],
+            4
+          ],
+          [
+            [
+              2,
+              true,
+              []
+            ],
+            1
+          ],
+          [
+            [
+              3,
+              false,
+              []
+            ],
+            3
+          ],
+          [
+            [
+              3,
+              false,
+              [
+                2
+              ]
+            ],
+            1
+          ],
+          [
+            [
+              3,
+              true,
+              []
+            ],
+            1
+          ],
+          [
+            [
+              3,
+              true,
+              [
+                2
+              ]
+            ],
+            1
+          ],
+          [
+            [
+              4,
+              false,
+              []
+            ],
+            2
+          ]
+        ],
+        "elite": [
+          [
+            [
+              2,
+              false,
+              [
+                2
+              ]
+            ],
+            1
+          ],
+          [
+            [
+              2,
+              true,
+              [
+                2
+              ]
+            ],
+            1
+          ],
+          [
+            [
+              3,
+              false,
+              [
+                2
+              ]
+            ],
+            2
+          ],
+          [
+            [
+              3,
+              false,
+              [
+                3
+              ]
+            ],
+            1
+          ]
+        ],
+        "boss": [
+          [
+            [
+              1,
+              false,
+              [
+                4,
+                4
+              ]
+            ],
+            1
+          ]
+        ],
+        "story": [
+          [
+            [
+              3,
+              true,
+              []
+            ],
+            1
+          ]
+        ],
+        "duel": [
+          [
+            [
+              2,
+              true,
+              [
+                3
+              ]
+            ],
+            1
+          ]
+        ],
+        "duel_draw": [
+          [
+            [
+              2,
+              false,
+              []
+            ],
+            1
+          ]
+        ]
+      },
+      "battle_fragments": [
+        [
+          "rogue_4_fragment_D_03",
+          2
+        ],
+        [
+          "rogue_4_fragment_D_04",
+          1
+        ],
+        [
+          "rogue_4_fragment_D_05",
+          1
+        ],
+        [
+          "rogue_4_fragment_D_06",
+          2
+        ],
+        [
+          "rogue_4_fragment_D_08",
+          1
+        ],
+        [
+          "rogue_4_fragment_D_10",
+          1
+        ],
+        [
+          "rogue_4_fragment_D_11",
+          9
+        ],
+        [
+          "rogue_4_fragment_D_12",
+          4
+        ],
+        [
+          "rogue_4_fragment_D_14",
+          1
+        ],
+        [
+          "rogue_4_fragment_D_18",
+          2
+        ],
+        [
+          "rogue_4_fragment_D_19",
+          5
+        ],
+        [
+          "rogue_4_fragment_F_01",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_02",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_06",
+          3
+        ],
+        [
+          "rogue_4_fragment_F_09",
+          2
+        ],
+        [
+          "rogue_4_fragment_F_10",
+          2
+        ],
+        [
+          "rogue_4_fragment_F_12",
+          2
+        ],
+        [
+          "rogue_4_fragment_F_13",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_15",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_16",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_18",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_19",
+          2
+        ],
+        [
+          "rogue_4_fragment_F_20",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_23",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_24",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_25",
+          3
+        ],
+        [
+          "rogue_4_fragment_F_27",
+          2
+        ],
+        [
+          "rogue_4_fragment_F_28",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_29",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_30",
+          1
+        ],
+        [
+          "rogue_4_fragment_F_31",
+          1
+        ]
+      ],
+      "battle_relics": {
+        "book_10": 1,
+        "explore_10": 1,
+        "fight_9": 1,
+        "fight_13": 1,
+        "fight_22": 1,
+        "legacy_38_c": 1,
+        "legacy_69": 1,
+        "legacy_134": 1,
+        "legacy_137": 1,
+        "legacy_155": 1,
+        "legacy_178": 1,
+        "res_12": 1,
+        "res_13": 1
+      },
+      "alchemy_relics": {
+        "ordinary": {
+          "fight_18": 1,
+          "legacy_83": 1
+        },
+        "rare": {
+          "explore_4": 1,
+          "fight_26": 1,
+          "hand_1": 1,
+          "hand_2": 1,
+          "hand_4": 1,
+          "hand_6": 1,
+          "hand_7": 1,
+          "legacy_19": 2,
+          "legacy_53": 1,
+          "legacy_55": 1,
+          "legacy_93": 1,
+          "legacy_129": 1,
+          "legacy_136": 1,
+          "legacy_138": 1,
+          "legacy_151": 1,
+          "legacy_154": 1,
+          "legacy_165": 2,
+          "legacy_169": 3,
+          "legacy_170": 1,
+          "legacy_173": 1,
+          "legacy_180": 1,
+          "legacy_186": 1,
+          "legacy_190": 2,
+          "res_6": 1,
+          "res_8": 1
+        },
+        "ssr": {
+          "fight_4": 1,
+          "legacy_26": 1,
+          "legacy_67": 1,
+          "legacy_82": 1,
+          "legacy_85": 1,
+          "legacy_153": 1
+        }
+      },
+      "eligible_prior": 1
     },
     "openingSupport": {
       "offerCount": 3
@@ -7266,6 +7611,33 @@
           "ro6_t_16"
         ]
       }
-    }
+    },
+    "rogue_2.localDifficultyCursePool": [
+      {
+        "id": "rogue_2_relic_curse_1",
+        "weight": 1
+      },
+      {
+        "id": "rogue_2_relic_curse_2",
+        "weight": 1
+      },
+      {
+        "id": "rogue_2_relic_curse_3",
+        "weight": 1
+      },
+      {
+        "id": "rogue_2_relic_curse_4",
+        "weight": 1,
+        "enroll": "rogue_2_enroll_2"
+      },
+      {
+        "id": "rogue_2_relic_curse_5",
+        "weight": 1
+      },
+      {
+        "id": "rogue_2_relic_curse_6",
+        "weight": 1
+      }
+    ]
   }
 }

@@ -1,7 +1,7 @@
 //! Translate the selected package's incremental difficulty descriptions into executable effects.
 //! RuleDesc stacks; the selected row's AddDesc/customized columns do not.
 use super::{
-    buffs::{BuffSet, Stack},
+    buffs::{BuffSet, EffectContract, OperatorTarget, Phase, Stack, Units},
     content::RogueTables,
     RelicBuff,
 };
@@ -19,26 +19,28 @@ pub(super) struct Effects {
     pub(super) indexed: bool,
 }
 
-fn binding(key: &str) -> (&str, &str, &str) {
-    match key {
-        "deploy" => ("battle", "level_char_limit_add", "value"),
-        "enemy.res" => ("battle", "enemy_attribute_add", "magic_resistance"),
-        "sanity" => ("opening", "immediate_reward", "count"),
+fn binding(key: &str) -> EffectContract<'_> {
+    use Phase::*;
+    let (phase, buff, param) = match key {
+        "deploy" => (Battle, "level_char_limit_add", "value"),
+        "enemy.res" => (Battle, "enemy_attribute_add", "magic_resistance"),
+        "sanity" => (Opening, "immediate_reward", "count"),
         "scrap.capacity" | "copper.extra" | "copper.replace" | "start.manuscript"
-        | "start.negative" | "start.reforged" => ("opening", key, "value"),
+        | "start.negative" | "start.reforged" => (Opening, key, "value"),
         "weather.phase" | "era.phase" | "era.rateUp" | "wrath.phase" | "wrath.strong"
         | "exit.blur" | "exit.noScrap" | "camp.resident" | "chaos.increment" | "chaos.deepen"
-        | "ending.enhanced" | "floor.goldLoss" | "sky.more" | "drama.scarlet" => {
-            ("map", key, "value")
-        }
+        | "ending.enhanced" | "floor.goldLoss" | "sky.more" | "drama.scarlet" => (Map, key, "value"),
         "chaos.imperfect" | "dog.exit" | "failure.support" | "failure.supportStop" => {
-            ("settlement", key, "value")
+            (Settlement, key, "value")
         }
-        "copper.redrawSurcharge" => ("copper", key, "value"),
-        "shop.ticketSurcharge" => ("shop", key, "value"),
-        "mutation.combined" => ("mutation", key, "value"),
-        _ => ("battle", key, "value"),
-    }
+        "copper.redrawSurcharge" => (Copper, key, "value"),
+        "shop.ticketSurcharge" => (Shop, key, "value"),
+        "mutation.combined" => (Mutation, key, "value"),
+        _ => (Battle, key, "value"),
+    };
+    // Some native descriptions spell values as integer percentages. Their
+    // original blackboard stays integer; a fractional consumer scales once.
+    EffectContract::new(phase, buff, param, Units::Count, Stack::Sum)
 }
 
 impl Effects {
@@ -47,10 +49,7 @@ impl Effects {
     }
 
     pub(super) fn count(&self, key: &str) -> i64 {
-        let (phase, buff, param) = binding(key);
-        self.rows
-            .amount(phase, buff, param, Stack::Sum)
-            .unwrap_or_default() as i64
+        binding(key).number(&self.rows).unwrap_or_default() as i64
     }
     pub(super) fn enabled(&self, key: &str) -> bool {
         self.count(key) != 0
@@ -59,13 +58,7 @@ impl Effects {
         self.count(key) as f64 / 100.0
     }
     fn text(&self, phase: &'static str, key: &'static str, param: &str) -> Option<&str> {
-        self.rows.iter(phase, key).find_map(|buff| {
-            buff.entries
-                .iter()
-                .find(|(k, _, _)| k == param)?
-                .2
-                .as_deref()
-        })
+        self.rows.iter(phase, key).find_map(|buff| buff.label_value(param))
     }
     pub(super) fn opening_relic(&self) -> Option<&str> {
         self.text("opening", "init_mode_relic", "id")
@@ -74,24 +67,26 @@ impl Effects {
         self.text("copper", "gild.probability", "level")
     }
     pub(super) fn alternate_boss_since(&self) -> Option<i64> {
-        self.rows
-            .amount("map", "alternate.boss", "since", Stack::First)
-            .map(|t| t as i64)
+        EffectContract::new(Phase::Map, "alternate.boss", "since", Units::Count, Stack::First)
+            .number(&self.rows).map(|t| t as i64)
     }
     pub(super) fn totem_chance(&self) -> f64 {
-        self.rows
-            .amount("totem", "totem.affix", "rate", Stack::First)
-            .unwrap_or_default()
+        EffectContract::new(Phase::Totem, "totem.affix", "rate", Units::Count, Stack::First)
+            .number(&self.rows).unwrap_or_default()
     }
     pub(super) fn recruit_cost(&self, rarity_name: &str, zone: i64, initial: bool) -> i64 {
+        let target = OperatorTarget {
+            rarity: None,
+            rarity_name: Some(rarity_name),
+            profession: None,
+            sub_profession: None,
+        };
         self.rows
-            .iter("recruit", "recruit_cost")
+            .iter(Phase::Recruit.name(), "recruit_cost")
             .filter(|buff| {
-                buff.text("rarity")
-                    .is_some_and(|list| list.split(',').any(|tier| tier == rarity_name))
-                    && buff
-                        .num("min_zone")
-                        .is_none_or(|min| !initial && zone >= min as i64)
+                buff.label_value("rarity").is_some()
+                    && target.accepts(buff)
+                    && buff.num("min_zone").is_none_or(|min| !initial && zone >= min as i64)
             })
             .filter_map(|buff| buff.num("delta"))
             .map(|n| n as i64)
@@ -104,7 +99,7 @@ impl Effects {
         if let Some(min) = min_zone {
             buff.entries.push(("min_zone".into(), Some(min), None));
         }
-        self.rows.push("recruit", buff);
+        self.rows.push(Phase::Recruit.name(), buff);
     }
     fn add(&mut self, key: &str, value: i64) {
         // The source text specifies rarity and, for some rows, a floor or non-initial restriction.
@@ -121,13 +116,13 @@ impl Effects {
             self.add_recruit(rarity, min_zone, value);
             return;
         }
-        let (phase, native, param) = binding(key);
-        let mut buff = RelicBuff::scalar(native, param, value as f64);
+        let spec = binding(key);
+        let mut buff = RelicBuff::scalar(spec.key, spec.param, spec.encode(value));
         if key == "sanity" {
             buff.entries
                 .push(("id".into(), None, Some("rogue_2_san".into())));
         }
-        self.rows.push(phase, buff);
+        self.rows.push(spec.phase.name(), buff);
     }
     fn read(&mut self, text: &str, key: &'static str, before: &str, after: &str) {
         if let Some(n) = number_after(text, before, after) {
@@ -662,7 +657,7 @@ fn parse_tables(runes: &Value, curses: &Value) -> RuleResult<LocalTables> {
     }
     let curses: Vec<CurseSlot> = serde_json::from_value(curses.clone()).map_err(|e| {
         RuleError::internal(format!(
-            "data/drop.json 的 rogue_2.localDifficultyCursePool 无效：{e}"
+            "data/rlv2.json 的 rogue_2.localDifficultyCursePool 无效：{e}"
         ))
     })?;
     let mut ids = std::collections::HashSet::new();
@@ -685,7 +680,7 @@ fn local_tables() -> RuleResult<&'static LocalTables> {
         .get_or_init(|| {
             parse_tables(
                 super::catalog::table("localDifficultyRunes"),
-                dtnext_rules_core::drop_catalog::rlv2_table("rogue_2.localDifficultyCursePool")?,
+                super::catalog::try_table("rogue_2.localDifficultyCursePool")?,
             )
         })
         .as_ref()

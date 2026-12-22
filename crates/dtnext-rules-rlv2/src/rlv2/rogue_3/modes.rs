@@ -261,24 +261,22 @@ pub(in crate::rlv2) fn finish_opening(
     mut current: Value,
     event: Value,
 ) -> RuleResult<Vec<Value>> {
-    state.try_update(|candidate| {
-        let pushes = if event["type"] == "GAME_INIT_TEAM" {
-            let character = crate::ext::ext_get(candidate, INTERVIEW_CHAR)
-                .or_internal("缺少待加入的访谈对象")?;
-            current["troop"]["chars"]["1"] = character;
-            ext_remove(candidate, INTERVIEW_CHAR)?;
-            Vec::new()
-        } else {
-            let mut player = current["player"].take();
-            let pushes = super::super::opening::grant_mode_relics(
-                candidate, pkg, now, THEME, &mut current, &mut player, &event,
-            )?;
-            current["player"] = player;
-            pushes
-        };
-        candidate.set_value(&["rlv2", "current"], current)?;
-        Ok(pushes)
-    })
+    let pushes = if event["type"] == "GAME_INIT_TEAM" {
+        let character = crate::ext::ext_get(state, INTERVIEW_CHAR)
+            .or_internal("缺少待加入的访谈对象")?;
+        current["troop"]["chars"]["1"] = character;
+        ext_remove(state, INTERVIEW_CHAR)?;
+        Vec::new()
+    } else {
+        let mut player = current["player"].take();
+        let pushes = super::super::opening::grant_mode_relics(
+            state, pkg, now, THEME, &mut current, &mut player, &event,
+        )?;
+        current["player"] = player;
+        pushes
+    };
+    state.set_value(&["rlv2", "current"], current)?;
+    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn boss_stage(current: &Value, entropy: u64) -> Option<&'static str> {

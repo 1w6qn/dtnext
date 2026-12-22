@@ -168,13 +168,10 @@ pub(in crate::rlv2) fn check_entry(
 }
 
 pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> RuleResult {
-    state.try_update(|candidate| {
-        if let Some(legacy) = crate::ext::ext_get(candidate, OPENING_LEGACY) {
-            candidate.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
-        }
-        crate::rlv2::settle::clear_current(candidate)?;
-        Ok(())
-    })
+    if let Some(legacy) = crate::ext::ext_get(state, OPENING_LEGACY) {
+        state.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
+    }
+    crate::rlv2::settle::clear_current(state)
 }
 
 pub(in crate::rlv2) use practitioner_character as monthly_character;
@@ -411,62 +408,41 @@ pub(in crate::rlv2) fn choose_band(
     now: i64,
     select: &str,
 ) -> RuleResult<Vec<Value>> {
+    use crate::rlv2::{
+        buffs::{OpeningEffect, Phase, View},
+        runtime::{opening::BandPlan, profile::Topic},
+    };
     let mut current = state.get(&["rlv2", "current"]).ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
-    let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
-    let index = some_or!(pending.iter().position(|event| event["type"] == "GAME_INIT_RELIC"), return Ok(Vec::new()));
-    if index != 0 {
-        return Err(out_of_order());
-    }
-    let Some(id) = crate::rlv2::opening::resolve_initial_relic(&pending[index], select)
-        .and_then(|(_, relic)| relic["id"].as_str())
-        .filter(|id| !id.is_empty())
-    else {
+    let Some(BandPlan { pending, item: id, .. }) = BandPlan::select(&player, Topic::Rogue6, select)? else {
         return Ok(Vec::new());
     };
-    let id = id.to_owned();
-    pending.remove(index);
-
-    let mut candidate = state.fork();
+    pending.install(&mut player);
     add_inventory_relic(&mut current, &id, now);
-    training_effects::apply_band(&mut candidate, pkg, THEME, &id, &mut current["troop"])?;
-    let mut pushes = scrap::apply_band(&mut candidate, pkg, &mut current, &id, now)?;
+    training_effects::apply_band(state, pkg, THEME, &id, &mut current["troop"])?;
+    let effects = View::new(THEME).with_package(pkg).with_band(&id).selected(Phase::Opening);
+    let mut pushes = scrap::apply_band(state, pkg, &mut current, &effects, now)?;
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_band(&id).selected_at("opening") {
-        match buff.key.as_str() {
-            "level_limitation_up" => {
-                add_property_i64(&mut player, "maxLevel", buff.num("up").unwrap_or(0.) as i64);
+    for effect in effects.opening() {
+        match effect {
+            OpeningEffect::LevelLimitUp { delta } => add_property_i64(&mut player, "maxLevel", delta),
+            OpeningEffect::ItemCover { id: "rogue_6_hp", count } => {
+                player["property"]["hp"] = json!({"current":count,"max":count});
             }
-            "item_cover_set" if buff.text("id").as_deref() == Some("rogue_6_hp") => {
-                let hp = buff.num("count").unwrap_or(1.) as i64;
-                player["property"]["hp"] = json!({"current":hp,"max":hp});
-            }
-            "immediate_reward" => {
-                let (Some(reward), Some(amount)) = (buff.text("id"), buff.num("count")) else {
-                    continue;
-                };
+            OpeningEffect::ImmediateReward { id: reward, count }
                 if reward != "rogue_6_max_weight"
                     && !reward.starts_with("pool_scrap_")
-                    && scrap::kind(pkg, &reward).is_none()
-                {
-                    pushes.extend(rogue_6_relics::grant_effect(
-                        &mut candidate,
-                        pkg,
-                        &detail,
-                        &mut current,
-                        &mut player,
-                        &reward,
-                        amount as i64,
-                        now,
-                        &format!("band|{id}|{reward}"),
-                    )?);
-                }
+                    && scrap::kind(pkg, reward).is_none() =>
+            {
+                pushes.extend(rogue_6_relics::grant_effect(
+                    state, pkg, &detail, &mut current, &mut player, reward, count, now,
+                    &format!("band|{id}|{reward}"),
+                )?);
             }
             _ => {}
         }
     }
-    save(&mut candidate, &mut current, player, false)?;
-    *state = candidate;
+    save(state, &mut current, player, false)?;
     Ok(pushes)
 }
 
@@ -475,8 +451,7 @@ pub(in crate::rlv2) fn finish_event(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let mut candidate = state.fork();
-    let mut current = candidate
+    let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
@@ -489,14 +464,14 @@ pub(in crate::rlv2) fn finish_event(
     let pushes = match kind {
         "GAME_INIT_TEAM" => {
             let character =
-                crate::ext::ext_get(&mut candidate, PRACTITIONER).ok_or_else(out_of_order)?;
+                crate::ext::ext_get(state, PRACTITIONER).ok_or_else(out_of_order)?;
             current["troop"]["chars"]["1"] = character;
-            crate::ext::ext_remove(&mut candidate, PRACTITIONER)?;
+            crate::ext::ext_remove(state, PRACTITIONER)?;
             player["pending"]
                 .as_array_mut()
                 .expect("validated opening pending")
                 .remove(0);
-            save(&mut candidate, &mut current, player, false)?;
+            save(state, &mut current, player, false)?;
             Vec::new()
         }
         "GAME_INIT_MODE_RELIC" | "GAME_INIT_GIFT" => {
@@ -533,7 +508,7 @@ pub(in crate::rlv2) fn finish_event(
                     }
                 }
                 pushes.extend(RunRewards::new(pkg, THEME, &detail, now)
-                    .item(&mut candidate, &mut player, &mut current, item)?);
+                    .item(state, &mut player, &mut current, item)?);
                 if failure_recording
                     && !rogue_6_relics::instances(&current).any(|(_, relic)| {
                         relic["id"].as_str() == Some(FAILURE_RECORDING)
@@ -544,15 +519,14 @@ pub(in crate::rlv2) fn finish_event(
                     return Err(RuleError::internal("特勤任务影像未能写入本局藏品栏"));
                 }
             }
-            save(&mut candidate, &mut current, player, false)?;
+            save(state, &mut current, player, false)?;
             pushes
         }
         "GAME_INIT_RECRUIT" | "RECRUIT" if crate::rlv2::recruit::initial_tickets_processed(pending, &current) => {
-            enter_first_floor(&mut candidate, pkg, &mut current, player, now)?
+            enter_first_floor(state, pkg, &mut current, player, now)?
         }
         _ => return Err(out_of_order()),
     };
-    *state = candidate;
     Ok(pushes)
 }
 

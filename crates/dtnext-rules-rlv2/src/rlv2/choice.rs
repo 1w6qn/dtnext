@@ -1,6 +1,8 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
-use super::exploration::{generate_run_zone, node_position_is, refresh_cursor_fog};
+use super::exploration::{advance_zone_flow, node_position_is, refresh_cursor_fog, ZoneFlow};
+use super::economy::{ResourceQuote, SpendKind};
+use super::runtime::pending::{scene_content, BarrierPolicy, PendingQueue};
 use super::*;
 
 const CHOICE_LEAVE: i64 = 1;
@@ -197,6 +199,10 @@ fn choice_deterministic_items(
             return Ok(vec![(candidate, description_get_count(&choice.description))]);
         }
     }
+    if previewed {
+        // The event already chose the random reward during projection.
+        return Ok(rewards);
+    }
     let random_kind = if extra_relic {
         Some("relic")
     } else if choice.description.contains("密文板") || icon == "totem" {
@@ -282,7 +288,23 @@ fn trade_failed(choice: &str, description: &str, now: i64, event: &str) -> RuleR
     Ok(rng_below(&mut rng, 100) >= percent)
 }
 
+#[derive(Clone, Copy)]
+struct DescribedCost<'a> {
+    loss: &'a str,
+    resource: &'a str,
+}
+
+impl<'a> DescribedCost<'a> {
+    fn read(theme: &str, description: &'a str) -> Option<Self> {
+        let (loss, resource) = tagged_loss(description).or_else(|| {
+            (theme == "rogue_2" && description.contains("消耗所有源石锭")).then_some(("所有", "源石锭"))
+        })?;
+        Some(Self { loss, resource })
+    }
+}
+
 fn apply_choice_cost(
+    cost: Option<DescribedCost<'_>>,
     state: &mut PlayerState,
     pkg: &Package,
     theme: &str,
@@ -292,9 +314,7 @@ fn apply_choice_cost(
     now: i64,
     pushes: &mut Vec<Value>,
 ) -> RuleResult {
-    let Some((loss, resource)) = tagged_loss(&choice.description).or_else(|| {
-        (theme == "rogue_2" && choice.description.contains("消耗所有源石锭")).then_some(("所有", "源石锭"))
-    }) else {
+    let Some(DescribedCost { loss, resource }) = cost else {
         return Ok(());
     };
     if choice.description.contains("麻烦") || loss.ends_with('%')
@@ -331,7 +351,7 @@ fn apply_choice_cost(
             return Ok(());
         }
         if resource.contains("行动力") && choice.description.starts_with("消耗") {
-            return debit_module(current, &["gridZone", "stepRemain"], amount.max(1));
+            return pay_choice_resource(player, current, SpendKind::GridSteps, amount.max(1), "模块资源不足");
         }
         if choice.description.contains("零件箱容量") && loss.starts_with('-') {
             pushes.extend(scrap::adjust_limit(current, loss.parse::<i64>().unwrap_or(-1))?);
@@ -368,27 +388,33 @@ fn apply_choice_cost(
             return Ok(());
         }
         if tail.starts_with("票券") {
-            let id = "rogue_5_divinationkit";
-            let balance = current["inventory"]["consumable"][id].i64_or_zero();
-            RuleError::reject_if(balance < amount, "票券不足")?;
-            current["inventory"]["consumable"][id] = json!(balance - amount);
-            return Ok(());
+            return pay_choice_resource(
+                player, current, SpendKind::Consumable("rogue_5_divinationkit".to_owned()), amount, "票券不足",
+            );
         }
         if sky && (tail.starts_with("目标生命值上限") || tail.starts_with("目标生命上限")) {
-            return debit_hp_max(player, amount);
+            return pay_choice_resource(player, current, SpendKind::HpMax { clamp: false }, amount, "目标生命上限不足");
         }
         if sky && tail.starts_with("目标生命值") {
-            debit_hp(player, amount, true)?;
-            run_counter_add(state, &["hpSpent"], amount);
+            let mut quote = ResourceQuote::single(SpendKind::Hp { keep_one: true }, amount)
+                .map_err(|_| RuleError::bad_request("目标生命不足"))?;
+            RuleError::reject_if(
+                player["property"]["hp"]["current"].i64_or_zero().saturating_sub(amount) < 1
+                    || !quote.can_pay_parts(player, current),
+                "目标生命不足",
+            )?;
             if tail.contains("及等量上限") {
-                debit_hp_max(player, amount)?;
+                quote.add(SpendKind::HpMax { clamp: false }, amount)
+                    .map_err(|_| RuleError::bad_request("目标生命上限不足"))?;
             }
+            quote.pay_parts(player, current).map_err(|_| RuleError::bad_request("目标生命上限不足"))?;
+            run_counter_add(state, &["hpSpent"], amount);
             return Ok(());
         }
         if sky && tail.starts_with("护盾") {
             let balance = player["property"]["shield"].i64_or_zero();
             let amount = if loss == "一半" { (balance + 1) / 2 } else { amount };
-            return debit_property(player, "shield", amount);
+            return pay_choice_resource(player, current, SpendKind::Shield, amount, "shield 不足");
         }
     }
     if resource.contains("源石锭") {
@@ -400,7 +426,7 @@ fn apply_choice_cost(
         } else {
             amount
         };
-        debit_property(player, "gold", cost)?;
+        pay_choice_resource(player, current, SpendKind::Gold, cost, "gold 不足")?;
         if theme == "rogue_2" {
             super::rogue_2_commission::gold_spent(player, cost);
         }
@@ -410,14 +436,11 @@ fn apply_choice_cost(
         return Ok(());
     }
     if resource.contains("目标生命值上限") && theme == "rogue_6" {
-        let maximum = player["property"]["hp"]["max"].i64_or_zero();
-        RuleError::reject_if(amount <= 0 || maximum <= amount, "目标生命上限不足")?;
-        add_hp(player, "max", -amount);
-        clamp_hp_current(player);
-        return Ok(());
+        RuleError::reject_if(amount <= 0, "目标生命上限不足")?;
+        return pay_choice_resource(player, current, SpendKind::HpMax { clamp: true }, amount, "目标生命上限不足");
     }
     if resource.contains("目标生命上限") || resource.contains("目标生命值上限") {
-        return debit_hp_max(player, amount.max(1));
+        return pay_choice_resource(player, current, SpendKind::HpMax { clamp: false }, amount.max(1), "目标生命上限不足");
     }
     if resource.contains("目标生命") {
         let current_hp = player["property"]["hp"]["current"].i64_or_zero();
@@ -426,7 +449,9 @@ fn apply_choice_cost(
         } else {
             amount
         };
-        debit_hp(player, cost, theme == "rogue_1" || choice.description.contains("至少保留"))?;
+        let keep_one = theme == "rogue_1" || choice.description.contains("至少保留");
+        RuleError::reject_if(current_hp.saturating_sub(cost) < i64::from(keep_one), "目标生命不足")?;
+        pay_choice_resource(player, current, SpendKind::Hp { keep_one }, cost, "目标生命不足")?;
         if theme == "rogue_5" {
             run_counter_add(state, &["hpSpent"], cost);
         }
@@ -438,14 +463,15 @@ fn apply_choice_cost(
         } else {
             amount
         };
-        debit_population(player, amount, resource.contains("及等量上限"))?;
+        let reduce_max = resource.contains("及等量上限");
+        pay_choice_resource(player, current, SpendKind::Hope { reduce_max }, amount, "希望不足")?;
         if theme == "rogue_1" {
             run_counter_add(state, &["hopeSpent"], amount);
         }
         return Ok(());
     }
     if resource.contains("掷骰次数") {
-        debit_module(current, &["dice", "count"], amount.max(1))?;
+        pay_choice_resource(player, current, SpendKind::Reroll, amount.max(1), "模块资源不足")?;
         if theme == "rogue_2" {
             super::rogue_2_combat::on_spend_dice(pkg, current, amount.max(1));
         }
@@ -453,11 +479,13 @@ fn apply_choice_cost(
         return Ok(());
     }
     if resource.contains("灯火") {
-        return debit_module(current, &["san", "sanity"], amount);
+        return pay_choice_resource(player, current, SpendKind::Sanity, amount, "模块资源不足");
     }
     if resource.contains("抗干扰指数") {
         let value = current["module"]["vision"]["value"].i64_or_zero();
-        RuleError::reject_if(value < amount, "抗干扰指数不足")?;
+        let quote = ResourceQuote::single(SpendKind::Vision, amount)
+            .map_err(|_| RuleError::bad_request("抗干扰指数不足"))?;
+        RuleError::reject_if(!quote.can_pay_parts(player, current), "抗干扰指数不足")?;
         if theme == super::rogue_3_story::THEME {
             super::rogue_3_chaos::change_vision(current, pkg, -amount);
             if let Some(module_player) = current.get("player") {
@@ -473,7 +501,7 @@ fn apply_choice_cost(
         return Ok(());
     }
     if resource.contains("护盾") {
-        return debit_property(player, "shield", amount);
+        return pay_choice_resource(player, current, SpendKind::Shield, amount, "shield 不足");
     }
     if resource.contains("构想") || resource.contains("思绪") {
         return consume_fragments(current, amount.max(1));
@@ -484,59 +512,14 @@ fn apply_choice_cost(
     Err(RuleError::bad_request("该选项包含尚未支持的资源消耗"))
 }
 
-fn debit_property(player: &mut Value, field: &str, amount: i64) -> RuleResult {
-    let balance = player
-        .pointer(&format!("/property/{field}"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if amount < 0 || balance < amount {
-        return Err(RuleError::bad_request(format!("{field} 不足")));
-    }
-    if amount > 0 {
-        player["property"][field] = json!(balance - amount);
-    }
-    Ok(())
-}
-
-fn debit_hp(player: &mut Value, amount: i64, keep_one: bool) -> RuleResult {
-    let balance = player["property"]["hp"]["current"].i64_or_zero();
-    RuleError::reject_if(amount < 0 || balance - amount < i64::from(keep_one), "目标生命不足")?;
-    player["property"]["hp"]["current"] = json!(balance - amount);
-    Ok(())
-}
-
-fn debit_hp_max(player: &mut Value, amount: i64) -> RuleResult {
-    let maximum = player["property"]["hp"]["max"].i64_or_zero();
-    let current = player["property"]["hp"]["current"].i64_or_zero();
-    RuleError::reject_if(amount < 0 || maximum <= amount || current > maximum - amount, "目标生命上限不足")?;
-    player["property"]["hp"]["max"] = json!(maximum - amount);
-    Ok(())
-}
-
-fn debit_population(player: &mut Value, amount: i64, reduce_max: bool) -> RuleResult {
-    let cost = player["property"]["population"]["cost"].i64_or_zero();
-    let maximum = player["property"]["population"]["max"].i64_or_zero();
-    RuleError::reject_if(amount < 0 || super::scene::available_hope(player) < amount, "希望不足")?;
-    if reduce_max {
-        player["property"]["population"]["max"] = json!(maximum - amount);
-    } else {
-        player["property"]["population"]["cost"] = json!(cost + amount);
-    }
-    Ok(())
-}
-
-fn debit_module(current: &mut Value, path: &[&str], amount: i64) -> RuleResult {
-    let (last, prefix) = path
-        .split_last().or_bad_request("模块资源路径缺失")?;
-    let target = prefix
-        .iter()
-        .try_fold(&mut current["module"], |value, key| {
-            value.get_mut(*key).or_bad_request("模块资源不足")
-        })?;
-    let balance = target.get(*last).and_then(Value::as_i64).unwrap_or(0);
-    RuleError::reject_if(amount < 0 || balance < amount, "模块资源不足")?;
-    target[*last] = json!(balance - amount);
-    Ok(())
+/// Economy quotes debit the authoritative part; event hooks/counters that
+/// depend on the old balance are kept on the same run candidate.
+fn pay_choice_resource(
+    player: &mut Value, current: &mut Value, kind: SpendKind, amount: i64, message: &str,
+) -> RuleResult {
+    ResourceQuote::single(kind, amount)
+        .and_then(|quote| quote.pay_parts(player, current))
+        .map_err(|_| RuleError::bad_request(message))
 }
 
 fn consume_fragments(current: &mut Value, amount: i64) -> RuleResult {
@@ -586,6 +569,50 @@ fn grant_choice_item(
         "count": item.get("count").cloned().unwrap_or(json!(1)),
     }));
     Ok(pushes)
+}
+
+/// Fixed rewards and the persisted preview have different duplicate rules.
+struct ChoiceGrants {
+    fixed: Vec<(String, i64)>,
+    previewed: Vec<Value>,
+    random_support: bool,
+}
+
+impl ChoiceGrants {
+    fn apply(
+        self,
+        state: &mut PlayerState,
+        pkg: &crate::Context<'_>,
+        theme: &str,
+        detail: &Record<'_>,
+        player: &mut Value,
+        current: &mut Value,
+        now: i64,
+        items: &mut Vec<Value>,
+    ) -> RuleResult<Vec<Value>> {
+        let mut pushes = Vec::new();
+        let mut fixed_ids = Vec::new();
+        let fixed = self.fixed.into_iter()
+            .map(|(id, count)| (json!({"id":id,"type":"ITEM","count":count}), true));
+        let previewed = self.previewed.into_iter()
+            .filter(|reward| reward.field_str("type") == Some("ITEM") || reward.field_i64("type") == Some(1))
+            .map(|reward| (reward, false));
+        for (reward, fixed) in fixed.chain(previewed) {
+            let id = reward.field_str("id");
+            if items.iter().any(|item| item.field_str("id") == id) {
+                continue;
+            }
+            // A difficulty variant can change the granted ID. Still deduplicate
+            // the subsequently applied preview against the original fixed item ID.
+            if fixed && !self.random_support {
+                fixed_ids.push(reward["id"].str_or_empty().to_owned());
+            } else if !fixed && id.is_some_and(|id| fixed_ids.iter().any(|granted| granted == id)) {
+                continue;
+            }
+            pushes.extend(grant_choice_item(state, pkg, theme, detail, player, current, reward, now, items)?);
+        }
+        Ok(pushes)
+    }
 }
 
 pub(super) fn dice_event_content(
@@ -641,23 +668,16 @@ pub(super) fn pinned_scene_content(
     player: &Value,
     scene_id: &str,
 ) -> RuleResult<Value> {
-    let mut choices = Map::new();
-    let mut additional = Map::new();
+    let mut menu = encounter::SceneMenu::default();
     let rows = detail_choices(detail);
     let ids=encounter::scene_choices(detail,scene_id,&rows)?
         .ok_or_else(||RuleError::bad_request(format!("没有为当前场景定义可用菜单：{scene_id}")))?;
     for id in ids {
         let choice = some_or!(rows.iter().find(|choice| choice.id == id), continue);
         let enabled = scene_choice_available(current, player, detail, choice);
-        choices.insert(id.clone(), json!(i64::from(enabled)));
-        additional.insert(id, json!({ "rewards": [] }));
+        menu.insert(id, enabled, Vec::new());
     }
-    let mut scene = json!({
-        "id": scene_id,
-        "choices": choices,
-        "choiceAdditional": additional,
-        "independent": false,
-    });
+    let mut scene = menu.finish(scene_id);
     super::scene::ensure_exit(&mut scene);
     Ok(scene)
 }
@@ -783,9 +803,9 @@ impl LeaveAdvance {
     pub(super) fn apply_transition(self, player: &mut Value, pushes: &mut Vec<Value>) -> bool {
         pushes.extend(self.pushes);
         if self.map_changed {
-            let mut pending = common::pending_events(player);
+            let mut pending = PendingQueue::from_player(player);
             pending.extend(self.events);
-            player["pending"] = Value::Array(pending);
+            pending.install(player);
             player["state"] = json!(self.next_state);
         }
         self.map_changed
@@ -887,7 +907,8 @@ fn advance_after_exit(
     let sky = super::portal::is_sky_zone(current, zone);
     let failed = sky && crate::ext::ext_remove(state, &["rlv2", "run", "sky", "failedBattle"])?;
     if theme == "rogue_5" && !failed && player.pointer("/cursor/position/x").is_some() {
-        let battle = current.pointer("/player/pending/0/type").and_then(Value::as_str) == Some("BATTLE_REWARD");
+        let battle = PendingQueue::view(&current["player"]).first()
+            .is_some_and(|event| event["type"] == "BATTLE_REWARD");
         super::rogue_5_copper::finish_node(pkg, current, player, battle);
     }
     if sky {
@@ -909,11 +930,10 @@ fn advance_after_exit(
         }
         return Ok(unchanged);
     }
-    let Some(CursorNode { zone_key, index, zone, x: cursor_x, node, .. }) = cursor_node(current) else {
+    let Some(CursorNode { index, zone, node, .. }) = cursor_node(current) else {
         return Ok(unchanged);
     };
     let node_type = node["type"].as_i64();
-    let beaten_boss = node_type == Some(4) && node["zone_end"] == true;
     if theme == super::rogue_4_mechanics::THEME {
         if let Some(pushes) = super::rogue_4_rescue::enter_after_node(
             state, pkg, detail, current, player, zone, &index, now,
@@ -924,88 +944,22 @@ fn advance_after_exit(
         }
         unchanged.pushes = super::rogue_4_era::on_node_leave(state, pkg, current, now, zone, &index, true)?;
     }
-    let last_column = current["map"]["zones"][&zone_key]["nodes"].object_values()
-        .filter_map(|node| node["pos"]["x"].as_i64())
-        .max()
-        .unwrap_or(cursor_x);
-    let zone = player["cursor"]["zone"].as_i64().or_internal("离开节点时玩家游标缺少区域编号")?;
-    let mut chased = false;
-    if theme == "rogue_6" {
-        if super::portal::in_grid_portal(state, zone) {
-            return Ok(unchanged);
+    let entry = match advance_zone_flow(state, pkg, theme, current, player, quiet_room)? {
+        ZoneFlow::Stay | ZoneFlow::Returned => return Ok(unchanged),
+        ZoneFlow::Resume(cursor) => {
+            player["cursor"] = cursor;
+            player["state"] = json!("WAIT_MOVE");
+            return Ok(LeaveAdvance { map_changed: true, ..unchanged });
         }
-        chased = super::rogue_6_mechanics::take_hunt_clear(state, zone)?;
-        if !quiet_room && !chased && !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
-            return Ok(unchanged);
-        }
-    } else if cursor_x < last_column {
-        return Ok(unchanged);
-    }
-    if super::portal::leave_hidden(state, pkg, current, player, zone)? {
-        return Ok(unchanged);
-    }
-    let is_portal_zone = current
-        .get("map")
-        .and_then(|map| map.get("zones"))
-        .and_then(|zones| zones.get(&zone_key))
-        .and_then(|zone| zone.get("id"))
-        .and_then(Value::as_str)
-        .is_some_and(|id| id.starts_with("zone_s_"));
-    if is_portal_zone {
-        if theme == super::rogue_3_story::THEME {
-            run_counter_add(state, &["passedZones"], 1);
-        }
-        let origin = player.field_array("trace")
-            .and_then(|trace| {
-                trace.iter().rev().find_map(|entry| {
-                    let origin_zone = entry.field_i64("zone")?;
-                    let position = entry.get("position")?.as_object()?;
-                    (origin_zone != zone).then(|| (origin_zone, Value::Object(position.clone())))
-                })
-            }).or_bad_request("传送区域缺少返回位置")?;
-        player["cursor"] = json!({ "zone": origin.0, "position": origin.1 });
-        return Ok(LeaveAdvance {
-            map_changed: false,
-            next_state: "WAIT_MOVE",
-            events: Vec::new(),
-            pushes: Vec::new(),
-        });
-    }
-    let recalled = theme == "rogue_6" && (1000..1004).contains(&zone)
-        && super::rogue_6_mechanics::take_recall(state, current)?;
-    let returning_to_rogue_1 = theme == "rogue_1"
-        && current["map"]["zones"][&zone_key]["id"].as_str()
-            .is_some_and(|id| id.starts_with("portal_zone_"));
-    let next_zone = if returning_to_rogue_1 {
-        zone
-    } else if theme == "rogue_1" && (zone >= 6
-        || (zone == 5 && !super::rogue_1_endings::continues(current))) {
-        return Ok(unchanged);
-    } else if theme == super::rogue_4_mechanics::THEME {
-        super::rogue_4_story::next_floor(current, zone)
-    } else if theme == super::rogue_3_story::THEME {
-        let Some(next) = super::rogue_3_story::next_floor(current, zone) else { return Ok(unchanged) };
-        next
-    } else if theme == "rogue_6" && (1000..1006).contains(&zone) {
-        zone - 998 - i64::from(recalled)
-    } else if theme == "rogue_5" {
-        super::rogue_5_mechanics::next_floor(current, zone)
-    } else {
-        zone + 1
+        ZoneFlow::Enter(entry) => entry,
     };
-    let is_grid = theme == "rogue_6";
-    let target = if is_grid { next_zone + 999 } else { next_zone };
-    // A recall/frenzy replacement is a new layout even when it reuses the same zone key.
-    let retained = if recalled || returning_to_rogue_1 { None } else {
-        super::exploration::saved_floor_cursor(current, player, target, is_grid)?
-    };
-    if let Some(cursor) = retained.as_ref().filter(|cursor| cursor["position"].is_object()) {
-        player["cursor"] = cursor.clone();
-        player["state"] = json!("WAIT_MOVE");
-        return Ok(LeaveAdvance { map_changed: true, ..unchanged });
-    }
+    let zone = player["cursor"].field_i64("zone").or_internal("离开节点时玩家游标缺少区域编号")?;
+    let next_zone = entry.next_zone;
+    let recalled = entry.recalled;
+    let chased = entry.chased;
+    let returning_to_rogue_1 = entry.returning_to_rogue_1;
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
-    if is_grid {
+    if entry.is_grid() {
         let remain = current["module"]["gridZone"]["stepRemain"].i64_or_zero().max(0);
         let unlocked = super::development::run_unlocked(state);
         if !chased && matches!(node_type, Some(8_388_608 | 16_777_216)) {
@@ -1030,7 +984,7 @@ fn advance_after_exit(
         super::rogue_6_relics::triggers::finish_cache(state, current, player)?;
         if !recalled {
             super::rogue_6_relic_archive::record_floor_clear(state, pkg, current, zone);
-            pushes.extend(super::rogue_6_expedition::on_new_floor(state, pkg, current, player, now)?);
+            pushes.extend(super::expedition::on_new_floor(state, pkg, current, player, now)?);
         }
         player["cursor"] = super::rogue_6_mechanics::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased, &mut pushes)?;
         let entered = player["cursor"]["zone"].i64_or_zero();
@@ -1051,33 +1005,27 @@ fn advance_after_exit(
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,pushes,..unchanged});
     }
-    let (mut generated, mut truth) = if retained.is_some() {
-        (json!({"zones":{}}), None)
-    } else if returning_to_rogue_1 {
-        super::exploration::return_to_rogue_1_floor(state, pkg, zone, map_seed)?
-    } else {
-        generate_run_zone(state, pkg, theme, next_zone, map_seed)?
-    };
+    let (mut generated, mut truth) = entry.generate_columns(state, pkg, theme, map_seed)?;
     if theme == super::rogue_4_mechanics::THEME {
-        if retained.is_none() {
+        if !entry.retained {
             super::rogue_4_story::configure_floor(state, pkg, current, next_zone, &mut generated);
             super::rogue_4_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
             super::rogue_4_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
         }
         super::rogue_4_mechanics::on_floor(state, pkg, current, player, next_zone, now)?;
-        super::rogue_6_expedition::prepare_rogue_4_return(state, pkg, current)?;
+        super::expedition::prepare_rogue_4_return(state, pkg, current)?;
         state.save_part("inventory", &current["inventory"])?;
     } else if theme == "rogue_2" {
         super::rogue_2_archive::floor(state, pkg, current, player, zone)?;
         super::rogue_2_combat::cross_floor(state, current, player, zone)?;
-        if retained.is_none() {
+        if !entry.retained {
             super::rogue_2_story::prepare_floor(state, detail, current, &mut generated, next_zone)?;
         }
-    } else if theme == super::rogue_3_story::THEME && retained.is_none() {
+    } else if theme == super::rogue_3_story::THEME && !entry.retained {
         super::rogue_3_story::prepare_floor(state, pkg, detail, current, &mut generated, truth.as_mut(), next_zone, now, map_seed)?;
     }
     if theme == "rogue_5" {
-        if retained.is_none() {
+        if !entry.retained {
             super::rogue_5_mechanics::prepare_floor(current, &mut generated, next_zone);
         }
         super::rogue_5_mechanics::on_new_floor(state, pkg, current, player, next_zone, now)?;
@@ -1085,28 +1033,7 @@ fn advance_after_exit(
         run_counter_add(state, &["enteredZones", &format!("zone_{next_zone}")], 1);
         super::rogue_5_progress::record_month_floor(state, pkg, current, next_zone)?;
     }
-    let mut map = current.get("map").cloned().unwrap_or_else(|| json!({"zones":{}}));
-    if returning_to_rogue_1 {
-        if let Some(nodes) = map["zones"][&zone_key]["nodes"].as_object() {
-            let replacement = &generated["zones"][&zone_key]["nodes"];
-            for (index, node) in nodes {
-                let path = ["rlv2", "current", "map", "zones", &zone_key, "nodes", index];
-                if replacement.get(index).is_none() {
-                    state.remove_value_with_delta(&path)?;
-                } else if let Some(fields) = node.as_object() {
-                    for field in fields.keys().filter(|field| replacement[index].get(*field).is_none()) {
-                        state.remove_value_with_delta(&[
-                            "rlv2", "current", "map", "zones", &zone_key, "nodes", index, field,
-                        ])?;
-                    }
-                }
-            }
-        }
-        crate::ext::ext_remove(state, &["rlv2", "truth", &zone_key])?;
-    }
-    merge_generated_zones(&mut map, &generated);
-    current["map"] = map;
-    player["cursor"] = json!({ "zone": next_zone, "position": null });
+    entry.install_columns(state, current, player, &generated)?;
     if theme == "rogue_2" {
         super::rogue_2_modes::progress(pkg, current, player, "ZONE_ENTER", "", next_zone);
         super::rogue_2_modes::record_month_floor(state, current, pkg, next_zone)?;
@@ -1247,36 +1174,25 @@ pub fn select_choice(
     common::resolve_event(state, pkg, |state| select_choice_inner(state, pkg, now, choice))
 }
 
-// 只检查首个场景之前的事件。错误优先级按类别决定，与它们在队列中的相对位置无关。
-fn check_scene_prerequisites(theme: &str, current: &Value, before: &[Value]) -> RuleResult {
-    if matches!(theme, "rogue_5" | "rogue_6") && before.iter().any(|event| {
-        event["type"] == "USE_STASHED_TICKET"
-            || super::recruit::pending_ticket_index(event).is_some_and(|index| {
-                let ticket = &current["inventory"]["recruit"][index];
-                ticket["from"] == "stash" || ticket["id"] == super::rogue_5_mechanics::BORROW_TICKET
-            })
-    }) {
-        return Err(RuleError::bad_request("请先处理当前招募券"));
+/// The accepted wire event, its original slot, and its already projected
+/// option. Resolutions may choose new continuations but cannot rebuild this menu.
+struct ChoicePlan {
+    event: Value,
+    position: usize,
+    row: ChoiceRow,
+    projected: encounter::ProjectedChoice,
+}
+
+impl ChoicePlan {
+    fn read(
+        theme: &str, current: &Value, player: &Value, detail: &Record<'_>, choice: &str,
+    ) -> RuleResult<Self> {
+        let pending = BarrierPolicy::for_theme(theme).first_scene(current, player)?;
+        let projected = encounter::ProjectedChoice::select(pending.content()?, choice)?;
+        let row = scene::find_choice(detail, choice)
+            .ok_or_else(|| RuleError::bad_request(format!("未知的场景选项：{choice}")))?;
+        Ok(Self { event: pending.event.clone(), position: pending.position, row, projected })
     }
-    if matches!(theme, "rogue_2" | "rogue_3" | "rogue_5" | "rogue_6")
-        && before.iter().any(|event| event["type"] == "EXPEDITION")
-    {
-        return Err(RuleError::bad_request("请先处理先行一步"));
-    }
-    if theme == "rogue_6" && before.iter().any(|event| {
-        event["type"] == "SACRIFICE" && super::rogue_6_relic_exchange::is_relic(event)
-    }) {
-        return Err(RuleError::bad_request("请先处理当前收藏品交换"));
-    }
-    if theme == "rogue_5" && before.iter().any(|event| {
-        matches!(
-            event["type"].as_str(),
-            Some("DRAW_COPPER" | "CHANGE_COPPER" | "GILD_COPPER" | "SACRIFICE")
-        )
-    }) {
-        return Err(RuleError::bad_request("请先处理当前界园事件"));
-    }
-    Ok(())
 }
 
 fn select_choice_inner(
@@ -1303,32 +1219,27 @@ fn select_choice_inner(
     }
     let player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
-    let pending = common::pending_slice(&player);
-    let pos = pending.iter().position(|event| {
-        matches!(
-            event.get("type").and_then(Value::as_str),
-            Some("SCENE") | Some("GAME_INIT_SUPPORT")
-        )
-    }).or_bad_request("当前没有待处理的场景选项")?;
-    check_scene_prerequisites(&theme, &current, &pending[..pos])?;
-    let event = pending[pos].clone();
-    let event_type = event.field_str("type")
-        .unwrap_or_default()
-        .to_string();
-    let event_index = event.field_str("index")
-        .unwrap_or_default()
-        .to_string();
-    // 普通场景把 scene 放在 content.scene；开局支援事件是 content.initSupport.scene。
-    let scene = match event_type.as_str() {
-        "GAME_INIT_SUPPORT" => event
-            .get("content")
-            .and_then(|content| content.get("initSupport"))
-            .and_then(|support| support.get("scene")),
-        _ => event
-            .get("content")
-            .and_then(|content| content.get("scene")),
-    };
-    let scene = scene.or_bad_request("当前场景事件内容缺失")?;
+    let plan = ChoicePlan::read(&theme, &current, &player, &detail, choice)?;
+    apply_choice_plan(plan, state, pkg, now, choice, theme, detail, current, player, pool_config)
+}
+
+fn apply_choice_plan(
+    plan: ChoicePlan,
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    choice: &str,
+    theme: String,
+    detail: Record<'_>,
+    current: Value,
+    player: Value,
+    pool_config: Option<RunPoolConfig>,
+) -> RuleResult<SelectChoiceOutcome> {
+    let ChoicePlan { event, position: pos, row: mut data, projected } = plan;
+    let described_cost = DescribedCost::read(&theme, &data.description);
+    let event_type = event.field_str("type").unwrap_or_default().to_owned();
+    let event_index = event.field_str("index").unwrap_or_default().to_owned();
+    let scene = scene_content(&event).or_bad_request("当前场景事件内容缺失")?;
     let trial_failed = choice == "choice_leave"
         && scene["id"].as_str().is_some_and(super::rogue_5_copper::divine_trial_failure);
     let rogue_1_route = theme == "rogue_1"
@@ -1336,14 +1247,6 @@ fn select_choice_inner(
     let is_incident = event_type == "SCENE"
         && (rogue_1_route
             || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
-    let choices = scene.field_object("choices").or_bad_request("当前场景没有可选选项")?;
-    let Some(value) = choices.get(choice).and_then(Value::as_i64) else {
-        return Err(RuleError::bad_request(format!("场景选项不存在：{choice}")));
-    };
-    RuleError::reject_if(value == 0, "该场景选项当前不可选择")?;
-    let Some(mut data) = scene::find_choice(&detail, choice) else {
-        return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
-    };
     if choice == "choice_ro3_ex3_1" {
         let mut rng = SeededRng::new(seed(now, &theme, &event_index));
         data.next_scene = format!("scene_ro3_ex3_{}", 1 + rng_below(&mut rng, 5));
@@ -1387,8 +1290,11 @@ fn select_choice_inner(
         )? {
             let mut current = current;
             let mut push_messages = Vec::new();
-            apply_choice_cost(state, pkg, &theme, &mut current, &mut next_player, &data, now, &mut push_messages)?;
-            next_player["pending"][pos] = draw;
+            apply_choice_cost(described_cost, state, pkg, &theme, &mut current, &mut next_player, &data, now, &mut push_messages)?;
+            let mut pending = PendingQueue::from_player(&next_player);
+            let replaced = pending.replace_at(pos, draw);
+            debug_assert!(replaced);
+            pending.install(&mut next_player);
             state.save_part("player", next_player)?;
             return Ok(SelectChoiceOutcome { push_messages, ..Default::default() });
         }
@@ -1399,7 +1305,10 @@ fn select_choice_inner(
                 state, pkg, &data.description, all, &event, &data.next_scene,
             )?;
             let mut player = player;
-            player["pending"][pos] = event;
+            let mut pending = PendingQueue::from_player(&player);
+            let replaced = pending.replace_at(pos, event);
+            debug_assert!(replaced);
+            pending.install(&mut player);
             state.save_part("player", player)?;
             if all {
                 super::rogue_5_copper::copper_command(
@@ -1413,22 +1322,21 @@ fn select_choice_inner(
         let mut current = current;
         let mut player = player;
         super::portal::resolve_scene_node(&mut current);
-        let preview = scene["choiceAdditional"][choice]["rewards"][0]["id"].as_str();
+        let preview = projected.first_reward_id();
         let mut change = super::rogue_6_story::resolve(
             state, pkg, &detail, &mut current, &mut player, now, choice, &data.next_scene, &data.item_id, preview,
         )?;
-        let mut pending = common::pending_events(&player);
-        let pos = pending.iter().position(|event| event["index"].as_str() == Some(&event_index))
-            .or_internal("黑流树海场景事件缺失")?;
-        pending.remove(pos);
+        let mut pending = PendingQueue::from_player(&player);
+        pending.position(&event_index).or_internal("黑流树海场景事件缺失")?;
         for event in &mut change.events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::rogue_6_story::filter_options(state, &detail, &current, scene, now);
             }
         }
-        pending.splice(pos..pos, change.events);
+        let spliced = pending.splice(&event_index, change.events);
+        debug_assert!(spliced);
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
-        player["pending"] = json!(pending);
+        pending.install(&mut player);
         let after = super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut change.pushes)?;
         state.save_part("player", player)?;
         state.save_part("inventory", current["inventory"].take())?;
@@ -1545,13 +1453,7 @@ fn select_choice_inner(
     let mut items: Vec<Value> = Vec::new();
     let mut push_messages = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
-    let mut additional_rewards: Vec<Value> = scene
-        .get("choiceAdditional")
-        .and_then(|additional| additional.get(choice))
-        .and_then(|choice_rewards| choice_rewards.get("rewards"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut additional_rewards = projected.into_rewards();
     if theme == super::rogue_4_mechanics::THEME && super::rogue_4_story::handles_reward(choice) {
         additional_rewards.clear();
     }
@@ -1602,7 +1504,7 @@ fn select_choice_inner(
             } else if !grid_entry
                 && !super::rogue_2_story::choice_cost(pkg, &mut current, &mut player, choice)
                 && !super::rogue_4_story::uses_idea(choice) && !(rogue_1_node == 128 && super::rogue_1_battle::drama_id(&current) == 13) {
-                apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages)?;
+                apply_choice_cost(described_cost, state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages)?;
             }
             if theme == "rogue_2" {
                 let before = current["player"]["property"]["hp"]["current"].i64_or_zero();
@@ -1730,28 +1632,11 @@ fn select_choice_inner(
                 deterministic_items.push((pool[pick.min(pool.len() - 1)].clone(), 1));
             }
         }
-        let mut granted_ids = Vec::new();
-        let fixed = deterministic_items.into_iter().map(|(id, count)| {
-            (json!({"id":id,"type":"ITEM","count":count}), true)
-        });
-        let extras = additional_rewards.into_iter()
-            .filter(|reward| reward.field_str("type") == Some("ITEM") || reward.field_i64("type") == Some(1))
-            .map(|reward| (reward, false));
-        for (reward, fixed) in fixed.chain(extras) {
-            let id = reward.field_str("id");
-            if items.iter().any(|item| item.field_str("id") == id) {
-                continue;
-            }
-            // 难度变体替换后还需按原始 ID 排除预览中的重复奖励。
-            if fixed && !random_support {
-                granted_ids.push(reward["id"].str_or_empty().to_owned());
-            } else if !fixed && id.is_some_and(|id| granted_ids.iter().any(|granted| granted == id)) {
-                continue;
-            }
-            push_messages.extend(grant_choice_item(
-                state, pkg, &theme, &detail, &mut player, &mut current, reward, now, &mut items,
-            )?);
-        }
+        push_messages.extend(ChoiceGrants {
+            fixed: deterministic_items,
+            previewed: additional_rewards,
+            random_support,
+        }.apply(state, pkg, &theme, &detail, &mut player, &mut current, now, &mut items)?);
     }
     if rogue_1_route {
         super::rogue_1_endings::update_route(&current, &mut player);
@@ -1853,11 +1738,9 @@ fn select_choice_inner(
         10 if theme == "rogue_6"
             && super::rogue_6_relic_exchange::finish_after_reward(state, pkg, choice) =>
         {
-            if player["pending"].as_array().is_some_and(|pending| {
-                pending
-                    .iter()
-                    .any(|event| event["index"].as_str() != Some(event_index.as_str()))
-            }) {
+            if PendingQueue::view(&player).iter()
+                .any(|event| event.field_str("index") != Some(event_index.as_str()))
+            {
                 next_state = "PENDING";
             }
         }
@@ -2254,18 +2137,15 @@ fn select_choice_inner(
         next_state = "INIT";
     }
     // 发奖可能在 pending 头部插入 RECRUIT（gain_recruit_ticket），按事件 index 精确移除旧场景。
-    let mut pending = common::pending_events(&player);
+    let mut pending = PendingQueue::from_player(&player);
     if let Some(exchange) = relic_exchange {
-        if pending.first().and_then(|event| event["index"].as_str()) != Some(event_index.as_str()) {
+        if pending.front().and_then(|event| event.field_str("index")) != Some(event_index.as_str()) {
             return Err(RuleError::bad_request("请先处理当前事件"));
         }
         // PC 2.7.91 保留场景时才会处理队首的交换待办。
-        pending.insert(0, exchange);
-    } else if let Some(pos) = pending
-        .iter()
-        .position(|event| event.field_str("index") == Some(event_index.as_str()))
-    {
-        pending.remove(pos);
+        pending.prepend(exchange);
+    } else {
+        let _ = pending.consume(&event_index);
     }
     if theme == "rogue_6" {
         for event in &mut events {
@@ -2348,7 +2228,7 @@ fn select_choice_inner(
             if let Some(advance) = advance {
                 map_changed |= advance.map_changed;
                 next_state = advance.next_state;
-                pending = advance.events;
+                pending.extend(advance.events);
                 push_messages.extend(advance.pushes);
             }
         }
@@ -2359,7 +2239,7 @@ fn select_choice_inner(
         next_state = "PENDING";
     }
     player["state"] = json!(next_state);
-    player["pending"] = Value::Array(pending);
+    pending.install(&mut player);
     if theme == "rogue_6" {
         map_changed |= super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut push_messages)?;
     }

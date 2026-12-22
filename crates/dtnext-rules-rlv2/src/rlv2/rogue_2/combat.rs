@@ -151,7 +151,7 @@ pub(in crate::rlv2) fn start_values(
     zone: i64,
     now: i64,
     seq: i64,
-) -> (Value, Value) {
+) -> RuleResult<(Value, Value)> {
     if variation(current, zone, 4) && player["property"]["hp"]["current"].i64_or_zero() > 1
     {
         add_hp(player, "current", -1);
@@ -166,8 +166,8 @@ pub(in crate::rlv2) fn start_values(
     let rolls = (0..count)
         .map(|_| json!(1 + rng_below(&mut rng, face.max(1) as usize)))
         .collect::<Vec<_>>();
-    let boxes = super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, None);
-    (json!(rolls), boxes)
+    let boxes = super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, false)?;
+    Ok((json!(rolls), boxes))
 }
 
 #[derive(Default)]
@@ -197,7 +197,7 @@ pub(in crate::rlv2) fn finish(
     let shield = player["property"]["shield"].i64_or_zero().max(0);
     let hp_max = player["property"]["hp"]["max"].as_i64().unwrap_or(hp);
     let raw_loss = outcome
-        .rogue_6_hp_left
+        .hp_left
         .map_or(0, |left| (hp + shield - left).max(0));
     let loss = raw_loss.saturating_mul(if variation(current, zone, 7) { 2 } else { 1 });
     let shield_loss = loss.min(shield);
@@ -351,7 +351,7 @@ pub(in crate::rlv2) fn update_battle_layers(
             let layer = match buff.key.as_str() {
                 "layer_after_battle_data" => {
                     let gained = outcome.map_or(0, |outcome| match buff.text("suffix").as_deref() {
-                        Some(BATTLE_KILL_COUNTER) => outcome.rogue_2_relic_kills,
+                        Some(BATTLE_KILL_COUNTER) => outcome.rogue_2().map_or(0, |f| f.relic_kills),
                         None => 1,
                         _ => 0,
                     });

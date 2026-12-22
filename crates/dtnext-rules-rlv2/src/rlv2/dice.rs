@@ -1,8 +1,19 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
+use super::economy::{ResourceQuote, SpendKind, TradePlan};
+use super::runtime::{pending::PendingQueue, RunTxn};
 use super::*;
 
 pub fn dice_choice(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    choice: &str,
+) -> RuleResult<Vec<Value>> {
+    RunTxn::apply(state, |candidate| apply_dice_choice(candidate, pkg, now, choice))
+}
+
+fn apply_dice_choice(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
@@ -14,10 +25,10 @@ pub fn dice_choice(
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
-    let pending = common::pending_slice(&player);
+    let mut pending = PendingQueue::from_player(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
-    let mut event = pending.first().filter(|event| event["type"] == "DICE").cloned()
-        .or_bad_request("当前没有待处理的骰子事件")?;
+    let mut event = pending.find_kind("DICE").filter(|(position, _)| *position == 0)
+        .map(|(_, event)| event.clone()).or_bad_request("当前没有待处理的骰子事件")?;
     let event_index = event.field_str("index")
         .unwrap_or_default()
         .to_string();
@@ -68,28 +79,20 @@ pub fn dice_choice(
                 buff["squadBuff"] = Value::Array(squad);
                 current["buff"] = buff;
             }
-            let rewards = old_result.field_array("reward")
-                .cloned()
-                .unwrap_or_default();
-            let mut pushes = Vec::new();
-            for reward in rewards.into_iter().chain(virtue_rewards) {
-                pushes.extend(RunRewards::new(pkg, &theme, &detail, now)
-                    .item(state, &mut player, &mut current, &reward)?);
-            }
+            let mut rewards = old_result.field_array("reward").cloned().unwrap_or_default();
+            rewards.extend(virtue_rewards);
+            let pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
+                &RunRewards::new(pkg, &theme, &detail, now), state, &mut player, &mut current,
+            )?;
             if theme == "rogue_2" {
                 super::rogue_2_commission::resources(&mut player, &current, mission_before);
                 super::rogue_2_progress::note_symbols(state, &current)?;
             }
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
-            let mut pending = common::pending_events(&player);
-            if let Some(pos) = pending.iter().position(|event| {
-                event.field_str("index") == Some(event_index.as_str())
-                    && event.field_str("type") == Some("DICE")
-            }) {
-                pending.remove(pos);
-            }
+            let mut pending = PendingQueue::from_player(&player);
+            let _ = pending.consume_kind(&event_index, "DICE");
             if theme == "rogue_2" {
-                super::rogue_2_combat::finish_treasure_roll(state, &event_index, &old_result, &mut pending)?;
+                super::rogue_2_combat::finish_treasure_roll(state, &event_index, &old_result, pending.events_mut())?;
                 crate::ext::ext_remove(state, &["rlv2", "run", "wish", &event_index])?;
             }
             // 商店只在 DICE LEAVE 时按最终骰点换货。
@@ -121,10 +124,7 @@ pub fn dice_choice(
                             super::shop::offer_rogue_2_refresh_relic(pkg, &detail, &current, &mut rebuilt,
                                 result, now, &refresh_target, pool_config.as_ref());
                         }
-                        if let Some(shop_event) = pending.iter_mut().find(|event| {
-                            event.field_str("index")
-                                == Some(refresh_target.as_str())
-                        }) {
+                        if let Some(shop_event) = pending.event_mut(&refresh_target) {
                             if let Some(shop) = shop_content(shop_event) {
                                 if theme == "rogue_2" {
                                     super::shop::apply_rogue_2_roll(
@@ -149,7 +149,7 @@ pub fn dice_choice(
                 "PENDING"
             };
             player["state"] = json!(next_state);
-            player["pending"] = Value::Array(pending);
+            pending.install(&mut player);
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             state.save_part("player", player)?;
@@ -164,16 +164,11 @@ pub fn dice_choice(
         "REROLL" => {
             let reroll_count = dice.field_i64("rerollCount").unwrap_or(0);
             RuleError::reject_if(reroll_count <= 0, "当前骰子没有可重投次数")?;
-            let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
-            let dice_count = module
-                .get("dice")
-                .and_then(|dice| dice.get("count"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let quote = ResourceQuote::single(SpendKind::Reroll, 1)?;
             let wish = (theme == "rogue_2").then(|| {
                 crate::ext::ext_get(state, &["rlv2", "run", "wish", &event_index])
             }).flatten();
-            RuleError::reject_if(dice_count <= 0, "骰子数量不足，无法重投")?;
+            RuleError::reject_if(!quote.can_pay_parts(&player, &current), "骰子数量不足，无法重投")?;
             let mut history = dice.field_array("_history")
                 .cloned()
                 .unwrap_or_default();
@@ -198,17 +193,20 @@ pub fn dice_choice(
             dice["_history"] = Value::Array(history);
             dice["rerollCount"] = json!((reroll_count - 1).max(0));
             event["content"]["dice"] = dice;
-            let mut pending = pending.to_vec();
-            pending[0] = event;
+            let replaced = if event.field_str("index").is_some() {
+                pending.replace(&event_index, event)
+            } else {
+                pending.replace_at(0, event)
+            };
+            debug_assert!(replaced);
             if wish.is_none() {
                 player["diceRerollUsed"] = json!(true);
             }
             let mission_before = super::rogue_2_commission::resource(&player, &current);
-            module["dice"]["count"] = json!(dice_count - 1);
             super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
+            quote.pay_parts(&mut player, &mut current)?;
             player["state"] = json!("PENDING");
-            player["pending"] = Value::Array(pending);
-            current["module"] = module;
+            pending.install(&mut player);
             if theme == "rogue_2" {
                 super::rogue_2_combat::on_spend_dice(pkg, &mut current, 1);
                 super::rogue_2_commission::resources(&mut player, &current, mission_before);

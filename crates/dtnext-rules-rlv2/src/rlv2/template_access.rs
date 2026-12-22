@@ -7,20 +7,9 @@ fn native_entry(
     state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>,
     args: &CreateGameArgs, now: i64,
 ) -> bool {
-    let mode = args.mode.as_str();
-    match args.theme.as_str() {
-        "rogue_1" => rogue_1_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        "rogue_2" => rogue_2_modes::check_entry(
-            state, pkg, detail, mode, args.predefined_id.as_deref(), args.mode_grade, now,
-        ).is_ok() && rogue_2_progress::check_entry(state, pkg, detail, mode, args.mode_grade, now).is_ok(),
-        "rogue_3" => rogue_3_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        "rogue_4" => rogue_4_progress::check_entry(state, pkg, detail, args, mode, now).is_ok()
-            && rogue_4_mechanics::narrator(pkg, detail, args.predefined_id.as_deref(), mode, now)
-                .is_ok(),
-        "rogue_5" => rogue_5_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        "rogue_6" => rogue_6_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        _ => false,
-    }
+    runtime::profile::Topic::parse(&args.theme).is_some_and(|topic| {
+        topic.profile().opening.template_admits(state, pkg, detail, args, &args.mode, now)
+    })
 }
 
 /// Called only while generating the full template. Each released activity

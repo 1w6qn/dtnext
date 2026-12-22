@@ -185,43 +185,41 @@ pub(in crate::rlv2) fn dispatch(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult {
-    state.try_update(|candidate| {
-        let mut player = current["player"].clone();
-        let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
-        let pending = player["pending"]
-            .as_array_mut().filter(|rows| rows.len() >= 2).or_bad_request("没有待处理的紧急运输")?;
-        if pending[0]["type"] != "EXPEDITION"
-            || pending[0]["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
-            || pending[0]["content"]["expedition"]["_originEventIndex"] != pending[1]["index"]
-            || pending[1]["content"]["scene"]["id"] != "scene_ro2_expedition_enter"
+    let mut player = current["player"].clone();
+    let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
+    let pending = player["pending"]
+        .as_array_mut().filter(|rows| rows.len() >= 2).or_bad_request("没有待处理的紧急运输")?;
+    if pending[0]["type"] != "EXPEDITION"
+        || pending[0]["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
+        || pending[0]["content"]["expedition"]["_originEventIndex"] != pending[1]["index"]
+        || pending[1]["content"]["scene"]["id"] != "scene_ro2_expedition_enter"
+    {
+        return Err(RuleError::bad_request("没有待处理的紧急运输"));
+    }
+    if let Some(id) = choice.filter(|id| !leave && !id.is_empty()) {
+        if current["troop"]["chars"].get(id).is_none()
+            || current["troop"]["expedition"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
         {
-            return Err(RuleError::bad_request("没有待处理的紧急运输"));
+            return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
         }
-        if let Some(id) = choice.filter(|id| !leave && !id.is_empty()) {
-            if current["troop"]["chars"].get(id).is_none()
-                || current["troop"]["expedition"]
-                    .as_array()
-                    .is_some_and(|rows| !rows.is_empty())
-            {
-                return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
-            }
-            let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
-            pending[1]["content"]["scene"] = choice::pinned_scene_content(
-                &detail,
-                &current,
-                &current["player"],
-                "scene_ro2_expedition_1",
-            )?;
-            ext_set_i64(candidate, DISPATCH, zone)?;
-            current["troop"]["expedition"] = json!([id]);
-            current["troop"]["expeditionDetails"][id] = json!(0);
-            candidate.save_part("troop", current["troop"].take())?;
-            run_counter_add(candidate, &["expeditions"], 1);
-        }
-        pending.remove(0);
-        candidate.save_part("player", player)?;
-        Ok(())
-    })
+        let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
+        pending[1]["content"]["scene"] = choice::pinned_scene_content(
+            &detail,
+            &current,
+            &current["player"],
+            "scene_ro2_expedition_1",
+        )?;
+        ext_set_i64(state, DISPATCH, zone)?;
+        current["troop"]["expedition"] = json!([id]);
+        current["troop"]["expeditionDetails"][id] = json!(0);
+        state.save_part("troop", current["troop"].take())?;
+        run_counter_add(state, &["expeditions"], 1);
+    }
+    pending.remove(0);
+    state.save_part("player", player)?;
+    Ok(())
 }
 
 fn mutation(id: &str) -> bool {
@@ -258,8 +256,7 @@ pub(in crate::rlv2) fn confirm_return(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult {
-    let mut candidate = state.fork();
-    let mut current = candidate.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["troop"]["hasExpeditionReturn"] != true {
         return Ok(());
     }
@@ -275,12 +272,12 @@ pub(in crate::rlv2) fn confirm_return(
     let mut player = current["player"].clone();
     let operator = &mut current["troop"]["chars"][id];
     if row["isUpgrade"] == true {
-        if let Some(source) = recruit::upgrade_source(&mut candidate, pkg, operator)
+        if let Some(source) = recruit::upgrade_source(state, pkg, operator)
             .filter(|ch| ch["evolvePhase"] == 2)
         {
             recruit::project_direct_upgrade(&source, operator);
-            run_counter_add(&mut candidate, &["upgradeChar"], 1);
-            run_counter_add(&mut candidate, &["caerulaUpgrades"], 1);
+            run_counter_add(state, &["upgradeChar"], 1);
+            run_counter_add(state, &["caerulaUpgrades"], 1);
             // PRTS《水月与深蓝之树》地区委托：归队进阶计入探索统计，但不推进「传授经验」。
         }
     }
@@ -290,11 +287,11 @@ pub(in crate::rlv2) fn confirm_return(
         }
     }
     for reward in returns["rewards"].array_items() {
-        RunRewards::new(pkg, THEME, &detail, now).item(&mut candidate, &mut player, &mut current, reward)?;
+        RunRewards::new(pkg, THEME, &detail, now).item(state, &mut player, &mut current, reward)?;
     }
     if let Some(details) = current["troop"]["expeditionDetails"].as_object_mut() {
         details.remove(id);
-        candidate.remove_value_with_delta(&[
+        state.remove_value_with_delta(&[
             "rlv2",
             "current",
             "troop",
@@ -305,10 +302,9 @@ pub(in crate::rlv2) fn confirm_return(
     current["troop"]["expedition"] = json!([]);
     current["troop"]["expeditionReturn"] = Value::Null;
     current["troop"]["hasExpeditionReturn"] = json!(false);
-    ext_remove(&mut candidate, DISPATCH)?;
-    candidate.save_part("player", player)?;
-    candidate.save_part("troop", current["troop"].take())?;
-    *state = candidate;
+    ext_remove(state, DISPATCH)?;
+    state.save_part("player", player)?;
+    state.save_part("troop", current["troop"].take())?;
     Ok(())
 }
 

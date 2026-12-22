@@ -8,6 +8,8 @@ use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
 
 mod listed;
+mod graph;
+pub(super) use graph::{NodeCoord, ZoneGraph};
 mod bosses;
 pub(super) use bosses::linked_ending;
 mod rogue_1;
@@ -99,13 +101,109 @@ fn fnv1a(seed: u64, key: &str) -> u64 {
     hash
 }
 
-fn max_zone(theme: &str) -> Option<i64> {
-    match theme {
-        "rogue_1" | "rogue_6" => Some(6),
-        "rogue_2" | "rogue_3" => Some(7),
-        "rogue_4" | "rogue_5" => Some(8),
-        _ => None,
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum MapTopology {
+    DirectedColumns,
+    WalkableGrid,
+}
+
+impl MapTopology {
+    pub(super) fn zone_index(self, floor: i64) -> Option<i64> {
+        match self {
+            Self::DirectedColumns => Some(floor),
+            // Wire region key, not the native zone ID (route VI can use zone_7).
+            Self::WalkableGrid => floor.checked_add(999),
+        }
     }
+}
+
+type DrawOpening = fn(&Record<'_>, u64, &FloorConfig) -> Grid;
+type DrawFloor = fn(&Record<'_>, i64, u64, &FloorConfig) -> RuleResult<Grid>;
+type NextMainFloor = fn(&Value, i64, bool) -> Option<i64>;
+
+enum LayoutDriver {
+    Columns { open: DrawOpening, rest: DrawFloor, truth: bool },
+    Castle,
+    Garden,
+    Grid,
+}
+
+struct MapDriver {
+    topology: MapTopology,
+    max_floor: i64,
+    has_move_load: bool,
+    layout: LayoutDriver,
+    next: NextMainFloor,
+}
+
+static DRIVERS: [MapDriver; 6] = [
+    MapDriver { topology: MapTopology::DirectedColumns, max_floor: 6, has_move_load: false,
+        layout: LayoutDriver::Castle, next: next_castle },
+    MapDriver { topology: MapTopology::DirectedColumns, max_floor: 7, has_move_load: false,
+        layout: LayoutDriver::Columns { open: grid_rogue_2, rest: draw_rogue_2, truth: false }, next: next_linear },
+    MapDriver { topology: MapTopology::DirectedColumns, max_floor: 7, has_move_load: false,
+        layout: LayoutDriver::Columns { open: grid_rogue_3, rest: draw_rogue_3, truth: true }, next: next_sami },
+    MapDriver { topology: MapTopology::DirectedColumns, max_floor: 8, has_move_load: true,
+        layout: LayoutDriver::Columns { open: grid_rogue_4, rest: draw_rogue_4, truth: false }, next: next_sarkaz },
+    MapDriver { topology: MapTopology::DirectedColumns, max_floor: 8, has_move_load: false,
+        layout: LayoutDriver::Garden, next: next_garden },
+    MapDriver { topology: MapTopology::WalkableGrid, max_floor: 6, has_move_load: false,
+        layout: LayoutDriver::Grid, next: next_grid },
+];
+
+fn map_driver(theme: &str) -> Option<&'static MapDriver> {
+    Some(&DRIVERS[super::runtime::profile::Topic::parse(theme)? as usize])
+}
+
+pub(super) fn topology(theme: &str) -> Option<MapTopology> {
+    Some(map_driver(theme)?.topology)
+}
+
+pub(super) fn has_move_load(theme: &str) -> bool {
+    map_driver(theme).is_some_and(|driver| driver.has_move_load)
+}
+
+fn max_zone(theme: &str) -> Option<i64> {
+    Some(map_driver(theme)?.max_floor)
+}
+
+pub(super) fn next_main_floor(theme: &str, current: &Value, zone: i64, recalled: bool, replacing: bool) -> Option<i64> {
+    if replacing { return Some(zone); }
+    (map_driver(theme)?.next)(current, zone, recalled)
+}
+
+fn next_linear(_: &Value, zone: i64, _: bool) -> Option<i64> {
+    zone.checked_add(1)
+}
+fn next_castle(current: &Value, zone: i64, _: bool) -> Option<i64> {
+    (!(zone >= 6 || zone == 5 && !super::rogue_1_endings::continues(current))).then(|| zone + 1)
+}
+fn next_sami(current: &Value, zone: i64, _: bool) -> Option<i64> {
+    super::rogue_3_story::next_floor(current, zone)
+}
+fn next_sarkaz(current: &Value, zone: i64, _: bool) -> Option<i64> {
+    Some(super::rogue_4_story::next_floor(current, zone))
+}
+fn next_garden(current: &Value, zone: i64, _: bool) -> Option<i64> {
+    Some(super::rogue_5_mechanics::next_floor(current, zone))
+}
+fn next_grid(current: &Value, zone: i64, recalled: bool) -> Option<i64> {
+    if (1000..1006).contains(&zone) {
+        Some(zone - 998 - i64::from(recalled))
+    } else {
+        next_linear(current, zone, false)
+    }
+}
+
+fn draw_rogue_2(detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
+    Ok(grid_rogue_2_zone(detail, zone, seed, floor, 0))
+}
+fn draw_rogue_3(detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
+    Ok(grid_rogue_3_zone(detail, zone, seed, floor))
+}
+fn draw_rogue_4(detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
+    grid_rogue_4_zone_inner(detail, zone, seed, floor, false)
+        .or_bad_request("当前原包无法匹配萨卡兹楼层首领")
 }
 
 /// 生成公开地图与可选的迷雾真相，真相只能写入 dnExt。
@@ -123,8 +221,9 @@ pub(crate) fn generate_zone(
     let Some(detail) = pkg.rogue_detail(theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
-    let max_zone = max_zone(theme)
+    let driver = map_driver(theme)
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
+    let max_zone = driver.max_floor;
     if zone > max_zone {
         return Err(RuleError::bad_request(format!(
             "主题 {theme} 只有 {max_zone} 层，请求第 {zone} 层"
@@ -133,18 +232,17 @@ pub(crate) fn generate_zone(
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
     let seed = if zone == 1 { seed } else { fnv1a(seed, &format!("map|zone|{theme}|{zone}")) };
-    let grid = match (theme, zone) {
-        ("rogue_2", 1) => grid_rogue_2(&detail, seed, rules),
-        ("rogue_3", 1) => grid_rogue_3(&detail, seed, rules),
-        ("rogue_4", 1) => grid_rogue_4(&detail, seed, rules),
-        ("rogue_2", _) => grid_rogue_2_zone(&detail, zone, seed, rules, 0),
-        ("rogue_3", _) => grid_rogue_3_zone(&detail, zone, seed, rules),
-        ("rogue_4", _) => grid_rogue_4_zone_inner(&detail, zone, seed, rules, false).or_bad_request("当前原包无法匹配萨卡兹楼层首领")?,
-        ("rogue_5", _) => return Ok((rogue_5::generate(&detail, zone, seed, rules, rogue_5_options)?, None)),
-        _ => return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}"))),
-    };
-    let truth = (theme == "rogue_3").then(|| grid.truth());
-    Ok((grid.into_zone(), truth))
+    match driver.layout {
+        LayoutDriver::Columns { open, rest, truth } => {
+            let grid = if zone == 1 { open(&detail, seed, rules) } else { rest(&detail, zone, seed, rules)? };
+            let truth = truth.then(|| grid.truth());
+            Ok((grid.into_zone(), truth))
+        }
+        LayoutDriver::Garden => Ok((rogue_5::generate(&detail, zone, seed, rules, rogue_5_options)?, None)),
+        LayoutDriver::Castle | LayoutDriver::Grid => {
+            Err(RuleError::bad_request(format!("当前主题 {theme} 需要带对局状态的地图驱动")))
+        }
+    }
 }
 
 pub(crate) fn generate_rogue_2_run_zone(detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>, variations: Vec<String>) -> Value {
@@ -370,10 +468,8 @@ pub(crate) fn apply_stage_pool_config(
     seed: u64,
     config: &RunPoolConfig,
 ) {
-    let zone_key = if theme == "rogue_6" {
-        (999 + zone).to_string()
-    } else {
-        zone.to_string()
+    let Some(zone_key) = topology(theme).and_then(|driver| driver.zone_index(zone)).map(|zone|zone.to_string()) else {
+        return;
     };
     let Some(nodes) = generated
         .get_mut("zones")
@@ -383,38 +479,25 @@ pub(crate) fn apply_stage_pool_config(
     else {
         return;
     };
-    let mut truth_nodes = truth
+    let truth_nodes = truth
         .and_then(|value| value.get_mut("nodes"))
         .and_then(Value::as_object_mut);
-    for (index, node) in nodes.iter_mut() {
-        let public_type = node.field_i64("type").unwrap_or(0);
-        let truth_type = truth_nodes
-            .as_ref()
-            .and_then(|map| map.get(index))
-            .and_then(|value| value.get("type"))
-            .and_then(Value::as_i64)
-            .unwrap_or(public_type);
-        let kind = if truth_type & BATTLE_BOSS != 0 {
-            PoolKind::StageBoss
+    replace_stage_candidates(nodes, truth_nodes, config, seed, |_, truth_type| {
+        let (kind, prefix_kind) = if truth_type & BATTLE_BOSS != 0 {
+            (PoolKind::StageBoss, "b")
         } else if truth_type & BATTLE_ELITE != 0 {
-            PoolKind::StageElite
+            (PoolKind::StageElite, "e")
         } else if truth_type & BATTLE_NORMAL != 0 {
-            PoolKind::StageNormal
+            (PoolKind::StageNormal, "n")
         } else {
-            continue;
+            return None;
         };
-        // 剧情线路指定的首领不能被通用池换成另一结局。
-        let story_boss = matches!(theme, "rogue_5" | "rogue_6")
-            || (theme == "rogue_1" && zone >= 5);
-        if (story_boss && kind == PoolKind::StageBoss) || !config.has_pool(kind) {
-            continue;
+        // Story bosses are bound by route, not a random battle pool.
+        if kind == PoolKind::StageBoss
+            && (matches!(theme, "rogue_5" | "rogue_6") || theme == "rogue_1" && zone >= 5) {
+            return None;
         }
-        let prefix_kind = match kind {
-            PoolKind::StageBoss => "b",
-            PoolKind::StageElite => "e",
-            PoolKind::StageNormal => "n",
-            _ => continue,
-        };
+        if !config.has_pool(kind) { return None; }
         let pool = if theme == "rogue_1" && kind == PoolKind::StageBoss {
             rogue_1::midgame_boss_pool(detail)
         } else if theme == "rogue_5" && matches!(zone, 6 | 7) {
@@ -422,25 +505,38 @@ pub(crate) fn apply_stage_pool_config(
         } else {
             stage_pool(detail, &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)))
         };
-        let Some(stage) = weighted_stage(&pool, config, kind, seed, index) else {
-            node.as_object_mut().map(|object| object.remove("stage"));
-            if let Some(map) = truth_nodes.as_deref_mut() {
-                if let Some(value) = map.get_mut(index) {
-                    value.as_object_mut().map(|object| object.remove("stage"));
-                }
+        Some((kind,std::borrow::Cow::Owned(pool)))
+    });
+}
+
+/// Both generators consume the same slot/seed override. A hidden stage is
+/// never written to the public column map merely because its pool changed.
+fn replace_stage_candidates<'a>(
+    nodes: &mut Map<String,Value>,
+    mut truth_nodes: Option<&mut Map<String,Value>>,
+    config: &RunPoolConfig,
+    seed: u64,
+    mut candidates: impl FnMut(&str,i64) -> Option<(PoolKind,std::borrow::Cow<'a,[String]>)>,
+) {
+    for (index, node) in nodes {
+        let public_kind = node.field_i64("type").unwrap_or(0);
+        let truth_kind = truth_nodes.as_ref().and_then(|nodes| nodes.get(index))
+            .and_then(|value| value.field_i64("type")).unwrap_or(public_kind);
+        let Some((kind,candidates))=candidates(index,truth_kind).filter(|(kind,_)|config.has_pool(*kind)) else {continue;};
+        let stage = weighted_stage(&candidates,config,kind,seed,index);
+        let expose = public_kind & (BATTLE_NORMAL | BATTLE_ELITE | BATTLE_BOSS) != 0;
+        if let Some(map) = node.as_object_mut() {
+            if let Some(stage) = stage.as_ref().filter(|_| expose) {
+                map.insert("stage".into(),json!(stage));
+            } else {
+                map.remove("stage");
             }
-            continue;
-        };
-        if public_type & (BATTLE_NORMAL | BATTLE_ELITE | BATTLE_BOSS) != 0 {
-            node["stage"] = json!(stage.clone());
-        } else if let Some(object) = node.as_object_mut() {
-            object.remove("stage");
         }
-        if let Some(map) = truth_nodes.as_deref_mut() {
-            if let Some(value) = map.get_mut(index) {
-                if let Some(object) = value.as_object_mut() {
-                    object.insert("stage".into(), json!(stage));
-                }
+        if let Some(map) = truth_nodes.as_deref_mut().and_then(|truth| truth.get_mut(index)).and_then(Value::as_object_mut) {
+            if let Some(stage) = stage {
+                map.insert("stage".into(),json!(stage));
+            } else {
+                map.remove("stage");
             }
         }
     }
@@ -504,16 +600,11 @@ impl Node {
             self.next.clear();
         }
         self.next.sort_by_key(|&(tx, ty, _)| (tx, ty));
-        let next = self.next.into_iter().map(|(x, y, key)| {
-            let mut edge = json!({"x":x,"y":y});
-            if key {
-                edge["key"] = json!(true);
-            }
-            edge
-        }).collect::<Vec<_>>();
+        let next = self.next.into_iter().map(|(x, y, key)|
+            NodeCoord::new(x as i64,y as i64).edge(key)).collect::<Vec<_>>();
         let hidden = self.visibility.is_some_and(|value| value != 0);
         let mut node = json!({
-            "index": index, "pos": {"x":x,"y":y}, "next": next,
+            "index": index, "pos": NodeCoord::new(x as i64,y as i64).position(), "next": next,
             "type": if hidden { UNKNOWN } else { self.kind },
         });
         if let Some(stage) = self.stage.filter(|_| !hidden) {
@@ -970,6 +1061,28 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
     }
 }
 
+struct ColumnDraw<'a> {
+    theme: &'static str,
+    detail: &'a Record<'a>,
+    zone: i64,
+    seed: u64,
+    rules: &'a FloorConfig,
+}
+
+impl ColumnDraw<'_> {
+    /// Shared draw → overrides → tail → edges pipeline. Hooks run after the
+    /// original draws, so changing later cells does not change RNG consumption.
+    fn build(self, mut heights: Vec<usize>, tail: &[i64], vertical: Vertical, adjust: impl FnOnce(&mut Grid)) -> Grid {
+        heights.push(tail.len());
+        let mut grid = Grid::new(self.seed,self.zone,heights);
+        fill_mid_columns(&mut grid,self.detail,self.theme,self.zone,self.seed,self.rules);
+        adjust(&mut grid);
+        fill_tail(&mut grid,self.detail,self.theme,self.zone,tail);
+        grid.build_edges(false,vertical,self.rules);
+        grid
+    }
+}
+
 /// 层尾依据抓包。第六层缺少样本，暂按第七层处理。
 fn grid_rogue_2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
     if zone == 6 {
@@ -987,40 +1100,35 @@ fn grid_rogue_2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorCon
     let (columns, max_branch) = (*columns, *max_branch);
     let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch, rules);
     heights.extend((0..bonus_columns).map(|position| 1 + Rng::new(seed, &format!("map|echo|{zone}|{position}")).below(max_branch)));
-    heights.push(tail.len());
-    let mut grid = Grid::new(seed, zone, heights);
-    fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, rules);
-    fill_tail(&mut grid, detail, "rogue_2", zone, tail);
-    grid.build_edges(false, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_2_vertical)), rules);
-    grid
+    ColumnDraw {theme:"rogue_2",detail,zone,seed,rules}.build(
+        heights, tail, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_2_vertical)),
+        |_| {},
+    )
 }
 
 /// 官服抓包中第二层末有两处得偿所愿，第四层末另有一处诡意行商。
 fn grid_rogue_3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let (columns, max_branch, tail) = listed::rules().draw_floor("rogue_3", zone);
     let (columns, max_branch) = (*columns, *max_branch);
-    let mut heights = if zone == 6 {
+    let heights = if zone == 6 {
         vec![1, 2, 2]
     } else {
         zone_heights(seed, "rogue_3", zone, columns - 1, max_branch, rules)
     };
-    heights.push(tail.len());
-    let mut grid = Grid::new(seed, zone, heights);
-    fill_mid_columns(&mut grid, detail, "rogue_3", zone, seed, rules);
-    if zone >= 6 {
-        grid.set_type(0, 0, BATTLE_SHOP);
-        assign_shop_stage(&mut grid, detail, "rogue_3", zone, 0, 0);
-        if zone == 6 {
-            grid.set_type(1, 0, REST);
-            grid.set_type(1, 1, INCIDENT);
-            grid.set_type(2, 1, BATTLE_ELITE);
-            list_assign_battle_stage(&mut grid, detail, "rogue_3", 6, seed, 2, 1);
+    let mut grid = ColumnDraw {theme:"rogue_3",detail,zone,seed,rules}.build(heights, tail, Vertical::From(1), |grid| {
+        if zone >= 6 {
+            grid.set_type(0, 0, BATTLE_SHOP);
+            assign_shop_stage(grid, detail, "rogue_3", zone, 0, 0);
+            if zone == 6 {
+                grid.set_type(1, 0, REST);
+                grid.set_type(1, 1, INCIDENT);
+                grid.set_type(2, 1, BATTLE_ELITE);
+                list_assign_battle_stage(grid, detail, "rogue_3", 6, seed, 2, 1);
+            }
+            grid.set_type(2, 0, BATTLE_NORMAL);
+            list_assign_battle_stage(grid, detail, "rogue_3", 6, seed, 2, 0);
         }
-        grid.set_type(2, 0, BATTLE_NORMAL);
-        list_assign_battle_stage(&mut grid, detail, "rogue_3", 6, seed, 2, 0);
-    }
-    fill_tail(&mut grid, detail, "rogue_3", zone, tail);
-    grid.build_edges(false, Vertical::From(1), rules);
+    });
     grid.mask_rogue_3();
     grid
 }

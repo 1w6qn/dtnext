@@ -3,7 +3,7 @@
 use super::{nodes, theme_data};
 use crate::rlv2::{
     RelicBuff,
-    buffs::{BuffSet, Stack, View},
+    buffs::{BuffSet, EffectContract, HpCondition as When, Phase, Stack, Units, View},
 };
 use dtnext_data::record::strings;
 use dtnext_rules_core::prelude::*;
@@ -68,21 +68,6 @@ pub(in crate::rlv2) enum Effect {
     ExpandedViewpoint,
 }
 
-#[derive(Clone, Copy)]
-enum When {
-    Always,
-    HpAbove(i64),
-    HpAtMost(i64),
-}
-impl When {
-    fn accepts(self, hp: Option<i64>) -> bool {
-        match self {
-            Self::Always => true,
-            Self::HpAbove(n) => hp.is_some_and(|hp| hp > n),
-            Self::HpAtMost(n) => hp.is_some_and(|hp| hp > 0 && hp <= n),
-        }
-    }
-}
 // The selectors are not gameplay effects. Once selected, every effect below is a
 // collectible-style Key/Blackboard record evaluated by the shared BuffSet.
 struct Grant {
@@ -93,37 +78,6 @@ struct Grant {
 }
 #[derive(Default)]
 struct Index(BTreeMap<String, BTreeMap<Effect, Vec<Grant>>>);
-
-#[derive(Clone, Copy)]
-enum Units {
-    Count,
-    Percent,
-    PricePercent,
-}
-#[derive(Clone, Copy)]
-struct Contract {
-    phase: &'static str,
-    key: &'static str,
-    param: &'static str,
-    units: Units,
-    stack: Stack,
-}
-impl Contract {
-    fn encode(self, value: i64) -> f64 {
-        match self.units {
-            Units::Count => value as f64,
-            Units::Percent => value as f64 / 100.0,
-            Units::PricePercent => (value as f64 - 100.0) / 100.0,
-        }
-    }
-    fn decode(self, value: f64) -> i64 {
-        match self.units {
-            Units::Count => value.round() as i64,
-            Units::Percent => (value * 100.0).round() as i64,
-            Units::PricePercent => ((1.0 + value) * 100.0).round() as i64,
-        }
-    }
-}
 
 impl Effect {
     fn display(key: &str) -> Option<Self> {
@@ -148,67 +102,68 @@ impl Effect {
             _ => return None,
         })
     }
-    fn contract(self) -> Contract {
+    fn contract(self) -> EffectContract<'static> {
         use Effect::*;
+        use Phase as At;
         let (phase, key, param) = match self {
-            Attack => ("battle", "char_attribute_mul", "atk"),
-            Defense => ("battle", "char_attribute_mul", "def"),
-            MaxHp => ("battle", "char_attribute_mul", "max_hp"),
-            DeployLimit => ("battle", "level_char_limit_add", "value"),
-            TemporaryHp => ("battle", "level_life_point_add", "value"),
-            CommandExp => ("afterBattle", "up_reward", "up"),
-            GrowthPoints => ("settlement", "up_growth_point", "up"),
+            Attack => (At::Battle, "char_attribute_mul", "atk"),
+            Defense => (At::Battle, "char_attribute_mul", "def"),
+            MaxHp => (At::Battle, "char_attribute_mul", "max_hp"),
+            DeployLimit => (At::Battle, "level_char_limit_add", "value"),
+            TemporaryHp => (At::Battle, "level_life_point_add", "value"),
+            CommandExp => (At::AfterBattle, "up_reward", "up"),
+            GrowthPoints => (At::Settlement, "up_growth_point", "up"),
             OpeningIdeas | OpeningLoad | OpeningDice | OpeningKits | OpeningGold | OpeningHp
             | OpeningKeys | OpeningShield | SquadCapacity | StashLimit | OpeningHope
-            | SeedAtStart => ("opening", "immediate_reward", "count"),
-            ShopSlots => ("shop", "add_shop_slots", "count"),
-            ScoutGold => ("expeditionReturn", "range_reward", "min"),
-            ExpandedViewpoint => ("map", "expand_viewpoint", "value"),
-            PassageMaxHp => ("enterFloor", "zone_into_reward", "count"),
-            MerchantRollPrice => ("shopDice", "shop_discount", "up"),
-            PerfectShield | PerfectHeal => ("afterBattle", "gain_on_perfect", "count"),
-            ThirdFloorVision | FirstFloorAp => ("enterFloor", "zone_into_reward", "count"),
-            MerchantRefresh => ("shop", "allow_merchant_refresh", "count"),
-            SkyRefresh => ("skyShop", "allow_merchant_refresh", "count"),
-            Portal => ("map", "unlock_portal", "value"),
-            Expedition => ("map", "unlock_expedition", "value"),
-            Sacrifice => ("map", "unlock_sacrifice", "value"),
-            Duel => ("map", "unlock_duel", "value"),
-            CampChoices => ("camp", "extra_node_choices", "count"),
-            WindingPaths => ("map", "open_side_paths", "value"),
-            ExpandedMap => ("map", "expand_special_floors", "value"),
-            RestKits | RestHeal => ("enterSafeHouse", "node_into_reward", "count"),
-            EndingInvestment => ("ending", "add_investment", "count"),
-            CoinOptions | TotemOptions => ("battleReward", "extra_reward_choices", "count"),
-            KeepCopper => ("copperDraw", "allow_keep_copper", "value"),
-            ScrapExchange => ("sacrifice", "allow_scrap_exchange", "value"),
-            ExchangeExtra => ("sacrifice", "add_exchange_count", "count"),
-            ReturnScrap => ("expeditionReturn", "allow_extra_scrap", "value"),
-            StashAtRest => ("enterSafeHouse", "allow_stashed_recruit", "value"),
-            SellScrap => ("shop", "allow_sell_scrap", "value"),
-            DiscountEmploy => ("employ", "allow_discount_slot", "value"),
-            LegacyGold => ("cultivate", "immediate_reward", "count"),
-            Rogue4ReturnIdeas => ("expeditionReturn", "immediate_reward", "count"),
-            DriftCache => ("battleReward", "unlock_drift_cache", "value"),
-            SanReroll => ("enterFloor", "allow_sanity_reroll", "count"),
-            WishReroll => ("wish", "allow_wish_reroll", "count"),
-            CommissionExtra => ("commission", "extra_reward_pick", "count"),
+            | SeedAtStart => (At::Opening, "immediate_reward", "count"),
+            ShopSlots => (At::Shop, "add_shop_slots", "count"),
+            ScoutGold => (At::ExpeditionReturn, "range_reward", "min"),
+            ExpandedViewpoint => (At::Map, "expand_viewpoint", "value"),
+            PassageMaxHp => (At::EnterFloor, "zone_into_reward", "count"),
+            MerchantRollPrice => (At::ShopDice, "shop_discount", "up"),
+            PerfectShield | PerfectHeal => (At::AfterBattle, "gain_on_perfect", "count"),
+            ThirdFloorVision | FirstFloorAp => (At::EnterFloor, "zone_into_reward", "count"),
+            MerchantRefresh => (At::Shop, "allow_merchant_refresh", "count"),
+            SkyRefresh => (At::SkyShop, "allow_merchant_refresh", "count"),
+            Portal => (At::Map, "unlock_portal", "value"),
+            Expedition => (At::Map, "unlock_expedition", "value"),
+            Sacrifice => (At::Map, "unlock_sacrifice", "value"),
+            Duel => (At::Map, "unlock_duel", "value"),
+            CampChoices => (At::Camp, "extra_node_choices", "count"),
+            WindingPaths => (At::Map, "open_side_paths", "value"),
+            ExpandedMap => (At::Map, "expand_special_floors", "value"),
+            RestKits | RestHeal => (At::EnterSafeHouse, "node_into_reward", "count"),
+            EndingInvestment => (At::Ending, "add_investment", "count"),
+            CoinOptions | TotemOptions => (At::BattleReward, "extra_reward_choices", "count"),
+            KeepCopper => (At::CopperDraw, "allow_keep_copper", "value"),
+            ScrapExchange => (At::Sacrifice, "allow_scrap_exchange", "value"),
+            ExchangeExtra => (At::Sacrifice, "add_exchange_count", "count"),
+            ReturnScrap => (At::ExpeditionReturn, "allow_extra_scrap", "value"),
+            StashAtRest => (At::EnterSafeHouse, "allow_stashed_recruit", "value"),
+            SellScrap => (At::Shop, "allow_sell_scrap", "value"),
+            DiscountEmploy => (At::Employ, "allow_discount_slot", "value"),
+            LegacyGold => (At::Cultivate, "immediate_reward", "count"),
+            Rogue4ReturnIdeas => (At::ExpeditionReturn, "immediate_reward", "count"),
+            DriftCache => (At::BattleReward, "unlock_drift_cache", "value"),
+            SanReroll => (At::EnterFloor, "allow_sanity_reroll", "count"),
+            WishReroll => (At::Wish, "allow_wish_reroll", "count"),
+            CommissionExtra => (At::Commission, "extra_reward_pick", "count"),
         };
-        Contract {
+        EffectContract::new(
             phase,
             key,
             param,
-            units: match self {
+            match self {
                 Attack | Defense | MaxHp | CommandExp | GrowthPoints => Units::Percent,
                 MerchantRollPrice => Units::PricePercent,
                 _ => Units::Count,
             },
-            stack: match self {
+            match self {
                 MerchantRollPrice => Stack::Min,
                 PerfectHeal | PerfectShield => Stack::Max,
                 _ => Stack::Sum,
             },
-        }
+        )
     }
     fn record(self, pkg: &Package, theme: &str, n: i64) -> Option<RelicBuff> {
         use Effect::*;
@@ -540,7 +495,7 @@ fn emit_grants(
     hp: Option<i64>,
     origins: Origins,
 ) {
-    let phase = effect.contract().phase;
+    let phase = effect.contract().phase.name();
     for (ordinal, grant) in rows.iter().enumerate() {
         if origins.includes(grant.min_grade)
             && grant.when.accepts(hp)
@@ -568,14 +523,37 @@ pub(in crate::rlv2) fn project_phase(
     if game["theme"].as_str() != Some(theme) {
         return;
     }
-    let frozen = View::new(theme).with_unlocked(unlocked);
     let grade = (game["mode"] == "NORMAL")
         .then(|| game["modeGrade"].as_i64())
         .flatten();
+    project_grants(pkg, theme, unlocked, phase, hp, Origins::Both(grade), into);
+}
+
+pub(in crate::rlv2) fn project_paid_phase(
+    pkg: &Package,
+    theme: &str,
+    unlocked: &Value,
+    phase: &str,
+    hp: Option<i64>,
+    into: &mut BuffSet,
+) {
+    project_grants(pkg, theme, Some(unlocked), phase, hp, Origins::Paid, into);
+}
+
+fn project_grants(
+    pkg: &Package,
+    theme: &str,
+    unlocked: Option<&Value>,
+    phase: &str,
+    hp: Option<i64>,
+    origins: Origins,
+    into: &mut BuffSet,
+) {
+    let frozen = View::new(theme).with_unlocked(unlocked);
     if let Some(ops) = index(pkg).0.get(theme) {
         for (&kind, rows) in ops {
             let spec = kind.contract();
-            if spec.phase != phase {
+            if spec.phase.name() != phase {
                 continue;
             }
             if matches!(
@@ -596,9 +574,9 @@ pub(in crate::rlv2) fn project_phase(
                     rows,
                     &frozen,
                     hp,
-                    Origins::Both(grade),
+                    origins,
                 );
-                if let Some(total) = learned.amount(phase, spec.key, spec.param, Stack::Sum) {
+                if let Some(total) = spec.number(&learned) {
                     let owner = format!("growth-group/{theme}/{kind:?}");
                     into.emit_once(
                         phase,
@@ -609,7 +587,7 @@ pub(in crate::rlv2) fn project_phase(
                 }
             } else {
                 // In particular afterBattle/up_reward remains one operation per learned EXP node.
-                emit_grants(into, theme, kind, rows, &frozen, hp, Origins::Both(grade));
+                emit_grants(into, theme, kind, rows, &frozen, hp, origins);
             }
         }
     }
@@ -640,8 +618,7 @@ pub(in crate::rlv2) fn amount(
     hp: Option<i64>,
 ) -> i64 {
     let spec = effect.contract();
-    selected(pkg, theme, unlocked, effect, hp, None)
-        .amount(spec.phase, spec.key, spec.param, spec.stack)
+    spec.number(&selected(pkg, theme, unlocked, effect, hp, None))
         .map(|n| spec.decode(n))
         .unwrap_or(0)
 }
@@ -674,8 +651,7 @@ pub(in crate::rlv2) fn linked(
         return 0;
     };
     let spec = effect.contract();
-    selected(pkg, theme, unlocked, effect, hp, Some(grade))
-        .amount(spec.phase, spec.key, spec.param, spec.stack)
+    spec.number(&selected(pkg, theme, unlocked, effect, hp, Some(grade)))
         .map(|n| spec.decode(n))
         .unwrap_or(0)
 }
@@ -696,7 +672,8 @@ pub(in crate::rlv2) fn scout_gold(
         None,
         Some(game["modeGrade"].as_i64()?),
     );
-    let mut options = buffs.iter("expeditionReturn", "range_reward");
+    let spec = Effect::ScoutGold.contract();
+    let mut options = buffs.iter(spec.phase.name(), spec.key);
     let reward = options.next()?;
     if options.next().is_some() {
         return None;
@@ -717,25 +694,6 @@ pub(in crate::rlv2) fn display_total(
 
 /// In these themes each earned EXP bonus is rounded/applied independently. Keep
 /// the separate up_reward records, rather than pre-summing them into one percent.
-pub(in crate::rlv2) fn display_values(
-    pkg: &Package,
-    theme: &str,
-    unlocked: Option<&Value>,
-    key: &str,
-) -> std::vec::IntoIter<i64> {
-    let Some(effect) = Effect::display(key) else {
-        return Vec::new().into_iter();
-    };
-    let buffs = selected(pkg, theme, unlocked, effect, None, None);
-    let spec = effect.contract();
-    buffs
-        .iter(spec.phase, spec.key)
-        .filter_map(|b| b.num(spec.param))
-        .map(|n| spec.decode(n))
-        .collect::<Vec<_>>()
-        .into_iter()
-}
-
 pub(in crate::rlv2) fn run(
     state: &mut PlayerState,
     pkg: &Package,

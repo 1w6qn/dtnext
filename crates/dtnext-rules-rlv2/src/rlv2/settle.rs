@@ -7,6 +7,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::common::{self, default_ending, mode_id};
+use super::runtime::{RunTxn, pending::PendingQueue, profile::Topic};
+mod policy;
+use policy::{GrowthCurrency, SettlementPolicy};
 
 // DTNext 本地基础计分；难度倍率单独读取当前主题的 Difficulties。
 struct BaseScoring;
@@ -86,7 +89,7 @@ pub fn game_settle(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<GameSettleOutcome> {
-    state.try_update(|state| game_settle_inner(state, pkg, now))
+    RunTxn::apply(state, |state| game_settle_inner(state, pkg, now))
 }
 
 fn game_settle_inner(
@@ -97,10 +100,8 @@ fn game_settle_inner(
         return Err(common::no_run());
     }
     let player = current.get("player").ok_or_else(common::no_run)?;
-    let settle = common::pending_slice(player)
-        .iter()
-        .find(|event| event.field_str("type") == Some("GAME_SETTLE"))
-        .or_bad_request("当前没有待结算的集成战略对局")?;
+    let pending = PendingQueue::from_player(player);
+    let (_, settle) = pending.find_kind("GAME_SETTLE").or_bad_request("当前没有待结算的集成战略对局")?;
     let content = settle.get("content").ok_or_else(invalid)?;
     let success = content.field_i64("success").unwrap_or(0);
     let result = content.get("result").ok_or_else(invalid)?;
@@ -124,45 +125,13 @@ fn game_settle_inner(
         .unwrap_or("NORMAL")
         .to_string();
     let mode_grade = brief.field_i64("modeGrade").unwrap_or(0);
+    let policy = SettlementPolicy::new(&theme, &mode)?;
 
     let outer_before = state
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
-    if theme == "rogue_1" {
-        crate::rlv2::rogue_1::endings::settle(
-            state, pkg, &current, &mut outer, &brief, &record, success == 1,
-        )?;
-        crate::rlv2::rogue_1::opening::sync_modes(pkg, &mut outer, now);
-    }
-    if theme == "rogue_2" && success == 1 {
-        let detail = pkg.rogue_detail(&theme).or_internal("水月与深蓝之树主题缺失")?;
-        crate::rlv2::rogue_2::story::record_clear(state, &detail, &mut outer, &brief, now)?;
-    }
-    if theme == "rogue_6" {
-        crate::rlv2::rogue_6::progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
-    }
-    if theme == "rogue_3" {
-        crate::rlv2::rogue_3::progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
-    }
-    if theme == "rogue_4" {
-        crate::rlv2::rogue_4::progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
-    }
-    if theme == "rogue_6" && mode == "NORMAL" {
-        crate::rlv2::rogue_6::opening::settle_normal_opening(
-            state, pkg, &current, &mut outer, mode_grade, success == 1,
-        )?;
-        if let Some(Value::Object(discovered)) =
-            crate::ext::ext_get(state, &["rlv2", "run", "scrapDiscovered"])
-        {
-            for id in discovered.keys() {
-                outer["collect"]["scrap"][id] = json!({"state":2,"progress":[]});
-            }
-        }
-    }
-    if theme == "rogue_5" && mode == "NORMAL" {
-        crate::rlv2::rogue_5::progress::settle_normal(state, pkg, &mut outer, &brief, success == 1, now)?;
-    }
+    apply_topic_record(state, pkg, policy, &current, &mut outer, &brief, &record, success == 1, mode_grade, now)?;
     let bp_from = outer_get_i64(&outer, "bp", "point");
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
@@ -173,8 +142,7 @@ fn game_settle_inner(
         growth_score_cap,
     )?;
     let score_i64 = score.field_i64("score").unwrap_or(0);
-    let ordinary_rewards = theme != "rogue_5" || mode == "NORMAL";
-    let bp_gain = if ordinary_rewards {
+    let bp_gain = if policy.credits_regular_samples() {
         score["bp"]["cnt"].i64_or_zero()
     } else {
         0
@@ -186,92 +154,19 @@ fn game_settle_inner(
     };
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
-        if matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6") {
+        if policy.reports_applied_sample_count() {
             bp.insert("cnt".into(), json!(bp_to - bp_from));
         }
     }
-    let mut buff_score_after = if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
-        buff_score_before.saturating_add(if mode == "NORMAL" { score_i64 } else { 0 })
-    } else if theme == "rogue_2" && mode != "NORMAL" {
-        buff_score_before
-    } else {
-        advance_buff_score(buff_score_before, score_i64, growth_score_cap)
-    };
-    score["accumulation"] = json!([buff_score_before, buff_score_after]);
-
-    if theme == "rogue_1" && bp_to > bp_from {
-        let ratio = pkg.rogue_root()
-            .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
-            .map(|ratio| ratio as i64)
-            .filter(|ratio| *ratio > 0)
-            .unwrap_or(10);
-        let path = ["rlv2", "progress", &theme, "candleRemainder"];
-        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
-        let candles = remainder.saturating_add(bp_to - bp_from);
-        let available = crate::rlv2::development::remaining_growth_cost(
-            pkg, &theme, outer.pointer("/buff/unlocked"), now,
-        )
-        .saturating_sub(point_owned_before)
-        .max(0);
-        let earned = (candles / ratio).min(available);
-        let after = point_owned_before.saturating_add(earned);
-        crate::ext::ext_set_i64(state, &path, candles % ratio)?;
-        outer["buff"]["pointOwned"] = json!(after);
-        score["gp"] = json!(earned);
-        score["gpChange"] = json!([point_owned_before, after]);
-    }
-
-    if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
-        let growth_left =
-            crate::rlv2::development::remaining_growth_cost(pkg, &theme, outer.pointer("/buff/unlocked"), now);
-        let detail = common::theme_detail(pkg, &theme)?;
-        let ratio = detail.table("GameConst")
-            .and_then(|constants| constants.i64("GpScoreRatio"))
-            .filter(|&ratio| ratio > 0).or_internal("集成战略 GameConst.GpScoreRatio 缺失或无效")?;
-        let path = ["rlv2", "progress", &theme, "operatorRemainder"];
-        let saved = if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4") {
-            buff_score_before.max(0) % ratio
-        } else {
-            crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0)
-        };
-        if theme == "rogue_4" {
-            let cost = outer_get_i64(&outer, "buff", "pointCost");
-            let score_cap = growth_left.saturating_add(cost).saturating_mul(ratio);
-            buff_score_after = buff_score_after.min(score_cap).max(buff_score_before);
-            score["accumulation"] = json!([buff_score_before, buff_score_after]);
-        }
-        let mut available = growth_left.saturating_sub(point_owned_before).max(0);
-        if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
-            // 原表给的是成长点总量，不是累计积分显示上限。
-            let budget = detail.table("DetailConst").and_then(|c| c.i64("OuterBuffTokenSum"))
-                .filter(|&value| value > 0).or_bad_request("当前原包缺少本主题成长点总量")?;
-            let spent = outer_get_i64(&outer, "buff", "pointCost");
-            available = available.min(budget.saturating_sub(spent).saturating_sub(point_owned_before).max(0));
-        }
-        let total = saved.saturating_add(score_i64.max(0));
-        let earned = (total / ratio).min(available);
-        let point_owned = point_owned_before.saturating_add(earned);
-        let remainder = if earned == available {
-            0
-        } else {
-            total % ratio
-        };
-        if theme != "rogue_3" {
-            crate::ext::ext_set_i64(state, &path, remainder)?;
-        }
-        outer["buff"]["pointOwned"] = json!(point_owned);
-        score["gp"] = json!(earned);
-        score["gpChange"] = json!([point_owned_before, point_owned]);
-        if theme == "rogue_6" && success == 1 {
-            let bonus = native_growth::run(state, pkg, "rogue_6", Growth::EndingInvestment);
-            super::trader::credit_bank_bonus(&mut outer, &detail, bonus)?;
-        }
-    }
+    let buff_score_after = apply_growth(
+        state, pkg, policy, &mut outer, &mut score, score_i64,
+        bp_from, bp_to, buff_score_before, point_owned_before, growth_score_cap, success, now,
+    )?;
     let mut final_points = bp_to;
     let mut mission_samples = 0;
     let mut relic_samples = 0;
     let cap = bp_cap.unwrap_or(i64::MAX);
-    if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
+    if policy.tracks_monthly_objectives() {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
         mission_samples = super::monthly::settle_missions(
             state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(bp_to).max(0),
@@ -287,17 +182,16 @@ fn game_settle_inner(
         final_points = final_points.saturating_add(relic_samples);
         super::rogue_2_modes::sync_outer(pkg, &mut outer, now);
     }
-    let supported = matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6");
     let run_mode = if theme == "rogue_1" { current["game"]["mode"].str_or_empty() } else { mode.as_str() };
     let predefined = super::predefined::Predefined {
         state, pkg, current: &current, outer: &mut outer, theme: &theme, now,
     };
     let result = match run_mode {
         "CHALLENGE" => predefined.challenge(&brief, success == 1)?,
-        "MONTH_TEAM" if supported => predefined.month_team(bp_from, cap)?,
+        "MONTH_TEAM" => predefined.month_team(bp_from, cap)?,
         _ => None,
     };
-    if mode == "MONTH_TEAM" && supported {
+    if policy.monthly() {
         final_points = result.as_ref().and_then(|team| team.pointer("/bp/to"))
             .and_then(Value::as_i64).unwrap_or(bp_from);
     }
@@ -326,10 +220,7 @@ fn game_settle_inner(
 
     let mut game = Map::new();
     game.insert("record".into(), record);
-    if ordinary_rewards && !(theme == "rogue_3" && mode != "NORMAL")
-        && !(matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_4" | "rogue_6") && mode == "MONTH_TEAM"
-        || theme == "rogue_4" && mode == "CHALLENGE")
-    {
+    if policy.reports_score() {
         game.insert("score".into(), score);
     }
     if mode == "MONTH_TEAM" {
@@ -358,6 +249,120 @@ fn game_settle_inner(
         relic_samples,
         sp_operator_info,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_topic_record(
+    state: &mut PlayerState, pkg: &crate::Context<'_>, policy: SettlementPolicy<'_>,
+    current: &Value, outer: &mut Value, brief: &Value, record: &Value, success: bool, grade: i64, now: i64,
+) -> RuleResult {
+    match policy.topic {
+        Topic::Rogue1 => {
+            super::rogue_1::endings::settle(state, pkg, current, outer, brief, record, success)?;
+            super::rogue_1::opening::sync_modes(pkg, outer, now);
+        }
+        Topic::Rogue2 if success => {
+            let detail = pkg.rogue_detail(policy.topic.id()).or_internal("水月与深蓝之树主题缺失")?;
+            super::rogue_2::story::record_clear(state, &detail, outer, brief, now)?;
+        }
+        Topic::Rogue3 => super::rogue_3::progress::settle(state, pkg, outer, current, brief, success, now)?,
+        Topic::Rogue4 => super::rogue_4::progress::settle(state, pkg, outer, current, brief, success, now)?,
+        Topic::Rogue5 if policy.normal() => super::rogue_5::progress::settle_normal(state, pkg, outer, brief, success, now)?,
+        Topic::Rogue6 => {
+            super::rogue_6::progress::settle(state, pkg, outer, current, brief, success, now)?;
+            if policy.normal() {
+                super::rogue_6::opening::settle_normal_opening(state, pkg, current, outer, grade, success)?;
+                if let Some(Value::Object(discovered)) = crate::ext::ext_get(state, &["rlv2", "run", "scrapDiscovered"]) {
+                    for id in discovered.keys() {
+                        outer["collect"]["scrap"][id] = json!({"state":2,"progress":[]});
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_growth(
+    state: &mut PlayerState, pkg: &Package, policy: SettlementPolicy<'_>,
+    outer: &mut Value, score: &mut Value, score_i64: i64, bp_from: i64, bp_to: i64,
+    buff_score_before: i64, point_owned_before: i64, growth_score_cap: Option<i64>, success: i64, now: i64,
+) -> RuleResult<i64> {
+    let theme = policy.topic.id();
+    let mut buff_score_after = policy.accumulate(buff_score_before, score_i64, growth_score_cap);
+    score["accumulation"] = json!([buff_score_before, buff_score_after]);
+
+    if policy.growth_currency() == GrowthCurrency::Candles && bp_to > bp_from {
+        let ratio = pkg.rogue_root()
+            .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
+            .map(|ratio| ratio as i64)
+            .filter(|ratio| *ratio > 0)
+            .unwrap_or(10);
+        let path = ["rlv2", "progress", theme, "candleRemainder"];
+        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
+        let candles = remainder.saturating_add(bp_to - bp_from);
+        let available = crate::rlv2::development::remaining_growth_cost(
+            pkg, theme, outer.pointer("/buff/unlocked"), now,
+        )
+        .saturating_sub(point_owned_before)
+        .max(0);
+        let earned = (candles / ratio).min(available);
+        let after = point_owned_before.saturating_add(earned);
+        crate::ext::ext_set_i64(state, &path, candles % ratio)?;
+        outer["buff"]["pointOwned"] = json!(after);
+        score["gp"] = json!(earned);
+        score["gpChange"] = json!([point_owned_before, after]);
+    }
+
+    if policy.growth_currency() == GrowthCurrency::Score {
+        let growth_left =
+            crate::rlv2::development::remaining_growth_cost(pkg, theme, outer.pointer("/buff/unlocked"), now);
+        let detail = common::theme_detail(pkg, theme)?;
+        let ratio = detail.table("GameConst")
+            .and_then(|constants| constants.i64("GpScoreRatio"))
+            .filter(|&ratio| ratio > 0).or_internal("集成战略 GameConst.GpScoreRatio 缺失或无效")?;
+        let path = ["rlv2", "progress", theme, "operatorRemainder"];
+        let saved = if policy.uses_score_remainder() {
+            buff_score_before.max(0) % ratio
+        } else {
+            crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0)
+        };
+        if theme == "rogue_4" {
+            let cost = outer_get_i64(outer, "buff", "pointCost");
+            let score_cap = growth_left.saturating_add(cost).saturating_mul(ratio);
+            buff_score_after = buff_score_after.min(score_cap).max(buff_score_before);
+            score["accumulation"] = json!([buff_score_before, buff_score_after]);
+        }
+        let mut available = growth_left.saturating_sub(point_owned_before).max(0);
+        if policy.normal_score_budget() {
+            // 原表给的是成长点总量，不是累计积分显示上限。
+            let budget = detail.table("DetailConst").and_then(|c| c.i64("OuterBuffTokenSum"))
+                .filter(|&value| value > 0).or_bad_request("当前原包缺少本主题成长点总量")?;
+            let spent = outer_get_i64(outer, "buff", "pointCost");
+            available = available.min(budget.saturating_sub(spent).saturating_sub(point_owned_before).max(0));
+        }
+        let total = saved.saturating_add(score_i64.max(0));
+        let earned = (total / ratio).min(available);
+        let point_owned = point_owned_before.saturating_add(earned);
+        let remainder = if earned == available {
+            0
+        } else {
+            total % ratio
+        };
+        if policy.save_operator_remainder() {
+            crate::ext::ext_set_i64(state, &path, remainder)?;
+        }
+        outer["buff"]["pointOwned"] = json!(point_owned);
+        score["gp"] = json!(earned);
+        score["gpChange"] = json!([point_owned_before, point_owned]);
+        if theme == "rogue_6" && success == 1 {
+            let bonus = native_growth::run(state, pkg, "rogue_6", Growth::EndingInvestment);
+            super::trader::credit_bank_bonus(outer, &detail, bonus)?;
+        }
+    }
+    Ok(buff_score_after)
 }
 
 fn rogue_5_passed_with_sky_return(

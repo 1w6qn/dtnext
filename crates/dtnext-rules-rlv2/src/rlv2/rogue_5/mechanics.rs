@@ -1209,8 +1209,6 @@ pub(in crate::rlv2) fn squad_members(squad: &Value) -> BTreeSet<String> {
 pub struct Rogue5BattleFacts {
     pub(in crate::rlv2) candle_survivors: Vec<String>,
     pub(in crate::rlv2) duel_candle_chars: Vec<String>,
-    pub(in crate::rlv2) duel_result: i64,
-    pub(in crate::rlv2) duel_group: i64,
     pub(in crate::rlv2) body_hp: Option<f64>,
     pub(in crate::rlv2) body_defeated: bool,
     pub(in crate::rlv2) gourd_kills: [i64; 3],
@@ -1269,19 +1267,6 @@ pub(in crate::rlv2) fn battle_report(report: &Value) -> Rogue5BattleFacts {
                         challengers.insert(id.to_owned());
                     }
                     _ => {}
-                }
-            }
-            // 原生擂台的平局也会报告 WIN 和上擂名单，只有结果值 3 是真胜。
-            (Some("DETAILED"), Some(group), Some(value), Some("rlv2_duel_result"), None)
-                if group.parse::<u32>().is_ok() =>
-            {
-                if matches!(value, "1" | "2" | "3") {
-                    let result = value.parse::<i64>().unwrap_or(0);
-                    let group = group.parse::<i64>().unwrap_or(0);
-                    if result > facts.duel_result || (result == facts.duel_result && group < facts.duel_group) {
-                        facts.duel_result = result;
-                        facts.duel_group = group;
-                    }
                 }
             }
             _ => {}

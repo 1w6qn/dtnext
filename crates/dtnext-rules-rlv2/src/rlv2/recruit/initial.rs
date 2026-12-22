@@ -354,11 +354,10 @@ pub fn choose_initial_recruit_set(
     now: i64,
     select: &str,
 ) -> RuleResult {
-    let mut candidate = state.fork();
-    if choose_initial_recruit_set_inner(&mut candidate, pkg, now, select)? {
-        *state = candidate;
-    }
-    Ok(())
+    RunTxn::decide(state,|candidate|{
+        let changed=choose_initial_recruit_set_inner(candidate,pkg,now,select)?;
+        Ok(if changed {Decision::Commit(())} else {Decision::Unchanged(())})
+    })
 }
 
 fn choose_initial_recruit_set_inner(

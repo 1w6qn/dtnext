@@ -29,15 +29,7 @@ pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
 fn observations() -> RuleResult<&'static Observations> {
     static DATA: std::sync::OnceLock<RuleResult<Observations>> = std::sync::OnceLock::new();
     DATA.get_or_init(|| {
-        let mut data = dtnext_rules_core::drop_catalog::rlv2_table("rogue_4.drops")?.as_object().cloned()
-            .ok_or_else(|| RuleError::internal("data/drop.json: rogue_4.drops 不是对象"))?;
-        let shelf = crate::rlv2::catalog::table("rogue_4.observedPools").as_object()
-            .ok_or_else(||RuleError::internal("data/rlv2.json: rogue_4.observedPools 不是对象"))?;
-        for key in ["shop_fragments", "shop_relic_tiers"] {
-            let row=shelf.get(key).ok_or_else(||RuleError::internal(format!("萨卡兹商店缺少 {key}")))?;
-            data.insert(key.into(),row.clone());
-        }
-        let data: Observations = serde_json::from_value(Value::Object(data))
+        let data: Observations = Observations::deserialize(crate::rlv2::catalog::try_table("rogue_4.observedPools")?)
             .map_err(|e| RuleError::internal(format!("萨卡兹商店/掉落目录：{e}")))?;
         let valid = |weights: Vec<usize>| weights.into_iter().try_fold(0usize, usize::checked_add).is_some_and(|n| n > 0);
         RuleError::internal_if(data.eligible_prior == 0

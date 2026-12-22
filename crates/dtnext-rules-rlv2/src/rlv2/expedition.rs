@@ -1,12 +1,13 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
-use super::super::*;
-use super::super::rogue_6_story::{self as story, BEACON, PACT};
+use super::*;
+use super::runtime::RunTxn;
+use super::rogue_6_story::{self as story, BEACON, PACT};
 
 const THEME: &str = "rogue_6";
 const NORMAL: i64 = 0;
 const ENDING: i64 = 6;
-const ROGUE_4: &str = super::super::rogue_4_mechanics::THEME;
+const ROGUE_4: &str = super::rogue_4_mechanics::THEME;
 
 pub fn expedition_choice(
     state: &mut PlayerState,
@@ -15,25 +16,27 @@ pub fn expedition_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
+    RunTxn::apply(state, |candidate| dispatch(candidate, pkg, now, choice, leave))
+}
+
+fn dispatch(
+    state: &mut PlayerState, pkg: &Package, now: i64, choice: Option<&str>, leave: bool,
+) -> RuleResult<Vec<Value>> {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["game"]["theme"].as_str() == Some("rogue_2") {
-        return super::super::rogue_2_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
+        return super::rogue_2_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
     }
-    if current["game"]["theme"].as_str() == Some(super::super::rogue_3_story::THEME) {
-        let detail = pkg.rogue_detail(super::super::rogue_3_story::THEME).or_internal("萨米主题缺失")?;
-        return super::super::rogue_3_story::expedition_choice(state, &detail, current, choice, leave).map(|()| Vec::new());
+    if current["game"]["theme"].as_str() == Some(super::rogue_3_story::THEME) {
+        let detail = pkg.rogue_detail(super::rogue_3_story::THEME).or_internal("萨米主题缺失")?;
+        return super::rogue_3_story::expedition_choice(state, &detail, current, choice, leave).map(|()| Vec::new());
     }
     if current["game"]["theme"].as_str() == Some("rogue_5") {
-        return state.try_update(|candidate| {
-            super::super::rogue_5_mechanics::expedition_choice(candidate, pkg, current, choice, leave)?;
-            Ok(Vec::new())
-        });
+        super::rogue_5_mechanics::expedition_choice(state, pkg, current, choice, leave)?;
+        return Ok(Vec::new());
     }
     if current["game"]["theme"].as_str() == Some(ROGUE_4) {
-        return state.try_update(|candidate| {
-            rogue_4_dispatch(candidate, pkg, &mut current, choice, leave)?;
-            Ok(Vec::new())
-        });
+        rogue_4_dispatch(state, pkg, &mut current, choice, leave)?;
+        return Ok(Vec::new());
     }
     RuleError::reject_if(current["game"]["theme"].as_str() != Some(THEME), "当前主题尚不支持先行一步")?;
     let mut player = current["player"].clone();
@@ -54,7 +57,7 @@ pub fn expedition_choice(
         let troop = &mut current["troop"];
         if troop["chars"]
             .get(inst)
-            .is_none_or(|ch| ch["type"].as_str() == Some(super::super::mercenary::STATE))
+            .is_none_or(|ch| ch["type"].as_str() == Some(super::mercenary::STATE))
             || troop.field_array("expedition")
                 .is_some_and(|rows| !rows.is_empty())
         {
@@ -78,7 +81,7 @@ pub fn expedition_choice(
                 "scene_ro6_scout_2"
             };
             event["content"]["scene"] =
-                super::super::choice::pinned_scene_content(&detail, &current, &current["player"], scene)?;
+                super::choice::pinned_scene_content(&detail, &current, &current["player"], scene)?;
         }
     }
     player["state"] = json!(if pending.is_empty() {
@@ -87,7 +90,7 @@ pub fn expedition_choice(
         "PENDING"
     });
     let mut pushes = Vec::new();
-    if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
+    if super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
         state.save_part("map", current["map"].take())?;
         state.save_part("module", current["module"].take())?;
     }
@@ -120,14 +123,14 @@ fn rogue_4_dispatch(
         expedition.push(json!(inst));
         troop["expeditionDetails"][inst] = json!(NORMAL);
         let detail = pkg.rogue_detail(ROGUE_4).or_internal("萨卡兹内容包缺失")?;
-        pending[origin_position]["content"]["scene"] = super::super::choice::pinned_scene_content(
+        pending[origin_position]["content"]["scene"] = super::choice::pinned_scene_content(
             &detail, current, &current["player"], "scene_ro4_scout_2",
         )?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
     current["player"]["pending"] = json!(pending);
-    super::super::rogue_4_mechanics::write_current(state, current.take())
+    super::rogue_4_mechanics::write_current(state, current.take())
 }
 
 pub(in crate::rlv2) fn prepare_rogue_4_return(
@@ -148,11 +151,11 @@ pub(in crate::rlv2) fn prepare_rogue_4_return(
     for inst in expedition.iter().filter_map(Value::as_str) {
         let operator = &current["troop"]["chars"][inst];
         let upgraded = operator["upgradeLimited"].as_bool() == Some(true)
-            && super::super::recruit::upgrade_source(state, pkg, operator)
+            && super::recruit::upgrade_source(state, pkg, operator)
                 .is_some_and(|owned| owned["evolvePhase"].as_i64() == Some(2));
         operators.push(json!({"instId":inst,"isUpgrade":upgraded,"isCure":false}));
         rewards.push(json!({"id":"rogue_4_population","count":2,"instId":inst}));
-        if ideas > 0 { rewards.push(json!({"id":super::super::rogue_4_mechanics::IDEA,"count":ideas,"instId":inst})); }
+        if ideas > 0 { rewards.push(json!({"id":super::rogue_4_mechanics::IDEA,"count":ideas,"instId":inst})); }
         if gold { rewards.push(json!({"id":"rogue_4_gold","count":5,"instId":inst})); }
     }
     current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
@@ -162,7 +165,7 @@ pub(in crate::rlv2) fn prepare_rogue_4_return(
 }
 
 fn confirm_rogue_4_return(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let mut current = super::super::rogue_4_mechanics::current(state)?;
+    let mut current = super::rogue_4_mechanics::current(state)?;
     if current["troop"]["hasExpeditionReturn"].as_bool() != Some(true) {
         return Ok(());
     }
@@ -170,19 +173,19 @@ fn confirm_rogue_4_return(state: &mut PlayerState, pkg: &Package, now: i64) -> R
     for operator in returned["char"].array_items() {
         let Some(inst) = operator["instId"].as_str() else { continue; };
         let Some(entry) = current["troop"]["chars"].get_mut(inst) else { continue; };
-        if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, entry).filter(|owned| {
+        if let Some(owned) = super::recruit::upgrade_source(state, pkg, entry).filter(|owned| {
             operator["isUpgrade"].as_bool() == Some(true) && owned["evolvePhase"].as_i64() == Some(2)
         }) {
-            super::super::recruit::project_direct_upgrade(&owned, entry);
+            super::recruit::project_direct_upgrade(&owned, entry);
             run_counter_add(state, &["upgradeChar"], 1);
         }
     }
     for reward in returned["rewards"].array_items() {
         let Some(id) = reward["id"].as_str() else { continue; };
         let count = reward["count"].i64_or_zero();
-        if id == super::super::rogue_4_mechanics::IDEA {
+        if id == super::rogue_4_mechanics::IDEA {
             for _ in 0..count {
-                super::super::rogue_4_mechanics::add_fragment(state, pkg, &mut current, id, now)?;
+                super::rogue_4_mechanics::add_fragment(state, pkg, &mut current, id, now)?;
             }
         } else {
             apply_resource_gain(&mut current["player"]["property"], id, count);
@@ -194,8 +197,8 @@ fn confirm_rogue_4_return(state: &mut PlayerState, pkg: &Package, now: i64) -> R
         troop.remove("expeditionDetails");
     }
     state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails"])?;
-    super::super::rogue_4_mechanics::update_troop_weights(pkg, &mut current);
-    super::super::rogue_4_mechanics::write_current(state, current)
+    super::rogue_4_mechanics::update_troop_weights(pkg, &mut current);
+    super::rogue_4_mechanics::write_current(state, current)
 }
 
 pub(in crate::rlv2) fn on_new_floor(
@@ -220,13 +223,13 @@ pub(in crate::rlv2) fn on_new_floor(
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
     if ending && !has_relic(current, BEACON) {
         let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-        pushes.extend(super::super::rogue_6_relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
+        pushes.extend(super::rogue_6_relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
         rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
         if !has_relic(current, PACT) {
             pushes.extend(story::notify_ending(player, "ro6_ending_3"));
         }
     }
-    let unlocked = super::super::development::run_unlocked(state);
+    let unlocked = super::development::run_unlocked(state);
     if native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::ReturnScrap, None) > 0 {
         if let Some(id) = scrap::random_id(
             pkg,
@@ -243,10 +246,10 @@ pub(in crate::rlv2) fn on_new_floor(
     if !ending {
         let operator = &mut current["troop"]["chars"][&inst];
         if operator["upgradeLimited"].as_bool() == Some(true) {
-            if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, operator)
+            if let Some(owned) = super::recruit::upgrade_source(state, pkg, operator)
                 .filter(|owned| owned["evolvePhase"].as_i64() == Some(2))
             {
-                super::super::recruit::project_direct_upgrade(&owned, operator);
+                super::recruit::project_direct_upgrade(&owned, operator);
                 run_counter_add(state, &["upgradeChar"], 1);
                 upgraded = true;
             }
@@ -264,17 +267,18 @@ pub(in crate::rlv2) fn on_new_floor(
 }
 
 pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
+    RunTxn::apply(state, |candidate| confirm_return(candidate, pkg, now))
+}
+
+fn confirm_return(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     if current_theme(state).as_deref() == Some(ROGUE_4) {
-        return state.try_update(|candidate| {
-            confirm_rogue_4_return(candidate, pkg, now)?;
-            Ok(())
-        });
+        return confirm_rogue_4_return(state, pkg, now);
     }
     if current_theme(state).as_deref() == Some("rogue_2") {
-        return super::super::rogue_2_events::confirm_return(state, pkg, now);
+        return super::rogue_2_events::confirm_return(state, pkg, now);
     }
-    if current_theme(state).as_deref() == Some(super::super::rogue_3_story::THEME) {
-        return super::super::rogue_3_story::confirm_expedition_return(state, pkg);
+    if current_theme(state).as_deref() == Some(super::rogue_3_story::THEME) {
+        return super::rogue_3_story::confirm_expedition_return(state, pkg);
     }
     RuleError::reject_if(!matches!(current_theme(state).as_deref(), Some("rogue_5" | THEME)), "当前主题尚不支持先行一步")?;
     if state

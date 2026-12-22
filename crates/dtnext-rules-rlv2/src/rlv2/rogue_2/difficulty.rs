@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use super::super::difficulty_effects;
+use super::super::buffs::{EffectQuery, Phase, Stack, View};
 use super::super::rogue_2_progress::{THEME, run_development};
 
 pub(in crate::rlv2) fn opening(
@@ -32,10 +33,10 @@ pub(in crate::rlv2) fn enter_floor(
 ) -> RuleResult<Vec<Value>> {
     let detail=pkg.rogue_detail(THEME);
     let zone_id=format!("zone_{zone}");
-    let floor_buffs=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).phase("enterFloor");
-    let draws=floor_buffs.iter("enterFloor","zone_into_random_relic")
-        .filter(|b|b.text("zone").as_deref()==Some(&zone_id) && b.text("sub_type").as_deref()==Some("CURSE"))
-        .filter_map(|b|b.num("count")).map(|n|n as i64).sum();
+    let floor_buffs = View::new(THEME).with_package(pkg).with_current(current).active(Phase::EnterFloor);
+    let draws = floor_buffs.numbers(EffectQuery::new("zone_into_random_relic", "count", Stack::Sum)
+        .with_label("zone", &zone_id).with_label("sub_type", "CURSE"))
+        .map(|n| n as i64).sum();
     let gifts=curse_rewards(pkg,current,detail.as_ref(),draws,now)?;
     super::super::rogue_2_progress::note_zone(state, current, zone)?;
     let mut module = current["module"].take();
@@ -55,8 +56,9 @@ pub(in crate::rlv2) fn enter_floor(
     let mut pushes=Vec::new();
     for relic in gifts {
         gain_exploration_relic(state,pkg,current,THEME,&relic,now)?;
-        let count=super::super::relic_buffs(pkg,THEME,&relic).into_iter().flatten()
-            .filter(|buff|buff.key=="immediate_mutation").filter_map(|buff|buff.num("count")).map(|n|n as i64).sum::<i64>();
+        let relic_effects = View::new(THEME).with_package(pkg).definition(Phase::EnterFloor, &relic);
+        let count = relic_effects.numbers(EffectQuery::new("immediate_mutation", "count", Stack::Sum))
+            .map(|n| n as i64).sum::<i64>();
         if let Some(detail)=detail.as_ref().filter(|_|count>0) {
             for i in 0..count {
                 let salt=if i==0 {relic.clone()} else {format!("{relic}|{i}")};
@@ -105,10 +107,9 @@ fn curse_rewards(pkg:&Package,current:&Value,detail:Option<&Record<'_>>,count:i6
 }
 
 pub(in crate::rlv2) fn grant_floor_dice(pkg: &Package, current: &Value, module: &mut Value) {
-    let dice: i64 = band_buffs(pkg, current, "enterFloor")
-        .filter(|buff| buff.key == "zone_into_reward")
-        .filter(|buff| buff.text("id").as_deref() == Some("rogue_2_dice"))
-        .filter_map(|buff| buff.num("count"))
+    let effects = View::new(THEME).with_package(pkg).with_current(current).bands(Phase::EnterFloor, true);
+    let dice: i64 = effects.numbers(EffectQuery::new("zone_into_reward", "count", Stack::Sum)
+        .with_label("id", "rogue_2_dice"))
         .map(|n| n as i64)
         .sum();
     if dice > 0 {
@@ -130,8 +131,8 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
     }
     // Owned status intentionally includes used slots here: old Caerula saves
     // keep passive battle properties in those slots. Other themes opt out.
-    let event = super::super::buffs::View::new(THEME).with_package(pkg).with_current(&current)
-        .with_unlocked(unlocked.as_ref()).phase_with_used("battle",true);
+    let event = View::new(THEME).with_package(pkg).with_current(&current)
+        .with_unlocked(unlocked.as_ref()).active_with_used(Phase::Battle, true);
     for buff in event.into_buffs().filter(|b| matches!(b.key.as_str(),
         "char_attribute_mul" | "char_attribute_add" | "level_char_limit_add" |
         "global_buff_normal" | "global_buff_stack" | "enemy_attribute_add" | "enemy_attribute_mul")) {
@@ -195,9 +196,8 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
 
 // 战斗卡、预投结果及实际结算共用分队配置的总次数，并非额外增加的次数。
 pub(in crate::rlv2) fn battle_dice_limit(pkg: &Package, current: &Value) -> i64 {
-    band_buffs(pkg, current, "battle")
-        .filter(|buff| buff.key == "battle_dice_up")
-        .filter_map(|buff| buff.num("count"))
+    let effects = View::new(THEME).with_package(pkg).with_current(current).bands(Phase::Battle, true);
+    effects.numbers(EffectQuery::new("battle_dice_up", "count", Stack::Max))
         .map(|count| count as i64)
         .max()
         .unwrap_or(1)

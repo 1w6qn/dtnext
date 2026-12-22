@@ -2,7 +2,6 @@ pub(super) mod bands;
 pub(super) mod battle;
 pub(super) mod difficulty;
 pub(super) mod effects;
-pub(super) mod expedition;
 pub(super) mod mechanics;
 pub(crate) mod opening;
 pub(crate) mod progress;

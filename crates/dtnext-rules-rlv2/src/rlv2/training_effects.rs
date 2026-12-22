@@ -2,6 +2,7 @@
 
 use dtnext_rules_core::prelude::*;
 use super::*;
+use super::buffs::{EffectQuery, OpeningEffect, Phase, Stack, View};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
 const PATH: &[&str] = &["rlv2", "run", "specialMastery"];
@@ -107,11 +108,9 @@ pub(super) fn hope_cost(
     } else {
         "recruit_cost_char"
     };
-    relic_buffs(pkg, theme, &format!("{theme}_somaster_{level}"))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|effect| effect.key == key)
-        .fold(base, |cost, effect| {
+    let active = View::new(theme).with_package(pkg)
+        .definition(Phase::Recruit, &format!("{theme}_somaster_{level}"));
+    active.rows(key).fold(base, |cost, effect| {
             cost.saturating_add(effect.num("delta").unwrap_or(0.) as i64)
         })
         .max(0)
@@ -121,8 +120,7 @@ pub(super) fn hope_cost(
 /// GameConst bounds. Only creating a new run may read one.
 pub(super) fn opening_count(pkg: &Package, current: &Value, key: &str) -> RuleResult<i64> {
     let theme=current["game"]["theme"].as_str().or_internal("开局参数缺少主题")?;
-    let value=super::buffs::View::new(theme).with_package(pkg).with_current(current)
-        .amount("opening",key).filter(|n|n.is_finite() && *n>=0.0 && n.fract()==0.0 && *n<i64::MAX as f64)
+    let value=View::for_run(pkg, current).profile_amount(Phase::Opening, key).filter(|n|n.is_finite() && *n>=0.0 && n.fract()==0.0 && *n<i64::MAX as f64)
         .ok_or_else(||RuleError::bad_request(format!("缺少当前主题的本地开局参数：{theme}/{key}")))?;
     Ok(value as i64)
 }
@@ -183,10 +181,11 @@ pub(super) fn after_recruit(
     } else {
         "recruit_reward"
     };
-    for effect in
-        relic_buffs(pkg, &theme, &format!("{theme}_somaster_{}", level + 3)).unwrap_or_default()
-    {
-        let item = some_or!(effect.text("id"), continue);
+    let definition = View::new(&theme).with_package(pkg)
+        .definition(Phase::Recruit, &format!("{theme}_somaster_{}", level + 3));
+    let wanted = EffectQuery::new(want, "count", Stack::Sum);
+    for effect in definition.into_buffs() {
+        let item = some_or!(effect.label_value("id"), continue);
         let count = effect.num("count").unwrap_or(0.) as i64;
         if theme == "rogue_5" && !advancing && effect.key == "immediate_reward" {
             if item.ends_with("_stash_recruit_limit") {
@@ -196,7 +195,7 @@ pub(super) fn after_recruit(
             } else if item.ends_with("_shield") {
                 add_property_i64(player, "shield", count);
             }
-        } else if theme == "rogue_6" && effect.key == want {
+        } else if theme == "rogue_6" && wanted.matches(&effect) {
             if effect
                 .num("upgrade_phase")
                 .is_some_and(|phase| result["upgradePhase"].i64_or_zero() < phase as i64)
@@ -205,9 +204,9 @@ pub(super) fn after_recruit(
             }
             if item == "rogue_6_max_weight" {
                 pushes.extend(scrap::adjust_limit(current, count)?);
-            } else if scrap::kind(pkg, &item).is_some() {
+            } else if scrap::kind(pkg, item).is_some() {
                 for _ in 0..count {
-                    pushes.extend(scrap::gain(state, pkg, current, &item, now)?);
+                    pushes.extend(scrap::gain(state, pkg, current, item, now)?);
                 }
             }
         }
@@ -308,12 +307,10 @@ pub(super) fn apply_band(
     band: &str,
     troop: &mut Value,
 ) -> RuleResult {
-    for buff in crate::rlv2::buffs::View::new(theme).with_package(pkg).with_band(band).selected_at("opening") {
-        if buff.key != "immediate_recruit" {
-            continue;
-        }
-        let ids = some_or!(buff.text("char_list"), continue);
-        for id in ids.split(',').filter(|id| !id.is_empty()) {
+    let effects = View::new(theme).with_package(pkg).with_band(band).selected(Phase::Opening);
+    for effect in effects.opening() {
+        let OpeningEffect::ImmediateRecruit { chars } = effect else { continue };
+        for id in chars.split(',').filter(|id| !id.is_empty()) {
             recruit_free(state, pkg, theme, troop, id, false)?;
         }
     }
@@ -351,16 +348,16 @@ pub(super) fn battle_runes(
     }
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let mut runes = Vec::new();
+    let definitions = View::new(theme).with_package(pkg);
     if let Some(relics) = current["inventory"]["relic"].as_object() {
         for slot in relics.values() {
             let band = some_or!(slot["id"].as_str(), continue);
             if (super::content::is_band(pkg, theme, band) || band == "rogue_5_feature_rest_levelcharlimit")
                 && slot["used"].as_bool() != Some(true) {
                 runes.extend(
-                    relic_buffs(pkg, theme, band)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|buff| buff.key == "level_char_limit_add")
+                    definitions.definition(Phase::Battle, band)
+                        .rows("level_char_limit_add")
+                        .cloned()
                         .map(RelicBuff::into_rune),
                 );
             }
@@ -385,22 +382,17 @@ pub(super) fn battle_runes(
     } else {
         zone
     };
-    for effect in
-        relic_buffs(pkg, theme, &format!("rogue_5_somaster_{}", level + 6)).unwrap_or_default()
-    {
+    for effect in definitions.definition(Phase::Battle, &format!("rogue_5_somaster_{}", level + 6)).into_buffs() {
         let minimum = effect
-            .text("zone")
+            .label_value("zone")
             .and_then(|zone| zone.strip_prefix("zone_")?.parse::<i64>().ok())
             .unwrap_or(i64::MAX);
         if layer < minimum {
             continue;
         }
-        if let Some(id) = effect.text("id") {
+        if let Some(id) = effect.label_value("id") {
             runes.extend(
-                relic_buffs(pkg, theme, &id)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(RelicBuff::into_rune),
+                definitions.definition(Phase::Battle, id).into_buffs().map(RelicBuff::into_rune),
             );
         }
     }

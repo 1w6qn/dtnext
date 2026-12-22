@@ -34,6 +34,23 @@ pub struct Catalog {
     tables: BTreeMap<String, Value>,
 }
 
+fn validate_numeric_reward_rule(rule: &Rule) -> RuleResult {
+    let probability = match (rule.theme.as_str(), rule.buff.key.as_str()) {
+        ("rogue_2", "rogue_2.geneChance" | "rogue_2.geneGroupChance" | "rogue_2.driftCacheChance") => true,
+        ("rogue_3", "base_totem_choices") => false,
+        _ => return Ok(()),
+    };
+    let mut rows=rule.buff.entries.iter().filter(|(key,_,_)|key=="value");
+    let valid=rows.next().is_some_and(|(_, num, label)| {
+        label.is_none() && num.is_some_and(|v|v.is_finite() && if probability {
+            (0.0..=1.0).contains(&v)
+        } else {
+            v>=1.0 && v.fract()==0.0 && v<usize::MAX as f64
+        })
+    }) && rows.next().is_none();
+    RuleError::internal_if(!valid, &format!("data/rlv2.json 的 {} 奖励参数超出有效范围",rule.buff.key))
+}
+
 impl Catalog {
     fn parse(bytes: &[u8]) -> RuleResult<Self> {
         let doc: Document = dtnext_json::from_slice(bytes)
@@ -45,9 +62,9 @@ impl Catalog {
             )));
         }
         let mut buffs = BTreeMap::<_, Vec<Rule>>::new();
-        for mut rule in doc.buffs {
-            rule.resolve_drop_numbers()?;
+        for rule in doc.buffs {
             rule.validate()?;
+            validate_numeric_reward_rule(&rule)?;
             let rules = buffs
                 .entry((
                     rule.theme.clone(),
@@ -82,10 +99,7 @@ impl Catalog {
             .get_or_init(|| {
                 Ok(CustomInputs {
                     maps: MapConfig::from_json(&serde_json::to_vec(&self.profile.maps)?)?,
-                    pools: PoolConfig::from_catalogs(
-                        &self.profile.pools,
-                        dtnext_rules_core::drop_catalog::rlv2_table("rewardPoolOverrides")?,
-                    )?,
+                    pools: PoolConfig::from_json(&serde_json::to_vec(&self.profile.pools)?)?,
                 })
             })
             .as_ref()
@@ -180,6 +194,7 @@ pub fn load() -> RuleResult<&'static Catalog> {
         "rogue_3.investigationMap",
         "rogue_6.surprise",
         "localDifficultyRunes",
+        "rogue_2.localDifficultyCursePool",
         "rogue_6.localDifficultyWeatherByPhase",
         "rogue_4.localDifficultyEra",
         "openingSupport",
@@ -192,6 +207,7 @@ pub fn load() -> RuleResult<&'static Catalog> {
         "rogue_1.opening",
         "themeMenus",
         "sceneSelection",
+        "battleChests",
         "rogue_5.agentMenus",
     ] {
         if !catalog.tables.contains_key(key) {
@@ -200,6 +216,7 @@ pub fn load() -> RuleResult<&'static Catalog> {
     }
     catalog.validate_misc()?;
     super::map::validate_catalog()?;
+    super::battle::validate_catalog()?;
     super::difficulty_effects::validate_catalog()?;
     super::rogue_5_copper::agent::validate_catalog()?;
     super::shop::validate_catalog()?;
@@ -215,6 +232,11 @@ pub(super) fn active() -> &'static Catalog {
 /// actions continue to be evaluated by the current package and run.
 pub(super) fn menu(scene:&str)->Option<Vec<String>> {
     table("themeMenus").get(scene)?.as_array()?.iter().map(|v|v.as_str().map(str::to_owned)).collect()
+}
+
+pub(super) fn try_table(key: &str) -> RuleResult<&'static Value> {
+    parsed()?.tables.get(key)
+        .ok_or_else(|| RuleError::internal(format!("data/rlv2.json 缺少集成战略数据 {key}")))
 }
 
 pub(super) fn table(key: &str) -> &'static Value {

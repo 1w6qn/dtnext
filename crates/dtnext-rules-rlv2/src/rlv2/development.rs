@@ -1,6 +1,8 @@
 pub(in crate::rlv2) mod effects;
 pub(in crate::rlv2) mod links;
 use crate::rlv2::content::RogueTables;
+use super::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
+use effects::Effect;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use dtnext_data::List;
@@ -40,7 +42,7 @@ pub fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>>
 }
 
 pub(super) fn rogue_4_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
-    development_runes(|key| theme_display_total(pkg, super::rogue_4_mechanics::THEME, unlocked, key))
+    paid_battle_runes(pkg, super::rogue_4_mechanics::THEME, unlocked, false)
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -80,7 +82,7 @@ fn front_reached(
     }
 }
 
-pub(super) use effects::{display_total as theme_display_total, display_values as theme_display_values};
+pub(super) use effects::display_total as theme_display_total;
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
     100 + theme_display_total(pkg, THEME, unlocked, "display_grow_point")
@@ -112,17 +114,9 @@ pub(super) fn run_unlocked(state: &mut PlayerState) -> Option<Value> {
 }
 
 pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
-    for (display, prop) in [
-        ("display_gold", "gold"),
-        ("display_pro", "shield"),
-        ("display_squad_capacity", "capacity"),
-    ] {
-        super::add_property_i64(
-            player,
-            prop,
-            theme_display_total(pkg, THEME, unlocked, display),
-        );
-    }
+    apply_paid_opening(pkg, THEME, unlocked, player, &[
+        Effect::OpeningGold, Effect::OpeningShield, Effect::SquadCapacity,
+    ]);
 }
 
 pub(crate) fn rogue_5_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
@@ -163,21 +157,19 @@ pub(super) fn apply_rogue_5_initial(pkg: &Package, unlocked: Option<&Value>, gam
     let hope = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningHope,None);
     super::add_property_i64(player,"shield",shield);
     super::apply_resource_gain(&mut player["property"], "rogue_5_population", hope);
-    super::add_property_i64(player, "gold", rogue_5_value(pkg, unlocked, "display_gold"));
-    super::add_property_i64(player, "capacity", rogue_5_value(pkg, unlocked, "display_squad_capacity"));
-    let hp = rogue_5_value(pkg, unlocked, "display_hp");
-    super::add_hp(player, "max", hp);
-    super::add_hp(player, "current", hp);
+    apply_paid_opening(pkg, "rogue_5", unlocked, player, &[
+        Effect::OpeningGold, Effect::SquadCapacity, Effect::OpeningHp,
+    ]);
 }
 
 pub(super) fn rogue_5_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = run_nodes(state, "rogue_5");
-    development_runes(|key| rogue_5_value(pkg, unlocked.as_ref(), key))
+    paid_battle_runes(pkg, "rogue_5", unlocked.as_ref(), false)
 }
 
 pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = run_unlocked(state);
-    development_runes(|key| theme_display_total(pkg, THEME, unlocked.as_ref(), key))
+    paid_battle_runes(pkg, THEME, unlocked.as_ref(), false)
 }
 
 pub(crate) fn rogue_1_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64 {
@@ -189,12 +181,9 @@ fn rogue_1_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
 }
 
 pub(super) fn apply_rogue_1_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
-    let total = |key| rogue_1_total(pkg, unlocked, key);
-    super::add_property_i64(player, "gold", total("display_gold"));
-    super::add_property_i64(player, "capacity", total("display_squad_capacity"));
-    let hp = total("display_hp");
-    super::add_hp(player, "max", hp);
-    super::add_hp(player, "current", hp);
+    apply_paid_opening(pkg, "rogue_1", unlocked, player, &[
+        Effect::OpeningGold, Effect::SquadCapacity, Effect::OpeningHp,
+    ]);
 }
 
 fn rogue_1_run_unlocked(state: &mut PlayerState) -> Option<Value> {
@@ -205,40 +194,69 @@ fn rogue_1_run_unlocked(state: &mut PlayerState) -> Option<Value> {
     run_nodes(state, "rogue_1")
 }
 
-pub(super) fn rogue_1_display_total(state: &mut PlayerState, pkg: &Package, key: &str) -> i64 {
-    let unlocked = rogue_1_run_unlocked(state);
-    rogue_1_total(pkg, unlocked.as_ref(), key)
-}
-
 pub(super) fn rogue_1_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = rogue_1_run_unlocked(state);
-    let total = |key: &str| rogue_1_total(pkg, unlocked.as_ref(), key);
-    let mut runes = development_runes(total);
-    let temp = total("display_temp_hp");
-    if temp > 0 {
-        runes.push(json!({"key":"level_life_point_add","blackboard":[{"key":"value","value":temp,"valueStr":null}]}));
-    }
-    runes
+    paid_battle_runes(pkg, "rogue_1", unlocked.as_ref(), true)
 }
 
-fn development_runes(vals: impl Fn(&str) -> i64) -> Vec<Value> {
-    let chars = [
-        ("atk", vals("display_bat_attack")),
-        ("def", vals("display_bat_def")),
-        ("max_hp", vals("display_bat_max_hp")),
-    ];
-    let mut out = Vec::new();
-    if chars.iter().any(|(_, num)| *num > 0) {
-        let blackboard: Vec<_> = chars
-            .into_iter()
-            .filter(|(_, num)| *num > 0)
-            .map(|(key, num)| json!({"key":key,"value":num as f64/100.0,"valueStr":null}))
-            .collect();
-        out.push(json!({"key":"char_attribute_mul","blackboard":blackboard}));
+fn apply_paid_opening(
+    pkg: &Package,
+    theme: &str,
+    unlocked: Option<&Value>,
+    player: &mut Value,
+    ordered: &[Effect],
+) {
+    // These are player properties, not actual collectible ids. Apply only
+    // the existing theme's explicit operations, in its existing order.
+    for &effect in ordered {
+        let count = effects::amount(pkg, theme, unlocked, effect, None);
+        match effect {
+            Effect::OpeningGold => super::add_property_i64(player, "gold", count),
+            Effect::OpeningShield => super::add_property_i64(player, "shield", count),
+            Effect::SquadCapacity => super::add_property_i64(player, "capacity", count),
+            Effect::OpeningHp => {
+                super::add_hp(player, "max", count);
+                super::add_hp(player, "current", count);
+            }
+            _ => unreachable!("not a paid opening player property"),
+        }
     }
-    let limit = vals("display_bat_char_limit");
-    if limit > 0 {
-        out.push(json!({"key":"level_char_limit_add","blackboard":[{"key":"value","value":limit,"valueStr":null}]}));
+}
+
+fn paid_battle_runes(
+    pkg: &Package,
+    theme: &str,
+    unlocked: Option<&Value>,
+    temporary_life: bool,
+) -> Vec<Value> {
+    let active = View::new(theme).with_package(pkg).with_unlocked(unlocked).paid_growth(Phase::Battle);
+    battle_growth_runes(&active, temporary_life)
+}
+
+/// These permanent stat rows have one combined client operation, rather than
+/// an independent multiply for each learned node. Keep value encodings and order.
+pub(in crate::rlv2) fn battle_growth_runes(
+    active: &ActiveEffects,
+    temporary_life: bool,
+) -> Vec<Value> {
+    let amount = |key, param| active.amount(EffectQuery::new(key, param, Stack::Sum)).unwrap_or_default();
+    let chars = ["atk", "def", "max_hp"].into_iter()
+        .map(|param| (param, (amount("char_attribute_mul", param) * 100.0).round() as i64))
+        .filter(|&(_, percent)| percent > 0)
+        .map(|(key, percent)| json!({"key":key,"value":percent as f64/100.0,"valueStr":null}))
+        .collect::<Vec<_>>();
+    let mut out = Vec::new();
+    if !chars.is_empty() {
+        out.push(json!({"key":"char_attribute_mul","blackboard":chars}));
+    }
+    for key in ["level_char_limit_add", "level_life_point_add"] {
+        if key == "level_life_point_add" && !temporary_life {
+            continue;
+        }
+        let value = amount(key, "value").round() as i64;
+        if value > 0 {
+            out.push(json!({"key":key,"blackboard":[{"key":"value","value":value,"valueStr":null}]}));
+        }
     }
     out
 }

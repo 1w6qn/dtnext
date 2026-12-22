@@ -132,10 +132,10 @@ pub(in crate::rlv2) fn exp_bonus(
     }) {
         return vec![-100];
     }
+    use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
     let unlocked = crate::rlv2::development::run_nodes(state, THEME);
-    let mut bonus =
-        super::super::development::theme_display_values(pkg, THEME, unlocked.as_ref(), "display_exp")
-            .collect::<Vec<_>>();
+    let growth = View::for_run(pkg, current).with_unlocked(unlocked.as_ref()).paid_growth(Phase::AfterBattle);
+    let mut bonus = growth.percentages(EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", EXP)).collect::<Vec<_>>();
     let relics = held_buffs(pkg, current);
     bonus.extend(battle_bonus(&relics, EXP));
     let drawn = super::super::rogue_5_copper::lucky_counts(pkg, current, None, true);
@@ -608,7 +608,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
 ) -> ((i64, i64), bool) {
     let relics = held_buffs(pkg, current);
     let active = super::super::rogue_5_copper::active_buffs(pkg, current);
-    let facts = &outcome.rogue_5;
+    let Some(facts) = outcome.rogue_5() else { return ((0,0), false); };
     let mut gourd_counts = facts.gourd_kills;
     gourd_counts[2] = gourd_counts[2].max(facts.moving_gourd_kills).max(
         outcome

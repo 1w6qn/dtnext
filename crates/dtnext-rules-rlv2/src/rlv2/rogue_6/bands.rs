@@ -1,10 +1,11 @@
 use crate::rlv2::content::RogueTables;
+use crate::rlv2::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use super::super::{EV_STORY, has_relic};
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
-    RelicBuff, add_property_i64, pick_n, recruit, relic_buffs,
+    RelicBuff, add_property_i64, pick_n, recruit,
     rng_below, seed,
 };
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -36,11 +37,14 @@ fn is_rogue_6(current: &Value) -> bool {
     current["game"]["theme"].as_str() == Some(THEME)
 }
 
-fn held_buffs(pkg: &Package, current: &Value, id: &str) -> Vec<RelicBuff> {
+fn held_effects(pkg: &Package, current: &Value, phase: Phase, id: &str) -> ActiveEffects {
+    // These named features have always been presence-based, even for used
+    // inventory slots. Do not broaden them to any held source with the same key.
+    let view = View::new(THEME);
     if is_rogue_6(current) && has_relic(current, id) {
-        relic_buffs(pkg, THEME, id).unwrap_or_default()
+        view.with_package(pkg).definition(phase, id)
     } else {
-        Vec::new()
+        view.definition(phase, id)
     }
 }
 
@@ -55,8 +59,8 @@ pub(in crate::rlv2) fn recruit_effect(
     direct_recruits_used: i64,
 ) -> RecruitEffects {
     let buffs = if is_rogue_6(current) {
-        crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
-            .bands_at("recruit",false).collect()
+        View::new(THEME).with_package(pkg).with_current(current)
+            .bands(Phase::Recruit, false).into_buffs().collect()
     } else {
         Vec::new()
     };
@@ -66,16 +70,9 @@ pub(in crate::rlv2) fn recruit_effect(
     }
 }
 
-fn buff_text<'a>(buff: &'a RelicBuff, name: &str) -> Option<&'a str> {
-    buff.entries
-        .iter()
-        .find(|(key, _, _)| key == name)?
-        .2
-        .as_deref()
-}
 
 fn text_contains(buff: &RelicBuff, name: &str, value: &str) -> bool {
-    buff_text(buff, name).is_some_and(|list| list.split(',').any(|item| item.trim() == value))
+    buff.label_value(name).is_some_and(|list| list.split(',').any(|item| item.trim() == value))
 }
 
 fn applies_to_char(pkg: &Package, buff: &RelicBuff, char: &Record<'_>) -> bool {
@@ -85,7 +82,7 @@ fn applies_to_char(pkg: &Package, buff: &RelicBuff, char: &Record<'_>) -> bool {
     if !rarity.is_some_and(|rarity| text_contains(buff, "rarity", rarity)) {
         return false;
     }
-    if buff_text(buff, "sub_profession").is_some() {
+    if buff.label_value("sub_profession").is_some() {
         return char
             .str("SubProfessionId")
             .is_some_and(|id| text_contains(buff, "sub_profession", id));
@@ -116,7 +113,7 @@ impl RecruitEffects {
                         && char.i64("Rarity").and_then(|v| pkg.enum_name("enum__Torappu_RarityRank", v))
                             .is_some_and(|rarity| text_contains(buff, "rarity", rarity))
                         && alternative_professions.iter().any(|form| {
-                            if buff_text(buff, "sub_profession").is_some() {
+                            if buff.label_value("sub_profession").is_some() {
                                 form.sub_profession.as_deref()
                                     .is_some_and(|id| text_contains(buff, "sub_profession", id))
                             } else {
@@ -246,28 +243,27 @@ pub(in crate::rlv2) fn command_recovery(
     property: &mut Value,
     earn: &mut Value,
 ) {
-    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("afterBattle",false) {
-            match (buff.key.as_str(), buff_text(&buff, "id")) {
-                ("battle_extra_reward", Some("rogue_6_hp")) => {
-                    let hp = &mut property["hp"];
-                    let before = hp["current"].i64_or_zero();
-                    let max = hp["max"].as_i64().unwrap_or(before);
-                    let after = before
-                        .saturating_add(buff.num("count").unwrap_or_default() as i64)
-                        .min(max);
-                    hp["current"] = json!(after);
-                    earn["hp"] = json!(earn["hp"].i64_or_zero() + after - before);
-                }
-                ("battle_extra_drop", Some("rogue_6_shield")) => {
-                    let before = property["shield"].i64_or_zero();
-                    if before < buff.num("has_less").unwrap_or_default() as i64 {
-                        let amount = buff.num("count").unwrap_or_default() as i64;
-                        property["shield"] = json!(before.saturating_add(amount));
-                        earn["shield"] = json!(earn["shield"].i64_or_zero() + amount);
-                    }
-                }
-                _ => {}
+    let recover = EffectQuery::new("battle_extra_reward", "count", Stack::Sum)
+        .with_label("id", "rogue_6_hp");
+    let shield = EffectQuery::new("battle_extra_drop", "count", Stack::Sum)
+        .with_label("id", "rogue_6_shield");
+    let bands = View::new(THEME).with_package(pkg).with_current(current).bands(Phase::AfterBattle, false);
+    for buff in bands.into_buffs() {
+        if recover.matches(&buff) {
+            let hp = &mut property["hp"];
+            let before = hp["current"].i64_or_zero();
+            let max = hp["max"].as_i64().unwrap_or(before);
+            let after = before.saturating_add(buff.num("count").unwrap_or_default() as i64).min(max);
+            hp["current"] = json!(after);
+            earn["hp"] = json!(earn["hp"].i64_or_zero() + after - before);
+        } else if shield.matches(&buff) {
+            let before = property["shield"].i64_or_zero();
+            if before < buff.num("has_less").unwrap_or_default() as i64 {
+                let amount = buff.num("count").unwrap_or_default() as i64;
+                property["shield"] = json!(before.saturating_add(amount));
+                earn["shield"] = json!(earn["shield"].i64_or_zero() + amount);
             }
+        }
     }
 }
 
@@ -279,8 +275,8 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value) -> Vec<Value
     ]
     .into_iter()
     .flat_map(|(id, key)| {
-        held_buffs(pkg, current, id)
-            .into_iter()
+        held_effects(pkg, current, Phase::Battle, id)
+            .into_buffs()
             .filter(move |buff| buff.key == key)
     })
     .map(RelicBuff::into_rune)
@@ -296,12 +292,10 @@ struct ZoneEntryEffects {
 fn zone_entry_effects(pkg: &Package, current: &Value, zone_id: &str) -> ZoneEntryEffects {
     let mut effects = ZoneEntryEffects::default();
     for (relic, item) in [(TREAD, "rogue_6_gold"), (CHESSBOX, "employ_6star")] {
-        for buff in held_buffs(pkg, current, relic).iter().filter(|buff| {
-            buff.key == "zone_into_reward"
-                && buff_text(buff, "zone") == Some(zone_id)
-                && buff_text(buff, "id") == Some(item)
-        }) {
-            let count = buff.num("count").unwrap_or_default() as i64;
+        let active = held_effects(pkg, current, Phase::EnterFloor, relic);
+        let query = EffectQuery::new("zone_into_reward", "count", Stack::Sum)
+            .with_label("zone", zone_id).with_label("id", item);
+        for count in active.numbers(query).map(|n| n as i64) {
             if relic == TREAD {
                 effects.gold += count.max(0);
             } else {
@@ -401,8 +395,8 @@ pub(in crate::rlv2) fn vehicle_reveals(
     nodes: &Map<String, Value>,
     seed: u64,
 ) -> Vec<String> {
-    let count = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("vehicleMove",false)
-        .find(|buff| buff.key == "random_node_clear_on_vehicle_move")
+    let active = View::new(THEME).with_package(pkg).with_current(current).bands(Phase::VehicleMove, false);
+    let count = active.rows("random_node_clear_on_vehicle_move").next()
         .and_then(|buff| buff.num("count"))
         .unwrap_or_default() as usize;
     if count == 0 {
@@ -446,13 +440,10 @@ pub(in crate::rlv2) fn on_zone_revealed(
     if ext_get_i64(state, &paid).unwrap_or_default() != 0 {
         return Ok(0);
     }
-    let gold = held_buffs(pkg, current, TREAD)
-        .iter()
-        .find(|buff| {
-            buff.key == "zone_clear_reward"
-                && buff_text(buff, "zone_id") == Some(zone_id)
-                && buff_text(buff, "id") == Some("rogue_6_gold")
-        })
+    let source = held_effects(pkg, current, Phase::Map, TREAD);
+    let target = EffectQuery::new("zone_clear_reward", "count", Stack::First)
+        .with_label("zone_id", zone_id).with_label("id", "rogue_6_gold");
+    let gold = source.rows("zone_clear_reward").find(|buff| target.matches(buff))
         .and_then(|buff| buff.num("count"))
         .unwrap_or_default() as i64;
     if gold > 0 {
@@ -522,9 +513,8 @@ pub(in crate::rlv2) fn project_geology(state: &mut PlayerState, pkg: &Package, c
 }
 
 pub(in crate::rlv2) fn geology_stacks(state: &mut PlayerState, pkg: &Package, current: &Value) -> usize {
-    held_buffs(pkg, current, GEOLOGY_NOTES)
-        .iter()
-        .find(|buff| buff.key == "layer_meet_node_types")
+    held_effects(pkg, current, Phase::Map, GEOLOGY_NOTES)
+        .rows("layer_meet_node_types").next()
         .and_then(|buff| buff.num("max"))
         .map_or(0, |max| geology_node_types(state).len().min(max as usize))
 }

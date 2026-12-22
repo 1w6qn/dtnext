@@ -346,21 +346,20 @@ pub(in crate::rlv2) fn settle_resident_victory(
     cleared.insert(node_id.to_owned());
     let module_key = state.get(&["rlv2", "current", "map", "zones", &zone_key, "id"])
         .and_then(|id| id.as_str().map(str::to_owned)).or_internal("网格区域缺少 ID")?;
-    let mut candidate = state.fork();
+    // The battle reducer already runs inside the action transaction.
     for id in &cleared {
-        candidate.set_i64(
+        state.set_i64(
             &[
                 "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "type",
             ],
             EMPTY_GLADE,
         )?;
-        candidate.remove_value_with_delta(&[
+        state.remove_value_with_delta(&[
             "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "stage",
         ])?;
-        remove_savage_delta(&mut candidate, &module_key, id)?;
+        remove_savage_delta(state, &module_key, id)?;
     }
-    crate::ext::ext_set(&mut candidate, &bandit_path(&zone_key), json!(occupied))?;
-    *state = candidate;
+    crate::ext::ext_set(state, &bandit_path(&zone_key), json!(occupied))?;
     Ok(vec![
         push::empty("rlv2SettleBandit"),
         push::node_change(cleared),

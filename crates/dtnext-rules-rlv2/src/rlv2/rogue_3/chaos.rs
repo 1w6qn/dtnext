@@ -1,5 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::runes::Runes;
+use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
 use super::super::*;
 
 const THEME: &str = "rogue_3";
@@ -342,11 +343,10 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
     let destination = format!("zone_{zone}");
     // Difficulty and owned sources run now. Frozen growth runs after the chaos
     // transition, at the pre-existing post-entry hook; never consume it twice.
-    let active=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).phase("enterFloor");
-    let vision: i64 = active.iter("enterFloor","zone_into_reward")
-        .filter(|buff| buff.text("id").as_deref() == Some("rogue_3_vision")
-            && buff.text("zone").as_deref() == Some(destination.as_str()))
-        .filter_map(|buff| buff.num("count")).map(|n| n as i64).sum();
+    let active = View::new(THEME).with_package(pkg).with_current(current).active(Phase::EnterFloor);
+    let vision: i64 = active.numbers(EffectQuery::new("zone_into_reward", "count", Stack::Sum)
+        .with_label("id", "rogue_3_vision").with_label("zone", &destination))
+        .map(|n| n as i64).sum();
     if vision != 0 { change_vision(current, pkg, vision); }
     let added = if (2..=6).contains(&zone) {
         3 + (zone - 2) * buffs.count("chaos.increment")
@@ -359,10 +359,12 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         Some(13) if zone == 1 => change(current, pkg, 12),
         _ => {}
     }
-    let division = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("enterFloor",false)
-        .chain(relic_buffs(pkg, THEME, "rogue_3_feature_predict_1").into_iter().flatten())
-        .filter(|buff| buff.key == "predict_totem_or_chaos")
-        .filter_map(|buff| buff.num("division").map(|n| n as i64)).max();
+    let view = View::new(THEME).with_package(pkg).with_current(current);
+    let band = view.bands(Phase::EnterFloor, false);
+    let predictor = view.definition(Phase::EnterFloor, "rogue_3_feature_predict_1");
+    let division = band.numbers(EffectQuery::new("predict_totem_or_chaos", "division", Stack::Max))
+        .chain(predictor.numbers(EffectQuery::new("predict_totem_or_chaos", "division", Stack::Max)))
+        .map(|n| n as i64).max();
     if division.is_some_and(|threshold| current["module"]["chaos"]["level"].i64_or_zero() < threshold) {
         current["module"]["chaos"]["predict"] = json!("");
         current["module"]["totem"]["predictTotemId"] =
@@ -533,8 +535,8 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
             runes.attr("char_cost_add", &[("value", 1.0)]);
         }
     }
-    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("battle",false)
-        .filter(|b| matches!(b.key.as_str(), "level_char_limit_add" | "char_attribute_mul")) {
+    let band = View::new(THEME).with_package(pkg).with_current(current).bands(Phase::Battle, false);
+    for buff in band.into_buffs().filter(|b| matches!(b.key.as_str(), "level_char_limit_add" | "char_attribute_mul")) {
         let params: Vec<_> = buff.entries.iter().filter_map(|(key, value, _)| Some((key.as_str(), (*value)?))).collect();
         runes.attr(&buff.key, &params);
     }
@@ -720,9 +722,9 @@ pub(in crate::rlv2) fn victory_effects(
 
 pub(in crate::rlv2) fn battle_boxes(
     detail: &Record<'_>, current: &Value, stage: &str, battle_id: &str,
-) -> Value {
+) -> RuleResult<Value> {
     let mut rng = rng_for(current, &format!("boxes|{battle_id}"));
-    let guaranteed = (rogue_3_modes::investigation(current) == Some(3)).then_some(2);
+    let guaranteed = rogue_3_modes::investigation(current) == Some(3);
     super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, guaranteed)
 }
 
@@ -791,25 +793,25 @@ pub(in crate::rlv2) fn battle_rewards(
         return Ok(groups);
     }
     groups.insert(0, vec![json!({"id":"rogue_3_gold","count":gold,"sub":0})]);
-    let phase = "battleReward";
-    let mut source = crate::rlv2::buffs::BuffSet::default();
-    crate::rlv2::content::dispatch_relic(pkg,THEME,"rogue_3_feature_totem_drop",phase,"feature/totem_drop",&mut source)
+    let source = View::new(THEME).with_package(pkg)
+        .definition_if_present(Phase::BattleReward, "rogue_3_feature_totem_drop")
         .or_bad_request("当前内容包缺少萨米战斗密文板掉落规则")?;
     let totem_count = if boss {
-        let config = source.iter(phase,"totem_drop_boss").next().or_bad_request("当前内容包缺少首领密文板掉落槽")?;
+        let config = source.rows("totem_drop_boss").next().or_bad_request("当前内容包缺少首领密文板掉落槽")?;
         config.entries.iter().filter(|(key,_,pool)| {
             key.strip_prefix("pool").and_then(|n|n.parse::<usize>().ok()).is_some_and(|n|n>0)
                 && pool.as_deref().is_some_and(|p|!p.is_empty())
         }).count()
     } else {
         let kind = if elite {"BATTLE_ELITE"} else if node_type & 1 != 0 {"BATTLE_NORMAL"} else {"EVENTS"};
-        let chance = source.iter(phase,"totem_drop")
-            .find(|b| b.text("node_type").as_deref()==Some(kind) && b.text("pool").as_deref()==Some("pool_all_totem"))
-            .and_then(|b|b.num("rate")).filter(|p|(0.0..=1.0).contains(p))
+        let target = EffectQuery::new("totem_drop", "rate", Stack::First)
+            .with_label("node_type", kind).with_label("pool", "pool_all_totem");
+        let chance = source.rows("totem_drop").find(|buff| target.matches(buff))
+            .and_then(|b| b.num("rate")).filter(|p|(0.0..=1.0).contains(p))
             .or_bad_request("当前内容包未给出该类战斗密文板掉率")?;
         if rng_chance(&mut rng,chance) {
-            let choices=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
-                .amount(phase,"base_totem_choices").filter(|v|v.is_finite() && v.fract()==0.0 && *v>0.0 && *v<=u16::MAX as f64)
+            let choices = View::new(THEME).with_package(pkg).with_current(current)
+                .profile_amount(Phase::BattleReward, "base_totem_choices").filter(|v|v.is_finite() && v.fract()==0.0 && *v>0.0 && *v<=u16::MAX as f64)
                 .or_bad_request("缺少萨米普通战斗密文板基础选择数")?;
             choices as usize
         } else {0}

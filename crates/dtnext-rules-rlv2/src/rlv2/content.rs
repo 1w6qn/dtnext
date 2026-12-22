@@ -98,11 +98,15 @@ impl RelicBuff {
             .and_then(|(_, num, _)| *num)
     }
 
-    pub(super) fn text(&self, key: &str) -> Option<String> {
+    pub(super) fn label_value(&self, key: &str) -> Option<&str> {
         self.entries
             .iter()
             .find(|(k, _, _)| k == key)
-            .and_then(|(_, _, text)| text.clone())
+            .and_then(|(_, _, text)| text.as_deref())
+    }
+
+    pub(super) fn text(&self, key: &str) -> Option<String> {
+        self.label_value(key).map(str::to_owned)
     }
 }
 

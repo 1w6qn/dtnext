@@ -312,7 +312,7 @@ pub(in crate::rlv2) fn after_battle(
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
-    if !(3..=4).contains(&zone) || !outcome.rogue_2_knight_lost || !knight_active(&current) {
+    if !(3..=4).contains(&zone) || !outcome.rogue_2().is_some_and(|f| f.knight_lost) || !knight_active(&current) {
         return Ok(Vec::new());
     }
     gain_exploration_relic(state, pkg, &mut current, THEME, KNIGHT_LOST, now)?;

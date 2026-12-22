@@ -50,7 +50,6 @@ use rogue_6::{
     battle as rogue_6_battle,
     difficulty as rogue_6_difficulty,
     effects as rogue_6_effects,
-    expedition as rogue_6_expedition,
     mechanics as rogue_6_mechanics,
     opening as rogue_6_opening,
     progress as rogue_6_progress,
@@ -62,6 +61,8 @@ use rogue_6::{
 };
 
 mod content;
+pub(crate) mod economy;
+mod runtime;
 pub mod catalog;
 mod buffs;
 mod difficulty_effects;
@@ -106,7 +107,6 @@ use opening::{
     init_property,
     init_relic_items,
     module_state,
-    normalize_mode_name,
     pick_band_grant,
     startbuff_choices,
     band_options, recruit_groups, OpeningEvents,
@@ -148,7 +148,8 @@ pub use battle_pass::sample_cap;
 pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 pub(crate) mod collection;
-pub use rogue_6_expedition::{confirm_expedition_return, expedition_choice};
+mod expedition;
+pub use expedition::{confirm_expedition_return, expedition_choice};
 mod choice;
 pub use choice::repair_empty_stashed_ticket_choices;
 pub use rogue_2_commission::{node_mission, NodeMissionAction};
@@ -182,7 +183,7 @@ mod training_effects;
 pub use training::training_progress;
 
 use battle::battle_id_for;
-use battle_reward::RunRewards;
+use economy::RunRewards;
 use common::{
     current_theme, default_ending, mode_id, next_event_index, pending_event, run_counter_add, seed,
     set_event_seq, RunState,

@@ -36,9 +36,13 @@ impl RunState for PlayerState {
 }
 
 pub(super) fn refresh_missions(state: &mut PlayerState, pkg: &Package) -> RuleResult {
-    super::rogue_3_modes::refresh_investigation_tasks(state, pkg)?;
-    super::rogue_5_progress::update_challenge(state, pkg)?;
-    super::rogue_4_challenge::update(state, pkg)
+    if let Some(refresh) = current_theme(state)
+        .as_deref().and_then(super::runtime::profile::Topic::parse)
+        .and_then(|topic| topic.profile().refresh_mission)
+    {
+        refresh(state, pkg)?;
+    }
+    Ok(())
 }
 
 pub(super) fn resolve_event<T>(
@@ -46,12 +50,7 @@ pub(super) fn resolve_event<T>(
     pkg: &Package,
     apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<T> {
-    state.try_update(|candidate| {
-        require_current_settlement_policy(candidate, pkg)?;
-        let result = apply(candidate)?;
-        refresh_missions(candidate, pkg)?;
-        Ok(result)
-    })
+    super::runtime::RunTxn::resolve(state, pkg, apply)
 }
 
 pub(super) fn member_form_id(member: &Value) -> Option<&str> {
@@ -198,10 +197,9 @@ pub(super) fn require_theme(state: &mut PlayerState) -> RuleResult<String> {
 fn require_theme_settlement_policy(
     state: &mut PlayerState, pkg: &Package, theme: &str,
 ) -> RuleResult {
-    if theme == "rogue_5"
-        && state.get_str(&["rlv2", "current", "game", "mode"]).is_none_or(|mode| mode == "NORMAL")
-    {
-        super::development::require_rogue_5_settlement(pkg)?;
+    if let Some(topic) = super::runtime::profile::Topic::parse(theme) {
+        let mode = state.get_str(&["rlv2", "current", "game", "mode"]);
+        topic.profile().opening.require_policy(pkg, mode.as_deref())?;
     }
     Ok(())
 }
@@ -245,7 +243,7 @@ pub(super) fn ensure_active(player: &Value) -> RuleResult {
 }
 
 pub(super) fn pending_slice(player: &Value) -> &[Value] {
-    player.field_array("pending").map_or(&[], Vec::as_slice)
+    super::runtime::pending::PendingQueue::view(player)
 }
 
 pub(super) fn pending_events(player: &Value) -> Vec<Value> {

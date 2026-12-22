@@ -411,19 +411,19 @@ pub(in crate::rlv2) fn battle_runes(current: &Value, _zone: i64) -> Vec<Value> {
     }
 }
 
-pub(in crate::rlv2) fn battle_boxes(current: &Value, pkg: &Package, stage: &str, seed: u64) -> Value {
+pub(in crate::rlv2) fn battle_boxes(current: &Value, pkg: &Package, stage: &str, seed: u64) -> RuleResult<Value> {
     if id(current) != Some(12) {
-        return json!({});
+        return Ok(json!({}));
     }
     let Some(detail) = pkg.rogue_detail(THEME) else {
-        return json!({});
+        return Ok(json!({}));
     };
     if !detail.dict_record("Stages", stage).and_then(|row| row.list("BoxProb"))
         .is_some_and(|slots| !slots.is_empty())
     {
-        return json!({});
+        return Ok(json!({}));
     }
-    super::super::battle::roll_chests(&detail, stage, &mut SeededRng::new(seed), 1.0, Some(2))
+    super::super::battle::roll_chests(&detail, stage, &mut SeededRng::new(seed), 1.0, true)
 }
 
 pub(in crate::rlv2) fn upgrade_hope(current: &Value, upgrade: bool) -> i64 {

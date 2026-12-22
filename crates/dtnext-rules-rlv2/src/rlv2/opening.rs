@@ -84,16 +84,6 @@ impl OpeningEvents {
     }
 }
 
-pub(super) fn normalize_mode_name(mode: &str) -> Option<&'static str> {
-    match mode.trim().to_ascii_uppercase().as_str() {
-        "EASY" | "1" => Some("EASY"),
-        "NORMAL" | "2" => Some("NORMAL"),
-        "MONTH_TEAM" | "5" => Some("MONTH_TEAM"),
-        "CHALLENGE" | "6" => Some("CHALLENGE"),
-        _ => None,
-    }
-}
-
 pub(super) fn find_init_row<'a>(
     detail: &Record<'a>,
     mode: &str,
@@ -294,26 +284,24 @@ pub(super) fn finish_mapped_opening(
     mut player: Value,
     event: Value,
 ) -> RuleResult<Vec<Value>> {
-    state.try_update(|candidate| {
-        let pushes = if event["type"] == "GAME_INIT_TEAM" {
-            let path = ["rlv2", "run", "mappedCharacter"];
-            let character = crate::ext::ext_get(candidate, &path).or_bad_request("没有待加入的映射对象")?;
-            current["troop"]["chars"]["1"] = character;
-            crate::ext::ext_remove(candidate, &path)?;
-            candidate.save_part("troop", current["troop"].take())?;
-            Vec::new()
-        } else {
-            let pushes = grant_mode_relics(
-                candidate, pkg, now, theme, &mut current, &mut player, &event,
-            )?;
-            for part in ["inventory", "module", "buff"] {
-                candidate.set_value(&["rlv2", "current", part], current[part].take())?;
-            }
-            pushes
-        };
-        candidate.save_part("player", player)?;
-        Ok(pushes)
-    })
+    let pushes = if event["type"] == "GAME_INIT_TEAM" {
+        let path = ["rlv2", "run", "mappedCharacter"];
+        let character = crate::ext::ext_get(state, &path).or_bad_request("没有待加入的映射对象")?;
+        current["troop"]["chars"]["1"] = character;
+        crate::ext::ext_remove(state, &path)?;
+        state.save_part("troop", current["troop"].take())?;
+        Vec::new()
+    } else {
+        let pushes = grant_mode_relics(
+            state, pkg, now, theme, &mut current, &mut player, &event,
+        )?;
+        for part in ["inventory", "module", "buff"] {
+            state.set_value(&["rlv2", "current", part], current[part].take())?;
+        }
+        pushes
+    };
+    state.save_part("player", player)?;
+    Ok(pushes)
 }
 
 pub(super) fn grant_mode_relics(

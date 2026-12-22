@@ -1,65 +1,24 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
+mod landing;
+mod zone_flow;
+
+pub(super) use zone_flow::{ZoneFlow, advance_zone_flow};
+
+pub(super) use landing::{LandingIntent, LandingPlan, plan_landing, plan_grid_landing};
 use dtnext_rules_core::prelude::*;
+use super::runtime::{Decision, RunTxn, pending::PendingQueue};
 use super::*;
 
 /// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
 pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
-    state.try_update(|candidate| finish_event_inner(candidate, pkg, now))
+    super::runtime::opening::finish(state, pkg, now)
 }
 
-fn finish_event_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
-    let theme = common::require_playable_theme(state, pkg)?;
-    if theme == "rogue_6" {
-        return super::rogue_6_opening::finish_event(state, pkg, now);
-    }
-    if theme == "rogue_1" && super::rogue_1_opening::finish_initial_event(state, pkg, now)? {
-        return Ok(Vec::new());
-    }
-    let mut current = common::require_current(state)?;
-    let mut player = common::player_from_current(&current)?;
-    RuleError::reject_if(player["state"] != "INIT", "集成战略对局已进入地图")?;
-    let pending = player["pending"].as_array_mut().or_internal("开局事件队列缺失")?;
-    let first = pending.first().and_then(|event| event["type"].as_str());
+pub(super) fn enter_first_main_floor(
+    state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, theme: &str,
+    mut current: Value, mut player: Value, consumed: i64,
+) -> RuleResult<Vec<Value>> {
     let special = matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM"));
-    if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
-        match theme.as_str() {
-            "rogue_2" | "rogue_5" if special => {
-                let event = pending.remove(0);
-                return super::opening::finish_mapped_opening(
-                    state, pkg, now, &theme, current, player, event,
-                );
-            }
-            "rogue_3" => {
-                let event = pending.remove(0);
-                current["player"] = player;
-                return super::rogue_3_modes::finish_opening(state, pkg, now, current, event);
-            }
-            super::rogue_4_mechanics::THEME => {
-                if first == Some("GAME_INIT_TEAM") {
-                    super::rogue_4_mechanics::finish_narrator(state, pkg, current)?;
-                } else {
-                    super::rogue_4_progress::finish_initial_holdings(state, pkg, now, current)?;
-                }
-                return Ok(Vec::new());
-            }
-            _ => {}
-        }
-    }
-    match theme.as_str() {
-        "rogue_2" | "rogue_5" | super::rogue_4_mechanics::THEME => {
-            super::recruit::require_initial_tickets(pending, &current)?;
-        }
-        "rogue_3" if !super::recruit::initial_tickets_processed(pending, &current) => {
-            return Err(RuleError::bad_request("请先完成萨米初始招募与装备选择"));
-        }
-        _ => {}
-    }
-    if first == Some("GAME_INIT_MODE_RELIC") {
-        pending.remove(0);
-        state.save_part("player", player)?;
-        return Ok(Vec::new());
-    }
-    let consumed = pending.len() as i64;
     let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
     let mode_grade = current["game"]["modeGrade"].i64_or_zero();
     let map_seed = seed(now, &theme, &mode_grade.to_string());
@@ -240,7 +199,17 @@ pub fn reroll_node(
     if theme != "rogue_4" || node_index.is_empty() {
         return Ok(false);
     }
-    let detail = some_or!(pkg.rogue_detail(&theme), return Ok(false));
+    RunTxn::decide(state, |candidate| {
+        reroll_sarkaz_node(candidate, pkg, now, node_index, &theme).map(|changed| {
+            if changed { Decision::Commit(true) } else { Decision::Unchanged(false) }
+        })
+    })
+}
+
+fn reroll_sarkaz_node(
+    state: &mut PlayerState, pkg: &Package, now: i64, node_index: &str, theme: &str,
+) -> RuleResult<bool> {
+    let detail = some_or!(pkg.rogue_detail(theme), return Ok(false));
     let current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
     let player = some_or!(current.get("player"), return Ok(false));
     if player.field_str("state") != Some("WAIT_MOVE")
@@ -317,7 +286,7 @@ pub fn reroll_node(
 
     let mut rng = SeededRng::new(seed(
         now,
-        &theme,
+        theme,
         &format!("reroll-node|{zone_id}|{node_index}|{used_count}"),
     ));
     let Some(mut next_type) = shop.map(|_| EV_BATTLE_SHOP)
@@ -401,17 +370,15 @@ pub fn reroll_node(
 
 /// 战斗节点走 moveAndBattleStart，普通移动不能触发战斗。
 pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: &Value) -> RuleResult {
-    match current_theme(state).as_deref() {
-        Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
-        Some("rogue_2" | "rogue_3" | "rogue_5" | super::rogue_4_mechanics::THEME) => {
-            state.try_update(|candidate| {
-                move_to_event(candidate, pkg, now, to)?;
-                super::rogue_3_modes::refresh_investigation_tasks(candidate, pkg)?;
-                Ok(())
-            })
+    let theme = current_theme(state);
+    RuleError::reject_if(theme.as_deref() == Some("rogue_6"), "黑流树海必须使用网格移动")?;
+    RunTxn::apply(state, |candidate| {
+        move_to_event(candidate, pkg, now, to)?;
+        if matches!(theme.as_deref(), Some("rogue_2" | "rogue_3" | "rogue_5" | super::rogue_4_mechanics::THEME)) {
+            super::rogue_3_modes::refresh_investigation_tasks(candidate, pkg)?;
         }
-        _ => move_to_event(state, pkg, now, to),
-    }
+        Ok(())
+    })
 }
 
 pub(super) fn shop_closed(state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
@@ -428,108 +395,46 @@ pub(super) fn move_to_event(
     to: &Value,
 ) -> RuleResult {
     let theme = common::require_playable_theme(state, pkg)?;
-    let pool_config = active_pool_config(state, &theme)?;
-    let mut current = common::require_current(state)?;
-    {
-        let player = current.get("player").or_bad_request("当前没有进行中的集成战略对局")?;
-        RuleError::reject_if(player.field_str("state") != Some("WAIT_MOVE"), "当前不处于可移动状态")?;
-        let busy = player.field_array("pending").is_some_and(|pending| !pending.is_empty());
-        RuleError::reject_if(busy, "当前还有未处理的事件")?;
-    }
-    let (zone, from) = {
-        let cursor = current
-            .get("player")
-            .and_then(|player| player.get("cursor")).or_bad_request("当前不在地图层")?;
-        let zone = cursor.field_i64("zone").unwrap_or(0);
-        RuleError::reject_if(zone <= 0, "当前不在地图层")?;
-        (zone, cursor.get("position").cloned().unwrap_or(Value::Null))
-    };
-    let (Some(x), Some(y)) = (
-        to.field_i64("x"),
-        to.field_i64("y"),
-    ) else {
-        return Err(RuleError::bad_request("目标坐标不完整"));
-    };
-    let detail = common::theme_detail(pkg, &theme)?;
-    let zone_key = zone.to_string();
-    let nodes = current
-        .get("map")
-        .and_then(|map| map.get("zones"))
-        .and_then(|zones| zones.get(&zone_key))
-        .and_then(|zone| zone.get("nodes")).and_then(Value::as_object).or_bad_request("当前层地图不存在")?;
-    // 新层入口列：题目生成的层起点列（抓包主题恒为 x=0；rogue_6 固定模板起点在非 0 列）。
-    let entry_x = nodes
-        .iter()
-        .filter_map(|(_, node)| {
-            node.get("pos")
-                .and_then(|pos| pos.get("x"))
-                .and_then(Value::as_i64)
-        })
-        .min()
-        .unwrap_or(0);
-    let is_portal_zone = current
-        .get("map")
-        .and_then(|map| map.get("zones"))
-        .and_then(|zones| zones.get(&zone_key))
-        .and_then(|zone| zone.get("id"))
-        .and_then(Value::as_str)
-        .is_some_and(|id| id.starts_with("zone_s_"));
-    let node_index = nodes
-        .iter()
-        .find(|(_, node)| node_position_is(node, x, y))
-        .map(|(index, _)| index.clone()).or_bad_request("目标节点不存在")?;
-    let target = nodes.get(&node_index).cloned().or_bad_request("目标节点不存在")?;
-    // 迷雾节点以服务端私有 shadow 的真实类型判定（公开 type=256 无信息量）。
-    let truth = truth_node(state, &zone_key, &node_index);
-    let public_type = target.field_i64("type").unwrap_or(0);
-    let node_type = truth.as_ref().map(|(ty, _)| *ty).unwrap_or(public_type);
-    let hidden_battle = target.field_i64("visibility") == Some(HIDE_BATTLE);
-    if node_type & 0b111 != 0 || public_type & 0b111 != 0
-        || (hidden_battle && !is_portal_zone && !(theme == "rogue_6" && node_type == 262_144))
-    {
-        return Err(RuleError::bad_request(
-            "目标节点需要开战，请使用 /rlv2/moveAndBattleStart",
-        ));
-    }
-    let portal_entry = if is_portal_zone && from.is_null() && x > entry_x {
-        nodes
-            .iter()
-            .find(|(_, node)| node_position_is(node, entry_x, 0))
-            .map(|(index, node)| {
-                (
-                    index.clone(),
-                    node.get("pos").cloned().unwrap_or(Value::Null),
-                )
-            })
-    } else {
-        None
-    };
-    // portal 子图可从入口节点直接选后续列；官服 trace 同时记录自动经过的入口节点。
-    let reach_from = portal_entry
-        .as_ref()
-        .map(|(_, position)| position)
-        .unwrap_or(&from);
-    let sky_zone = super::portal::is_sky_zone(&current, zone);
-    let key_edge = !sky_zone && check_reachable(nodes, reach_from, x, y, entry_x, copper_vertical(pkg, &current))?;
+    let current = common::require_current(state)?;
+    let landing = plan_landing(state, pkg, &current, &theme, to, LandingIntent::Scene)?;
+    open_landing(state, pkg, now, &theme, current, landing)
+}
+
+pub(super) fn open_grid_landing(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    proof: super::portal::GridLanding<'_>,
+) -> RuleResult {
+    let theme = common::require_playable_theme(state, pkg)?;
+    let current = common::require_current(state)?;
+    let landing = plan_grid_landing(state, &current, proof, LandingIntent::Scene)?;
+    open_landing(state, pkg, now, &theme, current, landing)
+}
+
+fn open_landing(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    theme: &str,
+    mut current: Value,
+    landing: LandingPlan,
+) -> RuleResult {
+    let pool_config = active_pool_config(state, theme)?;
+    let detail = common::theme_detail(pkg, theme)?;
+    let zone = landing.zone;
+    let zone_key = landing.zone_key.clone();
+    let x = landing.x;
+    let node_index = landing.index.clone();
+    let node_type = landing.kind;
+    let target = landing.node.clone();
+    let sky_zone = landing.sky;
+    let to = target.get("pos").cloned().unwrap_or_else(||json!({"x":landing.x,"y":landing.y}));
     let module_before_move = current.get("module").cloned();
-    if theme == super::rogue_4_mechanics::THEME {
-        super::rogue_4_mechanics::check_move(&current)?;
-        RuleError::reject_if(current["troop"]["hasExpeditionReturn"].as_bool() == Some(true), "请先确认派遣干员归队")?;
-    }
-    // 锁路扣费（rogue_3 的钥匙是抗干扰指数本身，官方 1703）。
-    let key_spend = if key_edge {
-        spend_route_key(pkg, &theme, &detail, &mut current)?
-    } else {
-        None
-    };
-    if theme == super::rogue_4_mechanics::THEME {
-        super::rogue_4_mechanics::move_cost(&mut current);
-        if key_spend.is_some() {
-            run_counter_add(state, &["sarkaz", "openRoad"], 1);
-        }
-        super::rogue_4_upgrade::on_enter(state, pkg, &mut current, node_type, now)?;
-    }
-    super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
+    landing.apply_grid_projection(&mut current);
+    let access = landing.begin(state, pkg, theme, &detail, &mut current, now)?;
+    let key_spend = access.key_spend;
+    let key_edge = access.key_edge;
     let event_index = next_event_index(state)?;
     if theme == "rogue_3" && target.get("fts").is_none() {
         super::rogue_3_chaos::node_rewards(state, pkg, &detail, &mut current, node_type, x, now, event_index)?;
@@ -552,7 +457,7 @@ pub(super) fn move_to_event(
         super::rogue_4_mechanics::on_node(state, pkg, &detail, &mut current, node_type, now, event_index)?;
     }
     let reward_keys = state
-        .get(&["rlv2", "outer", &theme, "bank", "reward"])
+        .get(&["rlv2", "outer", theme, "bank", "reward"])
         .and_then(|value| {
             value
                 .as_object()
@@ -578,7 +483,7 @@ pub(super) fn move_to_event(
         || employ
         || (theme == "rogue_6" && node_type == super::shop::ROGUE_6_SCRAP_SHOP)
     {
-        let closed = shop_closed(state, &theme, node_type);
+        let closed = shop_closed(state, theme, node_type);
         let previous = if theme == "rogue_6" && !closed {
             crate::ext::ext_get(
                 state,
@@ -624,7 +529,7 @@ pub(super) fn move_to_event(
                 &detail,
                 pkg,
                 &current,
-                &theme,
+                theme,
                 zone,
                 &target,
                 &reward_keys,
@@ -699,7 +604,7 @@ pub(super) fn move_to_event(
                 pkg,
                 state,
                 &detail,
-                &theme,
+                theme,
                 node_type,
                 &current,
                 current.get("player").unwrap_or(&Value::Null),
@@ -739,28 +644,20 @@ pub(super) fn move_to_event(
             "content": { "scene": scene },
         })
     };
-    let rest_heal = if target.get("fts").is_none() && node_type == EV_REST && matches!(theme.as_str(),"rogue_3"|"rogue_6") {
-        let learned=super::development::run_nodes(state,&theme);
-        native_growth::amount(pkg,&theme,learned.as_ref(),Growth::RestHeal,None)
-            + native_growth::linked(pkg,&theme,learned.as_ref(),&current["game"],Growth::RestHeal,None)
+    let rest_heal = if target.get("fts").is_none() && node_type == EV_REST && matches!(theme,"rogue_3"|"rogue_6") {
+        let learned=super::development::run_nodes(state,theme);
+        native_growth::amount(pkg,theme,learned.as_ref(),Growth::RestHeal,None)
+            + native_growth::linked(pkg,theme,learned.as_ref(),&current["game"],Growth::RestHeal,None)
     } else {0};
     {
         let player = current.get_mut("player").or_bad_request("当前没有进行中的集成战略对局")?;
-        let mut trace = player.field_array("trace")
-            .cloned()
-            .unwrap_or_default();
-        if let Some((_, position)) = &portal_entry {
-            trace.push(json!({ "zone": zone, "position": position }));
-        }
-        let to = json!({ "x": x, "y": y });
-        trace.push(json!({ "zone": zone, "position": to }));
-        player["state"] = json!("PENDING");
-        player["cursor"] = json!({ "zone": zone, "position": to });
-        player["trace"] = Value::Array(trace);
+        landing.install_cursor(player);
         if theme == "rogue_2" {
             super::rogue_2_archive::node(state, node_type, &event["content"]["scene"])?;
         }
-        player["pending"] = json!([event]);
+        let mut pending = PendingQueue::default();
+        pending.extend([event]);
+        pending.install(player);
         if theme == "rogue_2" {
             super::rogue_2_commission::enter(player, node_type, key_edge);
         }
@@ -773,45 +670,13 @@ pub(super) fn move_to_event(
             clamp_hp_current(player);
         }
     }
-    {
-        if let Some((entry_index, _)) = &portal_entry {
-            let entry_node = current
-                .get_mut("map")
-                .and_then(|map| map.get_mut("zones"))
-                .and_then(|zones| zones.get_mut(&zone_key))
-                .and_then(|zone| zone.get_mut("nodes"))
-                .and_then(|nodes| nodes.get_mut(entry_index)).or_bad_request("传送区域入口节点不存在")?;
-            if entry_node.get("fts").is_none() {
-                entry_node["fts"] = json!(now);
-            }
-        }
-        let node = current
-            .get_mut("map")
-            .and_then(|map| map.get_mut("zones"))
-            .and_then(|zones| zones.get_mut(&zone_key))
-            .and_then(|zone| zone.get_mut("nodes"))
-            .and_then(|nodes| nodes.get_mut(node_index.as_str())).or_bad_request("目标节点不存在")?;
-        if node.get("fts").is_none() {
-            node["fts"] = json!(now);
-        }
-        // 只有带迷雾的主题（节点本来就序列化 visibility）才在落点揭示为可见；
-        // rogue_1/2/4/5 的节点没有 visibility 字段，官方存档里也不会因移动新增。
-        if node.get("visibility").is_some() {
-            node["visibility"] = json!(0);
-            node["type"] = json!(node_type);
-        }
-    }
+    landing.project_node(&mut current["map"], now, None)?;
     if theme == "rogue_3" && target["fts"].i64_or_zero() == 0
         && super::rogue_3_totem::grant_node_rewards(state, pkg, &detail, &mut current, &target, now)?
     {
         state.save_present(&current, &["inventory", "buff"])?;
     }
-    // moveTo 只额外揭示目标列（官方 1719/1725），不点亮下一列。
-    {
-        let mut map = current.get("map").cloned().or_bad_request("当前没有地图")?;
-        recompute_fog(state, &zone_key, &mut map, &[x], Some(&json!({"x":x,"y":y})))?;
-        current["map"] = map;
-    }
+    landing.reveal(state, &mut current["map"])?;
     if theme == "rogue_2" {
         let inventory_before = current["inventory"].clone();
         super::rogue_2_combat::enter_nonbattle(state, pkg, &detail, &mut current, zone, node_type, now)?;
@@ -878,15 +743,7 @@ pub(super) fn move_to_event(
 }
 
 pub(super) fn node_position_is(node: &Value, x: i64, y: i64) -> bool {
-    node.get("pos")
-        .and_then(|pos| pos.get("x"))
-        .and_then(Value::as_i64)
-        == Some(x)
-        && node
-            .get("pos")
-            .and_then(|pos| pos.get("y"))
-            .and_then(Value::as_i64)
-            == Some(y)
+    map::NodeCoord::parse(&node["pos"]) == Some(map::NodeCoord::new(x, y))
 }
 
 // 「商路难行」随钱盒变化，只对当前节点生效，不能把临时通路写成永久地图边。
@@ -905,34 +762,19 @@ pub(super) fn check_reachable(
     entry_x: i64,
     vertical: bool,
 ) -> RuleResult<bool> {
+    let graph = map::ZoneGraph::new(nodes);
+    let target = map::NodeCoord::new(x,y);
     match from {
-        Value::Object(position) => {
-            let (Some(cx), Some(cy)) = (
-                position.field_i64("x"),
-                position.field_i64("y"),
-            ) else {
-                return Err(RuleError::bad_request("当前位置无效"));
-            };
-            RuleError::reject_if(cx == x && cy == y, "已经在该节点")?;
-            if nodes.values().any(|node| node_position_is(node, x, y) && node.get("fts").is_some()) {
-                return Err(RuleError::bad_request("目标节点已经过"));
-            }
-            let current_node = nodes
-                .values().find(|node| node_position_is(node, cx, cy)).or_bad_request("当前节点不存在")?;
-            if vertical && cx == x && cy.abs_diff(y) == 1 {
+        Value::Object(_) => {
+            let origin=map::NodeCoord::parse(from).or_bad_request("当前位置无效")?;
+            RuleError::reject_if(origin == target, "已经在该节点")?;
+            RuleError::reject_if(graph.contains_at(target, |node| node.get("fts").is_some()), "目标节点已经过")?;
+            let (_, current) = graph.at(origin).or_bad_request("当前节点不存在")?;
+            if vertical && origin.x == x && origin.y.abs_diff(y) == 1 {
                 return Ok(false);
             }
-            let next = current_node.field_array("next")
-                .cloned()
-                .unwrap_or_default();
-            for edge in &next {
-                if edge.field_i64("x") == Some(x)
-                    && edge.field_i64("y") == Some(y)
-                {
-                    return Ok(edge.field_bool("key").unwrap_or(false));
-                }
-            }
-            Err(RuleError::bad_request("目标节点不可达"))
+            map::ZoneGraph::edge_to(current,target)
+                .map(|edge| edge.field_bool("key").unwrap_or(false)).or_bad_request("目标节点不可达")
         }
         _ => {
             RuleError::reject_if(x != entry_x, "新层入口只能选择第一列节点")?;

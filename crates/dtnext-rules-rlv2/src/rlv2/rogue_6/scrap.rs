@@ -1023,15 +1023,11 @@ pub(in crate::rlv2) fn apply_band(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    id: &str,
+    effects: &crate::rlv2::buffs::ActiveEffects,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let buffs = some_or!(relic_buffs(pkg, THEME, id), return Ok(Vec::new()));
     let mut pushes = Vec::new();
-    for buff in buffs
-        .into_iter()
-        .filter(|buff| buff.key == "immediate_reward")
-    {
+    for buff in effects.rows("immediate_reward") {
         let reward = some_or!(buff.text("id"), continue);
         let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 32);
         if reward == "rogue_6_max_weight" {

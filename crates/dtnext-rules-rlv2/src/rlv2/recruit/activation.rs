@@ -34,7 +34,7 @@ fn open_ticket(current: &mut Value, id: &str, choices: Vec<Value>) {
     ticket["result"] = Value::Null;
 }
 
-pub(super) fn activate_recruit_ticket_in_current(
+pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,

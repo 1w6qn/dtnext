@@ -11,7 +11,6 @@ const SCARLET_FIRST: i64 = 14;
 #[serde(default)]
 pub struct Rogue1BattleFacts {
     pub boxes_taken: i64,
-    pub hp_left: Option<i64>,
 }
 
 pub(in crate::rlv2) fn report(pkg: &Package, report: &Value) -> Rogue1BattleFacts {
@@ -35,10 +34,7 @@ pub(in crate::rlv2) fn report(pkg: &Package, report: &Value) -> Rogue1BattleFact
                 .unwrap_or(0)
                 .max(0)
         });
-    Rogue1BattleFacts {
-        boxes_taken,
-        hp_left: stats["leftHp"].as_i64().filter(|hp| *hp >= 0),
-    }
+    Rogue1BattleFacts { boxes_taken }
 }
 
 fn stage_row<'a>(detail: &Record<'a>, stage: &str) -> Option<Record<'a>> {
@@ -127,14 +123,6 @@ pub(in crate::rlv2) fn cross_zone(state: &mut PlayerState, player: &mut Value) -
 fn active_buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
     let theme = current["game"]["theme"].as_str().unwrap_or(THEME);
     content::inventory_buffs(pkg, current, theme, false)
-}
-
-pub(in crate::rlv2) fn boss_exp(pkg: &Package, current: &Value) -> Vec<i64> {
-    active_buffs(pkg, current)
-        .filter(|buff| buff.key == "node_extra_exp" && buff.text("node").as_deref() == Some("BATTLE_BOSS"))
-        .filter_map(|buff| buff.num("ratio"))
-        .map(|ratio| (ratio * 100.0).round() as i64)
-        .collect()
 }
 
 pub(in crate::rlv2) fn relic_modifiers(pkg: &Package, current: &Value, key: &str, item: &str) -> Vec<i64> {
@@ -362,7 +350,7 @@ pub(in crate::rlv2) fn finish(
     if outcome.give_up || outcome.interrupt {
         return Ok(effects);
     }
-    if let Some(left) = outcome.rogue_1.hp_left {
+    if let Some(left) = outcome.hp_left {
         let current_hp = player["property"]["hp"]["current"].i64_or_zero();
         let shield = player["property"]["shield"].i64_or_zero().max(0);
         let temp_hp = current["buff"]["tmpHP"].i64_or_zero().max(0);
@@ -387,7 +375,7 @@ pub(in crate::rlv2) fn finish(
     }
     if victory && !effects.lethal {
         let spawned = battle["goldTrapCnt"].i64_or_zero().max(0);
-        effects.boxes = spawned.saturating_sub(outcome.rogue_1.boxes_taken).max(0);
+        effects.boxes = spawned.saturating_sub(outcome.rogue_1().map_or(0, |f| f.boxes_taken)).max(0);
         run_counter_add(state, &["protectBox"], effects.boxes);
         if effects.capsule == 14 {
             effects.hp_reward = 10;

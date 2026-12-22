@@ -1,5 +1,7 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
+use super::economy::{ResourceQuote, SpendKind, TradePlan};
+use super::runtime::{Decision, RunTxn, pending::PendingQueue};
 use super::rogue_6_relics as relics;
 use super::*;
 
@@ -971,74 +973,59 @@ fn good_position(goods: &[Value], select: &str) -> Option<usize> {
         .position(|good| good.field_str("index") == Some(select))
 }
 
+struct ShelfCharge {
+    quote: ResourceQuote,
+    counters: Option<SpendKind>,
+    amount: i64,
+}
+
+impl ShelfCharge {
+    fn record(&self,state:&mut PlayerState,player:&mut Value,theme:&str) {
+        if self.amount == 0 { return; }
+        match &self.counters {
+            Some(SpendKind::Gold) => {
+                if theme=="rogue_2" {
+                    super::rogue_2_commission::gold_spent(player,self.amount);
+                    super::rogue_2_archive::shop_spend(state,self.amount);
+                }
+                if matches!(theme,"rogue_1"|"rogue_4"|"rogue_5"|"rogue_6") {
+                    run_counter_add(state,&["goldSpent"],self.amount);
+                }
+            }
+            Some(SpendKind::Hp{..}) => {
+                if theme=="rogue_5" {
+                    run_counter_add(state,&["hpSpent"],self.amount);
+                } else if theme=="rogue_2" {
+                    super::rogue_2_archive::lose_hp(state,self.amount);
+                }
+            }
+            _=>{}
+        }
+    }
+}
+
+fn shelf_quote(detail:&Record<'_>,theme:&str,id:&str,amount:i64)->RuleResult<ShelfCharge> {
+    RuleError::reject_if(amount<0 || (amount>0 && id.is_empty()),"货位报价缺失或无效")?;
+    if amount==0 {
+        return Ok(ShelfCharge{quote:ResourceQuote::default(),counters:None,amount});
+    }
+    let kind=if id==shop_gold_id(detail,theme) {
+        SpendKind::Gold
+    } else if detail.table("GameConst").and_then(|r|r.nonempty_str("HpItemId"))==Some(id) {
+        SpendKind::Hp{keep_one:true}
+    } else {
+        SpendKind::Consumable(id.to_owned())
+    };
+    Ok(ShelfCharge{quote:ResourceQuote::single(kind.clone(),amount)?,counters:Some(kind),amount})
+}
+
 fn pay_shop_price(
-    state: &mut PlayerState,
-    player: &mut Value,
-    current: &mut Value,
-    detail: &Record<'_>,
-    theme: &str,
-    price_id: &str,
-    price_count: i64,
+    state: &mut PlayerState, player: &mut Value, current: &mut Value,
+    detail: &Record<'_>, theme: &str, id: &str, amount: i64,
 ) -> bool {
-    if price_count <= 0 {
-        return true;
-    }
-    let game_const = detail.table("GameConst");
-    let gold_id = shop_gold_id(detail, theme);
-    let hp_id = game_const
-        .as_ref()
-        .and_then(|consts| consts.str("HpItemId"))
-        .unwrap_or_default()
-        .to_string();
-
-    if price_id == gold_id {
-        let property = some_or!(player.get_mut("property").and_then(Value::as_object_mut), return false);
-        let gold = property.field_i64("gold").unwrap_or(0);
-        if gold < price_count {
-            return false;
-        }
-        property.insert("gold".into(), json!(gold - price_count));
-        if theme == "rogue_2" {
-            super::rogue_2_commission::gold_spent(player, price_count);
-            super::rogue_2_archive::shop_spend(state, price_count);
-        }
-        if matches!(theme, "rogue_1" | "rogue_4" | "rogue_5" | "rogue_6") {
-            run_counter_add(state, &["goldSpent"], price_count);
-        }
-        return true;
-    }
-    if !hp_id.is_empty() && price_id == hp_id {
-        let Some(hp) = player
-            .get_mut("property")
-            .and_then(|property| property.get_mut("hp"))
-            .and_then(Value::as_object_mut)
-        else {
-            return false;
-        };
-        let current_hp = hp.field_i64("current").unwrap_or(0);
-        // HP 商店不能把当前生命扣到 0；余额不足同样静默 no-op。
-        if current_hp <= price_count {
-            return false;
-        }
-        hp.insert("current".into(), json!(current_hp - price_count));
-        if theme == "rogue_5" {
-            run_counter_add(state, &["hpSpent"], price_count);
-        } else if theme == "rogue_2" {
-            super::rogue_2_archive::lose_hp(state, price_count);
-        }
-        return true;
-    }
-
-    let inv = some_or!(current.get_mut("inventory"), return false);
-    let consumable = some_or!(inv.get_mut("consumable").and_then(Value::as_object_mut), return false);
-    let have = consumable
-        .get(price_id)
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if have < price_count {
-        return false;
-    }
-    consumable.insert(price_id.to_string(), json!(have - price_count));
+    let Ok(charge)=shelf_quote(detail,theme,id,amount) else { return false };
+    if charge.quote.pay_parts(player,current).is_err() { return false; }
+    charge.record(state,player,theme);
     true
 }
 
@@ -1083,7 +1070,7 @@ fn buy_shop_good(
     if item_id.is_empty() {
         return Ok(false);
     }
-    let kind = roguelike_item_type(pkg, detail, &item_id).unwrap_or_else(|| "NONE".into());
+    let Some(kind)=roguelike_item_type(pkg,detail,&item_id).filter(|kind|kind!="NONE") else { return Ok(false); };
     let price_count = if theme == "rogue_6" {
         if matches!(kind.as_str(), "RELIC" | "LEGACY") && !rogue_6_relic_available(detail, current, &item_id) {
             return Ok(false);
@@ -1098,45 +1085,45 @@ fn buy_shop_good(
         && good["_retainDiscount"].as_f64() != Some(0.0)
     {
         good["origCost"].as_i64().map_or_else(
-            || good["priceCount"].i64_or_zero(),
+            || good["priceCount"].as_i64().unwrap_or(-1),
             |base| rogue_4_price(pkg, detail, current, &item_id, base, half || good["_retainDiscount"] == 0.5),
         )
     } else {
-        good.field_i64("priceCount").unwrap_or(0)
+        let Some(n)=good.field_i64("priceCount") else { return Ok(false); };
+        n
     };
-    if !pay_shop_price(state, player, current, detail, theme, &price_id, price_count) {
-        return Ok(false);
-    }
-    if theme == super::rogue_4_mechanics::THEME {
-        super::rogue_4_relics::trade_rewards(state, pkg, detail, current, player, true, now)?;
-    } else if theme == "rogue_3" {
-        super::rogue_3_exchange::grant_trade_hope(pkg, current, player, "gift_on_buy");
-    } else if theme == "rogue_5" {
-        super::rogue_5_mechanics::trade_hope(pkg, current, player, "gift_on_buy");
-    }
-    if let Some(good) = goods.get_mut(position).and_then(Value::as_object_mut) {
-        good.insert("count".into(), json!(count - 1));
-    }
-
-    let is_ticket = kind == "RECRUIT_TICKET"
-        || kind == "UPGRADE_TICKET"
-        || (kind == "CUSTOM_TICKET" && item_id.ends_with("_candle"));
-    if theme == "rogue_6" && kind == "SCRAP" {
-        pushes.extend(super::scrap::gain(state, pkg, current, &item_id, now)?);
-    } else if is_ticket {
-        let index = add_recruit_ticket_entry(current, &item_id, now, super::recruit::TicketSource::Shop)?;
-        ticket_indexes.push(index);
-    } else if kind == "EXPLORE_TOOL" {
-        add_explore_tool(current, &item_id, 1, now);
-        count_exploration_item(state, theme, 1);
-    } else if kind == "FRAGMENT" && theme == super::rogue_4_mechanics::THEME {
-        super::rogue_4_mechanics::add_fragment(state, pkg, current, &item_id, now)?;
-    } else {
-        let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
-        pushes.extend(RunRewards::new(pkg, theme, detail, now).item(state, player, current, &item)?);
-        if theme == "rogue_5" && !sky_shop && item_id == super::rogue_5_mechanics::WHISTLE {
-            crate::ext::ext_set(state, &["rlv2", "run", "whistleShop"], json!(event_index))?;
+    let charge=shelf_quote(detail,theme,&price_id,price_count)?;
+    if !charge.quote.can_pay_parts(player,current) { return Ok(false); }
+    let is_ticket=kind=="RECRUIT_TICKET" || kind=="UPGRADE_TICKET"
+        || (kind=="CUSTOM_TICKET" && item_id.ends_with("_candle"));
+    let source_grant=is_ticket || kind=="EXPLORE_TOOL";
+    let grants = if source_grant { Vec::new() } else {
+        vec![json!({"id":item_id,"type":"ITEM","count":1})]
+    };
+    let plan=TradePlan::new(charge.quote.clone(),grants);
+    let reward=RunRewards::new(pkg,theme,detail,now);
+    pushes.extend(plan.commit_with(&reward,state,player,current,|state,player,current|{
+        charge.record(state,player,theme);
+        if theme==super::rogue_4_mechanics::THEME {
+            super::rogue_4_relics::trade_rewards(state,pkg,detail,current,player,true,now)?;
+        } else if theme=="rogue_3" {
+            super::rogue_3_exchange::grant_trade_hope(pkg,current,player,"gift_on_buy");
+        } else if theme=="rogue_5" {
+            super::rogue_5_mechanics::trade_hope(pkg,current,player,"gift_on_buy");
         }
+        if is_ticket {
+            // Keep the shop's deferred ticket source and activation/receipt.
+            let index=add_recruit_ticket_entry(current,&item_id,now,super::recruit::TicketSource::Shop)?;
+            ticket_indexes.push(index);
+        } else if kind=="EXPLORE_TOOL" {
+            add_explore_tool(current,&item_id,1,now);
+            count_exploration_item(state,theme,1);
+        }
+        Ok(Vec::new())
+    })?);
+    if let Some(good)=goods.get_mut(position) { good["count"]=json!(count-1); }
+    if !source_grant && theme=="rogue_5" && !sky_shop && item_id==super::rogue_5_mechanics::WHISTLE {
+        crate::ext::ext_set(state,&["rlv2","run","whistleShop"],json!(event_index))?;
     }
     if theme == super::rogue_4_mechanics::THEME {
         for good in goods.iter_mut().filter(|good| {
@@ -1367,15 +1354,13 @@ pub fn shop_action_with_pushes(
     recycle: &[String],
     leave: bool,
 ) -> RuleResult<(bool, Vec<Value>)> {
-    // 一次结账可能修改收集、奖励和探索计数，所有动作成功后才发布。
-    let mut candidate = state.fork();
-    let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
-    if outcome.0 {
-        super::rogue_3_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-        super::rogue_5_progress::update_challenge(&mut candidate, pkg)?;
-        *state = candidate;
-    }
-    Ok(outcome)
+    RunTxn::decide(state, |candidate| {
+        let outcome=apply_shop_action(candidate,pkg,now,buy,recycle,leave)?;
+        if !outcome.0 { return Ok(Decision::Unchanged(outcome)); }
+        super::rogue_3_modes::refresh_investigation_tasks(candidate,pkg)?;
+        super::rogue_5_progress::update_challenge(candidate,pkg)?;
+        Ok(Decision::Commit(outcome))
+    })
 }
 
 fn apply_shop_action(
@@ -1390,9 +1375,7 @@ fn apply_shop_action(
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
-    let pending = player.field_array("pending")
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let pending = PendingQueue::view(&player);
     if pending_has_battle(pending) {
         return Ok((false, Vec::new()));
     }
@@ -1413,7 +1396,7 @@ fn apply_shop_action(
     let event_index = pending[shop_position].field_str("index")
         .unwrap_or_default()
         .to_string();
-    RuleError::reject_if(event_index.is_empty(), "商店事件缺少 index")?;
+    RuleError::reject_if(event_index.is_empty() || pending.iter().filter(|e|e.field_str("index")==Some(&event_index)).count()!=1, "商店事件缺少唯一 index")?;
     let mut shop = shop_content(&pending[shop_position]).or_bad_request("商店事件内容缺失")?;
     if theme == "rogue_2" {
         if let Some(goods) = shop["goods"].as_array_mut() {
@@ -1539,23 +1522,15 @@ fn apply_shop_action(
         }
     }
     // 收藏品入手效果可能在 player.pending 前插招募，结账时不能用旧队列覆盖。
-    let mut pending = player["pending"].as_array().cloned().unwrap_or_default();
-    if let Some(event) = pending
-        .iter_mut()
-        .find(|event| event.field_str("index") == Some(event_index.as_str()))
-    {
-        replace_shop_content(event, shop);
-    }
+    let mut pending=PendingQueue::from_player(&player);
+    let event=pending.event_mut(&event_index).or_internal("交易后商店事件不存在")?;
+    replace_shop_content(event,shop);
     if leave {
-        if theme == "rogue_1" {
-            super::rogue_1_battle::leave_shop(state, &mut current, &event_index)?;
-        }
-        pending.retain(|event| {
-            event.field_str("index") != Some(event_index.as_str())
-        });
+        if theme=="rogue_1" {super::rogue_1_battle::leave_shop(state,&mut current,&event_index)?;}
+        pending.consume(&event_index).or_internal("离店事件不存在")?;
     }
-    player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
-    player["pending"] = Value::Array(pending);
+    player["state"]=json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
+    pending.install(&mut player);
 
     let mut map_changed = false;
     if leave {
@@ -1597,35 +1572,24 @@ fn apply_shop_action(
     {
         super::exploration::refresh_cursor_fog(state, &mut current)?;
     }
-    if matches!(theme.as_str(), super::rogue_4_mechanics::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
-        state.save_part("troop", &current["troop"])?;
-    }
+    state.save_changed(&current,"troop",&troop_before)?;
     if theme == "rogue_2" && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
         player["state"] = json!("PENDING");
         current["player"] = player.clone();
     }
     scrap::removal_delta(state, &current)?;
-    // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。
-    if !ticket_indexes.is_empty() {
-        state.save_part("player", &player)?;
-        state.save_present(&current, &["inventory"])?;
-        state.save_changed(&current, "module", &module_before)?;
-        state.save_changed(&current, "map", &map_before)?;
-        for ticket_index in ticket_indexes {
-            active_recruit_ticket(state, pkg, now, &ticket_index)?;
-        }
-        current = common::require_current(state)?;
-        player = common::player_from_current(&current)?;
-        map_changed |= current.get("map") != map_before.as_ref();
+    // Activate the bought ticket in the same candidate; a missing native ticket
+    // definition cannot leave the price or shelf committed.
+    for ticket_index in ticket_indexes {
+        current["player"]=player;
+        RuleError::internal_if(
+            !super::recruit::activate_recruit_ticket_in_current(state,pkg,now,&ticket_index,&mut current)?,
+            "所购招募券无法生成原包候选；未完成购买",
+        )?;
+        player=current["player"].clone();
     }
 
     state.save_part("player", player)?;
-    if employ && bought > 0 {
-        state.set_value(
-            &["rlv2", "current", "troop", "chars"],
-            current["troop"]["chars"].take(),
-        )?;
-    }
     state.save_changed(&current, "inventory", &inventory_before)?;
     state.save_changed(&current, "module", &module_before)?;
     if map_changed || current.get("map") != map_before.as_ref() {
@@ -1729,15 +1693,10 @@ pub(super) fn refresh_rogue_6_shelf(
 
 /// `/rlv2/refreshShop`：r2 先扣骰子并生成 DICE（延迟换货），其余主题直接换货。
 pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
-    if current_theme(state).as_deref() != Some("rogue_6") {
-        return apply_refresh_shop(state, pkg, now);
-    }
-    let mut candidate = state.fork();
-    let changed = apply_refresh_shop(&mut candidate, pkg, now)?;
-    if changed {
-        *state = candidate;
-    }
-    Ok(changed)
+    RunTxn::decide(state,|candidate|{
+        let changed=apply_refresh_shop(candidate,pkg,now)?;
+        Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
+    })
 }
 
 fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
@@ -1822,18 +1781,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
 
     if method == "dice" {
         let dice_group = merchant_dice(pkg)?;
-        let dice_count = current
-            .get("module")
-            .and_then(|module| module.get("dice"))
-            .and_then(|dice| dice.get("count"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if dice_count <= 0 {
-            return Ok(false);
-        }
-        let mission_before = super::rogue_2_commission::resource(&player, &current);
-        let module = current.get_mut("module").or_bad_request("骰子模块缺失")?;
-        module["dice"]["count"] = json!(dice_count - 1);
+        let quote=ResourceQuote::single(SpendKind::Reroll,1)?;
+        if !quote.can_pay_parts(&player,&current) { return Ok(false); }
+        let mission_before=super::rogue_2_commission::resource(&player,&current);
+        quote.pay_parts(&mut player,&mut current)?;
         super::rogue_2_combat::on_spend_dice(pkg, &mut current, 1);
         super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
         super::rogue_2_commission::resources(&mut player, &current, mission_before);
@@ -1924,8 +1875,14 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
 }
 
 /// 官服商店战读取当前节点的关卡，缺少 stage 时不能自行选关。
-pub fn shop_battle_start(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
-    let _ = pkg;
+pub fn shop_battle_start(state:&mut PlayerState,_pkg:&Package,now:i64)->RuleResult<bool>{
+    RunTxn::decide(state,|candidate|{
+        let changed=apply_shop_battle_start(candidate,now)?;
+        Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
+    })
+}
+
+fn apply_shop_battle_start(state:&mut PlayerState,now:i64)->RuleResult<bool>{
     let theme = common::require_theme(state)?;
     let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
     let mut player = some_or!(current.get("player").cloned(), return Ok(false));

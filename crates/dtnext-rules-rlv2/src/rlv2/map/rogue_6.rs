@@ -1,7 +1,7 @@
 use crate::rlv2::content::RogueTables;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::{
-    fnv1a, pick_stage, pick_weighted, stage_pool, weighted_stage, FloorConfig, Rng, RunMapConfig,
+    fnv1a, pick_stage, pick_weighted, stage_pool, FloorConfig, Rng, RunMapConfig,
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMPTY_GLADE,
     EXPEDITION, PORTAL, RAIN_VIEW, RESIDENT,
     SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH,
@@ -69,21 +69,15 @@ impl Rogue6Floor {
         };
         let nodes = some_or!(zone["nodes"].as_object_mut(), return);
         let stages = CombatPools::new(detail, zone_id, false);
-        for (id, node) in nodes {
-            let (kind, pool) = match node["type"].as_i64() {
-                Some(BATTLE_NORMAL) => (PoolKind::StageNormal, &stages.normal),
-                Some(BATTLE_ELITE) => (PoolKind::StageElite, &stages.elite),
-                _ => continue,
+        super::replace_stage_candidates(nodes,None,config,seed, |id,kind| {
+            if self.island_nodes.iter().any(|node| node == id) { return None; }
+            let (role,pool)=match kind {
+                BATTLE_NORMAL => (PoolKind::StageNormal, &stages.normal),
+                BATTLE_ELITE => (PoolKind::StageElite, &stages.elite),
+                _ => return None,
             };
-            if self.island_nodes.contains(id) || !config.has_pool(kind) {
-                continue;
-            }
-            if let Some(stage) = weighted_stage(pool, config, kind, seed, id) {
-                node["stage"] = json!(stage);
-            } else if let Some(node) = node.as_object_mut() {
-                node.remove("stage");
-            }
-        }
+            Some((role,std::borrow::Cow::Borrowed(pool.as_slice())))
+        });
     }
 }
 
@@ -487,12 +481,12 @@ fn project_node(
     let next = neighbors
         .map(|id| {
             let (x, y) = position(id);
-            json!({"x":x,"y":y})
+            super::NodeCoord::new(x as i64,y as i64).edge(false)
         })
         .collect::<Vec<_>>();
     let index = node.to_string();
     let mut value = json!({
-        "index":index, "pos":{"x":x,"y":y}, "next":next, "type":kind, "visibility":visibility
+        "index":index, "pos":super::NodeCoord::new(x as i64,y as i64).position(), "next":next, "type":kind, "visibility":visibility
     });
     if let Some(stage) = stage {
         value["stage"] = json!(stage);

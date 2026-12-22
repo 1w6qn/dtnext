@@ -54,32 +54,11 @@ pub(in crate::rlv2) fn prepare(
 }
 
 pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, current: &Value) -> Vec<Value> {
-    if current["game"]["theme"].as_str() != Some(THEME) {
-        return Vec::new();
-    }
+    use crate::rlv2::buffs::{Phase, View};
+    if current["game"]["theme"].as_str() != Some(THEME) { return Vec::new(); }
     let unlocked = culture(state);
-    let attrs = [
-        ("atk", "display_bat_attack", Growth::Attack),
-        ("def", "display_bat_def", Growth::Defense),
-        ("max_hp", "display_bat_max_hp", Growth::MaxHp),
-    ];
-    let blackboard: Vec<_> = attrs
-        .into_iter()
-        .filter_map(|(key, display, difficulty)| {
-            let value = culture_value(pkg, unlocked.as_ref(), display)
-                + native_growth::linked(pkg, THEME, unlocked.as_ref(), &current["game"], difficulty, None);
-            (value != 0).then(|| json!({"key":key,"value":value as f64 / 100.0,"valueStr":null}))
-        })
-        .collect();
-    let mut runes = Vec::new();
-    if !blackboard.is_empty() {
-        runes.push(json!({"key":"char_attribute_mul","blackboard":blackboard}));
-    }
-    let limit = culture_value(pkg, unlocked.as_ref(), "display_bat_char_limit");
-    if limit != 0 {
-        runes.push(json!({"key":"level_char_limit_add","blackboard":[{"key":"value","value":limit,"valueStr":null}]}));
-    }
-    runes
+    let growth = View::for_run(pkg, current).with_unlocked(unlocked.as_ref()).growth(Phase::Battle);
+    development::battle_growth_runes(&growth, false)
 }
 
 pub(in crate::rlv2) fn battle_exp(
@@ -88,10 +67,11 @@ pub(in crate::rlv2) fn battle_exp(
     current: &Value,
     base_exp: i64,
 ) -> i64 {
+    use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
     let learned = culture(state);
-    let percent = 100 + super::chaos::chaos_exp_bonus(pkg, current)
-        + culture_value(pkg, learned.as_ref(), "display_exp")
-        + native_growth::linked(pkg, THEME, learned.as_ref(), &current["game"], Growth::CommandExp, None);
+    let growth = View::for_run(pkg, current).with_unlocked(learned.as_ref()).growth(Phase::AfterBattle);
+    let exp = growth.percentages(EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", "rogue_3_exp")).sum::<i64>();
+    let percent = 100 + super::chaos::chaos_exp_bonus(pkg, current) + exp;
     base_exp.saturating_mul(percent) / 100
 }
 

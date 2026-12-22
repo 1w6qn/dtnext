@@ -4,6 +4,7 @@ mod sky;
 pub(super) mod sky_battle;
 
 use dtnext_rules_core::prelude::*;
+use super::runtime::{RunTxn, pending::PendingQueue};
 use super::*;
 
 pub(super) use hidden::{destination as hidden_destination, enter_rogue_2, enter_hidden, require_rogue_2_layout, leave as leave_hidden};
@@ -16,6 +17,16 @@ pub(super) use sky::{
     record_trade as record_sky_trade, reveal_current_shops,
     trade_available as sky_trade_available, visit as visit_sky,
 };
+
+/// Portal chains in older column saves keep their return anchor in the trace.
+/// Do not pick another node or regenerate an area when no recorded anchor exists.
+pub(super) fn trace_origin(player: &Value, leaving: i64) -> Option<Value> {
+    player.field_array("trace")?.iter().rev().find_map(|entry| {
+        let origin = entry.field_i64("zone")?;
+        let position = entry.get("position")?.as_object()?;
+        (origin != leaving).then(|| json!({"zone":origin,"position":position}))
+    })
+}
 
 fn leave_special(
     state: &mut PlayerState,
@@ -34,7 +45,7 @@ fn leave_special(
 }
 
 pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
-    state.try_update(|state| leave_special_zone_inner(state, pkg, now))
+    RunTxn::apply(state, |candidate| leave_special_zone_inner(candidate, pkg, now))
 }
 
 fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
@@ -59,7 +70,9 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
             state, pkg, now, &detail, &mut current, &mut player, "sky-return",
         )?;
         player["state"] = json!(advance.next_state);
-        player["pending"] = json!(advance.events);
+        let mut pending = PendingQueue::default();
+        pending.extend(advance.events);
+        pending.install(&mut player);
     }
     state.save_part("player", player)?;
     state.save_changed(&current, "inventory", &inventory_before)?;
@@ -75,7 +88,7 @@ pub(super) use grid::{
     complete_domain_node, enter as enter_grid, finish_duel_node, initialize_zone_dynamics,
     is_portal as in_grid_portal, is_wandering_resident, leave_if_exhausted as grid_leave_if_exhausted,
     portal_family_available, require_new_portal_layout, resolve_scene_node, resolve_target as grid_entry_target,
-    settle_resident_victory, variation as utopia_variation,
+    settle_resident_victory, variation as utopia_variation, GridLanding,
 };
 
 pub fn grid_move_and_battle_start(
@@ -97,7 +110,7 @@ pub fn grid_move_and_battle_start(
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
         RuleError::reject_if(!same_node, "待战斗事件不能移动至其它节点")?;
-        return state.try_update(|candidate| {
+        return RunTxn::apply(state, |candidate| {
             if hunt {
                 super::rogue_6_mechanics::start_hunt(candidate, now, stage_id, Some(battle_id))?;
                 super::mercenary::record_squad(candidate, squad)?;

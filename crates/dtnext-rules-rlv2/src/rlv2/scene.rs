@@ -155,10 +155,7 @@ pub(super) fn scene_choice_available(
 }
 
 pub(super) fn available_hope(player: &Value) -> i64 {
-    let hope = &player["property"]["population"];
-    hope["max"].i64_or_zero()
-        .saturating_sub(hope["cost"].i64_or_zero())
-        .max(0)
+    super::economy::available_hope(player)
 }
 
 pub(super) fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -> bool {
@@ -601,8 +598,7 @@ pub(super) fn build_scene_content(
             .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id))
             .collect()
     };
-    let mut choices = Map::new();
-    let mut additional = Map::new();
+    let mut menu = encounter::SceneMenu::default();
     let unlocked = (theme == "rogue_6")
         .then(|| development::run_unlocked(state))
         .flatten();
@@ -628,11 +624,8 @@ pub(super) fn build_scene_content(
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
-        let value = i64::from(scene_choice_available(current, player, detail, choice));
-        choices.insert(choice.id.clone(), json!(value));
-        let rewards = if value == 0 {
-            Vec::new()
-        } else {
+        let enabled = scene_choice_available(current, player, detail, choice);
+        let rewards = if enabled {
             roll_choice_rewards(
                 state, pkg,
                 detail,
@@ -644,23 +637,19 @@ pub(super) fn build_scene_content(
                 event_index,
                 pool_config,
             )
+        } else {
+            Vec::new()
         };
-        additional.insert(choice.id.clone(), json!({ "rewards": rewards }));
+        menu.insert(choice.id.clone(), enabled, rewards);
     }
     if theme == "rogue_6"
         && node_type == EV_REST
         && native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::StashAtRest, None) > 0
     {
         let has_ticket = recruit::stashed_ticket_count(current) > 0;
-        choices.insert("choice_ro6_rest_7".into(), json!(i64::from(has_ticket)));
-        additional.insert("choice_ro6_rest_7".into(), json!({"rewards":[]}));
+        menu.insert("choice_ro6_rest_7", has_ticket, Vec::new());
     }
-    Ok(json!({
-        "id": scene_id,
-        "choices": choices,
-        "choiceAdditional": additional,
-        "independent": false,
-    }))
+    Ok(menu.finish(&scene_id))
 }
 
 /// 专属条件还会修改可选状态，必须在主题投影完成后检查。

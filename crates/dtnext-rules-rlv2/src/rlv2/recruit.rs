@@ -1,4 +1,6 @@
 use dtnext_rules_core::prelude::*;
+use super::economy::{ResourceQuote,SpendKind};
+use super::runtime::{Decision,RunTxn};
 use super::*;
 use dtnext_rules_core::character::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::equipment::char_equips;
@@ -39,7 +41,7 @@ pub(super) use candidate::{
 };
 pub use candidate::repair_recruit_skills;
 pub use activation::active_recruit_ticket;
-use activation::activate_recruit_ticket_in_current;
+pub(super) use activation::activate_recruit_ticket_in_current;
 pub use activation::repair_pending_reward_tickets;
 
 pub(super) const RETIRED_TROOP_INST: &[&str] = &["rlv2", "run", "retiredTroopInst"];
@@ -106,13 +108,11 @@ fn change_ticket(
     state: &mut PlayerState,
     update: impl FnOnce(&mut PlayerState, &mut Value) -> RuleResult<bool>,
 ) -> RuleResult<bool> {
-    let mut candidate = state.fork();
-    let mut current = common::require_current(&mut candidate)?;
-    let changed = update(&mut candidate, &mut current)?;
-    if changed {
-        *state = candidate;
-    }
-    Ok(changed)
+    RunTxn::decide(state,|candidate|{
+        let mut current=common::require_current(candidate)?;
+        let changed=update(candidate,&mut current)?;
+        Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
+    })
 }
 
 fn ticket_theme(current: &Value) -> RuleResult<&str> {
@@ -227,47 +227,17 @@ struct RecruitEntry {
     troop_chars: Map<String, Value>,
 }
 
-fn prepare_recruit(current: &Value, result: &Value) -> RuleResult<RecruitEntry> {
+fn prepare_recruit(current: &mut Value, result: &Value) -> RuleResult<RecruitEntry> {
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let cost = result["population"].i64_or_zero().max(0);
-    add_recruit_population(&mut player, cost)?;
+    let quote=ResourceQuote::single(SpendKind::Hope {reduce_max:false},cost)?;
+    quote.pay_parts(&mut player,current)?;
     let mut troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
     let troop_chars = match troop.get_mut("chars").map(Value::take) {
         Some(Value::Object(chars)) => chars,
         _ => Map::new(),
     };
     Ok(RecruitEntry { player, cost, troop, troop_chars })
-}
-
-fn add_recruit_population(player: &mut Value, cost: i64) -> RuleResult {
-    let hope = player
-        .get("property")
-        .and_then(|property| property.get("population"))
-        .cloned();
-    let max_hope = hope
-        .as_ref()
-        .and_then(|value| value.get("max"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let used_hope = hope
-        .as_ref()
-        .and_then(|value| value.get("cost"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let available = max_hope.saturating_sub(used_hope);
-    if cost > available {
-        return Err(RuleError::bad_request(format!(
-            "希望不足：招募需要 {cost}，当前可用 {available}"
-        )));
-    }
-    if cost > 0 {
-        let mut hope = hope.unwrap_or_else(|| json!({ "cost": 0, "max": 0 }));
-        hope["cost"] = json!(used_hope.saturating_add(cost));
-        if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
-            property.insert("population".into(), hope);
-        }
-    }
-    Ok(())
 }
 
 impl RecruitOutcome {
@@ -284,13 +254,12 @@ pub fn recruit_char(
     ticket_index: &str,
     option_id: &str,
 ) -> RuleResult<RecruitOutcome> {
-    let mut candidate = state.fork();
-    let outcome = recruit_char_inner(&mut candidate, pkg, now, ticket_index, option_id)?;
-    if outcome.changed {
-        super::rogue_3_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-        *state = candidate;
-    }
-    Ok(outcome)
+    RunTxn::decide(state,|candidate|{
+        let outcome=recruit_char_inner(candidate,pkg,now,ticket_index,option_id)?;
+        if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
+        super::rogue_3_modes::refresh_investigation_tasks(candidate,pkg)?;
+        Ok(Decision::Commit(outcome))
+    })
 }
 
 fn recruit_char_inner(
@@ -411,7 +380,7 @@ fn recruit_char_inner(
     project_capped_skills(pkg, &mut result);
     result["instId"] = json!(option_id);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
-        prepare_recruit(&current, &result)?;
+        prepare_recruit(&mut current, &result)?;
     let troop_no = match existing {
         Some(inst) => inst,
         None => next_troop_inst(state, &troop_chars)?.to_string(),

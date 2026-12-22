@@ -12,7 +12,6 @@ struct Document {
     minimum_samples: u64,
     windows: Vec<WindowData>,
     fixed: Vec<Fixed>,
-    rlv2: BTreeMap<String, Value>,
     mode_pools: BTreeMap<String, BTreeMap<String, Vec<(u64, Option<String>, i64)>>>,
     bundles: BTreeMap<String, BTreeMap<String, Vec<(u64, Vec<(String, i64)>)>>>,
     unweighted: BTreeMap<String, BTreeSet<String>>,
@@ -56,7 +55,6 @@ pub struct DropPatterns {
     minimum: u64,
     stages: BTreeMap<String, Vec<Window>>,
     fixed: BTreeMap<(String, String, i64, bool, String), i64>,
-    rlv2: BTreeMap<String, Value>,
     modes: BTreeMap<String, BTreeMap<String, Vec<(u64, Option<String>, i64)>>>,
     bundles: BTreeMap<String, BTreeMap<String, Vec<(u64, Vec<(String, i64)>)>>>,
     unweighted: BTreeMap<String, BTreeSet<String>>,
@@ -250,7 +248,6 @@ impl DropPatterns {
             stages,
             fixed,
             modes: data.mode_pools,
-            rlv2: data.rlv2,
             bundles: data.bundles,
             unweighted: data.unweighted,
         })
@@ -363,13 +360,6 @@ pub fn mode_pool(
     p.same_release(pkg)
         .then(|| p.modes.get(mode)?.get(edition).map(Vec::as_slice))
         .flatten()
-}
-
-pub fn rlv2_table(key: &str) -> RuleResult<&'static Value> {
-    load()?
-        .rlv2
-        .get(key)
-        .ok_or_else(|| RuleError::internal(format!("data/drop.json: 缺少集成战略掉落规则 {key}")))
 }
 
 pub fn bundle_pool(

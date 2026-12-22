@@ -931,9 +931,11 @@ pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_lev
 
 pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value) -> i64 {
     let unlocked = crate::ext::ext_get(state, DEVELOPMENTS);
-    let history: i64 = super::super::development::theme_display_total(
-        pkg, THEME, unlocked.as_ref(), "display_exp",
-    );
+    use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
+    let growth = View::for_run(pkg, current).with_unlocked(unlocked.as_ref()).paid_growth(Phase::AfterBattle);
+    let history: i64 = growth.percentages(
+        EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", "rogue_4_exp"),
+    ).sum();
     // FragmentData.Value 是价值，经验百分比只在对应物品的 Usage 中给出。
     let inspiration = match current["module"]["fragment"]["currInspiration"]["id"].as_str() {
         Some("rogue_4_fragment_F_15") => 25,
