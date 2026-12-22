@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -151,79 +152,40 @@ pub(in crate::rlv2) fn auction_result(choice: &str, now: i64, event: &str) -> Op
     Some(format!("scene_ro4_ent3_{}", branches[rng_below(&mut rng, 2)]))
 }
 
-pub(in crate::rlv2) fn scene_options(scene_id: &str) -> Option<Vec<String>> {
-    let stem = scene_id.strip_prefix("scene_ro4_")?;
-    let (family, part) = stem.rsplit_once('_')?;
-    let options: &[i64] = match (family, part) {
-        ("fin1" | "fin3" | "end2" | "spring", "enter") => &[1, 2],
-        ("egg1" | "egg2" | "egg3" | "end3", "enter") => &[1],
-        ("spring", "1") => &[],
-        ("scout", "enter") => &[1, 2],
-        ("scout", "1" | "2") => &[],
-        ("normal8", "enter") => &[1, 2, 4],
-        ("normal8", "1") => &[3],
-        ("normal8", "2" | "3") => &[],
-        ("normal6", "enter") => &[1, 2, 3],
-        ("normal6", _) => &[],
-        ("ent3", "enter") => &[1, 10],
-        ("ent3", "1") => &[2, 10],
-        ("ent3", "2") => &[3, 10],
-        ("ent3", "3") => &[4, 5],
-        ("ent3", "4") => &[6],
-        ("ent3", "5") => &[7],
-        ("ent3", "6") => &[8, 10],
-        ("ent3", "7") => &[9, 5],
-        ("ent3", "10") => &[11, 5],
-        ("ent3", _) => &[],
-        ("fin2", "enter") => &[1, 2, 3, 4, 5],
-        ("fin4" | "fin5" | "fin6", "enter") => &[1, 2, 3, 4],
-        ("end1", "enter") => &[1, 2, 3, 4, 5, 6, 7, 8],
-        ("sacrifice1", "enter") => &[1, 2, 3, 11],
-        ("sacrifice1", "9") => &[9],
-        ("sacrifice1", "14") => &[12],
-        ("sala1" | "sala2" | "sala3", "enter") => &[1, 2],
-        ("sala1" | "sala2" | "sala3", "1") => &[3, 4],
-        ("sala1" | "sala2" | "sala3", "3") => &[5],
-        ("bat5", "enter") => &[1, 2, 4],
-        ("bat5", "1") => &[3],
-        ("bat5", "2") => &[5],
-        (family, part) if family.starts_with("nportal") || family.starts_with("eportal") => {
-            match part {
-                "enter" => &[1, 2],
-                "1" => &[3],
-                "2" => &[4],
-                _ => &[],
-            }
-        }
-        (family, _)
-            if matches!(
-                family,
-                "fin1"
-                    | "fin2"
-                    | "fin3"
-                    | "fin4"
-                    | "fin5"
-                    | "fin6"
-                    | "end1"
-                    | "end2"
-                    | "sala1"
-                    | "sala2"
-                    | "sala3"
-            ) =>
-        {
-            &[]
-        }
-        _ => return None,
-    };
-    if options.is_empty() {
-        return Some(vec!["choice_leave".to_owned()]);
+pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let (family, step) = scene.strip_prefix("scene_ro4_")?.rsplit_once('_')?;
+    detail.dict_record("ChoiceScenes", scene)?;
+    if let Some(options) = super::super::catalog::menu(scene) {
+        return Some(options);
     }
-    Some(
-        options
-            .iter()
-            .map(|n| format!("choice_ro4_{family}_{n}"))
-            .collect(),
-    )
+
+    // The terminal encounter's eggs and epilogue each have a single native scene.
+    // There is no intermediate scene to which a same-family terminal choice could belong.
+    if step == "enter" && (family.strip_prefix("egg").is_some_and(|n| n.parse::<u8>().is_ok()) || family == "end3") {
+        let prefix = format!("scene_ro4_{family}_");
+        if dtnext_data::record::key_values(detail.list("ChoiceScenes"))
+            .filter(|(id, _)| id.starts_with(&prefix)).count() != 1
+        {
+            return None;
+        }
+        let prefix = format!("choice_ro4_{family}_");
+        let mut choices = dtnext_data::record::key_values(detail.list("Choices"))
+            .filter(|(id, _)| id.starts_with(&prefix));
+        let (id, choice) = choices.next()?;
+        return (choices.next().is_none() && choice.nonempty_str("NextSceneId").is_none())
+            .then(|| vec![id.to_owned()]);
+    }
+
+    // Keep the designed leave-only results distinct from a missing menu.
+    let leave = match (family, step) {
+        ("spring", "1") | ("scout", "1" | "2") | ("normal8", "2" | "3") => true,
+        ("normal6" | "ent3" | "fin1" | "fin2" | "fin3" | "fin4" | "fin5" | "fin6"
+            | "end1" | "end2" | "sala1" | "sala2" | "sala3", part) => part != "enter",
+        (family, part) if family.starts_with("nportal") || family.starts_with("eportal") =>
+            !matches!(part, "enter" | "1" | "2"),
+        _ => false,
+    };
+    leave.then(|| vec!["choice_leave".into()])
 }
 
 fn trade_material(family: &str) -> Option<(&'static str, &'static str)> {
@@ -463,26 +425,29 @@ fn fifth_floor_boss(current: &Value, babel: bool) -> &'static str {
 
 pub(in crate::rlv2) fn configure_floor(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     zone: i64,
     map: &mut Value,
 ) {
-    configure_nodes(state, current, zone, &mut map["zones"][zone.to_string()]);
+    configure_nodes(state, pkg, current, zone, &mut map["zones"][zone.to_string()]);
 }
 
-fn configure_nodes(state: &mut PlayerState, current: &Value, zone: i64, map_zone: &mut Value) {
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+fn configure_nodes(state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64, map_zone: &mut Value) {
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
+    let present = |effect| native_growth::amount(pkg, THEME, unlocked.as_ref(), effect, None) > 0;
+    let (sacrifice, portal, expedition) = (present(Growth::Sacrifice),present(Growth::Portal),present(Growth::Expedition));
     let nodes = some_or!(map_zone.get_mut("nodes").and_then(Value::as_object_mut), return);
     for node in nodes.values_mut() {
         match node["type"].as_i64() {
             Some(4) if zone == 5 => node["stage"] = json!(fifth_floor_boss(current, false)),
-            Some(EV_SACRIFICE) if !buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_9") => {
+            Some(EV_SACRIFICE) if !sacrifice => {
                 node["type"] = json!(32)
             }
-            Some(EV_PORTAL) if !buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_7") => {
+            Some(EV_PORTAL) if !portal => {
                 node["type"] = json!(32)
             }
-            Some(EV_EXPEDITION) if !buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_8") => {
+            Some(EV_EXPEDITION) if !expedition => {
                 node["type"] = json!(32)
             }
             _ => {}
@@ -520,7 +485,7 @@ pub(in crate::rlv2) fn enter_travel(
 ) -> RuleResult<Vec<Value>> {
     let key = zone.to_string();
     let mut map_zone = current["map"]["zones"][&key].take();
-    configure_nodes(state, current, 4, &mut map_zone);
+    configure_nodes(state, pkg, current, 4, &mut map_zone);
     current["map"]["zones"][key] = map_zone;
     super::super::sarkaz_era::enter_paradox(state, pkg, current, now, zone)
 }

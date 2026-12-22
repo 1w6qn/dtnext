@@ -50,10 +50,10 @@ impl super::Battle<'_> {
         DropRound { package, stage, rank, .. }: DropRound<'_>,
         drops: &mut Drops,
     ) {
-        let Some((_, _, currency)) = drops.edition_currency(
+        let Some((_, edition, currency)) = drops.edition_currency(
             &stage.stage_id, STAGE_PREFIX, CURRENCIES,
             || self.edition,
         ) else { return };
-        drops.authored_currency(package, &stage.stage_id, rank, currency);
+        drops.authored_currency(package, edition, &stage.stage_id, rank, currency);
     }
 }

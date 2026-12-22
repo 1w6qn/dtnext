@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::*;
 
@@ -58,7 +59,7 @@ pub fn dice_choice(
                         squad.push(json!(virtue));
                         if theme == "rogue_2" {
                             virtue_rewards.extend(super::caerula_modes::virtue_relics(
-                                state,
+                                state, pkg,
                                 &detail, &current, virtue, now, &event_index, pool_config.as_ref(),
                             ));
                         }
@@ -104,7 +105,7 @@ pub fn dice_choice(
                     .strip_prefix("e_")
                     .and_then(|value| value.parse::<i64>().ok());
                 if let Some(shop_event_index) = shop_event_index {
-                    let roll = old_result["diceRoll"].i64_or_zero();
+                    let result = super::shop::merchant_roll(pkg, old_result["diceRoll"].i64_or_zero())?;
                     if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
                         pkg,
@@ -113,12 +114,12 @@ pub fn dice_choice(
                         &detail,
                         &current,
                         shop_event_index,
-                        super::shop::ShopRound::Dice(roll),
+                        super::shop::ShopRound::Dice(result),
                         pool_config.as_ref(),
                     )? {
                         if theme == "rogue_2" {
                             super::shop::offer_caerula_refresh_relic(pkg, &detail, &current, &mut rebuilt,
-                                roll, now, &refresh_target, pool_config.as_ref());
+                                result, now, &refresh_target, pool_config.as_ref());
                         }
                         if let Some(shop_event) = pending.iter_mut().find(|event| {
                             event.field_str("index")
@@ -128,7 +129,7 @@ pub fn dice_choice(
                                 if theme == "rogue_2" {
                                     super::shop::apply_caerula_roll(
                                         state, pkg, &current, &shop, &mut rebuilt,
-                                        roll, now, &refresh_target,
+                                        result, now, &refresh_target,
                                     );
                                 }
                                 rebuilt["bank"] = shop["bank"].clone();
@@ -191,7 +192,7 @@ pub fn dice_choice(
             );
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
                 let roll = new_result["diceRoll"].i64_or_zero();
-                new_result["reward"] = json!(super::caerula_combat::wish_rewards(state, &detail, &current, chosen, roll, now, &event_index));
+                new_result["reward"] = json!(super::caerula_combat::wish_rewards(state, pkg, &detail, &current, chosen, roll, now, &event_index));
             }
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
@@ -298,9 +299,6 @@ pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 
 const DICE_SHOW_MUTATION: i64 = 1;
 const DICE_SHOW_VIRTUE: i64 = 2;
 const DICE_CLASS_VERYBAD: i64 = 0;
-/// 「自我审视」outbuff：进入新区域灯火检定每场一次的重掷能力。
-const DICE_REROLL_BUFF: &str = "rogue_2_outbuff_36";
-
 /// 灯火档：SanRanges 里最小 SanMax >= 当前 san（抓包 san=100→g1、65→g2、0→g4）。
 pub(super) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<String> {
     let module = pkg.rogue_module(theme)?;
@@ -347,8 +345,8 @@ pub(super) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Opti
     None
 }
 
-pub(super) fn free_reroll_available(unlocked: Option<&Value>, player: &Value) -> bool {
-    if !buff_unlocked(unlocked, DICE_REROLL_BUFF) {
+pub(super) fn free_reroll_available(pkg: &Package, unlocked: Option<&Value>, player: &Value) -> bool {
+    if native_growth::amount(pkg, "rogue_2", unlocked, Growth::SanReroll, None) == 0 {
         return false;
     }
     !player.field_bool("diceRerollUsed")
@@ -384,20 +382,6 @@ fn mutation_candidates(current: &Value) -> Vec<String> {
     out
 }
 
-fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
-    let rows = some_or!(detail.list("CharBuffData"), return Vec::new());
-    let mut out = Vec::new();
-    for row in rows.records() {
-        let (Some(key), Some(value)) = (row.str("Key"), row.table("Value")) else {
-            continue;
-        };
-        if value.i64("BuffType") == Some(1) {
-            out.push(key.to_string());
-        }
-    }
-    out
-}
-
 fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String> {
     let rows = some_or!(detail.list("SquadBuffData"), return Vec::new());
     let prefix = format!("{theme}_virtue_");
@@ -416,6 +400,7 @@ fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String>
 
 pub(super) fn grant_immediate_mutation(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
     now: i64,
@@ -423,7 +408,7 @@ pub(super) fn grant_immediate_mutation(
 ) -> RuleResult {
     let theme = super::caerula_story::THEME;
     let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
-    let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &mutation_pool(detail), 1);
+    let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &super::difficulty_effects::mutations(pkg,current,detail), 1);
     if let Some(id) = ids.first() {
         apply_dice_mutation(state, current, &json!({"id": id, "chars": chars}))?;
     }
@@ -504,13 +489,7 @@ pub(super) fn roll_dice_result(
                 &candidates,
                 count,
             );
-            let mut pool = mutation_pool(detail);
-            let mutation_range = match super::caerula_modes::investigation(current) {
-                Some(number @ 1..=4) => (number + 4)..=(number + 4),
-                _ if current["game"]["equivalentGrade"].i64_or_zero() >= 17 => 13..=18,
-                _ => 1..=4,
-            };
-            pool.retain(|id| id.rsplit('_').next().and_then(|n| n.parse::<i64>().ok()).is_some_and(|n| mutation_range.contains(&n)));
+            let pool = super::difficulty_effects::mutations(pkg,current,detail);
             let started = current["game"]["start"].as_i64().unwrap_or(now);
             let mutation = pick_pool_n(
                 seed(started, theme, "run-mutation"),

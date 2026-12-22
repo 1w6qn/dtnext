@@ -39,19 +39,11 @@ pub(crate) enum PractopiaRoll<'a> {
     ForcedType(&'a str),
 }
 
-/// PRTS 快照 r450683 的第Ⅰ～Ⅵ层基准概率（百分比）。
-pub(crate) fn practopia_chance(floor: i64, grade: i64) -> u8 {
-    let chances = match grade {
-        2..=5 => [0, 10, 15, 20, 20, 0],
-        6..=11 => [10, 20, 30, 30, 30, 30],
-        12.. => [10, 20, 40, 40, 40, 30],
-        _ => [0; 6],
-    };
-    usize::try_from(floor)
-        .ok()
-        .and_then(|floor| floor.checked_sub(1))
-        .and_then(|index| chances.get(index).copied())
-        .unwrap_or(0)
+fn practopia_chance(pkg: &Package, floor: i64, phase: i64) -> Option<f64> {
+    if !pkg.allows_custom_rlv2_rules() { return None; }
+    let phase = match phase {1 => "early", 2 => "middle",3 => "late",_ => return None};
+    let floor = usize::try_from(floor).ok()?.checked_sub(1)?;
+    crate::rlv2::catalog::table("localDifficultyWeatherByPhase")[phase].get(floor)?.as_f64()
 }
 
 /// 在常规层地图已选好关卡后调用。常见理念等权；美丽新大地单独走低权重。
@@ -69,7 +61,7 @@ pub(crate) fn generate_practopia(
     let forced = match roll {
         PractopiaRoll::Natural => {
             if crate::random::next_f64(&mut seed) * 100.0
-                >= f64::from(practopia_chance(floor, grade))
+                >= practopia_chance(pkg, floor, grade)?
             {
                 return None;
             }
@@ -78,11 +70,7 @@ pub(crate) fn generate_practopia(
         PractopiaRoll::Guaranteed => None,
         PractopiaRoll::ForcedType(kind) => Some(kind),
     };
-    let level = match grade {
-        12.. => 3,
-        6..=11 => 2,
-        _ => 1,
-    };
+    let level = grade.max(1);
     let catalog = pkg.rogue_module("rogue_6")?
         .table("Weather")?;
     let rare = forced.is_none() && crate::random::next_f64(&mut seed) < 0.01;

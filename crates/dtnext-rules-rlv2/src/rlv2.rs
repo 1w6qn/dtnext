@@ -62,6 +62,9 @@ use sarkaz::{
 };
 
 mod content;
+pub mod catalog;
+mod buffs;
+mod difficulty_effects;
 mod growth_bands;
 mod inventory;
 mod opening;

@@ -103,11 +103,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((_, _, currency)) = drops.edition_currency(
+    let Some((_, edition, currency)) = drops.edition_currency(
         &stage.stage_id, STAGE_PREFIX, super::economy::CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
-    drops.authored_currency(package, &stage.stage_id, rank, currency);
+    drops.authored_currency(package, edition, &stage.stage_id, rank, currency);
 }
 
 pub(crate) fn favor_bonus(package: &Package, started_at: i64, char_id: &str) -> bool {

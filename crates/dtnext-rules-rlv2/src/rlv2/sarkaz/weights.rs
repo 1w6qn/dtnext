@@ -1,45 +1,75 @@
-//! 萨卡兹抽样权重取自 2025-01-20 国服四局的独立事件样本。
-//! 内容包提供物品与解读配方，未配置池内权重。
+use super::super::{rng_below, sarkaz_challenge, sarkaz_mechanics, Package, SeededRng, Value};
+use dtnext_rules_core::prelude::{RuleError, RuleResult};
+use serde::Deserialize;
+use std::collections::BTreeMap;
 
-use super::super::{rng_below, sarkaz_mechanics, sarkaz_challenge, Package, SeededRng, Value};
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observations {
+    shop_fragments: Vec<(String, i64, usize)>,
+    shop_relic_tiers: Vec<(i64, usize)>,
+    alchemy_rare_tiers: Vec<(i64, usize)>,
+    battle_groups: BTreeMap<String, Vec<((usize, bool, Vec<i64>), usize)>>,
+    battle_fragments: Vec<(String, usize)>,
+    battle_relics: BTreeMap<String, usize>,
+    alchemy_relics: BTreeMap<String, BTreeMap<String, usize>>,
+    eligible_prior: usize,
+}
 
-const SHOP_FRAGMENTS: &[(&str, i64, usize)] = &[
-    ("rogue_4_fragment_D_07", 6, 2),
-    ("rogue_4_fragment_D_19", 2, 1),
-    ("rogue_4_fragment_F_02", 6, 5),
-    ("rogue_4_fragment_F_04", 6, 1),
-    ("rogue_4_fragment_F_08", 4, 1),
-    ("rogue_4_fragment_F_27", 2, 1),
-    ("rogue_4_fragment_F_29", 6, 1),
-    (sarkaz_mechanics::IDEA, 4, 2),
-];
+fn data(pkg: &Package) -> RuleResult<&'static Observations> {
+    if !pkg.allows_custom_rlv2_rules() {
+        return Err(RuleError::bad_request("萨卡兹原包没有这个随机奖励池的成员权重；未结算本次操作"));
+    }
+    observations()
+}
+pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
+    observations().map(|_| ())
+}
+
+fn observations() -> RuleResult<&'static Observations> {
+    static DATA: std::sync::OnceLock<RuleResult<Observations>> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut data = dtnext_rules_core::drop_catalog::rlv2_table("sarkazDrops")?.as_object().cloned()
+            .ok_or_else(|| RuleError::internal("data/drop.json: sarkazDrops 不是对象"))?;
+        let shelf = crate::rlv2::catalog::table("sarkazObservedPools").as_object()
+            .ok_or_else(||RuleError::internal("data/rlv2.json: sarkazObservedPools 不是对象"))?;
+        for key in ["shop_fragments", "shop_relic_tiers"] {
+            let row=shelf.get(key).ok_or_else(||RuleError::internal(format!("萨卡兹商店缺少 {key}")))?;
+            data.insert(key.into(),row.clone());
+        }
+        let data: Observations = serde_json::from_value(Value::Object(data))
+            .map_err(|e| RuleError::internal(format!("萨卡兹商店/掉落目录：{e}")))?;
+        let valid = |weights: Vec<usize>| weights.into_iter().try_fold(0usize, usize::checked_add).is_some_and(|n| n > 0);
+        RuleError::internal_if(data.eligible_prior == 0
+            || !valid(data.shop_fragments.iter().map(|e| e.2).collect())
+            || data.shop_fragments.iter().any(|(id, cost, _)| id.is_empty() || *cost < 0)
+            || !valid(data.shop_relic_tiers.iter().map(|e| e.1).collect())
+            || !valid(data.alchemy_rare_tiers.iter().map(|e| e.1).collect())
+            || !valid(data.battle_fragments.iter().map(|e| e.1).collect())
+            || ["normal","elite","boss","story","duel","duel_draw"].iter().any(|key|
+                data.battle_groups.get(*key).is_none_or(|rows| !valid(rows.iter().map(|e| e.1).collect()))),
+            "萨卡兹商店或掉落目录缺少有效权重或奖励组")?;
+        Ok(data)
+    }).as_ref().map_err(Clone::clone)
+}
 
 pub(in crate::rlv2) fn shop_fragment(pkg: &Package, rng: &mut SeededRng) -> Option<(&'static str, i64)> {
     let rows = sarkaz_mechanics::table(pkg)?.list("FragmentData")?;
-    // 初次进店 7 份、独立换货 7 份。购买、取款和回购返回的同轮货架不计入。
-    pick(
-        SHOP_FRAGMENTS.iter().filter_map(|&(id, price, weight)| {
-            sarkaz_mechanics::dict_entry(rows, id).map(|_| ((id, price), weight))
-        }),
-        rng,
-    )
+    pick(data(pkg).ok()?.shop_fragments.iter().filter_map(|(id, price, weight)| {
+        sarkaz_mechanics::dict_entry(rows, id).map(|_| ((id.as_str(), *price), *weight))
+    }), rng)
 }
 
-pub(in crate::rlv2) fn shop_relic_tier(rng: &mut SeededRng) -> i64 {
-    // 上述 14 份货架中的 87 个藏品货位。
-    match rng_below(rng, 87) {
-        0..=31 => 2,
-        32..=51 => 3,
-        _ => 4,
-    }
+fn tier(rows: &[(i64, usize)], rng: &mut SeededRng) -> RuleResult<i64> {
+    pick(rows.iter().copied(), rng).ok_or_else(|| RuleError::bad_request("本地萨卡兹稀有度池没有可抽档位"))
 }
 
-pub(in crate::rlv2) fn alchemy_rare_tier(rng: &mut SeededRng) -> i64 {
-    if rng_below(rng, 30) < 12 {
-        3
-    } else {
-        4
-    }
+pub(in crate::rlv2) fn shop_relic_tier(pkg: &Package, rng: &mut SeededRng) -> RuleResult<i64> {
+    tier(&data(pkg)?.shop_relic_tiers, rng)
+}
+
+pub(in crate::rlv2) fn alchemy_rare_tier(pkg: &Package, rng: &mut SeededRng) -> RuleResult<i64> {
+    tier(&data(pkg)?.alchemy_rare_tiers, rng)
 }
 
 pub(in crate::rlv2) struct BattleDrops {
@@ -48,216 +78,63 @@ pub(in crate::rlv2) struct BattleDrops {
     pub(in crate::rlv2) relic_tiers: Vec<i64>,
 }
 
-// 同场无额外掉落的奖励组一起抽样，保留构想与藏品出现的关联。
-// 普通 13 场、精英 5 场、首领 2 场、决斗 2 场、场景战 1 场。
-const NORMAL: &[((usize, bool, &[i64]), usize)] = &[
-    ((2, false, &[]), 4),
-    ((2, true, &[]), 1),
-    ((3, false, &[]), 3),
-    ((3, false, &[2]), 1),
-    ((3, true, &[]), 1),
-    ((3, true, &[2]), 1),
-    ((4, false, &[]), 2),
-];
-
-const ELITE: &[((usize, bool, &[i64]), usize)] = &[
-    ((2, false, &[2]), 1),
-    ((2, true, &[2]), 1),
-    ((3, false, &[2]), 2),
-    ((3, false, &[3]), 1),
-];
-
-pub(in crate::rlv2) fn battle_drops(node_type: i64, draw: bool, rng: &mut SeededRng) -> BattleDrops {
-    let (fragment_count, idea, relic_tiers): (_, _, &[i64]) = match node_type {
-        // 平局没有基础掉落抓包，沿用两缕思绪的保底。
-        262_144 if draw => (2, false, &[]),
-        262_144 => (2, true, &[3]),
-        32 => (3, true, &[]),
-        kind if kind & 4 != 0 => (1, false, &[4, 4]),
-        kind if kind & 2 != 0 => pick(ELITE.iter().copied(), rng).unwrap_or((2, false, &[2])),
-        _ => pick(NORMAL.iter().copied(), rng).unwrap_or((2, false, &[])),
+pub(in crate::rlv2) fn battle_drops(pkg: &Package, node_type: i64, draw: bool, rng: &mut SeededRng) -> RuleResult<BattleDrops> {
+    let key = match node_type {
+        262_144 if draw => "duel_draw",
+        262_144 => "duel",
+        32 => "story",
+        kind if kind & 4 != 0 => "boss",
+        kind if kind & 2 != 0 => "elite",
+        _ => "normal",
     };
-    BattleDrops {
-        fragment_count,
-        idea,
-        relic_tiers: relic_tiers.to_vec(),
-    }
+    let groups = &data(pkg)?.battle_groups;
+    let (fragments, idea, tiers) = groups.get(key).and_then(|rows| pick(rows.iter().map(|(pattern, freq)| (pattern,*freq)), rng))
+        .ok_or_else(|| RuleError::bad_request("本地萨卡兹作战奖励组为空"))?;
+    Ok(BattleDrops { fragment_count: *fragments, idea: *idea, relic_tiers: tiers.clone() })
 }
 
-// 四局中按局与待办编号定位 23 份首次战斗结算。去掉 exDrop 与独立构想槽后，
-// 剩余 29 缕灵感和 29 缕遗愿。
-const BATTLE_FRAGMENTS: &[(&str, usize)] = &[
-    ("rogue_4_fragment_D_03", 2),
-    ("rogue_4_fragment_D_04", 1),
-    ("rogue_4_fragment_D_05", 1),
-    ("rogue_4_fragment_D_06", 2),
-    ("rogue_4_fragment_D_08", 1),
-    ("rogue_4_fragment_D_10", 1),
-    ("rogue_4_fragment_D_11", 9),
-    ("rogue_4_fragment_D_12", 4),
-    ("rogue_4_fragment_D_14", 1),
-    ("rogue_4_fragment_D_18", 2),
-    ("rogue_4_fragment_D_19", 5),
-    ("rogue_4_fragment_F_01", 1),
-    ("rogue_4_fragment_F_02", 1),
-    ("rogue_4_fragment_F_06", 3),
-    ("rogue_4_fragment_F_09", 2),
-    ("rogue_4_fragment_F_10", 2),
-    ("rogue_4_fragment_F_12", 2),
-    ("rogue_4_fragment_F_13", 1),
-    ("rogue_4_fragment_F_15", 1),
-    ("rogue_4_fragment_F_16", 1),
-    ("rogue_4_fragment_F_18", 1),
-    ("rogue_4_fragment_F_19", 2),
-    ("rogue_4_fragment_F_20", 1),
-    ("rogue_4_fragment_F_23", 1),
-    ("rogue_4_fragment_F_24", 1),
-    ("rogue_4_fragment_F_25", 3),
-    ("rogue_4_fragment_F_27", 2),
-    ("rogue_4_fragment_F_28", 1),
-    ("rogue_4_fragment_F_29", 1),
-    ("rogue_4_fragment_F_30", 1),
-    ("rogue_4_fragment_F_31", 1),
-];
-
-pub(in crate::rlv2) fn battle_fragment(
-    pkg: &Package,
-    current: &Value,
-    rng: &mut SeededRng,
-) -> Option<String> {
+pub(in crate::rlv2) fn battle_fragment(pkg: &Package, current: &Value, rng: &mut SeededRng) -> Option<String> {
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
-        let kind = if rng_below(rng, 2) == 0 {
-            sarkaz_mechanics::INSPIRATION
-        } else {
-            sarkaz_mechanics::WISH
-        };
+        let kind = if rng_below(rng, 2) == 0 { sarkaz_mechanics::INSPIRATION } else { sarkaz_mechanics::WISH };
         return sarkaz_challenge::fragment_drop(current, pkg, Some(kind), rng);
     }
     let rows = sarkaz_mechanics::table(pkg)?.list("FragmentData")?;
-    pick(
-        BATTLE_FRAGMENTS
-            .iter()
-            .filter_map(|&(id, weight)| sarkaz_mechanics::dict_entry(rows, id).map(|_| (id, weight))),
-        rng,
-    )
-    .map(str::to_owned)
-    .or_else(|| sarkaz_mechanics::random_fragment(pkg, None, rng))
+    pick(data(pkg).ok()?.battle_fragments.iter().filter_map(|(id, weight)| {
+        sarkaz_mechanics::dict_entry(rows, id).map(|_| (id.clone(), *weight))
+    }), rng)
 }
 
-const BATTLE_RELICS: &[&str] = &[
-    "book_10",
-    "explore_10",
-    "fight_9",
-    "fight_13",
-    "fight_22",
-    "legacy_38_c",
-    "legacy_69",
-    "legacy_134",
-    "legacy_137",
-    "legacy_155",
-    "legacy_178",
-    "res_12",
-    "res_13",
-];
-
-pub(in crate::rlv2) fn battle_relic_index(
-    pkg: &Package,
-    current: &Value,
-    candidates: &[&str],
-    rng: &mut SeededRng,
-) -> usize {
+pub(in crate::rlv2) fn battle_relic_index(pkg: &Package, current: &Value, candidates: &[&str], rng: &mut SeededRng) -> RuleResult<usize> {
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
-        return sarkaz_challenge::choose_relic(pkg, current, candidates, rng);
+        return Ok(sarkaz_challenge::choose_relic(pkg, current, candidates, rng));
     }
-    relic_index(candidates, rng, |id| {
-        usize::from(BATTLE_RELICS.contains(&id))
-    })
+    let model = data(pkg)?;
+    relic_index(candidates, rng, Some(&model.battle_relics), model.eligible_prior)
 }
 
-// 24 次解读扣除固定配方 4 次与纯资源 1 次。按当局分队覆盖后的配方档归类：
-// 寻常 1 次，稀有 15 次，灵光乍现 3 次；高级池没有独立样本。
-const ALCHEMY_ORDINARY: &[(&str, usize)] = &[("fight_18", 1), ("legacy_83", 1)];
-const ALCHEMY_RARE: &[(&str, usize)] = &[
-    ("explore_4", 1),
-    ("fight_26", 1),
-    ("hand_1", 1),
-    ("hand_2", 1),
-    ("hand_4", 1),
-    ("hand_6", 1),
-    ("hand_7", 1),
-    ("legacy_19", 2),
-    ("legacy_53", 1),
-    ("legacy_55", 1),
-    ("legacy_93", 1),
-    ("legacy_129", 1),
-    ("legacy_136", 1),
-    ("legacy_138", 1),
-    ("legacy_151", 1),
-    ("legacy_154", 1),
-    ("legacy_165", 2),
-    ("legacy_169", 3),
-    ("legacy_170", 1),
-    ("legacy_173", 1),
-    ("legacy_180", 1),
-    ("legacy_186", 1),
-    ("legacy_190", 2),
-    ("res_6", 1),
-    ("res_8", 1),
-];
-const ALCHEMY_SSR: &[(&str, usize)] = &[
-    ("fight_4", 1),
-    ("legacy_26", 1),
-    ("legacy_67", 1),
-    ("legacy_82", 1),
-    ("legacy_85", 1),
-    ("legacy_153", 1),
-];
-
-/// `tier` 是解读配方档，而非候选藏品的稀有度。
 pub(in crate::rlv2) fn alchemy_relic_index(
-    pkg: &Package,
-    current: &Value,
-    candidates: &[&str],
-    tier: i64,
-    ssr: bool,
-    rng: &mut SeededRng,
-) -> usize {
+    pkg: &Package, current: &Value, candidates: &[&str], tier: i64, ssr: bool, rng: &mut SeededRng,
+) -> RuleResult<usize> {
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
-        return sarkaz_challenge::choose_relic(pkg, current, candidates, rng);
+        return Ok(sarkaz_challenge::choose_relic(pkg, current, candidates, rng));
     }
-    let observations = match (tier, ssr) {
-        (_, true) => ALCHEMY_SSR,
-        (4, false) => ALCHEMY_RARE,
-        (2, false) => ALCHEMY_ORDINARY,
-        _ => &[],
-    };
-    relic_index(candidates, rng, |id| {
-        match observations.iter().find(|row| row.0 == id) {
-            Some(row) => row.1,
-            None => 0,
-        }
-    })
+    let model = data(pkg)?;
+    let key = match (tier, ssr) { (_, true) => "ssr", (4, false) => "rare", (2, false) => "ordinary", _ => "" };
+    relic_index(candidates, rng, model.alchemy_relics.get(key), model.eligible_prior)
 }
 
 fn relic_index(
-    candidates: &[&str],
-    rng: &mut SeededRng,
-    observations: impl Fn(&str) -> usize,
-) -> usize {
-    // 低样本下为调用方已筛选的候选保留 1 个先验权重，避免把未观测当作概率为零。
-    pick(
-        candidates.iter().enumerate().map(|(index, id)| {
-            let score = id.strip_prefix("rogue_4_relic_").map_or(0, &observations);
-            (index, score + 1)
-        }),
-        rng,
-    )
-    .unwrap_or(0)
+    candidates: &[&str], rng: &mut SeededRng, observed: Option<&BTreeMap<String, usize>>, prior: usize,
+) -> RuleResult<usize> {
+    pick(candidates.iter().enumerate().map(|(i, id)| {
+        let count = id.strip_prefix("rogue_4_relic_").and_then(|id| observed?.get(id)).copied().unwrap_or(0);
+        (i, prior.saturating_add(count))
+    }), rng).ok_or_else(|| RuleError::bad_request("本地萨卡兹藏品池没有可抽物品"))
 }
 
 fn pick<T>(rows: impl IntoIterator<Item = (T, usize)>, rng: &mut SeededRng) -> Option<T> {
     let rows: Vec<_> = rows.into_iter().collect();
-    let count = rows.iter().map(|row| row.1).sum();
+    let count = rows.iter().try_fold(0usize, |sum, row| sum.checked_add(row.1))?;
     if count == 0 {
         return None;
     }

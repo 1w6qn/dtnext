@@ -6,7 +6,6 @@ const THEME: &str = "rogue_1";
 const CAPSULE_PREFIX: &str = "rogue_1_capsule_";
 const GOLD: &str = "rogue_1_gold";
 const SCARLET_FIRST: i64 = 14;
-const SCARLET_GRADE: i64 = 6;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -319,6 +318,18 @@ pub(in crate::rlv2) fn start(
                 &[("respawn_time", 1.0), ("max_hp", 1.0), ("def", 1.0)],
             );
         }
+        let effects = difficulty_effects::current(pkg, current);
+        let mut difficulty = runes::Runes::new(THEME);
+        if effects.enabled("elite.hp") {
+            difficulty.targeted("enemy_max_hp_down",&[("max_hp",1.0+effects.fraction("elite.hp"))],
+                &[("selector.enemy_level_type","ELITE|BOSS")]);
+        }
+        if (elite || row.as_ref().and_then(|row|row.i64("IsBoss"))==Some(1)) && effects.enabled("emergency.atkHp") {
+            let scale=1.0+effects.fraction("emergency.atkHp");
+            difficulty.global("enemy_atk_down",&[("atk",scale)]);
+            difficulty.global("enemy_max_hp_down",&[("max_hp",scale)]);
+        }
+        runes.extend(difficulty.entries);
         append_encore_runes(runes, current, &zone, stage, elite, active && capsule == 20);
     }
 }
@@ -484,7 +495,7 @@ pub(in crate::rlv2) fn battle_rewards(
             );
         }
         if !zone_end && !zone_has(&current, &zone_key, "variation_2") {
-            if let Some((id, scarlet)) = roll_capsule(detail, &current, snapshot, stage, elite, &mut rng) {
+            if let Some((id, scarlet)) = roll_capsule(pkg, detail, &current, snapshot, stage, elite, &mut rng) {
                 // 领取前用同类占位图标隐藏实际剧目，实际 ID 只保存在服务端。
                 let public_id = if scarlet {
                     "rogue_1_capsule_14"
@@ -522,6 +533,7 @@ pub(in crate::rlv2) fn battle_rewards(
 }
 
 fn roll_capsule<'a>(
+    pkg: &Package,
     detail: &Record<'a>,
     current: &Value,
     snapshot: &Value,
@@ -530,8 +542,7 @@ fn roll_capsule<'a>(
     rng: &mut SeededRng,
 ) -> Option<(&'a str, bool)> {
     let row = stage_row(detail, stage)?;
-    let grade = current["game"]["modeGrade"].i64_or_zero();
-    let scarlet = grade >= SCARLET_GRADE && elite;
+    let scarlet = elite && super::super::difficulty_effects::current(pkg, current).enabled("drama.scarlet");
     let chance = row.f32(if scarlet { "RedCapsuleProb" } else { "CapsuleProb" })?;
     if !rng_chance(rng, f64::from(chance)) {
         return None;

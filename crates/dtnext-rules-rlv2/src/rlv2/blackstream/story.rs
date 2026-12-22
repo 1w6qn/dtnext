@@ -393,32 +393,6 @@ pub(in crate::rlv2) fn allowed(current: &Value, choice: &str) -> bool {
     }
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<(&'static str, &'static [u8])> {
-    Some(match scene {
-        "scene_ro6_end1_enter" => ("end1", &[1, 2]),
-        "scene_ro6_end2_enter" => ("end2", &[1, 2, 5]),
-        "scene_ro6_end2_2" => ("end2", &[3]),
-        "scene_ro6_end2_3" => ("end2", &[6]),
-        "scene_ro6_end3_enter" => ("end3", &[1, 2]),
-        "scene_ro6_end3_1" => ("end3", &[3, 4, 5]),
-        "scene_ro6_end3_3" => ("end3", &[6, 7, 8]),
-        "scene_ro6_end3_4" => ("end3", &[9, 10, 11]),
-        "scene_ro6_end4_enter" => ("end4", &[1, 2]),
-        "scene_ro6_end4_1" => ("end4", &[3]),
-        "scene_ro6_end5_enter" => ("end5", &[1, 3, 5]),
-        "scene_ro6_end5_1" => ("end5", &[2]),
-        "scene_ro6_end5_2" => ("end5", &[4]),
-        "scene_ro6_revive_enter" => ("revive", &[1, 3]),
-        "scene_ro6_revive_1" => ("revive", &[2]),
-        "scene_ro6_chimera2_enter" => ("chimera2", &[1, 2]),
-        "scene_ro6_sacrifice2_20" => ("sacrifice2", &[21]),
-        "scene_ro6_bomb1_enter" => ("bomb1", &[1, 2, 3]),
-        "scene_ro6_wish_enter" => ("wish", &[1, 2, 3, 6]),
-        "scene_ro6_wish_2" => ("wish", &[4, 5, 7]),
-        "scene_ro6_wish_3" => ("wish", &[9, 10, 11]),
-        _ => return None,
-    })
-}
 
 pub(in crate::rlv2) fn queue_battle(
     state: &mut PlayerState,
@@ -606,11 +580,11 @@ pub(in crate::rlv2) fn resolve(
         if choice.starts_with("choice_ro6_bomb1_") {
             crate::ext::ext_set_i64(state, INFORMANT, 1)?;
         }
-        if scene_options(next).is_some() {
+        if detail.dict_record("ChoiceScenes",next).is_some() && crate::rlv2::catalog::menu(next).is_some() {
             let seq = next_event_index(state)?;
             out.events
                 .push(json!({"index":format!("e_{seq}"),"type":"SCENE","content":{
-                    "scene":super::super::choice::pinned_scene_content(detail, current, player, next)
+                    "scene":super::super::choice::pinned_scene_content(detail, current, player, next)?
                 }}));
             set_event_seq(state, seq + 1)?;
         }

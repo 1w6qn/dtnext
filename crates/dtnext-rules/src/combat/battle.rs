@@ -668,7 +668,12 @@ fn battle_finish_checked(
         outcome.exp_scale = scale;
         outcome.gold_scale = scale;
         outcome.exp_gain = ((stage.exp_gain as f64 * scale).floor() as i64).saturating_mul(runs);
-        outcome.gold_gain = ((stage.gold_gain as f64 * scale).floor() as i64).saturating_mul(runs);
+        let native_gold=(stage.gold_gain as f64 * scale).floor() as i64;
+        // These resource-stage totals include base LMD; never pay both.
+        let gold=if matches!(stage.complete_drops,dtnext_rules_core::stage::NativeDropGroups::Absent) {
+            drop_patterns::fixed(package,&stage.zone_id,&stage.stage_id,complete_state,false,GOLD_ID).unwrap_or(native_gold)
+        } else {native_gold};
+        outcome.gold_gain = gold.saturating_mul(runs);
     }
     activity.before_progress(state, &mut outcome, &mut rewards)?;
     let state_before = {
@@ -723,7 +728,7 @@ fn battle_finish_checked(
         });
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
-    activity.grant_rewards(state, &mut outcome, &mut rewards, total_won_ap, runs, drop_patterns)?;
+    activity.grant_rewards(state, &mut outcome, &mut rewards, total_won_ap, runs, first_pass, drop_patterns)?;
     // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
     let ap_spent = total_won_ap.saturating_sub(outcome.ap_fail_return);
     // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。

@@ -34,15 +34,10 @@ impl Runes {
 }
 
 pub(super) fn encode(theme: &str, key: &str, labels: &[(&str, &str)], numbers: &[(&str, f64)]) -> Value {
-    let texts = labels.iter().map(|(key, text)| json!({"key":key,"value":0,"valueStr":text}));
-    let values = numbers.iter().map(|(key, value)| match theme {
-        "rogue_1" => json!({"key":key,"value":value}),
-        _ => json!({"key":key,"value":value,"valueStr":null}),
-    });
-    let blackboard: Vec<_> = if theme == "rogue_5" {
-        values.chain(texts).collect()
-    } else {
-        texts.chain(values).collect()
-    };
-    json!({"key":key,"blackboard":blackboard})
+    // Only wire ordering/optional fields vary by client theme. Values, labels
+    // and the actual encode all belong to the shared collectible Buff type.
+    let texts = labels.iter().map(|(key,text)| ((*key).to_owned(),None,Some((*text).to_owned())));
+    let values = numbers.iter().map(|(key,n)| ((*key).to_owned(),Some(*n),None));
+    let entries = if theme == "rogue_5" { values.chain(texts).collect() } else { texts.chain(values).collect() };
+    super::RelicBuff { key:key.to_owned(),entries }.into_theme_rune(theme)
 }

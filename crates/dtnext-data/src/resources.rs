@@ -2,6 +2,25 @@
 mod storage;
 pub use storage::share_candidate_files;
 
+fn gameplay_catalog_bytes(name: &str) -> Result<Vec<u8>> {
+    let exe = std::env::current_exe()?;
+    // An installed executable belongs to its release root, never the caller's working directory.
+    // Development commands and other library tools use their explicit workspace as cwd.
+    let root = exe.ancestors().skip(1).find(|dir| dir.join("build-manifest.json").is_file()
+        || dir.join("Cargo.toml").is_file() && dir.join("crates/dtnext-rules-rlv2/Cargo.toml").is_file())
+        .map(Path::to_owned).map(Ok).unwrap_or_else(std::env::current_dir)?;
+    let path = root.join("data").join(name);
+    fs::read(&path).with_context(|| format!("读取规则 {}", path.display()))
+}
+
+pub fn rlv2_catalog_bytes() -> Result<Vec<u8>> {
+    gameplay_catalog_bytes("rlv2.json")
+}
+
+pub fn drop_catalog_bytes() -> Result<Vec<u8>> {
+    gameplay_catalog_bytes("drop.json")
+}
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};

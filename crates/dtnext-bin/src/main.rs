@@ -98,6 +98,9 @@ struct Args {
     /// 离线校验主配置字段及静态约束，不启动、不访问数据文件或环境凭据。
     #[arg(long, requires = "config", conflicts_with_all = ["listen", "frozen_time", "seed_save", "package", "prepare_resources", "resource_release", "asset_profile", "check_asset_distribution"])]
     check_config: bool,
+    /// 离线读取唯一集成战略数据文件并校验，不启动服务或访问存档。
+    #[arg(long)]
+    inspect_rlv2_data: bool,
     /// Provision an account offline from one JSON object on stdin; stop the service first.
     #[arg(long, requires = "config", conflicts_with_all = ["check_config", "listen", "launcher_stdin", "resource_release", "package", "history_activity", "prepare_resources"])]
     provision_account: bool,
@@ -113,12 +116,12 @@ struct Args {
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
     #[arg(long)]
     package: Option<String>,
-    /// 离线核对普通关三星掉落样本及回退占比。指定逐局模式 JSON 和 --drop-stage。
+    /// 离线核对 data/drop.json 与指定已校验资源发行、关卡及业务时间。
     #[arg(long, requires_all = ["package", "drop_stage"], conflicts_with_all = [
         "config", "listen", "seed_save", "launcher_stdin", "history_activity", "history_list",
         "check_custom_content", "prepare_resources", "resource_release", "check_asset_distribution"
     ])]
-    inspect_stage_drops: Option<std::path::PathBuf>,
+    inspect_stage_drops: bool,
     /// 要核对的关卡 ID，可用逗号分隔。
     #[arg(long, requires = "inspect_stage_drops", value_delimiter = ',')]
     drop_stage: Vec<String>,
@@ -288,6 +291,10 @@ impl From<LauncherTemplate> for dtnext_rules::SaveTemplate {
 #[tokio::main]
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
+    if args.inspect_rlv2_data {
+        println!("{}", dtnext_rules::rlv2::catalog::load()?.inspect());
+        return Ok(());
+    }
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
     let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
         launcher_host::Host::start(slot,
@@ -341,16 +348,17 @@ async fn run_server() -> anyhow::Result<()> {
         return Ok(());
     }
     let custom_content_path = args.custom_content.as_ref().or(cfg.custom_content_path.as_ref()).cloned();
-    if let Some(path) = &args.inspect_stage_drops {
-        let dir = args.package.as_deref().context("未指定内容包")?;
-        let package = resources::with_custom_content(resources::open_package(dir)?, custom_content_path.as_deref())?;
-        let bytes = std::fs::read(path).with_context(|| format!("读取 {}", path.display()))?;
-        let patterns = dtnext_rules::battle::drop_patterns::DropPatterns::for_inspection(&bytes)?;
+    if args.inspect_stage_drops {
+        let dir = args.package.as_deref().context("未指定内容包或资源发行")?;
+        let package = resources::with_custom_content(resources::open_history_source(dir)?.0, custom_content_path.as_deref())?;
+        let patterns = dtnext_rules::battle::drop_patterns::load()?;
         let now = Clock::new(args.frozen_time).server_time_seconds();
-        let stages: Vec<_> = args.drop_stage.iter()
-            .map(|id| patterns.inspect(&package, id.trim(), now)).collect();
+        let stages: Vec<_> = args.drop_stage.iter().map(|id| if id == "*" {
+            dtnext_rules::battle::drop_patterns::audit(patterns,&package,now)
+        } else { dtnext_rules::battle::drop_patterns::explain(patterns, &package, id.trim(), now) }).collect();
         println!("{}", serde_json::json!({
-            "contentHash": package.content_hash, "businessTime": now, "stages": stages
+            "clientVersion": package.release.as_ref().and_then(|r| r.client_version.as_deref()),
+            "businessTime": now, "stages": stages
         }));
         return Ok(());
     }
@@ -530,6 +538,8 @@ async fn run_server() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    dtnext_rules::battle::drop_patterns::load()?;
+    let rlv2_rules = dtnext_rules::rlv2::catalog::load()?;
     let package = match &history_package {
         Some(package) => Some(Arc::clone(package)),
         None => resources::load_runtime_package(
@@ -537,7 +547,7 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.package.as_deref(),
             &mut opened_release,
             custom_content_path.as_deref(),
-            cfg.custom_gameplay_inputs && cfg.rlv2_map_path.is_some(),
+            cfg.custom_gameplay_inputs && rlv2_rules.custom_enabled,
         )?,
     };
     let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));
@@ -682,13 +692,10 @@ async fn run_server() -> anyhow::Result<()> {
         autochess_season_path: cfg.autochess_season_path.as_ref().map(std::path::PathBuf::from),
         autochess_regulation_path: cfg.autochess_regulation_path.as_ref().map(std::path::PathBuf::from),
         package,
-        stage_drop_patterns_path: cfg.stage_drop_patterns_path.take().map(std::path::PathBuf::from),
         config: Some(config_store.clone()),
         content_configs,
         custom_gameplay_inputs: cfg.custom_gameplay_inputs,
         custom_rune_catalog_path: cfg.custom_rune_catalog_path.clone(),
-        rlv2_map_path: cfg.rlv2_map_path.take().map(std::path::PathBuf::from),
-        rlv2_pool_path: cfg.rlv2_pool_path.take().map(std::path::PathBuf::from),
         max_players_per_shard: cfg.max_players_per_shard.max(1),
         max_hot_players_per_shard: cfg.max_hot_players_per_shard,
         snapshot_interval_ms: cfg.snapshot_interval_ms,

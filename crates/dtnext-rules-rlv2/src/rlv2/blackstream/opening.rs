@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::RunRewards;
 use super::super::*;
@@ -15,7 +16,12 @@ const PRACTITIONER: &[&str] = &["rlv2", "run", "practitioner"];
 const FAILURE_RECORDING: &str = "rogue_6_relic_fight_29";
 const FAILURE_RECORDING_REVISION: &[&str] = &["rlv2", "failureRecordingRevision"];
 
-fn can_recover_failure_support(record: &Value) -> bool {
+fn failure_support(pkg: &Package, grade: i64) -> bool {
+    super::super::difficulty_effects::at(pkg, THEME, "NORMAL", 0).enabled("failure.support")
+        && !super::super::difficulty_effects::at(pkg, THEME, "NORMAL", grade).enabled("failure.supportStop")
+}
+
+fn can_recover_failure_support(pkg: &Package, record: &Value) -> bool {
     // 显式空数组表示下一次开局已消耗资格，含在 4 档及以上开局。
     if !record["legacy"].is_null() {
         return false;
@@ -29,7 +35,7 @@ fn can_recover_failure_support(record: &Value) -> bool {
         .max_by_key(|(ended, _)| *ended)
         .is_some_and(|(_, run)| {
             run["result"].as_i64() == Some(0)
-                && run["modeGrade"].as_i64().is_some_and(|grade| (0..=3).contains(&grade))
+                && run["modeGrade"].as_i64().is_some_and(|grade| failure_support(pkg, grade))
         })
 }
 
@@ -91,6 +97,7 @@ pub(in crate::rlv2) fn random_group_unlocked(state: &mut PlayerState) -> bool {
 
 pub(crate) fn settle_normal_opening(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     outer: &mut Value,
     grade: i64,
@@ -127,7 +134,7 @@ pub(crate) fn settle_normal_opening(
             id => id.starts_with("rogue_6_legacy_"),
         })
         .collect::<std::collections::BTreeSet<_>>();
-    if !won && grade <= 3 {
+    if !won && failure_support(pkg, grade) {
         legacy.insert(blackstream_progress::FAILURE_SUPPORT);
     }
     outer["record"]["legacy"] = json!(legacy);
@@ -265,7 +272,7 @@ pub(in crate::rlv2) fn prepare(
             .filter_map(|value| value.as_str().map(str::to_owned))
             .collect();
         if crate::ext::ext_get_i64(state, FAILURE_RECORDING_REVISION) == Some(1)
-            && can_recover_failure_support(&record)
+            && can_recover_failure_support(pkg, &record)
         {
             legacy.push(blackstream_progress::FAILURE_SUPPORT.to_owned());
         }
@@ -302,7 +309,7 @@ pub(in crate::rlv2) fn prepare(
     let run_seed = run_seed(state, &json!({"game":game}));
     crate::ext::ext_set(state, RUN_SEED, json!(format!("{run_seed:016x}")))?;
     if support {
-        let mut choices = startbuff_choices(pkg, THEME, detail, run_seed as i64, pool_config);
+        let mut choices = startbuff_choices(pkg, THEME, detail, run_seed as i64, pool_config)?;
         let extra = scrap::apply_legacy_choices(pkg, &legacy, &mut choices, detail);
         if choices.as_object().is_some_and(|rows| !rows.is_empty()) {
             events.support(THEME, choices, extra);
@@ -425,7 +432,7 @@ pub(in crate::rlv2) fn choose_band(
     training_effects::apply_band(&mut candidate, pkg, THEME, &id, &mut current["troop"])?;
     let mut pushes = scrap::apply_band(&mut candidate, pkg, &mut current, &id, now)?;
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-    for buff in relic_buffs(pkg, THEME, &id).unwrap_or_default() {
+    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_band(&id).selected_at("opening") {
         match buff.key.as_str() {
             "level_limitation_up" => {
                 add_property_i64(&mut player, "maxLevel", buff.num("up").unwrap_or(0.) as i64);
@@ -565,7 +572,7 @@ fn enter_first_floor(
     }
     let map_seed = run_seed(state, current);
     let unlocked = development::run_unlocked(state);
-    let extra_ap = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"))
+    let extra_ap = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::FirstFloorAp, None)
         + i64::from(current["game"]["mode"].as_str() == Some("MONTH_TEAM"));
     let mut pushes = Vec::new();
     let cursor = blackstream_mechanics::enter_floor(

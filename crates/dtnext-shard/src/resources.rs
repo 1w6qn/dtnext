@@ -38,7 +38,7 @@ fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
-    pub(super) stage_drop_patterns: Option<dtnext_rules::battle::drop_patterns::DropPatterns>,
+    pub(super) stage_drop_patterns: Option<&'static dtnext_rules::battle::drop_patterns::DropPatterns>,
     pub(super) switch_releases: SwitchReleases,
     pub(super) checkin_totals: CheckinTotals,
     pub(super) act54side: Option<dtnext_rules::act54side::Config>,
@@ -51,8 +51,7 @@ pub(super) struct ShardResources {
     pub(super) autochess_rooms_unavailable: bool,
     pub(super) sandbox_v2: Option<dtnext_rules::sandbox_v2::Content>,
     pub(super) sandbox_v3: Option<dtnext_rules::sandbox_v3::Content>,
-    pub(super) rlv2_map: dtnext_rules::rlv2::map::MapConfig,
-    pub(super) rlv2_pools: dtnext_rules::rlv2::pools::PoolConfig,
+    pub(super) rlv2_custom: Option<&'static dtnext_rules::rlv2::catalog::CustomInputs>,
     /// 缺失时禁用干员凭证池，其余凭证照常。
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     /// 只核对配置与内容包是否来自同一发布，不代表客户端货架版本。
@@ -111,34 +110,15 @@ impl ShardResources {
 
     pub(super) fn load(options: &ShardOptions, shards: usize) -> anyhow::Result<Self> {
         anyhow::ensure!(options.custom_gameplay_inputs || (options.content_configs.is_empty()
-            && options.stage_drop_patterns_path.is_none() && options.rlv2_map_path.is_none()
-            && options.rlv2_pool_path.is_none() && options.autochess_hidden_boss.is_none()
+            && options.autochess_hidden_boss.is_none()
             && options.autochess_season_path.is_none() && options.autochess_regulation_path.is_none()
             && options.custom_rune_catalog_path.is_none() && options.rune_archive_day.is_none()),
             "original-package mode cannot load external gameplay inputs");
-        let stage_drop_patterns = options.stage_drop_patterns_path.as_deref()
-            .map(|path| -> anyhow::Result<_> {
-                let bytes = std::fs::read(path)?;
-                Ok(dtnext_rules::battle::drop_patterns::DropPatterns::from_json(&bytes)?)
-            }).transpose().context("读取普通关逐局掉落模式")?;
-        let rlv2_map = match options.rlv2_map_path.as_deref() {
-            Some(path) => {
-                let bytes = std::fs::read(path)
-                    .with_context(|| format!("read rlv2 map config: {}", path.display()))?;
-                dtnext_rules::rlv2::map::MapConfig::from_json(&bytes)
-                    .with_context(|| format!("parse rlv2 map config: {}", path.display()))?
-            }
-            None => dtnext_rules::rlv2::map::MapConfig::default(),
-        };
-        let rlv2_pools = match options.rlv2_pool_path.as_deref() {
-            Some(path) => {
-                let bytes = std::fs::read(path)
-                    .with_context(|| format!("read rlv2 pool config: {}", path.display()))?;
-                dtnext_rules::rlv2::pools::PoolConfig::from_json(&bytes)
-                    .with_context(|| format!("parse rlv2 pool config: {}", path.display()))?
-            }
-            None => dtnext_rules::rlv2::pools::PoolConfig::default(),
-        };
+        let stage_drop_patterns = options.package.as_ref().map(|_| dtnext_rules::battle::drop_patterns::load())
+            .transpose().context("读取 data/drop.json")?;
+        let rlv2_custom = if options.package.as_deref().is_some_and(Package::allows_custom_rlv2_rules) {
+            Some(dtnext_rules::rlv2::catalog::load()?.custom_inputs()?)
+        } else { None };
         let config_store = options.config.as_deref();
         let content = &options.content_configs;
         let load_blobs = |prefix: &str| -> ConfigBlobs {
@@ -396,8 +376,7 @@ impl ShardResources {
             autochess_rooms_unavailable,
             sandbox_v2,
             sandbox_v3,
-            rlv2_map,
-            rlv2_pools,
+            rlv2_custom,
             voucher,
             shop_release_match,
             shop,

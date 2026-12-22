@@ -143,7 +143,7 @@ fn create_game_inner(
     } else {
         let (pending, outer) = legacy_opening_pending(
             state, pkg, theme, mode, &detail, &init, now, pool_config, practitioner.as_ref(),
-        );
+        )?;
         game["outer"] = outer;
         pending
     };
@@ -163,6 +163,14 @@ fn create_game_inner(
     });
 
     let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    if matches!(theme, "rogue_1" | "rogue_5") {
+        let nodes = if theme == "rogue_1" && !matches!(mode, "NORMAL" | "EASY") {
+            json!({})
+        } else {
+            unlocked.clone().unwrap_or_else(|| json!({}))
+        };
+        crate::ext::ext_set(state, &["rlv2", "run", "growth", theme], nodes)?;
+    }
     if theme == "rogue_1" && mode == "CHALLENGE" {
         if let Some(mission) = super::phantom_opening::opening_mission(&detail, args.predefined_id.as_deref().unwrap_or_default()) {
             player["innerMission"] = mission;
@@ -188,7 +196,7 @@ fn create_game_inner(
         }
     }
     if theme == "rogue_5" {
-        super::development::apply_jiyuan_initial(pkg, unlocked.as_ref(), &mut player);
+        super::development::apply_jiyuan_initial(pkg, unlocked.as_ref(), &game, &mut player);
     }
     if theme == "rogue_3" {
         super::sami_progress::prepare(state, pkg, &game, &mut player)?;
@@ -229,7 +237,12 @@ fn create_game_inner(
     super::settle::start_exchange_score(state, pkg, &current)?;
     if matches!(theme, "rogue_5" | "rogue_6") {
         current["inventory"]["stashRecruit"] = json!([]);
-        current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::stash_limit(&detail, theme, &current["inventory"], 0));
+        let extra = super::development::effects::amount(
+            pkg, theme, unlocked.as_ref(), super::development::effects::Effect::StashLimit, None,
+        );
+        current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::initialise_stash(
+            pkg, &detail, &current, extra,
+        )?);
     }
     if theme == "rogue_5" {
         let kits = super::development::jiyuan_value(pkg, unlocked.as_ref(), "display_divinationkit");
@@ -292,7 +305,7 @@ fn legacy_opening_pending(
     now: i64,
     pool_config: Option<&RunPoolConfig>,
     mapped_character: Option<&Value>,
-) -> (Vec<Value>, Value) {
+) -> RuleResult<(Vec<Value>, Value)> {
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
@@ -312,7 +325,6 @@ fn legacy_opening_pending(
         })
         .unwrap_or_default();
     let gift_items = init_gift_items(pkg, theme, &legacy);
-    let support_choices = startbuff_choices(pkg, theme, detail, now, pool_config);
     let explore_tool_items = challenge_explore_tool_items(detail, mode);
     let mode_relics = match theme {
         "rogue_2" if special => super::caerula_modes::opening_relics(mode, predefined),
@@ -344,7 +356,7 @@ fn legacy_opening_pending(
     });
     events.gifts(gift_items);
     if support {
-        events.support(theme, support_choices, 0);
+        events.support(theme, startbuff_choices(pkg, theme, detail, now, pool_config)?, 0);
     }
     let random = theme != "rogue_2" || special
         || state.get_i64(&["rlv2", "outer", theme, "collect", "recruitSet", "recruit_group_random", "state"]) == Some(1);
@@ -358,10 +370,19 @@ fn legacy_opening_pending(
     } else {
         json!({ "support": support, "legacy": legacy })
     };
-    (events.finish(theme), outer)
+    Ok((events.finish(theme), outer))
 }
 
 pub fn choose_initial_relic(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    select: &str,
+) -> RuleResult<Vec<Value>> {
+    state.try_update(|draft| choose_initial_relic_inner(draft, pkg, now, select))
+}
+
+fn choose_initial_relic_inner(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
@@ -419,8 +440,9 @@ pub fn choose_initial_relic(
     let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
     let mut module = state.run_part("module")
         .unwrap_or_else(|| json!({}));
-    if let Some(buffs) = relic_buffs(pkg, &theme, &granted_id) {
-        for buff in buffs {
+    let mut totem_draws = 0_i64;
+    {
+        for buff in super::buffs::View::new(&theme).with_package(pkg).with_band(&granted_id).selected_at("opening") {
             match buff.key.as_str() {
                 "set_dice" => {
                     if let Some(id) = buff.text("id") {
@@ -461,9 +483,11 @@ pub fn choose_initial_relic(
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
                     };
-                    if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
+                    if theme == "rogue_3" && id == "pool_all_totem" {
+                        totem_draws = totem_draws.saturating_add(amount as i64);
+                    } else if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
                         if let Some(detail) = pkg.rogue_detail(&theme) {
-                            super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64);
+                            super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64)?;
                         }
                     } else if id.ends_with("_vision") {
                         // 抗干扰指数（分队开局 vision=3，官方 1045/1651 抓包）。
@@ -495,11 +519,20 @@ pub fn choose_initial_relic(
             }
         }
     }
-    if theme == "rogue_3" && granted_id == "rogue_3_band_12" {
+    if totem_draws > 0 {
         let game = state.run_part("game").unwrap_or_default();
-        let slots = if game["predefined"].as_str() == Some("rogue_3_challenge_12") { 6 } else { 3 };
         let mut current = json!({"game":game,"player":player,"inventory":inventory,"module":module});
-        for slot in 0..slots {
+        let extra_required = current["game"]["mode"] == "CHALLENGE"
+            && current["game"]["predefined"].as_str().and_then(|id| {
+                pkg.rogue_detail(&theme)?.dict_record("Challenges", id)
+            }).is_some_and(|row| dtnext_data::record::strings(row.list("ChallengeConditionDes"))
+                .any(|line| line.split('，').any(|clause| clause == "初始获得额外密文板")));
+        let extra = if extra_required {
+            super::buffs::View::new(&theme).with_package(pkg).with_current(&current).with_band(&granted_id)
+                .amount("opening", "sami.extraOpeningTotems").filter(|n| *n > 0.0 && n.fract() == 0.0)
+                .or_bad_request("该调查需要额外初始密文板，当前规则未提供数量")? as i64
+        } else { 0 };
+        for slot in 0..totem_draws.saturating_add(extra) {
             if let Some(id) = super::sami_chaos::random_totem(&current, pkg, &format!("open-band-{slot}")) {
                 super::battle_reward::gain_sami_totem(state, pkg, &mut current, &id, now)?;
             }

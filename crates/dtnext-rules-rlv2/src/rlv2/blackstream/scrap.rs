@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
@@ -148,22 +149,20 @@ pub(in crate::rlv2) fn initialise(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    detail: &Record<'_>,
+    _detail: &Record<'_>,
     mode: &str,
     grade: i64,
     now: i64,
 ) -> RuleResult {
     let seed = seed_id(pkg).or_internal("缺少黑流树海种子配置")?;
-    let capacity_delta = super::super::blackstream_difficulty::DifficultyEffects::for_mode(
-        pkg, *detail, mode, grade,
-    ).scrap_capacity_delta;
+    let capacity_delta = crate::rlv2::difficulty_effects::at(pkg,THEME,mode,grade).count("scrap.capacity");
     adjust_limit(current, capacity_delta)?;
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
-    let bonus = ["rogue_6_outbuff_25", "rogue_6_outbuff_35"]
-        .into_iter()
-        .filter(|id| buff_unlocked(unlocked.as_ref(), id))
-        .count();
-    for _ in 0..(2 + bonus) {
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
+    let bonus = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::SeedAtStart, None);
+    let base = crate::rlv2::training_effects::opening_count(pkg,current,"initial_scrap_seed_count")?;
+    let count = base.checked_add(bonus).and_then(|n|u16::try_from(n).ok())
+        .or_bad_request("黑流开局种子数量超过可枚举的实例范围")?;
+    for _ in 0..count {
         gain(state, pkg, current, seed, now)?;
     }
     Ok(())
@@ -476,9 +475,9 @@ pub fn scrap_discard(
 ) -> RuleResult<Vec<Value>> {
     let mut current = live(state)?;
     let mut player = current["player"].clone();
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
     let shop = at_shop(&current).filter(|(_, _, ty)| {
-        *ty == SECRET_SHOP || buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_11")
+        *ty == SECRET_SHOP || native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::SellScrap, None) > 0
     });
     if shop.as_ref().is_some_and(|(_, _, ty)| *ty != SECRET_SHOP)
         && player["pending"][0]["content"]["battleShop"]["hasBoss"] != true
@@ -592,8 +591,8 @@ pub fn scrap_identify(
     RuleError::internal_if(pool.is_empty(), "种子培育奖池为空")?;
     let mut result = ScrapIdentifyOutcome::default();
     let mut player = current["player"].clone();
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
-    let bonus = buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_61");
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
+    let gold = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::LegacyGold, None);
     let mut rng = SeededRng::new(seed(
         now,
         THEME,
@@ -606,8 +605,8 @@ pub fn scrap_identify(
             if !relic_ids(&current).any(|owned| owned == id) {
                 add_inventory_relic(&mut current, id, now);
             }
-            if bonus {
-                add_property_i64(&mut player, "gold", 2);
+            if gold > 0 {
+                add_property_i64(&mut player, "gold", gold);
             }
             result.legacy.push(json!({"id":id,"count":1}));
         } else {

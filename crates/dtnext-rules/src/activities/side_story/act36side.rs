@@ -9,8 +9,6 @@ use dtnext_data::List;
 use serde::Serialize;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::COMPLETE_STATE;
-use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
 
 pub(crate) const ID: &str = "act36side";
@@ -287,63 +285,6 @@ fn unlock_entries(
     Ok(unlocked)
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { stage, battle_id, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
-) {
-    let suffix = stage
-        .stage_id
-        .strip_prefix("act36side_")
-        .unwrap_or_default();
-    let count = match suffix {
-        "01" | "02" | "ex01" | "ex02" => 50,
-        "03" | "04" | "05" => 60,
-        "06" | "07" | "08" | "ex03" | "ex04" | "ex05" | "ex06" => 70,
-        "ex07" => 80,
-        "ex08" => 100,
-        _ => 0,
-    };
-    for reward in first.iter_mut().filter(|reward| reward.id == COIN) {
-        reward.count = count;
-    }
-    normal.retain(|reward| reward.id != COIN);
-    if rank != COMPLETE_STATE {
-        return;
-    }
-    let rates: &[(&str, u64)] = match suffix {
-        "01" => &[
-            ("30011", 6219),
-            ("30021", 4109),
-            ("30031", 4137),
-            ("30041", 3314),
-            ("30051", 3309),
-            ("30061", 2482),
-        ],
-        "02" => &[
-            ("30011", 6245),
-            ("30021", 4183),
-            ("30031", 4137),
-            ("30041", 3345),
-            ("30051", 3310),
-            ("30061", 2477),
-        ],
-        "03" => &[("30012", 8331), ("30032", 11109)],
-        "04" => &[("30022", 5567), ("30042", 8898)],
-        "05" => &[("30052", 8911), ("30062", 3308)],
-        "06" => &[("30033", 9718)],
-        "07" => &[("31023", 8333)],
-        "08" => &[("31073", 6479)],
-        _ => return,
-    };
-    for (index, (id, rate)) in rates.iter().enumerate() {
-        normal.retain(|reward| reward.id != *id);
-        if let Some(entry) = stage.drop_entries.iter().find(|entry| entry.item_id == *id) {
-            let roll = seeded_stage_drop(battle_id, &stage.stage_id, 100 + index) % 10_000;
-            let count = rate / 10_000 + u64::from(roll < rate % 10_000);
-            if count > 0 {
-                normal.push(RewardBundle::new(*id, count as i64, &entry.item_type));
-            }
-        }
-    }
-    normal.push(RewardBundle::new(COIN, stage.ap_cost, "ACTIVITY_ITEM"));
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    drops.single_edition_currency(round, "act36side_", COIN, stage_open);
 }

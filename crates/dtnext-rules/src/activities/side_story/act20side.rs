@@ -454,9 +454,14 @@ fn claim_packs(
         .filter_map(|(id, row)| content::random_part(&row).then_some(id))
         .collect();
     RuleError::internal_if(pool.is_empty(), "自走车补充包没有可抽取装备")?;
-    let rewards: Vec<_> = (0..count)
-        .map(|_| RewardBundle::new(pool[rng.gen_range(0..pool.len())], 1, PART))
-        .collect();
+    let weights = crate::battle::drop_patterns::mode_pool(package, "act20side.carPack", id)
+        .or_bad_request("未取得本期自走车补充包的装备权重，领取次数未消耗")?;
+    RuleError::internal_if(weights.len()!=pool.len() || weights.iter().any(|(_,key,qty)|
+        *qty!=1 || !key.as_deref().is_some_and(|s| pool.contains(&s))), "自走车权重与本期原包候选不符")?;
+    let rewards = (0..count).map(|_| {
+        crate::battle::drop_patterns::draw_mode(weights,rng)
+            .map(|(item,n)| RewardBundle::new(item,n,PART)).or_internal("自走车补充包没有有效奖励")
+    }).collect::<RuleResult<Vec<_>>>()?;
     let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
     state.set_i64(&claimed_path, claimed + count)?;
     record_act20side(

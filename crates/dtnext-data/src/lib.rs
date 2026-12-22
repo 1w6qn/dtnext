@@ -185,10 +185,14 @@ impl Package {
         })
     }
 
-    /// Enables the separately selected local map generator, never a property of an original release.
-    pub fn with_custom_rlv2_layouts(mut self, enabled: bool) -> Self {
+    /// Explicit local RLV2 profile; never derived from the client package.
+    pub fn with_custom_rlv2_rules(mut self, enabled: bool) -> Self {
         self.custom_rlv2_layouts = enabled;
         self
+    }
+
+    pub fn allows_custom_rlv2_rules(&self) -> bool {
+        self.custom_rlv2_layouts
     }
 
     pub fn allows_custom_rlv2_layouts(&self) -> bool {

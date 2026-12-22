@@ -9,6 +9,8 @@ pub const DESKTOP_STATIC_FILES: &[&str] = &[
     "LICENSE",
     "config/dtnext.toml",
     "config/resources.toml",
+    "data/rlv2.json",
+    "data/drop.json",
     "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
     "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
 ];

@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -42,6 +43,7 @@ pub(in crate::rlv2) fn expansion_open(detail: &Record<'_>, number: i64, now: i64
 
 pub(in crate::rlv2) fn prepare_floor(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     map: &mut Value,
@@ -70,10 +72,8 @@ pub(in crate::rlv2) fn prepare_floor(
         return Ok(());
     }
     let mut rng = SeededRng::new(floor_seed);
-    let grade = current["game"]["equivalentGrade"]
-        .as_i64()
-        .or_else(|| current["game"]["modeGrade"].as_i64())
-        .unwrap_or(0);
+    let difficulty = difficulty_effects::current(pkg, current);
+    let chance = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).amount("map","sami.alternateBossChance");
     let boss = match floor {
         3 if !matches!(investigation, Some(6 | 13)) => {
             let count = if expansion_open(detail, 1, now) { 3 } else { 2 };
@@ -84,9 +84,8 @@ pub(in crate::rlv2) fn prepare_floor(
     };
     if let Some(boss) = boss {
         let alternate = floor >= 5
-            && grade >= 12
-            && expansion_open(detail, 2, now)
-            && rng_chance(&mut rng, 0.35);
+            && difficulty.alternate_boss_since().is_some_and(|start|now>=start)
+            && chance.is_some_and(|rate|rng_chance(&mut rng,rate));
         let stage = format!("ro3_b_{boss}{}", if alternate { "_b" } else { "" });
         if let Some(index) = column(nodes, last, false) {
             set_node(nodes, truth, &index, 4, Some(&stage));
@@ -97,7 +96,7 @@ pub(in crate::rlv2) fn prepare_floor(
         return Ok(());
     }
     if (2..=5).contains(&floor) {
-        let additions = [(5, EV_SACRIFICE), (6, EV_PORTAL), (7, EV_EXPEDITION)];
+        let additions = [(Growth::Sacrifice, EV_SACRIFICE), (Growth::Portal, EV_PORTAL), (Growth::Expedition, EV_EXPEDITION)];
         let mut candidates: Vec<_> = nodes
             .iter()
             .filter(|(index, node)| {
@@ -110,7 +109,7 @@ pub(in crate::rlv2) fn prepare_floor(
             .collect();
         for (buff, ty) in additions {
             if !candidates.is_empty()
-                && (investigation.is_some() || sami_progress::unlocked(state, buff))
+                && (investigation.is_some() || native_growth::run(state, pkg, THEME, buff) > 0)
             {
                 let pick = rng_below(&mut rng, candidates.len());
                 let index = candidates.swap_remove(pick);
@@ -309,57 +308,41 @@ pub(in crate::rlv2) fn portal_destination(detail: &Record<'_>, choice: &str) -> 
 }
 
 pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
-    if let Some((family, step)) = scene
-        .strip_prefix("scene_ro3_portal")
-        .and_then(|id| id.rsplit_once('_'))
-    {
-        let choice = |id| format!("choice_ro3_portal{family}_{id}");
-        let options = match step {
-            "enter" => std::iter::once(choice(1)).chain(
-                PORTAL_CHOICES.into_iter().map(choice)
-                    .filter(|id| portal_destination(detail, id).is_some()),
-            ).collect::<Vec<_>>(),
-            "1" => (3..=6).map(choice).collect(),
-            _ => return None,
-        };
-        return Some(options.into_iter()
-            .filter(|id| detail.dict_record("Choices", id).is_some())
-            .collect());
-    }
-    let (stem, options): (&str, &[u8]) = match scene {
-        "scene_ro3_story1_enter" => ("story1", &[1, 2]),
-        "scene_ro3_story2_enter" => ("story2", &[1, 2]),
-        "scene_ro3_story3_enter" => ("story3", &[1, 2]),
-        "scene_ro3_ex1_enter" => ("ex1", &[1, 2]),
-        "scene_ro3_ex1_1" => ("ex1", &[3]),
-        "scene_ro3_ex2_enter" => ("ex2", &[1, 2, 3]),
-        "scene_ro3_ex2_1" => ("ex2", &[4, 5, 6, 7]),
-        "scene_ro3_ex2_2" => ("ex2", &[8, 9, 10, 11]),
-        "scene_ro3_ex3_enter" => ("ex3", &[1]),
-        "scene_ro3_ex3_1" => ("ex3", &[2]),
-        "scene_ro3_ex3_2" => ("ex3", &[3]),
-        "scene_ro3_ex3_3" => ("ex3", &[4]),
-        "scene_ro3_ex3_4" => ("ex3", &[5]),
-        "scene_ro3_ex3_5" => ("ex3", &[6]),
-        "scene_ro3_scout_enter" => ("scout", &[1, 2, 3]),
-        "scene_ro3_sacrifice1_enter" => ("sacrifice1", &[1, 5, 14]),
-        "scene_ro3_sacrifice1a_enter" => ("sacrifice1a", &[1, 5, 14]),
-        "scene_ro3_sacrifice2_enter" => ("sacrifice2", &[1, 5, 14]),
-        _ if scene.starts_with("scene_ro3_story")
-            || scene.starts_with("scene_ro3_ex")
-            || scene.starts_with("scene_ro3_scout")
-            || scene.starts_with("scene_ro3_sacrifice") =>
-        {
-            return Some(vec!["choice_leave".into()]);
+    let (stem, step) = scene.strip_prefix("scene_ro3_")?.rsplit_once('_')?;
+    detail.dict_record("ChoiceScenes", scene)?;
+    if stem.starts_with("portal") {
+        if !matches!(step, "enter" | "1") {
+            return None;
         }
-        _ => return None,
-    };
-    Some(
-        options
-            .iter()
-            .map(|n| format!("choice_ro3_{stem}_{n}"))
-            .collect(),
-    )
+        let family = format!("choice_ro3_{stem}_");
+        let follow_up = format!("scene_ro3_{stem}_1");
+        let follow_up_exists = detail.dict_record("ChoiceScenes", &follow_up).is_some();
+        let mut options: Vec<_> = dtnext_data::record::key_values(detail.list("Choices"))
+            .filter_map(|(id, choice)| {
+                let order = id.strip_prefix(&family)?.parse::<u16>().ok()?;
+                let next = choice.nonempty_str("NextSceneId");
+                let pick = match step {
+                    "enter" => {
+                        let is_teleport = choice.table("DisplayData")
+                            .is_some_and(|display| display.str("FuncIconId") == Some("teleport"));
+                        if is_teleport {
+                            next.is_none() && portal_destination(detail, id).is_some()
+                        } else {
+                            choice.str("Title") == Some("取出伐木斧")
+                                && follow_up_exists && next == Some(follow_up.as_str())
+                        }
+                    }
+                    _ => next.is_none() && choice.str("Title") == Some("离开"),
+                };
+                pick.then_some((order, id))
+            }).collect();
+        options.sort_unstable_by_key(|(order, _)| *order);
+        return Some(options.into_iter().map(|(_, id)| id.to_owned()).collect());
+    }
+    super::super::catalog::menu(scene).or_else(|| {
+        ["story", "ex", "scout", "sacrifice"].iter().any(|prefix| stem.starts_with(prefix))
+            .then(|| vec!["choice_leave".into()])
+    })
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
@@ -591,7 +574,7 @@ pub(in crate::rlv2) fn expedition_choice(
             &current,
             &current["player"],
             "scene_ro3_scout_3",
-        );
+        )?;
         current["troop"]["expedition"] = json!([inst]);
         state.set_value(&["rlv2", "current", "troop", "expedition"], json!([inst]))?;
         run_counter_add(state, &["expeditions"], 1);
@@ -627,10 +610,11 @@ pub(in crate::rlv2) fn prepare_expedition_return(
         && recruit::upgrade_source(state, pkg, operator)
             .is_some_and(|op| op["evolvePhase"].as_i64() == Some(2));
     let mut rewards = vec![json!({"id":"rogue_3_vision","count":1,"instId":inst})];
-    let grade = current["game"]["modeGrade"].i64_or_zero();
-    if grade >= 6 {
+    let learned = crate::rlv2::development::run_nodes(state, THEME);
+    if let Some((low, high)) = crate::rlv2::development::effects::scout_gold(pkg, learned.as_ref(), &current["game"]) {
         let mut rng = SeededRng::new(seed(now, THEME, &format!("scout|{zone}|{inst}")));
-        rewards.push(json!({"id":"rogue_3_gold","count":2+rng_below(&mut rng,4),"instId":inst}));
+        let range=high.saturating_sub(low).saturating_add(1);
+        rewards.push(json!({"id":"rogue_3_gold","count":low+rng_below(&mut rng,range as usize) as i64,"instId":inst}));
     }
     let result = json!({"char":[{"instId":inst,"isUpgrade":is_upgrade,"isCure":false,"isCandle":false}],"rewards":rewards});
     current["troop"]["expeditionReturn"] = result.clone();

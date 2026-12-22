@@ -5,15 +5,6 @@ const CONFUSION: &str = "variation_1";
 const BLINDNESS: &str = "variation_2";
 const RAGE: &str = "variation_3";
 const FRENZY: &str = "variation_13";
-const FUSIONS: [(u8, u8, u8); 7] = [
-    (6, 9, 14),
-    (1, 5, 15),
-    (7, 9, 16),
-    (3, 7, 17),
-    (5, 6, 18),
-    (2, 3, 19),
-    (8, 9, 20),
-];
 
 pub(crate) fn generate_castle_zone(
     detail: &Record<'_>,
@@ -24,15 +15,9 @@ pub(crate) fn generate_castle_zone(
     predefined: Option<&str>,
     returning: bool,
 ) -> RuleResult<Value> {
-    let (columns, tail) = match zone {
-        1 => (4, SHOP),
-        2 => (5, TREASURE),
-        3 => (6, BATTLE_BOSS),
-        4 => (6, TREASURE),
-        5 => (7, BATTLE_BOSS),
-        6 => (4, BATTLE_BOSS),
-        _ => return Err(RuleError::bad_request(format!("古堡没有第 {zone} 层"))),
-    };
+    let &(columns, tail) = usize::try_from(zone - 1).ok()
+        .and_then(|ix| listed::try_rules()?.castle_floor_columns.get(ix))
+        .ok_or_else(|| RuleError::bad_request(format!("古堡没有第 {zone} 层布局")))?;
     let seed = fnv1a(seed, &format!("map|zone|rogue_1|{zone}"));
     let default = FloorConfig::default();
     let rules = config
@@ -121,7 +106,7 @@ pub(crate) fn generate_castle_zone(
             }
         }
     }
-    assign_stages(&mut grid, detail, zone, challenge, seed);
+    assign_stages(&mut grid, detail, zone, challenge, seed)?;
     // 纵向锁路仅在显式配置覆盖时生成。
     grid.build_edges(false, Vertical::ChanceFrom(1, 0.0), rules);
     Ok(if frenzy {
@@ -165,28 +150,6 @@ fn fixed_layout(challenge: u8, zone: i64) -> Option<Vec<i64>> {
     }
 }
 
-pub(super) fn node_weights(zone: i64) -> &'static [(i64, i64)] {
-    if zone == 1 {
-        &[
-            (BATTLE_NORMAL, 60),
-            (BATTLE_ELITE, 15),
-            (INCIDENT, 20),
-            (TREASURE, 20),
-            (ENTERTAINMENT, 10),
-        ]
-    } else {
-        &[
-            (BATTLE_NORMAL, 60),
-            (BATTLE_ELITE, 15),
-            (INCIDENT, 20),
-            (TREASURE, 20),
-            (REST, 20),
-            (SHOP, 10),
-            (ENTERTAINMENT, 10),
-        ]
-    }
-}
-
 fn choose_node_type(
     zone: i64,
     challenge: u8,
@@ -194,7 +157,7 @@ fn choose_node_type(
     rng: &mut Rng,
     rules: &FloorConfig,
 ) -> i64 {
-    let weights: Vec<_> = node_weights(zone)
+    let weights: Vec<_> = column_weights("rogue_1", zone)
         .iter()
         .map(|&(kind, weight)| {
             let weight = match (challenge, kind) {
@@ -211,28 +174,16 @@ fn choose_node_type(
     pick_weighted(rng, &weights, rules)
 }
 
-/// ro1_b_* 的后缀是首领序号，第Ⅲ层从前五个关卡抽取。
 pub(super) fn midgame_boss_pool(detail: &Record<'_>) -> Vec<String> {
-    stage_pool(detail, "ro1_b_")
-        .into_iter()
-        .filter(|id| {
-            matches!(
-                id.as_str(),
-                "ro1_b_1" | "ro1_b_2" | "ro1_b_3" | "ro1_b_4" | "ro1_b_5"
-            )
-        })
-        .collect()
+    bosses::middle(detail, "rogue_1", false)
 }
 
-fn assign_stages(grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8, seed: u64) {
+fn assign_stages(grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8, seed: u64) -> RuleResult {
     let normal = stage_pool(detail, &format!("ro1_n_{zone}_"));
     let elite = stage_pool(detail, &format!("ro1_e_{zone}_"));
-    let bosses = if zone == 6 {
-        vec!["ro1_b_8".into()]
-    } else if zone == 5 && challenge == 11 {
-        vec!["ro1_b_6".into(), "ro1_b_7".into()]
-    } else if zone == 5 {
-        vec!["ro1_b_6".into()]
+    let bosses = if zone >= 5 {
+        let route = if zone == 5 && challenge == 11 { "5/challenge11".to_owned() } else { zone.to_string() };
+        bosses::ending(detail, "rogue_1", &route, "").unwrap_or_default()
     } else {
         midgame_boss_pool(detail)
     };
@@ -245,9 +196,8 @@ fn assign_stages(grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8,
                 BATTLE_NORMAL => &mut normal,
                 BATTLE_ELITE => &mut elite,
                 BATTLE_BOSS => {
-                    if let Some(stage) = pick_stage(&mut rng, &bosses) {
-                        grid.set_stage(x, y, stage);
-                    }
+                    let stage = pick_stage(&mut rng, &bosses).or_bad_request("当前原包无法匹配古堡楼层首领")?;
+                    grid.set_stage(x, y, stage);
                     continue;
                 }
                 _ => continue,
@@ -258,6 +208,7 @@ fn assign_stages(grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8,
             }
         }
     }
+    Ok(())
 }
 
 fn roll_variations(
@@ -292,25 +243,32 @@ fn roll_variations(
     let first = forced
         .and_then(|number| pool.iter().position(|(id, _)| *id == number))
         .unwrap_or_else(|| rng.below(pool.len()));
-    let (first_number, first_id) = pool.remove(first);
+    let (_, first_id) = pool.remove(first);
     let mut ids = vec![first_id];
     if grade >= 2 && !pool.is_empty() && rng.chance(if grade >= 8 { 0.5 } else { 0.25 }) {
-        let (second_number, second_id) = pool.remove(rng.below(pool.len()));
+        let (_, second_id) = pool.remove(rng.below(pool.len()));
+        let fusion = (grade >= 11).then(|| fusion_for(detail, &ids[0], &second_id)).flatten();
         ids.push(second_id);
-        if grade >= 11 {
-            let pair = (
-                first_number.min(second_number),
-                first_number.max(second_number),
-            );
-            if let Some((_, _, fusion)) = FUSIONS.into_iter().find(|&(a, b, _)| pair == (a, b)) {
-                let id = format!("variation_{fusion}");
-                if record_keys(detail, "FusionData").contains(&id) {
-                    ids.push(id);
-                }
-            }
-        }
+        ids.extend(fusion);
     }
     ids
+}
+
+/// A fusion's description must name exactly the two selected variations. Never
+/// infer a recipe from a shared character, an effect value, or a historic ID.
+fn fusion_for(detail: &Record<'_>, left: &str, right: &str) -> Option<String> {
+    let names: Vec<_> = detail.records("VariationData").filter_map(|row| {
+        let key = row.str("Key")?;
+        let name = row.table("Value")?.str("InnerName")?;
+        (!name.is_empty()).then_some((key, name))
+    }).collect();
+    let mut matches = detail.records("FusionData").filter_map(|row| {
+        let text = row.table("Value")?.str("Desc")?;
+        let hits: Vec<_> = names.iter().filter(|(_, name)| text.contains(*name)).map(|&(id, _)| id).collect();
+        (hits.len() == 2 && hits.contains(&left) && hits.contains(&right)).then(|| row.str("Key"))?
+    });
+    let only = matches.next()?;
+    matches.next().is_none().then(|| only.to_owned())
 }
 
 fn record_keys(detail: &Record<'_>, field: &str) -> Vec<String> {

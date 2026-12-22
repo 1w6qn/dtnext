@@ -310,11 +310,11 @@ struct LevelDrop {
     count: i64,
 }
 
-fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
-    let package = some_or!(package, return Vec::new());
-    let level = some_or!(package.record(TOWER_TABLE, LEVELS, level_id), return Vec::new());
-    let drop_info = some_or!(level.table("DropInfo"), return Vec::new());
-    let list = some_or!(drop_info.list("DisplayDropInfo"), return Vec::new());
+fn level_drops(package: Option<&Package>, level_id: &str) -> RuleResult<Vec<LevelDrop>> {
+    let package = some_or!(package, return Ok(Vec::new()));
+    let level = some_or!(package.record(TOWER_TABLE, LEVELS, level_id), return Ok(Vec::new()));
+    let drop_info = some_or!(level.table("DropInfo"), return Ok(Vec::new()));
+    let list = some_or!(drop_info.list("DisplayDropInfo"), return Ok(Vec::new()));
     let mut out = Vec::new();
     for entry in list.records() {
         let value = some_or!(entry.table("Value"), continue);
@@ -326,16 +326,12 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
         if item_id.is_empty() {
             continue;
         }
-        let min = value.i64_or_zero("MinCount").max(0);
-        // 现行表给定固定掉落。未提供正下界时沿用展示上界。
-        let count = if min > 0 {
-            min
-        } else {
-            value.i64_or_zero("MaxCount").max(0)
-        };
+        let count=value.i64_or_zero("MinCount");
+        RuleError::internal_if(count<0 || Some(count)!=value.i64("MaxCount"),
+            "保全奖励只列数量区间，不能由上下限推断分布")?;
         out.push(LevelDrop { item_id, count });
     }
-    out
+    Ok(out)
 }
 
 /// 任务酬劳统计保存在 dnExt，旧的客户端分区值只用于一次性迁入。
@@ -426,7 +422,7 @@ fn accumulate_level_drops(
 ) -> RuleResult<Vec<TallyDrop>> {
     let detail = detail_const(package);
     let mut tally = PeriodTally::new(detail, root, current_tally(state, root))?;
-    let out = level_drops(package, level_id)
+    let out = level_drops(package, level_id)?
         .into_iter()
         .filter_map(|entry| tally.add_drop(entry))
         .collect();
@@ -467,7 +463,7 @@ fn sweep_tally(
 ) -> RuleResult<Vec<GrantedItem>> {
     let mut tally = PeriodTally::new(detail, root, (0, 0))?;
     for level_id in levels {
-        for entry in level_drops(package, level_id) {
+        for entry in level_drops(package, level_id)? {
             let _ = tally.add_drop(entry);
         }
     }

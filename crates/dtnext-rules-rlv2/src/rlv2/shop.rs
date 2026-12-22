@@ -1,11 +1,9 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::blackstream_relics as relics;
 use super::*;
 
 pub(super) const RL06_SCRAP_SHOP: i64 = 2_097_152;
-const RL06_REFRESH_LIMIT: i64 = 4;
-const RL06_REFRESH_STEP: i64 = 4;
-const EMPLOY_LIMIT: i64 = 3;
 
 pub(super) fn build_employ_shop(
     state: &mut PlayerState,
@@ -16,20 +14,26 @@ pub(super) fn build_employ_shop(
     now: i64,
     event: i64,
     previous: Option<Value>,
-) -> Value {
+) -> RuleResult<Value> {
+    if !pkg.allows_custom_rlv2_rules() {
+        if let Some(old) = previous.as_ref().filter(|s| s["goods"].is_array()) {
+            return Ok(old.clone());
+        }
+    }
+    let terms = super::mercenary::hiring_terms(pkg)?;
     let mut shop = previous.unwrap_or_else(|| {
         json!({
         "id": format!("zone_{zone}_shop"),
         "bank": {"open": false, "canPut": false, "canWithdraw": false, "withdraw": 0, "cost": 0},
         "canBattle": false, "hasBoss": false, "recycleCount": 0,
-        "refreshMethod": "direct", "showRefresh": true, "refreshCnt": RL06_REFRESH_LIMIT,
-        "refreshCost": super::mercenary::refresh_cost(pkg, current, RL06_REFRESH_STEP),
-        "hasBuyLimit": true, "buyLimit": EMPLOY_LIMIT,
+        "refreshMethod": "direct", "showRefresh": true, "refreshCnt": terms.refresh_limit,
+        "refreshCost": super::mercenary::refresh_cost(pkg, current, super::mercenary::NODE, terms.refresh_step),
+        "hasBuyLimit": true, "buyLimit": terms.purchase_limit,
         })
     });
     // 每次进店换名单；同一地图节点的限购与付费刷新余额保持不变。
-    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, event, 0));
-    shop
+    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, event, 0)?);
+    Ok(shop)
 }
 
 fn employ_goods(
@@ -40,16 +44,60 @@ fn employ_goods(
     now: i64,
     event: i64,
     generation: i64,
-) -> Vec<Value> {
+) -> RuleResult<Vec<Value>> {
     let gold = shop_gold_id(detail, "rogue_6");
-    let unlocked = state.get(&["rlv2", "outer", "rogue_6", "buff", "unlocked"]);
-    let discounted = buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_60");
+    let discounted = native_growth::run(state, pkg, "rogue_6", Growth::DiscountEmploy) > 0;
     super::mercenary::goods(pkg, detail, current, &gold, now, event, generation, discounted)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DiceShelf { Partial(usize), Full, Premium }
+
 pub(super) enum ShopRound {
     Direct(i64),
-    Dice(i64),
+    Dice(DiceShelf),
+}
+
+struct MerchantDice {
+    group: String,
+    bands: std::collections::BTreeMap<i64, DiceShelf>,
+}
+
+fn merchant_dice(pkg: &Package) -> RuleResult<MerchantDice> {
+    let rows = pkg.rogue_module("rogue_2").and_then(|m| m.table("Dice"))
+        .and_then(|d| d.list("DiceEvents")).or_bad_request("水月原包缺少骰子事件")?;
+    let mut group = None;
+    let mut bands = std::collections::BTreeMap::new();
+    for row in rows.records().filter_map(|entry| entry.table("Value"))
+        .filter(|row| row.str("DiceEndingScene") == Some("诡意行商")) {
+        let id = row.nonempty_str("DiceGroupId").or_bad_request("诡意行商原包骰子分组为空")?;
+        RuleError::reject_if(group.replace(id).is_some_and(|old| old != id), "诡意行商原包骰子分组不唯一")?;
+        let bound = row.i64("DicePointMax").filter(|n| *n > 0).or_bad_request("原包商店骰点范围无效")?;
+        let text = row.str("ResultDesc").unwrap_or_default();
+        let outcome = if let Some(n) = text.strip_prefix("坎诺特拿出了").and_then(|s| s.strip_suffix("件新的货物")) {
+            let count = match n {
+                "一" => Some(1), "二" | "两" => Some(2), "三" => Some(3), "四" => Some(4), "五" => Some(5),
+                "六" => Some(6), "七" => Some(7), "八" => Some(8), "九" => Some(9), "十" => Some(10),
+                _ => n.parse::<usize>().ok().filter(|v| *v > 0),
+            }.or_bad_request("原包骰子文字未指定有效换货数量")?;
+            DiceShelf::Partial(count)
+        } else if text == "坎诺特愿意展示一批新到的货物" {
+            DiceShelf::Full
+        } else if text == "坎诺特愿意为你提供一点“高级货”" {
+            DiceShelf::Premium
+        } else {
+            return Err(RuleError::bad_request("无法从原包文字确定商店骰子换货方式"));
+        };
+        RuleError::reject_if(bands.insert(bound, outcome).is_some(), "原包商店骰点档位不唯一")?;
+    }
+    let group = group.or_bad_request("原包缺少诡意行商骰子事件")?.to_owned();
+    Ok(MerchantDice { group, bands })
+}
+
+pub(super) fn merchant_roll(pkg: &Package, roll: i64) -> RuleResult<DiceShelf> {
+    let dice = merchant_dice(pkg)?;
+    (roll > 0).then(|| dice.bands.range(roll..).next()).flatten().map(|(_, outcome)| *outcome)
+        .or_bad_request("商店骰点没有对应的原包档位")
 }
 
 /// 萨卡兹、界园的月队和深入探索，以及黑流树海的实践者列表不继承投资权益。
@@ -62,7 +110,88 @@ pub(super) fn investment_suspended(theme: &str, current: &Value) -> bool {
     )
 }
 
-/// 基础货架参照抓包估算，投资和成长额外货位独立追加。
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShelfRules {
+    ticket_price: i64,
+    relic_price: i64,
+    premium_price: i64,
+    sami_extra_relic_price: i64,
+    sami_vision_price: i64,
+    sami_totem_price: i64,
+    double_ticket_price: i64,
+    sarkaz_temp_ticket_price: i64,
+    rarity_price_step: i64,
+    first_floor_jobs: Vec<String>,
+    premium_slots: usize,
+    premium_min_rarity: i64,
+    normal_slots: Vec<(String, i64)>,
+    sarkaz_slots: Vec<(String, i64)>,
+    sami_target: [usize; 2],
+    sami_reduced_price_target: usize,
+    sami_investigation_target: usize,
+    sarkaz_first_target: usize,
+    sarkaz_target: usize,
+    sarkaz_repeat_tiers: Vec<i64>,
+    sarkaz_recycles: i64,
+    preferred_ticket_chance: f64,
+    sale_ratio: f64,
+    sami_half_zone: i64,
+    sarkaz_half_shop: String,
+    jiyuan_disc_span: [usize; 2],
+    jiyuan_candle: String,
+    jiyuan_whistle_price: i64,
+    jiyuan_shelf_zones: [i64; 2],
+    bank_extra_phantom: Vec<String>,
+    bank_extra_other: Vec<String>,
+    caerula_bank_cost_multipliers: Vec<(String, f64)>,
+    caerula_base_roll_rate: f64,
+    caerula_refresh_relic_chance: f64,
+    sami_invitation_chance: f64,
+    sami_invitation_price: i64,
+}
+
+fn local_shelf(pkg: &Package) -> RuleResult<&'static ShelfRules> {
+    if !pkg.allows_custom_rlv2_rules() {
+        return Err(RuleError::bad_request("当前原包没有行商基础进货和购买定价表；已有货架保持不变"));
+    }
+    local_shelf_data()
+}
+pub(crate) fn validate_catalog() -> RuleResult {
+    local_shelf_data()?;
+    super::mercenary::validate_catalog()?;
+    super::trader::validate_catalog()?;
+    super::sarkaz_weights::validate_catalog()?;
+    let support = crate::rlv2::catalog::table("openingSupport");
+    RuleError::internal_if(support.as_object().is_none_or(|m| m.len() != 1)
+        || support["offerCount"].as_u64().and_then(|n| usize::try_from(n).ok()).is_none_or(|n| n == 0),
+        "data/rlv2.json: openingSupport.offerCount 需要为正整数")?;
+    Ok(())
+}
+
+fn local_shelf_data() -> RuleResult<&'static ShelfRules> {
+    static DATA: std::sync::OnceLock<RuleResult<ShelfRules>> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: ShelfRules = serde_json::from_value(crate::rlv2::catalog::table("merchantShelf").clone())
+            .map_err(|e| RuleError::internal(format!("data/rlv2.json: merchantShelf: {e}")))?;
+        let prices = [data.ticket_price, data.relic_price, data.premium_price, data.sami_extra_relic_price,
+            data.sami_vision_price, data.sami_totem_price, data.double_ticket_price, data.sarkaz_temp_ticket_price,
+            data.rarity_price_step, data.jiyuan_whistle_price, data.sami_invitation_price];
+        let chances = [data.preferred_ticket_chance, data.sale_ratio, data.sami_invitation_chance,
+            data.caerula_refresh_relic_chance, data.caerula_base_roll_rate];
+        RuleError::internal_if(prices.iter().any(|&n| n < 0) || data.rarity_price_step <= 0
+            || chances.iter().any(|q| !q.is_finite() || !(0.0..=1.0).contains(q))
+            || data.sami_target[1].checked_sub(data.sami_target[0]).and_then(|n| n.checked_add(1)).is_none()
+            || data.jiyuan_disc_span[0] > data.jiyuan_disc_span[1] || data.jiyuan_shelf_zones[0] > data.jiyuan_shelf_zones[1]
+            || data.normal_slots.is_empty() || data.sarkaz_slots.is_empty() || data.sarkaz_repeat_tiers.is_empty()
+            || data.normal_slots.iter().chain(&data.sarkaz_slots).any(|(kind, price)| !matches!(kind.as_str(), "relic"|"tool") || *price < 0)
+            || data.first_floor_jobs.is_empty()
+            || data.caerula_bank_cost_multipliers.iter().any(|(id, q)| id.is_empty() || !q.is_finite() || *q <= 0.0),
+            "data/rlv2.json: merchantShelf 的货位、价格、抽取范围或比例无效")?;
+        Ok(data)
+    }).as_ref().map_err(Clone::clone)
+}
+
 pub(super) fn build_shop_content(
     state: &mut PlayerState,
     detail: &Record<'_>,
@@ -77,9 +206,13 @@ pub(super) fn build_shop_content(
     round: ShopRound,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Value> {
+    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5") {
+        return Err(RuleError::bad_request("当前主题没有可生成的指定行商货架"));
+    }
+    let rules = local_shelf(pkg)?;
     let (refresh_generation, high_roll) = match round {
         ShopRound::Direct(n) => (n, false),
-        ShopRound::Dice(roll) => (1, roll >= 7),
+        ShopRound::Dice(result) => (1, result == DiceShelf::Premium),
     };
     let investigation = theme == "rogue_3" && current["game"]["mode"] == "CHALLENGE";
     let investment = !investigation && !investment_suspended(theme, current)
@@ -91,13 +224,12 @@ pub(super) fn build_shop_content(
     } else {
         format!("zone_{zone}_shop")
     };
-    // 水月按商品的 rd 单独决定折扣。傀影缺少抓包，暂沿用 default_shop 半价。
     let theme_no = theme_number(theme);
     let half = match theme_no {
         2 | 6 => false,
-        3 => zone == 6 || super::sami_totem::has_effect(node, "node_effect_G_E2_a")
+        3 => zone == rules.sami_half_zone || super::sami_totem::has_effect(node, "node_effect_G_E2_a")
             || super::sami_story::portal_variation(current, &zone.to_string()) == Some("variation_shop"),
-        4 => id == "zone_6_shop",
+        4 => id == rules.sarkaz_half_shop,
         _ => id == "default_shop",
     };
     let mut rng = SeededRng::new(seed(
@@ -125,7 +257,7 @@ pub(super) fn build_shop_content(
         Default::default()
     };
     // 低点只局部换货，先排除旧货架（含售罄商品），避免抽到原物或货位互换。
-    let previous = if theme_no == 2 && matches!(round, ShopRound::Dice(roll) if roll < 5) {
+    let previous = if theme_no == 2 && matches!(round, ShopRound::Dice(DiceShelf::Partial(_))) {
         let event = format!("e_{event_index}");
         current["player"]["pending"].array_items()
             .find(|entry| entry["index"].as_str() == Some(event.as_str()))
@@ -138,17 +270,20 @@ pub(super) fn build_shop_content(
     });
     let fixed_candle = theme_no == 5 && zone == 1 && node.is_object();
     let discs: Vec<_> = if fixed_candle {
-        (1..=8).map(|n| format!("rogue_5_relic_legacy_{n}")).collect()
+        dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id, _)| {
+            let n = id.strip_prefix("rogue_5_relic_legacy_")?.parse::<usize>().ok()?;
+            (rules.jiyuan_disc_span[0]..=rules.jiyuan_disc_span[1]).contains(&n).then(|| (n, id))
+        }).collect::<std::collections::BTreeMap<_, _>>().into_values().map(str::to_owned).collect()
     } else {
         Vec::new()
     };
     let relic_pool = match theme_no {
-        2 => super::caerula_archive::pool(state, detail, current, "relic")
+        2 => super::caerula_archive::pool(state, pkg, detail, current, "relic")
             .into_iter().filter(|id| available(id)).collect(),
         4 | 6 => Vec::new(),
         _ => item_pool(detail, theme, "relic").into_iter()
             .filter(|id| !locked.contains(id.as_str())
-                && !(fixed_candle && (id == "rogue_5_relic_legacy_151" || discs.contains(id)))
+                && !(fixed_candle && (id == &rules.jiyuan_candle || discs.contains(id)))
                 && !has_relic(current, id))
             .collect(),
     };
@@ -168,108 +303,89 @@ pub(super) fn build_shop_content(
     } else {
         Vec::new()
     };
-    let preferred_slot = (!preferred.is_empty() && rng_chance(&mut rng, 0.5))
+    let preferred_slot = (!preferred.is_empty() && rng_chance(&mut rng, rules.preferred_ticket_chance))
         .then(|| pool_index(&mut rng, &preferred, pool_config, PoolKind::ItemTicket)).flatten();
     if let Some(index) = preferred_slot {
-        specs.push((preferred[index].clone(), 4));
+        specs.push((preferred[index].clone(), rules.ticket_price));
     } else if zone == 1 && (matches!(theme_no, 1 | 3) || (theme_no == 2 && !high_roll)) {
-        let tickets: Vec<_> = ["pioneer", "caster", "medic"].into_iter()
-            .map(|job| format!("{theme}_recruit_ticket_{job}")).filter(|id| available(id)).collect();
+        let tickets: Vec<_> = rules.first_floor_jobs.iter()
+            .map(|job| format!("{theme}_recruit_ticket_{job}")).filter(|id| available(id) && detail.dict_record("RecruitTickets", id).is_some()).collect();
         if let Some(index) = pool_index(&mut rng, &tickets, pool_config, PoolKind::ItemTicket) {
-            specs.push((tickets[index].clone(), 4));
+            specs.push((tickets[index].clone(), rules.ticket_price));
         }
     } else {
-        take_shop_item(&draw, "ticket", 4, &mut rng, &mut specs, pool_config);
+        take_shop_item(&draw, "ticket", rules.ticket_price, &mut rng, &mut specs, pool_config);
     }
     // 高点优先补两个稀有以上货位。若配置禁用了全部贵重候选，退回普通池。
     let premium = if high_roll {
         let ids: Vec<_> = relic_pool.iter().filter(|id| {
-            detail.dict_record("Items", id).and_then(|row| row.i64("Rarity")).is_some_and(|r| r >= 3)
+            detail.dict_record("Items", id).and_then(|row| row.i64("Rarity")).is_some_and(|r| r >= rules.premium_min_rarity)
         }).cloned().collect();
-        pool_pick_indices(&mut rng, &ids, 2, pool_config, PoolKind::ItemRelic)
+        pool_pick_indices(&mut rng, &ids, rules.premium_slots, pool_config, PoolKind::ItemRelic)
             .into_iter().map(|i| ids[i].clone()).collect::<Vec<_>>()
     } else {
         Vec::new()
     };
-    if theme_no != 6 && !sarkaz {
-        if let Some(id) = premium.first() {
-            specs.push((id.clone(), 12));
+    let slots = if sarkaz { &rules.sarkaz_slots } else { &rules.normal_slots };
+    let mut premium = premium.into_iter();
+    for (kind, price) in slots {
+        if let Some(id) = (kind == "relic").then(|| premium.next()).flatten() {
+            specs.push((id, rules.premium_price));
         } else {
-            take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
+            take_shop_item(&draw, kind, *price, &mut rng, &mut specs, pool_config);
         }
-    }
-    take_shop_item(&draw, "tool", 8, &mut rng, &mut specs, pool_config);
-    if theme_no != 6 && !sarkaz {
-        if let Some(id) = premium.get(1) {
-            specs.push((id.clone(), 12));
-        } else {
-            take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
-        }
-        take_shop_item(&draw, "relic", 12, &mut rng, &mut specs, pool_config);
     }
     if theme_no == 3 {
-        take_shop_item(
-            &draw,
-            "relic",
-            16,
-            &mut rng,
-            &mut specs,
-            pool_config,
-        );
+        take_shop_item(&draw, "relic", rules.sami_extra_relic_price, &mut rng, &mut specs, pool_config);
     }
     // 深埋迷境有独立区域键，即使由初霜湖泽进入也出售维护装置。
     if theme_no == 3 && (zone != 1 || investigation) {
-        take_shop_item(&draw, "vision", 12, &mut rng, &mut specs, pool_config);
+        take_shop_item(&draw, "vision", rules.sami_vision_price, &mut rng, &mut specs, pool_config);
     }
     if theme_no == 3 && half && !investigation {
-        take_shop_item(&draw, "totem", 8, &mut rng, &mut specs, pool_config);
+        take_shop_item(&draw, "totem", rules.sami_totem_price, &mut rng, &mut specs, pool_config);
     }
     if sarkaz {
         if let Some((id, price)) = super::sarkaz_weights::shop_fragment(pkg, &mut rng) {
             specs.push((id.to_owned(), price));
         }
     }
-    let extra_slots = match theme_no {
-        1 => ["bank_reward_1", "bank_reward_5"].into_iter().filter(|id| has(id)).count(),
-        6 => 0,
-        _ => ["bank_reward_3", "bank_reward_5"].into_iter().filter(|id| has(id)).count(),
-    };
-    let bonus = match theme_no {
-        3 => !investigation && super::sami_progress::difficulty_active(pkg, state, &current["game"], 2),
-        4 => super::sarkaz_mechanics::development_unlocked(state, "rogue_4_difficulty_2"),
-        5 => super::development::jiyuan_difficulty_active(pkg, state, current, 2),
-        _ => false,
-    };
+    let bank_slots = if theme_no == 1 { &rules.bank_extra_phantom } else { &rules.bank_extra_other };
+    let extra_slots = bank_slots.iter().filter(|id| has(id)).count();
+    let bonus_slots = if matches!(theme_no, 3..=6) && !investigation {
+        let learned = super::development::run_nodes(state,theme);
+        native_growth::linked(pkg,theme,learned.as_ref(),&current["game"],Growth::ShopSlots,None).max(0) as usize
+    } else { 0 };
     let rare_refresh = sarkaz && refresh_generation > 0 && sarkaz_shop_upgrade(current, "temp_update_4");
     let sale_refresh = sarkaz && refresh_generation > 0 && sarkaz_shop_upgrade(current, "temp_update_5");
-    let target_goods = extra_slots + 2 * usize::from(bonus) + match theme_no {
-        3 if investigation => 7,
-        3 if half => 9,
-        3 => 6 + rng_below(&mut rng, 2),
-        4 if id == "zone_1_shop" => 9,
-        4 => 10,
+    let target_goods = extra_slots + bonus_slots + match theme_no {
+        3 if investigation => rules.sami_investigation_target,
+        3 if half => rules.sami_reduced_price_target,
+        3 => rules.sami_target[0] + rng_below(&mut rng, rules.sami_target[1] - rules.sami_target[0] + 1),
+        4 if id == "zone_1_shop" => rules.sarkaz_first_target,
+        4 => rules.sarkaz_target,
         _ => specs.len(),
     };
     while specs.len() < target_goods {
         let count = specs.len();
         if sarkaz {
-            let mut rarity = super::sarkaz_weights::shop_relic_tier(&mut rng);
+            let mut rarity = super::sarkaz_weights::shop_relic_tier(pkg, &mut rng)?;
             if rare_refresh {
-                rarity = rarity.max(super::sarkaz_weights::shop_relic_tier(&mut rng));
+                rarity = rarity.max(super::sarkaz_weights::shop_relic_tier(pkg, &mut rng)?);
             }
-            for tier in [rarity, 2, 3, 4] {
+            for tier in std::iter::once(rarity).chain(rules.sarkaz_repeat_tiers.iter().copied()) {
                 let candidates = super::sarkaz_mechanics::relic_candidates(pkg, current, tier..=tier).unwrap_or_default();
                 let available: Vec<_> = candidates.into_iter()
                     .filter(|id| !locked.contains(*id) && specs.iter().all(|(selected, _)| selected != id))
                     .map(str::to_owned)
                     .collect();
                 if let Some(i) = pool_index(&mut rng, &available, pool_config, PoolKind::ItemRelic) {
-                    specs.push((available[i].clone(), tier * 4));
+                    specs.push((available[i].clone(), tier * rules.rarity_price_step));
                     break;
                 }
             }
         } else {
-            take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
+            take_shop_item(&draw, "relic", rules.relic_price, &mut rng, &mut specs, pool_config);
         }
         if specs.len() == count {
             break;
@@ -280,7 +396,7 @@ pub(super) fn build_shop_content(
             pkg, detail, current, &mut specs, &relic_pool, pool_config, &mut rng,
         );
     }
-    if theme == "rogue_5" && (1..=8).contains(&zone) {
+    if theme == "rogue_5" && (rules.jiyuan_shelf_zones[0]..=rules.jiyuan_shelf_zones[1]).contains(&zone) {
         if fixed_candle {
             let candidates: Vec<_> = discs.into_iter()
                 .filter(|id| !locked.contains(id.as_str())
@@ -288,7 +404,7 @@ pub(super) fn build_shop_content(
                     && detail.dict_record("Items", id).is_some())
                 .collect();
             if let Some(i) = pool_index(&mut rng, &candidates, pool_config, PoolKind::ItemRelic) {
-                let disc = (candidates[i].clone(), 8);
+                let disc = (candidates[i].clone(), rules.relic_price);
                 if let Some(slot) = specs.iter_mut().find(|(id, _)| id.starts_with("rogue_5_relic_")) {
                     *slot = disc;
                 } else {
@@ -297,12 +413,13 @@ pub(super) fn build_shop_content(
             }
         }
         if zone > 1 && node.is_object() && refresh_generation == 0
+            && detail.dict_record("Items", super::jiyuan_mechanics::WHISTLE).is_some()
             && super::jiyuan_mechanics::offer_whistle(state, current)
         {
-            specs.push((super::jiyuan_mechanics::WHISTLE.into(), 16));
+            specs.push((super::jiyuan_mechanics::WHISTLE.into(), rules.jiyuan_whistle_price));
         }
-        if fixed_candle && !has_relic(current, "rogue_5_relic_legacy_151") {
-            specs.push(("rogue_5_relic_legacy_151".into(), 8));
+        if fixed_candle && detail.dict_record("Items", &rules.jiyuan_candle).is_some() && !has_relic(current, &rules.jiyuan_candle) {
+            specs.push((rules.jiyuan_candle.clone(), rules.relic_price));
         }
         if let Some(coin) = super::jiyuan_copper::stock_coin(detail, now, &format!("shop-copper|{zone}|{event_index}|{refresh_generation}"), false) {
             specs.push(coin);
@@ -327,21 +444,21 @@ pub(super) fn build_shop_content(
             let base = match theme_no {
                 2 | 3 | 5 if item_id.contains("_relic_") || item_id.contains("_totem_") => {
                     detail.dict_record("Items", &item_id).and_then(|row| row.i64("Rarity"))
-                        .filter(|r| (2..=4).contains(r)).map_or(*cost, |r| 4 * r)
+                        .filter(|r| (2..=4).contains(r)).map_or(*cost, |r| rules.rarity_price_step * r)
                 }
-                2 | 3 if item_id.contains("_recruit_ticket_double_") => 5,
-                4 if item_id == "rogue_4_recruit_ticket_temp_6" => 8,
+                2 | 3 if item_id.contains("_recruit_ticket_double_") => rules.double_ticket_price,
+                4 if item_id == "rogue_4_recruit_ticket_temp_6" => rules.sarkaz_temp_ticket_price,
                 _ => *cost,
             };
             let sale = sale_slot == Some(index);
-            let ratio: f64 = if half { 0.5 } else { 1.0 };
+            let ratio: f64 = if half { rules.sale_ratio } else { 1.0 };
             let price = if sarkaz {
                 sarkaz_price(pkg, detail, current, &item_id, base, half || sale)
             } else {
                 (base as f64 * ratio).ceil() as i64
             };
             let display = price != base;
-            let retain = if sale || (half && !matches!(theme_no, 3 | 4)) { json!(0.5) } else { json!(1) };
+            let retain = if sale || (half && !matches!(theme_no, 3 | 4)) { json!(rules.sale_ratio) } else { json!(1) };
             json!({
                 "index": index.to_string(),
                 "itemId": item_id,
@@ -359,7 +476,7 @@ pub(super) fn build_shop_content(
     }
     if theme_no == 2 {
         let mut slots: Vec<_> = (0..goods.len()).collect();
-        for (reward, ratio) in [("bank_reward_3", 1.5), ("bank_reward_5", 2.0)] {
+        for (reward, ratio) in &rules.caerula_bank_cost_multipliers {
             if has(reward) && !slots.is_empty() {
                 let index = slots.swap_remove(rng_below(&mut rng, slots.len()));
                 goods[index]["_retainDiscount"] = json!(ratio);
@@ -373,13 +490,13 @@ pub(super) fn build_shop_content(
         && (!sarkaz || mode == Some("NORMAL"));
     let can_put = open && state.get_i64_or_zero(&["rlv2", "outer", theme, "bank", "current"])
         < super::trader::bank_capacity(detail)?;
-    let can_withdraw = open && has("bank_reward_1");
-    let can_battle = theme_no != 1 && has("bank_reward_2");
+    let can_withdraw = open && super::trader::has_bank_effect(pkg, detail, "UNLOCK_WITHDRAW", &has);
+    let can_battle = theme_no != 1 && super::trader::has_bank_effect(pkg, detail, "UNLOCK_SHOP_BATTLE", &has);
     let refresh_count = match theme_no {
         2 => 1,
-        3 => i64::from(investigation || super::sami_progress::unlocked(state, 19)),
+        3 => native_growth::run(state, pkg, "rogue_3", Growth::MerchantRefresh).max(i64::from(investigation)),
         4 => i64::from(sarkaz_shop_upgrade(current, "node_update_6")),
-        5 => super::jiyuan_mechanics::shop_refresh_limit(state, false),
+        5 => super::jiyuan_mechanics::shop_refresh_limit(state, pkg, false),
         _ => 0,
     };
     let withdraw_method = if theme_no == 2 { "exchange" } else { "fee_add" };
@@ -392,7 +509,7 @@ pub(super) fn build_shop_content(
         "cost": if theme_no == 2 { 0 } else { 1 },
     });
     if sarkaz {
-        bank["withdrawLimit"] = json!(super::trader::sarkaz_withdraw_limit(detail, current));
+        bank["withdrawLimit"] = json!(super::trader::sarkaz_withdraw_limit(pkg, detail, current)?);
     }
     let mut shop = json!({
         "bank": bank,
@@ -407,17 +524,17 @@ pub(super) fn build_shop_content(
         "_done": false,
     });
     if theme_no == 3 {
-        configure_sami_shop(state, detail, current, &mut shop, now, event_index, refresh_generation);
+        configure_sami_shop(rules, state, detail, current, &mut shop, now, event_index, refresh_generation);
         if let Some(goods) = shop["goods"].as_array_mut() {
             apply_sami_hammer(pkg, detail, current, goods);
         }
     }
     if theme_no == 5 {
-        shop["refreshCost"] = json!(super::jiyuan_mechanics::shop_refresh_cost(current, refresh_count));
+        super::jiyuan_mechanics::project_refresh_cost(pkg, current, &mut shop, refresh_count, false);
     }
     if sarkaz {
         let enabled = sarkaz_shop_upgrade(current, "node_update_7");
-        shop["recycleCount"] = json!(if enabled { 5 } else { 0 });
+        shop["recycleCount"] = json!(if enabled { rules.sarkaz_recycles } else { 0 });
         sync_sarkaz_recycle(&mut shop, current, detail);
     }
     Ok(shop)
@@ -459,18 +576,19 @@ fn sync_caerula_gold_prices(pkg: &Package, current: &Value, goods: &mut [Value])
 // 低点只换两个货位，保留其余商品的售罄状态和原折扣。
 pub(super) fn apply_caerula_roll(
     state: &mut PlayerState, pkg: &Package, current: &Value, previous: &Value,
-    rebuilt: &mut Value, roll: i64, now: i64, event: &str,
+    rebuilt: &mut Value, result: DiceShelf, now: i64, event: &str,
 ) {
+    let Ok(rules) = local_shelf(pkg) else { return };
     let Some(goods) = rebuilt["goods"].as_array_mut() else { return };
     let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("shop-roll|{event}")));
     let mut changed: Vec<_> = (0..goods.len()).collect();
-    if roll < 5 {
+    if let DiceShelf::Partial(changed_count) = result {
         let Some(old) = previous["goods"].as_array() else { return };
         let mut merged = old.clone();
         // 招募券变体转换后仍可能与旧货架重复。候选与货位分别抽取，避免短货架漏换。
         let mut slots: Vec<_> = (0..old.len()).collect();
         let mut picked = Vec::new();
-        while picked.len() < 2 && !changed.is_empty() && !slots.is_empty() {
+        while picked.len() < changed_count && !changed.is_empty() && !slots.is_empty() {
             let i = changed.swap_remove(rng_below(&mut rng, changed.len()));
             if old.iter().chain(&merged).any(|good| good["itemId"] == goods[i]["itemId"]) {
                 continue;
@@ -485,22 +603,24 @@ pub(super) fn apply_caerula_roll(
         changed = picked;
     }
     let unlocked = super::caerula_progress::run_development(state);
-    let discount = [("rogue_2_outbuff_54", 0.4), ("rogue_2_outbuff_12", 0.6), ("rogue_2_outbuff_9", 0.8)]
-        .into_iter().find(|(id, _)| buff_unlocked(unlocked.as_ref(), id));
+    let percent = native_growth::amount(pkg, "rogue_2", unlocked.as_ref(), Growth::MerchantRollPrice, None);
+    let discount = (percent > 0).then_some(percent as f64 / 100.0);
     let mut offers = Vec::new();
-    if roll >= 7 {
+    if result == DiceShelf::Premium {
         let mut candidates: Vec<_> = changed.iter().copied().filter(|&i| {
-            goods[i]["origCost"].i64_or_zero() >= 12
+            goods[i]["origCost"].i64_or_zero() >= rules.premium_price
                 && goods[i]["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_2_relic_"))
         }).collect();
-        for _ in 0..2.min(candidates.len()) {
+        for _ in 0..rules.premium_slots.min(candidates.len()) {
             offers.push(candidates.swap_remove(rng_below(&mut rng, candidates.len())));
         }
     }
     for i in changed {
         let ratio = if offers.contains(&i) {
-            discount.map_or(0.8, |(_, rate)| rate)
-        } else if let Some((_, rate)) = discount.filter(|_| rng_chance(&mut rng, 14.0 / 141.0)) {
+            discount.unwrap_or(rules.caerula_base_roll_rate)
+        } else if let Some(rate) = discount.filter(|_| super::buffs::View::new("rogue_2")
+            .with_package(pkg).with_current(current).amount("shop", "caerula.extraDiscountChance")
+            .is_some_and(|p| rng_chance(&mut rng, p))) {
             rate
         } else {
             continue;
@@ -516,12 +636,13 @@ pub(super) fn offer_caerula_refresh_relic(
     detail: &Record<'_>,
     current: &Value,
     shop: &mut Value,
-    roll: i64,
+    result: DiceShelf,
     now: i64,
     event: &str,
     pool_config: Option<&RunPoolConfig>,
 ) {
-    if roll < 7 || roguelike_item_type(pkg, detail, CAERULA_REFRESH_RELIC).as_deref() != Some("RELIC")
+    let Ok(rules) = local_shelf(pkg) else { return };
+    if result != DiceShelf::Premium || roguelike_item_type(pkg, detail, CAERULA_REFRESH_RELIC).as_deref() != Some("RELIC")
         || has_relic(current, CAERULA_REFRESH_RELIC)
         || pool_config.and_then(|config| config.weight(PoolKind::ItemRelic, CAERULA_REFRESH_RELIC)) == Some(0)
     {
@@ -533,7 +654,7 @@ pub(super) fn offer_caerula_refresh_relic(
     }
     // PRTS 已确认骰点门槛，缺少官服出现率和货位样本。
     let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("merchant-refresh-relic|{event}")));
-    if !rng_chance(&mut rng, 0.25) {
+    if !rng_chance(&mut rng, rules.caerula_refresh_relic_chance) {
         return;
     }
     let offer = goods.iter_mut().filter(|good| {
@@ -543,7 +664,7 @@ pub(super) fn offer_caerula_refresh_relic(
     }).min_by_key(|good| good["origCost"].i64_or_zero());
     if let Some(offer) = offer {
         offer["itemId"] = json!(CAERULA_REFRESH_RELIC);
-        offer["origCost"] = json!(12);
+        offer["origCost"] = json!(rules.premium_price);
         sync_caerula_gold_prices(pkg, current, goods);
     }
 }
@@ -627,6 +748,7 @@ fn jiyuan_shop_tickets(pkg: &Package, current: &Value, detail: &Record<'_>) -> V
 }
 
 fn configure_sami_shop(
+    rules: &ShelfRules,
     state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
@@ -638,14 +760,14 @@ fn configure_sami_shop(
     let goods = some_or!(shop["goods"].as_array_mut(), return);
     let mut rng = SeededRng::new(seed(now, "rogue_3", &format!("invite|{event_index}|{generation}")));
     if super::sami_chaos::invite_available(state, detail, current, now)
-        && rng_chance(&mut rng, 0.8)
+        && rng_chance(&mut rng, rules.sami_invitation_chance)
     {
         if let Some(good) = goods.iter_mut().rev().find(|good| {
             good["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_3_relic_"))
         }) {
             good["itemId"] = json!("rogue_3_relic_boss_4a");
-            good["origCost"] = json!(1);
-            good["priceCount"] = json!(1);
+            good["origCost"] = json!(rules.sami_invitation_price);
+            good["priceCount"] = json!(rules.sami_invitation_price);
             good["displayPriceChg"] = json!(false);
         }
     }
@@ -658,14 +780,9 @@ fn configure_sami_shop(
     }
 }
 
-fn rl06_can_recycle(state: &mut PlayerState, node_type: i64) -> bool {
+fn rl06_can_recycle(state: &mut PlayerState, pkg: &Package, node_type: i64) -> bool {
     node_type == RL06_SCRAP_SHOP
-        || (is_rl06_merchant(node_type) && rl06_shop_buff_unlocked(state, "rogue_6_outbuff_11"))
-}
-
-fn rl06_shop_buff_unlocked(state: &mut PlayerState, buff: &str) -> bool {
-    let unlocked = state.get(&["rlv2", "outer", "rogue_6", "buff", "unlocked"]);
-    buff_unlocked(unlocked.as_ref(), buff)
+        || (is_rl06_merchant(node_type) && native_growth::run(state, pkg, "rogue_6", Growth::SellScrap) > 0)
 }
 
 fn rl06_relic_available(detail: &Record<'_>, current: &Value, id: &str) -> bool {
@@ -1356,7 +1473,7 @@ fn apply_shop_action(
             return Err(RuleError::bad_request("当前无法购买所选商品"));
         }
     }
-    let can_recycle = theme != "rogue_6" || rl06_can_recycle(state, rl06_node_type);
+    let can_recycle = theme != "rogue_6" || rl06_can_recycle(state, pkg, rl06_node_type);
     for recycle_index in recycle.iter().filter(|_| can_recycle) {
         let recycled = if theme == "rogue_6" {
             recycle_rl06_scrap(
@@ -1553,19 +1670,15 @@ pub(super) fn project_rl06_shelf(current: &mut Value, zone: &str, node: &str, sh
     }
 }
 
-fn rl06_refresh_base(pkg: &Package, current: &Value) -> i64 {
-    RL06_REFRESH_STEP + super::blackstream_difficulty::shop_refresh_surcharge(pkg, current)
-}
-
 fn rl06_refresh_remaining(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     shop: &Value,
     node_type: i64,
 ) -> Option<i64> {
-    let remaining = shop["refreshCnt"]
-        .as_i64()
-        .filter(|count| (1..=RL06_REFRESH_LIMIT).contains(count))?;
+    let limit = super::mercenary::hiring_terms(pkg).ok()?.refresh_limit;
+    let remaining = shop["refreshCnt"].as_i64().filter(|count| (1..=limit).contains(count))?;
     let pending = current.pointer("/player/pending")?.as_array()?;
     if pending_has_battle(pending) || find_shop_event(pending) != Some(0) {
         return None;
@@ -1574,7 +1687,7 @@ fn rl06_refresh_remaining(
         return None;
     }
     if node_type == super::mercenary::NODE
-        || (is_rl06_merchant(node_type) && rl06_shop_buff_unlocked(state, "rogue_6_outbuff_10"))
+        || (is_rl06_merchant(node_type) && native_growth::run(state, pkg, "rogue_6", Growth::MerchantRefresh) > 0)
     {
         Some(remaining)
     } else {
@@ -1582,13 +1695,10 @@ fn rl06_refresh_remaining(
     }
 }
 
-fn rl06_refresh_cost(pkg: &Package, current: &Value, node_type: i64, remaining: i64) -> i64 {
-    let step = RL06_REFRESH_STEP * (RL06_REFRESH_LIMIT - remaining);
-    if node_type == super::mercenary::NODE {
-        super::mercenary::refresh_cost(pkg, current, RL06_REFRESH_STEP + step)
-    } else {
-        (rl06_refresh_base(pkg, current) + step).max(0)
-    }
+fn rl06_refresh_cost(pkg: &Package, current: &Value, node_type: i64, remaining: i64) -> RuleResult<i64> {
+    let terms = super::mercenary::hiring_terms(pkg)?;
+    let base = terms.refresh_step * (terms.refresh_limit - remaining + 1);
+    Ok(super::mercenary::refresh_cost(pkg, current, node_type, base))
 }
 
 /// 刷新只更新本节点的货架，不能重开银行、回收或战斗。
@@ -1605,13 +1715,13 @@ pub(super) fn refresh_rl06_shelf(
         return Ok(false);
     };
     let node_type = map_node["type"].i64_or_zero();
-    let remaining = some_or!(rl06_refresh_remaining(state, current, shop, node_type), return Ok(false));
+    let remaining = some_or!(rl06_refresh_remaining(state, pkg, current, shop, node_type), return Ok(false));
     require_rl06_merchant_stock(node_type)?;
     if node_type != super::mercenary::NODE { return Ok(false); }
-    let generation = RL06_REFRESH_LIMIT - remaining + 1;
+    let generation = super::mercenary::hiring_terms(pkg)?.refresh_limit - remaining + 1;
     let next_remaining = remaining - 1;
-    let next_price = rl06_refresh_cost(pkg, current, node_type, next_remaining);
-    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation));
+    let next_price = rl06_refresh_cost(pkg, current, node_type, next_remaining)?;
+    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation)?);
     shop["refreshCnt"] = json!(next_remaining);
     shop["refreshCost"] = json!(next_price);
     Ok(true)
@@ -1653,9 +1763,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             return Ok(false);
         };
         let node_type = map_node["type"].i64_or_zero();
-        let remaining = some_or!(rl06_refresh_remaining(state, &current, &shop, node_type), return Ok(false));
+        if node_type == super::mercenary::NODE { super::mercenary::hiring_terms(pkg)?; }
+        let remaining = some_or!(rl06_refresh_remaining(state, pkg, &current, &shop, node_type), return Ok(false));
         require_rl06_merchant_stock(node_type)?;
-        let cost = rl06_refresh_cost(pkg, &current, node_type, remaining);
+        let cost = rl06_refresh_cost(pkg, &current, node_type, remaining)?;
         let gold = shop_gold_id(&detail, &theme);
         if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &gold, cost)
             || !refresh_rl06_shelf(state, pkg, &current, &detail, &mut shop, now, event_index)?
@@ -1674,7 +1785,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         if let Some(CursorNode { zone_key: zone, index: node, .. }) = cursor_node(&current) {
             if super::jiyuan_mechanics::is_sky_shop(&current, &zone, &node) {
                 let count = shop["refreshCnt"].i64_or_zero();
-                let Some(cost) = super::jiyuan_mechanics::refresh_quote(state, &current, &shop, true) else {
+                let Some(cost) = super::jiyuan_mechanics::refresh_quote(state, pkg, &current, &shop, true) else {
                     return Ok(false);
                 };
                 if !pay_shop_price(
@@ -1699,7 +1810,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     }
     let refresh_cnt = shop.field_i64("refreshCnt").unwrap_or(0);
     if refresh_cnt <= 0
-        || (theme == "rogue_3" && current["game"]["mode"] != "CHALLENGE" && !super::sami_progress::unlocked(state, 19))
+        || (theme == "rogue_3" && current["game"]["mode"] != "CHALLENGE" && native_growth::run(state, pkg, "rogue_3", Growth::MerchantRefresh) == 0)
         || (theme == super::sarkaz_mechanics::THEME && !sarkaz_shop_upgrade(&current, "node_update_6"))
     {
         return Ok(false);
@@ -1710,6 +1821,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     let module_before = current.get("module").cloned();
 
     if method == "dice" {
+        let dice_group = merchant_dice(pkg)?;
         let dice_count = current
             .get("module")
             .and_then(|module| module.get("dice"))
@@ -1736,7 +1848,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
                 seq,
                 &current,
                 &detail,
-                "rogue_2_dicegroup_5",
+                &dice_group.group,
                 false,
                 0,
                 Vec::new(),
@@ -1764,7 +1876,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     }
 
     let (cost, generation) = if theme == "rogue_5" {
-        let cost = some_or!(super::jiyuan_mechanics::refresh_quote(state, &current, &shop, false), return Ok(false));
+        let cost = some_or!(super::jiyuan_mechanics::refresh_quote(state, pkg, &current, &shop, false), return Ok(false));
         (cost, super::jiyuan_mechanics::next_shop_generation(state))
     } else {
         (1, 1)
@@ -1790,7 +1902,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     if theme == "rogue_5" {
         rebuilt["refreshCnt"] = json!(refresh_cnt - 1);
         rebuilt["showRefresh"] = json!(refresh_cnt > 1);
-        rebuilt["refreshCost"] = json!(super::jiyuan_mechanics::shop_refresh_cost(&current, refresh_cnt - 1));
+        super::jiyuan_mechanics::project_refresh_cost(pkg, &current, &mut rebuilt, refresh_cnt - 1, false);
     }
     if theme == super::sarkaz_mechanics::THEME {
         rebuilt["recycleCount"] = shop["recycleCount"].clone();

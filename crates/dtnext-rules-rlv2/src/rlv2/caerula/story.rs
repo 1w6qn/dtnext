@@ -44,29 +44,14 @@ pub(in crate::rlv2) fn story_scene(id: &str) -> bool {
     id.starts_with("scene_ro2_boss")
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (family, options): (&str, &[u8]) = match scene {
-        "scene_ro2_bossa1_enter" => ("bossa1", &[1, 2, 3]),
-        "scene_ro2_bossa1_1" | "scene_ro2_bossa1_2" => ("bossa1", &[4]),
-        "scene_ro2_bossa2_enter" => ("bossa2", &[1, 2, 3]),
-        "scene_ro2_bossb1_enter" => ("bossb1", &[1, 2, 3]),
-        "scene_ro2_bossb1_1" | "scene_ro2_bossb1_2" | "scene_ro2_bossb1_3" => ("bossb1", &[4]),
-        HEART_SCENE => ("bossb2", &[1, 2, 3, 4, 5, 6]),
-        SONG_SCENE => ("bossb3", &[1]),
-        RITUAL_SCENE => ("bossc2", &[1, 2]),
-        TRANSFORM_SCENE => ("bossc3", &[1, 2, 3]),
-        "scene_ro2_teleport_enter" => ("teleport", &[1, 2]),
-        "scene_ro2_teleport_1" => ("teleport", &[3]),
-        "scene_ro2_teleport_2" => return Some(vec!["choice_leave".into()]),
-        _ if story_scene(scene) => return Some(vec!["choice_leave".into()]),
-        _ => return None,
-    };
-    Some(
-        options
-            .iter()
-            .map(|n| format!("choice_ro2_{family}_{n}"))
-            .collect(),
-    )
+pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
+    if !story_scene(scene) && family != "teleport" {
+        return None;
+    }
+    detail.dict_record("ChoiceScenes", scene)?;
+    super::super::catalog::menu(scene).or_else(||
+        (story_scene(scene) || step == "2").then(|| vec!["choice_leave".into()]))
 }
 
 pub(in crate::rlv2) fn choice_available(current: &Value, player: &Value, choice: &str) -> Option<bool> {

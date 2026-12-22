@@ -144,77 +144,77 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
     }
 }
 
-fn numbered_relic(rng: &mut SeededRng, first: usize, count: usize) -> String {
-    format!("rogue_1_relic_c{:02}", first + rng_below(rng, count))
+fn random_curse(pkg: &Package, detail: &Record<'_>, kind: &str, rng: &mut SeededRng) -> RuleResult<String> {
+    RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义古堡负面收藏品的抽取权重")?;
+    let mut ids: Vec<_> = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id, row)| {
+        let name = row.str("Name")?;
+        let subtype = row.i64_or_zero("SubType");
+        (pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType",subtype)==Some("CURSE")
+            && match kind {
+                "manuscript" => name.starts_with("剧作家手稿："),
+                "reforged" => name.ends_with("（重铸）"),
+                _ => !name.starts_with("剧作家手稿：") && !name.ends_with("（重铸）"),
+            }).then_some(id)
+    }).collect();
+    ids.sort_unstable();
+    if ids.is_empty() { return Err(RuleError::bad_request("当前原包没有该类开局收藏品")); }
+    Ok(ids[rng_below(rng,ids.len())].to_owned())
 }
 
-fn positive_relic(detail: &Record<'_>, rng: &mut SeededRng) -> Option<String> {
-    let ids = dtnext_data::record::key_values(detail.list("Items"))
-        .filter_map(|(id, row)| {
-            let unlock = row.str("UnlockCondDesc").unwrap_or_default();
-            (row.i64("Type") == Some(9)
-                && matches!(row.i64("Rarity"), Some(2 | 3))
-                && row.i64_or_zero("SubType") == 0
-                && unlock.is_empty()
-                && !id.starts_with("rogue_1_relic_sp"))
-            .then_some(id)
-        })
-        .collect();
-    super::battle::draw(rng, ids).map(str::to_owned)
+fn positive_relic(pkg:&Package, detail:&Record<'_>, rng:&mut SeededRng) -> RuleResult<String> {
+    RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),"当前原包未定义古堡正面收藏品的抽取范围或权重")?;
+    let policy = &crate::rlv2::catalog::table("phantomOpening")["positiveRarities"];
+    let ids = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id,row)| {
+        let rarity = row.i64_or_zero("Rarity");
+        (pkg.enum_name("enum__Torappu_RoguelikeGameItemType",row.i64_or_zero("Type")) == Some("RELIC")
+            && policy.as_array()?.iter().any(|r|r.as_i64()==Some(rarity))
+            && row.i64_or_zero("SubType")==0 && row.nonempty_str("UnlockCondDesc").is_none()
+            && !id.starts_with("rogue_1_relic_sp")).then_some(id)
+    }).collect();
+    super::battle::draw(rng,ids).map(str::to_owned).or_bad_request("古堡正面收藏品池无可用候选")
 }
 
-fn mode_relics(detail: &Record<'_>, game: &Value, rng: &mut SeededRng) -> Vec<String> {
-    let mode = game["mode"].str_or_empty();
-    let id = game["predefined"].str_or_empty();
-    let suffixes: &[&str] = match mode {
-        "EASY" => &["a01"],
-        "MONTH_TEAM" => match id {
-            "month_team_1" => &["m07"],
-            "month_team_2" => &["r05"],
-            "month_team_3" => &["q31"],
-            "month_team_4" => &["r35"],
-            "month_team_5" => &["q07"],
-            "month_team_6" => &["q33"],
-            "month_team_7" => &["r29"],
-            "month_team_8" => &["n09"],
-            _ => &[],
-        },
-        "CHALLENGE" => match id {
-            "rogue_1_challenge_02" => &["sp01", "q35"],
-            "rogue_1_challenge_03" => &["m07", "r32"],
-            "rogue_1_challenge_04" => &["a17", "q17", "q21", "m12"],
-            "rogue_1_challenge_05" => &["a14", "q33", "q34", "m12"],
-            "rogue_1_challenge_06" => &["m10", "m11", "m12"],
-            "rogue_1_challenge_07" => &["r30", "r31", "m03"],
-            "rogue_1_challenge_08" => &["q35", "sp06", "sp07"],
-            "rogue_1_challenge_09" => &["r29", "r36"],
-            "rogue_1_challenge_10" => &["r31", "r32", "q28"],
-            "rogue_1_challenge_11" => &["r33", "r34"],
-            "rogue_1_challenge_12" => &["r05", "r10", "r13"],
-            _ => &[],
-        },
-        _ => &[],
-    };
-    let mut items: Vec<_> = suffixes
-        .iter()
-        .map(|suffix| format!("rogue_1_relic_{suffix}"))
-        .collect();
-    if id == "rogue_1_challenge_06" {
-        items.push(numbered_relic(rng, 1, 6));
-    } else if mode == "NORMAL" {
-        let grade = game["modeGrade"].i64_or_zero();
-        let negative = match grade {
-            13.. => Some((7, 6)),
-            4..=12 => Some((1, 6)),
-            3 => Some((13, 4)),
-            _ => None,
-        };
-        if let Some((first, count)) = negative {
-            items.push(numbered_relic(rng, first, count));
-            items.extend(positive_relic(detail, rng));
+fn named_relic(detail:&Record<'_>, name:&str) -> RuleResult<String> {
+    let mut matching=dtnext_data::record::key_values(detail.list("Items"))
+        .filter_map(|(id,row)| (row.str("Name")==Some(name) && detail.dict_record("Relics",id).is_some()).then_some(id));
+    let id=matching.next().ok_or_else(||RuleError::bad_request(format!("原包中没有名为{name}的收藏品")))?;
+    RuleError::reject_if(matching.next().is_some(),"原包内开局收藏品名称不唯一")?;
+    Ok(id.to_owned())
+}
+
+fn mode_relics(pkg:&Package, detail:&Record<'_>, game:&Value, rng:&mut SeededRng) -> RuleResult<Vec<String>> {
+    let mode=game["mode"].str_or_empty();
+    let id=game["predefined"].str_or_empty();
+    let grade=game["modeGrade"].i64_or_zero();
+    let effects=super::super::difficulty_effects::at(pkg,THEME,mode,grade);
+    let mut items=Vec::new();
+    if mode=="MONTH_TEAM" {
+        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
+            "月度小队原包没有该队的初始收藏品绑定")?;
+        let monthly=&crate::rlv2::catalog::table("phantomOpening")["monthly"];
+        let relic=monthly.get(id).and_then(Value::as_str).or_bad_request("没有该月度小队的开局藏品配置")?;
+        if detail.dict_record("Relics",relic).is_none() {return Err(RuleError::bad_request("月度小队的开局藏品不在当前包中"));}
+        items.push(relic.to_owned());
+    } else if mode=="EASY" {
+        items.push(effects.opening_relic().map(str::to_owned).or_bad_request("原包未指明古堡观光的支援藏品")?);
+    } else if mode=="CHALLENGE" {
+        let challenge=detail.dict_record("Challenges",id).or_bad_request("当前原包没有该项古堡调查")?;
+        for line in dtnext_data::record::strings(challenge.list("ChallengeConditionDes")) {
+            let Some(names)=line.strip_prefix("初始持有收藏品").or_else(||line.strip_prefix("初始拥有收藏品")) else {continue;};
+            let (known,random)=names.strip_suffix("及一件随机负面收藏品").map_or((names,false),|fixed|(fixed,true));
+            for name in known.split('、') { items.push(named_relic(detail,name)?); }
+            if random { items.push(random_curse(pkg,detail,"normal",rng)?); }
+        }
+    } else if mode=="NORMAL" {
+        let category=if effects.enabled("start.reforged") { Some("reforged") }
+            else if effects.enabled("start.negative") { Some("normal") }
+            else if effects.enabled("start.manuscript") { Some("manuscript") } else { None };
+        if let Some(category)=category {
+            items.push(random_curse(pkg,detail,category,rng)?);
+            items.push(positive_relic(pkg,detail,rng)?);
         }
     }
-    items
+    Ok(items)
 }
 
 fn predefined_team(pkg: &Package, detail: &Record<'_>, game: &Value) -> RuleResult<Vec<Value>> {
@@ -223,19 +223,24 @@ fn predefined_team(pkg: &Package, detail: &Record<'_>, game: &Value) -> RuleResu
     let members = if monthly {
         detail.dict_record("MonthSquad", id)
             .and_then(|row| row.list("TeamChars")).or_internal("月度小队干员数据缺失")?
-    } else if id == "rogue_1_challenge_01" {
-        return [
-            "char_508_aguard",
-            "char_509_acast",
-            "char_510_amedic",
-            "char_511_asnipe",
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, id)| fixed_character(pkg, id, index, false))
-        .collect();
     } else {
-        return Ok(Vec::new());
+        let requested = detail.dict_record("Challenges",id).into_iter()
+            .flat_map(|row| dtnext_data::record::strings(row.list("ChallengeConditionDes")))
+            .find_map(|line| super::super::difficulty_effects::number_after(line,"以","名精英干员开始探索"));
+        let Some(count) = requested else { return Ok(Vec::new()); };
+        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
+            "原包只指定初始精英干员人数，没有该调查的名单")?;
+        let team=crate::rlv2::catalog::table("phantomOpening")["predefinedTeams"].get(id)
+            .and_then(Value::as_array).or_bad_request("古堡调查缺少初始精英干员名单")?;
+        let unique=team.iter().filter_map(Value::as_str).collect::<std::collections::BTreeSet<_>>();
+        RuleError::reject_if(count<=0 || count as usize!=team.len() || team.len()!=unique.len(),
+            "古堡调查的初始名单与原包指定的人数不一致")?;
+        return team.iter().enumerate().map(|(index,v)| {
+            let id=v.as_str().or_internal("初始精英干员缺少 ID")?;
+            let _native=pkg.rogue_root().and_then(|root| root.table("Constant")?.dict_record("PredefinedChars",id))
+                .or_bad_request("初始精英干员不在当前包的预设表")?;
+            fixed_character(pkg,id,index,false)
+        }).collect();
     };
     (0..members.len())
         .map(|index| {
@@ -277,7 +282,7 @@ pub(in crate::rlv2) fn prepare(
     game["outer"] = json!({"support":support});
     let mut rng = SeededRng::new(seed(now, THEME, &game.to_string()));
     let mut events = OpeningEvents::default();
-    events.mode_relics(&mode_relics(detail, game, &mut rng));
+    events.mode_relics(&mode_relics(pkg, detail, game, &mut rng)?);
     let team = predefined_team(pkg, detail, game)?;
     if !team.is_empty() {
         let previews: Vec<_> = team
@@ -296,7 +301,7 @@ pub(in crate::rlv2) fn prepare(
     RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "古堡没有可用分队")?;
     events.bands(bands);
     if support {
-        let choices = startbuff_choices(pkg, THEME, detail, now, pool_config);
+        let choices = startbuff_choices(pkg, THEME, detail, now, pool_config)?;
         if choices.as_object().is_some_and(|choices| !choices.is_empty()) {
             events.support(THEME, choices, 0);
         }

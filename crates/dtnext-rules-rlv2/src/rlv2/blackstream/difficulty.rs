@@ -8,143 +8,30 @@ use crate::rlv2::runes::Runes;
 const THEME: &str = "rogue_6";
 const DOG: &str = "enemy_2137_shsdgo";
 const DOG_EXIT_EVENT: &str = "rogue_6_level_11";
-const ORB: &str = "enemy_2148_shorbb";
-const CHIMERA: &str = "enemy_2150_shchmr";
 const REGIONS_ENTERED: &[&str] = &["rlv2", "run", "blackstreamRegionsEntered"];
 
 #[derive(Default)]
-pub(in crate::rlv2) struct DifficultyEffects {
-    pub(in crate::rlv2) scrap_capacity_delta: i64,
-    blur_exit: bool,
-    pub(in crate::rlv2) resident_camps: bool,
-    pub(in crate::rlv2) weather_grade: i64,
-    floor_scale_pct: i64,
-    floor_gold_pct: i64,
-    low_grade_factors: Option<(f64, f64)>,
-    enemy_hp_pct: i64,
-    elite_atk_pct: i64,
-    boss_resist_pct: i64,
-    deployment_delta: i64,
-    chimera_buff: bool,
-    orb_buff: bool,
-    dog_exit_cost: i64,
-    dog_heal: bool,
-    recruit_hope: [i64; 2],
-    exit_scrap_disabled: bool,
-    shop_refresh_surcharge: i64,
-}
-
-fn number_after(text: &str, prefix: &str, suffix: &str) -> Option<i64> {
-    let (_, tail) = text.split_once(prefix)?;
-    let tail = tail.trim_start();
-    let rest = tail.strip_prefix(['+', '-']).unwrap_or(tail);
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 || !rest[digits..].starts_with(suffix) {
-        return None;
-    }
-    tail[..digits + tail.len() - rest.len()].parse().ok()
-}
-
-fn difficulty_rows(record: Record<'_>) -> impl Iterator<Item = Record<'_>> {
-    record.list("Difficulties").into_iter().flat_map(|rows| {
-        (0..rows.len()).filter_map(move |i| {
-            let row = rows.table(i)?;
-            Some(row.table("Value").unwrap_or(row))
-        })
-    })
-}
+pub(in crate::rlv2) struct DifficultyEffects(std::sync::Arc<crate::rlv2::difficulty_effects::Effects>);
 
 impl DifficultyEffects {
     pub(in crate::rlv2) fn for_run(pkg: &Package, current: &Value) -> Self {
         let game = &current["game"];
-        if game["theme"].as_str() != Some(THEME) {
-            return Self::default();
-        }
-        let (Some(mode @ ("NORMAL" | "MONTH_TEAM")), Some(grade)) =
-            (game["mode"].as_str(), game["modeGrade"].as_i64())
-        else {
-            return Self::default();
-        };
-        let detail = some_or!(pkg.rogue_detail(THEME), return Self::default());
-        Self::for_mode(pkg, detail, mode, grade)
+        if game["theme"].as_str() != Some(THEME) {return Self::default();}
+        let (Some(mode),Some(grade))=(game["mode"].as_str(),game["modeGrade"].as_i64()) else {return Self::default();};
+        Self::for_mode(pkg,mode,grade)
     }
-
-    pub(in crate::rlv2) fn for_mode(pkg: &Package, detail: Record<'_>, mode: &str, grade: i64) -> Self {
-        let want_mode = super::super::mode_id(mode);
-        let rows =
-            || difficulty_rows(detail).filter(|row| row.i64("ModeDifficulty") == Some(want_mode));
-        let selected = some_or!(rows().find(|row| row.i64_or_zero("Grade") == grade), return Self::default());
-        let mut effects = Self {
-            floor_scale_pct: selected.i64_or_zero("BossValue").max(0),
-            ..Self::default()
-        };
-        // r450683：低档减益只在各自档位生效；实践者战斗环境按常规 0 档。
-        effects.low_grade_factors = match grade {
-            0 => Some((0.70, 0.60)),
-            1 => Some((0.80, 0.80)),
-            2 => Some((0.85, 0.85)),
-            3 => Some((0.90, 0.90)),
-            _ => None,
-        };
-        if mode != "NORMAL" {
-            return effects;
-        }
-        // RL06 CustomizeData 给的是所选档的实托邦阶段，概率仍由 PRTS 对应阶段提供。
-        effects.weather_grade = pkg.rogue_root()
-            .and_then(|root| root.table("CustomizeData")?.table("Rl06"))
-            .into_iter()
-            .flat_map(difficulty_rows)
-            .find(|row| {
-                row.i64("ModeDifficulty") == Some(want_mode)
-                    && row.i64_or_zero("Grade") == grade
-            })
-            .and_then(|row| match row.str("LeftWeatherDesc")? {
-                "无" => Some(0),
-                "早期" => Some(2),
-                "中期" => Some(6),
-                "晚期" => Some(12),
-                _ => None,
-            })
-            .unwrap_or(grade);
-        // 此表没有结构化的普通难度 buff。逐行读附加条件，不从 AddDesc
-        // 的累计说明重复计入；素材名和 wire rune 由所属机制解释。
-        for row in rows().filter(|row| row.i64("Grade").is_some_and(|g| (1..=grade).contains(&g))) {
-            let desc = row.str("RuleDesc").unwrap_or_default().replace('％', "%");
-            let value = |prefix, suffix| number_after(&desc, prefix, suffix).unwrap_or(0);
-            effects.blur_exit |= desc.contains("【险路尽头】节点不再提前揭示");
-            effects.resident_camps |= desc.contains("居民”据点");
-            effects.scrap_capacity_delta += value("零件箱的初始容量", "");
-            effects.elite_atk_pct += value("精英及领袖敌人攻击力", "%");
-            effects.floor_gold_pct += value("进入下一区域时损失", "%的源石锭");
-            effects.deployment_delta += value("可同时部署人数", "");
-            effects.boss_resist_pct += value("领袖敌人受到的伤害降低", "%");
-            effects.enemy_hp_pct += value("所有敌人最大生命", "%");
-            effects.recruit_hope[0] += value("非初始招募五星干员的希望", "");
-            effects.recruit_hope[1] += value("非初始招募六星干员的希望", "");
-            effects.chimera_buff |= desc.contains("症结之核") && desc.contains("灼燃损伤");
-            effects.orb_buff |= desc.contains("源阶方") && desc.contains("流失生命");
-            effects.dog_exit_cost -= value("进入目标点后行动力", "");
-            effects.dog_heal |= desc.contains("猎犬proto") && desc.contains("回复生命");
-            effects.exit_scrap_disabled |= desc.contains("险路尽头不再获得加工品");
-            effects.shop_refresh_surcharge += value("秘境行商和诡意行商刷新价格", "");
-        }
-        effects
+    pub(in crate::rlv2) fn for_mode(pkg:&Package,mode:&str,grade:i64)->Self {
+        if !matches!(mode,"NORMAL"|"MONTH_TEAM") {return Self::default();}
+        Self(crate::rlv2::difficulty_effects::at(pkg,THEME,mode,grade))
     }
-
-    pub(in crate::rlv2) fn map_grade(&self) -> i64 {
-        if self.resident_camps {
-            4
-        } else if self.blur_exit {
-            3
-        } else {
-            0
-        }
-    }
+    pub(in crate::rlv2) fn blur_exit(&self)->bool {self.0.enabled("exit.blur")}
+    pub(in crate::rlv2) fn resident_camps(&self)->bool {self.0.enabled("camp.resident")}
+    pub(in crate::rlv2) fn weather_grade(&self)->i64 {self.0.count("weather.phase")}
 }
 
 pub(in crate::rlv2) fn apply_floor_toll(pkg: &Package, current: &Value, player: &mut Value) {
     let pct = DifficultyEffects::for_run(pkg, current)
-        .floor_gold_pct
+        .0.count("floor.goldLoss")
         .clamp(0, 100);
     let gold = player["property"]["gold"].i64_or_zero()
         .max(0);
@@ -152,25 +39,8 @@ pub(in crate::rlv2) fn apply_floor_toll(pkg: &Package, current: &Value, player: 
     add_property_i64(player, "gold", -loss);
 }
 
-/// 稀有度使用内容包下标（4 = 五星，5 = 六星）；初始区不加价。
-pub(in crate::rlv2) fn recruit_hope_surcharge(pkg: &Package, current: &Value, rarity: i64) -> i64 {
-    if current["player"]["cursor"]["zone"].i64_or_zero()
-        == 0
-    {
-        return 0;
-    }
-    match rarity {
-        4 | 5 => DifficultyEffects::for_run(pkg, current).recruit_hope[(rarity - 4) as usize],
-        _ => 0,
-    }
-}
-
-pub(in crate::rlv2) fn shop_refresh_surcharge(pkg: &Package, current: &Value) -> i64 {
-    DifficultyEffects::for_run(pkg, current).shop_refresh_surcharge
-}
-
 pub(in crate::rlv2) fn exit_scrap_disabled(pkg: &Package, current: &Value) -> bool {
-    DifficultyEffects::for_run(pkg, current).exit_scrap_disabled
+    DifficultyEffects::for_run(pkg, current).0.enabled("exit.noScrap")
 }
 
 pub(in crate::rlv2) fn final_exit_choice<'a>(pkg: &Package, current: &Value, choice: &'a str) -> &'a str {
@@ -281,9 +151,7 @@ pub(in crate::rlv2) fn apply_battle_ap_penalty(pkg: &Package, current: &mut Valu
     if dog_exits <= 0 {
         return;
     }
-    let cost = DifficultyEffects::for_run(pkg, current)
-        .dog_exit_cost
-        .max(0);
+    let cost = (-DifficultyEffects::for_run(pkg,current).0.count("dog.exit")).max(0);
     if cost != 0 {
         if let Some(ap) = current.pointer_mut("/module/gridZone/stepRemain") {
             let remain = ap.i64_or_zero()
@@ -299,9 +167,9 @@ pub(in crate::rlv2) fn battle_runes(
     current: &Value,
     zone: i64,
 ) -> Vec<Value> {
-    let effects = DifficultyEffects::for_run(pkg, current);
+    let effects = DifficultyEffects::for_run(pkg, current).0;
     let mut runes = Runes::new(THEME);
-    // r450683：含第一层、排除黑潭。特殊区域继承父层的倍率但不多叠一层。
+    // 特殊区域继承父层的倍率，不多叠一层。
     let parent = if (1000..=1005).contains(&zone) {
         zone
     } else {
@@ -310,21 +178,24 @@ pub(in crate::rlv2) fn battle_runes(
     let depth = crate::ext::ext_get_i64(state, REGIONS_ENTERED)
         .unwrap_or(parent.saturating_sub(999))
         .clamp(1, 64) as i32;
-    let floor_scale = (1.0 + effects.floor_scale_pct as f64 / 100.0).powi(depth);
-    if let Some((atk, hp)) = effects.low_grade_factors {
+    let floor_atk = (1.0 + effects.fraction("floor.atk")).powi(depth);
+    let floor_hp = (1.0 + effects.fraction("floor.hp")).powi(depth);
+    let profile = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current);
+    let low = effects.indexed.then(|| profile.amount("battle","blackstream.lowAtk").zip(profile.amount("battle","blackstream.lowHp"))).flatten();
+    if let Some((atk, hp)) = low {
         let selector = ("selector.profession", "none");
         runes.targeted("enemy_atk_down", &[("atk", atk)], &[selector]);
         runes.targeted("enemy_max_hp_down", &[("max_hp", hp)], &[selector]);
     } else {
-        let hp = floor_scale * (1.0 + effects.enemy_hp_pct as f64 / 100.0);
+        let hp = floor_hp * (1.0 + effects.fraction("enemy.hp"));
         for role in ["NORMAL", "ELITE", "BOSS"] {
             let selector = ("selector.enemy_level_type", role);
             let role_atk = if role == "NORMAL" {
                 1.0
             } else {
-                1.0 + effects.elite_atk_pct as f64 / 100.0
+                1.0 + effects.fraction("elite.atk")
             };
-            let atk = floor_scale * role_atk;
+            let atk = floor_atk * role_atk;
             if atk != 1.0 {
                 runes.targeted("enemy_atk_down", &[("atk", atk)], &[selector]);
             }
@@ -333,38 +204,19 @@ pub(in crate::rlv2) fn battle_runes(
             }
         }
     }
-    if effects.deployment_delta != 0 {
-        runes.attr("level_char_limit_add", &[("value", effects.deployment_delta as f64)]);
+    if effects.enabled("deploy") {
+        runes.attr("level_char_limit_add", &[("value", effects.count("deploy") as f64)]);
     }
-    if effects.boss_resist_pct != 0 {
+    if effects.enabled("boss.resist") {
         runes.targeted(
             "enemy_damage_resistance[inf]",
-            &[("damage_resistance", effects.boss_resist_pct as f64 / 100.0)],
+            &[("damage_resistance", effects.fraction("boss.resist"))],
             &[("selector.enemy_level_type", "BOSS")],
         );
     }
-    if effects.chimera_buff {
-        runes.targeted("enemy_def_down", &[("def", 1.5)], &[("selector.enemy", CHIMERA)]);
-        runes.targeted("rogue_6_level_13", &[("ep_damage_ratio", 0.1)], &[("selector.enemy", CHIMERA)]);
-    }
-    if effects.orb_buff {
-        runes.targeted("enemy_max_hp_down", &[("max_hp", 2.0)], &[("selector.enemy", ORB)]);
-        runes.emit(
-            "enemy_talent_blackboard_assign",
-            &[("value", 100.0)],
-            &[
-                ("talent_key", "Aura"),
-                ("key", "value_damage"),
-                ("selector.enemy", ORB),
-            ],
-        );
-    }
-    if effects.dog_exit_cost > 0 {
+    crate::rlv2::difficulty_effects::custom_runes(pkg, THEME, &effects, "", &mut runes);
+    if effects.count("dog.exit") < 0 {
         runes.targeted(DOG_EXIT_EVENT, &[], &[("selector.enemy", DOG)]);
-    }
-    if effects.dog_heal {
-        runes.targeted("enemy_max_hp_down", &[("max_hp", 1.5)], &[("selector.enemy", DOG)]);
-        runes.targeted("rogue_6_level_15", &[("hp_ratio", 0.01)], &[("selector.enemy", DOG)]);
     }
     for id in current["inventory"]["relic"].object_values()
         .filter_map(|slot| slot["id"].as_str())

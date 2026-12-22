@@ -644,7 +644,7 @@ fn alchemy_items(
         let mut items = Vec::new();
         for _ in 0..count {
             let requested = if rarity == 4 && !ssr {
-                super::super::sarkaz_weights::alchemy_rare_tier(rng)
+                super::super::sarkaz_weights::alchemy_rare_tier(pkg, rng)?
             } else if ssr {
                 4
             } else {
@@ -662,7 +662,7 @@ fn alchemy_items(
             }
             let index = super::super::sarkaz_weights::alchemy_relic_index(
                 pkg, current, &candidates, rarity, ssr, rng,
-            );
+            )?;
             items.push(json!({"id":candidates.remove(index),"count":1}));
         }
         if !items.is_empty() {
@@ -799,10 +799,6 @@ pub fn alchemy_reward(
 
 const DEVELOPMENTS: &[&str] = &["rlv2", "run", "sarkaz", "developments"];
 
-pub(in crate::rlv2) fn development_unlocked(state: &mut PlayerState, id: &str) -> bool {
-    buff_unlocked(crate::ext::ext_get(state, DEVELOPMENTS).as_ref(), id)
-}
-
 pub(in crate::rlv2) fn narrator(
     pkg: &Package,
     detail: &Record<'_>,
@@ -856,24 +852,14 @@ pub(in crate::rlv2) fn initialise(
     if mode != "NORMAL" {
         return Ok(());
     }
-    let mut active = unlocked.cloned().unwrap_or_else(|| json!({}));
-    let grade = current["game"]["modeGrade"].i64_or_zero();
-    if let Some(details) = super::super::development::theme_data(pkg, THEME) {
-        for index in 1..=3 {
-            let id = format!("rogue_4_difficulty_{index}");
-            let min = details
-                .list("DevelopmentsDifficultyNodeInfos")
-                .and_then(|rows| dict_entry(rows, &id))
-                .and_then(|row| row.i64("EnableGrade"));
-            if !min.is_some_and(|min| grade >= min) {
-                if let Some(nodes) = active.as_object_mut() {
-                    nodes.remove(&id);
-                }
-            }
-        }
-    }
+    let active = unlocked.cloned().unwrap_or_else(|| json!({}));
+    // The snapshot records ownership. Minimum grade is evaluated by the
+    // package-linked growth selector at each appropriate phase.
+    let gold = crate::rlv2::development::effects::linked(pkg,THEME,Some(&active),
+        &current["game"],crate::rlv2::development::effects::Effect::OpeningGold,None);
+    add_property_i64(&mut current["player"], "gold", gold);
     let value =
-        |key| super::super::development::theme_display_values(pkg, THEME, Some(&active), key).sum::<i64>();
+        |key| super::super::development::theme_display_total(pkg, THEME, Some(&active), key);
     for (stat, key) in [
         ("gold", "display_gold"),
         ("shield", "display_pro"),
@@ -945,9 +931,9 @@ pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_lev
 
 pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value) -> i64 {
     let unlocked = crate::ext::ext_get(state, DEVELOPMENTS);
-    let history: i64 = super::super::development::theme_display_values(
+    let history: i64 = super::super::development::theme_display_total(
         pkg, THEME, unlocked.as_ref(), "display_exp",
-    ).sum();
+    );
     // FragmentData.Value 是价值，经验百分比只在对应物品的 Usage 中给出。
     let inspiration = match current["module"]["fragment"]["currInspiration"]["id"].as_str() {
         Some("rogue_4_fragment_F_15") => 25,
@@ -1011,7 +997,7 @@ pub(in crate::rlv2) fn battle_rewards(
     outcome: &super::super::battle::BattleOutcome,
     draw: bool,
     perfect: bool,
-) -> Vec<Value> {
+) -> RuleResult<Vec<Value>> {
     let mut rewards = Vec::new();
     let mut grant = |id: &str, count| {
         rewards.push(json!({
@@ -1026,11 +1012,11 @@ pub(in crate::rlv2) fn battle_rewards(
     } else if !duel {
         grant("rogue_4_gold", if elite { 3 } else { 1 });
     }
-    let drops = super::super::sarkaz_weights::battle_drops(node_type, draw, &mut rng);
+    let drops = super::super::sarkaz_weights::battle_drops(pkg, node_type, draw, &mut rng)?;
     for _ in 0..drops.fragment_count {
-        if let Some(fragment) = super::super::sarkaz_weights::battle_fragment(pkg, current, &mut rng) {
-            grant(&fragment, 1);
-        }
+        let fragment = super::super::sarkaz_weights::battle_fragment(pkg, current, &mut rng)
+            .or_bad_request("萨卡兹奖励组在当前主题找不到可发的思绪，未结算")?;
+        grant(&fragment, 1);
     }
     if drops.idea {
         grant(IDEA, 1);
@@ -1045,20 +1031,19 @@ pub(in crate::rlv2) fn battle_rewards(
     }
     let mut items = Vec::new();
     for tier in tiers {
-        if let Ok(mut eligible) = relic_candidates(pkg, current, tier..=tier) {
-            eligible.retain(|id| !items.iter().any(|item: &Value| item["id"] == *id));
-            if !eligible.is_empty() {
-                let index = super::super::sarkaz_weights::battle_relic_index(pkg, current, &eligible, &mut rng);
-                items.push(json!({"id":eligible[index],"count":1,"sub":items.len()}));
-            }
+        let mut eligible = relic_candidates(pkg, current, tier..=tier)?;
+        eligible.retain(|id| !items.iter().any(|item: &Value| item["id"] == *id));
+        if !eligible.is_empty() {
+            let index = super::super::sarkaz_weights::battle_relic_index(pkg, current, &eligible, &mut rng)?;
+            items.push(json!({"id":eligible[index],"count":1,"sub":items.len()}));
         }
     }
     if !items.is_empty() {
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
-    if draw {
+    Ok(if draw {
         rewards
     } else {
         super::super::sarkaz_relics::battle_drops(pkg, current, battle_id, outcome, perfect, rewards, now)
-    }
+    })
 }

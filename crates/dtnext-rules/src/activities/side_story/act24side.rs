@@ -7,6 +7,7 @@ pub(crate) use drops::require_battle_drops;
 mod hunt;
 
 use std::collections::{BTreeMap, BTreeSet};
+use rand::{Rng, SeedableRng};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::item::{current_ap, grant_ap};
@@ -225,6 +226,13 @@ pub fn alchemy(
     items: &BTreeMap<String, i32>,
     seed: &str,
 ) -> RuleResult<Vec<Value>> {
+    state.try_update(|state| alchemy_checked(state,package,id,now,gacha_box,items,seed))
+}
+
+fn alchemy_checked(
+    state:&mut PlayerState, package:&Package, id:&str, now:i64, gacha_box:&str,
+    items:&BTreeMap<String,i32>, seed:&str,
+) -> RuleResult<Vec<Value>> {
     let activity = unlocked_activity(state, package, id, now, true)?;
     let pool = activity
         .boxes
@@ -260,42 +268,33 @@ pub fn alchemy(
     let mut rewards = Vec::new();
     let mut drawn = BTreeSet::new();
     for index in 0..draws as usize {
-        let finite = stock
-            .iter()
-            .any(|(good, count)| good.limited && *count < good.total_count);
-        let weights = stock.iter().map(|(good, count)| {
-            if good.limited && finite {
-                good.total_count
-                    .saturating_sub(*count)
-                    .max(0)
-                    .saturating_mul(good.weight.max(1)) as u64
-            } else if !good.limited && !finite {
-                if id == COLLAB_SEQUEL && good.weight <= 0 {
-                    // 国服无限炼金记录的各奖品次数。内容包该池权重均为零。
-                    match good.reward.id.as_str() {
-                        "4001" => 18,
-                        "31043" => 28,
-                        "31083" => 27,
-                        "31093" => 39,
-                        _ => 1,
-                    }
-                } else {
-                    good.weight.max(1) as u64
-                }
-            } else {
-                0
-            }
-        });
-        let weight = weights.clone().fold(0u64, u64::saturating_add);
-        if weight == 0 {
-            break;
-        }
-        let roll = dtnext_rules_core::random::seeded_stage_drop(seed, gacha_box, index) % weight;
-        let selected = weights
-            .scan(0u64, |sum, weight| {
-                *sum = sum.saturating_add(weight);
-                Some(*sum)
-            }).position(|upper| roll < upper).or_internal("炼金奖池权重无效")?;
+
+        let limited: Vec<usize> = stock.iter().enumerate()
+            .filter_map(|(i,(g,count))|(g.limited && *count<g.total_count).then_some(i)).collect();
+        let unlimited: Vec<usize> = stock.iter().enumerate()
+            .filter_map(|(i,(g,_))|(!g.limited).then_some(i)).collect();
+        // A reported UNLIMITED result does not certify the player's stock before that draw.
+        // When both shelves remain possible the package does not specify their arbitration.
+        RuleError::reject_if(!limited.is_empty() && !unlimited.is_empty(),
+            "有限品尚未抽完，原包缺少有限与无限奖励的分档概率；未扣炼金素材")?;
+        let finite = !limited.is_empty();
+        let active = if finite { &limited } else { &unlimited };
+        if active.is_empty() { break; }
+        let remaining = if finite {
+            active.iter().try_fold(0u64,|n,&i|n.checked_add((stock[i].0.total_count-stock[i].1) as u64)).or_internal("炼金库存总数超限")?
+        } else {u64::MAX};
+        let batch_left=draws as u64-index as u64;
+        let selected=if active.len()==1 || (finite && batch_left>=remaining) {
+            // The batch returns the full finite multiset; no unknown order is simulated.
+            active[0]
+        } else {
+            RuleError::reject_if(active.iter().any(|&i|stock[i].0.weight<=0 ||
+                    (finite && stock[i].0.total_count-stock[i].1!=1)),
+                "缺少此炼金奖池在当前库存条件下的抽取权重；未扣炼金素材")?;
+            let total=active.iter().try_fold(0u64,|n,&i|n.checked_add(stock[i].0.weight as u64)).or_internal("炼金权重超限")?;
+            let mut roll=rand::rngs::StdRng::seed_from_u64(dtnext_rules_core::random::seeded_stage_drop(seed,gacha_box,index)).gen_range(0..total);
+            *active.iter().find(|&&i|{let w=stock[i].0.weight as u64;if roll<w{return true}roll-=w;false}).or_internal("炼金权重无效")?
+        };
         let (good, count) = &mut stock[selected];
         *count = count.saturating_add(1);
         drawn.insert(selected);

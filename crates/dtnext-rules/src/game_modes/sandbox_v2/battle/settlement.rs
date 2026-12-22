@@ -358,22 +358,15 @@ fn random_rewards(ctx: &mut Context<'_>, pending: &Value, won: bool, first: bool
     let stage = field(pending, "stageId")?;
     let node = field(pending, "node")?;
     let configured = list(&ctx.data["rewardConfigData"]["stageRewardDict"][stage]["rewardList"]);
-    let id = if stage == "sandbox_1_33" && ctx.items["sandbox_1_craft_1"].is_object() {
-        Some("sandbox_1_craft_1")
-    } else if configured.is_empty() {
-        None
-    } else {
-        let seq = num(&ctx.private["battleSeq"]).max(0) as u64;
-        let index =
-            crate::tower::tower_seed(ctx.uid, seq, ctx.now, node) as usize % configured.len();
-        configured[index]["rewardItem"]
-            .as_str()
-            .filter(|id| ctx.items[*id].is_object())
-    };
-    if let Some(id) = id {
-        economy::change_item(ctx, id, 1)?;
-        accrue(&mut rewards, id, 1);
-    }
+    let seq=num(&ctx.private["battleSeq"]).max(0) as u64;
+    let seed=crate::tower::tower_seed(ctx.uid,seq,ctx.now,node);
+    let key=format!("{}.{stage}",ctx.topic);
+    // The native list names possible items but not the draw count or their weights.
+    if let Some(items)=crate::battle::drop_patterns::mode_bundle(ctx.package,"sandbox.firstStage",&key,seed){
+        ensure!(items.iter().all(|(id,_)|ctx.items[id].is_object() && configured.iter().any(|r|r["rewardItem"]==id.as_str())),
+            "生息首通掉落与当前原包候选不符");
+        for (id,n) in items {economy::change_item(ctx,id,*n)?;accrue(&mut rewards,id,*n);}
+    } else if !configured.is_empty() {tracing::debug!(stage,"生息首通额外候选缺少件数或权重，仅结算已确认的采集与作战产物");}
     Ok(rewards)
 }
 

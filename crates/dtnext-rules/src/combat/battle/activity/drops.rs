@@ -23,7 +23,6 @@ pub(crate) struct DropRound<'a> {
     pub package: &'a Package,
     pub stage: &'a super::StandardBattleStage,
     pub started_at: i64,
-    pub battle_id: &'a str,
     pub rank: i64,
     pub ap_charged: i64,
 }
@@ -99,6 +98,7 @@ impl<'a> Battle<'a> {
         rewards: &mut Rewards<'_>,
         total_won_ap: i64,
         runs: i64,
+        first_pass: bool,
         drop_patterns: Option<&drop_patterns::DropPatterns>,
     ) -> RuleResult {
         let activities = &self.activities;
@@ -147,7 +147,9 @@ impl<'a> Battle<'a> {
         if let Some(settlement) = &activities.interlock {
             settlement.rewards(victory_state, &mut drops.first, &mut drops.unusual);
         }
-        if outcome.first_clear && !drops.first.is_empty() {
+        if !outcome.first_clear { drops.first.clear(); }
+        if first_pass { drops.first.extend(stage.first_pass_rewards.iter().cloned()); }
+        if !drops.first.is_empty() {
             if drops.first.iter().any(|reward| reward.count <= 0) {
                 outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
                 drops.first.retain(|reward| reward.count > 0);
@@ -188,29 +190,22 @@ impl<'a> Battle<'a> {
         let stage = self.stage;
         let victory_state = self.rank;
         let ap_charged = rewards.charged;
-        let round = DropRound { package, stage, started_at, battle_id, ap_charged, rank: victory_state };
+        let round = DropRound { package, stage, started_at, ap_charged, rank: victory_state };
         let (normal, unusual, additional, furniture) = if outcome.campaign {
             Default::default()
         } else {
-            let observed = if victory_state == COMPLETE_STATE && package.custom_content_summary().is_some() {
-                drop_patterns::DropPatterns::roll(
-                    drop_patterns,
-                    stage,
-                    battle_id,
-                    started_at,
-                    &mut outcome.drop_coverage,
-                )
+            let groups = if victory_state == COMPLETE_STATE { &stage.complete_drops } else { &stage.pass_drops };
+            if let Some(native) = drop_patterns::native_roll(groups, &stage.stage_id, battle_id)? {
+                native
+            } else if victory_state == COMPLETE_STATE {
+                drop_patterns::roll(drop_patterns, package, stage, battle_id, started_at, &mut outcome.drop_coverage)
+                    .unwrap_or_default()
             } else {
-                None
-            };
-            observed.unwrap_or_else(|| {
-                // DisplayDetailRewards provides item IDs and frequency labels,
-                // not stack counts or the server's roll distribution.
                 if !stage.drop_entries.is_empty() {
                     outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
                 }
                 Default::default()
-            })
+            }
         };
         let mut drops = Drops { first: std::mem::take(&mut rewards.first), normal, unusual, additional, furniture };
         if !outcome.campaign {

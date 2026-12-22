@@ -117,26 +117,40 @@ pub(super) fn hope_cost(
         .max(0)
 }
 
-pub(super) fn stash_limit(detail: &Record<'_>, theme: &str, inventory: &Value, delta: i64) -> i64 {
-    let constants = detail.table("GameConst");
-    let min = constants
-        .as_ref()
-        .and_then(|row| row.i64("RecruitStashMinNum"))
-        .unwrap_or(1);
-    let max = constants
-        .as_ref()
-        .and_then(|row| row.i64("RecruitStashMaxNum"))
-        .unwrap_or(15);
-    let initial = if theme == "rogue_5" { 2 } else { 3 };
-    inventory["stashRecruitLimit"]
-        .as_i64()
-        .unwrap_or(initial)
-        .saturating_add(delta)
-        .clamp(min, max.max(min))
+/// Standard local starting values are explicit opening buffs, not native
+/// GameConst bounds. Only creating a new run may read one.
+pub(super) fn opening_count(pkg: &Package, current: &Value, key: &str) -> RuleResult<i64> {
+    let theme=current["game"]["theme"].as_str().or_internal("开局参数缺少主题")?;
+    let value=super::buffs::View::new(theme).with_package(pkg).with_current(current)
+        .amount("opening",key).filter(|n|n.is_finite() && *n>=0.0 && n.fract()==0.0 && *n<i64::MAX as f64)
+        .ok_or_else(||RuleError::bad_request(format!("缺少当前主题的本地开局参数：{theme}/{key}")))?;
+    Ok(value as i64)
 }
 
-pub(super) fn adjust_stash(detail: &Record<'_>, inventory: &mut Value, amount: i64) {
-    inventory["stashRecruitLimit"] = json!(stash_limit(detail, "rogue_5", inventory, amount));
+fn stash_bounds(detail: &Record<'_>) -> RuleResult<(i64,i64)> {
+    let bounds=detail.table("GameConst").and_then(|row|row.i64("RecruitStashMinNum").zip(row.i64("RecruitStashMaxNum")))
+        .filter(|(min,max)| *min>=0 && max>=min);
+    bounds.or_bad_request("当前内容包缺少有效的招募券留存容量上下限")
+}
+
+pub(super) fn initialise_stash(pkg: &Package, detail: &Record<'_>, current: &Value, extra: i64) -> RuleResult<i64> {
+    let (min,max) = stash_bounds(detail)?;
+    let base=opening_count(pkg,current,"initial_stash_recruit_limit")?;
+    RuleError::reject_if(!(min..=max).contains(&base),"本地开局招募券容量超出内容包上下限")?;
+    Ok(base.saturating_add(extra).clamp(min,max))
+}
+
+pub(super) fn stash_limit(detail: &Record<'_>, inventory: &Value, delta: i64) -> RuleResult<i64> {
+    let value=inventory["stashRecruitLimit"].as_i64()
+        .or_bad_request("当前探索未保存招募券留存容量，不能重新发放开局额度")?;
+    if delta==0 { return Ok(value.max(0)); }
+    let (min,max)=stash_bounds(detail)?;
+    Ok(value.saturating_add(delta).clamp(min,max))
+}
+
+pub(super) fn adjust_stash(detail: &Record<'_>, inventory: &mut Value, amount: i64) -> RuleResult {
+    inventory["stashRecruitLimit"] = json!(stash_limit(detail, inventory, amount)?);
+    Ok(())
 }
 
 pub(super) fn after_recruit(
@@ -177,7 +191,7 @@ pub(super) fn after_recruit(
         if theme == "rogue_5" && !advancing && effect.key == "immediate_reward" {
             if item.ends_with("_stash_recruit_limit") {
                 if let Some(detail) = pkg.rogue_detail(&theme) {
-                    adjust_stash(&detail, &mut current["inventory"], count);
+                    adjust_stash(&detail, &mut current["inventory"], count)?;
                 }
             } else if item.ends_with("_shield") {
                 add_property_i64(player, "shield", count);
@@ -294,7 +308,7 @@ pub(super) fn apply_band(
     band: &str,
     troop: &mut Value,
 ) -> RuleResult {
-    for buff in relic_buffs(pkg, theme, band).unwrap_or_default() {
+    for buff in crate::rlv2::buffs::View::new(theme).with_package(pkg).with_band(band).selected_at("opening") {
         if buff.key != "immediate_recruit" {
             continue;
         }
@@ -340,11 +354,8 @@ pub(super) fn battle_runes(
     if let Some(relics) = current["inventory"]["relic"].as_object() {
         for slot in relics.values() {
             let band = some_or!(slot["id"].as_str(), continue);
-            if matches!(
-                band,
-                "rogue_5_band_3" | "rogue_5_band_4" | "rogue_5_feature_rest_levelcharlimit"
-                    | "rogue_6_band_3" | "rogue_6_band_22"
-            ) {
+            if (super::content::is_band(pkg, theme, band) || band == "rogue_5_feature_rest_levelcharlimit")
+                && slot["used"].as_bool() != Some(true) {
                 runes.extend(
                     relic_buffs(pkg, theme, band)
                         .unwrap_or_default()

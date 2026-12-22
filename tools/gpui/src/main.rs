@@ -59,6 +59,10 @@ fn find_repo() -> Result<PathBuf> {
             );
             ensure!(dir.join("config/dtnext.toml").is_file(),
                 "桌面包不完整，未找到服务配置，请完整解压后重试");
+            ensure!(dir.join("data/rlv2.json").is_file(),
+                "桌面包不完整，未找到集成战略数据，请完整解压后重试");
+            ensure!(dir.join("data/drop.json").is_file(),
+                "桌面包不完整，未找到掉落数据，请完整解压后重试");
             return backend::local(&path_text(dir));
         }
         ensure!(!dir.join(crate::tool_catalog::LAUNCHER).is_file(),

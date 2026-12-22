@@ -141,7 +141,7 @@ fn refresh_missions(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
 }
 
 fn normal_material(
-    data: Record<'_>,
+    pkg: &Package, data: Record<'_>,
     stage_id: &str,
     battle_id: &str,
     inst_id: i64,
@@ -150,25 +150,14 @@ fn normal_material(
         .into_iter()
         .find(|(_, item)| item.str("StageId") == Some(stage_id)).or_internal("关卡缺少普通直播素材")?;
     let effects = normal.list("EffectInfos").or_internal("普通直播素材缺少属性")?;
-    // 以 Act4funLivePageDlg 的客户端样例近似未知分布，固定用战斗和素材实例编号抽取。
-    let roll = dtnext_rules_core::random::seeded_stage_drop(battle_id, stage_id, inst_id as usize);
-    let direction = (roll & 1) as i64;
-    let magnitude = 10_000 + ((roll >> 1) % 40_001) as i64;
-    let addon = if direction == 0 {
-        magnitude
-    } else {
-        -magnitude
-    };
-    // FlatBuffers 省略默认值 0（POS）。只返回内容包中有对应演出的索引。
-    let mut signs = effects.records()
-        .map(|entry| entry.i64_or_zero("Key"))
-        .filter(|key| matches!(*key, 0 | 1));
-    let fallback = signs.next().or_internal("未知的普通素材属性映射")?;
-    let sign = if fallback == direction || signs.any(|key| key == direction) {
-        direction
-    } else {
-        fallback
-    };
+    use rand::{rngs::StdRng, SeedableRng};
+    let weights=crate::battle::drop_patterns::mode_pool(pkg,"act4fun.attribute",stage_id)
+        .or_bad_request("本关普通直播素材的正负效果与幅度分布未确认，未结算或覆盖现有素材")?;
+    let seed=dtnext_rules_core::random::seeded_stage_drop(battle_id,stage_id,inst_id as usize);
+    let (key,magnitude)=crate::battle::drop_patterns::draw_mode(weights,&mut StdRng::seed_from_u64(seed))
+        .or_internal("普通直播素材不能使用空效果")?;
+    let (sign,addon)=match key {"positive"=>(0,magnitude),"negative"=>(1,-magnitude),_=>return Err(RuleError::internal("直播素材符号非法"))};
+    RuleError::internal_if(!effects.records().any(|r|r.i64_or_zero("Key")==sign),"原包缺少此直播素材效果")?;
     Ok(
         json!({"instId": inst_id, "materialId": id, "materialType": 0,
         "normalEffect": {"sign": sign, "addon": addon}}),
@@ -176,7 +165,7 @@ fn normal_material(
 }
 
 fn materials_from_report(
-    data: Record<'_>,
+    pkg:&Package, data: Record<'_>,
     stage_id: &str,
     battle_id: &str,
     report: &Value,
@@ -201,7 +190,7 @@ fn materials_from_report(
         for _ in 0..count {
             let inst_id = materials.len() as i64 + 1;
             let material = if fields[1] == "normal_event" {
-                normal_material(data, stage_id, battle_id, inst_id)?
+                normal_material(pkg, data, stage_id, battle_id, inst_id)?
             } else {
                 let (id, _) = specials
                     .iter()
@@ -228,7 +217,7 @@ pub(super) fn battle_finish(
     let data = data(pkg)?;
     let constants = constant(data)?;
     let materials = if complete_state >= 2 {
-        materials_from_report(data, stage_id, battle_id, report)?
+        materials_from_report(pkg, data, stage_id, battle_id, report)?
     } else {
         Vec::new()
     };

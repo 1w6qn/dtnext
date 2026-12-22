@@ -40,9 +40,6 @@ pub struct Config {
     /// Opt in to explicitly supplied local gameplay inputs, separate from original-package mode.
     pub custom_gameplay_inputs: bool,
     pub custom_rune_catalog_path: Option<std::path::PathBuf>,
-    pub stage_drop_patterns_path: Option<String>,
-    pub rlv2_map_path: Option<String>,
-    pub rlv2_pool_path: Option<String>,
     pub resource_update: Option<ResourceUpdateConfig>,
     pub asset_distribution: Option<AssetDistributionConfig>,
     pub plugin_delivery: Option<PluginDeliveryConfig>,
@@ -309,9 +306,6 @@ impl Default for Config {
             custom_content_path: None,
             custom_gameplay_inputs: false,
             custom_rune_catalog_path: None,
-            stage_drop_patterns_path: None,
-            rlv2_map_path: None,
-            rlv2_pool_path: None,
             resource_update: None,
             asset_distribution: None,
             plugin_delivery: None,
@@ -373,7 +367,6 @@ impl Config {
         }
         if !config.custom_gameplay_inputs && (config.shop_path.is_some() || config.voucher_path.is_some()
             || config.gacha_detail_path.is_some() || config.crisis_v1_path.is_some() || config.crisis_v2_path.is_some()
-            || config.stage_drop_patterns_path.is_some() || config.rlv2_map_path.is_some() || config.rlv2_pool_path.is_some()
             || config.autochess_season_path.is_some() || config.autochess_regulation_path.is_some()
             || config.autochess_hidden_boss.is_some() || config.custom_rune_catalog_path.is_some()
             || config.rune_archive_day.is_some())

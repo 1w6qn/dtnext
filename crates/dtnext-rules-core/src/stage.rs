@@ -32,8 +32,52 @@ pub struct StandardBattleStage {
     /// 推荐战力（`StageData.DangerLevel`，如 "精英2 LV.30"；"-" 表示无提示）。
     pub danger_level: String,
     pub first_rewards: Vec<RewardBundle>,
+    pub first_pass_rewards: Vec<RewardBundle>,
+    pub pass_drops: NativeDropGroups,
+    pub complete_drops: NativeDropGroups,
     pub drop_entries: Vec<StageDropEntry>,
     pub unlock_conditions: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum NativeDropGroups {
+    #[default]
+    Absent,
+    Malformed,
+    Weighted(Vec<Vec<(u64, i64, Option<RewardBundle>)>>),
+}
+
+impl NativeDropGroups {
+    fn read(package:&Package, info:Option<Record<'_>>, key:&str)->Self {
+        let Some(info)=info.filter(|r| r.has(key)) else {return Self::Absent};
+        let Some(rows)=info.record_lists(key) else {return Self::Malformed};
+        if rows.is_empty(){return Self::Absent;}
+        let parse=|| -> Option<_> {
+            let mut groups=Vec::with_capacity(rows.len());
+            for row in &rows {
+                let mut choices=Vec::new();
+                let mut total=0u64;
+                for r in row {
+                    let weight=u64::try_from(r.i64_or_zero("Weight")).ok()?;
+                    if weight==0 {continue;}
+                    total=total.checked_add(weight)?;
+                    let ty=r.i64_or_zero("DropType");
+                    let bundle=if r.nonempty_str("Id").is_none() && r.i64_or_zero("Count")==0
+                        && package.enum_name(crate::reward::ITEM_TYPE_ENUM,r.i64_or_zero("Type"))==Some("NONE") {
+                        None
+                    } else {
+                        if !matches!(ty,2|3|4|7|9){return None;}
+                        Some(RewardBundle::try_from_record(package,*r,|s| !s.is_empty()).ok()?)
+                    };
+                    choices.push((total,ty,bundle));
+                }
+                if choices.is_empty(){return None;}
+                groups.push(choices);
+            }
+            Some(groups)
+        };
+        parse().map(Self::Weighted).unwrap_or(Self::Malformed)
+    }
 }
 
 /// DisplayDetailRewards 不含数量，实际数量和命中概率由战斗结算决定。
@@ -233,6 +277,9 @@ pub fn paradox_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         practice_ticket_cost: 0,
         danger_level: String::new(),
         first_rewards: Vec::new(),
+        first_pass_rewards: Vec::new(),
+        pass_drops: Default::default(),
+        complete_drops: Default::default(),
         drop_entries: Vec::new(),
         unlock_conditions: Vec::new(),
     })
@@ -256,10 +303,11 @@ pub fn stage_from_record(
     let practice_ticket_cost = record.i64_or_zero("PracticeTicketCost").max(0);
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
+    let mut first_pass_rewards = Vec::new();
     let mut drop_entries = Vec::new();
     if let Some(drop_info) = drop_info {
-        for field in ["FirstPassRewards", "FirstCompleteRewards"] {
-            first_rewards.extend(drop_info.records(field)
+        for (field, target) in [("FirstPassRewards", &mut first_pass_rewards), ("FirstCompleteRewards", &mut first_rewards)] {
+            target.extend(drop_info.records(field)
                 .map(|row| RewardBundle::from_record(package, row))
                 .filter(|bundle| bundle.count > 0 && !bundle.id.is_empty()));
         }
@@ -274,12 +322,15 @@ pub fn stage_from_record(
                 if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
                     // Keep display-only IDs for previews and activity-specific
                     // overrides, without treating missing quantity as a reward.
-                    if !first_rewards.iter().any(|bundle| bundle.id == item_id) {
-                        first_rewards.push(RewardBundle::new(item_id, 0, item_type));
+                    if !first_rewards.iter().chain(&first_pass_rewards).any(|bundle| bundle.id == item_id) {
+                        let count = if item_id == "4002" && item_type == "DIAMOND" && drop_type == 8 {
+                            record.i64_or_zero("DiamondOnceDrop").max(0)
+                        } else { 0 };
+                        first_rewards.push(RewardBundle::new(item_id, count, item_type));
                     }
                     continue;
                 }
-                if matches!(drop_type, 2 | 3 | 4) {
+                if matches!(drop_type, 2 | 3 | 4 | 7 | 9) {
                     drop_entries.push(StageDropEntry {
                         drop_type,
                         // FlatBuffers 省略默认枚举值 0 ⇒ 字段缺失即 ALWAYS。
@@ -306,6 +357,9 @@ pub fn stage_from_record(
         practice_ticket_cost,
         danger_level,
         first_rewards,
+        first_pass_rewards,
+        pass_drops: NativeDropGroups::read(package, drop_info, "PassRewards"),
+        complete_drops: NativeDropGroups::read(package, drop_info, "CompleteRewards"),
         drop_entries,
         unlock_conditions,
     }

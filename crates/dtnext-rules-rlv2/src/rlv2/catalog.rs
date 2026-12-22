@@ -1,0 +1,225 @@
+use dtnext_rules_core::prelude::*;
+use serde::Deserialize;
+use std::{collections::BTreeMap, sync::OnceLock};
+
+use super::{buffs::Rule, map::MapConfig, pools::PoolConfig};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Document {
+    schema_version: u32,
+    custom: Custom,
+    buffs: Vec<Rule>,
+    tables: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Custom {
+    enabled: bool,
+    maps: Value,
+    pools: Value,
+}
+
+pub struct CustomInputs {
+    pub maps: MapConfig,
+    pub pools: PoolConfig,
+}
+
+pub struct Catalog {
+    pub custom_enabled: bool,
+    profile: Custom,
+    custom_inputs: OnceLock<RuleResult<CustomInputs>>,
+    pub(super) buffs: BTreeMap<(String, String, String), Vec<Rule>>,
+    tables: BTreeMap<String, Value>,
+}
+
+impl Catalog {
+    fn parse(bytes: &[u8]) -> RuleResult<Self> {
+        let doc: Document = dtnext_json::from_slice(bytes)
+            .map_err(|err| RuleError::internal(format!("data/rlv2.json: {err}")))?;
+        if doc.schema_version != 1 {
+            return Err(RuleError::internal(format!(
+                "不支持的 RLV2 数据版本 {}",
+                doc.schema_version
+            )));
+        }
+        let mut buffs = BTreeMap::<_, Vec<Rule>>::new();
+        for mut rule in doc.buffs {
+            rule.resolve_drop_numbers()?;
+            rule.validate()?;
+            let rules = buffs
+                .entry((
+                    rule.theme.clone(),
+                    rule.phase.clone(),
+                    rule.buff.key.clone(),
+                ))
+                .or_default();
+            if rules.iter().any(|other| {
+                other.stack != rule.stack
+                    || other.trigger == rule.trigger
+                        && other.scope == rule.scope
+                        && other.content_hash == rule.content_hash
+            }) {
+                return Err(RuleError::internal(format!(
+                    "重复来源或不一致的叠加规则：{}/{}/{}",
+                    rule.theme, rule.phase, rule.buff.key
+                )));
+            }
+            rules.push(rule);
+        }
+        Ok(Self {
+            custom_enabled: doc.custom.enabled,
+            profile: doc.custom,
+            custom_inputs: OnceLock::new(),
+            buffs,
+            tables: doc.tables,
+        })
+    }
+
+    pub fn custom_inputs(&self) -> RuleResult<&CustomInputs> {
+        self.custom_inputs
+            .get_or_init(|| {
+                Ok(CustomInputs {
+                    maps: MapConfig::from_json(&serde_json::to_vec(&self.profile.maps)?)?,
+                    pools: PoolConfig::from_catalogs(
+                        &self.profile.pools,
+                        dtnext_rules_core::drop_catalog::rlv2_table("rewardPoolOverrides")?,
+                    )?,
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn validate_misc(&self) -> RuleResult {
+        fn ids(row: &Value) -> bool {
+            row.as_array().is_some_and(|items| {
+                !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|id| id.as_str().is_some_and(|s| !s.is_empty()))
+                    && items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == items.len()
+            })
+        }
+        fn fields(row: &Value, accept: impl Fn(&Value) -> bool) -> bool {
+            row.as_object().is_some_and(|items| {
+                !items.is_empty() && items.iter().all(|(key, v)| !key.is_empty() && accept(v))
+            })
+        }
+        RuleError::internal_if(!fields(&self.tables["themeMenus"],ids),"data/rlv2.json 的场景菜单无效")?;
+        let routing=&self.tables["sceneSelection"];
+        RuleError::internal_if(!fields(&routing["eventBattles"],ids) ||
+            !routing["customFamilyChoiceCap"].as_u64().is_some_and(|n|n>0 && usize::try_from(n).is_ok()),
+            "data/rlv2.json 的事件作战绑定或自定义菜单上限无效")?;
+        let surprise = &self.tables["blackstreamSurprise"];
+        RuleError::internal_if(
+            !surprise["oneIn"]
+                .as_u64()
+                .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
+                || !fields(&surprise["branches"], ids),
+            "data/rlv2.json 的小八界概率或分支无效",
+        )?;
+        let opening = &self.tables["phantomOpening"];
+        RuleError::internal_if(
+            !opening["positiveRarities"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v.as_u64().is_some()))
+                || !fields(&opening["monthly"], |v| {
+                    v.as_str().is_some_and(|s| !s.is_empty())
+                })
+                || !fields(&opening["predefinedTeams"], ids)
+                || !opening["baseIncidentWeight"]
+                    .as_u64()
+                    .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
+                || !fields(&opening["enhancedWeights"], |v| {
+                    v.as_u64()
+                        .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
+                }),
+            "data/rlv2.json 的古堡开局或事件配置无效",
+        )?;
+        let shop = &self.tables["jiyuan.shopRefresh"];
+        RuleError::internal_if(
+            !shop["fees"].as_array().is_some_and(|fees| {
+                !fees.is_empty() && fees.iter().all(|v| v.as_i64().is_some_and(|n| n >= 0))
+            }) || !shop["merchantSurcharge"].as_i64().is_some_and(|n| n >= 0),
+            "data/rlv2.json 的界园刷新配置无效",
+        )
+    }
+
+    pub fn inspect(&self) -> Value {
+        json!({"schemaVersion":1,"buffEffects":self.buffs.len(),"buffRules":self.buffs.values().map(Vec::len).sum::<usize>(),"tables":self.tables.keys().collect::<Vec<_>>(),
+            "customEnabled":self.custom_enabled})
+    }
+}
+
+// The service validates the one file before it opens an account or starts listening.
+// Other consumers only load it if they actually use the RLV2 rules.
+fn parsed() -> RuleResult<&'static Catalog> {
+    static RULES: OnceLock<RuleResult<Catalog>> = OnceLock::new();
+    RULES
+        .get_or_init(|| {
+            let bytes = dtnext_data::resources::rlv2_catalog_bytes()
+                .map_err(|e| RuleError::internal(format!("{e:#}")))?;
+            Catalog::parse(&bytes)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+pub fn load() -> RuleResult<&'static Catalog> {
+    let catalog = parsed()?;
+    for key in [
+        "blackstreamMap",
+        "columnMaps",
+        "samiInvestigationMap",
+        "blackstreamSurprise",
+        "localDifficultyRunes",
+        "localDifficultyWeatherByPhase",
+        "localDifficultyEra",
+        "openingSupport",
+        "sarkazObservedPools",
+        "merchantShelf",
+        "blackstreamHiring",
+        "bankTerms",
+        "jiyuan.shopRefresh",
+        "localDifficultyCopper",
+        "phantomOpening",
+        "themeMenus",
+        "sceneSelection",
+        "jiyuan.agentMenus",
+    ] {
+        if !catalog.tables.contains_key(key) {
+            return Err(RuleError::internal(format!("data/rlv2.json 缺少 {key}")));
+        }
+    }
+    catalog.validate_misc()?;
+    super::map::validate_catalog()?;
+    super::difficulty_effects::validate_catalog()?;
+    super::jiyuan_copper::agent::validate_catalog()?;
+    super::shop::validate_catalog()?;
+    catalog.custom_inputs()?;
+    Ok(catalog)
+}
+
+pub(super) fn active() -> &'static Catalog {
+    parsed().expect("必须先校验同一份 data/rlv2.json，再进入集成战略规则")
+}
+
+/// Explicit local menu membership only. Ownership, cost and conditional
+/// actions continue to be evaluated by the current package and run.
+pub(super) fn menu(scene:&str)->Option<Vec<String>> {
+    table("themeMenus").get(scene)?.as_array()?.iter().map(|v|v.as_str().map(str::to_owned)).collect()
+}
+
+pub(super) fn table(key: &str) -> &'static Value {
+    active()
+        .tables
+        .get(key)
+        .unwrap_or_else(|| panic!("data/rlv2.json 缺少已声明的集成战略数据 {key}"))
+}

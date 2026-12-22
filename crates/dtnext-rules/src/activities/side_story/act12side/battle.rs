@@ -1,12 +1,47 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::STAGE_TABLE;
+use dtnext_rules_core::stage::{COMPLETE_STATE, STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::StandardBattleStage;
-use super::content::{ORIGINAL, TYPE, constants};
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
+use super::content::{ORIGINAL, RERUN, TYPE, constants};
 use super::{
     EXT, active_id, archive_open, archived, grant_tutorial_charm, initialize,
     read_list, stage_cleared, validate_squad,
 };
+
+/// Effective Dossoles zone for drop lookup. The current stage table reuses
+/// rerun zones even at the original event dates.
+pub(crate) fn effective_zone(package: &Package, stage_id: &str, now: i64) -> Option<String> {
+    if !super::is_stage(stage_id) {
+        return None;
+    }
+    if archived(package, now) {
+        return package
+            .record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)?
+            .nonempty_str("ZoneId")
+            .map(str::to_owned);
+    }
+    let id = active_id(package, now)?;
+    let raw_zone = package
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?
+        .nonempty_str("ZoneId")?;
+    let (namespace, suffix) = raw_zone.split_once('_')?;
+    if !matches!(namespace, ORIGINAL | RERUN) {
+        return None;
+    }
+    let base = stage_id.trim_end_matches("#f#");
+    let suffix = if id == ORIGINAL && matches!(base, "act12side_s03" | "act12side_s04") {
+        "zone2"
+    } else {
+        suffix
+    };
+    let zone = format!("{id}_{suffix}");
+    let start = package
+        .record("zone_table", "ZoneValidInfo", &zone)?
+        .i64("StartTs")?;
+    (now >= start).then_some(zone)
+}
 
 pub(crate) fn stage_available(
     state: &mut PlayerState,
@@ -21,24 +56,10 @@ pub(crate) fn stage_available(
         return archive_open(state, package, now);
     }
     let id = some_or!(active_id(package, now), return false);
-    let suffix = some_or!(stage.zone_id.split_once('_').map(|(_, suffix)| suffix), return false);
-    let base = stage.stage_id.trim_end_matches("#f#");
-    let sub = matches!(base, "act12side_s03" | "act12side_s04");
-    let zone = format!(
-        "{id}_{}",
-        if sub && id == ORIGINAL {
-            "zone2"
-        } else {
-            suffix
-        }
-    );
-    let open = package
-        .record("zone_table", "ZoneValidInfo", &zone)
-        .and_then(|row| row.i64("StartTs"))
-        .is_some_and(|start| now >= start);
-    if !open {
+    if effective_zone(package, &stage.stage_id, now).is_none() {
         return false;
     }
+    let base = stage.stage_id.trim_end_matches("#f#");
     if let Some(row) = constants(package, id) {
         if row.str("FogStageId") == Some(base) {
             return row.i64("FogUnlockTs").is_some_and(|start| now >= start)
@@ -138,15 +159,39 @@ pub(crate) fn on_battle(
 }
 
 pub(crate) fn adjust_drops(
-    DropRound { stage, .. }: DropRound<'_>,
+    DropRound { package, stage, rank, .. }: DropRound<'_>,
     Drops { first, normal, .. }: &mut Drops,
     activity_id: Option<&str>,
 ) {
-    if super::is_stage(&stage.stage_id) && activity_id.is_none() {
+    if !super::is_stage(&stage.stage_id) { return; }
+    let Some(edition) = activity_id else {
         first.retain(|reward| reward.item_type != "CHARM");
         normal.retain(|reward| reward.item_type != "CHARM");
+        return;
+    };
+    if rank != COMPLETE_STATE { return; }
+    let Some(info) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id)
+        .and_then(|row| row.table("StageDropInfo")) else { return };
+    for row in info.records("DisplayDetailRewards") {
+        let Some(id) = row.nonempty_str("Id") else { continue };
+        let is_charm = row.i64("Type").and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty)) == Some("CHARM");
+        if !is_charm || super::content::charm(package, id).is_none() { continue; }
+        let first_clear = match row.i64_or_zero("DropType") {
+            1 | 8 => true,
+            2 => false,
+            _ => continue,
+        };
+        let target = if first_clear { &mut *first } else { &mut *normal };
+        // Authored or already sampled quantities take precedence. In particular
+        // a guaranteed token must not also be added from the joint sample.
+        if target.iter().any(|reward| reward.id == id && reward.count > 0) { continue; }
+        if let Some(count) = crate::battle::drop_patterns::fixed(
+            package, edition, &stage.stage_id, rank, first_clear, id,
+        ).filter(|count| *count > 0) {
+            target.retain(|reward| reward.id != id);
+            target.push(RewardBundle::new(id, count, "CHARM"));
+        }
     }
-    // 原包仅列可掉落的收藏品，没有各关随机分布。不抽取样本频率替身。
 }
 
 pub(crate) fn record_replay_charms(

@@ -65,11 +65,9 @@ fn hope_discount(buff: &RelicBuff) -> bool {
         && buff.num("delta").is_some_and(|delta| delta < 0.)
 }
 
-fn caerula_tactical_band(id: &str) -> bool {
-    matches!(
-        id,
-        "rogue_2_band_5" | "rogue_2_band_6" | "rogue_2_band_7" | "rogue_2_band_8"
-    )
+fn caerula_tactical_band(pkg: &Package, theme: &str, id: &str) -> bool {
+    theme == "rogue_2" && crate::rlv2::buffs::View::new(theme).with_package(pkg).with_band(id)
+        .selected_at("recruit").any(|buff| buff.key == "direct_upgrade")
 }
 
 pub(super) fn freeze_caerula_tactical_upgrades(
@@ -77,7 +75,7 @@ pub(super) fn freeze_caerula_tactical_upgrades(
     pkg: &Package,
     band: &str,
 ) -> RuleResult<BTreeSet<String>> {
-    if !caerula_tactical_band(band) {
+    if !caerula_tactical_band(pkg, "rogue_2", band) {
         return Ok(BTreeSet::new());
     }
     if let Some(Value::Array(saved)) = ext_get(state, TACTICAL_UPGRADES) {
@@ -112,9 +110,7 @@ pub(super) fn freeze_caerula_tactical_upgrades(
     let mut rng = SeededRng::new(seed(start, "rogue_2", &format!("tactical-upgrade|{band}")));
     let mut upgraded = BTreeSet::new();
     // 每条 direct_upgrade 对适用职业分别抽样，重复条目不放回，单条的 count 共用一次判定。
-    for buff in relic_buffs(pkg, "rogue_2", band)
-        .into_iter()
-        .flatten()
+    for buff in crate::rlv2::buffs::View::new("rogue_2").with_package(pkg).with_band(band).selected_at("recruit")
         .filter(|buff| buff.key == "direct_upgrade")
     {
         let rarity = integer(&buff, "rarity");
@@ -148,7 +144,7 @@ pub(super) fn caerula_tactical_upgrades(
     let band = current["inventory"]["relic"].object_values()
         .filter(|slot| slot["used"].as_bool() != Some(true))
         .filter_map(|slot| slot["id"].as_str())
-        .find(|id| caerula_tactical_band(id));
+        .find(|id| caerula_tactical_band(pkg, "rogue_2", id));
     match band {
         Some(id) => freeze_caerula_tactical_upgrades(state, pkg, id),
         None => Ok(BTreeSet::new()),
@@ -280,7 +276,7 @@ pub(super) fn candidate_effects(
                     }
                 }
                 "direct_upgrade"
-                    if !upgrading && !result.direct_upgrade && !caerula_tactical_band(relic_id) =>
+                    if !upgrading && !result.direct_upgrade && !caerula_tactical_band(pkg, theme, relic_id) =>
                 {
                     if has_candidate_count(buff) && roll_chance(&mut rng, buff) {
                         result.direct_upgrade = true;

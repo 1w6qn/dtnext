@@ -198,25 +198,8 @@ pub(in crate::rlv2) fn upgrade_source(state: &mut PlayerState, pkg: &Package, op
 }
 
 pub(super) fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
-    if crate::rlv2::caerula_difficulty::grade(current) >= 4 {
-        return i64::from(rarity >= 2);
-    }
-    if current["game"]["theme"].as_str() == Some("rogue_3")
-        && current["game"]["mode"].as_str() == Some("NORMAL")
-        && current["game"]["modeGrade"].i64_or_zero() >= 6
-    {
-        return i64::from(rarity >= 3);
-    }
-    if initial {
-        0
-    } else if current["game"]["theme"] == "rogue_1" {
-        i64::from(current["game"]["mode"] == "NORMAL"
-            && current["game"]["modeGrade"].i64_or_zero() >= 9
-            && current["player"]["cursor"]["zone"].i64_or_zero() >= 4
-            && rarity == 5)
-    } else {
-        crate::rlv2::blackstream_difficulty::recruit_hope_surcharge(pkg, current, rarity)
-    }
+    let Some(name) = pkg.enum_name(dtnext_rules_core::tables::RARITY_ENUM, rarity) else {return 0;};
+    crate::rlv2::difficulty_effects::current(pkg,current).recruit_cost(name,current["player"]["cursor"]["zone"].i64_or_zero(),initial)
 }
 
 fn recruit_zone_id(current: &Value) -> Option<String> {

@@ -51,6 +51,21 @@ impl PoolConfig {
         Ok(config)
     }
 
+    pub(super) fn from_catalogs(behavior: &Value, drops: &Value) -> RuleResult<Self> {
+        let mut result=Self::from_json(&serde_json::to_vec(behavior)?)?;
+        let drops=Self::from_json(&serde_json::to_vec(drops)?)?;
+        let is_drop=|key:&PoolKind| matches!(key,PoolKind::ItemRelic|PoolKind::ItemTotem|PoolKind::ItemTicket
+            |PoolKind::ItemTool|PoolKind::ItemVision|PoolKind::ItemFragment|PoolKind::RecruitTicket);
+        RuleError::internal_if(result.0.values().any(|run|run.0.keys().any(is_drop)),
+            "奖励池的候选权重只能写在 data/drop.json 的 rewardPoolOverrides")?;
+        for (theme,run) in drops.0 {
+            RuleError::internal_if(run.0.keys().any(|key|!is_drop(key)),
+                "data/drop.json 的 rewardPoolOverrides 仅允许奖励池")?;
+            result.0.entry(theme).or_default().0.extend(run.0);
+        }
+        Ok(result)
+    }
+
     pub fn for_theme(&self, theme: &str) -> Option<&RunPoolConfig> {
         self.0.get(theme).filter(|run| !run.0.is_empty())
     }

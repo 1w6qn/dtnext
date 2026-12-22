@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::exploration::{generate_run_zone, node_position_is, refresh_cursor_fog};
 use super::*;
@@ -80,6 +81,7 @@ fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
 /// 内容包缺少选项到道具的映射，图标和描述的对应关系由 24 份 selectChoice 抓包推断。
 fn choice_deterministic_items(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     player: &Value,
     theme: &str,
@@ -219,7 +221,7 @@ fn choice_deterministic_items(
     });
     let pool = if let Some(source) = source {
         return Err(super::blackstream::reward_pools::missing(source));
-    } else if theme == "rogue_2" { super::caerula_archive::pool(state, detail, current, kind)
+    } else if theme == "rogue_2" { super::caerula_archive::pool(state, pkg, detail, current, kind)
     } else if theme == super::sami_story::THEME && kind == "relic" {
         super::sami_chaos::relic_pool(state, detail, current, now)
     } else if theme == "rogue_5" && kind == "relic" {
@@ -638,11 +640,13 @@ pub(super) fn pinned_scene_content(
     current: &Value,
     player: &Value,
     scene_id: &str,
-) -> Value {
+) -> RuleResult<Value> {
     let mut choices = Map::new();
     let mut additional = Map::new();
     let rows = detail_choices(detail);
-    for id in encounter::scene_choices(detail, scene_id, &rows) {
+    let ids=encounter::scene_choices(detail,scene_id,&rows)?
+        .ok_or_else(||RuleError::bad_request(format!("没有为当前场景定义可用菜单：{scene_id}")))?;
+    for id in ids {
         let choice = some_or!(rows.iter().find(|choice| choice.id == id), continue);
         let enabled = scene_choice_available(current, player, detail, choice);
         choices.insert(id.clone(), json!(i64::from(enabled)));
@@ -655,7 +659,7 @@ pub(super) fn pinned_scene_content(
         "independent": false,
     });
     super::scene::ensure_exit(&mut scene);
-    scene
+    Ok(scene)
 }
 
 pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
@@ -683,9 +687,9 @@ pub(super) fn chain_scene_event(
     player: &Value,
     scene_id: &str,
     event_seq: i64,
-) -> Value {
-    let scene = pinned_scene_content(detail, current, player, scene_id);
-    pending_event("SCENE", event_seq, json!({"scene": scene}))
+) -> RuleResult<Value> {
+    let scene = pinned_scene_content(detail, current, player, scene_id)?;
+    Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
 }
 
 fn portal_scene_destination(
@@ -1004,11 +1008,10 @@ fn advance_after_exit(
     if is_grid {
         let remain = current["module"]["gridZone"]["stepRemain"].i64_or_zero().max(0);
         let unlocked = super::development::run_unlocked(state);
-        if !chased && matches!(node_type, Some(8_388_608 | 16_777_216))
-            && super::development::difficulty_active(pkg, current, unlocked.as_ref(), super::development::VIVIPAROUS)
-        {
-            add_hp(player, "max", 2);
-            add_hp(player, "current", 2);
+        if !chased && matches!(node_type, Some(8_388_608 | 16_777_216)) {
+            let hp = native_growth::linked(pkg,theme,unlocked.as_ref(),&current["game"],Growth::PassageMaxHp,None);
+            add_hp(player, "max", hp);
+            add_hp(player, "current", hp);
         }
         let extra = if quiet_room {
             0
@@ -1057,7 +1060,7 @@ fn advance_after_exit(
     };
     if theme == super::sarkaz_mechanics::THEME {
         if retained.is_none() {
-            super::sarkaz_story::configure_floor(state, current, next_zone, &mut generated);
+            super::sarkaz_story::configure_floor(state, pkg, current, next_zone, &mut generated);
             super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
             super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
         }
@@ -1071,7 +1074,7 @@ fn advance_after_exit(
             super::caerula_story::prepare_floor(state, detail, current, &mut generated, next_zone)?;
         }
     } else if theme == super::sami_story::THEME && retained.is_none() {
-        super::sami_story::prepare_floor(state, detail, current, &mut generated, truth.as_mut(), next_zone, now, map_seed)?;
+        super::sami_story::prepare_floor(state, pkg, detail, current, &mut generated, truth.as_mut(), next_zone, now, map_seed)?;
     }
     if theme == "rogue_5" {
         if retained.is_none() {
@@ -1192,7 +1195,7 @@ fn advance_after_exit(
                 base
             };
             let unlocked = super::caerula_progress::run_development(state);
-            let reroll_count = if free_reroll_available(unlocked.as_ref(), player) {
+            let reroll_count = if free_reroll_available(pkg, unlocked.as_ref(), player) {
                 1
             } else {
                 0
@@ -1350,20 +1353,21 @@ fn select_choice_inner(
     let quiet_room = theme == "rogue_6" && scene["id"].as_str()
         .is_some_and(|id| id.starts_with("scene_ro6_surprise_"));
     if quiet_room {
-        if let Some(next) = super::blackstream_relics::surprise::next_scene(choice, now, &event_index) {
+        if let Some(next) = super::blackstream_relics::surprise::next_scene(pkg, choice, now, &event_index)? {
             data.next_scene = next.to_owned();
         } else if choice == "choice_ro6_surprise_1" {
             data.item_id = super::blackstream_relics::SOURCE_KEY.into();
         }
     }
     if (theme == "rogue_5" && (!super::training_effects::choice_available(state, choice)
-        || !super::jiyuan_mechanics::show_choice(state, &current, choice)
+        || !super::jiyuan_mechanics::show_choice(state, pkg, &current, choice)
         || !super::portal::sky_trade_available(state, choice)))
         || (theme == "rogue_6" && !super::blackstream_story::show_choice(state, &detail, &current, choice, now))
         || !super::scene_choice_available_id(&current, &player, &detail, choice)
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
+    let mut agent_box = None;
     if theme == "rogue_5" {
         if super::jiyuan_copper::agent::jump(
             state, pkg, &detail, &current, &player, choice,
@@ -1371,7 +1375,10 @@ fn select_choice_inner(
         )? {
             return Ok(SelectChoiceOutcome::default());
         }
-        if let Some(next) = super::jiyuan_copper::divine_next_scene(choice, now, &event_index) {
+        agent_box = super::jiyuan_copper::agent::box_outcome(pkg, &detail, choice, &event_index, now)?;
+        if let Some(outcome) = &agent_box {
+            data.next_scene.clone_from(&outcome.scene_id);
+        } else if let Some(next) = super::jiyuan_copper::divine_next_scene(choice, now, &event_index) {
             data.next_scene = next.to_owned();
         }
         let mut next_player = player.clone();
@@ -1629,11 +1636,11 @@ fn select_choice_inner(
             Vec::new()
         } else {
             choice_deterministic_items(
-                state, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now, pool_config.as_ref(),
+                state, pkg, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now, pool_config.as_ref(),
             )?
         };
         if theme == "rogue_2" {
-            super::caerula_commission::reward_items(state, &detail, &current, choice, now, &mut deterministic_items);
+            super::caerula_commission::reward_items(state, pkg, &detail, &current, choice, now, &mut deterministic_items);
             if choice == "choice_ro2_liar1_1" {
                 add_choice_reward(&mut deterministic_items, "rogue_2_relic_grace_60".into(), 1);
             }
@@ -1714,7 +1721,7 @@ fn select_choice_inner(
             // 内容包未提供开局支援的随机收藏品池。
             let pool = match theme.as_str() {
                 "rogue_6" => super::blackstream_relics::random_pool(state, &detail, &current),
-                "rogue_2" => super::caerula_archive::pool(state, &detail, &current, "relic"),
+                "rogue_2" => super::caerula_archive::pool(state, pkg, &detail, &current, "relic"),
                 _ => item_pool(&detail, &theme, "relic"),
             };
             if !pool.is_empty() {
@@ -1783,7 +1790,7 @@ fn select_choice_inner(
         CHOICE_USE_STASHED_TICKET if matches!(theme.as_str(), "rogue_5" | "rogue_6") => {
             if choice == "choice_ro6_rest_7" {
                 let unlocked = super::development::run_unlocked(state);
-                RuleError::reject_if(!buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59"), "尚未解锁安全角落的留存券招募")?;
+                RuleError::reject_if(native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::StashAtRest, None) == 0, "尚未解锁安全角落的留存券招募")?;
             }
             let count = recruit::stashed_ticket_count(&current);
             RuleError::reject_if(count == 0, "没有可用的留存招募券")?;
@@ -1796,7 +1803,7 @@ fn select_choice_inner(
                     "recruitCostAdd": if theme == "rogue_5" { -2 } else { 0 }
                 }},
             }));
-            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq + 1));
+            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq + 1)?);
             set_event_seq(state, seq + 2)?;
             next_state = "PENDING";
         }
@@ -1816,9 +1823,9 @@ fn select_choice_inner(
         }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice_scrap" => {
             let seq = next_event_index(state)?;
-            let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
-            RuleError::reject_if(!buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8"), "尚未解锁零件交换")?;
-            let count = 1 + i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_32"));
+            let unlocked = super::development::run_unlocked(state);
+            RuleError::reject_if(native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::ScrapExchange, None) == 0, "尚未解锁零件交换")?;
+            let count = 1 + native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::ExchangeExtra, None);
             let event_id = format!("e_{seq}");
             crate::ext::ext_set_i64(
                 state,
@@ -1839,12 +1846,12 @@ fn select_choice_inner(
         }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice" => {
             relic_exchange = Some(super::blackstream_relic_exchange::enqueue(
-                state, &detail, &current, &event, choice,
+                state, pkg, &detail, &current, &event, choice,
             )?);
             next_state = "PENDING";
         }
         10 if theme == "rogue_6"
-            && super::blackstream_relic_exchange::finish_after_reward(state, choice) =>
+            && super::blackstream_relic_exchange::finish_after_reward(state, pkg, choice) =>
         {
             if player["pending"].as_array().is_some_and(|pending| {
                 pending
@@ -1873,7 +1880,7 @@ fn select_choice_inner(
         }
         _ if grid_payment => {
             let seq = next_event_index(state)?;
-            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq));
+            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq)?);
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
@@ -1925,9 +1932,7 @@ fn select_choice_inner(
                     base
                 };
                 let reroll_count = if free_reroll_available(
-                    state
-                        .get(&["rlv2", "outer", &theme, "buff", "unlocked"])
-                        .as_ref(),
+                    pkg, super::caerula_progress::run_development(state).as_ref(),
                     &player,
                 ) {
                     1
@@ -1985,7 +1990,7 @@ fn select_choice_inner(
         {
             super::jiyuan_mechanics::final_roster(state, pkg, &mut current, choice)?;
             let seq = next_event_index(state)?;
-            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq));
+            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq)?);
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
@@ -2038,12 +2043,12 @@ fn select_choice_inner(
                 let id = format!("e_{seq}");
                 let result = &mut dice["dice"]["result"];
                 let roll = result["diceRoll"].i64_or_zero();
-                let rewards = super::caerula_combat::wish_rewards(state, &detail, &current, &dice_rewards, roll, now, &id);
+                let rewards = super::caerula_combat::wish_rewards(state, pkg, &detail, &current, &dice_rewards, roll, now, &id);
                 result["reward"] = json!(rewards);
                 crate::ext::ext_set(state, &["rlv2", "run", "wish", &id], json!(dice_rewards))?;
             }
             if theme == "rogue_2" && dice["dice"]["result"]["diceRoll"].as_i64() == Some(1)
-                && buff_unlocked(super::caerula_progress::run_development(state).as_ref(), "rogue_2_outbuff_45")
+                && native_growth::run(state, pkg, "rogue_2", Growth::WishReroll) > 0
             {
                 dice["dice"]["rerollCount"] = json!(1);
             }
@@ -2058,7 +2063,7 @@ fn select_choice_inner(
                 &player,
                 &data.next_scene,
                 seq + 1,
-            ));
+            )?);
             set_event_seq(state, seq + 2)?;
             next_state = "PENDING";
         }
@@ -2120,13 +2125,13 @@ fn select_choice_inner(
                     }
                 }
                 if let Some(stage) = (theme == "rogue_1")
-                    .then(|| super::phantom_endings::event_battle(choice, now, &event_index))
-                    .flatten()
+                    .then(|| super::phantom_endings::event_battle(pkg,&detail,choice,now,&event_index))
+                    .transpose()?.flatten()
                 {
                     let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
                         .filter(|cursor| cursor.node["type"].as_i64() == Some(32))
                         .or_bad_request("当前不在傀影事件节点")?;
-                    RuleError::internal_if(!stage_exists(&detail, stage), "傀影事件关卡不在内容包中")?;
+                    RuleError::internal_if(!stage_exists(&detail, &stage), "傀影事件关卡不在内容包中")?;
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
                 } else if (is_incident || theme == "rogue_6")
@@ -2145,10 +2150,9 @@ fn select_choice_inner(
                 }
                 let seq = next_event_index(state)?;
                 if theme == "rogue_6" && choice == "choice_ro6_normal2_2" {
-                    let stages = ["ro6_t_13", "ro6_t_14", "ro6_t_15", "ro6_t_16"];
-                    let mut rng = SeededRng::new(seed(now, &theme, &format!("{choice}|{event_index}")));
-                    let stage = stages[rng_below(&mut rng, stages.len())];
-                    let event = super::blackstream_story::queue_battle(state, &mut current, &detail, stage, seq)?;
+                    let stage=super::phantom_endings::event_battle(pkg,&detail,choice,now,&event_index)?
+                        .or_bad_request("当前狩猎事件没有可用关卡")?;
+                    let event = super::blackstream_story::queue_battle(state, &mut current, &detail, &stage, seq)?;
                     crate::ext::ext_set(state, super::blackstream_relics::HUNT_MARK_EVENT, event["index"].clone())?;
                     events.push(event);
                     map_changed = true;
@@ -2195,7 +2199,7 @@ fn select_choice_inner(
                     &player,
                     next_scene,
                     seq + 1,
-                ));
+                )?);
                 set_event_seq(state, seq + 2)?;
                 next_state = "PENDING";
             } else if !data.next_scene.is_empty()
@@ -2211,7 +2215,7 @@ fn select_choice_inner(
                     &player,
                     &data.next_scene,
                     seq,
-                ));
+                )?);
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
             }
@@ -2274,7 +2278,7 @@ fn select_choice_inner(
     if theme == "rogue_2" {
         super::caerula_commission::resources(&mut player, &current, mission_before);
         for event in &mut events {
-            super::caerula_commission::continue_reward(state, &current, event, now);
+            super::caerula_commission::continue_reward(state, pkg, &current, event, now);
             let seq = event["index"].str_or_empty().to_owned();
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::caerula_events::project_terminal(state, &current, scene, &seq, now);
@@ -2285,10 +2289,16 @@ fn select_choice_inner(
         super::portal::record_sky_trade(state, choice, &data.description)?;
         for event in &mut events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
-                super::jiyuan_mechanics::filter_scene(state, &current, scene);
+                super::jiyuan_mechanics::filter_scene(state, pkg, &current, scene);
                 super::jiyuan_copper::divine_project_options(state, pkg, &detail, &current, &player, scene, pool_config.as_ref());
-                super::jiyuan_copper::agent::project_box(scene, choice, &event_index, now);
+                super::jiyuan_copper::agent::add_entry(pkg, &detail, &current, &player, scene)?;
             }
+        }
+        if let Some(outcome) = agent_box {
+            let scene = events.iter_mut().filter_map(|event|event.pointer_mut("/content/scene"))
+                .find(|scene|scene["id"].as_str() == Some(outcome.scene_id.as_str()))
+                .or_internal("代理人宝盒未建立唯一结果场景")?;
+            super::jiyuan_copper::agent::project_box(scene, &outcome);
         }
     }
     if theme == super::sarkaz_mechanics::THEME {

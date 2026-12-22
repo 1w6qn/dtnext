@@ -1,38 +1,23 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use crate::rlv2::content::RogueTables;
-use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development};
+use super::super::{authored_reopen_cooldown_active, common, development};
 use common::increment;
-use crate::ext::{ext_get, ext_get_i64, ext_set};
+use crate::ext::{ext_get_i64, ext_set};
 use dtnext_rules_core::prelude::*;
 
 const THEME: &str = "rogue_3";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 const SNAPSHOT: &[&str] = &["rlv2", "run", "samiCulture"];
 fn culture(state: &mut PlayerState) -> Option<Value> {
-    ext_get(state, SNAPSHOT).or_else(|| state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]))
-}
-
-pub(in crate::rlv2) fn unlocked(state: &mut PlayerState, node: i64) -> bool {
-    buff_unlocked(culture(state).as_ref(), &format!("rogue_3_outbuff_{node}"))
+    development::run_nodes(state, THEME)
 }
 
 fn culture_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
-    development::theme_display_values(pkg, THEME, unlocked, key).sum()
+    development::theme_display_total(pkg, THEME, unlocked, key)
 }
 
 pub(crate) fn sample_efficiency(state: &mut PlayerState, pkg: &Package) -> i64 {
     100 + culture_value(pkg, culture(state).as_ref(), "display_grow_point")
-}
-
-pub(in crate::rlv2) fn difficulty_active(
-    pkg: &Package,
-    state: &mut PlayerState,
-    game: &Value,
-    index: i64,
-) -> bool {
-    let id = format!("rogue_3_difficulty_{index}");
-    game["mode"].as_str() == Some("NORMAL")
-        && buff_unlocked(culture(state).as_ref(), &id)
-        && development::grade_reached(pkg, THEME, &id, game["modeGrade"].as_i64())
 }
 
 pub(in crate::rlv2) fn prepare(
@@ -62,9 +47,9 @@ pub(in crate::rlv2) fn prepare(
     super::super::add_hp(player, "max", hp);
     super::super::add_hp(player, "current", hp);
     ext_set(state, SNAPSHOT, unlocked)?;
-    if difficulty_active(pkg, state, game, 1) {
-        super::super::add_property_i64(player, "gold", 2);
-    }
+    let learned = culture(state);
+    let gold = native_growth::linked(pkg,THEME,learned.as_ref(),game,Growth::OpeningGold,None);
+    super::super::add_property_i64(player, "gold", gold);
     Ok(())
 }
 
@@ -74,15 +59,15 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, curr
     }
     let unlocked = culture(state);
     let attrs = [
-        ("atk", "display_bat_attack", 2),
-        ("def", "display_bat_def", 3),
-        ("max_hp", "display_bat_max_hp", 1),
+        ("atk", "display_bat_attack", Growth::Attack),
+        ("def", "display_bat_def", Growth::Defense),
+        ("max_hp", "display_bat_max_hp", Growth::MaxHp),
     ];
     let blackboard: Vec<_> = attrs
         .into_iter()
         .filter_map(|(key, display, difficulty)| {
             let value = culture_value(pkg, unlocked.as_ref(), display)
-                + 3 * i64::from(difficulty_active(pkg, state, &current["game"], difficulty));
+                + native_growth::linked(pkg, THEME, unlocked.as_ref(), &current["game"], difficulty, None);
             (value != 0).then(|| json!({"key":key,"value":value as f64 / 100.0,"valueStr":null}))
         })
         .collect();
@@ -103,10 +88,10 @@ pub(in crate::rlv2) fn battle_exp(
     current: &Value,
     base_exp: i64,
 ) -> i64 {
-    let percent = 100
-        + super::chaos::chaos_exp_bonus(pkg, current)
-        + culture_value(pkg, culture(state).as_ref(), "display_exp")
-        + 5 * i64::from(difficulty_active(pkg, state, &current["game"], 1));
+    let learned = culture(state);
+    let percent = 100 + super::chaos::chaos_exp_bonus(pkg, current)
+        + culture_value(pkg, learned.as_ref(), "display_exp")
+        + native_growth::linked(pkg, THEME, learned.as_ref(), &current["game"], Growth::CommandExp, None);
     base_exp.saturating_mul(percent) / 100
 }
 
@@ -117,22 +102,20 @@ pub(in crate::rlv2) fn perfect_battle(
     player: &mut Value,
 ) {
     let hp = player["property"]["hp"]["current"].i64_or_zero();
-    let heal_threshold = [(40, 3), (23, 2), (16, 1)]
-        .into_iter()
-        .find_map(|(node, threshold)| unlocked(state, node).then_some(threshold))
-        .unwrap_or(0);
-    if hp > 0 && hp <= heal_threshold {
-        super::super::add_hp(player, "current", 1);
+    let heal = native_growth::amount(pkg, THEME, culture(state).as_ref(), Growth::PerfectHeal, Some(hp));
+    if heal > 0 {
+        super::super::add_hp(player, "current", heal);
         super::super::clamp_hp_current(player);
     }
-    if hp > 10 && difficulty_active(pkg, state, game, 3) {
-        super::super::add_property_i64(player, "shield", 1);
-    }
+    let learned = culture(state);
+    let shield = native_growth::linked(pkg,THEME,learned.as_ref(),game,Growth::PerfectShield,Some(hp));
+    super::super::add_property_i64(player, "shield", shield);
 }
 
 pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, pkg: &Package, current: &mut Value, zone: i64) {
-    if zone == 3 && unlocked(state, 21) {
-        super::chaos::change_vision(current, pkg, 1);
+    if zone == 3 {
+        let vision = native_growth::run(state, pkg, THEME, Growth::ThirdFloorVision);
+        if vision > 0 { super::chaos::change_vision(current, pkg, vision); }
     }
 }
 

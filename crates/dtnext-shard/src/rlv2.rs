@@ -94,8 +94,8 @@ impl ShardWorker {
         activity_id: Option<&str>,
     ) -> ShardResult {
         let resources = self.resources.clone();
-        let map_config = resources.rlv2_map.for_theme(theme);
-        let pool_config = resources.rlv2_pools.for_theme(theme);
+        let map_config = resources.rlv2_custom.and_then(|c| c.maps.for_theme(theme));
+        let pool_config = resources.rlv2_custom.and_then(|c| c.pools.for_theme(theme));
         let args = dtnext_rules::rlv2::CreateGameArgs {
             theme: theme.to_string(),
             mode: mode.to_string(),

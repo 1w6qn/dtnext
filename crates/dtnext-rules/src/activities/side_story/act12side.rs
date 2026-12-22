@@ -15,7 +15,8 @@ use crate::grant::grant_rewards_with_chars;
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 
 pub(crate) use battle::{
-    adjust_drops, battle_charms, on_battle, on_battle_start, record_replay_charms, stage_available,
+    adjust_drops, battle_charms, effective_zone, on_battle, on_battle_start, record_replay_charms,
+    stage_available,
 };
 pub(crate) use mission::Battle as MissionBattle;
 pub(crate) use mission::grant_activity_item;

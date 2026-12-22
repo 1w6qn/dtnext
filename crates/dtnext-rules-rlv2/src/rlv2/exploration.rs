@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::*;
 
@@ -82,7 +83,7 @@ fn finish_event_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i6
     let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
     if theme == super::sarkaz_mechanics::THEME {
         if retained.is_none() {
-            super::sarkaz_story::configure_floor(state, &current, 1, &mut map);
+            super::sarkaz_story::configure_floor(state, pkg, &current, 1, &mut map);
             super::sarkaz_challenge::configure_floor(pkg, &current, 1, &mut map["zones"]["1"], map_seed);
             super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
         }
@@ -534,13 +535,13 @@ pub(super) fn move_to_event(
         super::sami_chaos::node_rewards(state, pkg, &detail, &mut current, node_type, x, now, event_index)?;
     }
     if theme == "rogue_5" {
-        super::jiyuan_mechanics::on_enter(state, &mut current, zone, node_type)?;
+        super::jiyuan_mechanics::on_enter(state, pkg, &mut current, zone, node_type)?;
         if target.get("fts").is_none() {
             super::jiyuan_copper::grant_nonbattle_rewards(state, pkg, &detail, &mut current, now)?;
+            super::jiyuan_copper::agent::grant_node_rewards(
+                state, pkg, &detail, &mut current, zone, &node_index, node_type, event_index, now,
+            )?;
         }
-        super::jiyuan_copper::agent::grant_node_rewards(
-            state, pkg, &detail, &mut current, zone, &node_index, event_index, now,
-        )?;
     }
     let phantom_before = (theme == "rogue_1")
         .then(|| (current["buff"].clone(), current["inventory"].clone()));
@@ -601,7 +602,7 @@ pub(super) fn move_to_event(
         } else if employ {
             super::shop::build_employ_shop(
                 state, pkg, &detail, &current, zone, now, event_index, previous,
-            )
+            )?
         } else if let Some(previous) = previous {
             previous
         } else if closed {
@@ -633,7 +634,7 @@ pub(super) fn move_to_event(
                 pool_config.as_ref(),
             )?;
             if theme == "rogue_1" {
-                super::trader::open_phantom_bank(state, &current, &detail, &mut shop, now, event_index)?;
+                super::trader::open_phantom_bank(state, pkg, &current, &detail, &mut shop, now, event_index)?;
                 super::phantom_battle::enter_shop(state, pkg, &mut current, &detail, &mut shop, now, event_index)?;
             }
             shop
@@ -671,7 +672,7 @@ pub(super) fn move_to_event(
             super::jiyuan_mechanics::scene(state, &current, zone, &node_index, node_type)
         } else if theme == "rogue_1" {
             super::phantom_endings::scene(
-                state, &current, zone, node_type, &node_index, pool_config.as_ref(),
+                state, pkg, &current, zone, node_type, &node_index, pool_config.as_ref(),
             )?
         } else { sami_scene.as_deref() };
         let duel_scene = if theme == "rogue_6" && node_type == 262_144 {
@@ -692,7 +693,7 @@ pub(super) fn move_to_event(
                 &current,
                 current.get("player").unwrap_or(&Value::Null),
                 scene_id,
-            )
+            )?
         } else {
             build_scene_content(
                 pkg,
@@ -721,9 +722,9 @@ pub(super) fn move_to_event(
             }
         }
         if theme == "rogue_5" {
-            super::jiyuan_mechanics::filter_scene(state, &current, &mut scene);
+            super::jiyuan_mechanics::filter_scene(state, pkg, &current, &mut scene);
             current["player"]["cursor"] = json!({"zone":zone,"position":to});
-            super::jiyuan_copper::agent::add_entry(pkg, &current, &mut scene);
+            super::jiyuan_copper::agent::add_entry(pkg, &detail, &current, &current["player"], &mut scene)?;
             super::jiyuan_copper::divine_project_options(
                 state, pkg, &detail, &current, &current["player"], &mut scene, pool_config.as_ref(),
             );
@@ -738,6 +739,11 @@ pub(super) fn move_to_event(
             "content": { "scene": scene },
         })
     };
+    let rest_heal = if target.get("fts").is_none() && node_type == EV_REST && matches!(theme.as_str(),"rogue_3"|"rogue_6") {
+        let learned=super::development::run_nodes(state,&theme);
+        native_growth::amount(pkg,&theme,learned.as_ref(),Growth::RestHeal,None)
+            + native_growth::linked(pkg,&theme,learned.as_ref(),&current["game"],Growth::RestHeal,None)
+    } else {0};
     {
         let player = current.get_mut("player").or_bad_request("当前没有进行中的集成战略对局")?;
         let mut trace = player.field_array("trace")
@@ -762,12 +768,9 @@ pub(super) fn move_to_event(
             let hope = player["property"]["population"]["max"].i64_or_zero();
             player["property"]["population"]["max"] = json!(hope.saturating_add(2));
         }
-        if theme == "rogue_6" && node_type == EV_REST {
-            let unlocked = super::development::run_unlocked(state);
-            if target.get("fts").is_none() && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_31") {
-                add_hp(player, "current", 3);
-                clamp_hp_current(player);
-            }
+        if rest_heal > 0 {
+            add_hp(player, "current", rest_heal);
+            clamp_hp_current(player);
         }
     }
     {
@@ -1022,7 +1025,7 @@ fn generate_run_zone_inner(
         );
     }
     let rogue5_options = if theme == "rogue_5" {
-        super::jiyuan_mechanics::floor_options(state)
+        super::jiyuan_mechanics::floor_options(state, pkg)
     } else {
         Default::default()
     };
@@ -1061,7 +1064,7 @@ fn generate_run_zone_inner(
         }
     }
     if let Some(current) = castle.as_ref() {
-        super::phantom_endings::set_floor_boss(current, &mut generated, zone);
+        super::phantom_endings::set_floor_boss(pkg, current, &mut generated, zone)?;
         truth = crate::rlv2::map::mask_castle_zone(&mut generated, zone);
     }
     Ok((generated, truth))

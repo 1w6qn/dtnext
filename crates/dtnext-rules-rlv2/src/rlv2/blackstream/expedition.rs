@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use super::super::blackstream_story::{self as story, BEACON, PACT};
@@ -77,7 +78,7 @@ pub fn expedition_choice(
                 "scene_ro6_scout_2"
             };
             event["content"]["scene"] =
-                super::super::choice::pinned_scene_content(&detail, &current, &current["player"], scene);
+                super::super::choice::pinned_scene_content(&detail, &current, &current["player"], scene)?;
         }
     }
     player["state"] = json!(if pending.is_empty() {
@@ -121,7 +122,7 @@ fn sarkaz_dispatch(
         let detail = pkg.rogue_detail(SARKAZ).or_internal("萨卡兹内容包缺失")?;
         pending[origin_position]["content"]["scene"] = super::super::choice::pinned_scene_content(
             &detail, current, &current["player"], "scene_ro4_scout_2",
-        );
+        )?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
@@ -140,8 +141,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     let Some(expedition) = current["troop"]["expedition"].as_array().filter(|rows| !rows.is_empty()) else {
         return Ok(());
     };
-    let unlocked = state.get(&["rlv2", "outer", SARKAZ, "buff", "unlocked"]);
-    let idea = buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_23");
+    let ideas = native_growth::run(state, pkg, SARKAZ, Growth::SarkazReturnIdeas);
     let gold = has_relic(current, "rogue_4_relic_explore_10");
     let mut operators = Vec::new();
     let mut rewards = Vec::new();
@@ -152,7 +152,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
                 .is_some_and(|owned| owned["evolvePhase"].as_i64() == Some(2));
         operators.push(json!({"instId":inst,"isUpgrade":upgraded,"isCure":false}));
         rewards.push(json!({"id":"rogue_4_population","count":2,"instId":inst}));
-        if idea { rewards.push(json!({"id":super::super::sarkaz_mechanics::IDEA,"count":1,"instId":inst})); }
+        if ideas > 0 { rewards.push(json!({"id":super::super::sarkaz_mechanics::IDEA,"count":ideas,"instId":inst})); }
         if gold { rewards.push(json!({"id":"rogue_4_gold","count":5,"instId":inst})); }
     }
     current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
@@ -227,7 +227,7 @@ pub(in crate::rlv2) fn on_new_floor(
         }
     }
     let unlocked = super::super::development::run_unlocked(state);
-    if buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_33") {
+    if native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::ReturnScrap, None) > 0 {
         if let Some(id) = scrap::random_id(
             pkg,
             |kind| kind == scrap::Kind::Move,

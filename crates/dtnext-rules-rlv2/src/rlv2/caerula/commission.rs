@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
@@ -304,6 +305,7 @@ fn reward_scene(scene: &str, now: i64, seq: i64, extra: bool) -> Option<Value> {
 
 pub(in crate::rlv2) fn reward_items(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     choice: &str,
@@ -338,7 +340,7 @@ pub(in crate::rlv2) fn reward_items(
             *items = vec![("rogue_2_gold".into(), 8), ("rogue_2_key".into(), 2)];
         }
         ("3", "1" | "8") => {
-            let mut pool = super::super::caerula_archive::pool(state, detail, current, "relic");
+            let mut pool = super::super::caerula_archive::pool(state, pkg, detail, current, "relic");
             pool.retain(|id| !has_relic(current, id));
             let relics = some_or!(detail.list("Items"), return);
             let rare: std::collections::BTreeSet<_> = (0..relics.len())
@@ -361,6 +363,7 @@ pub(in crate::rlv2) fn reward_items(
 
 pub(in crate::rlv2) fn continue_reward(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     event: &mut Value,
     now: i64,
@@ -377,19 +380,15 @@ pub(in crate::rlv2) fn continue_reward(
     {
         return;
     }
-    let unlocked = super::super::caerula_progress::run_development(state);
-    let extra = buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_30")
-        && current["inventory"]["relic"]
-            .as_object()
-            .is_some_and(|relics| {
-                relics.values().any(|relic| {
-                    relic["id"].as_str().is_some_and(|id| {
-                        id.strip_prefix("rogue_2_band_")
-                            .and_then(|n| n.parse::<u8>().ok())
-                            .is_some_and(|n| (11..=14).contains(&n))
-                    })
+    let extra = native_growth::run(state, pkg, THEME, Growth::CommissionExtra) > 0
+        && pkg.rogue_detail(THEME).is_some_and(|detail| {
+            current["inventory"]["relic"].object_values().any(|relic| {
+                relic["used"] != true && relic["id"].as_str().is_some_and(|id| {
+                    detail.dict_record("BandRef", id).is_some()
+                        && detail.dict_record("Items", id).and_then(|item| item.str("Name")) == Some("心胜于物分队")
                 })
-            });
+            })
+        });
     if let Some(reward) = scene["id"]
         .as_str()
         .and_then(|id| reward_scene(id, now, seq, extra))

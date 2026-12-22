@@ -230,23 +230,9 @@ pub(in crate::rlv2) fn initialise_outer(
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    let common = some_or!(super::super::development::theme_data(pkg, THEME), return 100);
-    let points =
-        super::super::development::theme_display_values(pkg, THEME, unlocked, "display_grow_point")
-            .sum::<i64>();
-    let grade = current["game"]["modeGrade"].i64_or_zero();
-    let tier_bonus = common.records("DevelopmentsDifficultyNodeInfos").filter_map(|row| row.table("Value"))
-        .filter(|row| {
-            row.i64("EnableGrade")
-                .is_some_and(|required| grade >= required)
-        })
-        .filter(|row| {
-            row.str("BuffId")
-                .is_some_and(|id| buff_unlocked(unlocked, id))
-        })
-        .count() as i64
-        * 2;
-    100 + points + tier_bonus
+    100 + super::super::development::theme_display_total(pkg, THEME, unlocked, "display_grow_point")
+        + crate::rlv2::development::effects::linked(pkg, THEME, unlocked, &current["game"],
+            crate::rlv2::development::effects::Effect::GrowthPoints, None)
 }
 
 pub(crate) fn settle(

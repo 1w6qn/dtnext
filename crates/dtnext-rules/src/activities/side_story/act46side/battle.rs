@@ -83,11 +83,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((_, _, coin)) = drops.edition_currency(
+    let Some((_, edition, coin)) = drops.edition_currency(
         &stage.stage_id, STAGE_PREFIX, super::currency::CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
-    drops.authored_currency(package, &stage.stage_id, rank, coin);
+    drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
 }
 
 fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> Option<Record<'a>> {

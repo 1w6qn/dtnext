@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeMap;
@@ -122,7 +123,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
         let zone_key = zone.to_string();
         let path = ["rlv2", "run", "echoWish", &zone_key];
         if crate::ext::ext_get_i64(state, &path).unwrap_or(0) == 0 {
-            let mut candidates = super::super::caerula_archive::pool(state, detail, current, "relic");
+            let mut candidates = super::super::caerula_archive::pool(state, pkg, detail, current, "relic");
             candidates.retain(|id| !has_relic(current, id));
             if let Some(id) = pick_n(
                 seed(now, THEME, &format!("echo-wish|{zone}")),
@@ -455,6 +456,7 @@ pub(in crate::rlv2) fn finish_treasure_roll(
 
 pub(in crate::rlv2) fn wish_rewards(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     chosen: &[Value],
@@ -468,7 +470,7 @@ pub(in crate::rlv2) fn wish_rewards(
         Vec::new()
     };
     if roll >= 6 || roll < 2 {
-        let mut pool = super::super::caerula_archive::pool(state, detail, current, "relic");
+        let mut pool = super::super::caerula_archive::pool(state, pkg, detail, current, "relic");
         pool.retain(|id| {
             !has_relic(current, id)
                 && !chosen
@@ -517,7 +519,7 @@ pub(in crate::rlv2) fn rewards(
     if variation(current, zone, 5) && rng_chance(&mut rng, 0.3) {
         grant_ticket(state)?;
     }
-    let mut relics = super::super::caerula_archive::pool(state, detail, current, "relic");
+    let mut relics = super::super::caerula_archive::pool(state, pkg, detail, current, "relic");
     relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
     let extra_rewards = |key: &str| {
         super::super::caerula_difficulty::held_buffs(pkg, current)
@@ -545,11 +547,10 @@ pub(in crate::rlv2) fn rewards(
     ) {
         reward(&mut rewards, &id, 1);
     }
-    if rng_chance(&mut rng, 0.14)
-        && buff_unlocked(
-            super::super::caerula_progress::run_development(state).as_ref(),
-            "rogue_2_outbuff_2",
-        )
+    if native_growth::run(state, pkg, THEME, Growth::DriftCache) > 0
+        && crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
+            .amount("battleReward", "caerula.driftCacheChance")
+            .is_some_and(|p| rng_chance(&mut rng, p))
     {
         if let Some(id) = relics.get(rng_below(&mut rng, relics.len())) {
             rewards.push(json!({"index":rewards.len(),"done":0,"items":(0..=2).map(|sub| json!({"id":"rogue_2_treasure","sub":sub,"count":1,"_actual_id":id})).collect::<Vec<_>>()}));
@@ -567,19 +568,21 @@ pub(in crate::rlv2) fn rewards(
     if variation(current, zone, 7) {
         reward(&mut rewards, "rogue_2_hpmax", 1);
     }
-    let grade = current["game"]["equivalentGrade"].i64_or_zero();
-    if let Some(genes) = current["troop"]["chars"]
-        .as_object()
-        .filter(|_| grade >= 16)
+    let difficulty = crate::rlv2::difficulty_effects::current(pkg,current);
+    let profile = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current);
+    let chance = profile.amount("settlement","caerula.geneChance");
+    if let (Some(chance), Some(genes)) = (chance, current["troop"]["chars"].as_object()
+        .filter(|_|difficulty.opening_relic().is_some_and(|id|
+            crate::rlv2::has_relic(current,id))))
     {
         let eligible = genes
             .values()
             .filter(|character| mutation(&character["charBuff"]).is_some())
             .count();
-        if eligible > 0 && rng_chance(&mut rng, 0.2) {
+        if eligible > 0 && rng_chance(&mut rng, chance) {
             reward(
                 &mut rewards,
-                if eligible > 1 && rng_chance(&mut rng, 0.25) {
+                if eligible > 1 && profile.amount("settlement","caerula.geneGroupChance").is_some_and(|n|rng_chance(&mut rng,n)) {
                     "rogue_2_bigpill"
                 } else {
                     "rogue_2_pill"

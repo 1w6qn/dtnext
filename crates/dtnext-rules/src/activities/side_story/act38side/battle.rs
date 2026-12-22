@@ -27,6 +27,7 @@ pub(crate) fn adjust_drops(
 ) {
     if !stage.stage_id.starts_with(STAGE_PREFIX) { return; }
     side_battle::clear_currency(&mut drops.first, &mut drops.normal, content::is_currency);
-    let (_, coin) = some_or!(edition_at(package, started_at, false).and_then(shop_currency), return);
-    drops.authored_currency(package, &stage.stage_id, rank, coin);
+    let edition = some_or!(edition_at(package, started_at, false), return);
+    let (_, coin) = some_or!(shop_currency(edition), return);
+    drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
 }

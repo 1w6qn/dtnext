@@ -639,8 +639,10 @@ pub(crate) fn append_coin_drops(
     first: &mut Vec<RewardBundle>, normal: &mut Vec<RewardBundle>, package: &Package,
     id: &str, stage: &str, rank: i64, coin: &str, item_type: &str,
 ) {
-    if let Some(count) = first_coin_count(package, id, stage).filter(|n| *n > 0) {
-        first.push(RewardBundle::new(coin, count, item_type));
+    if rank == COMPLETE_STATE {
+        if let Some(count) = first_coin_count(package, id, stage).filter(|n| *n > 0) {
+            first.push(RewardBundle::new(coin, count, item_type));
+        }
     }
     if let Some(count) = normal_coin_count(package, id, stage, rank).filter(|n| *n > 0) {
         normal.push(RewardBundle::new(coin, count, item_type));
@@ -649,14 +651,18 @@ pub(crate) fn append_coin_drops(
 
 pub(crate) fn first_coin_count(package: &Package, id: &str, stage: &str) -> Option<i64> {
     let coin = token(package, id)?;
-    let info = sidestory::battle::stage_rewards(package, stage)?;
-    Some(sidestory::battle::first_item(package, info, coin)?.count)
+    sidestory::battle::stage_rewards(package, stage)
+        .and_then(|info| sidestory::battle::first_item(package, info, coin))
+        .map(|item| item.count)
+        .or_else(|| crate::battle::drop_patterns::fixed(package, id, stage, COMPLETE_STATE, true, coin))
 }
 
 fn normal_coin_count(package: &Package, id: &str, stage: &str, rank: i64) -> Option<i64> {
     let coin = token(package, id)?;
-    let info = sidestory::battle::stage_rewards(package, stage)?;
-    Some(sidestory::battle::fixed_item(package, info, rank, coin)?.count)
+    sidestory::battle::stage_rewards(package, stage)
+        .and_then(|info| sidestory::battle::fixed_item(package, info, rank, coin))
+        .map(|item| item.count)
+        .or_else(|| crate::battle::drop_patterns::fixed(package, id, stage, rank, false, coin))
 }
 
 pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(bool, bool)> {
@@ -717,12 +723,12 @@ pub(crate) fn require_battle_coins(
     if first && (display.is_none_or(|(offered, _)| offered) || stage.first_rewards.iter().any(|reward| shows(&reward.id)))
         && first_coin_count(package, id, &stage.stage_id).is_none()
     {
-        return Err(RuleError::internal(format!("当前内容包缺少别传首通代币数量：{id}/{}", stage.stage_id)));
+        return Err(RuleError::internal(format!("缺少已核实的别传首通代币数量：{id}/{}", stage.stage_id)));
     }
     if display.is_none_or(|(_, offered)| offered) || stage.drop_entries.iter().any(|entry| shows(&entry.item_id)) {
         for required in [2, COMPLETE_STATE] {
             if rank.is_none_or(|r| r == required) && normal_coin_count(package, id, &stage.stage_id, required).is_none() {
-                return Err(RuleError::internal(format!("当前内容包缺少别传 {required} 星代币数量：{id}/{}", stage.stage_id)));
+                return Err(RuleError::internal(format!("缺少已核实的别传 {required} 星代币数量：{id}/{}", stage.stage_id)));
             }
         }
     }

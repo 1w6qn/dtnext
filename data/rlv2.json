@@ -1,0 +1,7271 @@
+{
+  "schemaVersion": 1,
+  "custom": {
+    "enabled": false,
+    "maps": {},
+    "pools": {}
+  },
+  "buffs": [
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 0,
+        "maxGrade": 0,
+        "modes": [
+          "NORMAL",
+          "MONTH_TEAM"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowAtk",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.7
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 0,
+        "maxGrade": 0,
+        "modes": [
+          "NORMAL",
+          "MONTH_TEAM"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowHp",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.6
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 1,
+        "maxGrade": 1,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowAtk",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.8
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 1,
+        "maxGrade": 1,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowHp",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.8
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 2,
+        "maxGrade": 2,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowAtk",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.85
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 2,
+        "maxGrade": 2,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowHp",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.85
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 3,
+        "maxGrade": 3,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowAtk",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.9
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 3,
+        "maxGrade": 3,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "blackstream.lowHp",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.9
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_5",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 0,
+        "maxGrade": 0,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "jiyuan.lowScale",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.8
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_5",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 1,
+        "maxGrade": 1,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "jiyuan.lowScale",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.9
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_5",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 0,
+        "maxGrade": 0,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "jiyuan.skyAtk",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.75
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_5",
+      "phase": "battle",
+      "stack": "first",
+      "scope": "custom",
+      "trigger": {
+        "kind": "difficulty",
+        "minGrade": 0,
+        "maxGrade": 0,
+        "modes": [
+          "NORMAL"
+        ]
+      },
+      "buff": {
+        "key": "jiyuan.skyHp",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.5
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_2",
+      "phase": "settlement",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "relic",
+        "id": "rogue_2_relic_fight_159"
+      },
+      "buff": {
+        "key": "caerula.geneChance",
+        "blackboard": [
+          {
+            "key": "value",
+            "valueStr": "drop:caerula.geneChance"
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_2",
+      "phase": "settlement",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "relic",
+        "id": "rogue_2_relic_fight_159"
+      },
+      "buff": {
+        "key": "caerula.geneGroupChance",
+        "blackboard": [
+          {
+            "key": "value",
+            "valueStr": "drop:caerula.geneGroupChance"
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_3",
+      "phase": "map",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "sami.alternateBossChance",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.35
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_2",
+      "phase": "shop",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "caerula.extraDiscountChance",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 0.09929078014184398
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_2",
+      "phase": "battleReward",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "caerula.driftCacheChance",
+        "blackboard": [
+          {
+            "key": "value",
+            "valueStr": "drop:caerula.driftCacheChance"
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_3",
+      "phase": "opening",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "band",
+        "id": "rogue_3_band_12",
+        "modes": [
+          "CHALLENGE"
+        ],
+        "predefined": "rogue_3_challenge_12"
+      },
+      "buff": {
+        "key": "sami.extraOpeningTotems",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_5",
+      "phase": "shop",
+      "scope": "custom",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "jiyuan.skyRefreshSurcharge",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_5",
+      "phase": "opening",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "initial_stash_recruit_limit",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 2
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "opening",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "initial_stash_recruit_limit",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "opening",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "initial_scrap_seed_count",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 2
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_3",
+      "phase": "battleReward",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "base_totem_choices",
+        "blackboard": [
+          {
+            "key": "value",
+            "valueStr": "drop:sami.baseTotemChoices"
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "map",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "viewpoint_radius",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "map",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "expanded_viewpoint_bonus",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "theme": "rogue_6",
+      "phase": "enterViewpoint",
+      "stack": "first",
+      "trigger": {
+        "kind": "theme"
+      },
+      "buff": {
+        "key": "viewpoint_radius_bonus",
+        "blackboard": [
+          {
+            "key": "value",
+            "value": 2
+          }
+        ]
+      }
+    }
+  ],
+  "tables": {
+    "blackstreamSurprise": {
+      "oneIn": 1000,
+      "branches": {
+        "choice_ro6_surprise_5": [
+          "scene_ro6_surprise_2",
+          "scene_ro6_surprise_3",
+          "scene_ro6_surprise_4"
+        ],
+        "choice_ro6_surprise_6": [
+          "scene_ro6_surprise_6",
+          "scene_ro6_surprise_7"
+        ],
+        "choice_ro6_surprise_9": [
+          "scene_ro6_surprise_7",
+          "scene_ro6_surprise_10"
+        ],
+        "choice_ro6_surprise_11": [
+          "scene_ro6_surprise_6",
+          "scene_ro6_surprise_10"
+        ]
+      }
+    },
+    "sarkazObservedPools": {
+      "shop_fragments": [
+        [
+          "rogue_4_fragment_D_07",
+          6,
+          2
+        ],
+        [
+          "rogue_4_fragment_D_19",
+          2,
+          1
+        ],
+        [
+          "rogue_4_fragment_F_02",
+          6,
+          5
+        ],
+        [
+          "rogue_4_fragment_F_04",
+          6,
+          1
+        ],
+        [
+          "rogue_4_fragment_F_08",
+          4,
+          1
+        ],
+        [
+          "rogue_4_fragment_F_27",
+          2,
+          1
+        ],
+        [
+          "rogue_4_fragment_F_29",
+          6,
+          1
+        ],
+        [
+          "rogue_4_fragment_I_1",
+          4,
+          2
+        ]
+      ],
+      "shop_relic_tiers": [
+        [
+          2,
+          32
+        ],
+        [
+          3,
+          20
+        ],
+        [
+          4,
+          35
+        ]
+      ]
+    },
+    "openingSupport": {
+      "offerCount": 3
+    },
+    "merchantShelf": {
+      "ticket_price": 4,
+      "relic_price": 8,
+      "premium_price": 12,
+      "sami_extra_relic_price": 16,
+      "sami_vision_price": 12,
+      "sami_totem_price": 8,
+      "double_ticket_price": 5,
+      "sarkaz_temp_ticket_price": 8,
+      "rarity_price_step": 4,
+      "first_floor_jobs": [
+        "pioneer",
+        "caster",
+        "medic"
+      ],
+      "premium_slots": 2,
+      "premium_min_rarity": 3,
+      "normal_slots": [
+        [
+          "relic",
+          8
+        ],
+        [
+          "tool",
+          8
+        ],
+        [
+          "relic",
+          8
+        ],
+        [
+          "relic",
+          12
+        ]
+      ],
+      "sarkaz_slots": [
+        [
+          "tool",
+          8
+        ]
+      ],
+      "sami_target": [
+        6,
+        7
+      ],
+      "sami_reduced_price_target": 9,
+      "sami_investigation_target": 7,
+      "sarkaz_first_target": 9,
+      "sarkaz_target": 10,
+      "sarkaz_repeat_tiers": [
+        2,
+        3,
+        4
+      ],
+      "sarkaz_recycles": 5,
+      "preferred_ticket_chance": 0.5,
+      "sale_ratio": 0.5,
+      "sami_half_zone": 6,
+      "sarkaz_half_shop": "zone_6_shop",
+      "jiyuan_disc_span": [
+        1,
+        8
+      ],
+      "jiyuan_candle": "rogue_5_relic_legacy_151",
+      "jiyuan_whistle_price": 16,
+      "jiyuan_shelf_zones": [
+        1,
+        8
+      ],
+      "bank_extra_phantom": [
+        "bank_reward_1",
+        "bank_reward_5"
+      ],
+      "bank_extra_other": [
+        "bank_reward_3",
+        "bank_reward_5"
+      ],
+      "caerula_bank_cost_multipliers": [
+        [
+          "bank_reward_3",
+          1.5
+        ],
+        [
+          "bank_reward_5",
+          2
+        ]
+      ],
+      "caerula_base_roll_rate": 0.8,
+      "caerula_refresh_relic_chance": 0.25,
+      "sami_invitation_chance": 0.8,
+      "sami_invitation_price": 1
+    },
+    "blackstreamHiring": {
+      "base_price": 4,
+      "free_range": [
+        2,
+        3
+      ],
+      "size": 8,
+      "purchase_limit": 3,
+      "refresh_limit": 4,
+      "refresh_step": 4
+    },
+    "bankTerms": {
+      "phantom_open_chance": 0.3,
+      "phantom_stop_chance": 0.05,
+      "phantom_withdraw_fees": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        32
+      ],
+      "withdraw_fee_cap": 7,
+      "sarkaz_base_limit": 12,
+      "sarkaz_upgraded_limit": 20,
+      "sarkaz_fee_cap": 12,
+      "sarkaz_upgraded_fee_cap": 7,
+      "phantom_reward_items": {
+        "bank_reward_2": "rogue_1_relic_r13",
+        "bank_reward_4": "rogue_1_relic_q28"
+      }
+    },
+    "localDifficultyWeatherByPhase": {
+      "early": [
+        0,
+        10,
+        15,
+        20,
+        20,
+        0
+      ],
+      "middle": [
+        10,
+        20,
+        30,
+        30,
+        30,
+        30
+      ],
+      "late": [
+        10,
+        20,
+        40,
+        40,
+        40,
+        30
+      ]
+    },
+    "localDifficultyEra": {
+      "naturalRate": 0.3,
+      "rateByFloor": [
+        0,
+        0,
+        0.1,
+        0.15,
+        0.2,
+        0.2,
+        0.2
+      ],
+      "ropeRate": 0.1
+    },
+    "localDifficultyRunes": [
+      {
+        "theme": "rogue_5",
+        "gate": "boss.cannon",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "atk",
+              "value": 1.5
+            },
+            {
+              "key": "key",
+              "valueStr": "enemy_atk_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2119_dyshhj|enemy_2119_dyshhj_2"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.beast",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "max_hp",
+              "value": 2
+            },
+            {
+              "key": "key",
+              "valueStr": "enemy_max_hp_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2123_dyjsww"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.beast",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "atk",
+              "value": 2
+            },
+            {
+              "key": "key",
+              "valueStr": "enemy_atk_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2124_dyjsfg"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.sword",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "atk",
+              "value": 2
+            },
+            {
+              "key": "key",
+              "valueStr": "enemy_atk_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2130_dyswrd|enemy_2131_dyfire"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.beast",
+        "stage": "ro5_b_7",
+        "buff": {
+          "key": "enemy_skill_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2123_dyjsww"
+            },
+            {
+              "key": "skill_name",
+              "valueStr": "SummonBranchEnemy"
+            },
+            {
+              "key": "key",
+              "valueStr": "branch_id"
+            },
+            {
+              "key": "value_str",
+              "valueStr": "dyjsww_summon_hard"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.barrier",
+        "buff": {
+          "key": "enemy_skill_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 1.5
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2118_dylbhm"
+            },
+            {
+              "key": "skill_name",
+              "valueStr": "ChangeYinYang"
+            },
+            {
+              "key": "key",
+              "valueStr": "hp_ratio"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.cannon",
+        "buff": {
+          "key": "enemy_skill_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 90
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2119_dyshhj|enemy_2119_dyshhj_2"
+            },
+            {
+              "key": "skill_name",
+              "valueStr": "Bombard"
+            },
+            {
+              "key": "key",
+              "valueStr": "respawn_time"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.cards",
+        "buff": {
+          "key": "enemy_skill_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 2
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2126_dycyue"
+            },
+            {
+              "key": "skill_name",
+              "valueStr": "SendPunchCard"
+            },
+            {
+              "key": "key",
+              "valueStr": "cnt"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "boss.cards",
+        "buff": {
+          "key": "enemy_skill_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 2
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2127_dysuih"
+            },
+            {
+              "key": "skill_name",
+              "valueStr": "SendFireCard"
+            },
+            {
+              "key": "key",
+              "valueStr": "cnt"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "copper.atk",
+        "buff": {
+          "key": "enemy_talent_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 0.5
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2121_dyspl2"
+            },
+            {
+              "key": "talent_key",
+              "valueStr": "Possess"
+            },
+            {
+              "key": "key",
+              "valueStr": "atk"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "copper.harm",
+        "buff": {
+          "key": "enemy_talent_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 0.8
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2121_dyspl2"
+            },
+            {
+              "key": "talent_key",
+              "valueStr": "Possess"
+            },
+            {
+              "key": "key",
+              "valueStr": "range_radius"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "copper.harm",
+        "buff": {
+          "key": "enemy_talent_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 1
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2121_dyspl2"
+            },
+            {
+              "key": "talent_key",
+              "valueStr": "Possess"
+            },
+            {
+              "key": "key",
+              "valueStr": "is_hard_level"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_5",
+        "gate": "copper.harm",
+        "buff": {
+          "key": "enemy_talent_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "value",
+              "value": 0.2
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2121_dyspl2"
+            },
+            {
+              "key": "talent_key",
+              "valueStr": "Possess"
+            },
+            {
+              "key": "key",
+              "valueStr": "ep_damage_ratio"
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_6",
+        "gate": "chimera",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "key",
+              "valueStr": "enemy_def_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2150_shchmr"
+            },
+            {
+              "key": "def",
+              "value": 1.5
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_6",
+        "gate": "chimera",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "key",
+              "valueStr": "rogue_6_level_13"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2150_shchmr"
+            },
+            {
+              "key": "ep_damage_ratio",
+              "value": 0.1
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_6",
+        "gate": "orb",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "key",
+              "valueStr": "enemy_max_hp_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2148_shorbb"
+            },
+            {
+              "key": "max_hp",
+              "value": 2
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_6",
+        "gate": "orb",
+        "buff": {
+          "key": "enemy_talent_blackboard_assign",
+          "blackboard": [
+            {
+              "key": "talent_key",
+              "valueStr": "Aura"
+            },
+            {
+              "key": "key",
+              "valueStr": "value_damage"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2148_shorbb"
+            },
+            {
+              "key": "value",
+              "value": 100
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_6",
+        "gate": "dogHeal",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "key",
+              "valueStr": "enemy_max_hp_down"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2137_shsdgo"
+            },
+            {
+              "key": "max_hp",
+              "value": 1.5
+            }
+          ]
+        }
+      },
+      {
+        "theme": "rogue_6",
+        "gate": "dogHeal",
+        "buff": {
+          "key": "global_buff_normal",
+          "blackboard": [
+            {
+              "key": "key",
+              "valueStr": "rogue_6_level_15"
+            },
+            {
+              "key": "selector.enemy",
+              "valueStr": "enemy_2137_shsdgo"
+            },
+            {
+              "key": "hp_ratio",
+              "value": 0.01
+            }
+          ]
+        }
+      }
+    ],
+    "localDifficultyCopper": {
+      "additionalBlank": 3,
+      "redraw": [
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [
+          1,
+          2,
+          2,
+          4,
+          6,
+          9
+        ]
+      ],
+      "wrathFloors": [
+        [
+          3
+        ],
+        [
+          2,
+          4,
+          6,
+          7
+        ]
+      ],
+      "gildChance": {
+        "低": 0.15,
+        "标准": 0.25,
+        "中": 0.35,
+        "高": 0.5
+      }
+    },
+    "blackstreamMap": {
+      "scope": "explicit-custom-layouts",
+      "floors": [
+        [
+          {
+            "id": "floor-1-single-exit",
+            "rows": [
+              ".+>v.",
+              ">+o+o",
+              ".>>o."
+            ],
+            "start": 101,
+            "ends": [
+              401
+            ],
+            "terminalType": 8388608,
+            "fixed": [
+              [
+                301,
+                4096
+              ]
+            ]
+          },
+          {
+            "id": "floor-1-vertical-fork",
+            "rows": [
+              ".+v+o",
+              ">vv+o",
+              ">o>o."
+            ],
+            "start": 201,
+            "ends": [
+              2,
+              400
+            ],
+            "terminalType": 8388608,
+            "fixed": [
+              [
+                100,
+                4096
+              ],
+              [
+                401,
+                4096
+              ]
+            ]
+          },
+          {
+            "id": "floor-1-horizontal-fork",
+            "rows": [
+              ".>++o",
+              ">>+v.",
+              ".>>>o"
+            ],
+            "start": 1,
+            "ends": [
+              400,
+              402
+            ],
+            "terminalType": 8388608,
+            "fixed": [
+              [
+                301,
+                4096
+              ]
+            ]
+          }
+        ],
+        [
+          {
+            "id": "floor-2-03",
+            "rows": [
+              "v+o+v",
+              "++>>v",
+              ">++ov",
+              ">>>>o"
+            ],
+            "start": 102,
+            "ends": [
+              200,
+              402
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-02",
+            "rows": [
+              "+ov+o",
+              ">++>o",
+              "+v++v",
+              ">>ooo"
+            ],
+            "start": 103,
+            "ends": [
+              100,
+              403
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-07",
+            "rows": [
+              "+>vv.",
+              ">>vvv",
+              "+>+>v",
+              "o>>>o"
+            ],
+            "start": 403,
+            "ends": [
+              101,
+              300
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-05",
+            "rows": [
+              ".+>>o",
+              "++>>v",
+              "v++>v",
+              ">o>>o"
+            ],
+            "start": 202,
+            "ends": [
+              2,
+              400
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-09",
+            "rows": [
+              ".>>+o",
+              "++++o",
+              "v>+>v",
+              "o>o>o"
+            ],
+            "start": 400,
+            "ends": [
+              3,
+              403
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-06",
+            "rows": [
+              "++>+o",
+              "v>v>v",
+              "o.++v",
+              ".>>oo"
+            ],
+            "start": 200,
+            "ends": [
+              2,
+              203
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-08",
+            "rows": [
+              ">+++v",
+              "+o+>v",
+              "o.v>v",
+              ".>o.o"
+            ],
+            "start": 401,
+            "ends": [
+              1,
+              103
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-10",
+            "rows": [
+              ">>++o",
+              ">++>v",
+              ".+v.o",
+              ".o>o."
+            ],
+            "start": 400,
+            "ends": [
+              203,
+              402
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-01",
+            "rows": [
+              "+>>v.",
+              "v.>v.",
+              "+>>+v",
+              ">>>>o"
+            ],
+            "start": 3,
+            "ends": [
+              200,
+              402
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-2-04",
+            "rows": [
+              "+++>v",
+              "vv>+o",
+              "v++>v",
+              "ooo.o"
+            ],
+            "start": 203,
+            "ends": [
+              3,
+              401
+            ],
+            "terminalType": 8388608
+          }
+        ],
+        [
+          {
+            "id": "floor-3-01",
+            "rows": [
+              "..+v.v.",
+              ".+v+>+v",
+              ">v+>+>v",
+              ".>+o>ov",
+              "..>>>>o"
+            ],
+            "start": 2,
+            "ends": [
+              502
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-02",
+            "rows": [
+              ">>>+++v",
+              ">++>>>v",
+              ">vo..+v",
+              "v>>>+oo",
+              ">>>>o.."
+            ],
+            "start": 2,
+            "ends": [
+              602
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-08",
+            "rows": [
+              ".+++>+o",
+              ">v+o.v.",
+              ">++o+>v",
+              "+o>+v.v",
+              ">>oo>oo"
+            ],
+            "start": 400,
+            "ends": [
+              403
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-09",
+            "rows": [
+              "v+>>o+v",
+              "+>+>++v",
+              ">+>>ovv",
+              ".o..+vo",
+              "..>>>o."
+            ],
+            "start": 504,
+            "ends": [
+              201
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-05",
+            "rows": [
+              "+>>++>v",
+              "o>>>>vv",
+              "..>+>vo",
+              ">++v.+v",
+              ".>o>>>o"
+            ],
+            "start": 304,
+            "ends": [
+              300
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-04",
+            "rows": [
+              "..+ov..",
+              "+>++>>v",
+              ">++v.>o",
+              ".vv+>+v",
+              ">>>o>oo"
+            ],
+            "start": 101,
+            "ends": [
+              502
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-03",
+            "rows": [
+              ".>++>>o",
+              "v.+++v.",
+              ">>>vv+v",
+              "+>+vv>v",
+              "o.o>o>o"
+            ],
+            "start": 103,
+            "ends": [
+              401
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-10",
+            "rows": [
+              "+>>++ov",
+              "v.v+>+o",
+              "+>+v.+o",
+              "+>oovv.",
+              ">>>>>>o"
+            ],
+            "start": 602,
+            "ends": [
+              303
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-07",
+            "rows": [
+              ".>>++ov",
+              "+>>++ov",
+              "o+>+>>v",
+              "+>+o.>o",
+              ">>o...."
+            ],
+            "start": 401,
+            "ends": [
+              4
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-3-06",
+            "rows": [
+              "..>+v..",
+              "...+>v.",
+              "+>>v.+v",
+              "++>o>ov",
+              ">>>>o>o"
+            ],
+            "start": 404,
+            "ends": [
+              202
+            ],
+            "terminalType": 4
+          }
+        ],
+        [
+          {
+            "id": "floor-4-11",
+            "rows": [
+              "+>>v.v+v",
+              "+++>++vo",
+              "oov.ov>o",
+              ".>o>+>v.",
+              "...>>>o."
+            ],
+            "start": 601,
+            "ends": [
+              100,
+              203,
+              504
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-03",
+            "rows": [
+              "+>>v>v+v",
+              ">+>+>>+v",
+              ".v++>v+v",
+              ">o+o.>vv",
+              ".>o.>>oo"
+            ],
+            "start": 104,
+            "ends": [
+              0,
+              400,
+              503
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-05",
+            "rows": [
+              "++>+>>vv",
+              "+>o>v.>v",
+              ">o++>>+o",
+              "..+>+>>o",
+              "..>oo..."
+            ],
+            "start": 303,
+            "ends": [
+              200,
+              700,
+              703
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-01",
+            "rows": [
+              "..>v+>ov",
+              "vv.>v.+o",
+              "vvv.>+>v",
+              "++>>+++v",
+              ">>o>>>>o"
+            ],
+            "start": 4,
+            "ends": [
+              300,
+              604,
+              701
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-09",
+            "rows": [
+              "v.>v>>>v",
+              ">+ov+>vv",
+              "v+v+v.+o",
+              ">+v>v+o.",
+              ".>>>>>>o"
+            ],
+            "start": 501,
+            "ends": [
+              103,
+              400,
+              704
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-06",
+            "rows": [
+              "....vv..",
+              ".vv>>+vv",
+              ">+>+>+>v",
+              ".o.+>o+v",
+              "..>o>>oo"
+            ],
+            "start": 403,
+            "ends": [
+              101,
+              400,
+              701
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-07",
+            "rows": [
+              "v+ov>vv.",
+              ">v.>>>vv",
+              ">vv.>>vv",
+              ".++vv.vv",
+              ".o>>>>>o"
+            ],
+            "start": 402,
+            "ends": [
+              0,
+              303,
+              702
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-10",
+            "rows": [
+              "v...+o+v",
+              "+>+v+o+o",
+              "+>>+>>>o",
+              "v..++>>v",
+              "o.>>>>oo"
+            ],
+            "start": 500,
+            "ends": [
+              4,
+              604,
+              701
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-04",
+            "rows": [
+              ".+v+>>>v",
+              ".+>++v.o",
+              "+o.+>>o.",
+              "v>>+>>+o",
+              "o>>>>>o."
+            ],
+            "start": 304,
+            "ends": [
+              3,
+              602,
+              701
+            ],
+            "terminalType": 8388608
+          },
+          {
+            "id": "floor-4-08",
+            "rows": [
+              ">>+>++vv",
+              ">>>++>>v",
+              "..>>+o+v",
+              ".>>+v.vo",
+              "..>oo.o."
+            ],
+            "start": 401,
+            "ends": [
+              0,
+              103,
+              700
+            ],
+            "terminalType": 8388608
+          }
+        ],
+        [
+          {
+            "id": "floor-5-10",
+            "rows": [
+              "..+>+o....",
+              ">vvvvv.>v.",
+              ".+o+>>v.>v",
+              "+>>>o+>+>v",
+              ">>>>>>>>>o"
+            ],
+            "start": 904,
+            "ends": [
+              203
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-05",
+            "rows": [
+              ".....+vv..",
+              "...+>ov++o",
+              ".>+>++>++v",
+              "v.v.+o+>ov",
+              ">>>>>>o>>o"
+            ],
+            "start": 302,
+            "ends": [
+              704
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-03",
+            "rows": [
+              "+>+>>>>>vv",
+              "v.v>v..>>v",
+              "v.>>>++>+v",
+              "+v.v.+o.>v",
+              ">o.>>o>>>o"
+            ],
+            "start": 200,
+            "ends": [
+              803
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-01",
+            "rows": [
+              "..>>++>vv.",
+              ">+>+oo.++o",
+              ".o.+>>>++v",
+              ".++>>+>ovo",
+              ".oo>>o..o."
+            ],
+            "start": 1,
+            "ends": [
+              502
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-02",
+            "rows": [
+              "..>++>+v.v",
+              ">v.vv.v+>v",
+              ".++ov>ov.v",
+              ">+>>o+++oo",
+              ">>o.>>o>>o"
+            ],
+            "start": 200,
+            "ends": [
+              504
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-09",
+            "rows": [
+              ".+>>v.+>+o",
+              ".+>>>vv.o.",
+              "+>vv>vvv.v",
+              "v.>v.++>+o",
+              ">>>>>oo>o."
+            ],
+            "start": 704,
+            "ends": [
+              402
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-04",
+            "rows": [
+              "..+>++>vvv",
+              "..v.>+>vvv",
+              "..>v.++>>v",
+              ".v.++vo>>v",
+              ">>>ooo>>>o"
+            ],
+            "start": 200,
+            "ends": [
+              801
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-08",
+            "rows": [
+              ">>>+++>+o",
+              ">+>vv>ov.",
+              ">++v+>v>v",
+              ".vvv>o+>v",
+              ".ooo..>>o"
+            ],
+            "start": 601,
+            "ends": [
+              204
+            ],
+            "terminalType": 4,
+            "reverseEdgesAt": [
+              402
+            ]
+          },
+          {
+            "id": "floor-5-06",
+            "rows": [
+              "+>>>+++>>v",
+              "v.+>vv>o+v",
+              "+>v.+v.>ov",
+              ">v>ov>+v>o",
+              ".>>>o.o>o."
+            ],
+            "start": 401,
+            "ends": [
+              703
+            ],
+            "terminalType": 4
+          },
+          {
+            "id": "floor-5-07",
+            "rows": [
+              "v>v.vv++>v",
+              "+>>+v>vv.v",
+              "o.+vv.>v+o",
+              ".+++>+++v.",
+              ".>o>>>>o>o"
+            ],
+            "start": 504,
+            "ends": [
+              501
+            ],
+            "terminalType": 4
+          }
+        ],
+        [
+          {
+            "id": "floor-6-01",
+            "rows": [
+              "...v..",
+              "..++v.",
+              ">>+++o",
+              "..>+o.",
+              "...o.."
+            ],
+            "start": 2,
+            "ends": [
+              302
+            ],
+            "terminalType": 4,
+            "fixed": [
+              [
+                102,
+                32768
+              ],
+              [
+                300,
+                32
+              ],
+              [
+                304,
+                1
+              ],
+              [
+                502,
+                4096
+              ]
+            ],
+            "action": 5,
+            "rowMajor": true
+          }
+        ]
+      ],
+      "portals": [
+        {
+          "id": "treehole-01",
+          "rows": [
+            ">>>>>>o"
+          ],
+          "start": 300,
+          "action": 2,
+          "families": [
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": "treehole-02",
+          "rows": [
+            "...v",
+            "..+v",
+            ".++v",
+            ">>>o"
+          ],
+          "start": 303,
+          "action": 2,
+          "families": [
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": "treehole-03",
+          "rows": [
+            "++v",
+            "++v",
+            ">>o"
+          ],
+          "start": 101,
+          "action": 2,
+          "families": [
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": "treehole-04",
+          "rows": [
+            ".+v..",
+            ">++>o",
+            ".>o.."
+          ],
+          "start": 1,
+          "action": 3,
+          "families": [
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "id": "treehole-05",
+          "rows": [
+            "++++v",
+            "++++v",
+            ">>+>o",
+            "..o.."
+          ],
+          "start": 203,
+          "families": [
+            5
+          ]
+        },
+        {
+          "id": "treehole-06",
+          "rows": [
+            "++v..",
+            "++++v",
+            "++++v",
+            ">+++v",
+            ".>>>o"
+          ],
+          "start": 0,
+          "fixed": [
+            [
+              202,
+              134217728
+            ]
+          ],
+          "families": [
+            6
+          ]
+        },
+        {
+          "id": "treehole-07",
+          "rows": [
+            "++++v",
+            ">>>>o"
+          ],
+          "start": 1,
+          "fixed": [
+            [
+              400,
+              4096
+            ]
+          ],
+          "families": [
+            7
+          ]
+        },
+        {
+          "id": "treehole-08",
+          "rows": [
+            ">>>>>o"
+          ],
+          "start": 0,
+          "families": [
+            8
+          ]
+        },
+        {
+          "id": "treehole-09",
+          "rows": [
+            "+>v",
+            "+>v",
+            ">>o"
+          ],
+          "start": 1,
+          "families": [
+            9
+          ]
+        }
+      ],
+      "sunset": [
+        [
+          {
+            "story": 201,
+            "rows": [
+              "+>v",
+              ">+o",
+              ".o."
+            ]
+          },
+          {
+            "story": 101,
+            "rows": [
+              "+>v",
+              "v>o",
+              ">o."
+            ]
+          },
+          {
+            "story": 201,
+            "rows": [
+              ">v.",
+              ">+o",
+              ".o."
+            ]
+          }
+        ],
+        [
+          {
+            "story": 101,
+            "rows": [
+              "+v.",
+              "v+v",
+              ">>o"
+            ]
+          },
+          {
+            "story": 201,
+            "rows": [
+              "++v",
+              "ovv",
+              ">>o"
+            ]
+          },
+          {
+            "story": 202,
+            "rows": [
+              "+>o",
+              "++v",
+              "o>o"
+            ]
+          },
+          {
+            "story": 201,
+            "rows": [
+              "+>v",
+              ">+v",
+              ".>o"
+            ]
+          }
+        ],
+        [
+          {
+            "story": 200,
+            "rows": [
+              "+>o",
+              "++v",
+              "o>o"
+            ]
+          },
+          {
+            "story": 200,
+            "rows": [
+              ">+v",
+              "++v",
+              ">oo"
+            ]
+          },
+          {
+            "story": 101,
+            "rows": [
+              "++v",
+              ">+v",
+              ">>o"
+            ]
+          },
+          {
+            "story": 101,
+            "rows": [
+              "++v",
+              ">vv",
+              ">>o"
+            ]
+          },
+          {
+            "story": 201,
+            "rows": [
+              "+vv",
+              "++o",
+              ">>o"
+            ]
+          }
+        ]
+      ],
+      "blindness": {
+        "id": "floor-6-02",
+        "rows": [
+          "+o.>v",
+          "o.v.o",
+          ".++v.",
+          ">>>>o"
+        ],
+        "start": 203,
+        "ends": [
+          201
+        ],
+        "terminalType": 4,
+        "fixed": [
+          [
+            0,
+            32
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            100,
+            512
+          ],
+          [
+            300,
+            4096
+          ],
+          [
+            400,
+            2
+          ],
+          [
+            403,
+            1
+          ]
+        ],
+        "action": 5
+      },
+      "blindnessDistances": [
+        [
+          1,
+          1,
+          null
+        ],
+        [
+          16,
+          1,
+          null
+        ],
+        [
+          32,
+          1,
+          null
+        ]
+      ],
+      "distances": [
+        [
+          [
+            4096,
+            2,
+            4
+          ],
+          [
+            2097152,
+            2,
+            4
+          ],
+          [
+            268435456,
+            2,
+            4
+          ],
+          [
+            1,
+            1,
+            4
+          ],
+          [
+            2,
+            2,
+            4
+          ],
+          [
+            32,
+            2,
+            5
+          ],
+          [
+            512,
+            2,
+            5
+          ]
+        ],
+        [
+          [
+            4096,
+            3,
+            5
+          ],
+          [
+            2097152,
+            2,
+            6
+          ],
+          [
+            268435456,
+            2,
+            7
+          ],
+          [
+            1,
+            1,
+            7
+          ],
+          [
+            2,
+            3,
+            7
+          ],
+          [
+            134217728,
+            4,
+            6
+          ],
+          [
+            16,
+            3,
+            5
+          ],
+          [
+            32,
+            2,
+            7
+          ],
+          [
+            512,
+            4,
+            7
+          ],
+          [
+            1024,
+            3,
+            5
+          ],
+          [
+            2048,
+            2,
+            4
+          ],
+          [
+            33554432,
+            2,
+            5
+          ],
+          [
+            67108864,
+            3,
+            6
+          ],
+          [
+            16777216,
+            5,
+            6
+          ]
+        ],
+        [
+          [
+            8192,
+            5,
+            6
+          ],
+          [
+            262144,
+            2,
+            4
+          ],
+          [
+            4096,
+            3,
+            8
+          ],
+          [
+            2097152,
+            3,
+            6
+          ],
+          [
+            268435456,
+            2,
+            null
+          ],
+          [
+            1,
+            1,
+            null
+          ],
+          [
+            2,
+            3,
+            null
+          ],
+          [
+            16,
+            3,
+            6
+          ],
+          [
+            32,
+            1,
+            null
+          ],
+          [
+            512,
+            4,
+            null
+          ],
+          [
+            1024,
+            3,
+            6
+          ],
+          [
+            2048,
+            2,
+            4
+          ],
+          [
+            33554432,
+            4,
+            null
+          ],
+          [
+            4194304,
+            1,
+            null
+          ],
+          [
+            67108864,
+            4,
+            7
+          ]
+        ],
+        [
+          [
+            8192,
+            5,
+            8
+          ],
+          [
+            262144,
+            2,
+            null
+          ],
+          [
+            4096,
+            2,
+            null
+          ],
+          [
+            2097152,
+            2,
+            6
+          ],
+          [
+            268435456,
+            1,
+            null
+          ],
+          [
+            1,
+            1,
+            null
+          ],
+          [
+            2,
+            3,
+            null
+          ],
+          [
+            134217728,
+            4,
+            null
+          ],
+          [
+            16,
+            2,
+            null
+          ],
+          [
+            32,
+            1,
+            null
+          ],
+          [
+            512,
+            4,
+            null
+          ],
+          [
+            1024,
+            2,
+            4
+          ],
+          [
+            2048,
+            2,
+            4
+          ],
+          [
+            33554432,
+            2,
+            3
+          ],
+          [
+            4194304,
+            1,
+            null
+          ],
+          [
+            67108864,
+            3,
+            8
+          ],
+          [
+            16777216,
+            5,
+            null
+          ]
+        ],
+        [
+          [
+            8192,
+            5,
+            9
+          ],
+          [
+            262144,
+            2,
+            null
+          ],
+          [
+            4096,
+            2,
+            null
+          ],
+          [
+            2097152,
+            2,
+            6
+          ],
+          [
+            268435456,
+            1,
+            null
+          ],
+          [
+            1,
+            1,
+            null
+          ],
+          [
+            2,
+            3,
+            null
+          ],
+          [
+            134217728,
+            4,
+            null
+          ],
+          [
+            16,
+            2,
+            null
+          ],
+          [
+            32,
+            1,
+            null
+          ],
+          [
+            512,
+            4,
+            null
+          ],
+          [
+            1024,
+            2,
+            4
+          ],
+          [
+            33554432,
+            2,
+            3
+          ],
+          [
+            4194304,
+            1,
+            null
+          ],
+          [
+            67108864,
+            3,
+            8
+          ]
+        ],
+        [
+          [
+            8192,
+            3,
+            8
+          ],
+          [
+            262144,
+            2,
+            4
+          ],
+          [
+            4096,
+            1,
+            null
+          ],
+          [
+            2097152,
+            2,
+            null
+          ],
+          [
+            268435456,
+            2,
+            null
+          ],
+          [
+            1,
+            1,
+            null
+          ],
+          [
+            2,
+            3,
+            null
+          ],
+          [
+            16,
+            2,
+            null
+          ],
+          [
+            32,
+            1,
+            null
+          ],
+          [
+            512,
+            1,
+            null
+          ],
+          [
+            1024,
+            2,
+            null
+          ],
+          [
+            33554432,
+            3,
+            5
+          ],
+          [
+            4194304,
+            1,
+            null
+          ],
+          [
+            67108864,
+            5,
+            8
+          ]
+        ]
+      ],
+      "counts": [
+        [
+          [
+            4096,
+            1,
+            2
+          ],
+          [
+            2097152,
+            0,
+            1
+          ],
+          [
+            268435456,
+            0,
+            3
+          ],
+          [
+            1,
+            1,
+            5
+          ],
+          [
+            2,
+            0,
+            1
+          ],
+          [
+            32,
+            0,
+            2
+          ],
+          [
+            512,
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            4096,
+            0,
+            1
+          ],
+          [
+            2097152,
+            0,
+            1
+          ],
+          [
+            268435456,
+            0,
+            7
+          ],
+          [
+            1,
+            1,
+            6
+          ],
+          [
+            2,
+            0,
+            1
+          ],
+          [
+            134217728,
+            0,
+            1
+          ],
+          [
+            16,
+            0,
+            1
+          ],
+          [
+            32,
+            0,
+            2
+          ],
+          [
+            512,
+            0,
+            1
+          ],
+          [
+            1024,
+            0,
+            1
+          ],
+          [
+            2048,
+            0,
+            1
+          ],
+          [
+            33554432,
+            0,
+            1
+          ],
+          [
+            67108864,
+            0,
+            1
+          ],
+          [
+            16777216,
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            4096,
+            0,
+            1
+          ],
+          [
+            2097152,
+            0,
+            1
+          ],
+          [
+            8192,
+            0,
+            1
+          ],
+          [
+            262144,
+            0,
+            1
+          ],
+          [
+            268435456,
+            5,
+            11
+          ],
+          [
+            1,
+            0,
+            4
+          ],
+          [
+            2,
+            0,
+            3
+          ],
+          [
+            16,
+            0,
+            2
+          ],
+          [
+            32,
+            0,
+            3
+          ],
+          [
+            512,
+            0,
+            3
+          ],
+          [
+            1024,
+            0,
+            1
+          ],
+          [
+            2048,
+            0,
+            1
+          ],
+          [
+            33554432,
+            0,
+            1
+          ],
+          [
+            4194304,
+            0,
+            2
+          ],
+          [
+            67108864,
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            4096,
+            0,
+            2
+          ],
+          [
+            2097152,
+            0,
+            2
+          ],
+          [
+            8192,
+            0,
+            1
+          ],
+          [
+            262144,
+            0,
+            2
+          ],
+          [
+            268435456,
+            3,
+            13
+          ],
+          [
+            1,
+            0,
+            4
+          ],
+          [
+            2,
+            0,
+            3
+          ],
+          [
+            134217728,
+            0,
+            1
+          ],
+          [
+            16,
+            0,
+            1
+          ],
+          [
+            32,
+            0,
+            3
+          ],
+          [
+            512,
+            0,
+            2
+          ],
+          [
+            1024,
+            0,
+            1
+          ],
+          [
+            2048,
+            0,
+            1
+          ],
+          [
+            33554432,
+            0,
+            1
+          ],
+          [
+            4194304,
+            0,
+            2
+          ],
+          [
+            67108864,
+            1,
+            2
+          ],
+          [
+            16777216,
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            4096,
+            0,
+            2
+          ],
+          [
+            2097152,
+            0,
+            2
+          ],
+          [
+            8192,
+            0,
+            1
+          ],
+          [
+            262144,
+            0,
+            1
+          ],
+          [
+            268435456,
+            10,
+            16
+          ],
+          [
+            1,
+            0,
+            5
+          ],
+          [
+            2,
+            0,
+            5
+          ],
+          [
+            134217728,
+            0,
+            1
+          ],
+          [
+            16,
+            0,
+            2
+          ],
+          [
+            32,
+            0,
+            4
+          ],
+          [
+            512,
+            0,
+            6
+          ],
+          [
+            1024,
+            0,
+            2
+          ],
+          [
+            33554432,
+            0,
+            1
+          ],
+          [
+            4194304,
+            0,
+            2
+          ],
+          [
+            67108864,
+            1,
+            1
+          ]
+        ]
+      ],
+      "sunsetTypes": [
+        [
+          1,
+          2,
+          32,
+          16,
+          512
+        ],
+        [
+          1,
+          1,
+          2,
+          32,
+          16,
+          512
+        ],
+        [
+          1,
+          2,
+          2,
+          32,
+          512,
+          1024,
+          4096,
+          262144
+        ]
+      ],
+      "initialActionPoints": [
+        5,
+        6,
+        7,
+        8,
+        8,
+        5
+      ]
+    },
+    "columnMaps": {
+      "scope": "explicit-custom-layouts",
+      "baseWeights": {
+        "rogue_1": [
+          [
+            [
+              1,
+              60
+            ],
+            [
+              2,
+              15
+            ],
+            [
+              32,
+              20
+            ],
+            [
+              64,
+              20
+            ],
+            [
+              128,
+              10
+            ]
+          ],
+          [
+            [
+              1,
+              60
+            ],
+            [
+              2,
+              15
+            ],
+            [
+              32,
+              20
+            ],
+            [
+              64,
+              20
+            ],
+            [
+              16,
+              20
+            ],
+            [
+              8,
+              10
+            ],
+            [
+              128,
+              10
+            ]
+          ]
+        ],
+        "rogue_2": [
+          [
+            [
+              1,
+              60
+            ],
+            [
+              2,
+              15
+            ],
+            [
+              32,
+              20
+            ],
+            [
+              512,
+              20
+            ],
+            [
+              4096,
+              10
+            ]
+          ],
+          [
+            [
+              1,
+              60
+            ],
+            [
+              2,
+              15
+            ],
+            [
+              32,
+              20
+            ],
+            [
+              512,
+              20
+            ],
+            [
+              16,
+              20
+            ],
+            [
+              1024,
+              10
+            ],
+            [
+              2048,
+              10
+            ],
+            [
+              4096,
+              10
+            ],
+            [
+              8192,
+              10
+            ],
+            [
+              16384,
+              10
+            ]
+          ]
+        ],
+        "rogue_3": [
+          [
+            [
+              1,
+              60
+            ],
+            [
+              2,
+              15
+            ],
+            [
+              32,
+              20
+            ],
+            [
+              128,
+              10
+            ]
+          ],
+          [
+            [
+              1,
+              60
+            ],
+            [
+              2,
+              15
+            ],
+            [
+              32,
+              20
+            ],
+            [
+              512,
+              20
+            ],
+            [
+              16,
+              20
+            ],
+            [
+              1024,
+              10
+            ],
+            [
+              2048,
+              10
+            ],
+            [
+              4096,
+              10
+            ],
+            [
+              8192,
+              10
+            ],
+            [
+              65536,
+              10
+            ],
+            [
+              128,
+              10
+            ],
+            [
+              256,
+              10
+            ]
+          ]
+        ]
+      },
+      "jiyuanNodePools": {
+        "ENTRANCE": [
+          [
+            1,
+            4
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            32,
+            2
+          ]
+        ],
+        "INTERIOR": [
+          [
+            1,
+            6
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            32,
+            4
+          ],
+          [
+            16,
+            2
+          ],
+          [
+            1024,
+            1
+          ],
+          [
+            4096,
+            1
+          ]
+        ],
+        "SIDE_EVENT": [
+          [
+            32,
+            1
+          ],
+          [
+            512,
+            1
+          ]
+        ],
+        "BATTLE": [
+          [
+            1,
+            3
+          ],
+          [
+            2,
+            1
+          ]
+        ],
+        "NON_BATTLE": [
+          [
+            32,
+            1
+          ],
+          [
+            1024,
+            1
+          ],
+          [
+            512,
+            1
+          ]
+        ]
+      },
+      "shopBattles": {
+        "lateFromFloor": 4,
+        "stages": {
+          "rogue_2": [
+            "ro2_ev_4",
+            "ro2_ev_5"
+          ],
+          "rogue_3": [
+            "ro3_ev_6",
+            "ro3_ev_7"
+          ],
+          "rogue_4": [
+            "ro4_ev_1",
+            "ro4_ev_2"
+          ],
+          "rogue_5": [
+            "ro5_ev_1",
+            "ro5_ev_2"
+          ],
+          "rogue_6": [
+            "ro6_t_6",
+            "ro6_t_7"
+          ]
+        }
+      },
+      "sarkazHidden": [
+        [
+          [
+            16
+          ],
+          [
+            8
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            32
+          ]
+        ],
+        [
+          [
+            262144
+          ],
+          [
+            512,
+            512
+          ],
+          [
+            2
+          ]
+        ],
+        [
+          [
+            1,
+            1
+          ],
+          [
+            512
+          ],
+          [
+            2
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          [
+            512
+          ],
+          [
+            2
+          ]
+        ],
+        [
+          [
+            2,
+            2
+          ],
+          [
+            32768,
+            32768
+          ],
+          [
+            4
+          ]
+        ],
+        [
+          [
+            32
+          ],
+          [
+            32
+          ],
+          [
+            32
+          ],
+          [
+            32768
+          ]
+        ]
+      ],
+      "samiPortalHeights": {
+        "1a": [
+          2,
+          3
+        ],
+        "3c": [
+          2,
+          3
+        ],
+        "1b": [
+          2,
+          3,
+          2
+        ],
+        "1c": [
+          2,
+          2,
+          2
+        ],
+        "2a": [
+          2,
+          2,
+          2
+        ],
+        "2c": [
+          2,
+          2,
+          2
+        ],
+        "1d": [
+          2,
+          3,
+          1
+        ],
+        "1e": [
+          2,
+          2,
+          1
+        ],
+        "2b": [
+          3,
+          3
+        ],
+        "3a": [
+          3,
+          1
+        ],
+        "3b": [
+          3,
+          2
+        ]
+      },
+      "castleFloorColumns": [
+        [
+          4,
+          8
+        ],
+        [
+          5,
+          64
+        ],
+        [
+          6,
+          4
+        ],
+        [
+          6,
+          64
+        ],
+        [
+          7,
+          4
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "drawFloors": {
+        "rogue_2": {
+          "2": [
+            5,
+            3,
+            [
+              512,
+              512
+            ]
+          ],
+          "3": [
+            6,
+            4,
+            [
+              4
+            ]
+          ],
+          "4": [
+            6,
+            4,
+            [
+              512,
+              512
+            ]
+          ],
+          "5": [
+            7,
+            4,
+            [
+              4
+            ]
+          ],
+          "other": [
+            4,
+            2,
+            [
+              4
+            ]
+          ]
+        },
+        "rogue_3": {
+          "2": [
+            4,
+            3,
+            [
+              512,
+              512
+            ]
+          ],
+          "3": [
+            5,
+            4,
+            [
+              4
+            ]
+          ],
+          "4": [
+            5,
+            4,
+            [
+              512,
+              512,
+              4096
+            ]
+          ],
+          "5": [
+            6,
+            4,
+            [
+              4
+            ]
+          ],
+          "6": [
+            4,
+            2,
+            [
+              4
+            ]
+          ],
+          "other": [
+            5,
+            1,
+            [
+              4
+            ]
+          ]
+        }
+      },
+      "sarkazDrawKinds": [
+        1,
+        2,
+        32,
+        16,
+        512,
+        1024,
+        2048,
+        262144,
+        128,
+        8192
+      ],
+      "sarkazLayouts": {
+        "2": [
+          [
+            32768
+          ],
+          null,
+          null,
+          null,
+          [
+            131072
+          ]
+        ],
+        "3": [
+          [
+            1,
+            32,
+            1
+          ],
+          null,
+          null,
+          null,
+          [
+            131072
+          ],
+          [
+            4
+          ]
+        ],
+        "4": [
+          [
+            1,
+            32,
+            1
+          ],
+          null,
+          null,
+          null,
+          [
+            512
+          ],
+          [
+            131072
+          ]
+        ],
+        "5": [
+          [
+            1,
+            32,
+            1
+          ],
+          null,
+          null,
+          null,
+          null,
+          [
+            131072
+          ],
+          [
+            32768
+          ],
+          [
+            4
+          ]
+        ],
+        "6": [
+          [
+            4096
+          ],
+          [
+            32,
+            16
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            131072,
+            131072
+          ],
+          [
+            4
+          ]
+        ],
+        "other": [
+          [
+            4
+          ]
+        ]
+      },
+      "edgePercent": {
+        "defaultForward": 50,
+        "caerulaVertical": 30,
+        "sarkazVertical": 50
+      },
+      "samiOpening": {
+        "firstTallPercent": 66,
+        "secondTallPercent": 50
+      },
+      "sarkazLayoutAlias": {
+        "7": "6"
+      },
+      "sarkazDrawHeight": 2,
+      "endingRoutes": {
+        "rogue_1": {
+          "5": [
+            {
+              "ending": "ro_ending_1",
+              "whenUnlinked": "ro1_b_6"
+            }
+          ],
+          "6": [
+            {
+              "ending": "ro_ending_3"
+            }
+          ],
+          "5/challenge11": [
+            {
+              "ending": "ro_ending_1",
+              "whenUnlinked": "ro1_b_6"
+            },
+            {
+              "ending": "ro_ending_2"
+            }
+          ]
+        },
+        "rogue_4": {
+          "5": [
+            {
+              "ending": "ro4_ending_1"
+            }
+          ],
+          "6": [
+            {
+              "ending": "ro4_ending_3"
+            }
+          ],
+          "7": [
+            {
+              "ending": "ro4_ending_4"
+            }
+          ],
+          "8": [
+            {
+              "ending": "ro4_ending_5"
+            }
+          ]
+        },
+        "rogue_5": {
+          "5": [
+            {
+              "ending": "ro5_ending_1"
+            }
+          ],
+          "6": [
+            {
+              "ending": "ro5_ending_3"
+            }
+          ],
+          "7": [
+            {
+              "ending": "ro5_ending_4"
+            }
+          ],
+          "8": [
+            {
+              "ending": "ro5_ending_5"
+            }
+          ]
+        },
+        "rogue_6": {
+          "5": [
+            {
+              "ending": "ro6_ending_1",
+              "whenUnlinked": "ro6_b_4"
+            }
+          ],
+          "6": [
+            {
+              "ending": "ro6_ending_3"
+            }
+          ],
+          "6/replicate": [
+            {
+              "ending": "ro6_ending_4"
+            }
+          ]
+        }
+      }
+    },
+    "samiInvestigationMap": {
+      "scope": "explicit-custom-layouts",
+      "routes": {
+        "4": {
+          "1": [
+            1,
+            16,
+            4096
+          ],
+          "2": [
+            1,
+            8192,
+            512
+          ],
+          "3": [
+            1,
+            8192,
+            8192,
+            4
+          ],
+          "4": [
+            1,
+            4096,
+            8192,
+            512
+          ],
+          "5": [
+            1,
+            8192,
+            8192,
+            4
+          ]
+        },
+        "6": {
+          "1": [
+            16,
+            16,
+            4096
+          ],
+          "2": [
+            1,
+            1,
+            1
+          ],
+          "3": [
+            16,
+            16,
+            4096
+          ],
+          "4": [
+            1,
+            1,
+            1
+          ],
+          "5": [
+            4096,
+            16,
+            4
+          ]
+        },
+        "13": {
+          "1": [
+            1,
+            16,
+            512
+          ],
+          "2": [
+            "combat",
+            "event",
+            512
+          ],
+          "3": [
+            "combat",
+            "event",
+            "event",
+            4096
+          ],
+          "4": [
+            "combat",
+            "event",
+            "event",
+            512
+          ]
+        }
+      },
+      "combatMultiplier": 2,
+      "eliteMultiplier": 3,
+      "otherFloorPercent": 25
+    },
+    "themeMenus": {
+      "scene_treasure1_enter": [
+        "choice_treasure1_1"
+      ],
+      "scene_treasure1_1": [
+        "choice_leave"
+      ],
+      "scene_treasure2_enter": [
+        "choice_treasure2_1",
+        "choice_treasure2_2"
+      ],
+      "scene_treasure2_1": [
+        "choice_leave"
+      ],
+      "scene_rest_enter": [
+        "choice_rest_1",
+        "choice_rest_2",
+        "choice_rest_3",
+        "choice_rest_4"
+      ],
+      "scene_rest_1": [
+        "choice_leave"
+      ],
+      "scene_rest_2": [
+        "choice_leave"
+      ],
+      "scene_rest_3": [
+        "choice_leave"
+      ],
+      "scene_rest_4": [
+        "choice_leave"
+      ],
+      "scene_bat1_enter": [
+        "choice_bat1_1",
+        "choice_bat1_2"
+      ],
+      "scene_bat1_1": [
+        "choice_bat1_3"
+      ],
+      "scene_bat1_2": [
+        "choice_leave"
+      ],
+      "scene_bat2_enter": [
+        "choice_bat2_1",
+        "choice_bat2_2"
+      ],
+      "scene_bat2_1": [
+        "choice_bat2_3"
+      ],
+      "scene_bat2_2": [
+        "choice_leave"
+      ],
+      "scene_bat3_enter": [
+        "choice_bat3_1",
+        "choice_bat3_2"
+      ],
+      "scene_bat3_1": [
+        "choice_bat3_3"
+      ],
+      "scene_bat3_2": [
+        "choice_leave"
+      ],
+      "scene_bat4_enter": [
+        "choice_bat4_1",
+        "choice_bat4_2"
+      ],
+      "scene_bat4_1": [
+        "choice_bat4_3"
+      ],
+      "scene_bat4_2": [
+        "choice_leave"
+      ],
+      "scene_t1_enter": [
+        "choice_t1_1",
+        "choice_t1_2"
+      ],
+      "scene_t1_1": [
+        "choice_t1_3"
+      ],
+      "scene_t1_2": [
+        "choice_leave"
+      ],
+      "scene_t2_enter": [
+        "choice_t2_1",
+        "choice_t2_2"
+      ],
+      "scene_t2_1": [
+        "choice_t2_3"
+      ],
+      "scene_t2_2": [
+        "choice_leave"
+      ],
+      "scene_t3_enter": [
+        "choice_t3_1",
+        "choice_t3_2"
+      ],
+      "scene_t3_1": [
+        "choice_t3_3"
+      ],
+      "scene_t3_2": [
+        "choice_leave"
+      ],
+      "scene_t4_enter": [
+        "choice_t4_1",
+        "choice_t4_2"
+      ],
+      "scene_t4_1": [
+        "choice_t4_3"
+      ],
+      "scene_t4_2": [
+        "choice_leave"
+      ],
+      "scene_side1_enter": [
+        "choice_side1_1",
+        "choice_side1_2"
+      ],
+      "scene_side1_1": [
+        "choice_side1_3"
+      ],
+      "scene_side1_2": [
+        "choice_leave"
+      ],
+      "scene_side1_3": [
+        "choice_leave"
+      ],
+      "scene_side2_enter": [
+        "choice_side2_1",
+        "choice_side2_5"
+      ],
+      "scene_side2_1": [
+        "choice_side2_2",
+        "choice_side2_5"
+      ],
+      "scene_side2_2": [
+        "choice_side2_3",
+        "choice_side2_5"
+      ],
+      "scene_side2_3": [
+        "choice_side2_4"
+      ],
+      "scene_side2_4": [
+        "choice_leave"
+      ],
+      "scene_side2_5": [
+        "choice_leave"
+      ],
+      "scene_side3_enter": [
+        "choice_side3_1"
+      ],
+      "scene_side3_1": [
+        "choice_leave"
+      ],
+      "scene_hidden1_enter": [
+        "choice_hidden1_1",
+        "choice_hidden1_2"
+      ],
+      "scene_hidden1_1": [
+        "choice_leave"
+      ],
+      "scene_hidden1_2": [
+        "choice_leave"
+      ],
+      "scene_hidden2_enter": [
+        "choice_hidden2_1",
+        "choice_hidden2_2"
+      ],
+      "scene_hidden2_1": [
+        "choice_leave"
+      ],
+      "scene_hidden2_2": [
+        "choice_leave"
+      ],
+      "scene_writer1_enter": [
+        "choice_writer1_1",
+        "choice_writer1_2"
+      ],
+      "scene_writer1_1": [
+        "choice_writer1_3"
+      ],
+      "scene_writer1_2": [
+        "choice_leave"
+      ],
+      "scene_writer2_enter": [
+        "choice_writer2_1",
+        "choice_writer2_2"
+      ],
+      "scene_writer2_1": [
+        "choice_writer2_3"
+      ],
+      "scene_writer2_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_camp1_enter": [
+        "choice_ro5_camp1_1",
+        "choice_ro5_camp1_2",
+        "choice_ro5_camp1_3",
+        "choice_ro5_camp1_4",
+        "choice_ro5_camp1_5",
+        "choice_ro5_camp1_6"
+      ],
+      "scene_ro5_camp1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_camp1_2": [
+        "choice_ro5_camp1_7",
+        "choice_ro5_camp1_8"
+      ],
+      "scene_ro5_camp1_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_scout_enter": [
+        "choice_ro5_scout_1",
+        "choice_ro5_scout_2",
+        "choice_ro5_scout_3",
+        "choice_ro5_scout_4",
+        "choice_ro5_scout_5"
+      ],
+      "scene_ro5_scout_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_scout_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_scout_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_scout_4": [
+        "choice_ro5_scout_6"
+      ],
+      "scene_ro5_scout_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_scout_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_enter": [
+        "choice_ro5_sacrifice1_1",
+        "choice_ro5_sacrifice1_5",
+        "choice_ro5_sacrifice1_8",
+        "choice_ro5_sacrifice1_32"
+      ],
+      "scene_ro5_sacrifice1_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_10": [
+        "choice_ro5_sacrifice1_9",
+        "choice_ro5_sacrifice1_13"
+      ],
+      "scene_ro5_sacrifice1_11": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_12": [
+        "choice_ro5_sacrifice1_11",
+        "choice_ro5_sacrifice1_13"
+      ],
+      "scene_ro5_sacrifice1_13": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_14": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_15": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_18": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_16": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_19": [
+        "choice_ro5_sacrifice1_18",
+        "choice_ro5_sacrifice1_19"
+      ],
+      "scene_ro5_sacrifice1_20": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_17": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_21": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_22": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_23": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_24": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_25": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_26": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_27": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_28": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_29": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_30": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_31": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_32": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_33": [
+        "choice_leave"
+      ],
+      "scene_ro5_sacrifice1_34": [
+        "choice_leave"
+      ],
+      "scene_ro5_chest_enter": [
+        "choice_ro5_chest_3"
+      ],
+      "scene_ro5_chest_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_chest_2": [
+        "choice_ro5_chest_1",
+        "choice_ro5_chest_2",
+        "choice_ro5_chest_4",
+        "choice_ro5_chest_11"
+      ],
+      "scene_ro5_chest_3": [
+        "choice_ro5_chest_9",
+        "choice_ro5_chest_10",
+        "choice_ro5_chest_5",
+        "choice_ro5_chest_12"
+      ],
+      "scene_ro5_chest_6": [
+        "choice_ro5_chest_6"
+      ],
+      "scene_ro5_sala1_enter": [
+        "choice_ro5_sala1_1",
+        "choice_ro5_sala1_3",
+        "choice_ro5_sala1_4"
+      ],
+      "scene_ro5_sala1_1": [
+        "choice_ro5_sala1_2"
+      ],
+      "scene_ro5_sala1_3": [
+        "choice_ro5_sala1_5"
+      ],
+      "scene_ro5_portal1_enter": [
+        "choice_ro5_portal1_1",
+        "choice_ro5_portal1_3",
+        "choice_ro5_portal1_5"
+      ],
+      "scene_ro5_portal1_1": [
+        "choice_ro5_portal1_2"
+      ],
+      "scene_ro5_portal1_2": [
+        "choice_ro5_portal1_4"
+      ],
+      "scene_ro5_portal1_3": [
+        "choice_ro5_portal1_6"
+      ],
+      "scene_ro5_end1_enter": [
+        "choice_ro5_end1_1",
+        "choice_ro5_end1_2",
+        "choice_ro5_end1_3",
+        "choice_ro5_end1_4"
+      ],
+      "scene_ro5_end1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_end1_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest1_8": [
+        "choice_ro5_rest1_10"
+      ],
+      "scene_ro5_rest1_9": [
+        "choice_ro5_rest1_10"
+      ],
+      "scene_ro5_rest1_10": [
+        "choice_leave"
+      ],
+      "scene_ro5_ent1_enter": [
+        "choice_ro5_ent1_1",
+        "choice_ro5_ent1_6"
+      ],
+      "scene_ro5_ent1_1": [
+        "choice_ro5_ent1_2"
+      ],
+      "scene_ro5_ent1_2": [
+        "choice_ro5_ent1_3"
+      ],
+      "scene_ro5_ent1_3": [
+        "choice_ro5_ent1_4"
+      ],
+      "scene_ro5_ent1_4": [
+        "choice_ro5_ent1_5"
+      ],
+      "scene_ro5_ent1_5": [
+        "choice_ro5_ent1_8"
+      ],
+      "scene_ro5_market_enter": [
+        "choice_ro5_market_1",
+        "choice_ro5_market_2",
+        "choice_ro5_market_3",
+        "choice_ro5_market_4",
+        "choice_ro5_market_5",
+        "choice_ro5_market_6",
+        "choice_ro5_market_7",
+        "choice_ro5_market_30",
+        "choice_ro5_market_31",
+        "choice_ro5_market_36",
+        "choice_ro5_market_39",
+        "choice_ro5_market_43"
+      ],
+      "scene_ro5_market_1": [
+        "choice_ro5_market_8",
+        "choice_ro5_market_9",
+        "choice_ro5_market_10",
+        "choice_ro5_market_11",
+        "choice_ro5_market_12",
+        "choice_ro5_market_13",
+        "choice_ro5_market_14"
+      ],
+      "scene_ro5_market_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_3": [
+        "choice_ro5_market_8",
+        "choice_ro5_market_9",
+        "choice_ro5_market_10",
+        "choice_ro5_market_11",
+        "choice_ro5_market_12",
+        "choice_ro5_market_13",
+        "choice_ro5_market_14"
+      ],
+      "scene_ro5_market_4": [
+        "choice_ro5_market_8",
+        "choice_ro5_market_9",
+        "choice_ro5_market_10",
+        "choice_ro5_market_11",
+        "choice_ro5_market_12",
+        "choice_ro5_market_13",
+        "choice_ro5_market_14"
+      ],
+      "scene_ro5_market_5": [
+        "choice_ro5_market_8",
+        "choice_ro5_market_9",
+        "choice_ro5_market_10",
+        "choice_ro5_market_11",
+        "choice_ro5_market_12",
+        "choice_ro5_market_13",
+        "choice_ro5_market_14"
+      ],
+      "scene_ro5_market_6": [
+        "choice_ro5_market_8",
+        "choice_ro5_market_9",
+        "choice_ro5_market_10",
+        "choice_ro5_market_11",
+        "choice_ro5_market_12",
+        "choice_ro5_market_13",
+        "choice_ro5_market_14"
+      ],
+      "scene_ro5_market_7": [
+        "choice_ro5_market_8",
+        "choice_ro5_market_9",
+        "choice_ro5_market_10",
+        "choice_ro5_market_11",
+        "choice_ro5_market_12",
+        "choice_ro5_market_13",
+        "choice_ro5_market_14"
+      ],
+      "scene_ro5_market_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_10": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_11": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_12": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_13": [
+        "choice_leave"
+      ],
+      "scene_ro5_market_19": [
+        "choice_ro5_market_32",
+        "choice_ro5_market_34"
+      ],
+      "scene_ro5_market_20": [
+        "choice_ro5_market_33"
+      ],
+      "scene_ro5_market_23": [
+        "choice_ro5_market_37",
+        "choice_ro5_market_38"
+      ],
+      "scene_ro5_market_24": [
+        "choice_ro5_market_33"
+      ],
+      "scene_ro5_double4b_enter": [
+        "choice_ro5_double4b_1",
+        "choice_ro5_double4b_2",
+        "choice_ro5_double4b_3"
+      ],
+      "scene_ro5_double4b_3": [
+        "choice_ro5_double4b_4"
+      ],
+      "scene_ro5_double4b_4": [
+        "choice_ro5_double4b_5"
+      ],
+      "scene_ro5_double5_enter": [
+        "choice_ro5_double5_1",
+        "choice_ro5_double5_2",
+        "choice_ro5_double5_3"
+      ],
+      "scene_ro5_double5_2": [
+        "choice_ro5_double5_4",
+        "choice_ro5_double5_7",
+        "choice_ro5_double5_8"
+      ],
+      "scene_ro5_double5_3": [
+        "choice_ro5_double5_4",
+        "choice_ro5_double5_7",
+        "choice_ro5_double5_8"
+      ],
+      "scene_ro5_double5_4": [
+        "choice_ro5_double5_5",
+        "choice_ro5_double5_6",
+        "choice_ro5_double5_7",
+        "choice_ro5_double5_8"
+      ],
+      "scene_ro5_double5b_enter": [
+        "choice_ro5_double5b_1",
+        "choice_ro5_double5b_2",
+        "choice_ro5_double5b_3"
+      ],
+      "scene_ro5_double5b_2": [
+        "choice_ro5_double5b_4",
+        "choice_ro5_double5b_5"
+      ],
+      "scene_ro5_double5b_3": [
+        "choice_ro5_double5b_4",
+        "choice_ro5_double5b_6"
+      ],
+      "scene_ro5_portal2_enter": [
+        "choice_ro5_portal2_1",
+        "choice_ro5_portal2_2",
+        "choice_ro5_portal2_5",
+        "choice_ro5_portal2_7"
+      ],
+      "scene_ro5_portal2_1": [
+        "choice_ro5_portal2_3"
+      ],
+      "scene_ro5_portal2_2": [
+        "choice_ro5_portal2_4"
+      ],
+      "scene_ro5_portal2_3": [
+        "choice_ro5_portal2_6"
+      ],
+      "scene_ro5_portal2_4": [
+        "choice_ro5_portal2_8"
+      ],
+      "scene_ro5_portal3_enter": [
+        "choice_ro5_portal3_1",
+        "choice_ro5_portal3_2",
+        "choice_ro5_portal3_5",
+        "choice_ro5_portal3_7"
+      ],
+      "scene_ro5_portal3_1": [
+        "choice_ro5_portal3_3"
+      ],
+      "scene_ro5_portal3_2": [
+        "choice_ro5_portal3_4"
+      ],
+      "scene_ro5_portal3_3": [
+        "choice_ro5_portal3_6"
+      ],
+      "scene_ro5_portal3_4": [
+        "choice_ro5_portal3_8"
+      ],
+      "scene_ro5_camp2_enter": [
+        "choice_ro5_camp2_1",
+        "choice_ro5_camp2_2",
+        "choice_ro5_camp2_3",
+        "choice_ro5_camp2_4",
+        "choice_ro5_camp2_5",
+        "choice_ro5_camp2_6"
+      ],
+      "scene_ro5_camp2_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_camp2_2": [
+        "choice_ro5_camp2_7",
+        "choice_ro5_camp2_8"
+      ],
+      "scene_ro5_camp2_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_end2_enter": [
+        "choice_ro5_end2_1"
+      ],
+      "scene_ro5_end2_1": [
+        "choice_ro5_end2_2"
+      ],
+      "scene_ro5_sala2_enter": [
+        "choice_ro5_sala2_1",
+        "choice_ro5_sala2_3",
+        "choice_ro5_sala2_4"
+      ],
+      "scene_ro5_sala2_1": [
+        "choice_ro5_sala2_2"
+      ],
+      "scene_ro5_sala2_3": [
+        "choice_ro5_sala2_5"
+      ],
+      "scene_ro5_rest3_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest3_8": [
+        "choice_ro5_rest3_10"
+      ],
+      "scene_ro5_rest3_9": [
+        "choice_ro5_rest3_10"
+      ],
+      "scene_ro5_rest3_10": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest4_8": [
+        "choice_ro5_rest4_10"
+      ],
+      "scene_ro5_rest4_9": [
+        "choice_ro5_rest4_10"
+      ],
+      "scene_ro5_rest4_10": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash0_enter": [
+        "choice_ro5_trash0_1",
+        "choice_ro5_trash0_2",
+        "choice_ro5_trash0_3",
+        "choice_ro5_trash0_4"
+      ],
+      "scene_ro5_trash0_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash0_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_bosslokk_enter": [
+        "choice_ro5_bosslokk_1",
+        "choice_ro5_bosslokk_3",
+        "choice_ro5_bosslokk_4",
+        "choice_ro5_bosslokk_5"
+      ],
+      "scene_ro5_bosslokk_1": [
+        "choice_ro5_bosslokk_2"
+      ],
+      "scene_ro5_bosslokk_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_bosslokk_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven1_enter": [
+        "choice_ro5_heaven1_1",
+        "choice_ro5_heaven1_2",
+        "choice_ro5_heaven1_4",
+        "choice_ro5_heaven1_5",
+        "choice_ro5_heaven1_7"
+      ],
+      "scene_ro5_heaven1_2": [
+        "choice_ro5_heaven1_3",
+        "choice_ro5_heaven1_6"
+      ],
+      "scene_ro5_heaven1_4": [
+        "choice_ro5_heaven1_8",
+        "choice_ro5_heaven1_9"
+      ],
+      "scene_ro5_heaven3_enter": [
+        "choice_ro5_heaven3_1",
+        "choice_ro5_heaven3_2",
+        "choice_ro5_heaven3_4",
+        "choice_ro5_heaven3_5"
+      ],
+      "scene_ro5_heaven3_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven3_2": [
+        "choice_ro5_heaven3_3"
+      ],
+      "scene_ro5_heaven3_5": [
+        "choice_ro5_heaven3_6"
+      ],
+      "scene_ro5_heaven4_enter": [
+        "choice_ro5_heaven4_1"
+      ],
+      "scene_ro5_heaven4_1": [
+        "choice_ro5_heaven4_2",
+        "choice_ro5_heaven4_3",
+        "choice_ro5_heaven4_4",
+        "choice_ro5_heaven4_5",
+        "choice_ro5_heaven4_6",
+        "choice_ro5_heaven4_12",
+        "choice_ro5_heaven4_13"
+      ],
+      "scene_ro5_heaven5_enter": [
+        "choice_ro5_heaven5_1",
+        "choice_ro5_heaven5_2"
+      ],
+      "scene_ro5_heaven5_2": [
+        "choice_ro5_heaven5_3",
+        "choice_ro5_heaven5_5",
+        "choice_ro5_heaven5_6",
+        "choice_ro5_heaven5_9"
+      ],
+      "scene_ro5_heaven5_3": [
+        "choice_ro5_heaven5_4"
+      ],
+      "scene_ro5_heaven5_5": [
+        "choice_ro5_heaven5_7"
+      ],
+      "scene_ro5_heaven5_7": [
+        "choice_ro5_heaven5_8"
+      ],
+      "scene_ro5_heaven7_enter": [
+        "choice_ro5_heaven7_1",
+        "choice_ro5_heaven7_2",
+        "choice_ro5_heaven7_4",
+        "choice_ro5_heaven7_5"
+      ],
+      "scene_ro5_heaven7_2": [
+        "choice_ro5_heaven7_3",
+        "choice_ro5_heaven7_4"
+      ],
+      "scene_ro5_heaven8_enter": [
+        "choice_ro5_heaven8_1",
+        "choice_ro5_heaven8_2"
+      ],
+      "scene_ro5_heaven8_1": [
+        "choice_ro5_heaven8_3",
+        "choice_ro5_heaven8_4",
+        "choice_ro5_heaven8_5"
+      ],
+      "scene_ro5_heaven11_enter": [
+        "choice_ro5_heaven11_1",
+        "choice_ro5_heaven11_5",
+        "choice_ro5_heaven11_6"
+      ],
+      "scene_ro5_heaven11_1": [
+        "choice_ro5_heaven11_2",
+        "choice_ro5_heaven11_3",
+        "choice_ro5_heaven11_4"
+      ],
+      "scene_ro5_double6b_enter": [
+        "choice_ro5_double6b_1",
+        "choice_ro5_double6b_2"
+      ],
+      "scene_ro5_double6b_1": [
+        "choice_ro5_double6b_3",
+        "choice_ro5_double6b_4"
+      ],
+      "scene_ro5_double6b_4": [
+        "choice_ro5_double6b_5",
+        "choice_ro5_double6b_9"
+      ],
+      "scene_ro5_ent2_enter": [
+        "choice_ro5_ent2_1",
+        "choice_ro5_ent2_2",
+        "choice_ro5_ent2_3"
+      ],
+      "scene_ro5_ent3_enter": [
+        "choice_ro5_ent3_1",
+        "choice_ro5_ent3_14",
+        "choice_ro5_ent3_26",
+        "choice_ro5_ent3_2"
+      ],
+      "scene_ro5_ent3_2": [
+        "choice_ro5_ent3_3",
+        "choice_ro5_ent3_4",
+        "choice_ro5_ent3_5"
+      ],
+      "scene_ro5_ent3_3": [
+        "choice_ro5_ent3_6"
+      ],
+      "scene_ro5_ent3_6": [
+        "choice_ro5_ent3_10"
+      ],
+      "scene_ro5_ent3_9": [
+        "choice_ro5_ent3_8",
+        "choice_ro5_ent3_9"
+      ],
+      "scene_ro5_ent3_10": [
+        "choice_ro5_ent3_15",
+        "choice_ro5_ent3_16",
+        "choice_ro5_ent3_17"
+      ],
+      "scene_ro5_ent3_14": [
+        "choice_ro5_ent3_20",
+        "choice_ro5_ent3_21"
+      ],
+      "scene_ro5_ent3_17": [
+        "choice_ro5_ent3_27",
+        "choice_ro5_ent3_28",
+        "choice_ro5_ent3_29"
+      ],
+      "scene_ro5_ent3_23": [
+        "choice_ro5_ent3_32",
+        "choice_ro5_ent3_33"
+      ],
+      "scene_ro5_bat9_enter": [
+        "choice_ro5_bat9_1",
+        "choice_ro5_bat9_2"
+      ],
+      "scene_ro5_bat9_1": [
+        "choice_ro5_bat9_3"
+      ],
+      "scene_ro5_trash1_enter": [
+        "choice_ro5_trash1_1",
+        "choice_ro5_trash1_2",
+        "choice_ro5_trash1_3",
+        "choice_ro5_trash1_4"
+      ],
+      "scene_ro5_trash1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash1_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash2_enter": [
+        "choice_ro5_trash2_1",
+        "choice_ro5_trash2_2",
+        "choice_ro5_trash2_3",
+        "choice_ro5_trash2_4"
+      ],
+      "scene_ro5_trash2_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash2_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash3_enter": [
+        "choice_ro5_trash3_1",
+        "choice_ro5_trash3_2",
+        "choice_ro5_trash3_3",
+        "choice_ro5_trash3_4"
+      ],
+      "scene_ro5_trash3_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash3_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash5_enter": [
+        "choice_ro5_trash5_1",
+        "choice_ro5_trash5_2",
+        "choice_ro5_trash5_3",
+        "choice_ro5_trash5_4"
+      ],
+      "scene_ro5_trash5_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash5_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash4_enter": [
+        "choice_ro5_trash4_1",
+        "choice_ro5_trash4_2",
+        "choice_ro5_trash4_3",
+        "choice_ro5_trash4_4"
+      ],
+      "scene_ro5_trash4_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_trash4_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk12_enter": [
+        "choice_ro5_lokk12_1",
+        "choice_ro5_lokk12_3",
+        "choice_ro5_lokk12_4",
+        "choice_ro5_lokk12_6"
+      ],
+      "scene_ro5_lokk12_1": [
+        "choice_ro5_lokk12_2"
+      ],
+      "scene_ro5_lokk12_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk12_3": [
+        "choice_ro5_lokk12_5"
+      ],
+      "scene_ro5_lokk13_enter": [
+        "choice_ro5_lokk13_1",
+        "choice_ro5_lokk13_3",
+        "choice_ro5_lokk13_4",
+        "choice_ro5_lokk13_6"
+      ],
+      "scene_ro5_lokk13_1": [
+        "choice_ro5_lokk13_2"
+      ],
+      "scene_ro5_lokk13_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk13_3": [
+        "choice_ro5_lokk13_5"
+      ],
+      "scene_ro5_lokk14_enter": [
+        "choice_ro5_lokk14_1",
+        "choice_ro5_lokk14_3",
+        "choice_ro5_lokk14_4",
+        "choice_ro5_lokk14_6"
+      ],
+      "scene_ro5_lokk14_1": [
+        "choice_ro5_lokk14_2"
+      ],
+      "scene_ro5_lokk14_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk14_3": [
+        "choice_ro5_lokk14_5"
+      ],
+      "scene_ro5_lokk16_enter": [
+        "choice_ro5_lokk16_1",
+        "choice_ro5_lokk16_3",
+        "choice_ro5_lokk16_4",
+        "choice_ro5_lokk16_11"
+      ],
+      "scene_ro5_lokk16_1": [
+        "choice_ro5_lokk16_2"
+      ],
+      "scene_ro5_lokk16_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk16_3": [
+        "choice_ro5_lokk16_5",
+        "choice_ro5_lokk16_6"
+      ],
+      "scene_ro5_lokk16_4": [
+        "choice_ro5_lokk16_7"
+      ],
+      "scene_ro5_lokk16_5": [
+        "choice_ro5_lokk16_8",
+        "choice_ro5_lokk16_9"
+      ],
+      "scene_ro5_lokk16_6": [
+        "choice_ro5_lokk16_10"
+      ],
+      "scene_ro5_lokk16_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk16_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk16_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk16_10": [
+        "choice_ro5_lokk16_12"
+      ],
+      "scene_ro5_lokk23_enter": [
+        "choice_ro5_lokk23_2",
+        "choice_ro5_lokk23_3",
+        "choice_ro5_lokk23_4",
+        "choice_ro5_lokk23_6"
+      ],
+      "scene_ro5_lokk23_1": [
+        "choice_ro5_lokk23_1"
+      ],
+      "scene_ro5_lokk23_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk23_3": [
+        "choice_ro5_lokk23_5"
+      ],
+      "scene_ro5_lokk24_enter": [
+        "choice_ro5_lokk24_2",
+        "choice_ro5_lokk24_3",
+        "choice_ro5_lokk24_4",
+        "choice_ro5_lokk24_6"
+      ],
+      "scene_ro5_lokk24_1": [
+        "choice_ro5_lokk24_1"
+      ],
+      "scene_ro5_lokk24_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk24_3": [
+        "choice_ro5_lokk24_5"
+      ],
+      "scene_ro5_lokk26_enter": [
+        "choice_ro5_lokk26_2",
+        "choice_ro5_lokk26_3",
+        "choice_ro5_lokk26_4",
+        "choice_ro5_lokk26_11"
+      ],
+      "scene_ro5_lokk26_1": [
+        "choice_ro5_lokk26_1"
+      ],
+      "scene_ro5_lokk26_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk26_3": [
+        "choice_ro5_lokk26_5",
+        "choice_ro5_lokk26_6"
+      ],
+      "scene_ro5_lokk26_4": [
+        "choice_ro5_lokk26_7"
+      ],
+      "scene_ro5_lokk26_5": [
+        "choice_ro5_lokk26_8",
+        "choice_ro5_lokk26_9"
+      ],
+      "scene_ro5_lokk26_6": [
+        "choice_ro5_lokk26_10"
+      ],
+      "scene_ro5_lokk26_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk26_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk26_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk26_10": [
+        "choice_ro5_lokk26_12"
+      ],
+      "scene_ro5_lokk34_enter": [
+        "choice_ro5_lokk34_2",
+        "choice_ro5_lokk34_3",
+        "choice_ro5_lokk34_4",
+        "choice_ro5_lokk34_6"
+      ],
+      "scene_ro5_lokk34_1": [
+        "choice_ro5_lokk34_1"
+      ],
+      "scene_ro5_lokk34_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk34_3": [
+        "choice_ro5_lokk34_5"
+      ],
+      "scene_ro5_lokk36_enter": [
+        "choice_ro5_lokk36_2",
+        "choice_ro5_lokk36_3",
+        "choice_ro5_lokk36_4",
+        "choice_ro5_lokk36_11"
+      ],
+      "scene_ro5_lokk36_1": [
+        "choice_ro5_lokk36_1"
+      ],
+      "scene_ro5_lokk36_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk36_3": [
+        "choice_ro5_lokk36_5",
+        "choice_ro5_lokk36_6"
+      ],
+      "scene_ro5_lokk36_4": [
+        "choice_ro5_lokk36_7"
+      ],
+      "scene_ro5_lokk36_5": [
+        "choice_ro5_lokk36_8",
+        "choice_ro5_lokk36_9"
+      ],
+      "scene_ro5_lokk36_6": [
+        "choice_ro5_lokk36_10"
+      ],
+      "scene_ro5_lokk36_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk36_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk36_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk36_10": [
+        "choice_ro5_lokk36_12"
+      ],
+      "scene_ro5_lokk46_enter": [
+        "choice_ro5_lokk46_2",
+        "choice_ro5_lokk46_3",
+        "choice_ro5_lokk46_4",
+        "choice_ro5_lokk46_11"
+      ],
+      "scene_ro5_lokk46_1": [
+        "choice_ro5_lokk46_1"
+      ],
+      "scene_ro5_lokk46_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk46_3": [
+        "choice_ro5_lokk46_5",
+        "choice_ro5_lokk46_6"
+      ],
+      "scene_ro5_lokk46_4": [
+        "choice_ro5_lokk46_7"
+      ],
+      "scene_ro5_lokk46_5": [
+        "choice_ro5_lokk46_8",
+        "choice_ro5_lokk46_9"
+      ],
+      "scene_ro5_lokk46_6": [
+        "choice_ro5_lokk46_10"
+      ],
+      "scene_ro5_lokk46_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk46_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk46_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk46_10": [
+        "choice_ro5_lokk46_12"
+      ],
+      "scene_ro5_lokk56_enter": [
+        "choice_ro5_lokk56_1",
+        "choice_ro5_lokk56_2",
+        "choice_ro5_lokk56_3",
+        "choice_ro5_lokk56_19"
+      ],
+      "scene_ro5_lokk56_1": [
+        "choice_ro5_lokk56_4"
+      ],
+      "scene_ro5_lokk56_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk56_3": [
+        "choice_ro5_lokk56_5",
+        "choice_ro5_lokk56_6"
+      ],
+      "scene_ro5_lokk56_4": [
+        "choice_ro5_lokk56_7"
+      ],
+      "scene_ro5_lokk56_5": [
+        "choice_ro5_lokk56_8",
+        "choice_ro5_lokk56_9"
+      ],
+      "scene_ro5_lokk56_6": [
+        "choice_ro5_lokk56_10"
+      ],
+      "scene_ro5_lokk56_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk56_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk56_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokk56_10": [
+        "choice_ro5_lokk56_20"
+      ],
+      "scene_ro5_lokk56_11": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_rest2_8": [
+        "choice_ro5_rest2_10"
+      ],
+      "scene_ro5_rest2_9": [
+        "choice_ro5_rest2_10"
+      ],
+      "scene_ro5_rest2_10": [
+        "choice_leave"
+      ],
+      "scene_ro5_res6_enter": [
+        "choice_ro5_res6_1",
+        "choice_ro5_res6_2",
+        "choice_ro5_res6_3",
+        "choice_ro5_res6_4"
+      ],
+      "scene_ro5_res6_1": [
+        "choice_ro5_res6_5",
+        "choice_ro5_res6_8",
+        "choice_ro5_res6_9"
+      ],
+      "scene_ro5_res6_2": [
+        "choice_ro5_res6_10",
+        "choice_ro5_res6_11",
+        "choice_ro5_res6_12"
+      ],
+      "scene_ro5_res6_3": [
+        "choice_ro5_res6_16",
+        "choice_ro5_res6_17",
+        "choice_ro5_res6_18"
+      ],
+      "scene_ro5_portalboss_enter": [
+        "choice_ro5_portalboss_1",
+        "choice_ro5_portalboss_2",
+        "choice_ro5_portalboss_5"
+      ],
+      "scene_ro5_portalboss_1": [
+        "choice_ro5_portalboss_3"
+      ],
+      "scene_ro5_portalboss_2": [
+        "choice_ro5_portalboss_4"
+      ],
+      "scene_ro5_portalboss_3": [
+        "choice_ro5_portalboss_6"
+      ],
+      "scene_ro5_end3_enter": [
+        "choice_ro5_end3_1"
+      ],
+      "scene_ro5_end3_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokksp_enter": [
+        "choice_ro5_lokksp_1",
+        "choice_ro5_lokksp_2",
+        "choice_ro5_lokksp_3"
+      ],
+      "scene_ro5_lokksp_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_lokksp_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_marketsp_enter": [
+        "choice_ro5_marketsp_1",
+        "choice_ro5_marketsp_2",
+        "choice_ro5_marketsp_3",
+        "choice_ro5_marketsp_4",
+        "choice_ro5_marketsp_5",
+        "choice_ro5_marketsp_6",
+        "choice_ro5_marketsp_7",
+        "choice_ro5_marketsp_8",
+        "choice_ro5_marketsp_9",
+        "choice_ro5_marketsp_10",
+        "choice_ro5_marketsp_20"
+      ],
+      "scene_ro5_marketsp_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_marketsp_2": [
+        "choice_ro5_marketsp_13"
+      ],
+      "scene_ro5_marketsp_3": [
+        "choice_ro5_marketsp_13"
+      ],
+      "scene_ro5_marketsp_4": [
+        "choice_ro5_marketsp_13"
+      ],
+      "scene_ro5_marketsp_5": [
+        "choice_ro5_marketsp_13"
+      ],
+      "scene_ro5_marketsp_6": [
+        "choice_ro5_marketsp_13"
+      ],
+      "scene_ro5_portalcopper_enter": [
+        "choice_ro5_portalcopper_1",
+        "choice_ro5_portalcopper_2",
+        "choice_ro5_portalcopper_5",
+        "choice_ro5_portalcopper_7"
+      ],
+      "scene_ro5_portalcopper_1": [
+        "choice_ro5_portalcopper_3"
+      ],
+      "scene_ro5_portalcopper_2": [
+        "choice_ro5_portalcopper_4"
+      ],
+      "scene_ro5_portalcopper_3": [
+        "choice_ro5_portalcopper_6"
+      ],
+      "scene_ro5_portalcopper_4": [
+        "choice_ro5_portalcopper_8"
+      ],
+      "scene_ro5_ticket_enter": [
+        "choice_ro5_ticket_1",
+        "choice_ro5_ticket_2",
+        "choice_ro5_ticket_3"
+      ],
+      "scene_ro5_ticket_1": [
+        "choice_ro5_ticket_4"
+      ],
+      "scene_ro5_ticket_2": [
+        "choice_ro5_ticket_4"
+      ],
+      "scene_ro5_ticket_4": [
+        "choice_ro5_ticket_6"
+      ],
+      "scene_ro5_ticket_6": [
+        "choice_ro5_ticket_8"
+      ],
+      "scene_ro5_gild1_enter": [
+        "choice_ro5_gild1_1",
+        "choice_ro5_gild1_2",
+        "choice_ro5_gild1_3",
+        "choice_ro5_gild1_4"
+      ],
+      "scene_ro5_gild1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild1_2": [
+        "choice_ro5_gild1_5",
+        "choice_ro5_gild1_6",
+        "choice_ro5_gild1_7",
+        "choice_ro5_gild1_8"
+      ],
+      "scene_ro5_gild1_3": [
+        "choice_ro5_gild1_9",
+        "choice_ro5_gild1_10",
+        "choice_ro5_gild1_11",
+        "choice_ro5_gild1_8"
+      ],
+      "scene_ro5_gild1_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild1_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_end4_enter": [
+        "choice_ro5_end4_1",
+        "choice_ro5_end4_2",
+        "choice_ro5_end4_8"
+      ],
+      "scene_ro5_end4_1": [
+        "choice_ro5_end4_4",
+        "choice_ro5_end4_5",
+        "choice_ro5_end4_6",
+        "choice_ro5_end4_7",
+        "choice_ro5_end4_10"
+      ],
+      "scene_ro5_end4_3": [
+        "choice_ro5_end4_9"
+      ],
+      "scene_ro5_end4_2": [
+        "choice_ro5_end4_3"
+      ],
+      "scene_ro5_gild2_enter": [
+        "choice_ro5_gild2_1",
+        "choice_ro5_gild2_2",
+        "choice_ro5_gild2_3",
+        "choice_ro5_gild2_4"
+      ],
+      "scene_ro5_gild2_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild2_2": [
+        "choice_ro5_gild2_5",
+        "choice_ro5_gild2_6",
+        "choice_ro5_gild2_7",
+        "choice_ro5_gild2_8"
+      ],
+      "scene_ro5_gild2_3": [
+        "choice_ro5_gild2_9",
+        "choice_ro5_gild2_10",
+        "choice_ro5_gild2_11",
+        "choice_ro5_gild2_8"
+      ],
+      "scene_ro5_gild2_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild2_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild3_enter": [
+        "choice_ro5_gild3_1",
+        "choice_ro5_gild3_2",
+        "choice_ro5_gild3_3",
+        "choice_ro5_gild3_4"
+      ],
+      "scene_ro5_gild3_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild3_2": [
+        "choice_ro5_gild3_5",
+        "choice_ro5_gild3_6",
+        "choice_ro5_gild3_7",
+        "choice_ro5_gild3_8"
+      ],
+      "scene_ro5_gild3_3": [
+        "choice_ro5_gild3_9",
+        "choice_ro5_gild3_10",
+        "choice_ro5_gild3_11",
+        "choice_ro5_gild3_8"
+      ],
+      "scene_ro5_gild3_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild3_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild4_enter": [
+        "choice_ro5_gild4_1",
+        "choice_ro5_gild4_2",
+        "choice_ro5_gild4_3",
+        "choice_ro5_gild4_4"
+      ],
+      "scene_ro5_gild4_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild4_2": [
+        "choice_ro5_gild4_5",
+        "choice_ro5_gild4_6",
+        "choice_ro5_gild4_7",
+        "choice_ro5_gild4_8"
+      ],
+      "scene_ro5_gild4_3": [
+        "choice_ro5_gild4_9",
+        "choice_ro5_gild4_10",
+        "choice_ro5_gild4_11",
+        "choice_ro5_gild4_8"
+      ],
+      "scene_ro5_gild4_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild4_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild5_enter": [
+        "choice_ro5_gild5_1",
+        "choice_ro5_gild5_2",
+        "choice_ro5_gild5_3",
+        "choice_ro5_gild5_4"
+      ],
+      "scene_ro5_gild5_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild5_2": [
+        "choice_ro5_gild5_5",
+        "choice_ro5_gild5_6",
+        "choice_ro5_gild5_7",
+        "choice_ro5_gild5_8"
+      ],
+      "scene_ro5_gild5_3": [
+        "choice_ro5_gild5_9",
+        "choice_ro5_gild5_10",
+        "choice_ro5_gild5_11",
+        "choice_ro5_gild5_8"
+      ],
+      "scene_ro5_gild5_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild5_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild6_enter": [
+        "choice_ro5_gild6_1",
+        "choice_ro5_gild6_2",
+        "choice_ro5_gild6_3",
+        "choice_ro5_gild6_4"
+      ],
+      "scene_ro5_gild6_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild6_2": [
+        "choice_ro5_gild6_5",
+        "choice_ro5_gild6_6",
+        "choice_ro5_gild6_7",
+        "choice_ro5_gild6_8"
+      ],
+      "scene_ro5_gild6_3": [
+        "choice_ro5_gild6_9",
+        "choice_ro5_gild6_10",
+        "choice_ro5_gild6_11",
+        "choice_ro5_gild6_8"
+      ],
+      "scene_ro5_gild6_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild6_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild7_enter": [
+        "choice_ro5_gild7_1",
+        "choice_ro5_gild7_2",
+        "choice_ro5_gild7_3",
+        "choice_ro5_gild7_4"
+      ],
+      "scene_ro5_gild7_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild7_2": [
+        "choice_ro5_gild7_5",
+        "choice_ro5_gild7_6",
+        "choice_ro5_gild7_7",
+        "choice_ro5_gild7_8"
+      ],
+      "scene_ro5_gild7_3": [
+        "choice_ro5_gild7_9",
+        "choice_ro5_gild7_10",
+        "choice_ro5_gild7_11",
+        "choice_ro5_gild7_8"
+      ],
+      "scene_ro5_gild7_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild7_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_gild8_enter": [
+        "choice_ro5_gild8_1",
+        "choice_ro5_gild8_6",
+        "choice_ro5_gild8_7",
+        "choice_ro5_gild8_8",
+        "choice_ro5_gild8_9",
+        "choice_ro5_gild8_10",
+        "choice_ro5_gild8_11",
+        "choice_ro5_gild8_2",
+        "choice_ro5_gild8_3"
+      ],
+      "scene_ro5_gild8_1": [
+        "choice_ro5_gild8_5"
+      ],
+      "scene_ro5_gild8_2": [
+        "choice_ro5_gild8_5"
+      ],
+      "scene_ro5_gild8_4": [
+        "choice_ro5_gild8_5"
+      ],
+      "scene_ro5_spband_enter": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_28": [
+        "choice_ro5_spband_44",
+        "choice_ro5_spband_45"
+      ],
+      "scene_ro5_spband_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_27": [
+        "choice_ro5_spband_41",
+        "choice_ro5_spband_42"
+      ],
+      "scene_ro5_spband_26": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_25": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_24": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_23": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_2": [
+        "choice_ro5_spband_23",
+        "choice_ro5_spband_24"
+      ],
+      "scene_ro5_spband_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_5": [
+        "choice_ro5_spband_10",
+        "choice_ro5_spband_11",
+        "choice_ro5_spband_12"
+      ],
+      "scene_ro5_spband_6": [
+        "choice_ro5_spband_13"
+      ],
+      "scene_ro5_spband_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_8": [
+        "choice_ro5_spband_14"
+      ],
+      "scene_ro5_spband_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_10": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_11": [
+        "choice_ro5_spband_14"
+      ],
+      "scene_ro5_spband_12": [
+        "choice_ro5_spband_14"
+      ],
+      "scene_ro5_spband_13": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_14": [
+        "choice_ro5_spband_20",
+        "choice_ro5_spband_21"
+      ],
+      "scene_ro5_spband_15": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_16": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_17": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_18": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_21": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_19": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_22": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_20": [
+        "choice_ro5_spband_28",
+        "choice_ro5_spband_29"
+      ],
+      "scene_ro5_spband_29": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_30": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_31": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_32": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_33": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_34": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_35": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_36": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_37": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_38": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_39": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_40": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_41": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_42": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_43": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_44": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_45": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_46": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_47": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_48": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband_49": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_enter": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_24": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_23": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_22": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_21": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_4": [
+        "choice_ro5_spband1_9",
+        "choice_ro5_spband1_10",
+        "choice_ro5_spband1_11"
+      ],
+      "scene_ro5_spband1_5": [
+        "choice_ro5_spband1_12"
+      ],
+      "scene_ro5_spband1_6": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_7": [
+        "choice_ro5_spband1_13"
+      ],
+      "scene_ro5_spband1_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_10": [
+        "choice_ro5_spband1_13"
+      ],
+      "scene_ro5_spband1_11": [
+        "choice_ro5_spband1_13"
+      ],
+      "scene_ro5_spband1_12": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_13": [
+        "choice_ro5_spband1_19",
+        "choice_ro5_spband1_20"
+      ],
+      "scene_ro5_spband1_14": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_15": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_16": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_17": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_19": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_18": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_20": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_25": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_26": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_27": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_28": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_29": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_30": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_31": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_32": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_33": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_34": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_35": [
+        "choice_leave"
+      ],
+      "scene_ro5_spband1_36": [
+        "choice_leave"
+      ],
+      "scene_ro6_scout_enter": [
+        "choice_ro6_scout_1",
+        "choice_ro6_scout_2",
+        "choice_ro6_scout_3"
+      ],
+      "scene_ro6_scout_1": [
+        "choice_leave"
+      ],
+      "scene_ro6_scout_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_scout_3": [
+        "choice_ro6_scout_4"
+      ],
+      "scene_ro6_sacrifice1_enter": [
+        "choice_ro6_sacrifice1_1",
+        "choice_ro6_sacrifice1_5",
+        "choice_ro6_sacrifice1_11"
+      ],
+      "scene_ro6_sacrifice1_1": [
+        "choice_ro6_sacrifice1_6",
+        "choice_ro6_sacrifice1_10"
+      ],
+      "scene_ro6_wish_enter": [
+        "choice_ro6_wish_1",
+        "choice_ro6_wish_2",
+        "choice_ro6_wish_3",
+        "choice_ro6_wish_6"
+      ],
+      "scene_ro6_wish_2": [
+        "choice_ro6_wish_4",
+        "choice_ro6_wish_5",
+        "choice_ro6_wish_7"
+      ],
+      "scene_ro6_wish_3": [
+        "choice_ro6_wish_9",
+        "choice_ro6_wish_10",
+        "choice_ro6_wish_11"
+      ],
+      "scene_ro6_evacuate_enter": [
+        "choice_ro6_evacuate_1",
+        "choice_ro6_evacuate_2"
+      ],
+      "scene_ro6_evacuate_1": [
+        "choice_ro6_evacuate_4"
+      ],
+      "scene_ro6_normal2_enter": [
+        "choice_ro6_normal2_1",
+        "choice_ro6_normal2_2",
+        "choice_ro6_normal2_6"
+      ],
+      "scene_ro6_normal5_enter": [
+        "choice_ro6_normal5_1",
+        "choice_ro6_normal5_2",
+        "choice_ro6_normal5_3",
+        "choice_ro6_normal5_4",
+        "choice_ro6_normal5_5"
+      ],
+      "scene_ro6_task1_enter": [
+        "choice_ro6_task1_1",
+        "choice_ro6_task1_2"
+      ],
+      "scene_ro6_task1_1": [
+        "choice_ro6_task1_3",
+        "choice_ro6_task1_4"
+      ],
+      "scene_ro6_task2_enter": [
+        "choice_ro6_task2_1",
+        "choice_ro6_task2_2"
+      ],
+      "scene_ro6_task2_1": [
+        "choice_ro6_task2_3",
+        "choice_ro6_task2_4"
+      ],
+      "scene_ro6_sala1_enter": [
+        "choice_ro6_sala1_1",
+        "choice_ro6_sala1_2"
+      ],
+      "scene_ro6_sala1_1": [
+        "choice_ro6_sala1_3"
+      ],
+      "scene_ro6_sala1_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_sala2_enter": [
+        "choice_ro6_sala2_1",
+        "choice_ro6_sala2_2"
+      ],
+      "scene_ro6_sala2_1": [
+        "choice_ro6_sala2_3"
+      ],
+      "scene_ro6_sala2_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_final1_enter": [
+        "choice_ro6_final1_1",
+        "choice_ro6_final1_2",
+        "choice_ro6_final1_8"
+      ],
+      "scene_ro6_final1_1": [
+        "choice_ro6_final1_1",
+        "choice_ro6_final1_10"
+      ],
+      "scene_ro6_final1_3": [
+        "choice_ro6_final1_3"
+      ],
+      "scene_ro6_final1_4": [
+        "choice_ro6_final1_3"
+      ],
+      "scene_ro6_final1_6": [
+        "choice_ro6_final1_3"
+      ],
+      "scene_ro6_surprise_enter": [
+        "choice_ro6_surprise_1"
+      ],
+      "scene_ro6_surprise_1": [
+        "choice_ro6_surprise_5"
+      ],
+      "scene_ro6_surprise_2": [
+        "choice_ro6_surprise_2"
+      ],
+      "scene_ro6_surprise_7": [
+        "choice_ro6_surprise_8"
+      ],
+      "scene_ro6_surprise_3": [
+        "choice_ro6_surprise_3"
+      ],
+      "scene_ro6_surprise_4": [
+        "choice_ro6_surprise_4"
+      ],
+      "scene_ro6_surprise_5": [
+        "choice_ro6_surprise_6"
+      ],
+      "scene_ro6_surprise_6": [
+        "choice_ro6_surprise_7"
+      ],
+      "scene_ro6_surprise_8": [
+        "choice_leave"
+      ],
+      "scene_ro6_surprise_9": [
+        "choice_ro6_surprise_9"
+      ],
+      "scene_ro6_surprise_10": [
+        "choice_ro6_surprise_10"
+      ],
+      "scene_ro6_surprise_11": [
+        "choice_ro6_surprise_11"
+      ],
+      "scene_ro6_bomb1_enter": [
+        "choice_ro6_bomb1_1",
+        "choice_ro6_bomb1_2",
+        "choice_ro6_bomb1_3"
+      ],
+      "scene_ro6_end1_enter": [
+        "choice_ro6_end1_1",
+        "choice_ro6_end1_2"
+      ],
+      "scene_ro6_end2_enter": [
+        "choice_ro6_end2_1",
+        "choice_ro6_end2_2",
+        "choice_ro6_end2_5"
+      ],
+      "scene_ro6_end2_2": [
+        "choice_ro6_end2_3"
+      ],
+      "scene_ro6_end2_3": [
+        "choice_ro6_end2_6"
+      ],
+      "scene_ro6_chimera2_enter": [
+        "choice_ro6_chimera2_1",
+        "choice_ro6_chimera2_2"
+      ],
+      "scene_ro6_end3_enter": [
+        "choice_ro6_end3_1",
+        "choice_ro6_end3_2"
+      ],
+      "scene_ro6_end3_1": [
+        "choice_ro6_end3_3",
+        "choice_ro6_end3_4",
+        "choice_ro6_end3_5"
+      ],
+      "scene_ro6_end3_3": [
+        "choice_ro6_end3_6",
+        "choice_ro6_end3_7",
+        "choice_ro6_end3_8"
+      ],
+      "scene_ro6_end3_4": [
+        "choice_ro6_end3_9",
+        "choice_ro6_end3_10",
+        "choice_ro6_end3_11"
+      ],
+      "scene_ro6_portal1a_enter": [
+        "choice_ro6_portal1a_1",
+        "choice_ro6_portal1a_2",
+        "choice_ro6_portal1a_3",
+        "choice_ro6_portal1a_5",
+        "choice_ro6_portal1a_6"
+      ],
+      "scene_ro6_portal1a_1": [
+        "choice_ro6_portal1a_4"
+      ],
+      "scene_ro6_portal1a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal1a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal1b_enter": [
+        "choice_ro6_portal1b_1",
+        "choice_ro6_portal1b_2",
+        "choice_ro6_portal1b_3",
+        "choice_ro6_portal1b_5",
+        "choice_ro6_portal1b_6"
+      ],
+      "scene_ro6_portal1b_1": [
+        "choice_ro6_portal1b_4"
+      ],
+      "scene_ro6_portal1b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal1b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal2a_enter": [
+        "choice_ro6_portal2a_1",
+        "choice_ro6_portal2a_2",
+        "choice_ro6_portal2a_3",
+        "choice_ro6_portal2a_5",
+        "choice_ro6_portal2a_6"
+      ],
+      "scene_ro6_portal2a_1": [
+        "choice_ro6_portal2a_4"
+      ],
+      "scene_ro6_portal2a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal2a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal2b_enter": [
+        "choice_ro6_portal2b_1",
+        "choice_ro6_portal2b_2",
+        "choice_ro6_portal2b_3",
+        "choice_ro6_portal2b_5",
+        "choice_ro6_portal2b_6"
+      ],
+      "scene_ro6_portal2b_1": [
+        "choice_ro6_portal2b_4"
+      ],
+      "scene_ro6_portal2b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal2b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal3a_enter": [
+        "choice_ro6_portal3a_1",
+        "choice_ro6_portal3a_2",
+        "choice_ro6_portal3a_3",
+        "choice_ro6_portal3a_5",
+        "choice_ro6_portal3a_6"
+      ],
+      "scene_ro6_portal3a_1": [
+        "choice_ro6_portal3a_4"
+      ],
+      "scene_ro6_portal3a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal3a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal3b_enter": [
+        "choice_ro6_portal3b_1",
+        "choice_ro6_portal3b_2",
+        "choice_ro6_portal3b_3",
+        "choice_ro6_portal3b_5",
+        "choice_ro6_portal3b_6"
+      ],
+      "scene_ro6_portal3b_1": [
+        "choice_ro6_portal3b_4"
+      ],
+      "scene_ro6_portal3b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal3b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal4a_enter": [
+        "choice_ro6_portal4a_1",
+        "choice_ro6_portal4a_2",
+        "choice_ro6_portal4a_3",
+        "choice_ro6_portal4a_5",
+        "choice_ro6_portal4a_6"
+      ],
+      "scene_ro6_portal4a_1": [
+        "choice_ro6_portal4a_4"
+      ],
+      "scene_ro6_portal4a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal4a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal4b_enter": [
+        "choice_ro6_portal4b_1",
+        "choice_ro6_portal4b_2",
+        "choice_ro6_portal4b_3",
+        "choice_ro6_portal4b_5",
+        "choice_ro6_portal4b_6"
+      ],
+      "scene_ro6_portal4b_1": [
+        "choice_ro6_portal4b_4"
+      ],
+      "scene_ro6_portal4b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal4b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal5a_enter": [
+        "choice_ro6_portal5a_1",
+        "choice_ro6_portal5a_2",
+        "choice_ro6_portal5a_3",
+        "choice_ro6_portal5a_5",
+        "choice_ro6_portal5a_6"
+      ],
+      "scene_ro6_portal5a_1": [
+        "choice_ro6_portal5a_4"
+      ],
+      "scene_ro6_portal5a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal5a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal5b_enter": [
+        "choice_ro6_portal5b_1",
+        "choice_ro6_portal5b_2",
+        "choice_ro6_portal5b_3",
+        "choice_ro6_portal5b_5",
+        "choice_ro6_portal5b_6"
+      ],
+      "scene_ro6_portal5b_1": [
+        "choice_ro6_portal5b_4"
+      ],
+      "scene_ro6_portal5b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal5b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal5c_enter": [
+        "choice_ro6_portal5c_1",
+        "choice_ro6_portal5c_2",
+        "choice_ro6_portal5c_3",
+        "choice_ro6_portal5c_5",
+        "choice_ro6_portal5c_6"
+      ],
+      "scene_ro6_portal5c_1": [
+        "choice_ro6_portal5c_4"
+      ],
+      "scene_ro6_portal5c_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal5c_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal6a_enter": [
+        "choice_ro6_portal6a_1",
+        "choice_ro6_portal6a_2",
+        "choice_ro6_portal6a_3",
+        "choice_ro6_portal6a_5",
+        "choice_ro6_portal6a_6"
+      ],
+      "scene_ro6_portal6a_1": [
+        "choice_ro6_portal6a_4"
+      ],
+      "scene_ro6_portal6a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal6a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal6b_enter": [
+        "choice_ro6_portal6b_1",
+        "choice_ro6_portal6b_2",
+        "choice_ro6_portal6b_3",
+        "choice_ro6_portal6b_5",
+        "choice_ro6_portal6b_6"
+      ],
+      "scene_ro6_portal6b_1": [
+        "choice_ro6_portal6b_4"
+      ],
+      "scene_ro6_portal6b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal6b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal6c_enter": [
+        "choice_ro6_portal6c_1",
+        "choice_ro6_portal6c_2",
+        "choice_ro6_portal6c_3",
+        "choice_ro6_portal6c_5",
+        "choice_ro6_portal6c_6"
+      ],
+      "scene_ro6_portal6c_1": [
+        "choice_ro6_portal6c_4"
+      ],
+      "scene_ro6_portal6c_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal6c_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal7a_enter": [
+        "choice_ro6_portal7a_1",
+        "choice_ro6_portal7a_2",
+        "choice_ro6_portal7a_3",
+        "choice_ro6_portal7a_5",
+        "choice_ro6_portal7a_6"
+      ],
+      "scene_ro6_portal7a_1": [
+        "choice_ro6_portal7a_4"
+      ],
+      "scene_ro6_portal7a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal7a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal7b_enter": [
+        "choice_ro6_portal7b_1",
+        "choice_ro6_portal7b_2",
+        "choice_ro6_portal7b_3",
+        "choice_ro6_portal7b_5",
+        "choice_ro6_portal7b_6"
+      ],
+      "scene_ro6_portal7b_1": [
+        "choice_ro6_portal7b_4"
+      ],
+      "scene_ro6_portal7b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal7b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal8a_enter": [
+        "choice_ro6_portal8a_1",
+        "choice_ro6_portal8a_2",
+        "choice_ro6_portal8a_3",
+        "choice_ro6_portal8a_5",
+        "choice_ro6_portal8a_6"
+      ],
+      "scene_ro6_portal8a_1": [
+        "choice_ro6_portal8a_4"
+      ],
+      "scene_ro6_portal8a_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal8a_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal8b_enter": [
+        "choice_ro6_portal8b_1",
+        "choice_ro6_portal8b_2",
+        "choice_ro6_portal8b_3",
+        "choice_ro6_portal8b_5",
+        "choice_ro6_portal8b_6"
+      ],
+      "scene_ro6_portal8b_1": [
+        "choice_ro6_portal8b_4"
+      ],
+      "scene_ro6_portal8b_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal8b_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal9_enter": [
+        "choice_ro6_portal9_1",
+        "choice_ro6_portal9_2",
+        "choice_ro6_portal9_3",
+        "choice_ro6_portal9_5",
+        "choice_ro6_portal9_6"
+      ],
+      "scene_ro6_portal9_1": [
+        "choice_ro6_portal9_4"
+      ],
+      "scene_ro6_portal9_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_portal9_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_evacuate2_enter": [
+        "choice_ro6_evacuate2_1",
+        "choice_ro6_evacuate2_2"
+      ],
+      "scene_ro6_evacuate2_1": [
+        "choice_ro6_evacuate2_4"
+      ],
+      "scene_ro6_evacuate3_enter": [
+        "choice_ro6_evacuate3_1",
+        "choice_ro6_evacuate3_2"
+      ],
+      "scene_ro6_evacuate3_1": [
+        "choice_ro6_evacuate3_4"
+      ],
+      "scene_ro6_sacrifice2_enter": [
+        "choice_ro6_sacrifice2_1",
+        "choice_ro6_sacrifice2_5",
+        "choice_ro6_sacrifice2_11"
+      ],
+      "scene_ro6_sacrifice2_1": [
+        "choice_ro6_sacrifice2_6",
+        "choice_ro6_sacrifice2_10"
+      ],
+      "scene_ro6_sacrifice2_20": [
+        "choice_ro6_sacrifice2_21"
+      ],
+      "scene_ro6_end4_enter": [
+        "choice_ro6_end4_1",
+        "choice_ro6_end4_2"
+      ],
+      "scene_ro6_end4_1": [
+        "choice_ro6_end4_3"
+      ],
+      "scene_ro6_end5_enter": [
+        "choice_ro6_end5_1",
+        "choice_ro6_end5_3",
+        "choice_ro6_end5_5"
+      ],
+      "scene_ro6_end5_1": [
+        "choice_ro6_end5_2"
+      ],
+      "scene_ro6_end5_2": [
+        "choice_ro6_end5_4"
+      ],
+      "scene_ro6_revive_enter": [
+        "choice_ro6_revive_1",
+        "choice_ro6_revive_3"
+      ],
+      "scene_ro6_revive_1": [
+        "choice_ro6_revive_2"
+      ],
+      "scene_ro2_1_enter": [
+        "choice_ro2_1_1",
+        "choice_ro2_1_2",
+        "choice_ro2_1_3"
+      ],
+      "scene_ro2_4_enter": [
+        "choice_ro2_4_1",
+        "choice_ro2_4_2",
+        "choice_ro2_4_3"
+      ],
+      "scene_ro2_5_enter": [
+        "choice_ro2_5_1",
+        "choice_ro2_5_2",
+        "choice_ro2_5_3"
+      ],
+      "scene_ro2_6_1": [
+        "choice_ro2_6_2",
+        "choice_ro2_6_3",
+        "choice_ro2_6_4",
+        "choice_ro2_6_5"
+      ],
+      "scene_ro2_6_2": [
+        "choice_ro2_6_6"
+      ],
+      "scene_ro2_6_3": [
+        "choice_ro2_6_7"
+      ],
+      "scene_ro2_6_4": [
+        "choice_ro2_6_8"
+      ],
+      "scene_ro2_6_5": [
+        "choice_ro2_6_9"
+      ],
+      "scene_ro2_6_enter": [
+        "choice_ro2_6_1",
+        "choice_ro2_6_10"
+      ],
+      "scene_ro2_blood1_enter": [
+        "choice_ro2_blood1_1",
+        "choice_ro2_blood1_2"
+      ],
+      "scene_ro2_bossa1_1": [
+        "choice_ro2_bossa1_4"
+      ],
+      "scene_ro2_bossa1_2": [
+        "choice_ro2_bossa1_4"
+      ],
+      "scene_ro2_bossa1_enter": [
+        "choice_ro2_bossa1_1",
+        "choice_ro2_bossa1_2",
+        "choice_ro2_bossa1_3"
+      ],
+      "scene_ro2_bossa2_enter": [
+        "choice_ro2_bossa2_1",
+        "choice_ro2_bossa2_2",
+        "choice_ro2_bossa2_3"
+      ],
+      "scene_ro2_bossb1_1": [
+        "choice_ro2_bossb1_4"
+      ],
+      "scene_ro2_bossb1_2": [
+        "choice_ro2_bossb1_4"
+      ],
+      "scene_ro2_bossb1_3": [
+        "choice_ro2_bossb1_4"
+      ],
+      "scene_ro2_bossb1_enter": [
+        "choice_ro2_bossb1_1",
+        "choice_ro2_bossb1_2",
+        "choice_ro2_bossb1_3"
+      ],
+      "scene_ro2_bossb2_enter": [
+        "choice_ro2_bossb2_1",
+        "choice_ro2_bossb2_2",
+        "choice_ro2_bossb2_3",
+        "choice_ro2_bossb2_4",
+        "choice_ro2_bossb2_5",
+        "choice_ro2_bossb2_6"
+      ],
+      "scene_ro2_bossb3_enter": [
+        "choice_ro2_bossb3_1"
+      ],
+      "scene_ro2_bossc2_enter": [
+        "choice_ro2_bossc2_1",
+        "choice_ro2_bossc2_2"
+      ],
+      "scene_ro2_bossc3_enter": [
+        "choice_ro2_bossc3_1",
+        "choice_ro2_bossc3_2",
+        "choice_ro2_bossc3_3"
+      ],
+      "scene_ro2_ent1_1": [
+        "choice_ro2_ent1_9",
+        "choice_ro2_ent1_8"
+      ],
+      "scene_ro2_ent1_2": [
+        "choice_ro2_ent1_2"
+      ],
+      "scene_ro2_ent1_3": [
+        "choice_ro2_ent1_3"
+      ],
+      "scene_ro2_ent1_4": [
+        "choice_ro2_ent1_4"
+      ],
+      "scene_ro2_ent1_5": [
+        "choice_ro2_ent1_5"
+      ],
+      "scene_ro2_ent1_6": [
+        "choice_ro2_ent1_6"
+      ],
+      "scene_ro2_ent1_7": [
+        "choice_ro2_ent1_7"
+      ],
+      "scene_ro2_ent1_8": [
+        "choice_ro2_ent1_10"
+      ],
+      "scene_ro2_ent1_enter": [
+        "choice_ro2_ent1_1",
+        "choice_ro2_ent1_8"
+      ],
+      "scene_ro2_expedition_enter": [
+        "choice_ro2_expedition_1",
+        "choice_ro2_expedition_2"
+      ],
+      "scene_ro2_liar1_enter": [
+        "choice_ro2_liar1_1",
+        "choice_ro2_liar1_2"
+      ],
+      "scene_ro2_liar2_1": [
+        "choice_ro2_liar2_3"
+      ],
+      "scene_ro2_liar2_2": [
+        "choice_ro2_liar2_4",
+        "choice_ro2_liar2_5"
+      ],
+      "scene_ro2_liar2_enter": [
+        "choice_ro2_liar2_1",
+        "choice_ro2_liar2_2",
+        "choice_leave"
+      ],
+      "scene_ro2_sacrifice_enter": [
+        "choice_ro2_sacrifice_1",
+        "choice_ro2_sacrifice_2"
+      ],
+      "scene_ro2_san1_2": [
+        "choice_ro2_san1_4"
+      ],
+      "scene_ro2_san1_enter": [
+        "choice_ro2_san1_1",
+        "choice_ro2_san1_2",
+        "choice_ro2_san1_3"
+      ],
+      "scene_ro2_teleport_1": [
+        "choice_ro2_teleport_3"
+      ],
+      "scene_ro2_teleport_enter": [
+        "choice_ro2_teleport_1",
+        "choice_ro2_teleport_2"
+      ],
+      "scene_ro2_trade1_enter": [
+        "choice_ro2_trade1_1",
+        "choice_ro2_trade1_2",
+        "choice_ro2_trade1_3"
+      ],
+      "scene_ro2_trade2_enter": [
+        "choice_ro2_trade2_1",
+        "choice_ro2_trade2_2",
+        "choice_ro2_trade2_3"
+      ],
+      "scene_ro2_trade3_enter": [
+        "choice_ro2_trade3_1",
+        "choice_ro2_trade3_2"
+      ],
+      "scene_ro2_trade4_enter": [
+        "choice_ro2_trade4_1",
+        "choice_ro2_trade4_2",
+        "choice_ro2_trade4_3",
+        "choice_ro2_trade4_4"
+      ],
+      "scene_ro3_ex1_1": [
+        "choice_ro3_ex1_3"
+      ],
+      "scene_ro3_ex1_enter": [
+        "choice_ro3_ex1_1",
+        "choice_ro3_ex1_2"
+      ],
+      "scene_ro3_ex2_1": [
+        "choice_ro3_ex2_4",
+        "choice_ro3_ex2_5",
+        "choice_ro3_ex2_6",
+        "choice_ro3_ex2_7"
+      ],
+      "scene_ro3_ex2_2": [
+        "choice_ro3_ex2_8",
+        "choice_ro3_ex2_9",
+        "choice_ro3_ex2_10",
+        "choice_ro3_ex2_11"
+      ],
+      "scene_ro3_ex2_enter": [
+        "choice_ro3_ex2_1",
+        "choice_ro3_ex2_2",
+        "choice_ro3_ex2_3"
+      ],
+      "scene_ro3_ex3_1": [
+        "choice_ro3_ex3_2"
+      ],
+      "scene_ro3_ex3_2": [
+        "choice_ro3_ex3_3"
+      ],
+      "scene_ro3_ex3_3": [
+        "choice_ro3_ex3_4"
+      ],
+      "scene_ro3_ex3_4": [
+        "choice_ro3_ex3_5"
+      ],
+      "scene_ro3_ex3_5": [
+        "choice_ro3_ex3_6"
+      ],
+      "scene_ro3_ex3_enter": [
+        "choice_ro3_ex3_1"
+      ],
+      "scene_ro3_sacrifice1_1": [
+        "choice_ro3_sacrifice1_2",
+        "choice_ro3_sacrifice1_3",
+        "choice_ro3_sacrifice1_4"
+      ],
+      "scene_ro3_sacrifice1_2": [
+        "choice_ro3_sacrifice1_6",
+        "choice_ro3_sacrifice1_7",
+        "choice_ro3_sacrifice1_8"
+      ],
+      "scene_ro3_sacrifice1_3": [
+        "choice_ro3_sacrifice1_9",
+        "choice_ro3_sacrifice1_10",
+        "choice_ro3_sacrifice1_11"
+      ],
+      "scene_ro3_sacrifice1_7": [
+        "choice_ro3_sacrifice1_15"
+      ],
+      "scene_ro3_sacrifice1_8": [
+        "choice_ro3_sacrifice1_16"
+      ],
+      "scene_ro3_sacrifice1_enter": [
+        "choice_ro3_sacrifice1_1",
+        "choice_ro3_sacrifice1_5",
+        "choice_ro3_sacrifice1_12",
+        "choice_ro3_sacrifice1_13",
+        "choice_ro3_sacrifice1_14"
+      ],
+      "scene_ro3_sacrifice1a_1": [
+        "choice_ro3_sacrifice1a_2",
+        "choice_ro3_sacrifice1a_3",
+        "choice_ro3_sacrifice1a_4"
+      ],
+      "scene_ro3_sacrifice1a_2": [
+        "choice_ro3_sacrifice1a_6",
+        "choice_ro3_sacrifice1a_7",
+        "choice_ro3_sacrifice1a_8"
+      ],
+      "scene_ro3_sacrifice1a_3": [
+        "choice_ro3_sacrifice1a_9",
+        "choice_ro3_sacrifice1a_10",
+        "choice_ro3_sacrifice1a_11"
+      ],
+      "scene_ro3_sacrifice1a_7": [
+        "choice_ro3_sacrifice1a_15"
+      ],
+      "scene_ro3_sacrifice1a_8": [
+        "choice_ro3_sacrifice1a_16"
+      ],
+      "scene_ro3_sacrifice1a_enter": [
+        "choice_ro3_sacrifice1a_1",
+        "choice_ro3_sacrifice1a_5",
+        "choice_ro3_sacrifice1a_12",
+        "choice_ro3_sacrifice1a_13",
+        "choice_ro3_sacrifice1a_14"
+      ],
+      "scene_ro3_sacrifice2_1": [
+        "choice_ro3_sacrifice2_2",
+        "choice_ro3_sacrifice2_3",
+        "choice_ro3_sacrifice2_4"
+      ],
+      "scene_ro3_sacrifice2_2": [
+        "choice_ro3_sacrifice2_6",
+        "choice_ro3_sacrifice2_7",
+        "choice_ro3_sacrifice2_8"
+      ],
+      "scene_ro3_sacrifice2_3": [
+        "choice_ro3_sacrifice2_9",
+        "choice_ro3_sacrifice2_10",
+        "choice_ro3_sacrifice2_11"
+      ],
+      "scene_ro3_sacrifice2_7": [
+        "choice_ro3_sacrifice2_15"
+      ],
+      "scene_ro3_sacrifice2_8": [
+        "choice_ro3_sacrifice2_16"
+      ],
+      "scene_ro3_sacrifice2_enter": [
+        "choice_ro3_sacrifice2_1",
+        "choice_ro3_sacrifice2_5",
+        "choice_ro3_sacrifice2_12",
+        "choice_ro3_sacrifice2_13",
+        "choice_ro3_sacrifice2_14"
+      ],
+      "scene_ro3_scout_enter": [
+        "choice_ro3_scout_1",
+        "choice_ro3_scout_2",
+        "choice_ro3_scout_3"
+      ],
+      "scene_ro3_story1_enter": [
+        "choice_ro3_story1_1",
+        "choice_ro3_story1_2"
+      ],
+      "scene_ro3_story2_enter": [
+        "choice_ro3_story2_1",
+        "choice_ro3_story2_2"
+      ],
+      "scene_ro3_story3_enter": [
+        "choice_ro3_story3_1",
+        "choice_ro3_story3_2"
+      ],
+      "scene_ro4_bat5_1": [
+        "choice_ro4_bat5_3"
+      ],
+      "scene_ro4_bat5_2": [
+        "choice_ro4_bat5_5"
+      ],
+      "scene_ro4_bat5_enter": [
+        "choice_ro4_bat5_1",
+        "choice_ro4_bat5_2",
+        "choice_ro4_bat5_4"
+      ],
+      "scene_ro4_end1_enter": [
+        "choice_ro4_end1_1",
+        "choice_ro4_end1_2",
+        "choice_ro4_end1_3",
+        "choice_ro4_end1_4",
+        "choice_ro4_end1_5",
+        "choice_ro4_end1_6",
+        "choice_ro4_end1_7",
+        "choice_ro4_end1_8"
+      ],
+      "scene_ro4_end2_enter": [
+        "choice_ro4_end2_1",
+        "choice_ro4_end2_2"
+      ],
+      "scene_ro4_ent3_1": [
+        "choice_ro4_ent3_2",
+        "choice_ro4_ent3_10"
+      ],
+      "scene_ro4_ent3_10": [
+        "choice_ro4_ent3_11",
+        "choice_ro4_ent3_5"
+      ],
+      "scene_ro4_ent3_2": [
+        "choice_ro4_ent3_3",
+        "choice_ro4_ent3_10"
+      ],
+      "scene_ro4_ent3_3": [
+        "choice_ro4_ent3_4",
+        "choice_ro4_ent3_5"
+      ],
+      "scene_ro4_ent3_4": [
+        "choice_ro4_ent3_6"
+      ],
+      "scene_ro4_ent3_5": [
+        "choice_ro4_ent3_7"
+      ],
+      "scene_ro4_ent3_6": [
+        "choice_ro4_ent3_8",
+        "choice_ro4_ent3_10"
+      ],
+      "scene_ro4_ent3_7": [
+        "choice_ro4_ent3_9",
+        "choice_ro4_ent3_5"
+      ],
+      "scene_ro4_ent3_enter": [
+        "choice_ro4_ent3_1",
+        "choice_ro4_ent3_10"
+      ],
+      "scene_ro4_eportal1_1": [
+        "choice_ro4_eportal1_3"
+      ],
+      "scene_ro4_eportal1_2": [
+        "choice_ro4_eportal1_4"
+      ],
+      "scene_ro4_eportal1_enter": [
+        "choice_ro4_eportal1_1",
+        "choice_ro4_eportal1_2"
+      ],
+      "scene_ro4_eportal2_1": [
+        "choice_ro4_eportal2_3"
+      ],
+      "scene_ro4_eportal2_2": [
+        "choice_ro4_eportal2_4"
+      ],
+      "scene_ro4_eportal2_enter": [
+        "choice_ro4_eportal2_1",
+        "choice_ro4_eportal2_2"
+      ],
+      "scene_ro4_fin1_enter": [
+        "choice_ro4_fin1_1",
+        "choice_ro4_fin1_2"
+      ],
+      "scene_ro4_fin2_enter": [
+        "choice_ro4_fin2_1",
+        "choice_ro4_fin2_2",
+        "choice_ro4_fin2_3",
+        "choice_ro4_fin2_4",
+        "choice_ro4_fin2_5"
+      ],
+      "scene_ro4_fin3_enter": [
+        "choice_ro4_fin3_1",
+        "choice_ro4_fin3_2"
+      ],
+      "scene_ro4_fin4_enter": [
+        "choice_ro4_fin4_1",
+        "choice_ro4_fin4_2",
+        "choice_ro4_fin4_3",
+        "choice_ro4_fin4_4"
+      ],
+      "scene_ro4_fin5_enter": [
+        "choice_ro4_fin5_1",
+        "choice_ro4_fin5_2",
+        "choice_ro4_fin5_3",
+        "choice_ro4_fin5_4"
+      ],
+      "scene_ro4_fin6_enter": [
+        "choice_ro4_fin6_1",
+        "choice_ro4_fin6_2",
+        "choice_ro4_fin6_3",
+        "choice_ro4_fin6_4"
+      ],
+      "scene_ro4_normal6_enter": [
+        "choice_ro4_normal6_1",
+        "choice_ro4_normal6_2",
+        "choice_ro4_normal6_3"
+      ],
+      "scene_ro4_normal8_1": [
+        "choice_ro4_normal8_3"
+      ],
+      "scene_ro4_normal8_enter": [
+        "choice_ro4_normal8_1",
+        "choice_ro4_normal8_2",
+        "choice_ro4_normal8_4"
+      ],
+      "scene_ro4_nportal1_1": [
+        "choice_ro4_nportal1_3"
+      ],
+      "scene_ro4_nportal1_2": [
+        "choice_ro4_nportal1_4"
+      ],
+      "scene_ro4_nportal1_enter": [
+        "choice_ro4_nportal1_1",
+        "choice_ro4_nportal1_2"
+      ],
+      "scene_ro4_nportal2_1": [
+        "choice_ro4_nportal2_3"
+      ],
+      "scene_ro4_nportal2_2": [
+        "choice_ro4_nportal2_4"
+      ],
+      "scene_ro4_nportal2_enter": [
+        "choice_ro4_nportal2_1",
+        "choice_ro4_nportal2_2"
+      ],
+      "scene_ro4_nportal3_1": [
+        "choice_ro4_nportal3_3"
+      ],
+      "scene_ro4_nportal3_2": [
+        "choice_ro4_nportal3_4"
+      ],
+      "scene_ro4_nportal3_enter": [
+        "choice_ro4_nportal3_1",
+        "choice_ro4_nportal3_2"
+      ],
+      "scene_ro4_nportal4_1": [
+        "choice_ro4_nportal4_3"
+      ],
+      "scene_ro4_nportal4_2": [
+        "choice_ro4_nportal4_4"
+      ],
+      "scene_ro4_nportal4_enter": [
+        "choice_ro4_nportal4_1",
+        "choice_ro4_nportal4_2"
+      ],
+      "scene_ro4_nportal5_1": [
+        "choice_ro4_nportal5_3"
+      ],
+      "scene_ro4_nportal5_2": [
+        "choice_ro4_nportal5_4"
+      ],
+      "scene_ro4_nportal5_enter": [
+        "choice_ro4_nportal5_1",
+        "choice_ro4_nportal5_2"
+      ],
+      "scene_ro4_nportal6_1": [
+        "choice_ro4_nportal6_3"
+      ],
+      "scene_ro4_nportal6_2": [
+        "choice_ro4_nportal6_4"
+      ],
+      "scene_ro4_nportal6_enter": [
+        "choice_ro4_nportal6_1",
+        "choice_ro4_nportal6_2"
+      ],
+      "scene_ro4_sacrifice1_14": [
+        "choice_ro4_sacrifice1_12"
+      ],
+      "scene_ro4_sacrifice1_9": [
+        "choice_ro4_sacrifice1_9"
+      ],
+      "scene_ro4_sacrifice1_enter": [
+        "choice_ro4_sacrifice1_1",
+        "choice_ro4_sacrifice1_2",
+        "choice_ro4_sacrifice1_3",
+        "choice_ro4_sacrifice1_11"
+      ],
+      "scene_ro4_sala1_1": [
+        "choice_ro4_sala1_3",
+        "choice_ro4_sala1_4"
+      ],
+      "scene_ro4_sala1_3": [
+        "choice_ro4_sala1_5"
+      ],
+      "scene_ro4_sala1_enter": [
+        "choice_ro4_sala1_1",
+        "choice_ro4_sala1_2"
+      ],
+      "scene_ro4_sala2_1": [
+        "choice_ro4_sala2_3",
+        "choice_ro4_sala2_4"
+      ],
+      "scene_ro4_sala2_3": [
+        "choice_ro4_sala2_5"
+      ],
+      "scene_ro4_sala2_enter": [
+        "choice_ro4_sala2_1",
+        "choice_ro4_sala2_2"
+      ],
+      "scene_ro4_sala3_1": [
+        "choice_ro4_sala3_3",
+        "choice_ro4_sala3_4"
+      ],
+      "scene_ro4_sala3_3": [
+        "choice_ro4_sala3_5"
+      ],
+      "scene_ro4_sala3_enter": [
+        "choice_ro4_sala3_1",
+        "choice_ro4_sala3_2"
+      ],
+      "scene_ro4_scout_enter": [
+        "choice_ro4_scout_1",
+        "choice_ro4_scout_2"
+      ],
+      "scene_ro4_spring_enter": [
+        "choice_ro4_spring_1",
+        "choice_ro4_spring_2"
+      ]
+    },
+    "phantomOpening": {
+      "positiveRarities": [
+        2,
+        3
+      ],
+      "monthly": {
+        "month_team_1": "rogue_1_relic_m07",
+        "month_team_2": "rogue_1_relic_r05",
+        "month_team_3": "rogue_1_relic_q31",
+        "month_team_4": "rogue_1_relic_r35",
+        "month_team_5": "rogue_1_relic_q07",
+        "month_team_6": "rogue_1_relic_q33",
+        "month_team_7": "rogue_1_relic_r29",
+        "month_team_8": "rogue_1_relic_n09"
+      },
+      "predefinedTeams": {
+        "rogue_1_challenge_01": [
+          "char_508_aguard",
+          "char_509_acast",
+          "char_510_amedic",
+          "char_511_asnipe"
+        ]
+      },
+      "baseIncidentWeight": 5,
+      "enhancedWeights": {
+        "scene_side1_enter": 2,
+        "scene_side2_enter": 2,
+        "scene_side3_enter": 2,
+        "scene_hidden1_enter": 3,
+        "scene_hidden2_enter": 3,
+        "scene_writer1_enter": 3,
+        "scene_writer2_enter": 3
+      }
+    },
+    "jiyuan.shopRefresh": {
+      "fees": [
+        1,
+        2,
+        3
+      ],
+      "merchantSurcharge": 1
+    },
+    "jiyuan.agentMenus": {
+      "menus": {
+        "choice_ro5_toband1_1": {
+          "scene": "scene_ro5_spband_enter",
+          "fixed": [
+            "choice_ro5_spband_1",
+            "choice_ro5_spband_2"
+          ],
+          "once": "choice_ro5_spband_48",
+          "extra": [
+            [
+              "choice_ro5_spband_3",
+              1
+            ],
+            [
+              "choice_ro5_spband_4",
+              1
+            ],
+            [
+              "choice_ro5_spband_5",
+              1
+            ],
+            [
+              "choice_ro5_spband_6",
+              1
+            ],
+            [
+              "choice_ro5_spband_7",
+              1
+            ],
+            [
+              "choice_ro5_spband_8",
+              1
+            ],
+            [
+              "choice_ro5_spband_9",
+              2
+            ],
+            [
+              "choice_ro5_spband_26",
+              1
+            ],
+            [
+              "choice_ro5_spband_27",
+              1
+            ],
+            [
+              "choice_ro5_spband_31",
+              1
+            ],
+            [
+              "choice_ro5_spband_32",
+              1
+            ],
+            [
+              "choice_ro5_spband_33",
+              1
+            ],
+            [
+              "choice_ro5_spband_34",
+              1
+            ],
+            [
+              "choice_ro5_spband_35",
+              1
+            ],
+            [
+              "choice_ro5_spband_39",
+              1
+            ],
+            [
+              "choice_ro5_spband_40",
+              1
+            ],
+            [
+              "choice_ro5_spband_43",
+              1
+            ],
+            [
+              "choice_ro5_spband_53",
+              1
+            ],
+            [
+              "choice_ro5_spband_56",
+              1
+            ],
+            [
+              "choice_ro5_spband_58",
+              1
+            ]
+          ]
+        },
+        "choice_ro5_toband1_2": {
+          "scene": "scene_ro5_spband1_enter",
+          "fixed": [
+            "choice_ro5_spband1_1",
+            "choice_ro5_spband1_2"
+          ],
+          "once": "choice_ro5_spband1_36",
+          "extra": [
+            [
+              "choice_ro5_spband1_3",
+              1
+            ],
+            [
+              "choice_ro5_spband1_4",
+              1
+            ],
+            [
+              "choice_ro5_spband1_5",
+              1
+            ],
+            [
+              "choice_ro5_spband1_6",
+              1
+            ],
+            [
+              "choice_ro5_spband1_7",
+              1
+            ],
+            [
+              "choice_ro5_spband1_8",
+              2
+            ],
+            [
+              "choice_ro5_spband1_23",
+              1
+            ],
+            [
+              "choice_ro5_spband1_25",
+              1
+            ],
+            [
+              "choice_ro5_spband1_26",
+              1
+            ],
+            [
+              "choice_ro5_spband1_27",
+              1
+            ],
+            [
+              "choice_ro5_spband1_28",
+              1
+            ],
+            [
+              "choice_ro5_spband1_29",
+              1
+            ],
+            [
+              "choice_ro5_spband1_33",
+              1
+            ]
+          ]
+        }
+      },
+      "boxes": {
+        "choice_ro5_spband_31": [
+          [
+            "choice_ro5_spband_52",
+            719
+          ],
+          [
+            "choice_ro5_spband_59",
+            2123
+          ],
+          [
+            "choice_ro5_spband_60",
+            4281
+          ],
+          [
+            "choice_ro5_spband_61",
+            1644
+          ],
+          [
+            "choice_ro5_spband_62",
+            1130
+          ],
+          [
+            "choice_ro5_spband_63",
+            103
+          ]
+        ],
+        "choice_ro5_spband1_25": [
+          [
+            "choice_ro5_spband1_39",
+            719
+          ],
+          [
+            "choice_ro5_spband1_40",
+            2123
+          ],
+          [
+            "choice_ro5_spband1_41",
+            4281
+          ],
+          [
+            "choice_ro5_spband1_42",
+            1644
+          ],
+          [
+            "choice_ro5_spband1_43",
+            1130
+          ],
+          [
+            "choice_ro5_spband1_44",
+            103
+          ]
+        ],
+        "choice_ro5_spband_58": [
+          [
+            "choice_ro5_spband_64",
+            857
+          ],
+          [
+            "choice_ro5_spband_65",
+            1857
+          ],
+          [
+            "choice_ro5_spband_66",
+            5000
+          ],
+          [
+            "choice_ro5_spband_67",
+            2286
+          ]
+        ]
+      }
+    },
+    "sceneSelection": {
+      "customFamilyChoiceCap": 4,
+      "eventBattles": {
+        "choice_bat1_3": [
+          "ro1_e_1_1",
+          "ro1_e_1_2",
+          "ro1_e_1_3",
+          "ro1_e_1_4"
+        ],
+        "choice_bat2_3": [
+          "ro1_ev_2"
+        ],
+        "choice_bat3_3": [
+          "ro1_ev_1"
+        ],
+        "choice_bat4_3": [
+          "ro1_ev_3"
+        ],
+        "choice_t1_3": [
+          "ro1_t_1"
+        ],
+        "choice_t2_3": [
+          "ro1_t_2"
+        ],
+        "choice_t3_3": [
+          "ro1_t_3"
+        ],
+        "choice_t4_3": [
+          "ro1_t_4"
+        ],
+        "choice_writer1_3": [
+          "ro1_ev_4"
+        ],
+        "choice_writer2_3": [
+          "ro1_ev_5"
+        ],
+        "choice_ro6_normal2_2": [
+          "ro6_t_13",
+          "ro6_t_14",
+          "ro6_t_15",
+          "ro6_t_16"
+        ]
+      }
+    }
+  }
+}

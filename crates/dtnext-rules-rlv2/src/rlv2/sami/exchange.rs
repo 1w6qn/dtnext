@@ -112,7 +112,7 @@ pub(in crate::rlv2) fn resolve(
         };
         let scene_id = format!("scene_{family}_{}", rarity - 1);
         scene["content"]["scene"] =
-            super::super::choice::pinned_scene_content(&detail, &current, &player, &scene_id);
+            super::super::choice::pinned_scene_content(&detail, &current, &player, &scene_id)?;
         grant_trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
         run_counter_add(state, &["samiExchange"], 1);
         if totem {
@@ -125,23 +125,10 @@ pub(in crate::rlv2) fn resolve(
     Ok(Vec::new())
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (family, step) = exchange_step(scene, "scene_")?;
-    let options: &[u8] = match step {
-        "enter" => &[1, 5, 12, 13, 14],
-        "1" => &[2, 3, 4],
-        "2" => &[6, 7, 8],
-        "3" => &[9, 10, 11],
-        "7" => &[15],
-        "8" => &[16],
-        _ => return Some(vec!["choice_leave".into()]),
-    };
-    Some(
-        options
-            .iter()
-            .map(|n| format!("choice_{family}_{n}"))
-            .collect(),
-    )
+pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    exchange_step(scene, "scene_")?;
+    detail.dict_record("ChoiceScenes", scene)?;
+    super::super::catalog::menu(scene).or_else(|| Some(vec!["choice_leave".into()]))
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {

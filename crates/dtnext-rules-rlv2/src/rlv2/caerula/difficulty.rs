@@ -1,15 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use super::super::*;
-use super::super::caerula_progress::{THEME, display, run_development};
-
-pub(in crate::rlv2) fn grade(current: &Value) -> i64 {
-    if current["game"]["theme"].as_str() != Some(THEME)
-        || current["game"]["mode"].as_str() != Some("NORMAL")
-    {
-        return 0;
-    }
-    current["game"]["modeGrade"].i64_or_zero()
-}
+use super::super::difficulty_effects;
+use super::super::caerula_progress::{THEME, run_development};
 
 pub(in crate::rlv2) fn opening(
     state: &mut PlayerState,
@@ -17,20 +9,15 @@ pub(in crate::rlv2) fn opening(
     current: &mut Value,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let grade = grade(current);
+    let difficulty = difficulty_effects::current(pkg, current);
     let mut pushes = Vec::new();
-    let light = 100 - 15 * (i64::from(grade >= 6) + i64::from(grade >= 10));
-    if light < 100 {
-        current["module"]["san"]["sanity"] = json!(light);
-        pushes.push(push::message("rlv2SanRangeChg", json!({"sanAfter":light,"sanBefore":100})));
+    let before = current["module"]["san"]["sanity"].as_i64();
+    if let Some(before) = before.filter(|_| difficulty.enabled("sanity")) {
+        let after = (before + difficulty.count("sanity")).max(0);
+        current["module"]["san"]["sanity"] = json!(after);
+        pushes.push(push::message("rlv2SanRangeChg", json!({"sanAfter":after,"sanBefore":before})));
     }
-    let relic = if grade >= 16 {
-        "rogue_2_relic_fight_159"
-    } else if current["game"]["mode"].as_str() == Some("EASY") {
-        "rogue_2_relic_grace_52"
-    } else {
-        return Ok(pushes);
-    };
+    let Some(relic) = difficulty.opening_relic() else { return Ok(pushes) };
     gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
     pushes.push(push::random_relic(relic));
     Ok(pushes)
@@ -43,15 +30,21 @@ pub(in crate::rlv2) fn enter_floor(
     zone: i64,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
+    let detail=pkg.rogue_detail(THEME);
+    let zone_id=format!("zone_{zone}");
+    let floor_buffs=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).phase("enterFloor");
+    let draws=floor_buffs.iter("enterFloor","zone_into_random_relic")
+        .filter(|b|b.text("zone").as_deref()==Some(&zone_id) && b.text("sub_type").as_deref()==Some("CURSE"))
+        .filter_map(|b|b.num("count")).map(|n|n as i64).sum();
+    let gifts=curse_rewards(pkg,current,detail.as_ref(),draws,now)?;
     super::super::caerula_progress::note_zone(state, current, zone)?;
     let mut module = current["module"].take();
     grant_floor_dice(pkg, current, &mut module);
     current["module"] = module;
-    let detail = pkg.rogue_detail(THEME);
     let mut mutation = false;
     if held_buffs(pkg, current).any(|buff| buff.key == "zone_into_mutation") {
         if let Some(detail) = detail.as_ref() {
-            super::super::dice::grant_immediate_mutation(state, detail, current, now, &format!("relic-mutation|{zone}"))?;
+            super::super::dice::grant_immediate_mutation(state, pkg, detail, current, now, &format!("relic-mutation|{zone}"))?;
             mutation = true;
         }
     }
@@ -59,34 +52,60 @@ pub(in crate::rlv2) fn enter_floor(
         state.save_part("troop", &current["troop"])?;
         super::super::caerula_progress::note_symbols(state, current)?;
     }
-    if zone != 3 || grade(current) < 2 {
-        return Ok(Vec::new());
-    }
-    let expansion = detail.as_ref().and_then(|detail| detail.dict_record("Enrolls", "rogue_2_enroll_2"))
-        .and_then(|row| row.i64("EnrollTime")).is_some_and(|start| now >= start);
-    let candidates: Vec<_> = (1..=6)
-        .filter(|&n| n != 4 || expansion)
-        .map(|n| format!("rogue_2_relic_curse_{n}"))
-        .filter(|id| !has_relic(current, id))
-        .collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut rng = SeededRng::new(seed(now, THEME, "pure_curse_gift"));
-    let relic = &candidates[(rng.next_f64() * candidates.len() as f64) as usize];
-    gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
-    if relic == "rogue_2_relic_curse_3" {
-        if let Some(detail) = detail.as_ref() {
-            super::super::dice::grant_immediate_mutation(state, detail, current, now, relic)?;
-            state.save_part("troop", &current["troop"])?;
-            super::super::caerula_progress::note_symbols(state, current)?;
+    let mut pushes=Vec::new();
+    for relic in gifts {
+        gain_exploration_relic(state,pkg,current,THEME,&relic,now)?;
+        let count=super::super::relic_buffs(pkg,THEME,&relic).into_iter().flatten()
+            .filter(|buff|buff.key=="immediate_mutation").filter_map(|buff|buff.num("count")).map(|n|n as i64).sum::<i64>();
+        if let Some(detail)=detail.as_ref().filter(|_|count>0) {
+            for i in 0..count {
+                let salt=if i==0 {relic.clone()} else {format!("{relic}|{i}")};
+                super::super::dice::grant_immediate_mutation(state,pkg,detail,current,now,&salt)?;
+            }
+            state.save_part("troop",&current["troop"])?;
+            super::super::caerula_progress::note_symbols(state,current)?;
         }
+        pushes.push(push::random_relic(&relic));
     }
-    Ok(vec![push::random_relic(relic)])
+    Ok(pushes)
+}
+
+/// Only the mandatory grant is native. Local pool membership, roll weights and
+/// entry dates are opt-in, and an exhausted pool never duplicates an owned item.
+fn curse_rewards(pkg:&Package,current:&Value,detail:Option<&Record<'_>>,count:i64,now:i64)->RuleResult<Vec<String>> {
+    if count<=0 {return Ok(Vec::new());}
+    let missing=|| RuleError::bad_request("当前内容包未列出本层必获遭诅古物的候选和抽取权重，进层未执行");
+    if !pkg.allows_custom_rlv2_rules() {return Err(missing());}
+    let detail=detail.ok_or_else(missing)?;
+    let pool=difficulty_effects::curse_pool()?;
+    if pool.is_empty() {return Err(missing());}
+    let mut candidates=Vec::new();
+    for slot in pool {
+        let id=slot.id.as_str();
+        let weight=u64::from(slot.weight);
+        if detail.dict_record("Relics",id).is_none()
+            || detail.dict_record("Items",id).and_then(|item|item.i64("SubType"))
+                .and_then(|v|pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType",v))!=Some("CURSE") {return Err(missing());}
+        if let Some(enroll)=&slot.enroll {
+            let gate=detail.dict_record("Enrolls",enroll)
+                .and_then(|r|r.i64("EnrollTime")).ok_or_else(missing)?;
+            if now<gate {continue;}
+        }
+        if !has_relic(current,id) {candidates.push((id,weight));}
+    }
+    let mut result=Vec::new();
+    let mut rng=SeededRng::new(seed(now,THEME,"pure_curse_gift"));
+    while (result.len() as i64)<count && !candidates.is_empty() {
+        let total=candidates.iter().try_fold(0u64,|n,(_,w)|n.checked_add(*w)).ok_or_else(missing)?;
+        let mut roll=(rng.next_f64()*total as f64) as u64;
+        let index=candidates.iter().position(|(_,w)|{if roll<*w {true} else {roll-=*w;false}}).ok_or_else(missing)?;
+        result.push(candidates.remove(index).0.to_owned());
+    }
+    Ok(result)
 }
 
 pub(in crate::rlv2) fn grant_floor_dice(pkg: &Package, current: &Value, module: &mut Value) {
-    let dice: i64 = band_buffs(pkg, current)
+    let dice: i64 = band_buffs(pkg, current, "enterFloor")
         .filter(|buff| buff.key == "zone_into_reward")
         .filter(|buff| buff.text("id").as_deref() == Some("rogue_2_dice"))
         .filter_map(|buff| buff.num("count"))
@@ -100,9 +119,8 @@ pub(in crate::rlv2) fn grant_floor_dice(pkg: &Package, current: &Value, module: 
 
 pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone: i64) -> Vec<Value> {
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let grade = grade(&current);
+    let effects = difficulty_effects::current(pkg, &current);
     let unlocked = run_development(state);
-    let vals = |id| display(pkg, unlocked.as_ref(), id);
     let mut runes = Vec::new();
     if let Some(card) = battle_dice_card(pkg, &current) {
         let count = battle_dice_limit(pkg, &current);
@@ -110,113 +128,44 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
             {"key":"token_key","valueStr":card},number("level",1.0),number("skill",0.0),number("cnt",count as f64)
         ]}));
     }
-    for buff in held_buffs(pkg, &current).filter(|buff| {
-        matches!(
-            buff.key.as_str(),
-            "char_attribute_mul"
-                | "char_attribute_add"
-                | "level_char_limit_add"
-                | "global_buff_normal"
-                | "global_buff_stack"
-                | "enemy_attribute_add"
-                | "enemy_attribute_mul"
-        )
-    }) {
-        let board: Vec<_> = buff
-            .entries
-            .into_iter()
-            .map(|(key, value, text)| json!({"key":key,"value":value,"valueStr":text}))
-            .collect();
+    // Owned status intentionally includes used slots here: old Caerula saves
+    // keep passive battle properties in those slots. Other themes opt out.
+    let event = super::super::buffs::View::new(THEME).with_package(pkg).with_current(&current)
+        .with_unlocked(unlocked.as_ref()).phase_with_used("battle",true);
+    for buff in event.into_buffs().filter(|b| matches!(b.key.as_str(),
+        "char_attribute_mul" | "char_attribute_add" | "level_char_limit_add" |
+        "global_buff_normal" | "global_buff_stack" | "enemy_attribute_add" | "enemy_attribute_mul")) {
+        // This theme's original wire contract preserves nullable numbers on
+        // label entries; blackboard order and independent items are untouched.
+        let board: Vec<_> = buff.entries.into_iter().map(|(key,value,text)|
+            json!({"key":key,"value":value,"valueStr":text})).collect();
         runes.push(json!({"key":buff.key,"blackboard":board}));
     }
-    for (attr, id) in [
-        ("atk", "display_bat_attack"),
-        ("def", "display_bat_def"),
-        ("max_hp", "display_bat_max_hp"),
+    for (effect, prefab, attr, selector, percent) in [
+        ("ep", "rogue_2_ep_damage_scale", "ep_damage_scale", None, true),
+        ("boss.atkDef", "enemy_atk_down", "atk", Some("BOSS"), true),
+        ("boss.atkDef", "enemy_def_down", "def", Some("BOSS"), true),
+        ("enemy.move", "enemy_move_speed_down", "move_speed", None, true),
+        ("enemy.asp", "enemy_attack_speed_down", "attack_speed", None, false),
+        ("elite.hp", "enemy_max_hp_down", "max_hp", Some("ELITE|BOSS"), true),
+        ("elite.atkDefHp", "enemy_atk_down", "atk", Some("ELITE|BOSS"), true),
+        ("elite.atkDefHp", "enemy_def_down", "def", Some("ELITE|BOSS"), true),
+        ("elite.atkDefHp", "enemy_max_hp_down", "max_hp", Some("ELITE|BOSS"), true),
     ] {
-        let value = vals(id);
-        if value > 0 {
-            runes.push(
-                json!({"key":"char_attribute_mul","blackboard":[number(attr,value as f64/100.0)]}),
-            );
+        if effects.enabled(effect) {
+            let n = if percent { 1.0 + effects.fraction(effect) } else { effects.count(effect) as f64 };
+            runes.push(global(prefab, attr, n, selector));
         }
     }
-    let deploy = vals("display_bat_char_limit");
-    if deploy > 0 {
-        runes.push(
-            json!({"key":"level_char_limit_add","blackboard":[number("value",deploy as f64)]}),
-        );
-    }
-    if grade >= 1 {
-        let pct = if grade >= 13 {
-            1.45
-        } else if grade >= 8 {
-            1.30
-        } else {
-            1.15
-        };
-        runes.push(global(
-            "rogue_2_ep_damage_scale",
-            "ep_damage_scale",
-            pct,
-            None,
-        ));
-    }
-    if grade >= 3 {
-        let resistance = if grade >= 12 { 20 } else { 10 };
-        runes.push(json!({"key":"enemy_attribute_add","blackboard":[number("magic_resistance",resistance as f64)]}));
-    }
-    if grade >= 5 {
-        runes.push(global("enemy_atk_down", "atk", 1.15, Some("BOSS")));
-        runes.push(global("enemy_def_down", "def", 1.15, Some("BOSS")));
-    }
-    if grade >= 7 {
-        runes.push(global("enemy_move_speed_down", "move_speed", 1.15, None));
-    }
-    if grade >= 9 {
-        runes.push(global(
-            "enemy_attack_speed_down",
-            "attack_speed",
-            15.0,
-            None,
-        ));
-    }
-    if grade >= 11 {
-        runes.push(global(
-            "enemy_max_hp_down",
-            "max_hp",
-            1.20,
-            Some("ELITE|BOSS"),
-        ));
-    }
-    if grade >= 14 {
-        runes.push(json!({"key":"level_char_limit_add","blackboard":[number("value",-1.0)]}));
-    }
-    if grade >= 15 {
-        for (key, attr) in [
-            ("enemy_atk_down", "atk"),
-            ("enemy_def_down", "def"),
-            ("enemy_max_hp_down", "max_hp"),
-        ] {
-            runes.push(global(key, attr, 1.20, Some("ELITE|BOSS")));
-        }
-    }
-    if grade >= 18 {
-        // PC 客户端模板在敌人登场时生效，自行筛选精英和领袖，并按目标计时。
+    if effects.enabled("spawn.duration") {
         runes.push(json!({"key":"global_buff_normal","blackboard":[
             {"key":"key","valueStr":"rogue_2_enroll_3_difficulty_18"},
-            number("duration", 20.0),
-            number("atk", 0.30),
-            number("damage_resistance", 0.50),
+            number("duration", effects.count("spawn.duration") as f64),
+            number("atk", effects.fraction("spawn.atk")),
+            number("damage_resistance", -effects.fraction("spawn.resist")),
         ]}));
     }
-    if grade > 0 {
-        let attack = if grade >= 16 { 20 } else { grade };
-        let health = match grade {
-            18 => 30,
-            17 => 25,
-            _ => attack,
-        };
+    if effects.enabled("floor.atk") || effects.enabled("floor.hp") {
         // 抓包每个楼层重复一组倍率，客户端逐组叠乘。
         let layers = if zone == 7 {
             crate::ext::ext_get(state, &["rlv2", "portal", "hidden", "7"])
@@ -230,13 +179,13 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
             runes.push(global(
                 "enemy_atk_down",
                 "atk",
-                1.0 + attack as f64 / 100.0,
+                1.0 + effects.fraction("floor.atk"),
                 None,
             ));
             runes.push(global(
                 "enemy_max_hp_down",
                 "max_hp",
-                1.0 + health as f64 / 100.0,
+                1.0 + effects.fraction("floor.hp"),
                 None,
             ));
         }
@@ -246,7 +195,7 @@ pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone
 
 // 战斗卡、预投结果及实际结算共用分队配置的总次数，并非额外增加的次数。
 pub(in crate::rlv2) fn battle_dice_limit(pkg: &Package, current: &Value) -> i64 {
-    band_buffs(pkg, current)
+    band_buffs(pkg, current, "battle")
         .filter(|buff| buff.key == "battle_dice_up")
         .filter_map(|buff| buff.num("count"))
         .map(|count| count as i64)
@@ -269,11 +218,9 @@ pub(in crate::rlv2) fn battle_dice_card(pkg: &Package, current: &Value) -> Optio
 pub(in crate::rlv2) fn band_buffs<'a>(
     pkg: &'a Package,
     current: &'a Value,
+    phase: &str,
 ) -> impl Iterator<Item = RelicBuff> + 'a {
-    current["inventory"]["relic"].object_values()
-        .filter_map(|instance| instance["id"].as_str())
-        .filter(|id| id.starts_with("rogue_2_band_"))
-        .flat_map(move |id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+    crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at(phase,true)
 }
 
 pub(in crate::rlv2) fn held_buffs<'a>(

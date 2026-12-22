@@ -751,7 +751,7 @@ pub(super) fn settle(
                     0,
                     id,
                 );
-                for (item, count) in loot(ctx.topic, &group_id, roll, gold) {
+                for (item, count) in loot(ctx.package, ctx.topic, &group_id, roll, gold) {
                     *result.rewards.entry(item).or_default() += count;
                 }
                 if group_id == "crazy_crabs" {
@@ -768,68 +768,15 @@ pub(super) fn settle(
     Ok(result)
 }
 
-// PRTS「沙洲遗闻/敌袭记录」r421145 给出基础掉落档位，内容包仅提供预览物品。
-fn loot(topic: &str, group: &str, roll: u64, stolen: i64) -> Vec<(String, i64)> {
-    let item = |name, quantity| (format!("{topic}_{name}"), quantity);
-    let (coin, variance, meals, boss_tier) = match group {
-        "crazy_crabs" => return vec![item("gold", 50), item("crab", 20)],
-        "balloon_group" => return vec![item("wheat", 15)],
-        "thief_group1" | "thief_group2" if stolen > 0 => {
-            return vec![
-                item("gold", stolen),
-                item("diamond", if group == "thief_group1" { 1 } else { 2 }),
-            ];
-        }
-        "normal_guide1" | "normal_guide2" | "normal_guide3" | "normal_guide4"
-        | "normal_tutorial" => (40, 4, 2, 0),
-        "normal_group2" | "normal_group7" | "normal_group10" | "normal_group11"
-        | "elite_group1" | "elite_group2" | "elite_group3" | "elite_group4" | "elite_group5"
-        | "elite_group6" | "elite_group7" | "elite_group10" | "event_1" | "bandit_group3"
-        | "bandit_group4" => (75, 6, 2, 0),
-        "normal_group1" | "normal_group3" | "normal_group5" | "normal_group6" | "normal_group8"
-        | "normal_group9" | "bandit_group1" | "bandit_group2" | "event_3" => (50, 4, 2, 0),
-        "event_2" | "event_4" => (50, 4, 3, 0),
-        "elite_group8" | "elite_group9" => (99, 11, 3, 0),
-        "rally_group1" | "rally_group5" => (77, 7, 2, 0),
-        "rally_group2" | "rally_group3" | "rally_group4" => (100, 8, 3, 0),
-        "wilder_group" | "dva_group" | "slwazd_group" => (100, 8, 3, 1),
-        "pilot_group" | "kodo_group" | "ghking_group" => (125, 10, 4, 2),
-        _ => return Vec::new(),
-    };
-    let gold = coin + [0, variance, -variance][roll as usize % 3];
-    let meals = match meals {
-        2 => {
-            [item("crab", 8), item("venison", 3), item("beef", 2)][(roll >> 8) as usize % 3].clone()
-        }
-        3 => [item("crab", 12), item("venison", 4), item("beef", 3)][(roll >> 8) as usize % 3]
-            .clone(),
-        _ => [item("venison", 6), item("beef", 4)][(roll >> 8) as usize % 2].clone(),
-    };
-    let mut rewards = vec![item("gold", gold), meals];
-    if boss_tier == 1 {
-        rewards.push([item("wood", 14), item("stone", 7)][(roll >> 16) as usize % 2].clone());
-        rewards.push([item("supermeat", 1), item("ttlmeat", 1)][(roll >> 24) as usize % 2].clone());
-        let buildings = ["building_10", "building_13", "building_8", "building_5"];
-        rewards.extend(
-            buildings
-                .into_iter()
-                .enumerate()
-                .filter(|(i, _)| *i != (roll >> 32) as usize % 4)
-                .map(|(_, id)| item(id, 1)),
-        );
-    } else if boss_tier == 2 {
-        rewards.push(
-            [item("wood", 20), item("stone", 10), item("iron", 5)][(roll >> 16) as usize % 3]
-                .clone(),
-        );
-        rewards.push([item("supermeat", 2), item("ttlmeat", 2)][(roll >> 24) as usize % 2].clone());
-        let buildings = ["building_11", "building_14", "building_9", "building_6"];
-        let first = (roll >> 32) as usize % 4;
-        let second = (first + 1 + (roll >> 40) as usize % 3) % 4;
-        rewards.extend([item(buildings[first], 1), item(buildings[second], 1)]);
-        rewards.push(
-            [item("building_24", 1), item("building_26", 1)][(roll >> 48) as usize % 2].clone(),
-        );
+fn loot(package:&Package, topic: &str, group:&str, seed:u64, stolen:i64)->Vec<(String,i64)> {
+    let key=format!("{topic}.{group}");
+    let mut out=crate::battle::drop_patterns::mode_bundle(package,"sandbox.raid",&key,seed).unwrap_or_default().to_vec();
+    if dtnext_rules_core::drop_catalog::lacks_weights(package,"sandbox.raid",&key){
+        tracing::debug!(group,"敌袭候选只有数量档而无权重，不抽无法确认的奖励");
     }
-    rewards
+    if stolen>0 && matches!(group,"thief_group1" | "thief_group2") {
+        // The gold this group actually stole is retained in the raid state, not rolled again.
+        out.push((format!("{topic}_gold"),stolen));
+    }
+    out
 }

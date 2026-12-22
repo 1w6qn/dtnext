@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -90,7 +91,7 @@ pub(in crate::rlv2) fn pick(
     rng: &mut SeededRng,
 ) -> Option<i64> {
     let groups = pool(detail, zone)?;
-    let unlocked = state.get(&["rlv2", "outer", sarkaz_mechanics::THEME, "buff", "unlocked"]);
+    let unlocked = crate::rlv2::development::run_nodes(state, sarkaz_mechanics::THEME);
     let weights: std::collections::BTreeMap<_, _> = sarkaz_mechanics::buffs(pkg, current)
         .filter(|buff| buff.key == "set_node_refresh_weight")
         .filter_map(|buff| {
@@ -111,8 +112,8 @@ pub(in crate::rlv2) fn pick(
         };
         if kind == previous
             || !matches!(kind, 1 | 2 | 16 | 32 | 512 | 1024 | 2048)
-            || kind == EV_SACRIFICE && !buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_9")
-            || kind == EV_EXPEDITION && !buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_8")
+            || kind == EV_SACRIFICE && native_growth::amount(pkg, sarkaz_mechanics::THEME, unlocked.as_ref(), Growth::Sacrifice, None) == 0
+            || kind == EV_EXPEDITION && native_growth::amount(pkg, sarkaz_mechanics::THEME, unlocked.as_ref(), Growth::Expedition, None) == 0
         {
             continue;
         }

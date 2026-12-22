@@ -1,8 +1,10 @@
 //! 小八界的地图外奇遇。内容包提供选项与结果幕，未提供概率表。
 use super::*;
 
-pub(in crate::rlv2) fn roll(now: i64, zone: i64, origin: &str, instance: &str) -> bool {
-    const APPROX_ONE_IN: usize = 1_000;
+pub(in crate::rlv2) fn roll(pkg: &Package, now: i64, zone: i64, origin: &str, instance: &str) -> bool {
+    if !pkg.allows_custom_rlv2_rules() { return false; }
+    let Some(one_in) = crate::rlv2::catalog::table("blackstreamSurprise")["oneIn"].as_u64()
+        .and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0) else { return false; };
     (1000..=1003).contains(&zone)
         && rng_below(
             &mut SeededRng::new(seed(
@@ -10,7 +12,7 @@ pub(in crate::rlv2) fn roll(now: i64, zone: i64, origin: &str, instance: &str) -
                 THEME,
                 &format!("quiet-room|{zone}|{origin}|{instance}"),
             )),
-            APPROX_ONE_IN,
+            one_in,
         ) == 0
 }
 
@@ -30,7 +32,7 @@ pub(in crate::rlv2) fn enter(
         &player,
         "scene_ro6_surprise_enter",
         seq,
-    );
+    )?;
     if has_relic(&current, SOURCE_KEY) {
         let scene = &mut event["content"]["scene"];
         scene["choices"] = json!({"choice_ro6_surprise_12":1});
@@ -57,20 +59,15 @@ pub(in crate::rlv2) fn enter(
     Ok(pushes)
 }
 
-pub(in crate::rlv2) fn next_scene(choice: &str, now: i64, event: &str) -> Option<&'static str> {
-    let scenes: &[_] = match choice {
-        "choice_ro6_surprise_5" => &[
-            "scene_ro6_surprise_2",
-            "scene_ro6_surprise_3",
-            "scene_ro6_surprise_4",
-        ],
-        "choice_ro6_surprise_6" => &["scene_ro6_surprise_6", "scene_ro6_surprise_7"],
-        "choice_ro6_surprise_9" => &["scene_ro6_surprise_7", "scene_ro6_surprise_10"],
-        "choice_ro6_surprise_11" => &["scene_ro6_surprise_6", "scene_ro6_surprise_10"],
-        _ => return None,
-    };
+pub(in crate::rlv2) fn next_scene(pkg: &Package, choice: &str, now: i64, event: &str) -> RuleResult<Option<&'static str>> {
+    let Some(branches) = crate::rlv2::catalog::table("blackstreamSurprise")["branches"].get(choice) else { return Ok(None); };
+    if !pkg.allows_custom_rlv2_rules() {
+        return Err(RuleError::bad_request("同版原包未提供该小八界选项的分支概率；保留当前事件"));
+    }
+    let scenes = branches.as_array().filter(|choices| !choices.is_empty())
+        .or_internal("小八界自定义分支不能为空")?;
     let mut rng = SeededRng::new(seed(now, THEME, &format!("quiet-room|{event}|{choice}")));
-    Some(scenes[rng_below(&mut rng, scenes.len())])
+    Ok(Some(scenes[rng_below(&mut rng, scenes.len())].as_str().or_internal("小八界分支必须是场景 ID")?))
 }
 
 pub(in crate::rlv2) fn rare_vehicle(

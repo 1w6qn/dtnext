@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::blackstream_difficulty::{self as difficulty, DifficultyEffects};
 use super::super::blackstream_effects::{
@@ -276,6 +277,7 @@ fn route(current: &Value) -> Rogue6Route {
 
 fn weather_roll(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     from_hunt: bool,
 ) -> RuleResult<PractopiaRoll<'static>> {
@@ -299,7 +301,11 @@ fn weather_roll(
             return Ok(effect);
         }
     }
-    if from_hunt && has_relic(current, "rogue_6_band_25") {
+    if from_hunt && crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
+        .bands_at("afterBattle",false).any(|buff| buff.key == "battle_extra_reward"
+            && buff.num("is_zone_end_battle") == Some(1.)
+            && buff.num("count").is_some_and(|n| n > 0.)
+            && buff.text("id").as_deref() == Some("rogue_6_bad_weather_force")) {
         return Ok(PractopiaRoll::Guaranteed);
     }
     Ok(PractopiaRoll::Natural)
@@ -338,21 +344,22 @@ pub(in crate::rlv2) fn enter_floor(
     let difficulty = DifficultyEffects::for_run(pkg, current);
     let route = route(current);
     let config = super::super::map::custom_floor_config(state, pkg, THEME, floor, "常规地图")?;
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
     let mut layout = generate_rogue6_floor(
         pkg,
         floor,
         map_seed,
         Some(&config),
         Rogue6FloorOptions {
-            mode_grade: difficulty.map_grade(),
+            blur_exit: difficulty.blur_exit(),
+            resident_camps: difficulty.resident_camps(),
             route,
             pilgrimage: has_relic(current, PILGRIMAGE),
             sunset_island: has_relic(current, PILGRIMAGE) && !has_relic(current, PACT),
             sandbox: has_relic(current, effects::SANDBOX_ALPHA) || has_relic(current, effects::SANDBOX_BETA),
             blueprint: has_relic(current, BLUEPRINT),
-            portal_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_7"),
-            scout_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_9"),
+            portal_unlocked: native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::Portal, None) > 0,
+            scout_unlocked: native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::Expedition, None) > 0,
         },
     )?;
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
@@ -387,12 +394,12 @@ pub(in crate::rlv2) fn enter_floor(
             crate::ext::ext_set(state, effects::FATE_PRIVATE_PATH, json!(fate))?;
         }
     }
-    let roll = weather_roll(state, current, from_hunt)?;
+    let roll = weather_roll(state, pkg, current, from_hunt)?;
     let weather = effects::generate_practopia(
         pkg,
         nodes,
         floor,
-        difficulty.weather_grade,
+        difficulty.weather_grade(),
         seed(now, THEME, &format!("weather|{map_seed}")),
         roll,
     ).unwrap_or_default();

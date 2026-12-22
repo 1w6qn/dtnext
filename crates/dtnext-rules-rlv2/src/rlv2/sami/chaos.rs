@@ -13,39 +13,38 @@ fn grade(current: &Value) -> i64 {
     current["game"]["modeGrade"].i64_or_zero()
 }
 
-fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64, predefined: Option<&str>) -> Option<Vec<(i64, i64, i64)>> {
-    let key = match (mode, grade) {
-        ("CHALLENGE", _) if predefined == Some("rogue_3_challenge_05") => "rule_3",
-        ("CHALLENGE", _) => "rule_1",
-        (_, 1..) => "rule_2",
-        _ => "rule_1",
-    };
-    let rules = chaos.list("LevelInfoDict")?;
-    let rows = rules.find_by_str("Key", key)?
-        .list("Value")?;
-    let mut ranges: Vec<_> = (0..rows.len())
-        .filter_map(|i| {
-            let row = rows.table(i)?;
-            let bounds = row.table("Value")?;
-            Some((
-                row.i64("Key")?,
-                bounds.i64("ChaosLevelBeginNum")?,
-                bounds.i64("ChaosLevelEndNum")?,
-            ))
-        })
-        .filter(|&(level, begin, end)| level > 0 && begin > 0 && end > begin)
-        .collect();
-    ranges.sort_unstable_by_key(|row| row.0);
-    let first_begin = ranges.first()?.1;
-    ranges.insert(0, (0, 0, first_begin));
-    Some(ranges)
+fn chaos_ranges(pkg:&Package, chaos:&Record<'_>, mode:&str, grade:i64, predefined:Option<&str>) -> Option<Vec<(i64,i64,i64)>> {
+    let unusual = (mode == "CHALLENGE").then(||pkg.rogue_detail(THEME)?.dict_record("Challenges",predefined?)).flatten()
+        .is_some_and(|r| dtnext_data::record::strings(r.list("ChallengeConditionDes"))
+            .any(|line|line.contains("坍缩范式初始较难获得，但后续非常容易加深")));
+    let threshold = difficulty_effects::at(pkg,THEME,mode,grade).count("chaos.deepen");
+    let choices: Vec<Vec<_>> = chaos.records("LevelInfoDict").filter_map(|entry| {
+        let mut rows:Vec<_> = entry.list("Value")?.records().filter_map(|row|{
+            let bounds=row.table("Value")?;
+            Some((row.i64_or_zero("Key"),bounds.i64_or_zero("ChaosLevelBeginNum"),bounds.i64("ChaosLevelEndNum")?))
+        }).collect();
+        rows.sort_unstable_by_key(|row|row.0);
+        (rows.first().is_some_and(|r|r.0==0 && r.1==0) && rows.iter().all(|r|r.2>r.1)
+            && rows.windows(2).all(|r|r[1].0==r[0].0+1 && r[1].1==r[0].2)).then_some(rows)
+    }).collect();
+    let baseline = choices.iter().filter(|x|choices.iter().all(|y|x[0].2<=y[0].2))
+        .filter(|x|choices.iter().filter(|y|x[0].2==y[0].2).all(|y|
+            x.len()==y.len() && x.iter().zip(y).all(|(a,b)|a.2>=b.2)));
+    let unique = |mut list:Vec<Vec<(i64,i64,i64)>>| (list.len()==1).then(||list.pop().unwrap());
+    let base = unique(baseline.cloned().collect())?;
+    if unusual {
+        return unique(choices.into_iter().filter(|y|y.len()==base.len() && y[0].2>base[0].2
+            && y.iter().zip(&base).any(|(a,b)|a.2<b.2)).collect());
+    }
+    if threshold==0 {return Some(base);}
+    unique(choices.into_iter().filter(|y| y.len()==base.len() && y.iter().zip(&base).all(|(m,n)|
+        if n.1<threshold {m==n} else {m.2<=n.2}) && y.iter().zip(&base).any(|(m,n)|m.2<n.2)).collect())
 }
 
-pub(in crate::rlv2) fn initial_threshold(pkg: &Package, mode: &str, grade: i64, predefined: Option<&str>) -> i64 {
+pub(in crate::rlv2) fn initial_threshold(pkg: &Package, mode: &str, grade: i64, predefined: Option<&str>) -> Option<i64> {
     chaos_data(pkg)
-        .and_then(|chaos| chaos_ranges(&chaos, mode, grade, predefined))
+        .and_then(|chaos| chaos_ranges(pkg,&chaos, mode, grade, predefined))
         .and_then(|rows| rows.first().map(|row| row.2))
-        .unwrap_or(4)
 }
 
 struct Paradigm<'a> {
@@ -116,7 +115,7 @@ fn next_paradigm<'a>(
 pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     let data = some_or!(chaos_data(pkg), return);
     let mode = current["game"]["mode"].str_or_empty();
-    let ranges = some_or!(chaos_ranges(&data, mode, grade(current), current["game"]["predefined"].as_str()), return);
+    let ranges = some_or!(chaos_ranges(pkg,&data, mode, grade(current), current["game"]["predefined"].as_str()), return);
     let slots = data
         .table("ModuleConsts")
         .and_then(|c| c.i64("MaxChaosSlot"))
@@ -209,7 +208,7 @@ pub(in crate::rlv2) fn growth_reward(
 pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i64) {
     let chaos = some_or!(chaos_data(pkg), return);
     let mode = current["game"]["mode"].str_or_empty();
-    let ranges = some_or!(chaos_ranges(&chaos, mode, grade(current), current["game"]["predefined"].as_str()), return);
+    let ranges = some_or!(chaos_ranges(pkg,&chaos, mode, grade(current), current["game"]["predefined"].as_str()), return);
     let chaos = &current["module"]["chaos"];
     let level = chaos["level"].i64_or_zero();
     let value = chaos["value"].i64_or_zero();
@@ -290,25 +289,25 @@ fn has_paradigm(current: &Value, id: &str) -> bool {
         .is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(id)))
 }
 
-pub(in crate::rlv2) fn random_totem(current: &Value, pkg: &Package, salt: &str) -> Option<String> {
+fn totem_options(pkg: &Package) -> Option<Vec<&str>> {
     let data = pkg.rogue_module(THEME)?.table("TotemBuff")?.list("TotemBuffDatas")?;
-    let options: Vec<_> = (0..data.len())
+    Some((0..data.len())
         .filter_map(|i| {
             let entry = data.table(i)?;
             let id = entry.str("Key")?;
             let row = entry.table("Value")?;
             (row.i64_or_zero("Color") > 0 && !id.contains("_boss")).then_some(id)
         })
-        .collect();
-    pick(&options, &mut rng_for(current, salt)).map(|id| (*id).to_owned())
+        .collect())
+}
+
+pub(in crate::rlv2) fn random_totem(current: &Value, pkg: &Package, salt: &str) -> Option<String> {
+    pick(&totem_options(pkg)?, &mut rng_for(current, salt)).map(|id| (*id).to_owned())
 }
 
 pub(in crate::rlv2) fn totem_affix(current: &Value, pkg: &Package, index: &str) -> Option<String> {
-    let chance = match grade(current) {
-        3..=9 => 0.05 + (grade(current) - 3) as f64 * 0.025,
-        10.. => 0.20,
-        _ => return None,
-    };
+    let chance = difficulty_effects::current(pkg, current).totem_chance();
+    if chance <= 0.0 { return None; }
     let mut rng = rng_for(current, &format!("totem-affix|{index}"));
     if rng.next_f64() >= chance {
         return None;
@@ -339,15 +338,18 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
     if current["game"]["theme"].as_str() != Some(THEME) || !(1..=7).contains(&zone) {
         return;
     }
-    let grade = grade(current);
-    if grade >= 12 && matches!(zone, 1 | 3 | 5) {
-        change_vision(current, pkg, -1);
-    }
-    if has_relic(current, "rogue_3_band_13") && (2..=6).contains(&zone) {
-        change_vision(current, pkg, 2);
-    }
+    let buffs = difficulty_effects::current(pkg, current);
+    let destination = format!("zone_{zone}");
+    // Difficulty and owned sources run now. Frozen growth runs after the chaos
+    // transition, at the pre-existing post-entry hook; never consume it twice.
+    let active=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).phase("enterFloor");
+    let vision: i64 = active.iter("enterFloor","zone_into_reward")
+        .filter(|buff| buff.text("id").as_deref() == Some("rogue_3_vision")
+            && buff.text("zone").as_deref() == Some(destination.as_str()))
+        .filter_map(|buff| buff.num("count")).map(|n| n as i64).sum();
+    if vision != 0 { change_vision(current, pkg, vision); }
     let added = if (2..=6).contains(&zone) {
-        3 + if grade >= 15 { zone - 2 } else { 0 }
+        3 + (zone - 2) * buffs.count("chaos.increment")
     } else {
         0
     };
@@ -357,9 +359,11 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         Some(13) if zone == 1 => change(current, pkg, 12),
         _ => {}
     }
-    if current["module"]["chaos"]["level"].i64_or_zero() < 3
-        || has_relic(current, "rogue_3_band_12")
-    {
+    let division = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("enterFloor",false)
+        .chain(relic_buffs(pkg, THEME, "rogue_3_feature_predict_1").into_iter().flatten())
+        .filter(|buff| buff.key == "predict_totem_or_chaos")
+        .filter_map(|buff| buff.num("division").map(|n| n as i64)).max();
+    if division.is_some_and(|threshold| current["module"]["chaos"]["level"].i64_or_zero() < threshold) {
         current["module"]["chaos"]["predict"] = json!("");
         current["module"]["totem"]["predictTotemId"] =
             json!(random_totem(current, pkg, &format!("predict|{zone}")).unwrap_or_default());
@@ -395,11 +399,11 @@ fn count_buff(pkg: &Package, current: &Value, key: &str) -> i64 {
 }
 
 pub(in crate::rlv2) fn battle_result(current: &mut Value, pkg: &Package, perfect: bool) {
-    let extra = if grade(current) >= 3 { 1 } else { 0 };
+    let extra = difficulty_effects::current(pkg, current).count("chaos.imperfect");
     let delta = if perfect {
         -count_buff(pkg, current, "gain_on_perfect")
     } else {
-        1 + extra + i64::from(has_relic(current, "rogue_3_band_11"))
+        1 + extra + count_buff(pkg, current, "cost_on_imperfect")
     };
     change(current, pkg, delta);
     current["module"]["chaos"]["lastBattleGain"] = json!(delta.max(0));
@@ -418,7 +422,7 @@ pub(in crate::rlv2) fn battle_node(
 }
 
 pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Value> {
-    let difficulty = grade(current);
+    let difficulty = difficulty_effects::current(pkg, current);
     let normal = current["game"]["mode"].as_str() == Some("NORMAL");
     let mut runes = Runes::new(THEME);
     if normal {
@@ -437,52 +441,25 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
                 })
                 .unwrap_or(1)
         };
-        let scale = pkg.rogue_detail(THEME)
-            .and_then(|detail| detail.list("Difficulties"))
-            .and_then(|rows| {
-                rows.records()
-                    .find(|row| row.i64_or_zero("Grade") == difficulty)
-            })
-            .and_then(|row| row.i64("BossValue"))
-            .unwrap_or(0) as f64
-            / 100.0;
-        let atk = 1.0
-            + if difficulty >= 5 { 0.05 } else { 0.0 }
-            + if difficulty >= 10 { 0.10 } else { 0.0 }
-            + if difficulty >= 15 { 0.10 } else { 0.0 };
-        let hp = 1.0
-            + if difficulty >= 5 { 0.05 } else { 0.0 }
-            + if difficulty >= 14 { 0.05 } else { 0.0 }
-            + if difficulty >= 15 { 0.10 } else { 0.0 };
-        let def = 1.0
-            + if difficulty >= 7 { 0.10 } else { 0.0 }
-            + if difficulty >= 14 { 0.05 } else { 0.0 }
-            + if difficulty >= 15 { 0.10 } else { 0.0 };
-        if scale > 0.0 {
+        if difficulty.enabled("floor.atk") || difficulty.enabled("floor.hp") {
             for _ in 0..zone_level {
-                for (attr, prefab) in [("atk", "enemy_atk_down"), ("max_hp", "enemy_max_hp_down")] {
-                    runes.global(prefab, &[(attr, 1.0 + scale)]);
+                for (source,prefab,attr) in [
+                    ("floor.atk","enemy_atk_down","atk"),("floor.hp","enemy_max_hp_down","max_hp")
+                ] {
+                    if difficulty.enabled(source) {
+                        runes.global(prefab,&[(attr,1.0+difficulty.fraction(source))]);
+                    }
                 }
             }
         }
+        let atk = 1.0 + difficulty.fraction("enemy.atk");
+        let hp = 1.0 + difficulty.fraction("enemy.hp");
+        let def = 1.0 + difficulty.fraction("enemy.def");
         for kind in ["NORMAL", "ELITE", "BOSS"] {
-            let atk = atk
-                + if kind == "ELITE" && difficulty >= 4 {
-                    0.10
-                } else {
-                    0.0
-                };
-            let resistance = if difficulty >= 8 { 0.05 } else { 0.0 }
-                + if kind == "BOSS" && difficulty >= 11 {
-                    0.05
-                } else {
-                    0.0
-                }
-                + if kind != "NORMAL" && difficulty >= 13 {
-                    0.05
-                } else {
-                    0.0
-                };
+            let atk = atk + if kind == "ELITE" { difficulty.fraction("elite.atk") } else { 0.0 };
+            let resistance = -difficulty.fraction("enemy.resist")
+                - if kind == "BOSS" { difficulty.fraction("boss.resist") } else { 0.0 }
+                - if kind != "NORMAL" { difficulty.fraction("elite.resist") } else { 0.0 };
             for (attr, prefab, v, base) in [
                 ("atk", "enemy_atk_down", atk, 1.0),
                 ("max_hp", "enemy_max_hp_down", hp, 1.0),
@@ -504,8 +481,8 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
                 }
             }
         }
-        if difficulty >= 9 {
-            runes.attr("level_char_limit_add", &[("value", -1.0)]);
+        if difficulty.enabled("deploy") {
+            runes.attr("level_char_limit_add", &[("value", difficulty.count("deploy") as f64)]);
         }
     }
     if has_relic(current, "rogue_3_relic_boss_2b") && zone != 6 {
@@ -556,11 +533,10 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
             runes.attr("char_cost_add", &[("value", 1.0)]);
         }
     }
-    if has_relic(current, "rogue_3_band_2") {
-        runes.attr("level_char_limit_add", &[("value", 2.0)]);
-    }
-    if has_relic(current, "rogue_3_band_4") {
-        runes.attr("char_attribute_mul", &[("atk", 0.15), ("max_hp", 0.15)]);
+    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("battle",false)
+        .filter(|b| matches!(b.key.as_str(), "level_char_limit_add" | "char_attribute_mul")) {
+        let params: Vec<_> = buff.entries.iter().filter_map(|(key, value, _)| Some((key.as_str(), (*value)?))).collect();
+        runes.attr(&buff.key, &params);
     }
     match super::super::sami_story::portal_variation(current, &zone.to_string()) {
         Some("variation_1") => {
@@ -792,7 +768,7 @@ pub(in crate::rlv2) fn battle_rewards(
     zone: i64,
     salt: &str,
     now: i64,
-) -> Vec<Vec<Value>> {
+) -> RuleResult<Vec<Vec<Value>>> {
     let mut rng = rng_for(current, salt);
     let boss = node_type & 4 != 0;
     let elite = node_type & 2 != 0;
@@ -812,15 +788,31 @@ pub(in crate::rlv2) fn battle_rewards(
         }
     }
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
-        return groups;
+        return Ok(groups);
     }
     groups.insert(0, vec![json!({"id":"rogue_3_gold","count":gold,"sub":0})]);
+    let phase = "battleReward";
+    let mut source = crate::rlv2::buffs::BuffSet::default();
+    crate::rlv2::content::dispatch_relic(pkg,THEME,"rogue_3_feature_totem_drop",phase,"feature/totem_drop",&mut source)
+        .or_bad_request("当前内容包缺少萨米战斗密文板掉落规则")?;
     let totem_count = if boss {
-        3
-    } else if rng.next_f64() < if elite { 0.8 } else { 0.4 } {
-        2
+        let config = source.iter(phase,"totem_drop_boss").next().or_bad_request("当前内容包缺少首领密文板掉落槽")?;
+        config.entries.iter().filter(|(key,_,pool)| {
+            key.strip_prefix("pool").and_then(|n|n.parse::<usize>().ok()).is_some_and(|n|n>0)
+                && pool.as_deref().is_some_and(|p|!p.is_empty())
+        }).count()
     } else {
-        0
+        let kind = if elite {"BATTLE_ELITE"} else if node_type & 1 != 0 {"BATTLE_NORMAL"} else {"EVENTS"};
+        let chance = source.iter(phase,"totem_drop")
+            .find(|b| b.text("node_type").as_deref()==Some(kind) && b.text("pool").as_deref()==Some("pool_all_totem"))
+            .and_then(|b|b.num("rate")).filter(|p|(0.0..=1.0).contains(p))
+            .or_bad_request("当前内容包未给出该类战斗密文板掉率")?;
+        if rng_chance(&mut rng,chance) {
+            let choices=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
+                .amount(phase,"base_totem_choices").filter(|v|v.is_finite() && v.fract()==0.0 && *v>0.0 && *v<=u16::MAX as f64)
+                .or_bad_request("缺少萨米普通战斗密文板基础选择数")?;
+            choices as usize
+        } else {0}
     };
     let mut totems = Vec::new();
     for n in 0..totem_count {
@@ -829,6 +821,20 @@ pub(in crate::rlv2) fn battle_rewards(
         }
     }
     if !totems.is_empty() {
+        let extra = crate::rlv2::development::effects::run(
+            state, pkg, THEME, crate::rlv2::development::effects::Effect::TotemOptions,
+        );
+        if extra > 0 {
+            let mut remaining = totem_options(pkg).unwrap_or_default();
+            remaining.retain(|id| !totems.iter().any(|item| item["id"].as_str() == Some(*id)));
+            let mut rng = rng_for(current, &format!("growth-totem-choice|{salt}"));
+            for _ in 0..extra {
+                if remaining.is_empty() { break; }
+                let Some(&id) = pick(&remaining, &mut rng) else { break; };
+                remaining.retain(|candidate| *candidate != id);
+                totems.push(json!({"id":id,"count":1,"sub":totems.len()}));
+            }
+        }
         groups.push(totems);
     }
     if rng.next_f64() < 0.25 {
@@ -842,7 +848,7 @@ pub(in crate::rlv2) fn battle_rewards(
             groups.push(vec![json!({"id":id,"count":1,"sub":0})]);
         }
     }
-    groups
+    Ok(groups)
 }
 
 pub(in crate::rlv2) fn invite_available(

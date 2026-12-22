@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -13,14 +14,13 @@ fn choice_number(choice: &str) -> Option<(&str, u8)> {
     Some((family, number.parse().ok()?))
 }
 
-fn has_second_exchange(state: &mut PlayerState) -> bool {
-    let unlocked = development::run_unlocked(state);
-    buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_32")
+fn has_second_exchange(state: &mut PlayerState, pkg: &Package) -> bool {
+    native_growth::run(state, pkg, THEME, Growth::ExchangeExtra) > 0
 }
 
-pub(in crate::rlv2) fn finish_after_reward(state: &mut PlayerState, choice: &str) -> bool {
+pub(in crate::rlv2) fn finish_after_reward(state: &mut PlayerState, pkg: &Package, choice: &str) -> bool {
     match choice_number(choice) {
-        Some((_, 2..=4)) => !has_second_exchange(state),
+        Some((_, 2..=4)) => !has_second_exchange(state, pkg),
         Some((_, 7..=9)) => true,
         _ => false,
     }
@@ -41,6 +41,7 @@ pub(in crate::rlv2) fn is_relic(event: &Value) -> bool {
 
 pub(in crate::rlv2) fn enqueue(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     origin: &Value,
@@ -49,7 +50,7 @@ pub(in crate::rlv2) fn enqueue(
     let node = exchange_node(current).or_bad_request("当前不在失与得")?;
     let scene = match choice_number(choice) {
         Some((family, 1)) => format!("scene_{family}_enter"),
-        Some((family, 6)) if has_second_exchange(state) => format!("scene_{family}_1"),
+        Some((family, 6)) if has_second_exchange(state, pkg) => format!("scene_{family}_1"),
         _ => return Err(RuleError::bad_request("当前不能选择该收藏品交换")),
     };
     if origin["type"].as_str() != Some("SCENE")

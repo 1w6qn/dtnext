@@ -46,12 +46,27 @@ impl Drops {
         Some((suffix, edition, coin))
     }
 
-    /// Called after the activity-specific edition filter. Never scale AP or
-    /// copy a different edition's item when the selected stage lacks a quantity.
-    pub(in crate::activities) fn authored_currency(&mut self, pkg: &Package, stage: &str, rank: i64, id: &str) {
-        let Some(info) = stage_rewards(pkg, stage) else { return };
-        if let Some(item) = first_item(pkg, info, id) { self.first.push(item); }
-        if let Some(item) = fixed_item(pkg, info, rank, id) { self.normal.push(item); }
+    /// The caller supplies the active edition, which may share the original
+    /// stage ID. Prefer authored quantities; a rank and episode must match
+    /// exactly before supplementing them from the drop catalog.
+    pub(in crate::activities) fn authored_currency(
+        &mut self, pkg: &Package, edition: &str, stage: &str, rank: i64, id: &str,
+    ) {
+        let info = stage_rewards(pkg, stage);
+        if rank == COMPLETE_STATE {
+            if let Some(item) = info.and_then(|row| first_item(pkg, row, id))
+                .or_else(|| configured_item(pkg, edition, stage, rank, true, id))
+                .filter(|item| item.count > 0)
+            {
+                self.first.push(item);
+            }
+        }
+        if let Some(item) = info.and_then(|row| fixed_item(pkg, row, rank, id))
+            .or_else(|| configured_item(pkg, edition, stage, rank, false, id))
+            .filter(|item| item.count > 0)
+        {
+            self.normal.push(item);
+        }
     }
 
     pub(in crate::activities) fn single_edition_currency(
@@ -59,68 +74,115 @@ impl Drops {
         open: fn(&Package, &str, i64) -> bool,
     ) {
         let stage = &round.stage.stage_id;
-        if !stage.starts_with(prefix) { return; }
+        let Some(edition) = prefix.strip_suffix('_').filter(|_| stage.starts_with(prefix)) else { return };
         clear_currency(&mut self.first, &mut self.normal, |id| id == coin);
         if open(round.package, stage, round.started_at) {
-            self.authored_currency(round.package, stage, round.rank, coin);
+            self.authored_currency(round.package, edition, stage, round.rank, coin);
         }
     }
+}
+
+pub(in crate::activities) fn configured_item(
+    pkg: &Package, edition: &str, stage: &str, rank: i64, first: bool, id: &str,
+) -> Option<RewardBundle> {
+    let count = crate::battle::drop_patterns::fixed(pkg, edition, stage, rank, first, id)?;
+    let ty = dtnext_rules_core::item::item_type_name(pkg, id)?;
+    Some(RewardBundle::new(id, count, ty))
 }
 
 pub(in crate::activities) fn stage_rewards<'a>(pkg: &'a Package, stage: &str) -> Option<Record<'a>> {
     pkg.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")
 }
 
-pub(in crate::activities) fn first_item(pkg: &Package, info: Record<'_>, id: &str) -> Option<RewardBundle> {
-    let mut item: Option<RewardBundle> = None;
-    for field in ["FirstPassRewards", "FirstCompleteRewards"] {
-        let Some(rows) = info.list(field) else { continue };
-        for i in 0..rows.len() {
-            let row = rows.table(i)?;
-            if row.nonempty_str("Id")? != id { continue; }
-            let next = RewardBundle::try_from_record(pkg, row, |key| key == id).ok()?;
-            if let Some(current) = &mut item {
-                if current.item_type != next.item_type { return None; }
-                current.count = current.count.checked_add(next.count)?;
-            } else {
-                item = Some(next);
-            }
+pub(in crate::activities) fn first_item(
+    pkg: &Package,
+    info: Record<'_>,
+    id: &str,
+) -> Option<RewardBundle> {
+    // The common settlement grants FirstPassRewards on the first clear of
+    // either rank; the activity hook only handles the first complete clear.
+    let rows = info.list("FirstCompleteRewards")?;
+    let mut reward = None;
+    for i in 0..rows.len() {
+        let row = rows.table(i)?;
+        if row.nonempty_str("Id")? != id {
+            continue;
         }
+        let item = RewardBundle::try_from_record(pkg, row, |key| key == id).ok()?;
+        accumulate(&mut reward, item)?;
     }
-    item
+    reward
 }
 
-/// A weighted group can determine an exact quantity without guessing a drop
-/// probability only if every possible outcome gives this item the same amount.
-pub(in crate::activities) fn fixed_item(pkg: &Package, info: Record<'_>, rank: i64, id: &str) -> Option<RewardBundle> {
-    let field = match rank { COMPLETE_STATE => "CompleteRewards", 2 => "PassRewards", _ => return None };
-    let groups = info.list(field)?;
-    let mut item: Option<RewardBundle> = None;
-    for index in 0..groups.len() {
-        let candidates = groups.table(index)?.list("Items")?;
-        if candidates.is_empty() { return None; }
+/// An authored group is fixed for an item only if every reachable choice
+/// awards the same quantity. An explicit no-drop choice contributes zero.
+pub(in crate::activities) fn fixed_item(
+    pkg: &Package,
+    info: Record<'_>,
+    rank: i64,
+    id: &str,
+) -> Option<RewardBundle> {
+    let field = match rank {
+        COMPLETE_STATE => "CompleteRewards",
+        2 => "PassRewards",
+        _ => return None,
+    };
+    let mut reward = None;
+    for group in info.record_lists(field)? {
         let mut quantity = None;
-        let mut matching = None;
-        for i in 0..candidates.len() {
-            let row = candidates.table(i)?;
-            let key = row.nonempty_str("Id")?;
-            if row.i64("Weight")? <= 0 { return None; }
-            let count = if key == id {
-                let bundle = RewardBundle::try_from_record(pkg, row, |key| key == id).ok()?;
-                if matching.as_ref().is_some_and(|old: &RewardBundle| old.item_type != bundle.item_type) { return None; }
-                let count = bundle.count;
-                matching = Some(bundle);
-                count
-            } else { 0 };
-            if quantity.is_some_and(|old| old != count) { return None; }
-            quantity = Some(count);
+        let mut matching: Option<RewardBundle> = None;
+        for row in group {
+            match row.i64_or_zero("Weight") {
+                0 => continue,
+                ..0 => return None,
+                _ => {}
+            }
+            let count = if row.nonempty_str("Id").is_none()
+                && row.i64_or_zero("Count") == 0
+                && pkg.enum_name(
+                    dtnext_rules_core::reward::ITEM_TYPE_ENUM,
+                    row.i64_or_zero("Type"),
+                ) == Some("NONE")
+            {
+                0
+            } else {
+                if !matches!(row.i64_or_zero("DropType"), 2 | 3 | 4 | 7 | 9) {
+                    return None;
+                }
+                let item =
+                    RewardBundle::try_from_record(pkg, row, |key| !key.is_empty()).ok()?;
+                if item.id == id {
+                    if matching.as_ref().is_some_and(|old| old.item_type != item.item_type) {
+                        return None;
+                    }
+                    let count = item.count;
+                    matching = Some(item);
+                    count
+                } else {
+                    0
+                }
+            };
+            if quantity.replace(count).is_some_and(|previous| previous != count) {
+                return None;
+            }
         }
-        if let Some(next) = matching {
-            if let Some(old) = &mut item {
-                if old.item_type != next.item_type { return None; }
-                old.count = old.count.checked_add(next.count)?;
-            } else { item = Some(next); }
+        // No active choice is not a distribution.
+        quantity?;
+        if let Some(item) = matching {
+            accumulate(&mut reward, item)?;
         }
     }
-    item
+    reward
+}
+
+fn accumulate(target: &mut Option<RewardBundle>, item: RewardBundle) -> Option<()> {
+    if let Some(old) = target {
+        if old.item_type != item.item_type {
+            return None;
+        }
+        old.count = old.count.checked_add(item.count)?;
+    } else {
+        *target = Some(item);
+    }
+    Some(())
 }

@@ -34,11 +34,13 @@ fn is_peak(key: &str) -> bool {
     key.starts_with("max") || key.starts_with("clear")
 }
 
-fn qualify(id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
+fn qualify(links: &development::links::Links, id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
+    if let Some(owned) = links.relic_owned(id, outer.pointer("/buff/unlocked")) {
+        return Some((i64::from(owned), 1));
+    }
     let record = &outer["record"];
     let ending = |id: &str| caerula_story::record_has_clear(record, id);
     let band = |id: &str| record["bandCnt"][id].object_values().any(|v| v.i64_or_zero() > 0);
-    let unlocked = |id: &str| buff_unlocked(outer.pointer("/buff/unlocked"), id);
     let yes = |ok: bool| Some((i64::from(ok), 1));
     let (key, target) = match id.strip_prefix("rogue_2_relic_")? {
         "grace_2" => ("maxCoins", 4),
@@ -65,7 +67,6 @@ fn qualify(id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
         "grace_59" => ("nonbattle", 100),
         "grace_61" => ("wins", 50),
         "grace_62" => ("wins", 100),
-        "grace_63" => return yes(unlocked("rogue_2_outbuff_44")),
         "grace_65" => ("maxBattleHpLost", 8),
         "grace_71" => ("ro2_e_3_8", 1),
         "grace_73" => ("ro2_e_4_8", 1),
@@ -136,7 +137,6 @@ fn qualify(id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
         "fight_151" => (DRIFTER, 5),
         "fight_152" => ("enemy_2024_synut", 200),
         "fight_155" => ("ro2_e_1_5", 1),
-        "fight_158" => return yes(unlocked("rogue_2_outbuff_52")),
         _ => return None,
     };
     let value = facts.get(key).copied().unwrap_or(0);
@@ -154,7 +154,7 @@ pub(super) fn archive_rows<'a>(detail: &Record<'a>, kind: &str) -> Option<dtnext
     detail.table("ArchiveComp")?.table(kind)?.list(kind)
 }
 
-pub(in crate::rlv2) fn project(state: &mut PlayerState, detail: &Record<'_>, outer: &mut Value, now: i64) {
+pub(in crate::rlv2) fn project(state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, outer: &mut Value, now: i64) {
     if let Some(tools) = archive_rows(detail, "Trap") {
         for id in tools.records().filter_map(|row| row.str("Key")) {
             if outer["collect"]["activeTool"][id].is_null() {
@@ -163,6 +163,7 @@ pub(in crate::rlv2) fn project(state: &mut PlayerState, detail: &Record<'_>, out
         }
     }
     let rows = some_or!(archive_rows(detail, "Relic"), return);
+    let links = development::links::for_package(pkg);
     let facts = metrics(state, TOTALS);
     for (id, row) in dtnext_data::record::key_values(Some(rows)) {
         if !common::enrollment_open(detail, row.str("EnrollId"), now)
@@ -170,7 +171,7 @@ pub(in crate::rlv2) fn project(state: &mut PlayerState, detail: &Record<'_>, out
         {
             continue;
         }
-        outer["collect"]["relic"][id] = match qualify(id, &facts, outer) {
+        outer["collect"]["relic"][id] = match qualify(&links, id, &facts, outer) {
             Some((current, target)) if current < target => {
                 json!({"state":0,"progress":[current,target]})
             }
@@ -190,6 +191,7 @@ pub(in crate::rlv2) fn has_cleared(state: &mut PlayerState, current: &Value) -> 
 
 pub(in crate::rlv2) fn pool(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     kind: &str,
@@ -202,6 +204,7 @@ pub(in crate::rlv2) fn pool(
     let now = current["game"]["start"].i64_or_zero();
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
+    let links = development::links::for_package(pkg);
     let facts = metrics(state, TOTALS);
     let eligible: std::collections::BTreeSet<_> = dtnext_data::record::key_values(Some(rows))
         .filter(|(id, row)| {
@@ -209,7 +212,7 @@ pub(in crate::rlv2) fn pool(
                 && (challenge
                     || outer["collect"]["relic"][*id]["state"].i64_or_zero()
                         > 0
-                    || qualify(id, &facts, &outer)
+                    || qualify(&links, id, &facts, &outer)
                         .is_none_or(|(progress, target)| progress >= target))
         })
         .map(|(id, _)| id)

@@ -203,17 +203,11 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     runes.extend(super::super::blackstream_difficulty::battle_runes(state, pkg, &current, zone));
     runes.extend(super::super::blackstream_bands::battle_runes(pkg, &current));
     runes.extend(super::super::development::battle_runes(state, pkg));
-    for id in ["rogue_6_band_6", "rogue_6_band_7"] {
-        if has_relic(&current, id) {
-            if let Some(buffs) = relic_buffs(pkg, THEME, id) {
-                for buff in buffs.iter().filter(|buff| buff.key == "char_attribute_mul") {
-                    let attributes: Vec<_> = ["atk", "def", "max_hp"].into_iter()
-                        .filter_map(|key| Some((key, buff.num(key)?))).collect();
-                    runes.push(runes::encode(THEME, &buff.key, &[], &attributes));
-                }
-            }
-            break;
-        }
+    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(&current)
+        .bands_at("battle",false).filter(|buff| buff.key == "char_attribute_mul") {
+        let attributes: Vec<_> = ["atk", "def", "max_hp"].into_iter()
+            .filter_map(|key| Some((key, buff.num(key)?))).collect();
+        runes.push(runes::encode(THEME, &buff.key, &[], &attributes));
     }
     if !runes.is_empty() {
         let mut player = current["player"].clone();

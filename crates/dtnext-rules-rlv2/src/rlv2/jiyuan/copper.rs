@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,6 @@ pub(in crate::rlv2) mod relic_exchange;
 pub(in crate::rlv2) use divine::{
     battle_stage as divine_battle_stage, begin as begin_divine, choice_available as divine_choice_available,
     followup as divine_followup, next_scene as divine_next_scene, project_options as divine_project_options,
-    scene_options as divine_scene_options,
     trial_failure as divine_trial_failure,
 };
 
@@ -123,8 +123,8 @@ fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> RuleResult {
     Ok(())
 }
 
-fn grade(current: &Value) -> i64 {
-    current["game"]["modeGrade"].i64_or_zero()
+fn local_copper(pkg: &Package) -> Option<&'static Value> {
+    pkg.allows_custom_rlv2_rules().then(||catalog::table("localDifficultyCopper"))
 }
 
 fn initial_bag(
@@ -140,17 +140,19 @@ fn initial_bag(
         return Ok(());
     }
     current["module"]["copper"] = projection();
-    let grade = grade(current);
+    let difficulty = difficulty_effects::current(pkg,current);
     let challenge = current["game"]["predefined"].str_or_empty();
     let mut ids = challenge_coins(challenge).unwrap_or_else(|| {
         let mut base = vec![BLANK.to_owned()];
         base.extend((6..=10).map(|i| format!("rogue_5_copper_B_{i:02}_a")));
         base
     });
-    if grade >= 3 && challenge.is_empty() {
-        ids.extend([BLANK.to_owned(), BLANK.to_owned(), BLANK.to_owned()]);
+    if difficulty.enabled("copper.extra") && challenge.is_empty() {
+        let n = local_copper(pkg).and_then(|v|v["additionalBlank"].as_u64())
+            .or_bad_request("当前内容未提供初始钱盒新增通宝的数量")?;
+        ids.extend(std::iter::repeat_n(BLANK.to_owned(),n as usize));
     }
-    if grade >= 7 {
+    if difficulty.enabled("copper.replace") {
         let mut replacements = (2..=5).map(|i| format!("rogue_5_copper_B_{i:02}_a"));
         for id in ids.iter_mut().filter(|id| id.as_str() == BLANK) {
             if let Some(next) = replacements.next() {
@@ -398,7 +400,7 @@ pub(in crate::rlv2) fn reroll_node(
         candidate.remove_value_with_delta(&["rlv2", "current", "map", "zones", &zone, "nodes", node, "stage"])?;
     }
     if matches!(kind, EV_BATTLE_SHOP | EV_PORTAL) {
-        let options = jiyuan_mechanics::floor_options(&mut candidate);
+        let options = jiyuan_mechanics::floor_options(&mut candidate, pkg);
         if (kind == EV_BATTLE_SHOP && options.merchant_paths)
             || (kind == EV_PORTAL && x > 0 && options.winding_paths)
         {
@@ -430,14 +432,13 @@ fn coin_buffs(pkg: &Package, coin: &Record<'_>) -> Vec<RelicBuff> {
         .collect()
 }
 
-fn redraw_cost(grade: i64, used: i64) -> i64 {
-    if used == 0 {
-        return 0;
-    }
-    if grade >= 18 {
-        return [1, 2, 2, 4, 6, 9][(used - 1).min(5) as usize];
-    }
-    1 + i64::from(grade >= 12)
+fn redraw_cost(pkg: &Package,current: &Value, used: i64) -> Option<i64> {
+    if used == 0 { return Some(0); }
+    let difficulty = difficulty_effects::current(pkg,current);
+    let stage = usize::try_from(difficulty.count("copper.redrawSurcharge")).ok()?;
+    let costs = local_copper(pkg)?["redraw"].get(stage)?.as_array()?;
+    let index = usize::try_from(used.checked_sub(1)?).ok()?.min(costs.len().checked_sub(1)?);
+    costs.get(index)?.as_i64().filter(|cost|*cost>=0)
 }
 
 fn draw_count(module: &Record<'_>, current: &Value) -> RuleResult<usize> {
@@ -710,12 +711,7 @@ pub(in crate::rlv2) fn enter_floor(
     crate::ext::ext_set(state, REDRAWS, json!(0))?;
     current["module"]["copper"]["redrawCost"] = json!(0);
     current["module"]["copper"]["redrawFreezeCnt"] = json!(0);
-    let freeze = buff_unlocked(
-        state
-            .get(&["rlv2", "outer", THEME, "buff", "unlocked"])
-            .as_ref(),
-        "rogue_5_outbuff_55",
-    );
+    let freeze = native_growth::run(state, pkg, THEME, Growth::KeepCopper) > 0;
     current["module"]["copper"]["redrawFreeze"] = json!(freeze);
     gain_floor_wrath(state, pkg, current, floor, now)?;
     draw_for_transition(state, pkg, current, now, &format!("floor|{floor}"))
@@ -757,16 +753,13 @@ fn gain_floor_wrath(
     floor: i64,
     now: i64,
 ) -> RuleResult {
-    let grade = grade(current);
+    let difficulty = difficulty_effects::current(pkg,current);
     let wrath_count = current["module"]["wrath"]["wraths"].as_array()
         .map_or(0, Vec::len);
     current["module"]["wrath"]["newWrath"] = json!(-1);
-    let trigger = if grade >= 2 {
-        matches!(floor, 2 | 4 | 6 | 7) && wrath_count < 4
-    } else {
-        floor == 3 && wrath_count == 0
-    };
-    if !trigger {
+    let floors = local_copper(pkg).and_then(|v|v["wrathFloors"].get(usize::from(difficulty.enabled("wrath.strong"))))
+        .and_then(Value::as_array);
+    if !floors.is_some_and(|values|wrath_count < values.len() && values.iter().any(|f|f.as_i64()==Some(floor))) {
         return Ok(());
     }
     let module = some_or!(document(pkg, "Wrath"), return Ok(()));
@@ -777,13 +770,7 @@ fn gain_floor_wrath(
     let active: BTreeSet<_> = current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|item| item.as_str().and_then(|id| rows.get(id))?.str("Group"))
         .collect();
-    let level = if grade >= 12 {
-        3
-    } else if grade >= 6 {
-        2
-    } else {
-        1
-    };
+    let level = difficulty.count("wrath.phase");
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (id, row) in rows {
         if row.i64("Level") != Some(level) || row.bool("IsPacified") == Some(true) {
@@ -877,12 +864,8 @@ pub(in crate::rlv2) fn offer_coin(
         THEME,
         &format!("copper-gain|{id}|{}", next_event_index(state)?),
     ));
-    let rate = match grade(current) {
-        0..=2 => 0.15,
-        3..=5 => 0.25,
-        6..=8 => 0.35,
-        _ => 0.50,
-    };
+    let difficulty = difficulty_effects::current(pkg,current);
+    let rate = difficulty.gild_grade().and_then(|label|local_copper(pkg)?["gildChance"].get(label)?.as_f64());
     let mut proposed = id;
     let fixed = match current["game"]["predefined"].as_str() {
         Some("rogue_5_challenge_05") => Some('i'),
@@ -890,7 +873,7 @@ pub(in crate::rlv2) fn offer_coin(
         _ => None,
     };
     if row.str("GildTypeId").is_none_or(str::is_empty)
-        && (fixed.is_some() || rng_chance(&mut rng, rate))
+        && (fixed.is_some() || rate.is_some_and(|n| rng_chance(&mut rng,n)))
     {
         let detail = pkg.rogue_detail(THEME);
         let enrolls = detail
@@ -1004,8 +987,8 @@ fn prepare_redraw(
             .and_then(|costs| costs.i64(frozen.len() - 1)).or_bad_request("留钱数量无效")?
     };
     let used = crate::ext::ext_get_i64(state, REDRAWS).unwrap_or(0).max(0);
-    let grade = grade(current);
-    let cost = redraw_cost(grade, used);
+    let cost = redraw_cost(pkg,current,used).or_bad_request("当前内容未提供本次重投的票券数")?;
+    let next_cost = redraw_cost(pkg,current,used+1).or_bad_request("当前内容未提供重投后的票券报价")?;
     if current["inventory"]["consumable"][TICKET].i64_or_zero()
         < cost
         || current["player"]["property"]["gold"].i64_or_zero() < gold_cost
@@ -1040,7 +1023,7 @@ fn prepare_redraw(
         run_counter_add(state, &["goldSpent"], gold_cost);
     }
     crate::ext::ext_set(state, REDRAWS, json!(used + 1))?;
-    current["module"]["copper"]["redrawCost"] = json!(redraw_cost(grade, used + 1));
+    current["module"]["copper"]["redrawCost"] = json!(next_cost);
     current["module"]["copper"]["redrawFreezeCnt"] = json!(frozen.len());
     let event = draw_event(state, &result)?;
     let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
@@ -1195,7 +1178,7 @@ pub fn copper_command(
                 let seq = next_event_index(&mut candidate)?;
                 let continuation = super::super::choice::chain_scene_event(
                     &detail, &current, &current["player"], next_scene, seq,
-                );
+                )?;
                 current["player"]["pending"]
                     .as_array_mut()
                     .expect("validated pending")

@@ -1,7 +1,9 @@
+pub(in crate::rlv2) mod effects;
+pub(in crate::rlv2) mod links;
 use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
-use dtnext_data::{List, record::strings};
+use dtnext_data::List;
 use std::sync::Arc;
 use super::{buff_unlocked, current_theme};
 
@@ -11,14 +13,8 @@ fn nodes<'a>(list: List<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
     dtnext_data::record::key_values(Some(list))
 }
 
-fn growth_cost(theme: &str, id: &str, node: &Record<'_>) -> Option<i64> {
-    let cost = node.i64("TokenCost")?;
-    let growth_node = if theme == "rogue_1" {
-        id.starts_with("outbuff_")
-    } else {
-        id.strip_prefix(theme).is_some_and(|id| id.starts_with("_outbuff_"))
-    };
-    (growth_node && cost > 0).then_some(cost)
+fn growth_cost(id: &str, node: &Record<'_>) -> Option<i64> {
+    node.i64("TokenCost").filter(|cost| *cost > 0 && node.str("BuffId") == Some(id))
 }
 
 pub(super) fn theme_data<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
@@ -43,16 +39,8 @@ pub fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>>
     theme_data(pkg, theme)?.list("Developments")
 }
 
-pub(super) fn grade_reached(pkg: &Package, theme: &str, id: &str, grade: Option<i64>) -> bool {
-    theme_data(pkg, theme)
-        .and_then(|data| data.dict_record("DevelopmentsDifficultyNodeInfos", id))
-        .and_then(|node| node.i64("EnableGrade"))
-        .zip(grade)
-        .is_some_and(|(min, grade)| grade >= min)
-}
-
 pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
-    development_runes(|key| theme_display_values(pkg, super::sarkaz_mechanics::THEME, unlocked, key).sum())
+    development_runes(|key| theme_display_total(pkg, super::sarkaz_mechanics::THEME, unlocked, key))
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -69,7 +57,7 @@ pub(crate) fn remaining_growth_cost(pkg: &Package, theme: &str, unlocked: Option
         .flat_map(nodes)
         .filter(|(id, _)| !buff_unlocked(unlocked, id))
         .filter(|(_, node)| open(pkg, theme, node, now))
-        .filter_map(|(id, node)| growth_cost(theme, id, &node))
+        .filter_map(|(id, node)| growth_cost(id, &node))
         .fold(0, i64::saturating_add)
 }
 
@@ -92,57 +80,35 @@ fn front_reached(
     }
 }
 
-pub(super) const SPLIT: &str = "rogue_6_difficulty_1";
-pub(super) const OVIPAROUS: &str = "rogue_6_difficulty_2";
-pub(super) const VIVIPAROUS: &str = "rogue_6_difficulty_3";
-const DIFFICULTY: [&str; 3] = [SPLIT, OVIPAROUS, VIVIPAROUS];
-
-pub(super) fn jiyuan_difficulty_active(
-    pkg: &Package, state: &mut PlayerState, current: &Value, index: i64,
-) -> bool {
-    let id = format!("rogue_5_difficulty_{index}");
-    current["game"]["mode"] == "NORMAL"
-        && buff_unlocked(state.get(&["rlv2", "outer", "rogue_5", "buff", "unlocked"]).as_ref(), &id)
-        && grade_reached(pkg, "rogue_5", &id, current["game"]["modeGrade"].as_i64())
-}
-
-pub(super) fn difficulty_active(
-    pkg: &Package,
-    current: &Value,
-    unlocked: Option<&Value>,
-    id: &str,
-) -> bool {
-    current["game"]["mode"].as_str() == Some("NORMAL")
-        && buff_unlocked(unlocked, id)
-        && grade_reached(pkg, THEME, id, current["game"]["modeGrade"].as_i64())
-}
-
-pub(super) fn theme_display_values<'a>(
-    pkg: &'a Package,
-    theme: &str,
-    unlocked: Option<&'a Value>,
-    key: &'a str,
-) -> impl Iterator<Item = i64> + 'a {
-    theme_developments(pkg, theme)
-        .into_iter()
-        .flat_map(nodes)
-        .filter(move |(id, _)| buff_unlocked(unlocked, id))
-        .flat_map(|(_, row)| row.records("BuffDisplayInfo"))
-        .filter(move |row| row.str("DisplayType") == Some(key))
-        .filter_map(|row| row.i64("DisplayNum"))
-}
+pub(super) use effects::{display_total as theme_display_total, display_values as theme_display_values};
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    100 + theme_display_values(pkg, THEME, unlocked, "display_grow_point").sum::<i64>()
-        + 2 * DIFFICULTY
-            .iter()
-            .filter(|id| difficulty_active(pkg, current, unlocked, id))
-            .count() as i64
+    100 + theme_display_total(pkg, THEME, unlocked, "display_grow_point")
+        + effects::linked(pkg,THEME,unlocked,&current["game"],effects::Effect::GrowthPoints,None)
+}
+
+pub(in crate::rlv2) fn run_nodes(state: &mut PlayerState, theme: &str) -> Option<Value> {
+    let path: &[&str] = match theme {
+        "rogue_1" | "rogue_5" => &["rlv2", "run", "growth", theme],
+        "rogue_2" => &["rlv2", "run", "caerulaDevelopment"],
+        "rogue_3" => &["rlv2", "run", "samiCulture"],
+        "rogue_4" => &["rlv2", "run", "sarkaz", "developments"],
+        "rogue_6" => &["rlv2", "run", "lifeGame"],
+        _ => return None,
+    };
+    crate::ext::ext_get(state, path).or_else(|| {
+        let game = state.run_part("game")?;
+        if game["theme"].as_str() != Some(theme)
+            || theme == "rogue_4" && game["mode"] != "NORMAL"
+            || theme == "rogue_1" && !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
+            return None;
+        }
+        state.get(&["rlv2", "outer", theme, "buff", "unlocked"])
+    })
 }
 
 pub(super) fn run_unlocked(state: &mut PlayerState) -> Option<Value> {
-    crate::ext::ext_get(state, &["rlv2", "run", "lifeGame"])
-        .or_else(|| state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]))
+    run_nodes(state, THEME)
 }
 
 pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
@@ -154,59 +120,31 @@ pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mu
         super::add_property_i64(
             player,
             prop,
-            theme_display_values(pkg, THEME, unlocked, display).sum(),
+            theme_display_total(pkg, THEME, unlocked, display),
         );
     }
 }
 
 pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
-    theme_display_values(pkg, "rogue_5", unlocked, key).sum()
+    theme_display_total(pkg, "rogue_5", unlocked, key)
 }
 
-struct JiyuanSettlement {
-    difficulty_nodes: Vec<(String, (i64, i64))>,
-}
-
+struct JiyuanSettlement;
 fn jiyuan_settlement(pkg: &Package) -> Arc<RuleResult<JiyuanSettlement>> {
-    pkg.cached_projection(|| read_jiyuan_settlement(pkg).map_err(|error| {
-        RuleError::bad_request(format!("当前原包缺少可验证的界园样本增幅：{error}"))
-    }))
-}
-
-fn read_jiyuan_settlement(pkg: &Package) -> Result<JiyuanSettlement, String> {
-    let development = theme_data(pkg, "rogue_5").ok_or("缺少古今学识内容")?;
-    let development_nodes = development.list("Developments").ok_or("缺少古今学识节点")?;
-    let difficulties = development.list("DevelopmentsDifficultyNodeInfos")
-        .filter(|list| !list.is_empty()).ok_or("缺少游人背囊难度配置")?;
-    let development_index: std::collections::BTreeMap<_, _> =
-        nodes(development_nodes).collect();
-    let mut difficulty_nodes = std::collections::BTreeMap::new();
-    for (id, row) in nodes(difficulties) {
-        let grade = row.i64("EnableGrade").filter(|grade| *grade > 0)
-            .ok_or("游人背囊难度阈值无效")?;
-        let node = development_index.get(id).filter(|node| {
-            node.i64("NodeType") == Some(3) && node.str("BuffId") == Some(id)
-        }).ok_or("游人背囊节点与古今学识内容不匹配")?;
-        let mut texts = strings(node.list("RawDesc"))
-            .filter_map(|text| text.strip_prefix("迷路幼伥获取效率"));
-        let percent = texts.next()
-            .and_then(|text| text.strip_prefix('+')?.strip_suffix('%'))
-            .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|digits| digits.parse::<u8>().ok())
-            .filter(|&percent| percent > 0)
-            .ok_or("当前内容包无法确定游人背囊的样本增幅")?;
-        if row.str("BuffId") != Some(id)
-            || texts.next().is_some()
-            || difficulty_nodes.insert(id.to_owned(), (grade, i64::from(percent))).is_some()
-        {
-            return Err("游人背囊节点或增幅与当前内容包不匹配".into());
-        }
-    }
-    if difficulty_nodes.len() != difficulties.len() {
-        return Err("游人背囊难度配置不完整".into());
-    }
-    Ok(JiyuanSettlement {
-        difficulty_nodes: difficulty_nodes.into_iter().collect(),
+    pkg.cached_projection(|| {
+        let checked = || -> Option<JiyuanSettlement> {
+            let growth = theme_data(pkg,"rogue_5")?;
+            let tiers = growth.list("DevelopmentsDifficultyNodeInfos").filter(|rows|!rows.is_empty())?;
+            let mut seen = std::collections::BTreeSet::new();
+            for (id,row) in nodes(tiers) {
+                if row.str("BuffId") != Some(id) || !seen.insert(id)
+                    || !effects::has_growth_tier(pkg,"rogue_5",id, effects::Effect::GrowthPoints) {
+                    return None;
+                }
+            }
+            (seen.len() == tiers.len()).then_some(JiyuanSettlement)
+        };
+        checked().or_bad_request("当前原包缺少可验证的界园样本增幅")
     })
 }
 
@@ -214,22 +152,17 @@ pub(super) fn require_jiyuan_settlement(pkg: &Package) -> RuleResult {
     jiyuan_settlement(pkg).as_ref().as_ref().map(|_| ()).map_err(Clone::clone)
 }
 
-pub(crate) fn jiyuan_settlement_percent(
-    pkg: &Package, unlocked: Option<&Value>, grade: i64,
-) -> RuleResult<i64> {
-    let rules = jiyuan_settlement(pkg);
-    let policy = rules.as_ref().as_ref().map_err(Clone::clone)?;
-    let difficulty_bonus: i64 = policy.difficulty_nodes.iter()
-        .filter(|(id, (minimum, _))| grade >= *minimum && buff_unlocked(unlocked, id))
-        .map(|(_, (_, percent))| *percent)
-        .sum();
-    // Authored nodes express additive percentages. The unchanged amount is 100 percent.
-    Ok(100_i64
-        + jiyuan_value(pkg, unlocked, "display_grow_point")
-        + difficulty_bonus)
+pub(crate) fn jiyuan_settlement_percent(pkg: &Package, unlocked: Option<&Value>, game: &Value) -> RuleResult<i64> {
+    require_jiyuan_settlement(pkg)?;
+    Ok(100 + jiyuan_value(pkg, unlocked, "display_grow_point")
+        + effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::GrowthPoints,None))
 }
 
-pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
+pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, game: &Value, player: &mut Value) {
+    let shield = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningShield,None);
+    let hope = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningHope,None);
+    super::add_property_i64(player,"shield",shield);
+    super::apply_resource_gain(&mut player["property"], "rogue_5_population", hope);
     super::add_property_i64(player, "gold", jiyuan_value(pkg, unlocked, "display_gold"));
     super::add_property_i64(player, "capacity", jiyuan_value(pkg, unlocked, "display_squad_capacity"));
     let hp = jiyuan_value(pkg, unlocked, "display_hp");
@@ -238,13 +171,13 @@ pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, play
 }
 
 pub(super) fn jiyuan_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
-    let unlocked = state.get(&["rlv2", "outer", "rogue_5", "buff", "unlocked"]);
+    let unlocked = run_nodes(state, "rogue_5");
     development_runes(|key| jiyuan_value(pkg, unlocked.as_ref(), key))
 }
 
 pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = run_unlocked(state);
-    development_runes(|key| theme_display_values(pkg, THEME, unlocked.as_ref(), key).sum())
+    development_runes(|key| theme_display_total(pkg, THEME, unlocked.as_ref(), key))
 }
 
 pub(crate) fn phantom_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64 {
@@ -252,7 +185,7 @@ pub(crate) fn phantom_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64
 }
 
 fn phantom_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
-    theme_display_values(pkg, "rogue_1", unlocked, key).sum()
+    theme_display_total(pkg, "rogue_1", unlocked, key)
 }
 
 pub(super) fn apply_phantom_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
@@ -269,7 +202,7 @@ fn phantom_run_unlocked(state: &mut PlayerState) -> Option<Value> {
     if game["theme"] != "rogue_1" || !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
         return None;
     }
-    state.get(&["rlv2", "outer", "rogue_1", "buff", "unlocked"])
+    run_nodes(state, "rogue_1")
 }
 
 pub(super) fn phantom_display_total(state: &mut PlayerState, pkg: &Package, key: &str) -> i64 {
@@ -338,7 +271,7 @@ pub(super) fn seed_template_growth(
     let Some(before) = state.get(&path).filter(Value::is_object) else { return Ok(()); };
     let mut ids: Vec<_> = nodes(list)
         .filter(|(_, node)| open(pkg, theme, node, now))
-        .filter_map(|(id, node)| growth_cost(theme, id, &node).map(|cost| (id, cost)))
+        .filter_map(|(id, node)| growth_cost(id, &node).map(|cost| (id, cost)))
         .collect();
     ids.sort_unstable();
     ids.dedup_by_key(|(id, _)| *id);
@@ -381,7 +314,7 @@ pub fn unlock_buff(
     }
     let list = theme_developments(pkg, theme).or_internal("集成战略局外成长内容缺失")?;
     let (id, node) = some_or!(nodes(list).find(|(id, _)| *id == buff_id), return Ok(false));
-    let cost = some_or!(growth_cost(theme, id, &node).filter(|_| open(pkg, theme, &node, now)), return Ok(false));
+    let cost = some_or!(growth_cost(id, &node).filter(|_| open(pkg, theme, &node, now)), return Ok(false));
     let path = ["rlv2", "outer", theme, "buff"];
     let mut buff = some_or!(state.get(&path).filter(Value::is_object), return Ok(false));
     let mut unlocked = buff
@@ -414,7 +347,7 @@ pub fn unlock_buff(
         if let Some(detail) = pkg.rogue_detail(theme) {
             let path = &["rlv2", "outer", theme];
             let mut outer = state.get(path).unwrap_or_default();
-            super::caerula_archive::project(state, &detail, &mut outer, now);
+            super::caerula_archive::project(state, pkg, &detail, &mut outer, now);
             state.set_value(path, outer)?;
         }
     }

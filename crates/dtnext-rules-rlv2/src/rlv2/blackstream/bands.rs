@@ -18,7 +18,6 @@ const GEOLOGY_NOTES: &str = "rogue_6_relic_cargo_14";
 const TREAD: &str = "rogue_6_relic_cargo_20";
 const CHESSBOX: &str = "rogue_6_relic_cargo_22";
 const FAILURE_RELIC: &str = "rogue_6_relic_fight_29";
-const TREAD_BAND: &str = "rogue_6_band_24";
 const BAND_DIRECT: &str = "UPGRADE_BUFF";
 const TICKET_DIRECT: &str = "UPGRADE_BONUS";
 
@@ -56,11 +55,8 @@ pub(in crate::rlv2) fn recruit_effect(
     direct_recruits_used: i64,
 ) -> RecruitEffects {
     let buffs = if is_rl06(current) {
-        (8..=14)
-            .map(|n| format!("rogue_6_band_{n}"))
-            .find(|id| has_relic(current, id))
-            .and_then(|id| relic_buffs(pkg, THEME, &id))
-            .unwrap_or_default()
+        crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
+            .bands_at("recruit",false).collect()
     } else {
         Vec::new()
     };
@@ -250,8 +246,7 @@ pub(in crate::rlv2) fn command_recovery(
     property: &mut Value,
     earn: &mut Value,
 ) {
-    for id in ["rogue_6_band_1", "rogue_6_band_2"] {
-        for buff in held_buffs(pkg, current, id) {
+    for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("afterBattle",false) {
             match (buff.key.as_str(), buff_text(&buff, "id")) {
                 ("battle_extra_reward", Some("rogue_6_hp")) => {
                     let hp = &mut property["hp"];
@@ -273,7 +268,6 @@ pub(in crate::rlv2) fn command_recovery(
                 }
                 _ => {}
             }
-        }
     }
 }
 
@@ -407,8 +401,7 @@ pub(in crate::rlv2) fn vehicle_reveals(
     nodes: &Map<String, Value>,
     seed: u64,
 ) -> Vec<String> {
-    let count = held_buffs(pkg, current, TREAD_BAND)
-        .iter()
+    let count = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).bands_at("vehicleMove",false)
         .find(|buff| buff.key == "random_node_clear_on_vehicle_move")
         .and_then(|buff| buff.num("count"))
         .unwrap_or_default() as usize;

@@ -304,6 +304,12 @@ pub(super) fn build(
         }
         manifest["components"] = Value::Array(stamps);
         fs::copy("LICENSE", stage.join("LICENSE"))?;
+        if platform != "windows-x64-gpui" {
+            fs::create_dir_all(stage.join("data"))?;
+            for name in ["data/rlv2.json", "data/drop.json"] {
+                fs::copy(repo.join(name), stage.join(name))?;
+            }
+        }
         Ok(())
     })
 }

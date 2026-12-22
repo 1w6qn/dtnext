@@ -509,7 +509,7 @@ pub(super) fn settle_duel(
     };
     let reward = if win { 15 } else { 7 };
     let drop_seed = win.then(|| player_seed(uid, battle_id ^ u64::from_le_bytes(*b"arkduel!")));
-    let (rewards, item_changes) = content.grant_settlement_rewards(dex, reward, drop_seed)?;
+    let (rewards, item_changes) = content.grant_settlement_rewards(dex, reward, "arkdex.duelBonus", drop_seed)?;
     dex.duel_count = dex.duel_count.saturating_add(1);
     let result = json!({
         "code": OK, "battleId": battle_id, "coin": dex.coin, "reward": reward,

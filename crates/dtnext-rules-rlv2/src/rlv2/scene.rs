@@ -1,9 +1,10 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::random::{pool_index, pool_pick_indices, rng_below};
 use super::{
-    has_relic, blackstream_relics, blackstream_story, buff_unlocked, caerula_archive,
+    has_relic, blackstream_relics, blackstream_story, caerula_archive,
     caerula_commission, caerula_events, caerula_story, choice, development, encounter,
     jiyuan_copper, jiyuan_mechanics, phantom_endings, portal, recruit, sami_exchange, sami_story,
     sarkaz_mechanics, sarkaz_story, scrap, seed, training_effects,
@@ -520,7 +521,7 @@ pub(super) fn build_scene_content(
         .to_string();
     let family_prefix = format!("choice_{stem}_");
     let all_choices = detail_choices(detail);
-    let exact = encounter::scene_choices(detail, &scene_id, &all_choices);
+    let exact = encounter::scene_choices(detail, &scene_id, &all_choices)?;
     let selected: Vec<&ChoiceRow> = if let Some((options, count, _)) = rest {
         let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));
         let mut selected: Vec<_> = pool_pick_indices(
@@ -557,7 +558,11 @@ pub(super) fn build_scene_content(
             selected.extend(all_choices.iter().find(|choice| choice.id == harvest));
         }
         selected
-    } else if exact.is_empty() {
+    } else if exact.is_none() {
+        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
+            "原包和项目配置都没有这幕的选项归属，不会从名称猜测菜单")?;
+        let cap=crate::rlv2::catalog::table("sceneSelection")["customFamilyChoiceCap"].as_u64()
+            .and_then(|n|usize::try_from(n).ok()).filter(|n|*n>0).or_internal("缺少有效的自定义场景选项上限")?;
         let family: Vec<_> = all_choices
             .iter()
             .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
@@ -573,7 +578,7 @@ pub(super) fn build_scene_content(
         let count = if family.is_empty() {
             0
         } else {
-            1 + rng_below(&mut rng, family.len().min(4))
+            1 + rng_below(&mut rng, family.len().min(cap))
         };
         let choice_ids: Vec<String> = family.iter().map(|choice| choice.id.clone()).collect();
         let mut selected: Vec<_> = pool_pick_indices(
@@ -591,7 +596,7 @@ pub(super) fn build_scene_content(
         }
         selected
     } else {
-        exact
+        exact.as_deref().unwrap_or_default()
             .iter()
             .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id))
             .collect()
@@ -602,7 +607,7 @@ pub(super) fn build_scene_content(
         .then(|| development::run_unlocked(state))
         .flatten();
     let scrap_exchange_unlocked = if theme == "rogue_6" && node_type == EV_SACRIFICE {
-        buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8")
+        native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::ScrapExchange, None) > 0
             && current["module"]["scrap"]["inventory"].as_object()
                 .is_some_and(|items| !items.is_empty())
     } else {
@@ -611,25 +616,25 @@ pub(super) fn build_scene_content(
     for choice in selected {
         if theme == "rogue_5"
             && (!training_effects::choice_available(state, &choice.id)
-                || !jiyuan_mechanics::show_choice(state, current, &choice.id))
+                || !jiyuan_mechanics::show_choice(state, pkg, current, &choice.id))
         {
             continue;
         }
         if choice.id == "choice_ro6_rest_7"
-            && !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59")
+            && native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::StashAtRest, None) == 0
         {
             continue;
         }
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
-        let value = i64::from(exact.is_empty() || scene_choice_available(current, player, detail, choice));
+        let value = i64::from(scene_choice_available(current, player, detail, choice));
         choices.insert(choice.id.clone(), json!(value));
         let rewards = if value == 0 {
             Vec::new()
         } else {
             roll_choice_rewards(
-                state,
+                state, pkg,
                 detail,
                 theme,
                 current,
@@ -644,7 +649,7 @@ pub(super) fn build_scene_content(
     }
     if theme == "rogue_6"
         && node_type == EV_REST
-        && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59")
+        && native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::StashAtRest, None) > 0
     {
         let has_ticket = recruit::stashed_ticket_count(current) > 0;
         choices.insert("choice_ro6_rest_7".into(), json!(i64::from(has_ticket)));
@@ -681,6 +686,7 @@ pub(super) fn relic_reward_count(description: &str) -> usize {
 /// 内容包缺少奖励池映射，暂按 FuncIconId 归类。水月的任务奖励池未收录，不提前抽取。
 fn roll_choice_rewards(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     theme: &str,
     current: &Value,
@@ -714,7 +720,7 @@ fn roll_choice_rewards(
         // checks the same source before it can consume anything.
         return Vec::new();
     } else if theme == "rogue_2" {
-        caerula_archive::pool(state, detail, current, kind)
+        caerula_archive::pool(state, pkg, detail, current, kind)
     } else if theme == "rogue_5" && kind == "relic" {
         jiyuan_mechanics::relic_pool(state, detail, current, false)
     } else {

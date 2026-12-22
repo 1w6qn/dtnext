@@ -24,59 +24,24 @@ pub(in crate::rlv2) fn route_scene(id: &str) -> bool {
             .is_some_and(|(name, _)| name == *family))
 }
 
-pub(in crate::rlv2) fn choices(scene: &str) -> Option<Vec<String>> {
-    if let Some((family, step)) = scene.strip_prefix("scene_").and_then(|id| id.rsplit_once('_')) {
-        if matches!(family, "bat1" | "bat2" | "bat3" | "bat4" | "t1" | "t2" | "t3" | "t4") {
-            return match step {
-                "enter" => Some(vec![format!("choice_{family}_1"), format!("choice_{family}_2")]),
-                "1" => Some(vec![format!("choice_{family}_3")]),
-                _ => Some(vec!["choice_leave".into()]),
-            };
-        }
-    }
-    let (family, ids): (&str, &[u8]) = match scene {
-        "scene_side1_enter" => ("side1", &[1, 2]),
-        "scene_side1_1" => ("side1", &[3]),
-        "scene_side2_enter" => ("side2", &[1, 5]),
-        "scene_side2_1" => ("side2", &[2, 5]),
-        "scene_side2_2" => ("side2", &[3, 5]),
-        "scene_side2_3" => ("side2", &[4]),
-        "scene_side3_enter" => ("side3", &[1]),
-        "scene_hidden1_enter" => ("hidden1", &[1, 2]),
-        "scene_hidden2_enter" => ("hidden2", &[1, 2]),
-        "scene_writer1_enter" => ("writer1", &[1, 2]),
-        "scene_writer1_1" => ("writer1", &[3]),
-        "scene_writer2_enter" => ("writer2", &[1, 2]),
-        "scene_writer2_1" => ("writer2", &[3]),
-        "scene_rest_enter" => ("rest", &[1, 2, 3, 4]),
-        "scene_treasure1_enter" => ("treasure1", &[1]),
-        "scene_treasure2_enter" => ("treasure2", &[1, 2]),
-        "scene_rest_1" | "scene_rest_2" | "scene_rest_3" | "scene_rest_4"
-        | "scene_treasure1_1" | "scene_treasure2_1" => return Some(vec!["choice_leave".into()]),
-        _ if route_scene(scene) => return Some(vec!["choice_leave".into()]),
-        _ => return None,
-    };
-    Some(ids.iter().map(|index| format!("choice_{family}_{index}")).collect())
-}
 
-pub(in crate::rlv2) fn event_battle(choice: &str, now: i64, event_index: &str) -> Option<&'static str> {
-    match choice {
-        "choice_bat1_3" => {
-            let stages = ["ro1_e_1_1", "ro1_e_1_2", "ro1_e_1_3", "ro1_e_1_4"];
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("sleeping-statue|{event_index}")));
-            Some(stages[rng_below(&mut rng, stages.len())])
-        }
-        "choice_bat2_3" => Some("ro1_ev_2"),
-        "choice_bat3_3" => Some("ro1_ev_1"),
-        "choice_bat4_3" => Some("ro1_ev_3"),
-        "choice_t1_3" => Some("ro1_t_1"),
-        "choice_t2_3" => Some("ro1_t_2"),
-        "choice_t3_3" => Some("ro1_t_3"),
-        "choice_t4_3" => Some("ro1_t_4"),
-        "choice_writer1_3" => Some("ro1_ev_4"),
-        "choice_writer2_3" => Some("ro1_ev_5"),
-        _ => None,
-    }
+/// Resolve the package-declared stage if available. Explicit local bindings
+/// never replace a native stage; sampling an unweighted local list is custom only.
+pub(in crate::rlv2) fn event_battle<'a>(pkg:&Package,detail:&Record<'a>,choice:&str,now:i64,event_index:&str)
+    -> RuleResult<Option<String>> {
+    if let Some(id)=detail.dict_record("Choices",choice).and_then(|c|c.table("DisplayData")?.nonempty_str("InstId"))
+        .filter(|id|detail.dict_record("Stages",id).is_some()) { return Ok(Some(id.to_owned())); }
+    let Some(pool)=super::super::catalog::table("sceneSelection")["eventBattles"].get(choice) else {return Ok(None);};
+    let rows=pool.as_array().filter(|v| !v.is_empty()).or_internal("事件作战候选不能为空")?;
+    RuleError::reject_if(rows.len()>1 && !pkg.allows_custom_rlv2_rules(),
+        "该事件有多个候选作战，但原包没有给出抽取概率")?;
+    let i=if rows.len()==1 {0} else {
+        let (theme,salt)=if choice.starts_with("choice_ro6_") {("rogue_6",format!("{choice}|{event_index}"))}
+            else {(THEME,format!("sleeping-statue|{event_index}"))};
+        rng_below(&mut SeededRng::new(seed(now,theme,&salt)),rows.len())
+    };
+    let id=rows[i].as_str().filter(|id|detail.dict_record("Stages",id).is_some()).or_bad_request("本地绑定的事件关卡不在当前原包中")?;
+    Ok(Some(id.to_owned()))
 }
 
 fn clear(outer: &Value, ending: &str) -> bool {
@@ -90,6 +55,7 @@ fn clear(outer: &Value, ending: &str) -> bool {
 
 pub(in crate::rlv2) fn scene(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     zone: i64,
     node_type: i64,
@@ -101,6 +67,8 @@ pub(in crate::rlv2) fn scene(
     }
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
     let grade = current["game"]["equivalentGrade"].i64_or_zero();
+    let difficulty = super::super::difficulty_effects::at(pkg, THEME, "NORMAL", grade);
+    let profile = crate::rlv2::catalog::table("phantomOpening");
     let doll = has_relic(current, DOLL);
     let scissors = has_relic(current, SCISSORS);
     let scarf = has_relic(current, SCARF);
@@ -108,23 +76,29 @@ pub(in crate::rlv2) fn scene(
     let dance = has_relic(current, DANCE);
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let eligible = [
-        ("scene_side1_enter", zone <= 4 && !doll && (challenge || clear(&outer, ENDINGS[0])), 2),
-        ("scene_side2_enter", doll && !scissors, 2),
-        ("scene_side3_enter", scissors && !has_relic(current, LETTER), 2),
-        ("scene_hidden1_enter", zone <= 3 && !scarf && (challenge || clear(&outer, ENDINGS[1])), 3),
-        ("scene_hidden2_enter", zone == 5 && actor && !has_relic(current, INSIGHT), 3),
+        ("scene_side1_enter", zone <= 4 && !doll && (challenge || clear(&outer, ENDINGS[0]))),
+        ("scene_side2_enter", doll && !scissors),
+        ("scene_side3_enter", scissors && !has_relic(current, LETTER)),
+        ("scene_hidden1_enter", zone <= 3 && !scarf && (challenge || clear(&outer, ENDINGS[1]))),
+        ("scene_hidden2_enter", zone == 5 && actor && !has_relic(current, INSIGHT)),
         ("scene_writer1_enter", (2..=3).contains(&zone) && !dance
-            && (challenge || ENDINGS.iter().any(|ending| clear(&outer, ending))), 3),
-        ("scene_writer2_enter", zone >= 2 && dance && !has_relic(current, OPENING), 3),
+            && (challenge || ENDINGS.iter().any(|ending| clear(&outer, ending)))),
+        ("scene_writer2_enter", zone >= 2 && dance && !has_relic(current, OPENING)),
     ];
-    // 保持普通不期而遇占多数。正式调查 10 级起，大锁线权重翻倍，另外两条线翻三倍。
     let mut candidates = Vec::new();
-    for (id, available, multiplier) in eligible {
+    let mut cumulative = 0usize;
+    for (id, available) in eligible {
         if available
             && pool_config.and_then(|config| config.weight(PoolKind::Scene, id)) != Some(0)
             && crate::ext::ext_get_i64(state, &["rlv2", "run", "phantomScenes", id]).is_none()
         {
-            candidates.extend(std::iter::repeat_n(id, if grade >= 10 { multiplier } else { 1 }));
+            RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未给出古堡结局事件在此节点的抽取权重")?;
+            let weight = if difficulty.enabled("ending.enhanced") {
+                profile["enhancedWeights"][id].as_u64().or_internal("缺少古堡结局事件权重")?
+            } else { 1 };
+            let weight=usize::try_from(weight).map_err(|_|RuleError::internal("古堡事件权重过大"))?;
+            cumulative=cumulative.checked_add(weight).or_internal("古堡事件总权重溢出")?;
+            candidates.push((cumulative,id));
         }
     }
     if candidates.is_empty() {
@@ -132,32 +106,34 @@ pub(in crate::rlv2) fn scene(
     }
     let start = current["game"]["start"].i64_or_zero();
     let mut rng = SeededRng::new(seed(start, THEME, &format!("route|{zone}|{node_index}")));
-    let pick = rng_below(&mut rng, candidates.len() + 5);
-    let Some(&id) = candidates.get(pick) else {
-        return Ok(None);
-    };
+    let ordinary = profile["baseIncidentWeight"].as_u64().or_internal("缺少古堡普通事件权重")?;
+    let ordinary=usize::try_from(ordinary).map_err(|_|RuleError::internal("古堡普通事件权重过大"))?;
+    let pick = rng_below(&mut rng, cumulative.checked_add(ordinary).or_internal("古堡事件总权重溢出")?);
+    let Some((_,id))=candidates.into_iter().find(|(until,_)|pick<*until) else { return Ok(None); };
     crate::ext::ext_set_i64(state, &["rlv2", "run", "phantomScenes", id], 1)?;
     Ok(Some(id))
 }
 
-pub(in crate::rlv2) fn set_floor_boss(current: &Value, generated: &mut Value, zone: i64) {
-    if zone == 5 && current["game"]["predefined"].as_str()
-        == Some("rogue_1_challenge_11")
-    {
-        return;
+pub(in crate::rlv2) fn set_floor_boss(pkg:&Package, current: &Value, generated: &mut Value, zone: i64) -> RuleResult {
+    if zone == 5 && current["game"]["predefined"].as_str() == Some("rogue_1_challenge_11") {
+        return Ok(());
     }
-    let stage = match zone {
-        5 if has_relic(current, DOLL) => "ro1_b_7",
-        5 => "ro1_b_6",
-        6 if has_relic(current, OPENING) => "ro1_b_9",
-        6 => "ro1_b_8",
-        _ => return,
+    // The generated map already holds its default boss. Only an actual alternate
+    // ending changes it; follow this package's endpoint rather than a stage number.
+    let ending=match zone {
+        5 if has_relic(current,DOLL) => ENDINGS[1],
+        6 if has_relic(current,OPENING) => ENDINGS[3],
+        _=>return Ok(()),
     };
+    let detail=pkg.rogue_detail(THEME).or_internal("古堡主题配置缺失")?;
+    let stage=super::super::map::linked_ending(&detail,THEME,ending)
+        .or_bad_request("当前包的结局未唯一关联首领关卡")?;
     if let Some(nodes) = generated["zones"][zone.to_string()]["nodes"].as_object_mut() {
         for node in nodes.values_mut().filter(|node| node["type"].as_i64() == Some(4)) {
             node["stage"] = json!(stage);
         }
     }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn continues(current: &Value) -> bool {

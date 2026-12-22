@@ -1,5 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use super::super::*;
+use crate::rlv2::difficulty_effects::number_after;
+use crate::rlv2::runes::Runes;
 
 const THEME: &str = super::super::sarkaz_mechanics::THEME;
 const LAST_DEPARTURE: &[&str] = &["rlv2", "run", "sarkaz", "eraDeparture"];
@@ -195,14 +197,14 @@ fn roll(
         .filter(|grade| *grade > 0)
         .or_else(|| current["game"]["modeGrade"].as_i64())
         .unwrap_or(0);
-    // 国服 2025-01-20 的难度符文组与「时与光」内容包黑板叠加。
-    // 灾祸表无基础概率或自然候选权重，基础仍沿用 30% 与等权候选。
-    let mut rate = 0.30;
-    if grade >= 2 {
-        rate += [0.0, 0.0, 0.10, 0.15, 0.20, 0.20, 0.20]
-            .get(position)
-            .copied()
-            .unwrap_or_default();
+    let difficulty = if grade > 0 { difficulty_effects::at(pkg,THEME,"NORMAL",grade) }
+        else { difficulty_effects::current(pkg,current) };
+    let profile = pkg.allows_custom_rlv2_rules().then(||catalog::table("localDifficultyEra"));
+    let base_rate = profile.and_then(|data|data["naturalRate"].as_f64());
+    if forced.is_none() && base_rate.is_none() { return Ok(Vec::new()); }
+    let mut rate = base_rate.unwrap_or_default();
+    if difficulty.enabled("era.rateUp") {
+        rate += profile.and_then(|data|data["rateByFloor"].get(position)?.as_f64()).unwrap_or_default();
     }
     if current["module"]["fragment"]["fragments"]
         .as_object()
@@ -212,7 +214,7 @@ fn roll(
             })
         })
     {
-        rate += 0.10;
+        rate += profile.and_then(|data|data["ropeRate"].as_f64()).unwrap_or_default();
     }
     let mut duration: i64 = if forced == Some(PROSPERITY) { 6 } else { 5 };
     if let Some(items) = current["inventory"]["relic"].as_object() {
@@ -240,7 +242,7 @@ fn roll(
     if forced.is_none() && (rng_below(&mut rng, 10_000) as f64) >= rate * 10_000.0 {
         return Ok(Vec::new());
     }
-    let level = 1 + i64::from(grade >= 6) + i64::from(grade >= 12);
+    let level = difficulty.count("era.phase");
     let Some(rows) = pkg.rogue_module(THEME)
         .and_then(|module| module.table("Disaster"))
         .and_then(|disaster| disaster.list("DisasterData"))
@@ -269,80 +271,55 @@ fn roll(
     change(state, pkg, current, Some((id, duration.max(1))))
 }
 
-pub(in crate::rlv2) fn battle_runes(current: &Value) -> Vec<Value> {
-    let (kind, phase) = some_or!(active(current), return Vec::new());
-    let rune = |key: &str, blackboard: Value| json!({"key":key,"blackboard":blackboard});
-    // 2025-01-20 moveAndBattleStart 抓包给出 C 阶战斗符文；各档数值按内容包 DisasterData。
-    match kind {
-        1 => {
-            let scale = [1.0, 1.5, 2.0][phase];
-            vec![
-                rune(
-                    "level_hidden_group_enable",
-                    json!([{"key":"key","valueStr":"calamity"}]),
-                ),
-                rune(
-                    "char_attribute_mul",
-                    json!([
-                        {"key":"selector.profession","valueStr":"trap"},
-                        {"key":"selector.char","valueStr":"trap_760_skztzs"},
-                        {"key":"max_hp","value":scale}
-                    ]),
-                ),
-                rune(
-                    "enemy_attribute_mul",
-                    json!([
-                        {"key":"selector.enemy","valueStr":"enemy_2073_skzrck"},
-                        {"key":"max_hp","value":scale}
-                    ]),
-                ),
-            ]
+pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Value> {
+    let difficulty = difficulty_effects::current(pkg, current);
+    let mut runes = Runes::new(THEME);
+    let floor = super::super::sarkaz_story::stage_pool_floor(current,zone).clamp(0,difficulty_effects::last_main_floor(pkg,THEME));
+    for (source, prefab, attr) in [
+        ("floor.atk","enemy_atk_down","atk"),("floor.hp","enemy_max_hp_down","max_hp"),
+    ] {
+        if difficulty.enabled(source) {
+            for _ in 0..floor { runes.global(prefab,&[(attr,1.0+difficulty.fraction(source))]); }
         }
-        2 => vec![
-            rune(
-                "global_buff_normal",
-                json!([
-                    {"key":"key","valueStr":"enemy_atk_down"},
-                    {"key":"selector.tag","valueStr":"sarkaz"},
-                    {"key":"atk","value":([1.2, 1.35, 1.5][phase])}
-                ]),
-            ),
-            // 2.7.71 的印痕模板检查此全局标记，再在印痕内施加禁撤。
-            rune(
-                "global_buff_normal",
-                json!([{"key":"key","valueStr":"rogue_4_disaster_buff_8"}]),
-            ),
-        ],
-        3 => vec![rune(
-            "global_buff_normal",
-            json!([
-                {"key":"key","valueStr":"deploy_damage_except_trap[once]"},
-                {"key":"hp_ratio","value":([0.25, 0.5, 0.7][phase])}
-            ]),
-        )],
-        4 => vec![rune(
-            "char_attribute_add",
-            json!([{"key":"cost","value":([2, 3, 5][phase])}]),
-        )],
-        5 => vec![rune(
-            "global_buff_normal",
-            json!([
-                {"key":"key","valueStr":"enemy_max_hp_down"},
-                {"key":"max_hp","value":([1.2, 1.3, 1.5][phase])}
-            ]),
-        )],
-        6 => vec![rune(
-            "level_char_limit_add",
-            json!([{"key":"value","value":([-1, -2, -3][phase])}]),
-        )],
-        8 => vec![rune(
-            "char_attribute_mul",
-            json!([{"key":"max_hp","value":([0.2, 0.3, 0.5][phase])}]),
-        )],
-        9 => vec![rune(
-            "char_ability_new",
-            json!([{"key":"key","valueStr":"rogue_3_SetSpineColorBalck"}]),
-        )],
-        _ => Vec::new(),
     }
+    for (source,prefab,attr,base) in [
+        ("elite.hp","enemy_max_hp_down","max_hp",1.0),
+        ("elite.atk","enemy_atk_down","atk",1.0),
+        ("elite.resist","enemy_damage_resistance[inf]","damage_resistance",0.0),
+    ] {
+        if difficulty.enabled(source) {
+            runes.targeted(prefab,&[(attr,base+difficulty.fraction(source))],&[("selector.enemy_level_type","ELITE|BOSS")]);
+        }
+    }
+    if difficulty.enabled("spike.hp") {
+        let value = difficulty.fraction("spike.hp");
+        runes.emit("char_attribute_mul",&[("max_hp",value)],&[("selector.profession","trap"),("selector.char","trap_760_skztzs")]);
+        runes.emit("enemy_attribute_mul",&[("max_hp",value)],&[("selector.enemy","enemy_2073_skzrck")]);
+    }
+    if difficulty.enabled("deploy") {
+        runes.attr("level_char_limit_add",&[("value",difficulty.count("deploy") as f64)]);
+    }
+    let Some(active_id) = current_id(current) else { return runes.entries; };
+    let Some(row) = pkg.rogue_module(THEME).and_then(|m|m.table("Disaster")?.dict_record("DisasterData",active_id)) else {return runes.entries;};
+    let text = row.str("FunctionDesc").unwrap_or_default();
+    let percent = |before| number_after(text,before,"%").map(|n|n as f64/100.0);
+    let n = |before| number_after(text,before,"").map(|n|n as f64);
+    if text.contains("出现额外的<年代之刺>") {
+        runes.prefab("level_hidden_group_enable","calamity",&[]);
+    }
+    if let Some(scale)=percent("<年代之刺>与<饮泣之刺>的最大生命值提升") {
+        runes.emit("char_attribute_mul",&[("max_hp",scale)],&[("selector.profession","trap"),("selector.char","trap_760_skztzs")]);
+        runes.emit("enemy_attribute_mul",&[("max_hp",scale)],&[("selector.enemy","enemy_2073_skzrck")]);
+    }
+    if let Some(scale)=percent("【萨卡兹】敌人的攻击力") {
+        runes.targeted("enemy_atk_down",&[("atk",1.0+scale)],&[("selector.tag","sarkaz")]);
+    }
+    if text.contains("印痕中的干员无法主动撤退") {runes.global("rogue_4_disaster_buff_8",&[]);}
+    if let Some(loss)=percent("部署时损失当前生命值的") {runes.global("deploy_damage_except_trap[once]",&[("hp_ratio",loss)]);}
+    if let Some(cost)=n("所有友方单位部署费用") {runes.attr("char_attribute_add",&[("cost",cost)]);}
+    if let Some(hp)=percent("所有敌人生命值") {runes.global("enemy_max_hp_down",&[("max_hp",1.0+hp)]);}
+    if let Some(limit)=n("可部署人数") {runes.attr("level_char_limit_add",&[("value",limit)]);}
+    if let Some(hp)=percent("我方单位最大生命值提升") {runes.attr("char_attribute_mul",&[("max_hp",hp)]);}
+    if text.contains("我方单位的形象不再可见") {runes.prefab("char_ability_new","rogue_3_SetSpineColorBalck",&[]);}
+    runes.entries
 }

@@ -37,56 +37,20 @@ pub(in crate::rlv2) fn project_terminal(
     }
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let choices: &[&str] = match scene {
-        "scene_ro2_trade1_enter" => &["choice_ro2_trade1_1", "choice_ro2_trade1_2", "choice_ro2_trade1_3"],
-        "scene_ro2_trade2_enter" => &["choice_ro2_trade2_1", "choice_ro2_trade2_2", "choice_ro2_trade2_3"],
-        "scene_ro2_trade3_enter" => &["choice_ro2_trade3_1", "choice_ro2_trade3_2"],
-        "scene_ro2_trade4_enter" => &[
-            "choice_ro2_trade4_1", "choice_ro2_trade4_2", "choice_ro2_trade4_3", "choice_ro2_trade4_4",
-        ],
-        "scene_ro2_exchange_10" => &["choice_leave"],
-        "scene_ro2_ent1_enter" => &["choice_ro2_ent1_1", "choice_ro2_ent1_8"],
-        "scene_ro2_ent1_1" => &["choice_ro2_ent1_9", "choice_ro2_ent1_8"],
-        "scene_ro2_ent1_2" => &["choice_ro2_ent1_2"],
-        "scene_ro2_ent1_3" => &["choice_ro2_ent1_3"],
-        "scene_ro2_ent1_4" => &["choice_ro2_ent1_4"],
-        "scene_ro2_ent1_5" => &["choice_ro2_ent1_5"],
-        "scene_ro2_ent1_6" => &["choice_ro2_ent1_6"],
-        "scene_ro2_ent1_7" => &["choice_ro2_ent1_7"],
-        "scene_ro2_ent1_8" => &["choice_ro2_ent1_10"],
-        "scene_ro2_1_enter" => &["choice_ro2_1_1", "choice_ro2_1_2", "choice_ro2_1_3"],
-        "scene_ro2_4_enter" => &["choice_ro2_4_1", "choice_ro2_4_2", "choice_ro2_4_3"],
-        "scene_ro2_5_enter" => &["choice_ro2_5_1", "choice_ro2_5_2", "choice_ro2_5_3"],
-        "scene_ro2_6_enter" => &["choice_ro2_6_1", "choice_ro2_6_10"],
-        "scene_ro2_6_1" => &["choice_ro2_6_2", "choice_ro2_6_3", "choice_ro2_6_4", "choice_ro2_6_5"],
-        "scene_ro2_6_2" => &["choice_ro2_6_6"],
-        "scene_ro2_6_3" => &["choice_ro2_6_7"],
-        "scene_ro2_6_4" => &["choice_ro2_6_8"],
-        "scene_ro2_6_5" => &["choice_ro2_6_9"],
-        "scene_ro2_blood1_enter" => &["choice_ro2_blood1_1", "choice_ro2_blood1_2"],
-        "scene_ro2_liar1_enter" => &["choice_ro2_liar1_1", "choice_ro2_liar1_2"],
-        "scene_ro2_liar2_enter" => &["choice_ro2_liar2_1", "choice_ro2_liar2_2", "choice_leave"],
-        "scene_ro2_liar2_1" => &["choice_ro2_liar2_3"],
-        "scene_ro2_liar2_2" => &["choice_ro2_liar2_4", "choice_ro2_liar2_5"],
-        "scene_ro2_san1_enter" => &["choice_ro2_san1_1", "choice_ro2_san1_2", "choice_ro2_san1_3"],
-        "scene_ro2_san1_2" => &["choice_ro2_san1_4"],
-        "scene_ro2_1_1" | "scene_ro2_1_2" | "scene_ro2_1_3" |
-        "scene_ro2_4_1" | "scene_ro2_4_2" | "scene_ro2_4_3" |
-        "scene_ro2_5_1" | "scene_ro2_5_2" | "scene_ro2_5_3" |
-        "scene_ro2_6_6" | "scene_ro2_6_7" |
-        "scene_ro2_blood1_1" | "scene_ro2_blood1_2" |
-        "scene_ro2_liar1_1" | "scene_ro2_liar1_2" |
-        "scene_ro2_san1_1" | "scene_ro2_san1_3" => &["choice_leave"],
-        "scene_ro2_sacrifice_enter" => &[EXCHANGE_CHOICE, "choice_ro2_sacrifice_2"],
-        "scene_ro2_expedition_enter" => &[DISPATCH_CHOICE, "choice_ro2_expedition_2"],
-        "scene_ro2_expedition_1"
-        | "scene_ro2_expedition_2"
-        | "scene_ro2_sacrifice_4"
-        | "scene_ro2_sacrifice_5" => &["choice_leave"],
-        _ => return None,
-    };
-    Some(choices.iter().map(|id| (*id).to_owned()).collect())
+pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
+    detail.dict_record("ChoiceScenes", scene)?;
+    if let Some(options) = super::super::catalog::menu(scene) {
+        return Some(options);
+    }
+    let leave = matches!((family, step),
+        ("1" | "4" | "5", "1" | "2" | "3")
+            | ("6", "6" | "7")
+            | ("blood1" | "liar1" | "expedition", "1" | "2")
+            | ("san1", "1" | "3")
+            | ("exchange", "10")
+            | ("sacrifice", "4" | "5"));
+    leave.then(|| vec!["choice_leave".into()])
 }
 
 fn exchange_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
@@ -168,7 +132,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         let offered = current["inventory"]["relic"][inst]["id"].str_or_empty();
         let rarity = exchange_rarity(&detail, offered).or_bad_request("该收藏品不可交换")?;
         let pool_config = active_pool_config(&mut candidate, THEME)?;
-        let all = super::super::caerula_archive::pool(&mut candidate, &detail, &current, "relic");
+        let all = super::super::caerula_archive::pool(&mut candidate, pkg, &detail, &current, "relic");
         let pool: Vec<_> = all
             .into_iter()
             .filter(|id| {
@@ -247,7 +211,7 @@ pub(in crate::rlv2) fn dispatch(
                 &current,
                 &current["player"],
                 "scene_ro2_expedition_1",
-            );
+            )?;
             ext_set_i64(candidate, DISPATCH, zone)?;
             current["troop"]["expedition"] = json!([id]);
             current["troop"]["expeditionDetails"][id] = json!(0);

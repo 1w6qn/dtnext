@@ -550,9 +550,6 @@ pub(in crate::rlv2) fn next_scene(choice: &str, now: i64, event: &str) -> Option
     let draw = seed(now, THEME, &format!("divine-scene|{choice}|{event}"));
     let succeeds = rng_chance(&mut SeededRng::new(draw), 0.5);
     Some(match choice {
-        "choice_ro5_spband_31" => "scene_ro5_spband_36",
-        "choice_ro5_spband1_25" => "scene_ro5_spband1_31",
-        "choice_ro5_spband_58" => "scene_ro5_spband_38",
         "choice_ro5_chest_3" if succeeds => "scene_ro5_chest_2",
         "choice_ro5_chest_3" => "scene_ro5_chest_3",
         "choice_ro5_ent3_7" if succeeds => "scene_ro5_ent3_9",
@@ -735,11 +732,15 @@ pub(in crate::rlv2) fn followup(
     };
     if relics > 0 {
         if matches!(choice, "choice_ro5_lokk56_4" | "choice_ro5_lokk56_12" | "choice_ro5_lokk56_13") {
-            let wrath = match grade(current) {
-                12.. => "rogue_5_wrath_12_c",
-                6..=11 => "rogue_5_wrath_12_b",
-                _ => "rogue_5_wrath_12_a",
-            };
+            let phase = difficulty_effects::current(pkg,current).count("wrath.phase");
+            let wrath_data = document(pkg, "Wrath").or_bad_request("当前内容缺少岁时")?;
+            let hidden = wrath_data.table("ModuleConsts").and_then(|row|row.nonempty_str("HiddenWrathType"))
+                .or_bad_request("当前内容缺少隐藏岁时类型")?;
+            let mut rows = dtnext_data::record::key_values(wrath_data.list("WrathData"))
+                .filter(|(_,row)|row.str("Group")==Some(hidden) && row.i64("Level")==Some(phase)
+                    && row.bool("IsPacified")!=Some(true));
+            let (wrath,_) = rows.next().or_bad_request("当前内容缺少本档隐藏岁时")?;
+            if rows.next().is_some() {return Err(RuleError::bad_request("当前内容不能唯一确定隐藏岁时"));}
             gain_wrath(state, pkg, current, wrath)?;
         }
         for id in jiyuan_mechanics::pick_relics(state, detail, current, false, rng.next_f64().to_bits(), relics)? {
@@ -915,81 +916,4 @@ pub(in crate::rlv2) fn followup(
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (family, step) = scene.strip_prefix("scene_ro5_")?.rsplit_once('_')?;
-    let options: &[u16] = match (family, step) {
-        ("double4b", "enter") => &[1, 2, 3],
-        ("double4b", "3") => &[4],
-        ("double4b", "4") => &[5],
-        ("chest", "enter") => &[3],
-        ("chest", "2") => &[1, 2, 4, 11],
-        ("chest", "3") => &[9, 10, 5, 12],
-        ("chest", "6") => &[6],
-        ("heaven1", "4") => &[8, 9],
-        ("heaven3", "enter") => &[1, 2, 4, 5],
-        ("heaven3", "2") => &[3],
-        ("heaven3", "5") => &[6],
-        ("heaven5", "3") => &[4],
-        ("heaven5", "5") => &[7],
-        ("heaven5", "7") => &[8],
-        ("bat9", "enter") => &[1, 2],
-        ("bat9", "1") => &[3],
-        ("ent3", "2") => &[3, 4, 5],
-        ("ent3", "enter") => &[1, 14, 26, 2],
-        ("ent3", "9") => &[8, 9],
-        ("ent3", "10") => &[15, 16, 17],
-        ("ent3", "14") => &[20, 21],
-        ("ent3", "17") => &[27, 28, 29],
-        ("ent3", "23") => &[32, 33],
-        ("res6", "enter") => &[1, 2, 3, 4],
-        ("res6", "1") => &[5, 8, 9],
-        ("res6", "2") => &[10, 11, 12],
-        ("res6", "3") => &[16, 17, 18],
-        ("ticket", "enter") => &[1, 2, 3],
-        ("ticket", "1" | "2") => &[4],
-        ("ticket", "4") => &[6],
-        ("ticket", "6") => &[8],
-        ("sacrifice1", "enter") => &[1, 5, 8, 32],
-        ("sacrifice1", "10") => &[9, 13],
-        ("sacrifice1", "12") => &[11, 13],
-        ("sacrifice1", "19") => &[18, 19],
-        ("lokk16", "enter") => &[1, 3, 4, 11],
-        ("lokk26" | "lokk36" | "lokk46", "enter") => &[2, 3, 4, 11],
-        ("lokk56", "enter") => &[1, 2, 3, 19],
-        ("lokk16", "1") => &[2],
-        ("lokk26" | "lokk36" | "lokk46", "1") => &[1],
-        ("lokk56", "1") => &[4],
-        ("lokk16" | "lokk26" | "lokk36" | "lokk46", "10") => &[12],
-        ("lokk56", "10") => &[20],
-        ("lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56", "3") => &[5, 6],
-        ("lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56", "4") => &[7],
-        ("lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56", "5") => &[8, 9],
-        ("lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56", "6") => &[10],
-        ("lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56", "2" | "7" | "8" | "9" | "11") => {
-            return Some(vec!["choice_leave".into()]);
-        }
-        ("trash0" | "trash1" | "trash2" | "trash3" | "trash4" | "trash5", "enter") => &[1, 2, 3, 4],
-        ("spband", "5") => &[10, 11, 12],
-        ("spband1", "4") => &[9, 10, 11],
-        ("spband", "2") => &[23, 24],
-        ("spband", "20") => &[28, 29],
-        ("spband", "27") => &[41, 42],
-        ("spband", "28") => &[44, 45],
-        ("spband", "14") => &[20, 21],
-        ("spband1", "13") => &[19, 20],
-        ("spband", "6") => &[13],
-        ("spband1", "5") => &[12],
-        ("spband", "8" | "11" | "12") => &[14],
-        ("spband1", "7" | "10" | "11") => &[13],
-        ("spband" | "spband1" | "sacrifice1", _) => return Some(vec!["choice_leave".into()]),
-        _ => return None,
-    };
-    Some(
-        options
-            .iter()
-            .map(|n| format!("choice_ro5_{family}_{n}"))
-            .collect(),
-    )
 }

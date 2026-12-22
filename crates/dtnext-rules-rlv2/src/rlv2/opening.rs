@@ -380,10 +380,16 @@ pub(super) fn init_relic_items(
                 .or_insert(row.band_level);
         }
     }
+    let linked = if theme == "rogue_4" && mode == "NORMAL" {
+        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+        development::links::for_package(pkg).bands(theme, mode, &ids, unlocked.as_ref())
+    } else { Default::default() };
     band_options(ids.into_iter().filter_map(|id| {
+        if let Some(option) = linked.get(&id) {
+            return option.clone().filter(|_| available(&id));
+        }
         match (theme, mode, id.as_str()) {
-            ("rogue_4", "NORMAL", "rogue_4_band_26" | "rogue_4_band_27")
-            | ("rogue_5", _, "rogue_5_band_4") => return None,
+            ("rogue_5", _, "rogue_5_band_4") => return None,
             ("rogue_5", _, "rogue_5_band_3") => {
                 let upgrade = training_effects::account_band(state, pkg, theme, &id);
                 return Some(upgrade.map(str::to_owned).unwrap_or(id));
@@ -392,16 +398,6 @@ pub(super) fn init_relic_items(
         }
         if !available(&id) {
             return None;
-        }
-        if theme == "rogue_4" && mode == "NORMAL" && id == "rogue_4_band_20" {
-            let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-            return Some(if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_75") {
-                "rogue_4_band_27".to_owned()
-            } else if buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_65") {
-                "rogue_4_band_26".to_owned()
-            } else {
-                id
-            });
         }
         if !band.is_empty() {
             let row = band_refs.iter().find(|(key, _)| key == &id);
@@ -503,9 +499,9 @@ pub(super) fn module_state(
         return json!({});
     };
     let mut out = Map::new();
-    if module.table("SanCheck").is_some() {
-        // 满灯火为 100，抓包中的 70 已扣除难度惩罚。
-        out.insert("san".into(), json!({ "sanity": 100 }));
+    if let Some(full_light) = module.table("SanCheck")
+        .and_then(|san|san.records("SanRanges").filter_map(|row|row.i64("SanMax")).max()) {
+        out.insert("san".into(), json!({ "sanity": full_light }));
     }
     if let Some(dice) = module.table("Dice") {
         // 官方 createGame 2/2：predefine 1 + 已解锁 outbuff 的 display_dice_point。
@@ -513,13 +509,13 @@ pub(super) fn module_state(
             + unlocked_dice_points(pkg, theme, unlocked);
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
-    if module.table("Chaos").is_some() {
+    if let Some(threshold) = module.table("Chaos").and_then(|_|sami_chaos::initial_threshold(pkg, mode, mode_grade, predefined)) {
         out.insert(
             "chaos".into(),
             json!({
                 "value": 0,
                 "level": 0,
-                "curMaxValue": sami_chaos::initial_threshold(pkg, mode, mode_grade, predefined),
+                "curMaxValue": threshold,
                 "chaosList": [],
                 "predict": "",
                 "deltaChaos": { "dValue": 0, "preLevel": 0, "afterLevel": 0, "dChaos": [] },
@@ -632,7 +628,7 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
     if theme != "rogue_2" {
         return 0;
     }
-    development::theme_display_values(pkg, theme, unlocked, "display_dice_point").sum()
+    development::theme_display_total(pkg, theme, unlocked, "display_dice_point")
 }
 
 pub(super) fn startbuff_scene(theme: &str) -> String {
@@ -645,31 +641,38 @@ pub(super) fn startbuff_scene(theme: &str) -> String {
 }
 
 pub(super) fn startbuff_choices(
-    _pkg: &Package,
+    pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
-) -> Value {
-    let mut candidates: Vec<_> = detail.records("Choices")
+) -> RuleResult<Value> {
+    let scene = startbuff_scene(theme);
+    let stem = scene.strip_prefix("scene_").and_then(|s| s.strip_suffix("_enter"))
+        .or_bad_request("开局支援场景格式错误")?;
+    detail.dict_record("ChoiceScenes", &scene).or_bad_request("原包没有本主题开局支援场景")?;
+    if !pkg.allows_custom_rlv2_rules() {
+        return Err(RuleError::bad_request("原包未提供开局支援基础选项的抽取数量和权重"));
+    }
+    let count = crate::rlv2::catalog::table("openingSupport")["offerCount"]
+        .as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0)
+        .or_bad_request("本地开局支援没有配置正的候选数")?;
+    let prefix = format!("choice_{stem}_");
+    // 传承效果另外插入指定选项，不能仅凭 Choices 内存在一个编号就纳入基础抽取。
+    let reserved: std::collections::BTreeSet<_> = detail.records("LegacyItems")
         .filter_map(|entry| entry.str("Key"))
-        .filter(|key| key.contains("startbuff"))
-        .filter(|key| {
-            theme != "rogue_6" || key.rsplit('_').next()
-                .and_then(|n| n.parse::<i64>().ok())
-                .is_some_and(|n| n <= 6)
-        })
-        .map(str::to_owned)
-        .collect();
+        .filter_map(|id| relic_buffs(pkg, theme, id))
+        .flatten().filter(|buff| buff.key == "force_add_choice")
+        .filter_map(|buff| buff.text("choice_id")).collect();
+    let mut candidates: Vec<_> = dtnext_data::record::key_values(detail.list("Choices"))
+        .filter(|(key, _)| key.strip_prefix(&prefix).is_some_and(|tail|
+            !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit()))
+            && !reserved.contains(*key))
+        .map(|(id, _)| id.to_owned()).collect();
     candidates.sort();
-    let picked = pick_pool_n(
-        seed(now, theme, "startbuff"),
-        &candidates,
-        3,
-        pool_config,
-        PoolKind::StartBuff,
-    );
-    Value::Object(picked.into_iter().map(|id| (id, json!(1))).collect())
+    let picked = pick_pool_n(seed(now, theme, "startbuff"), &candidates, count, pool_config, PoolKind::StartBuff);
+    RuleError::reject_if(picked.is_empty(), "该开局支援场景没有可抽的基础选项")?;
+    Ok(Value::Object(picked.into_iter().map(|id| (id, json!(1))).collect()))
 }
 
 pub(super) fn sync_months(

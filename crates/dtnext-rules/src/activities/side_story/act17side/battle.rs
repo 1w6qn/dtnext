@@ -1,7 +1,6 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::*;
-use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::ext::{LAST_BATTLE, PENDING_BATTLE};
 use crate::ext::{ext_get, EXT};
@@ -48,34 +47,16 @@ impl<'a> Setup<'a> {
         self.group == RETRO
     }
 
-    pub(crate) fn adjust_drops(
-        &self,
-        DropRound { stage, rank, .. }: DropRound<'_>,
-        Drops { first, normal, .. }: &mut Drops,
-    ) {
-        let compass = if self.group == ORIGINAL {
-            ORIGINAL_COMPASS
-        } else {
-            REISSUE_COMPASS
+    pub(crate) fn adjust_drops(&self, round: DropRound<'_>, drops: &mut Drops) {
+        crate::activities::shared::sidestory::battle::clear_currency(
+            &mut drops.first, &mut drops.normal, |id| compass_group(id).is_some(),
+        );
+        let compass = match self.group {
+            ORIGINAL => ORIGINAL_COMPASS,
+            REISSUE => REISSUE_COMPASS,
+            _ => return,
         };
-        for bundle in first
-            .iter_mut()
-            .filter(|item| compass_group(&item.id).is_some())
-        {
-            bundle.id = compass.to_owned();
-            bundle.count = first_compass(&stage.stage_id, stage.ap_cost);
-        }
-        for bundle in normal
-            .iter_mut()
-            .filter(|item| compass_group(&item.id).is_some())
-        {
-            bundle.id = compass.to_owned();
-            bundle.count = if rank == COMPLETE_STATE {
-                stage.ap_cost
-            } else {
-                stage.ap_cost / 2
-            };
-        }
+        drops.authored_currency(round.package, self.group, &round.stage.stage_id, round.rank, compass);
     }
 
     pub(crate) fn apply_favor(
@@ -193,23 +174,6 @@ fn equipped(state: &mut PlayerState, package: &Package, group_id: &str) -> RuleR
             .then(|| tech.to_owned())
         })
         .collect())
-}
-
-fn first_compass(stage: &str, ap: i64) -> i64 {
-    match stage.strip_prefix("act17side_") {
-        Some("01" | "02" | "03") => 30,
-        Some("04" | "05") => 40,
-        Some("06" | "07") => 60,
-        Some("08" | "09" | "10") => 80,
-        Some("ex01" | "ex02") => 40,
-        Some("ex03" | "ex04" | "ex05" | "ex06") => 60,
-        Some("ex07" | "ex08") => 80,
-        Some("s01_a" | "s01_b") => 40,
-        Some("s02_a" | "s02_b") => 60,
-        Some("s03_a" | "s03_b" | "s04_a" | "s04_b") => 80,
-        Some("s05") => 100,
-        _ => ap,
-    }
 }
 
 fn battle_favor(state: &mut PlayerState, group: &str, inst: &str, base: i64) -> f64 {

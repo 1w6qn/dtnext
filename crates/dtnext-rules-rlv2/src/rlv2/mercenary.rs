@@ -7,7 +7,34 @@ use std::collections::BTreeMap;
 pub(super) use super::event_kind::EMERGENCY_AID as NODE;
 pub(super) const STATE: &str = "MERCENARY";
 const THEME: &str = "rogue_6";
-const PRICE: i64 = 4;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HiringTerms {
+    base_price: i64, free_range: [usize; 2], size: usize,
+    pub(super) purchase_limit: i64, pub(super) refresh_limit: i64, pub(super) refresh_step: i64,
+}
+pub(super) fn hiring_terms(pkg: &Package) -> RuleResult<&'static HiringTerms> {
+    if !pkg.allows_custom_rlv2_rules() {
+        return Err(RuleError::bad_request("当前原包没有临时雇佣的基础标价、货位和刷新费，未变更已有名单"));
+    }
+    hiring_terms_data()
+}
+pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
+    hiring_terms_data().map(|_| ())
+}
+
+fn hiring_terms_data() -> RuleResult<&'static HiringTerms> {
+    static DATA: std::sync::OnceLock<RuleResult<HiringTerms>> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: HiringTerms = serde_json::from_value(crate::rlv2::catalog::table("blackstreamHiring").clone())
+            .map_err(|e| RuleError::internal(format!("data/rlv2.json: blackstreamHiring: {e}")))?;
+        RuleError::internal_if(data.base_price < 0 || data.purchase_limit < 0 || data.refresh_limit <= 0
+            || data.refresh_step < 0 || data.refresh_step.checked_mul(data.refresh_limit.saturating_add(1)).is_none()
+            || data.free_range[1].checked_sub(data.free_range[0]).and_then(|n| n.checked_add(1)).is_none()
+            || data.free_range[1] > data.size, "data/rlv2.json: blackstreamHiring 的价格或数量无效")?;
+        Ok(data)
+    }).as_ref().map_err(Clone::clone)
+}
 const BATTLE_SQUAD: &[&str] = &["rlv2", "battle", "mercenaries"];
 
 pub(super) fn in_troop(current: &Value, char_id: &str, mercenary_only: bool) -> bool {
@@ -29,39 +56,39 @@ pub(super) fn goods(
     event: i64,
     generation: i64,
     discounted_slots: bool,
-) -> Vec<Value> {
+) -> RuleResult<Vec<Value>> {
+    let terms = hiring_terms(pkg)?;
     let predefined = pkg.rogue_root()
         .and_then(|root| root.table("Constant"))
-        .and_then(|constant| constant.list("PredefinedChars"));
-    let special: BTreeMap<&str, i64> = dtnext_data::record::key_values(predefined)
+        .and_then(|constant| constant.list("PredefinedChars")).or_bad_request("原包缺少预定义雇员类型")?;
+    let special: BTreeMap<&str, i64> = dtnext_data::record::key_values(Some(predefined))
         .filter_map(|(id, row)| {
             let kind = row.i64("RecruitType")?;
             matches!(kind, 6 | 8).then_some((id, kind))
         })
         .collect();
     let mut pools = [Vec::new(), Vec::new(), Vec::new()];
-    if let Some(items) = detail.list("Items") {
-        for entry in items.records() {
-            let Some(id) = entry.str("Key") else { continue };
-            if entry.table("Value").and_then(|v| v.i64("Type")) != Some(50)
-                || pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none()
-                || in_troop(current, id, false)
-            {
-                continue;
-            }
-            let group = match special.get(id) {
-                Some(6) => 0, // 罗德岛特派优先于预备组
-                Some(8) => 1,
-                _ => 2,
-            };
-            pools[group].push(id);
+    let items = detail.list("Items").or_bad_request("原包缺少可核对的临时雇员")?;
+    for entry in items.records() {
+        let Some(id) = entry.str("Key") else { continue };
+        if entry.table("Value").and_then(|v| v.i64("Type")) != Some(50)
+            || pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none()
+            || in_troop(current, id, false)
+        {
+            continue;
         }
+        let group = match special.get(id) {
+            Some(6) => 0, // 罗德岛特派优先于预备组
+            Some(8) => 1,
+            _ => 2,
+        };
+        pools[group].push(id);
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("employ|{event}|{generation}")));
-    let free = 2 + rng_below(&mut rng, 2);
+    let free = terms.free_range[0] + rng_below(&mut rng, terms.free_range[1] - terms.free_range[0] + 1);
     let mut selection = Vec::new();
     for (group, pool) in pools.iter_mut().enumerate() {
-        let target = if group < 2 { free } else { 8 };
+        let target = if group < 2 { free } else { terms.size };
         while selection.len() < target && !pool.is_empty() {
             let index = rng_below(&mut rng, pool.len());
             selection.push((pool.swap_remove(index), group < 2));
@@ -83,11 +110,11 @@ pub(super) fn goods(
     let relic_discount = companion
         .then(|| discount("rogue_6_relic_cargo_10"))
         .flatten();
-    selection
+    Ok(selection
         .into_iter()
         .enumerate()
         .map(|(index, (id, free))| {
-            let base = if free { 0 } else { PRICE };
+            let base = if free { 0 } else { terms.base_price };
             let mut ratio = 1.0_f64;
             for discount in [slot_discount.as_ref(), relic_discount.as_ref()].into_iter().flatten() {
                 if !free && rng_chance(&mut rng, discount.num("prob").unwrap_or(1.0)) {
@@ -100,24 +127,15 @@ pub(super) fn goods(
                 "displayPriceChg": ratio != 1.0, "ban": 0,
             })
         })
-        .collect()
+        .collect())
 }
 
-pub(super) fn refresh_cost(pkg: &Package, current: &Value, base: i64) -> i64 {
-    let delta = if has_relic(current, "rogue_6_band_23") {
-        relic_buffs(pkg, THEME, "rogue_6_band_23")
-            .unwrap_or_default()
-            .into_iter()
-            .find(|buff| {
-                buff.key == "shop_refresh_cost_node"
-                    && buff.text("node").as_deref() == Some("EMPLOY")
-            })
-            .and_then(|buff| buff.num("delta"))
-            .unwrap_or(0.0) as i64
-    } else {
-        0
-    };
-    (base + delta).max(0)
+pub(super) fn refresh_cost(pkg: &Package, current: &Value, node_type: i64, base: i64) -> i64 {
+    let Some(node)=pkg.enum_name("enum__Torappu_RoguelikeEventType",node_type) else {return base.max(0);};
+    let all=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).phase("shop");
+    let delta:i64=all.iter("shop","shop_refresh_cost_node").filter(|b|b.text("node").as_deref()==Some(node))
+        .filter_map(|b|b.num("delta")).map(|n|n as i64).sum();
+    base.saturating_add(delta).max(0)
 }
 
 pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value> {

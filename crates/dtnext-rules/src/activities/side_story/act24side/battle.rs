@@ -180,7 +180,7 @@ pub(crate) fn finish_battle(
         .map(|(&tool, _)| tool.to_owned())
         .collect();
     let (regular, first) = match activity.stage_drops.get(battle.stage) {
-        Some(info) => super::drops::plan(package, *info, battle.stage, battle.rank, battle.first_clear)?,
+        Some(info) => super::drops::plan(package, battle.id, *info, battle.stage, battle.rank, battle.first_clear)?,
         None => (Vec::new(), Vec::new()),
     };
     initialize(state, battle.id, &activity, battle.now)?;

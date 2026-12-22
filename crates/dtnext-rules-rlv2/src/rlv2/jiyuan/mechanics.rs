@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
@@ -113,7 +114,7 @@ fn stash_available(current: &Value) -> bool {
         .is_some_and(|stash| !stash.is_empty())
 }
 
-pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, choice: &str) -> bool {
+pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, pkg: &Package, current: &Value, choice: &str) -> bool {
     match choice {
         "choice_ro5_market_31" | "choice_ro5_market_32" => {
             !has_relic(current, INSTRUMENT) && ended(state, "any")
@@ -133,8 +134,8 @@ pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, cho
                 && current["troop"]["chars"].as_object()
                     .is_some_and(|chars| chars.values().any(|ch| !candled(ch)))
         }
-        "choice_ro5_camp1_2" | "choice_ro5_camp2_2" => learned(state, "rogue_5_outbuff_9"),
-        "choice_ro5_scout_1" | "choice_ro5_scout_3" => learned(state, "rogue_5_outbuff_7"),
+        "choice_ro5_camp1_2" | "choice_ro5_camp2_2" => native_growth::run(state, pkg, THEME, Growth::CampChoices) > 0,
+        "choice_ro5_scout_1" | "choice_ro5_scout_3" => native_growth::run(state, pkg, THEME, Growth::Expedition) > 0,
         "choice_ro5_end1_1" | "choice_ro5_end1_2" => !has_relic(current, SCROLL),
         "choice_ro5_end1_3" | "choice_ro5_end1_4" => has_relic(current, SCROLL),
         "choice_ro5_scout_4" => has_relic(current, BOX) && !has_relic(current, PAINT) && !has_relic(current, SCROLL),
@@ -202,68 +203,6 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
     })
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (stem, step) = scene.strip_prefix("scene_ro5_")?.rsplit_once('_')?;
-    let opts: &[u8] = match (stem, step) {
-        ("gild8", "enter") => &[1, 6, 7, 8, 9, 10, 11, 2, 3],
-        ("gild8", "1" | "2" | "4") => &[5],
-        (id, _) if id.starts_with("gild") => {
-            if !matches!(id.strip_prefix("gild")?.parse::<u8>().ok()?, 1..=7) {
-                return None;
-            }
-            match step {
-                "enter" => &[1, 2, 3, 4],
-                "2" => &[5, 6, 7, 8],
-                "3" => &[9, 10, 11, 8],
-                "1" | "4" | "5" => return Some(vec!["choice_leave".into()]),
-                _ => return None,
-            }
-        }
-        ("end1", "enter") => &[1, 2, 3, 4],
-        ("end2" | "end3", "enter") => &[1],
-        ("end2", "1") => &[2],
-        ("end4", "enter") => &[1, 2, 8],
-        ("end4", "1") => &[4, 5, 6, 7, 10],
-        ("end4", "2") => &[3],
-        ("end4", "3") => &[9],
-        ("market", "enter") => &[1, 2, 3, 4, 5, 6, 7, 30, 31, 36, 39, 43],
-        ("market", "19") => &[32, 34],
-        ("market", "20" | "24") => &[33],
-        ("market", "23") => &[37, 38],
-        ("bosslokk", "enter") => &[1, 3, 4, 5],
-        ("bosslokk", "1") => &[2],
-        ("heaven3", "enter") => {
-            return Some(vec!["choice_ro5_heaven3_1".into(), "choice_leave".into()]);
-        }
-        ("bosslokk", "2" | "3")
-        | ("heaven3" | "chest" | "end3", "1")
-        | ("camp1" | "camp2", "1" | "3")
-        | ("end1", "1" | "2")
-        | ("scout", "1" | "2" | "3" | "5" | "6") => return Some(vec!["choice_leave".into()]),
-        ("scout", "enter") => &[1, 2, 3, 4, 5],
-        ("scout", "4") => &[6],
-        ("chest", "enter") => &[1, 2],
-        ("camp1" | "camp2", "enter") => &[1, 2, 3, 4, 5, 6],
-        ("camp1" | "camp2", "2") => &[7, 8],
-        ("sala1" | "sala2", "enter") => &[1, 3, 4],
-        ("sala1" | "sala2", "1") => &[2],
-        ("sala1" | "sala2", "3") => &[5],
-        ("portal1", "enter") => &[1, 3, 5],
-        ("portal1", "1") => &[2],
-        ("portal2" | "portal3" | "portalcopper", "enter") => &[1, 2, 5, 7],
-        ("portal2" | "portal3" | "portalcopper", "4") => &[8],
-        ("portalboss", "enter") => &[1, 2, 5],
-        ("portal2" | "portal3" | "portalcopper" | "portalboss", "1") => &[3],
-        ("portal1" | "portal2" | "portal3" | "portalcopper" | "portalboss", "2") => &[4],
-        ("portal1" | "portal2" | "portal3" | "portalcopper" | "portalboss", "3") => &[6],
-        _ => return None,
-    };
-    Some(
-        opts.iter()
-            .map(|n| format!("choice_ro5_{stem}_{n}"))
-            .collect(),
-    )
-}
 
 pub(in crate::rlv2) fn scene(
     state: &mut PlayerState,
@@ -322,30 +261,35 @@ pub(in crate::rlv2) fn continues(current: &Value, zone: i64) -> bool {
         || (matches!(zone, 5..=7) && has_relic(current, DOLL))
 }
 
-pub(in crate::rlv2) fn floor_options(state: &mut PlayerState) -> crate::rlv2::map::Rogue5FloorOptions {
+pub(in crate::rlv2) fn floor_options(state: &mut PlayerState, pkg: &Package) -> crate::rlv2::map::Rogue5FloorOptions {
     let current = state.get(&["rlv2", "current"]).unwrap_or_default();
     let long_box = has_relic(&current, BOX);
+    let map_buffs = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(&current).phase("map");
+    let merchant_paths = map_buffs.iter("map", "must_vert_path_node_type")
+        .filter_map(|buff| buff.text("node_type"))
+        .any(|types| types.split(',').any(|ty| ty.trim() == "BATTLE_SHOP"));
     crate::rlv2::map::Rogue5FloorOptions {
-        winding_paths: learned(state, "rogue_5_outbuff_49"),
-        merchant_paths: has_relic(&current, "rogue_5_band_26"),
-        expanded: learned(state, "rogue_5_outbuff_50"),
+        winding_paths: native_growth::run(state, pkg, THEME, Growth::WindingPaths) > 0,
+        merchant_paths,
+        expanded: native_growth::run(state, pkg, THEME, Growth::ExpandedMap) > 0,
         long_box,
-        expedition: long_box || learned(state, "rogue_5_outbuff_7"),
-        duel: learned(state, "rogue_5_outbuff_8"),
+        expedition: long_box || native_growth::run(state, pkg, THEME, Growth::Expedition) > 0,
+        duel: native_growth::run(state, pkg, THEME, Growth::Duel) > 0,
     }
 }
 
 pub(in crate::rlv2) fn on_enter(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     zone: i64,
     node_type: i64,
 ) -> RuleResult {
-    if node_type == EV_REST && !super::super::portal::is_sky_zone(current, zone)
-        && learned(state, "rogue_5_outbuff_51")
-    {
+    if node_type == EV_REST && !super::super::portal::is_sky_zone(current, zone) {
+        let kits = native_growth::run(state, pkg, THEME, Growth::RestKits);
+        if kits == 0 { return Ok(()); }
         const KIT: &str = "rogue_5_divinationkit";
-        consumable_add(current, KIT, 2);
+        consumable_add(current, KIT, kits);
         state.set_value(
             &["rlv2", "current", "inventory", "consumable", KIT],
             &current["inventory"]["consumable"][KIT],
@@ -369,11 +313,6 @@ pub(in crate::rlv2) fn replace_boss(map: &mut Value, zone: i64, stage: &str) -> 
     };
     node["stage"] = json!(stage);
     true
-}
-
-fn learned(state: &mut PlayerState, skill: &str) -> bool {
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
-    buff_unlocked(unlocked.as_ref(), skill)
 }
 
 pub(in crate::rlv2) fn choice_battle(choice: &str) -> bool {
@@ -643,7 +582,9 @@ pub(in crate::rlv2) fn battle_rewards(
     rewards
 }
 
-const SHOP_REFRESH_LIMIT: i64 = 3;
+fn refresh_fees() -> &'static [Value] {
+    crate::rlv2::catalog::table("jiyuan.shopRefresh")["fees"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
 pub(in crate::rlv2) const WHISTLE: &str = "rogue_5_relic_explore_13";
 pub(in crate::rlv2) const TOWER: &str = "rogue_5_relic_legacy_164";
 pub(in crate::rlv2) const SHUTTLE: &str = "rogue_5_relic_explore_8";
@@ -673,14 +614,14 @@ pub(in crate::rlv2) fn on_purchase(current: &Value, shop: &mut Value) {
 }
 
 pub(in crate::rlv2) fn refresh_quote(
-    state: &mut PlayerState, current: &Value, shop: &Value, sky: bool,
+    state: &mut PlayerState, pkg: &Package, current: &Value, shop: &Value, sky: bool,
 ) -> Option<i64> {
     let count = shop["refreshCnt"].as_i64()?;
     let free = shop["showRefresh"] == true && shop["refreshCost"] == 0 && sold_out(shop);
-    if count <= 0 || count > shop_refresh_limit(state, sky) + i64::from(free) {
+    if count <= 0 || count > shop_refresh_limit(state, pkg, sky) + i64::from(free) {
         return None;
     }
-    Some(if free { 0 } else { shop_refresh_cost(current, count) })
+    if free { Some(0) } else { shop_refresh_cost(pkg, current, count, sky) }
 }
 
 pub(in crate::rlv2) fn next_shop_generation(state: &mut PlayerState) -> i64 {
@@ -688,17 +629,34 @@ pub(in crate::rlv2) fn next_shop_generation(state: &mut PlayerState) -> i64 {
     crate::ext::ext_get_i64(state, &["rlv2", "run", "shopRefresh"]).unwrap_or(0).saturating_add(1)
 }
 
-pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, sky: bool) -> i64 {
-    let skill = if sky { "rogue_5_outbuff_29" } else { "rogue_5_outbuff_5" };
-    if learned(state, skill) { SHOP_REFRESH_LIMIT } else { 0 }
+pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, pkg: &Package, sky: bool) -> i64 {
+    let effect = if sky { Growth::SkyRefresh } else { Growth::MerchantRefresh };
+    if native_growth::run(state, pkg, THEME, effect) > 0 { refresh_fees().len() as i64 } else { 0 }
 }
 
-pub(in crate::rlv2) fn shop_refresh_cost(current: &Value, remaining: i64) -> i64 {
-    if !(1..=SHOP_REFRESH_LIMIT).contains(&remaining) {
-        return 0;
+fn shop_refresh_cost(pkg: &Package, current: &Value, remaining: i64, sky: bool) -> Option<i64> {
+    let fees = refresh_fees();
+    let remaining = usize::try_from(remaining).ok().filter(|r| *r > 0)?;
+    let base = fees.get(fees.len().checked_sub(remaining)?)?.as_i64().filter(|cost| *cost > 0)?;
+    if !crate::rlv2::difficulty_effects::current(pkg,current).enabled("shop.ticketSurcharge") {
+        return Some(base);
     }
-    let extra = current["game"]["modeGrade"].i64_or_zero() >= 12;
-    1 + SHOP_REFRESH_LIMIT - remaining + i64::from(extra)
+    let extra = if sky {
+        crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
+            .amount("shop", "jiyuan.skyRefreshSurcharge").map(|n| n as i64)
+    } else {
+        crate::rlv2::catalog::table("jiyuan.shopRefresh")["merchantSurcharge"].as_i64()
+    };
+    base.checked_add(extra.filter(|cost| *cost > 0)?)
+}
+
+pub(in crate::rlv2) fn project_refresh_cost(pkg: &Package, current: &Value, shop: &mut Value, remaining: i64, sky: bool) {
+    let price = shop_refresh_cost(pkg, current, remaining, sky);
+    if price.is_none() {
+        shop["showRefresh"] = json!(false);
+        shop["refreshCnt"] = json!(0);
+    }
+    shop["refreshCost"] = json!(price.unwrap_or_default());
 }
 
 pub(in crate::rlv2) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> bool {
@@ -808,7 +766,7 @@ pub(in crate::rlv2) fn sky_shop(
     let visited = ["rlv2", "run", "jiyuanShopVisited"];
     let first = crate::ext::ext_get_i64(state, &visited).is_none();
     crate::ext::ext_set_i64(state, &visited, 1)?;
-    let refreshes = shop_refresh_limit(state, true);
+    let refreshes = shop_refresh_limit(state, pkg, true);
     let shop = sky_shop_stock(
         state, pkg, current, detail, zone, node, now, first, refreshes,
     )?;
@@ -894,7 +852,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     shop["hasBoss"] = json!(false);
     shop["showRefresh"] = json!(refreshes > 0);
     shop["refreshCnt"] = json!(refreshes);
-    shop["refreshCost"] = json!(shop_refresh_cost(current, refreshes));
+    project_refresh_cost(pkg, current, &mut shop, refreshes, true);
     shop["bank"] =
         json!({"open": false, "canPut": false, "canWithdraw": false, "withdraw": 0, "cost": 0});
     Ok(shop)
@@ -969,7 +927,7 @@ pub(in crate::rlv2) fn expedition_choice(
         let scene = row.nonempty_str("NextSceneId").or_internal("先行一步续幕未配置")?;
         let seq = next_event_index(state)?;
         player["pending"][0] =
-            super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq);
+            super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq)?;
         set_event_seq(state, seq + 1)?;
         state.save_part("troop", current["troop"].take())?;
     }
@@ -1062,12 +1020,12 @@ pub(in crate::rlv2) fn final_roster(
     Ok(())
 }
 
-pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, scene: &mut Value) {
+pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, pkg: &Package, current: &Value, scene: &mut Value) {
     if let Some(rows) = scene["choices"].as_object_mut() {
-        rows.retain(|id, _| show_choice(state, current, id) && super::super::portal::sky_trade_available(state, id));
+        rows.retain(|id, _| show_choice(state, pkg, current, id) && super::super::portal::sky_trade_available(state, id));
     }
     if let Some(rows) = scene["choiceAdditional"].as_object_mut() {
-        rows.retain(|id, _| show_choice(state, current, id) && super::super::portal::sky_trade_available(state, id));
+        rows.retain(|id, _| show_choice(state, pkg, current, id) && super::super::portal::sky_trade_available(state, id));
     }
 }
 

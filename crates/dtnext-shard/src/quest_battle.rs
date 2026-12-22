@@ -61,7 +61,7 @@ impl ShardWorker {
             now,
             data,
             battle_data,
-            resources.stage_drop_patterns.as_ref(),
+            resources.stage_drop_patterns,
         )?;
         let mut activities = if outcome.six_star_extra.is_some() {
             BattleActivities::default()

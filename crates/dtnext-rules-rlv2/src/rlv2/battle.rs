@@ -318,7 +318,7 @@ pub(super) fn start_battle_at_node(
     }
     if theme == super::sarkaz_mechanics::THEME {
         runes.extend(super::sarkaz_mechanics::development_runes(state, pkg));
-        runes.extend(super::sarkaz_era::battle_runes(&current));
+        runes.extend(super::sarkaz_era::battle_runes(pkg, &current, zone));
         runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
     }
     if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
@@ -585,7 +585,7 @@ fn start_queued_battle_inner(
     if theme == super::sarkaz_mechanics::THEME {
         let mut runes = super::sarkaz_mechanics::development_runes(state, pkg);
         if let Some(current) = state.get(&["rlv2", "current"]) {
-            runes.extend(super::sarkaz_era::battle_runes(&current));
+            runes.extend(super::sarkaz_era::battle_runes(pkg, &current, zone));
             runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
             let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage, seed(now, &theme, &battle_id));
             if super::sarkaz_challenge::id(&current) == Some(12) {
@@ -1424,7 +1424,7 @@ fn battle_finish_inner(
                     exp_bonus.extend(super::development::theme_display_values(
                         pkg, &theme, unlocked.as_ref(), "display_exp",
                     ));
-                    let band_bonus = super::caerula_difficulty::band_buffs(pkg, &current)
+                    let band_bonus = super::caerula_difficulty::band_buffs(pkg, &current, "afterBattle")
                         .filter(|buff| buff.key == "up_reward" && buff.text("id").as_deref() == Some("rogue_2_exp"))
                         .filter_map(|buff| buff.num("up")).map(|value| (value * 100.0).round() as i64)
                         .sum::<i64>();
@@ -1534,7 +1534,7 @@ fn battle_finish_inner(
         }
         if theme == "rogue_2" && perfect {
             let hp = property["hp"]["current"].i64_or_zero() - caerula_battle.hp;
-            super::caerula_progress::perfect_battle_shield(state, &mut property, &mut earn, hp);
+            super::caerula_progress::perfect_battle_shield(state, pkg, &mut property, &mut earn, hp);
         }
         if theme == "rogue_6"
             && (victory || duel || recovered > 0)
@@ -1568,7 +1568,7 @@ fn battle_finish_inner(
             let level = player["property"]["level"].as_i64().unwrap_or(before_level);
             let battle_id = snapshot["battleId"].str_or_empty();
             let rewards = if victory || sarkaz_draw {
-                super::sarkaz_mechanics::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw, perfect)
+                super::sarkaz_mechanics::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw, perfect)?
             } else {
                 Vec::new()
             };
@@ -1768,7 +1768,7 @@ fn battle_finish_inner(
                         super::sami_modes::level_rewards(&detail, &current, battle_id, now, levels, &mut rewards);
                         for items in super::sami_chaos::battle_rewards(
                             state, pkg, &detail, &current, node_type, zone, battle_id, now,
-                        ) {
+                        )? {
                             rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
                         }
                         let node = super::sami_chaos::battle_node(state, &current["map"], &zone.to_string(), &node_index);

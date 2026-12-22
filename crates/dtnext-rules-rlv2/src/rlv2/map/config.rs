@@ -43,6 +43,7 @@ enum NodeKind {
     Portal = PORTAL,
     Story = STORY,
     StoryHidden = STORY_HIDDEN,
+    Alchemy = ALCHEMY,
     Duel = DUEL,
     SecretShop = SECRET_SHOP,
     Tunnel = TUNNEL,
@@ -77,6 +78,7 @@ impl RunMapConfig {
     }
 
     pub(crate) fn validate(&self, theme: &str) -> RuleResult {
+        listed::validate()?;
         let max = max_zone(theme)
             .ok_or_else(|| RuleError::internal(format!("地图配置包含未知集成战略主题：{theme}")))?;
         for (&zone, rules) in &self.0 {
@@ -149,9 +151,10 @@ impl FloorConfig {
 fn can_draw(theme: &str, zone: i64, ty: i64) -> bool {
     match (theme, zone) {
         ("rogue_4", 2..) => rogue4_allowed(zone, ty)
-            && rogue4_layout(zone).iter().any(|column| matches!(column, R4Column::Draw)),
-        ("rogue_6", 1) => ROGUE6_F1_NEAR.contains(&ty) || ROGUE6_F1_FAR.contains(&ty),
-        ("rogue_6", 2..) => rogue6_types(zone).iter().any(|&(kind, _, _)| kind == ty),
+            && rogue4_layout(zone).iter().any(|column| column.is_none()),
+        ("rogue_6", _) => rogue6_types(zone).iter().any(|&(kind, _, _)| {
+            kind == ty || (zone == 1 && ty == SHOP && kind == BATTLE_SHOP)
+        }),
         _ => column_weights(theme, zone)
             .iter()
             .any(|&(kind, _)| kind == ty),

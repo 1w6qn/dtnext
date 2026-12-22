@@ -174,6 +174,36 @@ impl<'a> Record<'a> {
         }
         Some(rows)
     }
+    /// Schema convention vec:list_clz_X: a vector of wrappers, each containing one vector of X in slot 4.
+    pub fn record_lists(&self, name: &str) -> Option<Vec<Vec<Record<'a>>>> {
+        let (value, field) = self.field_value(name)?;
+        let ty = field.ty.strip_prefix("vec:list_")?;
+        if !ty.starts_with("clz_") { return None; }
+        let class = self.schema.class(ty)?;
+        match value {
+            ValueRef::Json(v) => v.as_array()?.iter().map(|group| {
+                group.as_array()?.iter().map(|v| Record::from_json(v, class, self.schema)).collect()
+            }).collect(),
+            ValueRef::FlatBuffer { buf, pos } => {
+                let (n, start) = vector_layout(buf, read_table(buf, pos)?, 4)?;
+                let mut groups = Vec::with_capacity(n);
+                for i in 0..n {
+                    let wrapper = read_table(buf, start + i * 4)?;
+                    vtable(buf, wrapper)?;
+                    let mut group = Vec::new();
+                    if let Some(slot) = field_pos(buf, wrapper, 4) {
+                        let (m, first) = vector_layout(buf, read_table(buf, slot)?, 4)?;
+                        for j in 0..m {
+                            group.push(Record::new(buf, read_table(buf, first + j*4)?, class, self.schema)?);
+                        }
+                    }
+                    groups.push(group);
+                }
+                Some(groups)
+            }
+        }
+    }
+
     /// Dictionary values exported as `list_string` use a direct FlatBuffers string vector.
     pub fn string_list(&self, name: &str) -> Option<List<'a>> {
         let (value, field) = self.field_value(name)?;

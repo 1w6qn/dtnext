@@ -17,7 +17,7 @@ pub(crate) fn adjust_stage_drops(
     });
     let Some(edition) = super::playing_id(package, started_at) else { return };
     let token = if edition == super::ORIGINAL { ORIGINAL_TOKEN } else { RERUN_TOKEN };
-    drops.authored_currency(package, &stage.stage_id, rank, token);
+    drops.authored_currency(package, edition, &stage.stage_id, rank, token);
 }
 
 pub(crate) fn record_win(

@@ -265,7 +265,7 @@ fn stage_ids(detail: &Record<'_>, return_zone: i64) -> Vec<String> {
 
 fn distances(template: &Rogue6Construction) -> BTreeMap<(usize, usize), usize> {
     let mut adjacent = BTreeMap::<(usize, usize), Vec<(usize, usize)>>::new();
-    for &(a, b) in template.edges {
+    for &(a, b) in &template.edges {
         let (a, b) = (template_position(a), template_position(b));
         adjacent.entry(a).or_default().push(b);
         adjacent.entry(b).or_default().push(a);
@@ -453,11 +453,11 @@ fn build_zones(
     let start = template_position(template.start);
     let mut kinds = BTreeMap::from([(start, EMPTY_GLADE)]);
     let mut counts = BTreeMap::new();
-    for &(slot, kind) in template.fixed {
+    for &(slot, kind) in &template.fixed {
         kinds.insert(template_position(slot), kind);
         *counts.entry(kind).or_default() += 1;
     }
-    for &slot in template.slots {
+    for &slot in &template.slots {
         let slot = template_position(slot);
         if kinds.contains_key(&slot) {
             continue;
@@ -476,7 +476,7 @@ fn build_zones(
     }
 
     let mut adjacent = BTreeMap::<(usize, usize), Vec<(usize, usize)>>::new();
-    for &(a, b) in template.edges {
+    for &(a, b) in &template.edges {
         let (a, b) = (template_position(a), template_position(b));
         adjacent.entry(a).or_default().push(b);
         adjacent.entry(b).or_default().push(a);
@@ -616,7 +616,7 @@ pub(in crate::rlv2) fn enter(
     dynamics::reveal_portal_viewpoints(
         &mut map_zone,
         &module_zone,
-        dynamics::view_radius(state, pkg, current),
+        dynamics::view_radius(state, pkg, current,false)?,
     );
     let (start_x, start_y) = template_position(template.start);
     let portal = json!({
@@ -1321,7 +1321,7 @@ fn finish_grid_route(
     let mut weather = crate::rlv2::blackstream_mechanics::active_weather(&current, zone);
     let last = plan.destination_id();
     let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
-    let radius = dynamics::view_radius(state, pkg, &current) + 1;
+    let radius = dynamics::view_radius(state, pkg, &current,true)?;
     if let Some(temporary) = temporary {
         let node = map
             .pointer_mut(&format!("/zones/{map_key}/nodes/{}", plan.origin))
@@ -1440,7 +1440,7 @@ fn finish_grid_route(
             let nodes = map["zones"][map_key]["nodes"]
                 .as_object()
                 .expect("validated map nodes");
-            reveal.extend(dynamics::nearby(nodes, id, radius + 1).cloned());
+            reveal.extend(dynamics::nearby(nodes, id, radius).cloned());
         } else {
             reveal.extend(
                 dynamics::neighbours(map_node)
@@ -1655,7 +1655,7 @@ fn execute_route(
         if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
             current["module"]["scrap"]["inventory"][&vehicle.inst_id]["id"].as_str()
                 == Some("rogue_6_scrap_M_07")
-                && surprise::roll(now, plan.zone, &plan.origin, &vehicle.inst_id)
+                && surprise::roll(pkg, now, plan.zone, &plan.origin, &vehicle.inst_id)
         }) {
             let pushes = surprise::enter(&mut candidate, pkg, current, &vehicle.inst_id, now)?;
             *state = candidate;

@@ -2,18 +2,6 @@
 use super::*;
 
 const CAMP: i64 = 524_288;
-const ENTRANCE: &[(i64, i64)] = &[(BATTLE_NORMAL, 4), (BATTLE_ELITE, 1), (INCIDENT, 2)];
-const INTERIOR: &[(i64, i64)] = &[
-    (BATTLE_NORMAL, 6),
-    (BATTLE_ELITE, 3),
-    (INCIDENT, 4),
-    (REST, 2),
-    (SACRIFICE, 1),
-    (BATTLE_SHOP, 1),
-];
-const SIDE_EVENT: &[(i64, i64)] = &[(INCIDENT, 1), (WISH, 1)];
-const BATTLE: &[(i64, i64)] = &[(BATTLE_NORMAL, 3), (BATTLE_ELITE, 1)];
-const NON_BATTLE: &[(i64, i64)] = &[(INCIDENT, 1), (SACRIFICE, 1), (WISH, 1)];
 
 #[derive(Default)]
 pub(crate) struct Rogue5FloorOptions {
@@ -32,6 +20,7 @@ pub(super) fn generate(
     rules: &FloorConfig,
     options: Rogue5FloorOptions,
 ) -> RuleResult<Value> {
+    let draws = &listed::try_rules().or_internal("界园自定义地图配置无效")?.jiyuan_node_pools;
     let mut rng = Rng::new(seed, "rogue_5|layout");
     let mut columns = match zone {
         1 => {
@@ -39,7 +28,7 @@ pub(super) fn generate(
             if options.expanded {
                 let events_first = rng.chance(0.5);
                 let event_minimum = if events_first { 1 } else { 2 };
-                let events = column(&mut rng, rules, event_minimum, 3, SIDE_EVENT);
+                let events = column(&mut rng, rules, event_minimum, 3, &draws["SIDE_EVENT"]);
                 let paths = vec![BATTLE_NORMAL; 1 + rng.below(3)];
                 if events_first {
                     columns.extend([events, paths]);
@@ -48,7 +37,7 @@ pub(super) fn generate(
                 }
             } else {
                 let mut middle = vec![BATTLE_NORMAL];
-                middle.extend(column(&mut rng, rules, 1, 2, SIDE_EVENT));
+                middle.extend(column(&mut rng, rules, 1, 2, &draws["SIDE_EVENT"]));
                 columns.push(middle);
             }
             columns.extend([vec![BATTLE_SHOP; 1 + rng.below(3)], vec![PORTAL]]);
@@ -58,14 +47,14 @@ pub(super) fn generate(
             let mut columns = vec![vec![CAMP; 2]];
             columns.extend(
                 (0..(2 + usize::from(options.expanded)))
-                    .map(|_| column(&mut rng, rules, 2, 4, INTERIOR)),
+                    .map(|_| column(&mut rng, rules, 2, 4, &draws["INTERIOR"])),
             );
             columns.push(vec![WISH; 2]);
             columns
         }
         3..=5 => {
-            let mut columns = vec![column(&mut rng, rules, 2, 3, ENTRANCE)];
-            columns.extend((0..3).map(|_| column(&mut rng, rules, 2, 4, INTERIOR)));
+            let mut columns = vec![column(&mut rng, rules, 2, 3, &draws["ENTRANCE"])];
+            columns.extend((0..3).map(|_| column(&mut rng, rules, 2, 4, &draws["INTERIOR"])));
             if options.duel && zone < 5 {
                 columns[1][1] = DUEL;
             }
@@ -91,19 +80,19 @@ pub(super) fn generate(
             let preparation = if options.expanded {
                 vec![BATTLE_SHOP; 1 + rng.below(2)]
             } else {
-                column(&mut rng, rules, 1, 2, NON_BATTLE)
+                column(&mut rng, rules, 1, 2, &draws["NON_BATTLE"])
             };
             vec![
                 entrance,
                 preparation,
-                column(&mut rng, rules, 1, 2, BATTLE),
+                column(&mut rng, rules, 1, 2, &draws["BATTLE"]),
                 vec![STORY; 1 + rng.below(2)],
                 vec![BATTLE_BOSS],
             ]
         }
         7 => vec![
             vec![CAMP],
-            column(&mut rng, rules, 1, 1, BATTLE),
+            column(&mut rng, rules, 1, 1, &draws["BATTLE"]),
             vec![PORTAL],
             vec![BATTLE_SHOP],
             vec![STORY],
@@ -120,20 +109,8 @@ pub(super) fn generate(
     let normal = battle_pool(detail, zone, "n");
     let elite = battle_pool(detail, zone, "e");
     let boss = match zone {
-        3 => {
-            let mut stages = stage_pool(detail, "ro5_b_");
-            stages.retain(|id| {
-                matches!(
-                    id.as_str(),
-                    "ro5_b_1" | "ro5_b_1_b" | "ro5_b_2" | "ro5_b_2_b" | "ro5_b_3" | "ro5_b_3_b"
-                )
-            });
-            pick_stage(&mut rng, &stages)
-        }
-        5 => Some("ro5_b_4".to_owned()),
-        6 => Some("ro5_b_6".to_owned()),
-        7 => Some("ro5_b_7".to_owned()),
-        8 => Some("ro5_b_10".to_owned()),
+        3 => pick_stage(&mut rng, &bosses::middle(detail, "rogue_5", true)),
+        5..=8 => bosses::ending(detail, "rogue_5", &zone.to_string(), "").and_then(|v| v.into_iter().next()),
         _ => None,
     };
     let mut normal_left = normal.clone();
@@ -181,6 +158,7 @@ pub(super) fn generate(
     } else {
         format!("zone_{zone}")
     };
+    detail.dict_record("Zones", &zone_id).or_bad_request("当前原包缺少界园区域")?;
     Ok(grid.into_zone_with_id(&zone_id))
 }
 

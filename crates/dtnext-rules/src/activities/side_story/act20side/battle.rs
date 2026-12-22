@@ -1,11 +1,8 @@
-use dtnext_rules_core::some_or;
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::battle as side_battle;
-use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::RewardBundle;
 
 use super::{active_id, coin, content, installed, ORIGINAL, RERUN};
 
@@ -45,31 +42,13 @@ pub(crate) fn configured_parts(
 
 pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal: regular, .. }: &mut Drops,
+    drops: &mut Drops,
 ) {
-    let stage_id = some_or!(stage.stage_id.strip_prefix("act20side_"), return);
-    side_battle::clear_currency(first, regular, |item| {
+    if !stage.stage_id.starts_with("act20side_") { return; }
+    side_battle::clear_currency(&mut drops.first, &mut drops.normal, |item| {
         [ORIGINAL, RERUN].into_iter().any(|id| coin(id) == Some(item))
     });
-    if rank != COMPLETE_STATE {
-        return;
-    }
-    let book = some_or!(active_id(package, started_at).and_then(coin), return);
-    let index = |suffix: &str| suffix.parse::<usize>().ok()?.checked_sub(1);
-    let is_main_stage = index(stage_id).is_some();
-    let initial = if is_main_stage {
-        index(stage_id).and_then(|i| [35, 35, 40, 40, 50, 50, 60, 60, 80].get(i))
-    } else if let Some(suffix) = stage_id.strip_prefix("ex") {
-        index(suffix).and_then(|i| [40, 40, 60, 60, 60, 60, 80, 80].get(i))
-    } else if let Some(suffix) = stage_id.strip_prefix('s') {
-        index(suffix).and_then(|i| [80, 80, 100, 100].get(i))
-    } else {
-        (stage_id == "mo01").then_some(&100)
-    };
-    if let Some(&count) = initial {
-        first.push(RewardBundle::new(book, count, "ACTIVITY_ITEM"));
-    }
-    if is_main_stage && stage.ap_cost > 0 {
-        regular.push(RewardBundle::new(book, stage.ap_cost, "ACTIVITY_ITEM"));
-    }
+    let Some(edition) = active_id(package, started_at) else { return };
+    let Some(item) = coin(edition) else { return };
+    drops.authored_currency(package, edition, &stage.stage_id, rank, item);
 }

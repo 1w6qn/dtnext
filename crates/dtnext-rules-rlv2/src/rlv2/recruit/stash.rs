@@ -30,7 +30,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
     if inventory.field_object("relic").is_none() {
         return Ok(false);
     }
-    let limit = crate::rlv2::training_effects::stash_limit(detail, theme, inventory, 0).max(0) as usize;
+    let limit = crate::rlv2::training_effects::stash_limit(detail, inventory, 0)?.max(0) as usize;
     let mut stash = inventory.field_array("stashRecruit")
         .cloned()
         .unwrap_or_default();
@@ -121,7 +121,7 @@ pub fn stash_recruit_ticket(
         let id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
         let stashed_id = some_or!(stashed_ticket_id(&detail, id)?, return Ok(false));
         let limit = if matches!(theme, "rogue_5" | "rogue_6") {
-            crate::rlv2::training_effects::stash_limit(&detail, theme, inventory, 0)
+            crate::rlv2::training_effects::stash_limit(&detail, inventory, 0)?
         } else {
             detail.table("GameConst").and_then(|row| row.i64("RecruitStashMaxNum")).unwrap_or(0)
         };

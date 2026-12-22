@@ -1,271 +1,351 @@
-use std::collections::{BTreeMap, BTreeSet};
-use serde::Deserialize;
-use super::{seeded_stage_drop, StandardBattleStage, StageDropEntry};
+use super::{StageDropEntry, StandardBattleStage, seeded_stage_drop};
+pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns, load};
+pub(crate) use dtnext_rules_core::drop_catalog::{Window, fixed, mode_pool};
 use dtnext_rules_core::prelude::*;
+use rand::{Rng, SeedableRng, rngs::StdRng};
+use std::collections::{BTreeMap, BTreeSet};
 
-type Groups = (Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>);
-type WindowKey = (i64, Option<i64>);
-const MIN_SAMPLES: u64 = 100;
+type Groups = (
+    Vec<RewardBundle>,
+    Vec<RewardBundle>,
+    Vec<RewardBundle>,
+    Vec<RewardBundle>,
+);
 
-#[derive(Deserialize)]
-struct Snapshot {
-    pattern_matrix: Vec<Row>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Row {
-    stage_id: String,
-    pattern: Pattern,
-    times: u64,
-    quantity: u64,
-    start: i64,
-    end: Option<i64>,
-}
-
-#[derive(Deserialize)]
-struct Pattern {
-    drops: Vec<Drop>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Drop {
-    item_id: String,
-    quantity: i64,
-}
-
-#[derive(Default)]
-pub struct DropPatterns {
-    stages: BTreeMap<String, BTreeMap<WindowKey, Window>>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct DropCoverage {
-    pub sampled: u64,
-    pub unconfigured: u64,
-    pub unavailable: u64,
-    pub uncovered: u64,
-    pub incompatible: u64,
-}
-
-struct Window {
-    times: u64,
-    covered: u64,
-    entries: Vec<(u64, Vec<Drop>)>,
-}
-
-#[derive(Default)]
-struct ItemTotals {
-    reported: u64,
-    units: u128,
-    usable: u64,
-    usable_units: u128,
-}
-
-fn ordinary_stage_id(id: &str) -> bool {
-    ["main_", "sub_", "wk_"].iter().any(|prefix| id.starts_with(prefix))
-}
-
-impl DropPatterns {
-    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
-        let out = Self::for_inspection(bytes)?;
-        if !out.stages.values().any(|windows| windows.values().any(|w| w.times >= MIN_SAMPLES)) {
-            return Err(RuleError::internal("掉落模式快照没有可用普通关样本"));
-        }
-        Ok(out)
+fn sample_zone<'a>(
+    pkg: &Package,
+    stage: &'a StandardBattleStage,
+    now: i64,
+) -> Result<std::borrow::Cow<'a, str>, &'static str> {
+    if crate::act12side::is_stage(&stage.stage_id) {
+        return crate::act12side::effective_zone(pkg, &stage.stage_id, now)
+            .map(std::borrow::Cow::Owned)
+            .ok_or("zoneOrWindowMismatch");
     }
+    Ok(std::borrow::Cow::Borrowed(&stage.zone_id))
+}
+fn sample_window<'a>(
+    p: &'a DropPatterns,
+    pkg: &Package,
+    stage: &StandardBattleStage,
+    now: i64,
+) -> Result<&'a Window, &'static str> {
+    let zone = sample_zone(pkg, stage, now)?;
+    p.window(pkg, stage, zone.as_ref(), now)
+}
 
-    /// 离线检查允许仅包含小样本窗口，仍核对时间、行格式与计数。
-    pub fn for_inspection(bytes: &[u8]) -> RuleResult<Self> {
-        let snapshot: Snapshot = dtnext_json::from_slice(bytes)
-            .map_err(|err| RuleError::internal(format!("掉落模式快照格式无效：{err}")))?;
-        let mut out = Self::default();
-        for row in snapshot.pattern_matrix {
-            if !ordinary_stage_id(&row.stage_id) || row.quantity == 0 {
-                continue;
-            }
-            if row.stage_id.len() > 64
-                || row.start < 0
-                || row.end.is_some_and(|end| end <= row.start)
-                || row.pattern.drops.len() > 64
-                || row.pattern.drops.iter().any(|drop| {
-                    drop.item_id.is_empty() || drop.item_id.len() > 64
-                        || !(1..=64).contains(&drop.quantity)
-                })
-            {
-                return Err(RuleError::internal("掉落模式快照含非法时间窗或掉落项"));
-            }
-            let window = out.stages.entry(row.stage_id).or_default()
-                .entry((row.start, row.end)).or_insert_with(|| Window {
-                    times: row.times,
-                    covered: 0,
-                    entries: Vec::new(),
-                });
-            RuleError::internal_if(window.times != row.times, "同一掉落时间窗的样本总数不一致")?;
-            window.covered = window.covered.checked_add(row.quantity)
-                .filter(|covered| *covered <= window.times).or_internal("掉落模式次数超过总样本数")?;
-            window.entries.push((window.covered, row.pattern.drops));
+pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Value {
+    let Some(stage) = super::resolve_stage_at(pkg, id, now) else {
+        return json!({"stageId":id,"status":"missingStage"});
+    };
+    let w = match sample_window(patterns, pkg, &stage, now) {
+        Ok(w) => w,
+        Err(status) => {
+            return json!({"stageId":id,"zone":sample_zone(pkg,&stage,now).ok(),"status":status});
         }
-        Ok(out)
-    }
-
-    fn window(&self, id: &str, started_at: i64) -> Option<(&WindowKey, &Window)> {
-        let timestamp = started_at.checked_mul(1000)?;
-        self.stages.get(id)?.iter().rev()
-            .find(|((start, end), _)| *start <= timestamp && end.is_none_or(|end| timestamp < end))
-    }
-
-    /// 以样本原始次数为权重，保留未上报概率，不能把可匹配部分归一到 100%。
-    pub fn inspect(&self, package: &dtnext_data::Package, id: &str, now: i64) -> serde_json::Value {
-        use serde_json::json;
-        if !ordinary_stage_id(id) {
-            return json!({"stageId": id, "status": "unsupported"});
+    };
+    let projection = Projection::new(patterns, &stage, w);
+    let (patterns_len, projection_weight) = projection.histogram(w);
+    let mut hits = vec![(0u64, 0u128); w.items.len()];
+    let mut prev = 0;
+    for (until, items) in &w.outcomes {
+        let n = until - prev;
+        prev = *until;
+        for (i, count) in items {
+            hits[*i].0 += n;
+            hits[*i].1 += u128::from(n) * (*count as u128);
         }
-        let Some(stage) = super::resolve_stage_at(package, id, now) else {
-            return json!({"stageId": id, "status": "missingStage"});
+    }
+    let items:Vec<_>=w.items.iter().enumerate().map(|(i,id)| json!({"id":id,
+        "hits":hits[i].0,"units":u64::try_from(hits[i].1).ok(),"awarded":projection.entries[i].is_some()})).collect();
+    json!({"stageId":id,"zone":w.zone,"rank":3,"status":if projection.entries.iter().all(Option::is_none) {"noResolvedTracked"} else if projection.missing.is_empty() {"completeTracked"} else {"partialTracked"},
+        "startMs":w.start,"endMs":w.end,"samples":w.samples,"combinations":w.outcomes.len(),
+        "projectedCombinations":patterns_len,"projectedWeight":projection_weight,
+        "handledAsFixed":projection.fixed,"notResolved":projection.missing, "reported":items})
+}
+
+pub fn explain(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Value {
+    let mut v = inspect(patterns, pkg, id, now);
+    if let Some(s) = super::resolve_stage_at(pkg, id, now) {
+        let Ok(zone) = sample_zone(pkg, &s, now) else {
+            return v;
         };
-        let Some(((start, end), window)) = self.window(id, now) else {
-            let reason = if self.stages.contains_key(id) { "outsideWindow" } else { "missingSamples" };
-            return json!({"stageId": id, "status": reason});
-        };
-        if window.times < MIN_SAMPLES {
-            return json!({
-                "stageId": id, "status": "insufficientSamples",
-                "startMs": start, "endMs": end, "samples": window.times, "minimum": MIN_SAMPLES,
-            });
-        }
-        let mut previous = 0;
-        let mut usable = 0;
-        let mut reasons = BTreeMap::new();
-        let mut items = BTreeMap::<&str, ItemTotals>::new();
-        for (upto, pattern) in &window.entries {
-            let weight = *upto - previous;
-            // 同一局可能缺多个物品。原因按项去重，整局只计一次回退。
-            let failures: BTreeSet<_> = pattern.iter()
-                .filter_map(|drop| Self::materialize(&stage, std::slice::from_ref(drop), "").err())
-                .collect();
-            let compatible = failures.is_empty();
-            if compatible {
-                usable += weight;
-            }
-            for cause in failures {
-                *reasons.entry(cause).or_insert(0u64) += weight;
-            }
-            // 同局同一物品可以分多行上报。命中局数只计一次，件数按整局累计。
-            let mut counts = BTreeMap::<&str, u64>::new();
-            for drop in pattern {
-                *counts.entry(&drop.item_id).or_default() += drop.quantity as u64;
-            }
-            for (item, count) in counts {
-                let totals = items.entry(item).or_default();
-                let units = u128::from(count) * u128::from(weight);
-                totals.reported += weight;
-                totals.units += units;
-                if compatible {
-                    totals.usable += weight;
-                    totals.usable_units += units;
+        let edition = zone
+            .split_once("_zone")
+            .map(|(e, _)| e)
+            .unwrap_or(zone.as_ref());
+        let mut fixed_rows = Vec::new();
+        if patterns.same_release(pkg) {
+            let scopes = BTreeSet::from([edition, zone.as_ref()]);
+            for scope in scopes {
+                for (rank, first, id, n) in patterns.fixed_rows(scope, &s.stage_id) {
+                    fixed_rows
+                        .push(json!({"edition":scope,"rank":rank,"first":first,"id":id,"count":n}));
                 }
             }
-            previous = *upto;
         }
-        let failures: Vec<_> = reasons.into_iter().map(|((reason, item), samples)| {
-            json!({"reason": reason, "itemId": item, "samples": samples})
-        }).collect();
-        let items: Vec<_> = items.into_iter().map(|(item, totals)| {
-            json!({
-                "itemId": item,
-                "reportedHits": totals.reported, "reportedUnits": u64::try_from(totals.units).ok(),
-                "usableHits": totals.usable, "usableUnits": u64::try_from(totals.usable_units).ok(),
-            })
-        }).collect();
-        json!({
-            "stageId": id, "status": if usable == window.times { "complete" }
-                else if usable == 0 { "incompatible" } else { "partial" },
-            "startMs": start, "endMs": end, "samples": window.times, "usable": usable,
-            "uncovered": window.times - window.covered, "incompatible": window.covered - usable,
-            "failures": failures, "items": items,
-        })
+        v["fixed"] = json!(fixed_rows);
+        v["nativeFirst"] = json!(
+            s.first_rewards
+                .iter()
+                .filter(|b| b.count > 0)
+                .collect::<Vec<_>>()
+        );
+        v["activityCoinPreflight"] = json!(match crate::act9d0::require_battle_coins(
+            pkg, &s, now, true, None
+        ) {
+            Ok(()) => "pass".to_owned(),
+            Err(e) => e.to_string(),
+        });
     }
+    v
+}
 
-    pub(super) fn roll(
-        patterns: Option<&Self>,
-        stage: &StandardBattleStage,
-        battle_id: &str,
-        started_at: i64,
-        stats: &mut Option<DropCoverage>,
-    ) -> Option<Groups> {
-        if !ordinary_stage_id(&stage.stage_id) {
+pub fn audit(patterns: &DropPatterns, pkg: &Package, now: i64) -> Value {
+    let mut current = BTreeMap::<String, usize>::new();
+    let mut history = BTreeMap::<String, usize>::new();
+    let mut active_ids = BTreeSet::new();
+    for (id, w) in patterns.all_windows() {
+        if active_ids.insert(id) {
+            let v = inspect(patterns, pkg, id, now);
+            *current
+                .entry(v["status"].as_str().unwrap_or("unknown").into())
+                .or_default() += 1;
+        }
+        let lo = (w.start + 999) / 1000;
+        let t = w.end.map_or(now.max(lo), |e| lo + ((e / 1000 - lo) / 2));
+        let v = inspect(patterns, pkg, id, t);
+        let mut status = v["status"].as_str().unwrap_or("unknown");
+        if v.get("zone")
+            .and_then(Value::as_str)
+            .is_some_and(|z| z != w.zone)
+        {
+            status = "otherNativeZone";
+        }
+        *history.entry(status.into()).or_default() += 1;
+    }
+    json!({"currentByStage":current,"atSampleEpoch":history,"minimumSamples":patterns.sample_minimum()})
+}
+
+pub(super) fn roll(
+    patterns: Option<&DropPatterns>,
+    pkg: &Package,
+    stage: &StandardBattleStage,
+    battle_id: &str,
+    started_at: i64,
+    stats: &mut Option<DropCoverage>,
+) -> Option<Groups> {
+    let stats = stats.get_or_insert_with(DropCoverage::default);
+    let Some(p) = patterns else {
+        stats.unconfigured += 1;
+        return None;
+    };
+    let w = match sample_window(p, pkg, stage, started_at) {
+        Ok(w) => w,
+        Err("unmatchedRelease" | "zoneOrWindowMismatch") => {
+            stats.incompatible += 1;
             return None;
         }
-        let stats = stats.get_or_insert_with(DropCoverage::default);
-        let Some(patterns) = patterns else {
-            stats.unconfigured += 1;
-            return None;
-        };
-        let Some((_, window)) = patterns.window(&stage.stage_id, started_at)
-            .filter(|(_, window)| window.times >= MIN_SAMPLES)
-        else {
+        Err(_) => {
             stats.unavailable += 1;
             return None;
-        };
-        let selected = seeded_stage_drop(battle_id, &stage.stage_id, usize::MAX / 2) % window.times;
-        let Some((_, pattern)) = window.entries.get(window.entries.partition_point(|row| row.0 <= selected)) else {
-            stats.uncovered += 1;
-            return None;
-        };
-        let groups = Self::materialize(stage, pattern, battle_id).ok();
-        if groups.is_some() {
-            stats.sampled += 1;
-        } else {
-            stats.incompatible += 1;
         }
-        groups
+    };
+    let pr = Projection::new(p, stage, w);
+    if !pr.missing.is_empty() {
+        stats.uncovered += 1;
     }
-
-    fn materialize<'a>(
-        stage: &StandardBattleStage, pattern: &'a [Drop], battle_id: &str,
-    ) -> Result<Groups, (&'static str, &'a str)> {
-        let mut normal = Vec::new();
-        let mut unusual = Vec::new();
-        let mut additional = Vec::new();
-        let mut furniture = Vec::new();
-        for drop in pattern {
-            if drop.item_id == "furni" {
-                let mut candidates: Vec<_> = stage.drop_entries.iter()
-                    .filter(|entry| entry.item_type == "FURN")
-                    .collect();
-                candidates.sort_by(|a, b| a.item_id.cmp(&b.item_id));
-                candidates.dedup_by(|a, b| a.item_id == b.item_id);
-                if candidates.is_empty() {
-                    return Err(("missingFurniture", &drop.item_id));
-                }
-                for index in 0..drop.quantity as usize {
-                    let roll = seeded_stage_drop(battle_id, &stage.stage_id, (usize::MAX / 2) + 1 + index);
-                    let entry = candidates[(roll % candidates.len() as u64) as usize];
-                    furniture.push(bundle(entry, 1));
-                }
-                continue;
-            }
-            let mut entries = stage.drop_entries.iter().filter(|entry| {
-                entry.item_id == drop.item_id && matches!(entry.drop_type, 2..=4)
-            });
-            let entry = entries.next().ok_or(("missingItem", drop.item_id.as_str()))?;
-            if entries.any(|other| (other.drop_type, &other.item_type) != (entry.drop_type, &entry.item_type)) {
-                return Err(("ambiguousGroup", &drop.item_id));
-            }
-            let rewards = match entry.drop_type {
-                2 => &mut normal,
-                3 => &mut unusual,
-                4 => &mut additional,
-                _ => return Err(("unsupportedGroup", &drop.item_id)),
-            };
-            rewards.push(bundle(entry, drop.quantity));
+    if pr.entries.iter().all(Option::is_none) {
+        return None;
+    }
+    // Sampling the complete distribution before projection preserves dependencies and empty outcomes.
+    let draw = StdRng::seed_from_u64(seeded_stage_drop(battle_id, &stage.stage_id, 0x44524f50))
+        .gen_range(0..w.samples);
+    let (_, items) = &w.outcomes[w.outcomes.partition_point(|(end, _)| *end <= draw)];
+    let mut result = Groups::default();
+    for &(i, n) in items {
+        if let Some(e) = pr.entries[i] {
+            add(
+                &mut result,
+                e.drop_type,
+                RewardBundle::new(&e.item_id, n, &e.item_type),
+            );
         }
-        Ok((normal, unusual, additional, furniture))
+    }
+    stats.sampled += 1;
+    Some(result)
+}
+
+fn add(groups: &mut Groups, kind: i64, b: RewardBundle) {
+    match kind {
+        2 => groups.0.push(b),
+        3 => groups.1.push(b),
+        4 | 9 => groups.2.push(b),
+        7 => groups.3.push(b),
+        _ => {}
     }
 }
 
-fn bundle(entry: &StageDropEntry, count: i64) -> RewardBundle {
-    RewardBundle::new(entry.item_id.clone(), count, entry.item_type.clone())
+struct Projection<'a> {
+    entries: Vec<Option<&'a StageDropEntry>>,
+    missing: BTreeSet<String>,
+    fixed: BTreeSet<String>,
+}
+
+impl<'a> Projection<'a> {
+    fn histogram(&self, w: &Window) -> (usize, u64) {
+        let mut entries = BTreeMap::<Vec<(usize, i64)>, u64>::new();
+        let mut previous = 0;
+        for (until, picks) in &w.outcomes {
+            let key = picks
+                .iter()
+                .filter(|(i, _)| self.entries[*i].is_some())
+                .copied()
+                .collect();
+            *entries.entry(key).or_default() += until - previous;
+            previous = *until;
+        }
+        (entries.len(), entries.values().sum())
+    }
+
+    fn new(catalog: &DropPatterns, stage: &'a StandardBattleStage, w: &Window) -> Self {
+        let edition = w
+            .zone
+            .split_once("_zone")
+            .map(|(id, _)| id)
+            .unwrap_or(&w.zone);
+        let is_fixed = |id: &str| {
+            [edition, w.zone.as_str()].into_iter().any(|e| {
+                catalog
+                    .fixed_count(e, &stage.stage_id, super::COMPLETE_STATE, false, id)
+                    .is_some()
+            })
+        };
+        let mut fixed = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        let entries = w
+            .items
+            .iter()
+            .map(|id| {
+                if is_fixed(id) {
+                    fixed.insert(id.clone());
+                    return None;
+                }
+                let mut matches = stage.drop_entries.iter().filter(|e| {
+                    matches!(e.drop_type, 2 | 3 | 4 | 7 | 9)
+                        && if id == "furni" {
+                            e.drop_type == 7 && e.item_type == "FURN"
+                        } else {
+                            e.item_id == *id
+                        }
+                });
+                let result = matches.next().filter(|e| {
+                    matches.all(|other| {
+                        (&e.item_id, &e.item_type, e.drop_type)
+                            == (&other.item_id, &other.item_type, other.drop_type)
+                    })
+                });
+                if result.is_none() {
+                    missing.insert(id.clone());
+                }
+                result
+            })
+            .collect::<Vec<_>>();
+        for e in &stage.drop_entries {
+            if is_fixed(&e.item_id) {
+                fixed.insert(e.item_id.clone());
+                continue;
+            }
+            if !entries
+                .iter()
+                .flatten()
+                .any(|mapped| mapped.item_id == e.item_id && mapped.drop_type == e.drop_type)
+            {
+                missing.insert(e.item_id.clone());
+            }
+        }
+        Self {
+            entries,
+            missing,
+            fixed,
+        }
+    }
+}
+
+pub(super) fn native_roll(
+    groups: &dtnext_rules_core::stage::NativeDropGroups,
+    stage: &str,
+    battle_id: &str,
+) -> RuleResult<Option<Groups>> {
+    use dtnext_rules_core::stage::NativeDropGroups;
+    let rows = match groups {
+        NativeDropGroups::Absent => return Ok(None),
+        NativeDropGroups::Malformed => {
+            return Err(RuleError::internal(format!(
+                "原包关卡掉落权重组无效：{stage}"
+            )));
+        }
+        NativeDropGroups::Weighted(rows) => rows,
+    };
+    let mut result = Groups::default();
+    let mut rng = StdRng::seed_from_u64(seeded_stage_drop(battle_id, stage, 0x4e415449));
+    for row in rows {
+        let total = row.last().or_internal("原包掉落权重组为空")?.0;
+        let draw = rng.gen_range(0..total);
+        let (_, kind, bundle) = &row[row.partition_point(|(end, _, _)| *end <= draw)];
+        if let Some(b) = bundle {
+            add(&mut result, *kind, b.clone());
+        }
+    }
+    Ok(Some(result))
+}
+
+pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &str) -> bool {
+    if rank != super::COMPLETE_STATE {
+        return false;
+    }
+    let Some(stage) = super::resolve_stage_at(pkg, stage_id, now) else {
+        return false;
+    };
+    let Ok(p) = load() else { return false };
+    let Ok(w) = sample_window(p, pkg, &stage, now) else {
+        return false;
+    };
+    Projection::new(p, &stage, w)
+        .entries
+        .into_iter()
+        .flatten()
+        .any(|e| e.item_id == item)
+}
+
+pub(crate) fn draw_mode<'a>(
+    choices: &'a [(u64, Option<String>, i64)],
+    rng: &mut impl Rng,
+) -> Option<(&'a str, i64)> {
+    let mut draw = rng.gen_range(0..choices.iter().map(|(n, _, _)| n).sum::<u64>());
+    for (weight, item, qty) in choices {
+        if draw < *weight {
+            return item.as_deref().map(|id| (id, *qty));
+        }
+        draw -= *weight;
+    }
+    None
+}
+
+pub(crate) fn mode_bundle(
+    pkg: &Package,
+    mode: &str,
+    key: &str,
+    seed: u64,
+) -> Option<&'static [(String, i64)]> {
+    let choices = dtnext_rules_core::drop_catalog::bundle_pool(pkg, mode, key)?;
+    let mut draw =
+        StdRng::seed_from_u64(seed).gen_range(0..choices.iter().map(|(n, _)| n).sum::<u64>());
+    for (n, items) in choices {
+        if draw < *n {
+            return Some(items);
+        }
+        draw -= *n;
+    }
+    None
 }

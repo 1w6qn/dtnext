@@ -1,5 +1,4 @@
-//! PRTS 国服《探索者的银凇止境/深入调查》（2026-12）给出固定路线与变化方向。
-//! 未公布的权重按战斗翻倍、紧急三倍估算，跨层关卡按四分之一估算。
+//! Custom Sami investigation layouts, kept separate from the selected package's stage list.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -10,26 +9,46 @@ enum Slot {
     Any,
 }
 
-fn route(id: u8, floor: i64) -> Option<&'static [Slot]> {
-    use Slot::{Combat, Event, Fixed as F};
-    Some(match (id, floor) {
-        (4, 1) => &[F(BATTLE_NORMAL), F(REST), F(BATTLE_SHOP)],
-        (4, 2) => &[F(BATTLE_NORMAL), F(PORTAL), F(WISH)],
-        (4, 3 | 5) => &[F(BATTLE_NORMAL), F(PORTAL), F(PORTAL), F(BATTLE_BOSS)],
-        (4, 4) => &[F(BATTLE_NORMAL), F(BATTLE_SHOP), F(PORTAL), F(WISH)],
-        (6, 1 | 3) => &[F(REST), F(REST), F(BATTLE_SHOP)],
-        (6, 2 | 4) => &[F(BATTLE_NORMAL); 3],
-        (6, 5) => &[F(BATTLE_SHOP), F(REST), F(BATTLE_BOSS)],
-        (13, 1) => &[F(BATTLE_NORMAL), F(REST), F(WISH)],
-        (13, 2) => &[Combat, Event, F(WISH)],
-        (13, 3) => &[Combat, Event, Event, F(BATTLE_SHOP)],
-        (13, 4) => &[Combat, Event, Event, F(WISH)],
-        _ => return None,
-    })
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Routes {
+    scope: String,
+    routes: std::collections::BTreeMap<u8, std::collections::BTreeMap<i64, Vec<Slot>>>,
+    combat_multiplier: i64,
+    elite_multiplier: i64,
+    other_floor_percent: u8,
 }
 
-fn columns(id: u8, floor: i64, seed: u64, rules: &FloorConfig) -> Vec<(Slot, usize)> {
-    if let Some(route) = route(id, floor) {
+impl<'de> serde::Deserialize<'de> for Slot {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Input { Fixed(i64), Draw(String) }
+        match <Input as serde::Deserialize>::deserialize(d)? {
+            Input::Fixed(k) if k > 0 => Ok(Slot::Fixed(k)),
+            Input::Draw(s) if s == "combat" => Ok(Slot::Combat),
+            Input::Draw(s) if s == "event" => Ok(Slot::Event),
+            _ => Err(serde::de::Error::custom("invalid investigation slot")),
+        }
+    }
+}
+
+fn routes() -> Option<&'static Routes> {
+    static DATA: std::sync::LazyLock<Option<Routes>> = std::sync::LazyLock::new(|| {
+        let r: Routes = serde::Deserialize::deserialize(crate::rlv2::catalog::table("samiInvestigationMap")).ok()?;
+        (r.scope == "explicit-custom-layouts" && (1..=10000).contains(&r.combat_multiplier)
+            && (1..=10000).contains(&r.elite_multiplier) && r.other_floor_percent <= 100
+            && r.routes.values().flat_map(|floors| floors.values()).all(|l| !l.is_empty())).then_some(r)
+    });
+    DATA.as_ref()
+}
+
+pub(super) fn validate_catalog() -> RuleResult {
+    RuleError::internal_if(routes().is_none(), "萨米自定义调查路线配置无效")
+}
+
+fn columns(routes: &Routes, id: u8, floor: i64, seed: u64, rules: &FloorConfig) -> Vec<(Slot, usize)> {
+    if let Some(route) = routes.routes.get(&id).and_then(|by_floor| by_floor.get(&floor)) {
         return route.iter().map(|&slot| (slot, 1)).collect();
     }
     let mut heights = match floor {
@@ -74,7 +93,7 @@ fn columns(id: u8, floor: i64, seed: u64, rules: &FloorConfig) -> Vec<(Slot, usi
     columns
 }
 
-fn draw(slot: Slot, id: u8, floor: i64, rng: &mut Rng, rules: &FloorConfig) -> i64 {
+fn draw(routes: &Routes, slot: Slot, id: u8, floor: i64, rng: &mut Rng, rules: &FloorConfig) -> i64 {
     if let Slot::Fixed(ty) = slot {
         return ty;
     }
@@ -89,9 +108,9 @@ fn draw(slot: Slot, id: u8, floor: i64, rng: &mut Rng, rules: &FloorConfig) -> i
             continue;
         }
         if id == 2 && combat {
-            weight *= 2;
+            weight *= routes.combat_multiplier;
         } else if matches!(id, 5 | 9) && ty == BATTLE_ELITE {
-            weight *= 3;
+            weight *= routes.elite_multiplier;
         }
         weights.push((ty, weight));
     }
@@ -110,14 +129,15 @@ pub(in crate::rlv2) fn generate_investigation(
     let default = FloorConfig::default();
     let rules = config.and_then(|c| c.floor(floor)).unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|investigation|{id}|{floor}"));
-    let layout = columns(id, floor, seed, rules);
+    let routes = routes().or_internal("萨米自定义调查路线配置无效")?;
+    let layout = columns(routes, id, floor, seed, rules);
     let heights = layout.iter().map(|&(_, height)| height).collect();
     let mut grid = Grid::new(seed, floor, heights);
     for (x, &(slot, height)) in layout.iter().enumerate() {
         for y in 0..height {
             let key = format!("investigation|{x}|{y}");
             let mut rng = Rng::new(seed, &key);
-            let ty = draw(slot, id, floor, &mut rng, rules);
+            let ty = draw(routes, slot, id, floor, &mut rng, rules);
             grid.set_type(x, y, ty);
             if ty == BATTLE_SHOP {
                 assign_shop_stage(&mut grid, detail, "rogue_3", floor, x, y);
@@ -125,7 +145,7 @@ pub(in crate::rlv2) fn generate_investigation(
                 // 护卫者仍计作普通节点，只有关卡和熟练度使用首领规则。
                 grid.set_stage(x, y, format!("ro3_b_{}", 1 + rng.below(3)));
             } else if matches!(ty, BATTLE_NORMAL | BATTLE_ELITE) {
-                let source = if id == 8 && rng.chance(0.25) {
+                let source = if id == 8 && rng.chance(percent(routes.other_floor_percent)) {
                     (floor + rng.below(4) as i64) % 5 + 1
                 } else {
                     floor

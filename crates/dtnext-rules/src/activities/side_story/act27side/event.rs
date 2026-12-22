@@ -2,7 +2,7 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
 use crate::activities::shared::sidestory::{self, Archive};
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
+use dtnext_rules_core::stage::StandardBattleStage;
 
 pub(crate) use super::content::edition;
 use super::{content, ORIGINAL, RERUN, TYPE};
@@ -75,30 +75,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at: started, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, _, coin)) = drops.edition_currency(
+    let Some((_, edition, coin)) = drops.edition_currency(
         &stage.stage_id, "act27side_", CURRENCIES,
         || edition(package, started, false),
     ) else { return };
-    if rank != COMPLETE_STATE {
-        return;
-    }
-    // 关卡表只登记档位，数量按两期 PRTS 货单。剧情、教学和突袭无活动币。
-    let main = matches!(
-        suffix,
-        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
-    );
-    if main {
-        drops.normal.push(RewardBundle::new(coin, stage.ap_cost, "ACTIVITY_ITEM"));
-    }
-    let count = match suffix {
-        "01" | "02" | "03" | "ex01" | "ex02" => 40,
-        "04" | "05" => 50,
-        "06" | "07" | "08" | "sp01" | "ex03" | "ex04" | "ex05" | "ex06" => 60,
-        "sp02" | "ex07" | "ex08" | "s01" | "s02" => 80,
-        "sp03" | "s03" | "s04" | "s05" | "mo01" => 100,
-        _ => return,
-    };
-    drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
 }
 
 pub(crate) fn record_campaign(

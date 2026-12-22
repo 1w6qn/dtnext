@@ -13,8 +13,6 @@ const INTRO_GUIDE: &[&str] = &["dnExt", "arkhub", "guideFlags", "capture_catch_g
 const OK: u32 = 100;
 const GOLD_ID: i64 = 5001;
 const SCAN_REWARD: i64 = 15;
-const SETTLEMENT_DROP_ITEMS: [i64; 4] = [5004, 5005, 5014, 5015];
-const SETTLEMENT_DROP_ONE_IN: usize = 5;
 const CAPTURE_STANDARD: u32 = 1;
 const CAPTURE_PHEROMONE: u32 = 2;
 const MAX_ENCOUNTER: usize = 10;
@@ -407,6 +405,7 @@ pub fn apply_exchange(
 }
 
 pub(super) struct Content<'a> {
+    package: &'a Package,
     activity: Record<'a>,
     module: Record<'a>,
     items: Record<'a>,
@@ -419,7 +418,7 @@ impl<'a> Content<'a> {
             let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
             let activity = super::configuration(package)?;
             Some(Self {
-                activity,
+                package, activity,
                 module: activity.table("ModuleData")?.table("ArkdexModule")?,
                 items: root.table("ArkhubData")?,
             })
@@ -444,7 +443,7 @@ impl<'a> Content<'a> {
         &self,
         dex: &mut Dex,
         coin: i64,
-        drop_seed: Option<u64>,
+        mode: &str, drop_seed: Option<u64>,
     ) -> RuleResult<(Vec<Value>, Vec<Value>)> {
         if coin == 0 {
             return Ok((Vec::new(), Vec::new()));
@@ -454,34 +453,24 @@ impl<'a> Content<'a> {
             .checked_add(coin).or_internal("ArkDex coin overflow")?;
         let mut rewards = vec![json!({"id": GOLD_ID, "count": coin})];
         let mut changes = Vec::new();
-        if let Some((id, count)) = drop_seed.and_then(|seed| self.roll_settlement_item(dex, seed)) {
+        if let Some((id, count, gained)) = drop_seed.and_then(|seed| self.roll_settlement_item(dex, mode, seed)) {
             dex.items.insert(id, count);
-            rewards.push(json!({"id": id, "count": 1}));
+            rewards.push(json!({"id": id, "count": gained}));
             changes.push(json!({"itemId": id, "count": count}));
         }
         Ok((rewards, changes))
     }
 
-    fn roll_settlement_item(&self, dex: &Dex, seed: u64) -> Option<(i64, i64)> {
-        let mut rng = SeededRng::new(seed);
-        if random_index(&mut rng, SETTLEMENT_DROP_ONE_IN) != 0 {
-            return None;
-        }
-        // 国服奖池待取证。本地池使用活动内容包中的常规诱引剂和信息素。
-        let candidates = SETTLEMENT_DROP_ITEMS
-            .into_iter()
-            .filter_map(|id| {
-                let item = self
-                    .item(id)
-                    .filter(|item| item.i64("ItemType") == Some(3))?;
-                let limit = item.i64("StackLimit")?;
-                let count = dex.items.get(&id).copied().unwrap_or_default();
-                (count < limit).then(|| (id, count + 1))
-            })
-            .collect::<Vec<_>>();
-        candidates
-            .get(random_index(&mut rng, candidates.len()))
-            .copied()
+    fn roll_settlement_item(&self, dex: &Dex, mode: &str, seed: u64) -> Option<(i64,i64,i64)> {
+        use rand::{rngs::StdRng, SeedableRng};
+        let choices=crate::battle::drop_patterns::mode_pool(self.package, mode, super::ACTIVITY_ID)?;
+        // No weighting over items left in the bag: a full stack never transfers its chance to others.
+        let (item,qty)=crate::battle::drop_patterns::draw_mode(choices,&mut StdRng::seed_from_u64(seed))?;
+        let id=item.parse::<i64>().ok()?;
+        let spec=self.item(id).filter(|r| r.i64("ItemType")==Some(3))?;
+        let old=dex.items.get(&id).copied().unwrap_or_default();
+        let count=old.checked_add(qty)?.min(spec.i64("StackLimit")?);
+        (count>old).then_some((id,count,count-old))
     }
 
     fn grant_configured_reward(
@@ -1119,7 +1108,7 @@ fn end_capture(
         .map(|creature| player_seed(uid, creature.unique_id ^ u64::from_le_bytes(*b"capture!")));
     let consume_lure = encounter.uses_lure && success;
     let (rewards, item_changes) =
-        content.grant_settlement_rewards(dex, if success { SCAN_REWARD } else { 0 }, drop_seed)?;
+        content.grant_settlement_rewards(dex, if success { SCAN_REWARD } else { 0 }, "arkdex.scanBonus", drop_seed)?;
     let mut removed_lure = None;
     if consume_lure {
         if let Some(lure) = &mut dex.active_lure {

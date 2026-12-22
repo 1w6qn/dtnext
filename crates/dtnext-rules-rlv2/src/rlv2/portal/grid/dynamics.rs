@@ -7,13 +7,20 @@ const CAMP_STAGES: &[&str] = &["ro6_t_10", "ro6_t_11"];
 
 type Bandits = BTreeMap<String, String>;
 
-pub(super) fn view_radius(state: &mut PlayerState, pkg: &Package, current: &Value) -> usize {
-    let unlocked = crate::rlv2::development::run_unlocked(state);
-    if crate::rlv2::development::difficulty_active(pkg, current, unlocked.as_ref(), crate::rlv2::development::SPLIT) {
-        2
-    } else {
-        1
-    }
+pub(super) fn view_radius(state: &mut PlayerState, pkg: &Package, current: &Value, visiting: bool) -> RuleResult<usize> {
+    // The package states that this growth node expands sight; its radii are
+    // explicit local rules. Initial visibility and entering a viewpoint differ.
+    let frozen = crate::rlv2::development::run_unlocked(state);
+    let expanded = crate::rlv2::development::effects::linked(pkg,THEME,frozen.as_ref(),&current["game"],
+        crate::rlv2::development::effects::Effect::ExpandedViewpoint,None)>0;
+    let local=crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current);
+    let count=|phase:&str,key:&str| local.amount(phase,key)
+        .filter(|v|v.is_finite() && v.fract()==0.0 && *v>=0.0 && *v<=u16::MAX as f64)
+        .map(|v|v as usize).ok_or_else(||RuleError::bad_request(format!("缺少黑流羽瞰点参数：{key}")));
+    let mut radius=count("map","viewpoint_radius")?;
+    if expanded {radius+=count("map","expanded_viewpoint_bonus")?;}
+    if visiting {radius+=count("enterViewpoint","viewpoint_radius_bonus")?;}
+    Ok(radius)
 }
 
 pub(super) fn nearby<'a>(
@@ -180,8 +187,8 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     let eligible = undead
         || (1001..=1004).contains(&zone)
             && crate::rlv2::blackstream_difficulty::DifficultyEffects::for_run(pkg, current)
-                .resident_camps;
-    let radius = view_radius(state, pkg, current);
+                .resident_camps();
+    let radius = view_radius(state, pkg, current,false)?;
     let run_start = current["game"]["start"].as_i64()
         .unwrap_or(0);
     let mut rng = SeededRng::new(seed(now, THEME, &format!("grid|spawn|{run_start}|{zone}")));

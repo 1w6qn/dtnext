@@ -3,6 +3,7 @@ pub mod gallery;
 pub mod backflow;
 pub mod calendar;
 pub mod character;
+pub mod drop_catalog;
 pub mod equipment;
 pub mod ext;
 pub mod favor;

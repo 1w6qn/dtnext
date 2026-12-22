@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use common::increment;
@@ -227,7 +228,7 @@ pub(in crate::rlv2) fn check_entry(
 ) -> RuleResult {
     let mut outer = state.get(OUTER).unwrap_or_else(|| json!({}));
     sync_collect(pkg, &mut outer, detail, now);
-    super::super::caerula_archive::project(state, detail, &mut outer, now);
+    super::super::caerula_archive::project(state, pkg, detail, &mut outer, now);
     if mode == "NORMAL"
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
     {
@@ -247,12 +248,11 @@ pub(in crate::rlv2) fn snapshot(state: &mut PlayerState, unlocked: Option<&Value
 }
 
 pub(in crate::rlv2) fn run_development(state: &mut PlayerState) -> Option<Value> {
-    crate::ext::ext_get(state, DEVELOPMENT)
-        .or_else(|| state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]))
+    development::run_nodes(state, THEME)
 }
 
 pub(in crate::rlv2) fn display(pkg: &Package, unlocked: Option<&Value>, id: &str) -> i64 {
-    development::theme_display_values(pkg, THEME, unlocked, id).sum()
+    development::theme_display_total(pkg, THEME, unlocked, id)
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, outer: &Value) -> i64 {
@@ -261,16 +261,16 @@ pub(crate) fn sample_efficiency(pkg: &Package, outer: &Value) -> i64 {
 
 pub(in crate::rlv2) fn perfect_battle_shield(
     state: &mut PlayerState,
+    pkg: &Package,
     property: &mut Value,
     earn: &mut Value,
     hp: i64,
 ) {
     let unlocked = run_development(state);
-    if (hp > 10 && buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_25"))
-        || (hp > 8 && buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_27"))
-    {
-        increment(&mut property["shield"], 1);
-        increment(&mut earn["shield"], 1);
+    let shield = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::PerfectShield, Some(hp));
+    if shield > 0 {
+        increment(&mut property["shield"], shield);
+        increment(&mut earn["shield"], shield);
     }
 }
 
@@ -375,7 +375,7 @@ pub(crate) fn settle(
     let commissions = crate::ext::ext_get_i64(state, &["rlv2", "run", "nodeMissions"]).unwrap_or(0);
     add_progress(state, "nodeMissions", commissions)?;
     sync_collect(pkg, outer, &detail, now);
-    super::super::caerula_archive::project(state, &detail, outer, now);
+    super::super::caerula_archive::project(state, pkg, &detail, outer, now);
     Ok(new_collectibles)
 }
 

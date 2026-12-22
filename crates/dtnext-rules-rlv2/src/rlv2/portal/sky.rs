@@ -477,60 +477,6 @@ pub(in crate::rlv2) fn scene(state: &mut PlayerState, zone: i64, index: &str) ->
     zone_meta(state, zone)?.get("scenes")?.get(index)?.as_str().map(str::to_owned)
 }
 
-pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (stem, branch) = scene.strip_prefix("scene_ro5_")?.rsplit_once('_')?;
-    let options: &[u8] = match (stem, branch) {
-        ("lokk12" | "lokk13" | "lokk14", "enter") => &[1, 3, 4, 6],
-        ("lokk23" | "lokk24" | "lokk34", "enter") => &[2, 3, 4, 6],
-        ("lokk12" | "lokk13" | "lokk14", "1") => &[2],
-        ("lokk23" | "lokk24" | "lokk34", "1") => &[1],
-        ("lokk12" | "lokk13" | "lokk14" | "lokk23" | "lokk24" | "lokk34", "3") => &[5],
-        ("lokksp", "enter") => &[1, 2, 3],
-        ("marketsp", "enter") => &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20],
-        ("marketsp", "2" | "3" | "4" | "5" | "6") => &[13],
-        ("market", "1" | "3" | "4" | "5" | "6" | "7") => &[8, 9, 10, 11, 12, 13, 14],
-        ("sacrifice1", "enter") => &[1, 5],
-        ("ent1", "enter") => &[1, 6],
-        ("ent1", "1") => &[2],
-        ("ent1", "2") => &[3],
-        ("ent1", "3") => &[4],
-        ("ent1", "4") => &[5],
-        ("ent1", "5") => &[8],
-        ("ent2", "enter") => &[1, 2, 3],
-        ("ent3", "enter") => &[1, 2],
-        ("ent3", "2") => &[3, 4, 5],
-        ("ent3", "3") => &[6],
-        ("ent3", "6") => &[10],
-        ("heaven1", "enter") => &[1, 2, 4, 5, 7],
-        ("heaven1", "2") => &[3, 6],
-        ("heaven4", "enter") => &[1],
-        ("heaven4", "1") => &[2, 3, 4, 5, 6, 12, 13],
-        ("heaven5", "enter") => &[1, 2],
-        ("heaven5", "2") => &[3, 5, 6, 9],
-        ("heaven5", "3") => &[4],
-        ("heaven5", "5") => &[7],
-        ("heaven5", "7") => &[8],
-        ("heaven7", "enter") => &[1, 2, 4, 5],
-        ("heaven7", "2") => &[3, 4],
-        ("heaven8", "enter") => &[1, 2],
-        ("heaven8", "1") => &[3, 4, 5],
-        ("heaven11", "enter") => &[1, 5, 6],
-        ("heaven11", "1") => &[2, 3, 4],
-        ("double4b", "enter") => &[1, 2],
-        ("double6b", "enter") => &[1, 2],
-        ("double6b", "1") => &[3, 4],
-        ("double6b", "4") => &[5, 9],
-        ("trash0" | "trash1" | "trash2" | "trash3" | "trash4" | "trash5", "enter") => &[1, 2],
-        ("lokk12" | "lokk13" | "lokk14" | "lokk23" | "lokk24" | "lokk34", "2")
-        | ("lokksp", "1" | "2")
-        | ("trash0" | "trash1" | "trash2" | "trash3" | "trash4" | "trash5", "1" | "2")
-        | ("marketsp", "1")
-        | ("market", "2" | "8" | "9" | "10" | "11" | "12" | "13")
-        | ("sacrifice1", "1" | "5") => return Some(vec!["choice_leave".into()]),
-        _ => return None,
-    };
-    Some(options.iter().map(|option| format!("choice_ro5_{stem}_{option}")).collect())
-}
 
 pub(in crate::rlv2) fn choice_condition(
     current: &Value,

@@ -47,11 +47,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((_, _, coin)) = drops.edition_currency(
+    let Some((_, edition, coin)) = drops.edition_currency(
         &stage.stage_id, "act21side_", CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
-    drops.authored_currency(package, &stage.stage_id, rank, coin);
+    drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
 }
 
 pub(crate) fn favor_gain(

@@ -2,9 +2,9 @@ use crate::rlv2::content::RogueTables;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::{
     fnv1a, pick_stage, pick_weighted, stage_pool, weighted_stage, FloorConfig, Rng, RunMapConfig,
-    BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID, EMPTY_GLADE,
-    EXPEDITION, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, SACRIFICE,
-    SECRET_SHOP, SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
+    BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMPTY_GLADE,
+    EXPEDITION, PORTAL, RAIN_VIEW, RESIDENT,
+    SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH,
 };
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::prelude::*;
@@ -25,7 +25,8 @@ pub enum Rogue6Route {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Rogue6FloorOptions {
-    pub mode_grade: i64,
+    pub blur_exit: bool,
+    pub resident_camps: bool,
     pub portal_unlocked: bool,
     pub scout_unlocked: bool,
     pub route: Rogue6Route,
@@ -88,29 +89,31 @@ impl Rogue6Floor {
 
 /// 坐标使用客户端节点 ID 编码（x * 100 + y）。
 pub struct Rogue6Construction {
-    pub id: &'static str,
-    pub source_id: &'static str,
+    pub id: String,
     pub grid_shape: (usize, usize),
     pub start: u16,
-    pub terminals: &'static [u16],
+    pub terminals: Vec<u16>,
     pub terminal_type: i64,
-    pub fixed: &'static [(u16, i64)],
-    pub slots: &'static [u16],
-    pub edges: &'static [(u16, u16)],
+    pub fixed: Vec<(u16, i64)>,
+    pub slots: Vec<u16>,
+    pub edges: Vec<(u16, u16)>,
     pub action: Option<i64>,
-    pub portal_families: &'static [u8],
+    pub portal_families: Vec<u8>,
 }
 
 struct SunsetConstruction {
     story: u16,
-    slots: &'static [u16],
-    edges: &'static [(u16, u16)],
+    slots: Vec<u16>,
+    edges: Vec<(u16, u16)>,
 }
 
 pub fn rogue6_portal_templates(family: u8) -> impl Iterator<Item = &'static Rogue6Construction> {
-    data::PORTALS
-        .iter()
+    data::rules().into_iter().flat_map(|data| &data.portals)
         .filter(move |template| template.portal_families.contains(&family))
+}
+
+pub(super) fn validate_catalog() -> RuleResult {
+    RuleError::internal_if(data::rules().is_none(), "黑流树海自定义地图配置无效")
 }
 
 pub fn generate_rogue6_floor(
@@ -142,29 +145,19 @@ pub fn generate_rogue6_floor(
     } else {
         ix + 1
     };
+    let data = data::rules().or_internal("黑流树海自定义地图配置无效")?;
+    detail.dict_record("Zones", &format!("zone_{zone_id}")).or_bad_request("当前原包缺少黑流区域")?;
     let template = if zone_id == 7 {
-        &data::BLINDNESS
+        &data.blindness
     } else {
-        let pool = data::FLOORS[ix];
+        let pool = &data.floors[ix];
         &pool[Rng::new(seed, "construction").below(pool.len())]
     };
     build_floor(&detail, ix, zone_id, seed, rules, options, template)
 }
 
-pub(super) const ROGUE6_F1_NEAR: &[i64] = &[
-    BATTLE_NORMAL,
-    BATTLE_ELITE,
-    INCIDENT,
-    WISH,
-    BATTLE_SHOP,
-    SHOP,
-    SECRET_SHOP,
-    EMPTY_GLADE,
-];
-pub(super) const ROGUE6_F1_FAR: &[i64] = &[INCIDENT, WISH];
-
 pub(super) fn rogue6_types(floor: i64) -> &'static [(i64, usize, usize)] {
-    data::DISTANCES[(floor - 1) as usize]
+    data::rules().and_then(|d| d.distances.get((floor - 1) as usize)).map(Vec::as_slice).unwrap_or_default()
 }
 
 pub(crate) fn position(node: u16) -> (usize, usize) {
@@ -191,7 +184,7 @@ fn adjacency(slots: &[u16], edges: &[(u16, u16)]) -> BTreeMap<u16, Vec<u16>> {
 
 impl Layout {
     fn new(template: &Rogue6Construction) -> Self {
-        let adjacent = adjacency(template.slots, template.edges);
+        let adjacent = adjacency(&template.slots, &template.edges);
         let mut distances = BTreeMap::from([(template.start, 0)]);
         let mut queue = VecDeque::from([template.start]);
         while let Some(node) = queue.pop_front() {
@@ -342,30 +335,31 @@ fn build_floor(
         })
     {
         return Err(RuleError::internal(format!(
-            "黑流树海构造 {} ({}) 坐标无效",
-            template.id, template.source_id
+            "黑流树海构造 {} 坐标无效",
+            template.id
         )));
     }
-    let initial_ap = template.action.unwrap_or([5, 6, 7, 8, 8, 5][ix]);
+    let data = data::rules().or_internal("黑流树海自定义地图配置无效")?;
+    let initial_ap = template.action.unwrap_or(data.initial_action_points[ix]);
     let mut allocation = Allocation {
         nodes: BTreeMap::from([(template.start, EMPTY_GLADE)]),
         counts: BTreeMap::new(), // 「起点」与随机林间空地分别计数。
         free: layout.distances.clone(),
         distances: if zone_id == 7 {
-            data::BLINDNESS_DISTANCES
+            &data.blindness_distances
         } else {
-            data::DISTANCES[ix]
+            &data.distances[ix]
         },
-        limits: data::COUNTS.get(ix).copied().unwrap_or_default(),
-        allow_resident: options.mode_grade >= 4 && (2..=5).contains(&floor),
+        limits: data.counts.get(ix).map(Vec::as_slice).unwrap_or_default(),
+        allow_resident: options.resident_camps,
         portal_unlocked: options.portal_unlocked,
         scout_unlocked: options.scout_unlocked,
     };
     allocation.free.remove(&template.start);
-    for &node in template.terminals {
+    for &node in &template.terminals {
         allocation.place(node, template.terminal_type);
     }
-    for &(node, kind) in template.fixed {
+    for &(node, kind) in &template.fixed {
         if (kind == PORTAL && !options.portal_unlocked)
             || (kind == EXPEDITION && !options.scout_unlocked)
         {
@@ -374,7 +368,7 @@ fn build_floor(
             allocation.place(node, kind);
         }
     }
-    for &node in template.slots {
+    for &node in &template.slots {
         if !layout.distances.contains_key(&node) && !allocation.nodes.contains_key(&node) {
             allocation.place(node, EMPTY_GLADE);
         } else if floor <= 2 && allocation.free.get(&node) == Some(&1) {
@@ -398,8 +392,8 @@ fn build_floor(
     allocation.fill(&mut Rng::new(seed, "nodes"), rules, floor == 1);
     let nodes = allocation.nodes;
 
-    // PRTS r450683：保密等级 3 起少揭示一个险路尽头；羽瞰点额外揭示曼哈顿半径 1。
-    let hidden_end = (options.mode_grade >= 3 && template.terminal_type == VISIBLE_END)
+    // Visibility and resident placement are independent flags from the active difficulty.
+    let hidden_end = (options.blur_exit && template.terminal_type == VISIBLE_END)
         .then(|| template.terminals[Rng::new(seed, "hidden-exit").below(template.terminals.len())]);
     let mut visible = BTreeSet::from([template.start]);
     visible.extend(&layout.adjacent[&template.start]);
@@ -433,7 +427,7 @@ fn build_floor(
             BATTLE_BOSS => boss.clone(),
             BATTLE_NORMAL | BATTLE_ELITE | RESIDENT => stages.pick(&mut stage_rng, kind),
             DUEL => pick_stage(&mut stage_rng, &duels),
-            BATTLE_SHOP | SHOP => Some(if floor < 4 { "ro6_t_6" } else { "ro6_t_7" }.to_owned()),
+            BATTLE_SHOP | SHOP => super::shop_stage(detail, "rogue_6", floor as i64),
             _ => None,
         };
         project_node(
@@ -519,19 +513,19 @@ fn append_sunset_island(
 ) -> RuleResult<(String, Vec<String>)> {
     let ix = floor - 3;
     let mut rng = Rng::new(seed, "sunset-island");
-    let templates = data::SUNSET[ix];
+    let data = data::rules().or_internal("黑流树海自定义余径配置无效")?;
+    let templates = &data.sunset[ix];
     let template = &templates[rng.below(templates.len())];
     // x 从主图宽度再右移一格；地图表中本地 y=0 对齐三行岛屿的第一行。
     let offset = ((main_cols + 1) * 100 + rng.below(main_rows - 2)) as u16;
-    let neighbors = adjacency(template.slots, template.edges);
-    let mut kinds = data::SUNSET_TYPES[ix].to_vec();
+    let neighbors = adjacency(&template.slots, &template.edges);
+    let mut kinds = data.sunset_types[ix].clone();
     kinds.resize(template.slots.len() - 1, EMPTY_GLADE);
-    let stages = CombatPools::new(detail, data::SUNSET_STAGE_TIERS[ix], true);
-    if stages.normal.is_empty() || stages.elite.is_empty() {
-        return Err(RuleError::internal(format!(
-            "黑流树海第 {floor} 层缺少熄日余径 DLC1 关卡"
-        )));
-    }
+    // Use only actual DLC1 stages in the selected package. Prefer the next tier;
+    // cap at the highest available tier no later than it with both battle kinds.
+    let stages = (1..=floor + 1).rev().map(|tier| CombatPools::new(detail, tier, true))
+        .find(|pool| !pool.normal.is_empty() && !pool.elite.is_empty())
+        .or_internal("黑流树海当前主题没有可用的余径 DLC1 关卡")?;
     let mut island_nodes = Vec::with_capacity(template.slots.len());
     for (local, next) in neighbors {
         let node = local + offset;
@@ -544,7 +538,7 @@ fn append_sunset_island(
         let stage = match kind {
             BATTLE_NORMAL | BATTLE_ELITE => stages.pick(&mut stage_rng, kind),
             DUEL => pick_stage(&mut stage_rng, duels),
-            BATTLE_SHOP => Some("ro6_t_7".to_owned()),
+            BATTLE_SHOP => super::shop_stage(detail, "rogue_6", super::listed::rules().shop_battles.late_from_floor),
             _ => None,
         };
         project_node(
@@ -604,20 +598,15 @@ fn boss_stage(
     // ro6_b_* 的编号不是层号；熄日的 _b 变体由生命蓝图指定。
     let stages = stage_pool(detail, "ro6_b_");
     let base = match floor {
-        3 => {
-            let pool = ["ro6_b_1", "ro6_b_2", "ro6_b_3"];
-            pool[Rng::new(seed, "boss").below(pool.len())]
+        3 => pick_stage(&mut Rng::new(seed, "boss"), &super::bosses::middle(detail, "rogue_6", false)),
+        5 | 6 => {
+            let replicate = floor == 6 && options.route == Rogue6Route::Replicate;
+            let route = if replicate { "6/replicate".to_owned() } else { floor.to_string() };
+            let variant = if replicate && options.blueprint { "b" } else { "" };
+            super::bosses::ending(detail, "rogue_6", &route, variant).and_then(|v| v.into_iter().next())
         }
-        5 => "ro6_b_4",
-        6 if options.route == Rogue6Route::Replicate && options.blueprint => "ro6_b_7_b",
-        6 if options.route == Rogue6Route::Replicate => "ro6_b_7",
-        6 => "ro6_b_6",
-        _ => {
-            return Err(RuleError::internal(format!(
-                "黑流树海第 {floor} 层不应有固定首领"
-            )));
-        }
-    };
+        _ => None,
+    }.or_bad_request("当前原包不能唯一匹配黑流树海楼层首领")?;
     if floor == 3 && options.pilgrimage {
         let upgraded = format!("{base}_dlc1");
         if stages.contains(&upgraded) {
@@ -626,6 +615,6 @@ fn boss_stage(
     }
     stages
         .into_iter()
-        .find(|stage| stage == base)
+        .find(|stage| stage == &base)
         .ok_or_else(|| RuleError::internal(format!("黑流树海缺少首领关卡：{base}")))
 }

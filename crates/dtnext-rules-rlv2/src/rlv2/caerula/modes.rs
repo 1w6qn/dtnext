@@ -212,7 +212,7 @@ pub(in crate::rlv2) fn opening_virtues(
     }
     let mut pushes = Vec::new();
     let mut player = current["player"].take();
-    for reward in virtue_relics(state, detail, current, generosity, now, "initial", pool) {
+    for reward in virtue_relics(state, pkg, detail, current, generosity, now, "initial", pool) {
         // 官服 268/270：开局启示发出的 4 件计入进度，确认模式固定藏品时不再计数。
         progress(pkg, current, &mut player, "ITEM_GET", "RELIC", 1);
         pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, current, &reward)?);
@@ -223,6 +223,7 @@ pub(in crate::rlv2) fn opening_virtues(
 
 pub(in crate::rlv2) fn virtue_relics(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     virtue: &str,
@@ -240,7 +241,7 @@ pub(in crate::rlv2) fn virtue_relics(
     if count == 0 {
         return Vec::new();
     }
-    let mut relics = super::super::caerula_archive::pool(state, detail, current, "relic");
+    let mut relics = super::super::caerula_archive::pool(state, pkg, detail, current, "relic");
     relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
     pick_pool_n(
         seed(now, THEME, &format!("virtue-relics|{event}|{virtue}")),

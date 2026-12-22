@@ -1,3 +1,4 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -245,9 +246,7 @@ pub(crate) fn settle_normal(
         }
     }
     if success {
-        let unlocked = outer.pointer("/buff/unlocked");
-        let bonus = [("rogue_5_outbuff_21", 5), ("rogue_5_outbuff_51", 15)].into_iter()
-            .filter(|(id, _)| buff_unlocked(unlocked, id)).map(|(_, amount)| amount).sum::<i64>();
+        let bonus = native_growth::run(state, pkg, THEME, Growth::EndingInvestment);
         trader::credit_bank_bonus(outer, &detail, bonus)?;
     }
     sync_modes(outer, &detail, now);
