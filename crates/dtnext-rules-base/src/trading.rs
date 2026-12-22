@@ -77,6 +77,11 @@ impl TradingConstants {
     pub fn drone_unit(&self) -> i64 {
         self.reduce_time_unit.max(1)
     }
+
+    pub fn fixed_order_payouts_fit_bar_values(&self) -> bool {
+        self.gold_rate.saturating_mul(2) >= PEPE_FIXED_GAIN
+            && self.gold_rate.saturating_mul(3) >= CLOSURE_FIXED_GAIN
+    }
 }
 
 pub fn load_trading_constants(package: &Package) -> Option<TradingConstants> {

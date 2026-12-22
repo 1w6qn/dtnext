@@ -333,7 +333,7 @@ impl Envelope {
             tried_role_free_root_premium_upper: Cell::new(false),
             long_bonus: (!free_orders
                 && !two_bar_special
-                && rate >= rules::trading::DEFAULT_GOLD_RATE)
+                && model.trading.fixed_order_payouts_fit_bar_values())
                 .then_some(0),
             weights,
             work: None,
@@ -451,7 +451,7 @@ impl Envelope {
                     bounds.trade_capacity.push((id.to_owned(), cash_capacity));
                     // 普通/违约订单按实耗赤金计价，长单至少耗四根。两根赤金的
                     // 特殊单至多支付三根的价值。低汇率下固定收益可能更高，放弃折价。
-                    let premium = if rate < rules::trading::DEFAULT_GOLD_RATE {
+                    let premium = if !model.trading.fixed_order_payouts_fit_bar_values() {
                         peak
                     } else if free_orders {
                         rate.checked_mul(2)?.max(gain - rate.checked_mul(4)?)
