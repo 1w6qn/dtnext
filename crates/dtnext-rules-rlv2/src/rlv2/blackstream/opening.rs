@@ -176,7 +176,7 @@ pub(in crate::rlv2) fn practitioner_character(pkg: &Package, id: &str) -> RuleRe
     let mut character = mercenary::character(pkg, id, 1).or_internal("实践者养成数据缺失")?;
     character["type"] = json!("MONTHLY");
     character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
+    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
     if character["evolvePhase"].as_i64() == Some(2) {
         character["upgradeLimited"] = json!(true);
         character["upgradePhase"] = json!(0);

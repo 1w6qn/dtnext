@@ -33,7 +33,7 @@ fn interview_character(pkg: &Package, id: &str) -> RuleResult<Value> {
         .or_internal("萨米访谈对象养成数据缺失")?;
     character["type"] = json!("MONTHLY");
     character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
+    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
     character["upgradeLimited"] = json!(true);
     character["upgradePhase"] = json!(0);
     for skill in character["skills"].as_array_mut().into_iter().flatten() {

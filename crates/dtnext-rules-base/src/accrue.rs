@@ -90,7 +90,7 @@ fn accrue_favor_for(
     targets: Vec<i64>,
     forward_only: bool,
 ) -> Result<usize> {
-    let cap = package.map(dtnext_rules_core::character::load_max_favor);
+    let Some(cap) = package.and_then(dtnext_rules_core::character::load_max_favor) else { return Ok(0) };
     let per_day = constants.basic_favor_per_day.max(0) as f64;
     let per_sec = (per_day / 24.0).max(1.0) / 3600.0;
     let ts_f = ts as f64;
@@ -116,7 +116,7 @@ fn accrue_favor_for(
         if gain <= 0.0 {
             continue;
         }
-        if crate::favor::add_points(player, package, inst_str, gain, cap)?.is_none() {
+        if crate::favor::add_points(player, package, inst_str, gain, Some(cap))?.is_none() {
             continue;
         }
         updated += 1;

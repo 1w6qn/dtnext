@@ -384,7 +384,7 @@ pub(crate) fn grant(
                 state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
             }).or_bad_request("请先取得信赖道具对应的干员，再领取此奖励")?;
         dtnext_rules_core::favor::add_points(
-            state, Some(package), &key, add as f64, Some(dtnext_rules_core::character::load_max_favor(package)),
+            state, Some(package), &key, add as f64, Some(dtnext_rules_core::character::load_max_favor(package).or_internal("内容包缺少信赖上限")?),
         )?;
         outcome.push(
             json!({"id":reward.id,"count":reward.count,"type":reward.item_type,"charGet":null}),

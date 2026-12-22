@@ -80,10 +80,14 @@ pub(super) struct ShardResources {
     pub(super) trading: Option<TradingConstants>,
     pub(super) clue: Option<ClueConstants>,
     pub(super) furniture: Arc<FurnitureIndex>,
-    pub(super) max_favor: i64,
+    pub(super) max_favor: Option<i64>,
 }
 
 impl ShardResources {
+    pub(super) fn max_favor(&self) -> crate::ShardResult<i64> {
+        self.max_favor.ok_or_else(|| crate::ShardError::unavailable("内容包缺少信赖上限"))
+    }
+
     pub(super) fn building_tick(&self) -> dtnext_rules::building_timeline::BuildingTickResources<'_> {
         dtnext_rules::building_timeline::BuildingTickResources {
             formulas: &self.manufact_formulas,
@@ -314,10 +318,7 @@ impl ShardResources {
                 .map(dtnext_rules::load_furniture_index)
                 .unwrap_or_default(),
         );
-        let max_favor = package
-            .as_deref()
-            .map(dtnext_rules::load_max_favor)
-            .unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
+        let max_favor = package.as_deref().and_then(dtnext_rules::load_max_favor);
         let workshop_formulas = package
             .as_deref()
             .map(dtnext_rules::load_workshop_formulas)

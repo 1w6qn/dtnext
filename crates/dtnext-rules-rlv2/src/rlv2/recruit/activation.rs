@@ -366,7 +366,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             let mut candidate =
                 build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels);
             candidate["type"] = json!("THIRD_LOW");
-            candidate["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
+            candidate["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
             candidate["mainSkillLvl"] = json!(7);
             candidate["upgradeLimited"] = json!(false);
             crate::rlv2::training_effects::project_char(state, &theme, char_id, &mut candidate);

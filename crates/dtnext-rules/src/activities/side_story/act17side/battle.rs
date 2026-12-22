@@ -84,11 +84,11 @@ impl<'a> Setup<'a> {
         if gain <= 0 {
             return Ok(());
         }
-        let cap = Some(dtnext_rules_core::character::load_max_favor(package));
+        let Some(cap) = dtnext_rules_core::character::load_max_favor(package) else { return Ok(()) };
         for inst in dtnext_rules_core::squad::squad_inst_ids(squad) {
             let inst = inst.to_string();
             let points = battle_favor(state, self.group, &inst, gain);
-            dtnext_rules_core::favor::add_points(state, Some(package), &inst, points, cap)?;
+            dtnext_rules_core::favor::add_points(state, Some(package), &inst, points, Some(cap))?;
         }
         Ok(())
     }

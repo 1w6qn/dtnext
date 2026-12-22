@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_CLASS, ITEM_TABLE};
+use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_CLASS, ITEM_TABLE, SHOP_CLIENT_TABLE};
 use serde::Deserialize;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 
@@ -107,7 +107,8 @@ pub(crate) fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FreeGiftExpiry {
     item_id: String,
-    basis: FreeGiftExpiryBasis,
+    #[serde(rename = "basis")]
+    _basis: FreeGiftExpiryBasis,
 }
 
 #[derive(Deserialize)]
@@ -116,32 +117,36 @@ enum FreeGiftExpiryBasis {
     ClaimedAtPlusItemTableDays,
 }
 
-/// Explicit local delivery policy. In the native inventory the result is
-/// still an absolute Unix-second expiry, not a purchase-window end date.
+/// 只为当期原生一次性免费改名卡使用物品表期限。库存保存领取后的绝对到期秒。
 pub(super) fn free_gift_days(
     package: &Package,
     good_id: &str,
     item_id: &str,
 ) -> RuleResult<Option<i64>> {
-    const RULES: &[u8] = include_bytes!("../../../../data/rule-data/shop-free-gp-expiry.json");
-    let policies = package.cached_projection(|| {
-        dtnext_json::from_slice::<BTreeMap<String, FreeGiftExpiry>>(
-            package.rule_data("shop-free-gp-expiry").unwrap_or(RULES),
-        ).map_err(|err| RuleError::internal(format!("本机免费礼包有效期配置无效：{err}")))
-    });
-    let values = policies.as_ref().as_ref().map_err(Clone::clone)?;
-    let rule = some_or!(values.get(good_id).filter(|rule| rule.item_id == item_id), return Ok(None));
-    match rule.basis {
-        FreeGiftExpiryBasis::ClaimedAtPlusItemTableDays => {
-            let rows = package.root_record(ITEM_TABLE, ITEM_CLASS)
-                .and_then(|table| table.list("ItemTimeLimit")).or_internal("免费礼包物品期限表未加载")?;
-            let days = rows.records()
-                .find(|row| row.str("Key") == Some(item_id))
-                .and_then(|row| row.i64("Value"))
-                .filter(|&days| days > 0).or_internal("免费礼包缺少可用的物品期限")?;
-            Ok(Some(days))
+    if let Some(bytes) = package.rule_data("shop-free-gp-expiry") {
+        let policies = package.cached_projection(|| {
+            dtnext_json::from_slice::<BTreeMap<String, FreeGiftExpiry>>(bytes)
+                .map_err(|err| RuleError::internal(format!("本机免费礼包有效期配置无效：{err}")))
+        });
+        if !policies.as_ref().as_ref().map_err(Clone::clone)?
+            .get(good_id).is_some_and(|rule| rule.item_id == item_id)
+        {
+            return Ok(None);
         }
     }
+    let native = package.record(SHOP_CLIENT_TABLE, "ShopGPDataDict", good_id);
+    if !native.is_some_and(|row| row.str("GoodId") == Some(good_id)
+        && row.str("GiftPackageId").is_some_and(|id| id.starts_with("Once_")))
+    {
+        return Ok(None);
+    }
+    let rows = package.root_record(ITEM_TABLE, ITEM_CLASS)
+        .and_then(|table| table.list("ItemTimeLimit")).or_internal("免费礼包物品期限表未加载")?;
+    let mut dates = rows.records().filter(|row| row.str("Key") == Some(item_id));
+    let days = dates.next().and_then(|row| row.i64("Value"))
+        .filter(|days| *days > 0 && dates.next().is_none())
+        .or_internal("免费礼包缺少唯一且有效的物品期限")?;
+    Ok(Some(days))
 }
 
 #[derive(Clone, Copy)]

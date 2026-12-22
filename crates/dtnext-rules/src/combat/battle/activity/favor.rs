@@ -80,7 +80,7 @@ impl Battle<'_> {
         let mainline_bp = rewards.mainline_bp.active.then_some(&rewards.mainline_bp);
         let main_buff = rewards.main_buff.as_ref();
         let stage = stage.stage_id.as_str();
-        let cap = Some(dtnext_rules_core::character::load_max_favor(package));
+        let Some(cap) = dtnext_rules_core::character::load_max_favor(package) else { return Ok(()) };
         let story = SideStory::for_stage(stage);
         let gain_override: Option<fn(&Package, &str, i64, &str, i64) -> f64> =
             if crate::act11d0::stage_belongs(stage) {
@@ -145,7 +145,7 @@ impl Battle<'_> {
                     points *= 1.0 + percent as f64 / 100.0;
                 }
             }
-            crate::progression::favor::add_points(state, Some(package), &inst, points, cap)?;
+            crate::progression::favor::add_points(state, Some(package), &inst, points, Some(cap))?;
         }
         Ok(())
     }

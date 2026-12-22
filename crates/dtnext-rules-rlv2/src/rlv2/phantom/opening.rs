@@ -251,7 +251,7 @@ fn fixed_character(pkg: &Package, id: &str, index: usize, monthly: bool) -> Rule
         .or_internal("古堡预设干员养成数据缺失")?;
     character["type"] = json!(if monthly { "MONTHLY" } else { "FREE" });
     character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
+    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
     if character["evolvePhase"] == 2 {
         for skill in character["skills"].as_array_mut().into_iter().flatten() {
             skill["specializeLevel"] = json!(3);

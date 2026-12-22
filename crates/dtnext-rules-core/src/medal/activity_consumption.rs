@@ -11,8 +11,6 @@ use super::{
 };
 
 const DATA_KEY: &str = "medal-activity-consumption-editions";
-const DEFAULT_DATA: &[u8] =
-    include_bytes!("../../../../data/rule-data/medal-activity-consumption-editions.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +42,7 @@ pub struct HistoricalPolicy {
 
 impl Targets {
     fn load(package: &Package) -> anyhow::Result<Self> {
-        let bytes = package.rule_data(DATA_KEY).unwrap_or(DEFAULT_DATA);
+        let Some(bytes) = package.rule_data(DATA_KEY) else { return Ok(Self::default()) };
         let data: HistoricalTargets = dtnext_json::from_slice(bytes)?;
         let mut original = HashMap::with_capacity(data.medals.len());
         for entry in data.medals {

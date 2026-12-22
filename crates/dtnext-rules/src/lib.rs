@@ -1,7 +1,7 @@
 pub use dtnext_rules_core::{
     calendar,
     character::{
-        char_profession, record_profession, load_max_favor, CharCostItem, DEFAULT_MAX_FAVOR,
+        char_profession, record_profession, load_max_favor, CharCostItem,
     },
     ext::{self, ext_get, ext_object_keys, ext_remove, ext_set, EXT},
     random::{RandomSource as WorkshopRng, SeededRng},

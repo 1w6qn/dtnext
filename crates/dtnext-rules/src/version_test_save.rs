@@ -143,7 +143,7 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
     }
 
     let mut roster = Vec::new();
-    let favor = load_max_favor(package);
+    let favor = load_max_favor(package).or_internal("满配模板缺少内容包信赖上限")?;
     for id in keys.into_iter().filter(|id| id.starts_with("char_")) {
         let def = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
         if def.bool("IsNotObtainable") == Some(true) {

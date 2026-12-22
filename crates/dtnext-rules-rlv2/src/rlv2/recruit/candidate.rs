@@ -539,7 +539,7 @@ pub(super) fn temporary_recruit_candidate(
         .unwrap_or(6);
     candidate["instId"] = json!(index.to_string());
     candidate["type"] = json!("FREE");
-    candidate["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
+    candidate["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg)?);
     candidate["potentialRank"] = json!(potential.saturating_sub(1));
     candidate["population"] = json!(0);
     candidate["isUpgrade"] = json!(false);

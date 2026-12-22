@@ -221,13 +221,13 @@ player_rules! { |now, player|
             comfort = outcome.comfort, "changeDiySolution") => change_diy_solution_body;
     ConfirmPrivateDormIntimacy { char_inst_id: i64 } [building OP_CONFIRM_PRIVATE_DORM_INTIMACY]
         |resources| outcome = rules::intimacy::consume_private_dorm_intimacy(
-            player.package.as_deref(), char_inst_id, resources.max_favor,
+            player.package.as_deref(), char_inst_id, resources.max_favor()?,
         ) map_err(anyhow_to_shard)
         log("player::building::social", applied = outcome.applied, char = char_inst_id,
             favor = outcome.favor, "confirmPrivateDormIntimacy") => confirm_private_dorm_intimacy_body;
     /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
     GetAssistReport {} [user OP_GET_ASSIST_REPORT]
-        |_| reports = rules::building_report::assist_report_read(now, rules::DEFAULT_MAX_FAVOR)
+        |resources| reports = rules::building_report::assist_report_read(now, resources.max_favor)
         => get_assist_report_body[reports];
 }
 
@@ -292,8 +292,9 @@ player_operation! { |uid, now|
         });
     GainIntimacy { char_inst_id: i64 } [Ordinary] =>
         commit_building_request(persist::OP_GAIN_INTIMACY, |player, resources| {
+            let maximum = resources.max_favor()?;
             let outcome = claim_favor(player, now,
-                |state, package| intimacy::consume_intimacy(state, package, char_inst_id, resources.max_favor),
+                |state, package| intimacy::consume_intimacy(state, package, char_inst_id, maximum),
                 |o| o.applied, |o| o.applied.then_some(1),
             )?;
             operation_info!("player::building::social", applied = outcome.applied, char = char_inst_id,
@@ -302,8 +303,9 @@ player_operation! { |uid, now|
         });
     GainAllIntimacy {} [Ordinary] =>
         commit_building_request(persist::OP_GAIN_ALL_INTIMACY, |player, resources| {
+            let maximum = resources.max_favor()?;
             let outcome = claim_favor(player, now,
-                |state, package| intimacy::consume_all_intimacy(state, package, resources.max_favor),
+                |state, package| intimacy::consume_all_intimacy(state, package, maximum),
                 |o| o.normal > 0 || o.assist > 0 || o.private_related > 0,
                 |o| Some(o.normal.saturating_add(o.assist).saturating_add(o.private_related)),
             )?;
@@ -315,8 +317,9 @@ player_operation! { |uid, now|
         });
     GainAssistIntimacy { char_inst_id: i64 } [Ordinary] =>
         commit_building_request(persist::OP_GAIN_ASSIST_INTIMACY, |player, resources| {
+            let maximum = resources.max_favor()?;
             let outcome = claim_favor(player, now,
-                |state, package| intimacy::consume_assist_intimacy_for(state, package, char_inst_id, resources.max_favor),
+                |state, package| intimacy::consume_assist_intimacy_for(state, package, char_inst_id, maximum),
                 |o| o.assist > 0, |o| Some(o.assist),
             )?;
             operation_info!("player::building::social", char = char_inst_id, assist = outcome.assist, "gainAssistIntimacy");

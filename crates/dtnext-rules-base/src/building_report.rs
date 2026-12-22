@@ -173,18 +173,14 @@ fn assist_report_write_favor(
     Ok(())
 }
 
-fn assist_report_clamp_favor(value: i64, max_favor: i64) -> i64 {
-    if max_favor > 0 {
-        value.min(max_favor)
-    } else {
-        value
-    }
+fn assist_report_clamp_favor(value: i64, max_favor: Option<i64>) -> i64 {
+    max_favor.map_or(value, |cap| value.min(cap))
 }
 
 fn assist_report_favor_row(
     id: i64,
     entry: &Value,
-    max_favor: i64,
+    max_favor: Option<i64>,
 ) -> Option<Value> {
     let id = i32::try_from(id).ok().filter(|id| *id > 0)?;
     let before = entry.get("before")?.as_f64()?;
@@ -205,7 +201,7 @@ fn assist_report_favor_row(
 /// 单条完整记录才有无歧义的显示，缺失/多条无法复原名单顺序，保留原桶不改。
 fn assist_report_closed_favor(
     bucket: &Value,
-    max_favor: i64,
+    max_favor: Option<i64>,
 ) -> Vec<Value> {
     let favor = some_or!(bucket["favor"].as_object(), return Vec::new());
     match bucket.get("favorRoster") {
@@ -229,7 +225,7 @@ fn assist_report_closed_favor(
     }
 }
 
-pub fn assist_report_read(state: &mut PlayerState, now: i64, max_favor: i64) -> RuleResult<Vec<Value>> {
+pub fn assist_report_read(state: &mut PlayerState, now: i64, max_favor: Option<i64>) -> RuleResult<Vec<Value>> {
     let boundary = assist_report_advance(state, now, None)?;
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in 0..ASSIST_REPORT_DAY_SPAN {

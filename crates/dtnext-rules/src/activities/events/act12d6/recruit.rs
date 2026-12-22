@@ -197,11 +197,15 @@ impl<'a> Rules<'a> {
             Some(source) => number(&source["potentialRank"]),
             None => max_potential_rank(&operator.data)?,
         };
+        let favor = match source {
+            Some(source) => number(&source["favorPoint"]),
+            None => dtnext_rules_core::character::load_max_favor(self.package)?,
+        };
         Some(json!({
             "charId":operator.id,"evolvePhase":phase,"level":level,
             "exp":use_owned_level.map_or(0, |source| number(&source["exp"])),
             "potentialRank":potential,
-            "favorPoint":source.map_or_else(|| dtnext_rules_core::character::load_max_favor(self.package), |source| number(&source["favorPoint"])),
+            "favorPoint":favor,
             "mainSkillLvl":source.map_or(skill_level, |source| number(&source["mainSkillLvl"]).clamp(1, skill_level)),
             "gainTime":source.and_then(|source| source["gainTime"].as_i64()).unwrap_or(self.now),
             "currentTmpl":value("currentTmpl"),"tmpl":value("tmpl"),"skills":skills,

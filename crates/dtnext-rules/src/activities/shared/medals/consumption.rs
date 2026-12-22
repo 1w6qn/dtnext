@@ -1,6 +1,6 @@
 //! 活动消费按商店记账。首开与复刻各自累计，跨期达成取较高值。
 
-use dtnext_rules_core::activity::{act13d5, act38side, act44side, act46side};
+use dtnext_rules_core::activity::{act9d0, act13d5, act38side, act44side, act46side};
 use dtnext_rules_core::medal::{
     activity_template_shop, counter_key, counter_value, param_num, Derived,
 };
@@ -23,7 +23,9 @@ pub(super) fn evaluate(
             target = 4_000;
         }
     }
-    if activity.is_empty() || target <= 0 {
+    if activity.is_empty() || target <= 0
+        || (act9d0::token(pkg, activity).is_some() && !act9d0::rewarding(pkg, activity, now))
+    {
         return None;
     }
 

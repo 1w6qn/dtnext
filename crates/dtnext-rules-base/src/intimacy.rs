@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
-pub use dtnext_rules_core::character::{load_max_favor, DEFAULT_MAX_FAVOR};
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use crate::ext::{ext_get_i64, ext_set_i64};
 

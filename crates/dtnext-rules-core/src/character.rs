@@ -32,9 +32,6 @@ pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
         .filter(|n| *n >= 0)
 }
 
-/// 信赖上限缺省值（官方 `FavorTable.maxFavor`）。
-pub const DEFAULT_MAX_FAVOR: i64 = 25570;
-
 pub fn profession_from_mask(package: &Package, value: i64) -> Option<&str> {
     if !u64::try_from(value).ok()?.is_power_of_two() {
         return None;
@@ -53,11 +50,8 @@ pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     record_profession(package, &record).map(str::to_owned)
 }
 
-pub fn load_max_favor(package: &Package) -> i64 {
-    let root = some_or!(package.root_record(FAVOR_TABLE, FAVOR_CLASS), return DEFAULT_MAX_FAVOR);
-    root.i64("MaxFavor")
-        .filter(|value| *value > 0)
-        .unwrap_or(DEFAULT_MAX_FAVOR)
+pub fn load_max_favor(package: &Package) -> Option<i64> {
+    package.root_record(FAVOR_TABLE, FAVOR_CLASS)?.i64("MaxFavor").filter(|value| *value > 0)
 }
 
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {

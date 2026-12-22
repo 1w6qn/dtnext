@@ -358,7 +358,7 @@ fn recruit_assist_char_inner(
         return Ok(RecruitOutcome::empty());
     }
     let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
-    result["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg));
+    result["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
     crate::rlv2::training_effects::project_char(state, &theme, assist_char_id, &mut result);
     project_capped_skills(pkg, &mut result);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =

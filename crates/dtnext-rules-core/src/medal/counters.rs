@@ -107,6 +107,11 @@ fn additive_baselines(
                 "medal_activity_29side_03" => original.or(configured),
                 _ => configured.or(original),
             };
+            if historical.is_none() && def.template == "ActivityCoinCost"
+                && target != Some(param_num(&def.params, 2, 0))
+            {
+                continue;
+            }
             historical.unwrap_or(key).to_owned()
         };
         let slot = out.entry(key).or_insert(0);
