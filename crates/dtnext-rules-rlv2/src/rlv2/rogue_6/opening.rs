@@ -425,7 +425,7 @@ pub(in crate::rlv2) fn choose_band(
     add_inventory_relic(&mut current, &id, now);
     training_effects::apply_band(state, pkg, THEME, &id, &mut current["troop"])?;
     let effects = View::new(THEME).with_package(pkg).with_band(&id).selected(Phase::Opening);
-    let mut pushes = scrap::apply_band(state, pkg, &mut current, &effects, now)?;
+    let mut pushes = scrap::apply_band(state, pkg, &mut current, &id, &effects, now)?;
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     for effect in effects.opening() {
         match effect {
@@ -563,10 +563,9 @@ fn enter_first_floor(
     player["cursor"] = cursor;
     training_effects::first_floor(state, pkg, current)?;
     pushes.extend(
-        rogue_6_relics::triggers::enter_floor(state, pkg, current, &mut player, "zone_1", now)?,
+        rogue_6_relics::triggers::enter_floor(state, pkg, current, &mut player, "zone_1", false, now)?,
     );
     rogue_6_bands::on_enter_floor(state, pkg, current, &mut player, zone, false, now)?;
-    scrap::check_floor_pool(pkg, current)?;
     crate::ext::ext_remove(state, OPENING_LEGACY)?;
     crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
 

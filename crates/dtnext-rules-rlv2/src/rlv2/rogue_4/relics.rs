@@ -438,7 +438,7 @@ fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
     (loss.bool("MDefined") == Some(true)).then(|| loss.i64_or_zero("MValue").max(0))
 }
 
-pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> BattleFacts {
+pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value, matched_battle: bool) -> BattleFacts {
     let stats = &report["battleData"]["stats"];
     let info = &stats["extraBattleInfo"];
     let count_key = |key: &str| {
@@ -484,6 +484,14 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> BattleFact
                 facts.trader_escaped = facts.trader_escaped.saturating_add(count);
             }
             _ => {}
+        }
+    }
+    if matched_battle {
+        if let Some(exits) = super::super::battle::simple_counter(
+            report, "enemy_2063_skzlch", "rogue_disaster_envoy_reach_exit",
+        ) {
+            // The general enemy report and this original action describe the same exit.
+            facts.maze_exits = exits;
         }
     }
     facts

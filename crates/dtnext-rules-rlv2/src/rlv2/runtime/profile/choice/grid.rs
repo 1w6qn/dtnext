@@ -42,7 +42,16 @@ impl GridChoices {
     pub(in crate::rlv2) fn resolve_story(
         self, state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>, current: &mut Value,
         player: &mut Value, now: i64, choice: &ChoiceRow, saved_preview: Option<&str>,
+        scene: &Value, event: &str,
     ) -> RuleResult<StoryFollowup> {
+        if story::apply_wish_upgrade(state, detail, current, player, scene, &choice.id, event)? {
+            engine::portal::resolve_scene_node(current);
+            return Ok(StoryFollowup { events: Vec::new(), pushes: Vec::new(), map_changed: false });
+        }
+        let saved_preview = if choice.id.starts_with("choice_ro6_wish_") {
+            Some(story::saved_wish_reward(detail, current, scene, &choice.id)
+                .or_bad_request("没有可兑现的无人商店奖励")?)
+        } else { saved_preview };
         engine::portal::resolve_scene_node(current);
         let change = story::resolve(
             state, pkg, detail, current, player, now, &choice.id, &choice.next_scene, &choice.item_id, saved_preview,
@@ -60,6 +69,7 @@ impl GridChoices {
                     difficulty::project_exit_choices(pkg, current, scene);
                 }
                 story::filter_options(state, detail, current, scene, now);
+                engine::scene::ensure_exit(scene);
             }
         }
     }

@@ -104,8 +104,28 @@ fn generate(f: &mut MapDraft<'_>) -> RuleResult<Option<GeneratedFloor>> {
     let current = f.state.get(&["rlv2", "current"]).or_internal("水月对局状态缺失")?;
     let detail = f.pkg.rogue_detail(f.theme).or_internal("水月主题配置缺失")?;
     let variations = rogue_2_combat::floor_variations(&detail, &current, f.zone, f.seed);
-    let map = map::generate_rogue_2_run_zone(&detail, f.zone, f.seed, Some(f.config), variations);
+    let locked_kinds = if matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "EASY")) {
+        let unlocked = rogue_2_progress::run_development(f.state);
+        locked_map_kinds(f.pkg, &detail, unlocked.as_ref())
+    } else {
+        Vec::new()
+    };
+    let map = map::generate_rogue_2_run_zone(&detail, f.zone, f.seed, Some(f.config), variations, &locked_kinds);
     Ok(Some(GeneratedFloor { map, truth: None, fixed: false }))
+}
+
+fn locked_map_kinds(pkg: &Package, detail: &Record<'_>, unlocked: Option<&Value>) -> Vec<i64> {
+    use super::development::effects::{amount, Effect};
+    detail.records("NodeTypeData").filter_map(|row| {
+        let kind = row.i64("Key")?;
+        let effect = match row.table("Value")?.str("Name")? {
+            "风雨际会" => Effect::Sacrifice,
+            "紧急运输" => Effect::Expedition,
+            "误入奇境" => Effect::Portal,
+            _ => return None,
+        };
+        (amount(pkg, rogue_2_progress::THEME, unlocked, effect, None) == 0).then_some(kind)
+    }).collect()
 }
 
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
@@ -134,6 +154,7 @@ fn before_save_player(v: &mut NodeVisit<'_, '_, '_>, player: &mut Value) -> Rule
     if let Some(name) = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind) {
         rogue_2_modes::progress(v.pkg, v.current, player, "NODE_ENTER", name, 1);
     }
+    monthly::visit_water_node(v.state, v.pkg, &v.current["game"], v.landing.kind);
     collection::visit_node(v.state, v.pkg, v.now, v.landing.kind)
 }
 

@@ -1388,8 +1388,82 @@ fn apply_draw_rewards(
     draw: &Value,
     now: i64,
 ) -> RuleResult {
-    let buffs = drawn_buffs(pkg, coins, current, draw);
-    apply_reward_buffs(state, pkg, current, buffs.into_iter(), 0, now)
+    // Confirmation settles the already selected slots before redraw can change the bag.
+    let fresh = fresh_draw_coins(coins, current, draw);
+    let sky = current["player"]["cursor"]["zone"].as_i64()
+        .is_some_and(|zone| super::super::portal::is_sky_zone(current, zone));
+    let mut effects = Vec::new();
+    for coin in &fresh {
+        let buffs = draw_coin_buffs(pkg, coin, sky);
+        let pair = paired_draw_gold(pkg, &buffs, &fresh)?;
+        for (index, buff) in buffs.into_iter().enumerate() {
+            if let Some((cost, reward, gross, rebate)) = pair {
+                if index == cost {
+                    effects.push(RewardEffect::PairedGold { gross, rebate });
+                    continue;
+                }
+                if index == reward {
+                    continue;
+                }
+            }
+            effects.push(RewardEffect::Native(buff));
+        }
+    }
+    apply_reward_effects(state, pkg, current, effects, 0, now)
+}
+
+fn fresh_draw_coins<'a, 'b>(
+    coins: &'a BTreeMap<&str, Record<'b>>, current: &Value, draw: &Value,
+) -> Vec<&'a Record<'b>> {
+    let mut seen = BTreeSet::new();
+    draw["copper"].array_items()
+        .filter_map(Value::as_str)
+        .filter(|index| draw["hitReason"][index].as_i64() != Some(2) && seen.insert(*index))
+        .filter_map(|index| current["module"]["copper"]["bag"][index]["id"].as_str())
+        .filter_map(|id| coins.get(id))
+        .collect()
+}
+
+fn paired_draw_gold(
+    pkg: &Package,
+    buffs: &[RelicBuff],
+    fresh: &[&Record<'_>],
+) -> RuleResult<Option<(usize, usize, i64, i64)>> {
+    let mut cost = None;
+    let mut reward = None;
+    for (index, buff) in buffs.iter().enumerate() {
+        let extra = buff.label_value("extra_cond_lucky_level_drawn");
+        let per = buff.label_value("per_lucky_level_drawn");
+        if extra.is_none() && per.is_none() {
+            continue;
+        }
+        RuleError::internal_if(buff.label_value("id") != Some(GOLD), "通宝条件报价不是原生源石锭")?;
+        let quantity = |key| buff.num(key)
+            .filter(|n| n.is_finite() && *n > 0.0 && n.fract() == 0.0 && *n <= f64::from(i32::MAX))
+            .map(|n| n as i64).or_internal("原包通宝条件报价数量无效");
+        match (buff.key.as_str(), extra, per) {
+            ("immediate_cost", Some(kind), None) if cost.is_none() => {
+                cost = Some((index, kind, quantity("count")?, quantity("count_extra")?));
+            }
+            ("immediate_reward", None, Some(kind)) if reward.is_none() => {
+                reward = Some((index, kind, quantity("count")?));
+            }
+            _ => return Err(RuleError::internal("原包通宝条件报价不明确")),
+        }
+    }
+    match (cost, reward) {
+        (None, None) => Ok(None),
+        (Some((cost_index, kind, gross, extra)), Some((reward_index, reward_kind, rebate)))
+            if matches!(kind, "LOW" | "MID" | "HIGH") && kind == reward_kind && extra == rebate =>
+        {
+            let units = fresh.iter().filter(|coin| {
+                coin.bool("IsAllLuckyLevel") == Some(true)
+                    || coin.i64("LuckyLevel").and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", value)) == Some(kind)
+            }).count() as i64;
+            Ok(Some((cost_index, reward_index, gross, rebate.saturating_mul(units))))
+        }
+        _ => Err(RuleError::internal("原包通宝费用和返还条件不配对")),
+    }
 }
 
 pub(in crate::rlv2) fn newly_drawn_buffs(pkg: &Package, current: &Value, draw: &Value) -> Vec<RelicBuff> {
@@ -1405,13 +1479,13 @@ fn drawn_buffs(
 ) -> Vec<RelicBuff> {
     let sky = current["player"]["cursor"]["zone"].as_i64()
         .is_some_and(|zone| super::super::portal::is_sky_zone(current, zone));
-    draw["copper"].array_items()
-        .filter_map(Value::as_str)
-        .filter(|index| draw["hitReason"][index].as_i64() != Some(2))
-        .filter_map(|index| current["module"]["copper"]["bag"][index]["id"].as_str())
-        .filter_map(|id| coins.get(id))
-        .flat_map(|coin| coin_buffs(pkg, coin))
-        .filter(|buff| {
+    fresh_draw_coins(coins, current, draw).into_iter()
+        .flat_map(|coin| draw_coin_buffs(pkg, coin, sky))
+        .collect()
+}
+
+fn draw_coin_buffs(pkg: &Package, coin: &Record<'_>, sky: bool) -> Vec<RelicBuff> {
+    coin_buffs(pkg, coin).into_iter().filter(|buff| {
             let zone = buff.text("zone_type");
             // 690cf020 中鸿蒙开荒的界园票券效果省略了 trig_type。
             let on_draw = match buff.text("trig_type").as_deref() {
@@ -1455,6 +1529,11 @@ pub(in crate::rlv2) fn lucky_counts(
     counts
 }
 
+enum RewardEffect {
+    Native(RelicBuff),
+    PairedGold { gross: i64, rebate: i64 },
+}
+
 fn apply_reward_buffs(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1463,12 +1542,39 @@ fn apply_reward_buffs(
     layer: i64,
     now: i64,
 ) -> RuleResult {
+    apply_reward_effects(state, pkg, current, buffs.map(RewardEffect::Native), layer, now)
+}
+
+fn apply_reward_effects(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    effects: impl IntoIterator<Item = RewardEffect>,
+    layer: i64,
+    now: i64,
+) -> RuleResult {
     let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let grant = RunRewards::new(pkg, THEME, &detail, now);
     let mut player = current["player"].take();
-    for buff in buffs {
-        let count = buff.num("count").unwrap_or(1.) as i64;
+    for effect in effects {
         let gold = player["property"]["gold"].i64_or_zero().max(0);
+        let buff = match effect {
+            RewardEffect::Native(buff) => buff,
+            RewardEffect::PairedGold { gross, rebate } => {
+                // count_extra names the same credit as the reward row;
+                // never grant both. Retain the existing cost-first balance
+                // floor: the package does not specify taking credit against it.
+                let paid = gross.min(gold);
+                if paid > 0 {
+                    grant.give(state, &mut player, current, GOLD, -paid)?;
+                }
+                if rebate > 0 {
+                    grant.give(state, &mut player, current, GOLD, rebate)?;
+                }
+                continue;
+            }
+        };
+        let count = buff.num("count").unwrap_or(1.) as i64;
         let (id, count) = match buff.key.as_str() {
             "immediate_reward" | "copper_change_reward" => (buff.text("id"), count),
             "immediate_cost" => {
@@ -1580,19 +1686,61 @@ pub(in crate::rlv2) fn grant_nonbattle_rewards(
     Ok(())
 }
 
+fn sculpture_tickets(pkg: &Package, current: &Value, deaths: i64) -> i64 {
+    if deaths <= 0 { return 0; }
+    let Some(module) = document(pkg, "Copper") else { return 0; };
+    let rows = records(&module, "CopperData");
+    let ticket_per_death = current["module"]["copper"]["bag"].object_values()
+        .filter(|item| drawn(item))
+        .filter_map(|item| rows.get(item["id"].as_str()?))
+        .find_map(|row| {
+            let buffs = coin_buffs(pkg, row);
+            // Only a drawn coin with the corresponding native actor trigger...
+            buffs.iter().any(|buff| {
+                buff.key == "global_buff_normal"
+                    && buff.label_value("trig_type") == Some("TAKE_OUT")
+                    && buff.label_value("key") == Some("rogue_5_trap_rgdysm_dead_log")
+                    && buff.label_value("selector.char") == Some(super::combat::SCULPTURE)
+                    && buff.label_value("selector.profession") == Some("trap")
+            }).then_some(())?;
+            // ...and its source-linked event reward may pay for the exact death.
+            buffs.iter().find_map(|buff| {
+                if buff.key != "battle_event_drop_extra"
+                    || buff.label_value("trig_type") != Some("TAKE_OUT")
+                    || buff.label_value("id") != Some(TICKET)
+                    || buff.num("drop_event_index").unwrap_or_default() != 0.0
+                {
+                    return None;
+                }
+                let count = buff.num("count")?;
+                (count.is_finite() && count > 0.0 && count.fract() == 0.0).then_some(count as i64)
+            })
+        }).unwrap_or_default();
+    deaths.saturating_mul(ticket_per_death)
+}
+
 pub(in crate::rlv2) fn battle_drops(
     pkg: &Package,
     current: &Value,
     rewards: &mut Vec<Value>,
+    include_ordinary: bool,
+    sculpture_deaths: i64,
 ) -> Option<usize> {
     let first = rewards.len();
     let mut drops = BTreeMap::<String, i64>::new();
-    for buff in active_buffs(pkg, current) {
-        if buff.key == "battle_extra_drop" {
-            if let Some(id) = buff.text("id") {
-                *drops.entry(id).or_default() += buff.num("count").unwrap_or(1.0) as i64;
+    if include_ordinary {
+        for buff in active_buffs(pkg, current) {
+            if buff.key == "battle_extra_drop" {
+                if let Some(id) = buff.text("id") {
+                    *drops.entry(id).or_default() += buff.num("count").unwrap_or(1.0) as i64;
+                }
             }
         }
+    }
+    let extra = sculpture_tickets(pkg, current, sculpture_deaths);
+    if extra > 0 {
+        let tickets = drops.entry(TICKET.to_owned()).or_default();
+        *tickets = tickets.saturating_add(extra);
     }
     for (id, count) in drops {
         if count > 0 {

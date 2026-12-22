@@ -58,11 +58,82 @@ fn badge_story(a: AfterSelection<'_, '_, '_>) -> RuleResult<bool> {
     Ok(changed)
 }
 
-fn coin_story(a: AfterSelection<'_, '_, '_>) -> RuleResult<bool> {
-    use engine::{rogue_5_copper as copper, rogue_5_mechanics as garden};
-    if a.pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", a.choice.ty) == Some("PACIFY_WRATH") {
-        copper::pacify(a.state, a.pkg, a.current)?;
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) enum GardenPacifyFee {
+    Gold,
+    Candle(i64),
+}
+
+pub(in crate::rlv2) fn garden_pacify_fee(choice: &ChoiceRow) -> Option<GardenPacifyFee> {
+    if choice.ty != 17 || choice.next_scene != "scene_ro5_market_22" { return None; }
+    match choice.id.as_str() {
+        "choice_ro5_market_35" if choice.description == "消耗<@ro5.lose>所有</>源石锭，变化1个岁时" =>
+            Some(GardenPacifyFee::Gold),
+        "choice_ro5_market_41" => choice.description.strip_prefix("消耗<@ro5.lose>")?
+            .strip_suffix("</>烛火，变化1个岁时")?.parse::<i64>().ok()
+            .filter(|&amount| amount > 0).map(GardenPacifyFee::Candle),
+        _ => None,
     }
+}
+
+fn garden_pacify_target(pkg: &Package, current: &Value) -> Option<(usize, String)> {
+    let module = pkg.rogue_module("rogue_5")?.table("Wrath")?;
+    let active = current["module"]["wrath"]["wraths"].as_array()?;
+    let mut target = None;
+    for (slot, value) in active.iter().enumerate() {
+        let original = module.dict_record("WrathData", value.as_str()?)?;
+        if original.bool("IsPacified") == Some(true) { continue; }
+        // The original event does not identify a target among several active
+        // calamities. A unique unresolved group is enough; priority is not.
+        if target.is_some() { return None; }
+        let group = original.nonempty_str("Group")?;
+        let mut matches = dtnext_data::record::key_values(module.list("WrathData"))
+            .filter(|(_, row)| row.str("Group") == Some(group) && row.bool("IsPacified") == Some(true));
+        let (id, _) = matches.next()?;
+        if matches.next().is_some() { return None; }
+        target = Some((slot, id.to_owned()));
+    }
+    target
+}
+
+pub(in crate::rlv2) fn can_pacify_garden(pkg: &Package, current: &Value, player: &Value, fee: GardenPacifyFee) -> bool {
+    garden_pacify_target(pkg, current).is_some()
+        && match fee {
+            GardenPacifyFee::Gold => player["property"]["gold"].as_i64().is_some_and(|value| value >= 0),
+            GardenPacifyFee::Candle(cost) => player["cursor"]["zone"].as_i64().is_some_and(|zone| {
+                engine::portal::is_sky_zone(current, zone)
+                    && current["module"]["sky"]["zones"][zone.to_string()]["ap"].i64_or_zero() >= cost
+            }),
+        }
+}
+
+pub(in crate::rlv2) fn apply_garden_pacification(
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value,
+    scene: &str, choice: &ChoiceRow,
+) -> RuleResult {
+    use engine::economy::{ResourceQuote, SpendKind};
+    let fee = garden_pacify_fee(choice).or_bad_request("当前原包缺少确切的岁时变化费用")?;
+    let (slot, target) = garden_pacify_target(pkg, current)
+        .or_bad_request("没有可以唯一确定的岁时，未扣除资源")?;
+    match fee {
+        GardenPacifyFee::Gold => {
+            RuleError::reject_if(scene != "scene_ro5_market_21", "该场景不能用源石锭改换岁时")?;
+            let cost = player["property"]["gold"].i64_or_zero().max(0);
+            ResourceQuote::single(SpendKind::Gold, cost)?.pay_parts(player, current)?;
+            engine::run_counter_add(state, &["goldSpent"], cost);
+        }
+        GardenPacifyFee::Candle(cost) => {
+            RuleError::reject_if(scene != "scene_ro5_market_25", "该场景不能用烛火改换岁时")?;
+            RuleError::reject_if(!engine::portal::change_sky_ap(current, player, -cost)?, "不在本次岁兽残识中")?;
+        }
+    }
+    engine::rogue_5_copper::gain_wrath(state, pkg, current, &target)?;
+    RuleError::internal_if(current["module"]["wrath"]["wraths"][slot].as_str() != Some(target.as_str()),
+        "岁时没有发生原包指定的变化")
+}
+
+fn coin_story(a: AfterSelection<'_, '_, '_>) -> RuleResult<bool> {
+    use engine::rogue_5_mechanics as garden;
     let Some((zone, stage)) = garden::ending_boss_choice(a.pkg, &a.choice.id, &a.choice.item_id)? else {
         return Ok(false);
     };

@@ -157,7 +157,7 @@ pub(in crate::rlv2) fn filter_options(
             scene["choiceAdditional"]["choice_ro6_sacrifice2_20"] = json!({"rewards":[]});
         }
     }
-    configure_wish(scene);
+    configure_wish(detail, current, scene);
     if matches!(scene["id"].as_str(), Some("scene_ro6_end4_enter"))
         && !explorer_available(state, current)
     {
@@ -165,24 +165,148 @@ pub(in crate::rlv2) fn filter_options(
     }
 }
 
-fn configure_wish(scene: &mut Value) {
-    let Some(stage) = scene["id"].as_str() else { return };
-    let options: &[&str] = match stage {
-        "scene_ro6_wish_enter" => &["1", "2", "6"],
-        "scene_ro6_wish_2" => &["4", "5", "7"],
-        "scene_ro6_wish_3" => &["9", "10", "11"],
-        _ => return,
+fn wish_pick_ids(scene: &str) -> &[&str] {
+    match scene {
+        "scene_ro6_wish_enter" => &["choice_ro6_wish_1", "choice_ro6_wish_2", "choice_ro6_wish_6"],
+        "scene_ro6_wish_2" => &["choice_ro6_wish_4", "choice_ro6_wish_5", "choice_ro6_wish_7"],
+        "scene_ro6_wish_3" => &["choice_ro6_wish_9", "choice_ro6_wish_10", "choice_ro6_wish_11"],
+        _ => &[],
+    }
+}
+
+fn wish_scene(detail: &Record<'_>, scene: &str) -> bool {
+    detail.dict_record("ChoiceScenes", scene).and_then(|row| row.str("Title")) == Some("无人商店")
+}
+
+fn wish_upgrade(detail: &Record<'_>, scene: &str, choice: &str) -> Option<(&'static str, i64)> {
+    let next = match (scene, choice) {
+        ("scene_ro6_wish_enter", "choice_ro6_wish_3") => "scene_ro6_wish_2",
+        ("scene_ro6_wish_2", "choice_ro6_wish_8") => "scene_ro6_wish_3",
+        _ => return None,
     };
-    // New random rewards cannot be previewed from the package. Keep any
-    // already materialized offer and the ordinary leave choices usable.
-    for suffix in options {
-        let id = format!("choice_ro6_wish_{suffix}");
-        if scene["choices"].get(&id).is_some()
-            && !scene["choiceAdditional"][&id]["rewards"].as_array().is_some_and(|r| !r.is_empty())
+    let row = detail.dict_record("Choices", choice)?;
+    if row.i64("Type") != Some(4) || row.str("NextSceneId") != Some(next)
+        || !wish_scene(detail, scene) || !wish_scene(detail, next) {
+        return None;
+    }
+    let amount = row.nonempty_str("Description")?.strip_prefix("消耗<@ro6.lose>")?
+        .strip_suffix("</>源石锭，换一批更高级的收藏品")?.parse::<i64>().ok()?;
+    (amount > 0).then_some((next, amount))
+}
+
+pub(in crate::rlv2) fn saved_wish_reward<'a>(
+    detail: &Record<'_>, current: &Value, scene: &'a Value, choice: &str,
+) -> Option<&'a str> {
+    use super::super::rogue_6_relics::{base_id, instances, EXHAUSTED_POOL_RELIC};
+    let stage = scene["id"].as_str()?;
+    let row = detail.dict_record("Choices", choice)?;
+    if !wish_scene(detail, stage) || !wish_pick_ids(stage).contains(&choice)
+        || row.i64("Type") != Some(10) || row.str("NextSceneId") != Some("scene_ro6_wish_1")
+        || !allowed(current, choice)
+    {
+        return None;
+    }
+    let [item] = scene["choiceAdditional"][choice]["rewards"].as_array()?.as_slice() else {
+        return None;
+    };
+    let id = item.field_str("id")?;
+    let copies = instances(current).filter(|(_, item)| item["id"].as_str().map(base_id) == Some(base_id(id))).count();
+    (item.field_i64("count") == Some(1)
+        && item.get("type").is_none_or(|kind| kind.as_str() == Some("ITEM"))
+        && detail.dict_record("Items", id)?.i64("Type") == Some(9)
+        && detail.dict_record("Relics", id).is_some()
+        && copies < if id == EXHAUSTED_POOL_RELIC { 100 } else { 1 })
+        .then_some(id)
+}
+
+fn staged_wish_shelf(
+    detail: &Record<'_>, current: &Value, scene: &str, source: Option<&str>, next: &str,
+) -> bool {
+    // Only a separately persisted, immediately following native offer
+    // can authorize a paid upgrade. Fresh e79 lacks its stock/pool data.
+    let Some(pending) = current["player"]["pending"].as_array() else { return false };
+    let mut pairs = pending.windows(2).filter(|pair| {
+        pair[0]["type"] == "SCENE" && pair[0]["content"]["scene"]["id"] == scene
+            && source.is_none_or(|id| pair[0]["index"].as_str() == Some(id))
+    });
+    let Some(pair) = pairs.next() else { return false };
+    let first = pair[0]["index"].as_str();
+    let target = &pair[1];
+    let index = target["index"].as_str();
+    let offer = &target["content"]["scene"];
+    pairs.next().is_none()
+        && first.is_some_and(|id| id.starts_with("e_"))
+        && index.is_some_and(|id| id.starts_with("e_") && Some(id) != first
+            && pending.iter().filter(|event| event["index"].as_str() == Some(id)).count() == 1)
+        && target["type"] == "SCENE"
+        && offer["id"] == next
+        && wish_pick_ids(next).iter().any(|&choice| {
+            offer["choices"][choice].as_i64().is_some_and(|value| value != 0)
+                && saved_wish_reward(detail, current, offer, choice).is_some()
+        })
+}
+
+fn configure_wish(detail: &Record<'_>, current: &Value, scene: &mut Value) {
+    let Some(stage) = scene["id"].as_str().map(str::to_owned) else { return };
+    if wish_pick_ids(&stage).is_empty() || !wish_scene(detail, &stage) { return; }
+    for &choice in wish_pick_ids(&stage) {
+        if scene["choices"].get(choice).is_some()
+            && saved_wish_reward(detail, current, scene, choice).is_none()
         {
-            scene["choices"][id] = json!(0);
+            scene["choices"][choice] = json!(0);
         }
     }
+    let upgrade = match stage.as_str() {
+        "scene_ro6_wish_enter" => Some("choice_ro6_wish_3"),
+        "scene_ro6_wish_2" => Some("choice_ro6_wish_8"),
+        _ => None,
+    };
+    if let Some(choice) = upgrade {
+        if let Some((next, cost)) = wish_upgrade(detail, &stage, choice) {
+            let ready = current["player"]["property"]["gold"].i64_or_zero() >= cost
+                && staged_wish_shelf(detail, current, &stage, None, next);
+            if scene["choices"].get(choice).is_none() {
+                // The original second-tier choice was missing from the
+                // bundled menu. Expose its real row without enabling a
+                // payment for unmaterialized stock.
+                scene["choices"][choice] = json!(i64::from(ready));
+                scene["choiceAdditional"][choice] = json!({"rewards":[]});
+            } else if !ready {
+                scene["choices"][choice] = json!(0);
+            }
+        }
+    }
+    super::super::scene::ensure_exit(scene);
+}
+
+pub(in crate::rlv2) fn repair_wish_pending(detail: &Record<'_>, current: &mut Value) {
+    let Some(pending) = current["player"]["pending"].as_array() else { return };
+    let patches: Vec<_> = pending.iter().enumerate().filter_map(|(index, event)| {
+        if event["type"] != "SCENE" { return None; }
+        let scene = &event["content"]["scene"];
+        if wish_pick_ids(scene["id"].as_str()?).is_empty() { return None; }
+        let mut patched = scene.clone();
+        configure_wish(detail, current, &mut patched);
+        (patched != *scene).then_some((index, patched))
+    }).collect();
+    for (index, scene) in patches {
+        current["player"]["pending"][index]["content"]["scene"] = scene;
+    }
+}
+
+pub(in crate::rlv2) fn apply_wish_upgrade(
+    state: &mut PlayerState, detail: &Record<'_>, current: &mut Value, player: &mut Value,
+    scene: &Value, choice: &str, event: &str,
+) -> RuleResult<bool> {
+    use super::super::economy::{ResourceQuote, SpendKind};
+    if !matches!(choice, "choice_ro6_wish_3" | "choice_ro6_wish_8") { return Ok(false); }
+    let stage = scene["id"].as_str().unwrap_or_default();
+    let (next, amount) = wish_upgrade(detail, stage, choice).or_bad_request("原包没有对应的换桶选项")?;
+    RuleError::reject_if(!staged_wish_shelf(detail, current, stage, Some(event), next),
+        "原包缺少这一档可兑现的收藏品，未扣除源石锭")?;
+    ResourceQuote::single(SpendKind::Gold, amount)?.pay_parts(player, current)?;
+    run_counter_add(state, &["goldSpent"], amount);
+    Ok(true)
 }
 
 pub(crate) fn stage_ending(pkg: &Package, stage: &str, zone: i64, current: &Value) -> Option<&'static str> {
@@ -630,20 +754,21 @@ pub(in crate::rlv2) fn resolve(
                 }
             }
             "choice_ro6_wish_3" | "choice_ro6_wish_8" => {
-                add_property_i64(player, "gold", -4);
-                run_counter_add(state, &["goldSpent"], 4);
+                return Err(RuleError::bad_request("没有验证换桶后的库存"));
             }
             choice if choice.starts_with("choice_ro6_wish_") => {
-                if let Some(id) = preview {
-                    out.pushes.extend(super::super::rogue_6_relics::gain(state, pkg, detail, current, player, id, now)?);
-                }
+                let id = preview.or_bad_request("没有可兑现的无人商店奖励")?;
+                out.pushes.extend(super::super::rogue_6_relics::gain(state, pkg, detail, current, player, id, now)?);
             }
             _ => {}
         }
         if choice.starts_with("choice_ro6_bomb1_") {
             crate::ext::ext_set_i64(state, INFORMANT, 1)?;
         }
-        if detail.dict_record("ChoiceScenes",next).is_some() && crate::rlv2::catalog::menu(next).is_some() {
+        if detail.dict_record("ChoiceScenes", next).is_some()
+            && (crate::rlv2::catalog::menu(next).is_some()
+                || (next == "scene_ro6_wish_1" && wish_scene(detail, next)))
+        {
             let seq = next_event_index(state)?;
             out.events
                 .push(json!({"index":format!("e_{seq}"),"type":"SCENE","content":{

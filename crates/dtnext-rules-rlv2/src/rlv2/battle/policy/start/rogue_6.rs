@@ -5,10 +5,8 @@ pub(in crate::rlv2::battle) struct Rogue6;
 
 impl StartRules for Rogue6 {
     fn validate_move(&self) -> RuleResult { Err(RuleError::bad_request("黑流树海必须使用网格移动开战")) }
-    fn preflight_stage(&self, pkg: &Package, stage: &str, zone: i64, current: &Value) -> RuleResult {
-        // Validate regular rewards before advancing the cursor or charging a route key.
-        if story::stage_ending(pkg, stage, zone, current).is_none() { battle::base_award(stage)?; }
-        Ok(())
+    fn preflight_stage(&self, pkg: &Package, stage: &str, _zone: i64, _current: &Value) -> RuleResult {
+        battle::check_stage(pkg, stage)
     }
     fn start_extra(&self, state: &mut PlayerState, pkg: &Package, now: i64, stage: &str, squad: &Value) -> RuleResult<Option<String>> {
         if !mechanics::hunt_waiting(state) { return Ok(None); }

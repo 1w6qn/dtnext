@@ -347,6 +347,16 @@ pub(in crate::rlv2) fn change_vision(current: &mut Value, pkg: &Package, delta: 
     if value >= before {
         return;
     }
+    let recovery = if delta < 0 {
+        content::inventory_buffs(pkg, current, THEME, false)
+            .filter(|buff| buff.key == "extra_gain_on_cost"
+                && buff.label_value("id1") == Some("rogue_3_vision")
+                && buff.label_value("id2") == Some("rogue_3_hp"))
+            .filter_map(|buff| buff.num("gain"))
+            .filter(|gain| gain.is_finite() && *gain > 0.0 && gain.fract() == 0.0)
+            .map(|gain| gain as i64)
+            .max().unwrap_or(0)
+    } else { 0 };
     let damage = if has_paradigm(current, "rogue_3_chaos_8_a") {
         2
     } else {
@@ -356,6 +366,14 @@ pub(in crate::rlv2) fn change_vision(current: &mut Value, pkg: &Package, delta: 
         let hp = &mut current["player"]["property"]["hp"];
         for key in ["current", "max"] {
             hp[key] = json!(hp[key].as_i64().unwrap_or(1).saturating_sub(damage).max(1));
+        }
+    }
+    if recovery > 0 {
+        let hp = &mut current["player"]["property"]["hp"];
+        let before = hp["current"].i64_or_zero();
+        let max = hp["max"].i64_or_zero();
+        if before < max {
+            hp["current"] = json!(before.saturating_add(recovery).min(max));
         }
     }
 }
@@ -577,8 +595,14 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
             runes.attr("level_char_limit_add", &[("value", difficulty.count("deploy") as f64)]);
         }
     }
-    if has_relic(current, "rogue_3_relic_boss_2b") && zone != 6 {
-        runes.prefab("level_hidden_group_enable", "bossrelic", &[]);
+    if zone != 6 {
+        let groups = super::story::active_road_buffs(pkg, current).into_iter().flatten()
+            .filter(|buff| buff.key == "level_hidden_group_enable")
+            .filter_map(|buff| buff.text("key").filter(|group| !group.is_empty()))
+            .collect::<std::collections::BTreeSet<_>>();
+        for group in groups {
+            runes.prefab("level_hidden_group_enable", &group, &[]);
+        }
     }
     if has_paradigm(current, "rogue_3_chaos_2_a") || has_paradigm(current, "rogue_3_chaos_2") {
         let deeper = has_paradigm(current, "rogue_3_chaos_2_a");

@@ -18,7 +18,8 @@ pub(super) const RULES: ExplorationRules = ExplorationRules {
     },
     node: NodeRules {
         extra_shop: |kind| matches!(kind, mercenary::NODE | shop::ROGUE_6_SCRAP_SHOP),
-        shop: shop_override, before_stock, scene: scene_id, filter_scene, rest_heal: true, ..NodeRules::BASE
+        shop: shop_override, before_stock, scene: scene_id, filter_scene, before_queue,
+        rest_heal: true, ..NodeRules::BASE
     },
     portal: PortalRules { blocked_return: "请先完成黑潭当前节点", hunt: Some(HuntRules { waiting: rogue_6_mechanics::hunt_waiting, start: start_hunt }), ..PortalRules::BASE },
     ..ExplorationRules::BASE
@@ -58,7 +59,10 @@ fn enter_grid(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<Vec<Value>> {
     let entered = player["cursor"]["zone"].i64_or_zero();
     let id = current["map"]["zones"][entered.to_string()]["id"].str_or_empty();
     let id = if recalled && id == "zone_4" { "zone_4_1" } else { id }.to_owned();
-    pushes.extend(super::rogue_6_relics::triggers::enter_floor(state, pkg, current, player, &id, now)?);
+    let same_region = recalled && id != "zone_4_1";
+    pushes.extend(super::rogue_6_relics::triggers::enter_floor(
+        state, pkg, current, player, &id, same_region, now,
+    )?);
     state.save_part("inventory", &current["inventory"])?;
     if super::rogue_6_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
         state.save_part("troop", &current["troop"])?;
@@ -88,18 +92,28 @@ fn shop_override(v: &mut NodeVisit<'_, '_, '_>, closed: bool) -> RuleResult<Opti
 fn before_stock(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
     shop::require_rogue_6_merchant_stock(v.landing.kind)
 }
+fn duel_scene(v: &NodeVisit<'_, '_, '_>) -> Option<&'static str> {
+    if v.landing.kind != event_kind::DUEL {
+        return None;
+    }
+    match v.landing.node["stage"].as_str() {
+        Some("ro6_duel_1") => Some("scene_ro6_sala1_enter"),
+        Some("ro6_duel_2") => Some("scene_ro6_sala2_enter"),
+        _ => None,
+    }
+}
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
     let scene = rogue_6_mechanics::fifth_floor_scene(v.state, v.landing.zone, &v.landing.index)?
         .map(str::to_owned)
         .or_else(|| rogue_6_story::stage_scene(v.state, v.pkg, v.detail, v.current, &v.landing.node, v.landing.kind));
-    let duel = if v.landing.kind == event_kind::DUEL {
-        match v.landing.node["stage"].as_str() {
-            Some("ro6_duel_1") => Some("scene_ro6_sala1_enter"),
-            Some("ro6_duel_2") => Some("scene_ro6_sala2_enter"),
-            _ => None,
-        }
-    } else { None };
-    Ok(scene.or_else(|| duel.map(str::to_owned)))
+    Ok(scene.or_else(|| duel_scene(v).map(str::to_owned)))
+}
+fn before_queue(v: &mut NodeVisit<'_, '_, '_>, event: &Value) -> RuleResult {
+    if event["type"] == "SCENE" && duel_scene(v).is_some_and(|id| event["content"]["scene"]["id"] == id) {
+        // 同一坐标若随后打赢，原战斗收据会由 training::node 去重。
+        super::super::training::node(v.state, v.current, v.landing.zone, &v.landing.index, "DUEL")?;
+    }
+    Ok(())
 }
 fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
     rogue_6_difficulty::project_exit_choices(v.pkg, v.current, scene);

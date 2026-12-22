@@ -31,11 +31,8 @@ fn has_explored(outer: &Value) -> bool {
             > 0
 }
 
-fn challenge_rows<'a>(detail: &Record<'a>) -> Vec<Record<'a>> {
-    let mut rows = detail.records("Challenges").filter_map(|row| row.table("Value"))
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|row| (row.i64("ChallengeGroup"), row.i64("ChallengeGroupSortId")));
-    rows
+fn challenge_rows<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
+    detail.records("Challenges").filter_map(|row| row.table("Value"))
 }
 
 pub(in crate::rlv2) fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
@@ -45,15 +42,14 @@ pub(in crate::rlv2) fn sync_challenges(outer: &mut Value, detail: &Record<'_>, n
     {
         return;
     }
-    let mut completed_groups = std::collections::BTreeSet::new();
-    let mut ready_groups = std::collections::BTreeSet::new();
     for row in challenge_rows(detail) {
         let id = some_or!(row.str("ChallengeId"), continue);
-        let group = row.i64("ChallengeGroup").unwrap_or(1);
-        if outer["challenge"]["grade"][id].as_i64() == Some(2) {
-            completed_groups.insert(group);
-        } else if (group == 1 || completed_groups.contains(&(group - 1)))
-            && ready_groups.insert(group)
+        if common::challenge_completed(outer, id) {
+            outer["challenge"]["grade"][id] = json!(2);
+        } else if outer["challenge"]["grade"][id].i64_or_zero() == 0
+            && common::challenge_requirement_met(detail, &row, |prerequisite| {
+                common::challenge_completed(outer, prerequisite)
+            })
         {
             outer["challenge"]["grade"][id] = json!(1);
         }

@@ -438,6 +438,9 @@ fn apply_choice_cost(
         let paid = gold.saturating_sub(player["property"]["gold"].i64_or_zero()).max(0);
         receipt.paid_gold = receipt.paid_gold.saturating_add(paid);
         receipt.paid_gold_or_hope |= paid > 0;
+        if matches!(theme, "rogue_2" | "rogue_3") {
+            super::monthly::note_gold_spent(state, pkg, &current["game"], paid)?;
+        }
         if theme == "rogue_2" {
             routes::commission_gold_spent(player, cost);
         }
@@ -487,9 +490,9 @@ fn apply_choice_cost(
         let hooks = selection::for_theme(theme).dice;
         let before = current["module"]["dice"]["count"].i64_or_zero();
         pay_choice_resource(player, current, SpendKind::Reroll, amount.max(1), "模块资源不足")?;
-        if hooks.track_archive() && super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
+        if hooks.track_archive() {
             let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
-            super::monthly::note_item_use(state, "DICE_POINT", paid);
+            super::monthly::note_item_use(state, pkg, &current["game"], "DICE_POINT", paid)?;
         }
         hooks.spend_from_choice(pkg, current, player, amount.max(1));
         return Ok(());
@@ -679,6 +682,9 @@ fn pinned_scene_content_inner(
         menu.insert(id, enabled, Vec::new());
     }
     let mut scene = menu.finish(scene_id);
+    if current["game"]["theme"] == Topic::Rogue2.id() {
+        super::rogue_2_events::safe_house_followup(detail, current, &mut scene);
+    }
     super::scene::ensure_exit(&mut scene);
     Ok(scene)
 }
@@ -689,6 +695,7 @@ pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
     if current["game"]["theme"] == "rogue_2" {
         let id = "choice_ro2_san1_2";
         if let Some(detail) = pkg.rogue_detail("rogue_2") {
+            super::rogue_2_events::repair_safe_house_pending(&detail, current);
             let allowed = scene::find_choice(&detail, id)
                 .and_then(|row| scene::authored_choice_condition(current, &detail, &row));
             if let Some(allowed) = allowed {
@@ -707,11 +714,13 @@ pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
         }
         return;
     }
-    if current["game"]["theme"] != "rogue_6" || recruit::stashed_ticket_count(current) != 0 {
+    if current["game"]["theme"] != "rogue_6" {
         return;
     }
-    let pending = some_or!(current.pointer_mut("/player/pending").and_then(Value::as_array_mut), return);
     let detail = some_or!(pkg.rogue_detail("rogue_6"), return);
+    super::rogue_6_story::repair_wish_pending(&detail, current);
+    if recruit::stashed_ticket_count(current) != 0 { return; }
+    let pending = some_or!(current.pointer_mut("/player/pending").and_then(Value::as_array_mut), return);
     for choices in pending.iter_mut().filter_map(|event| {
         event.pointer_mut("/content/scene/choices").and_then(Value::as_object_mut)
     }) {
@@ -1062,7 +1071,12 @@ fn select_choice_inner(
     let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
-    let current = common::require_current(state)?;
+    let mut current = common::require_current(state)?;
+    if theme == Topic::Rogue6.id() {
+        super::rogue_6_story::repair_wish_pending(&detail, &mut current);
+    } else if theme == Topic::Rogue2.id() {
+        super::rogue_2_events::repair_safe_house_pending(&detail, &mut current);
+    }
     if let Some(choose_support) = selection::for_theme(&theme).opening
         .filter(|_| current["player"]["state"] == "INIT")
     {
@@ -1102,6 +1116,10 @@ fn apply_choice_plan(
     let event_type = event.field_str("type").unwrap_or_default().to_owned();
     let event_index = event.field_str("index").unwrap_or_default().to_owned();
     let scene = scene_content(&event).or_bad_request("当前场景事件内容缺失")?;
+    let safe_house = if theme == Topic::Rogue2.id() {
+        super::rogue_2_events::safe_house_selection(&detail, &current,
+            scene["id"].as_str().unwrap_or_default(), choice)?
+    } else { None };
     let trial_failed = choice == "choice_leave"
         && scene["id"].as_str().is_some_and(coin::failed_trial);
     let rogue_1_route = theme == "rogue_1"
@@ -1194,6 +1212,7 @@ fn apply_choice_plan(
         let mut player = player;
         let mut change = grid.resolve_story(
             state, pkg, &detail, &mut current, &mut player, now, &data, projected.first_reward_id(),
+            scene, &event_index,
         )?;
         let mut pending = PendingQueue::from_player(&player);
         pending.position(&event_index).or_internal("黑流树海场景事件缺失")?;
@@ -1324,6 +1343,11 @@ fn apply_choice_plan(
     let mut push_messages = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
     let mut additional_rewards = projected.into_rewards();
+    if safe_house.is_some() {
+        // All six reward amounts are fixed; do not award a legacy preview on
+        // top of the actual native choice.
+        additional_rewards.clear();
+    }
     if rewards::dual_recruit_choice(&theme, &data) {
         RuleError::reject_if(!rewards::valid_dual_recruit_offer(pkg, &detail, &theme, &additional_rewards),
             "原包未给出本次双职业招募候选，未扣除资源")?;
@@ -1369,12 +1393,16 @@ fn apply_choice_plan(
                 routes::sync_vision_cap(&mut current, pkg);
             }
         } else if let Some(cost) = scene::authored_idea_cost(&data).filter(|_| theme == Topic::Rogue4.id()) {
-            super::rogue_4_mechanics::consume_item(&mut current, scene::GARDEN_IDEA, cost)?;
+            let item = scene::authored_idea_id(&detail).or_bad_request("原包未确认该选项所需构想")?;
+            super::rogue_4_mechanics::consume_item(&mut current, item, cost)?;
         } else if theme == "rogue_5" && choice == "choice_ro5_market_32" {
-            let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
-            player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));
-            clamp_hp_current(&mut player);
-        } else if !divine_applied && (authored_chance.is_some() || event_type == "GAME_INIT_SUPPORT" || rogue_1_node == 128
+            let cost = scene::garden_instrument_cost(&data).or_bad_request("原包未确认追忆仪的生命上限费用")?;
+            pay_choice_resource(&mut player, &mut current, SpendKind::HpMax { clamp: true }, cost, "目标生命上限不足")?;
+        } else if theme == "rogue_5" && routes::garden_pacify_fee(&data).is_some() {
+            routes::apply_garden_pacification(state, pkg, &mut current, &mut player,
+                scene["id"].as_str().unwrap_or_default(), &data)?;
+        } else if !divine_applied && !(theme == "rogue_5" && choice == "choice_ro5_market_39")
+            && (authored_chance.is_some() || event_type == "GAME_INIT_SUPPORT" || rogue_1_node == 128
             || (is_incident && (theme == "rogue_1" || incident_has_cost(&data.description)))
             || vision_choice_fee
             || (choice.starts_with("choice_ro4_ent3_") && incident_has_cost(&data.description))
@@ -1395,7 +1423,7 @@ fn apply_choice_plan(
                     pkg, &mut current, scrap::Kind::Move, 1, now, None,
                 )?);
             } else if !grid_entry
-                && !routes::archive_choice_cost(state, pkg, &mut current, &mut player, choice)
+                && !routes::archive_choice_cost(state, pkg, &mut current, &mut player, choice)?
                 && !routes::uses_idea_instead(choice) && !(rogue_1_node == 128 && routes::theater_act(&current) == 13) {
                 apply_choice_cost(
                     described_cost, state, pkg, &theme, &mut current, &mut player, &data, now,
@@ -1435,7 +1463,8 @@ fn apply_choice_plan(
         let previewed_rewards = !additional_rewards.is_empty();
         let mut deterministic_items = if divine_applied || trade_failed || redeemed || royal_choice || story_dice {
             Vec::new()
-        } else if let Some(rewards) = rewards::encounter_fixed_rewards(choice)
+        } else if let Some(rewards) = safe_house
+            .or_else(|| rewards::encounter_fixed_rewards(choice))
             .or_else(|| rewards::exchange_reward(state, &detail, &current, choice, now))
         {
             rewards
@@ -1521,6 +1550,18 @@ fn apply_choice_plan(
             rewards::theater_rewards(
                 &detail, &mut current, rogue_1_node, &mut deterministic_items, &mut additional_rewards, now, &event_index,
             );
+        }
+        if theme == Topic::Rogue5.id() && choice == "choice_ro5_spband_43"
+            && data.ty == 4 && data.item_id == "rogue_5_relic_spband_1"
+        {
+            let ap = pkg.rogue_module(Topic::Rogue5.id()).and_then(|module| module.table("Sky"))
+                .and_then(|sky| sky.table("ModuleConsts")).and_then(|row| row.nonempty_str("SkyApItemId"))
+                .or_bad_request("原包缺少岁兽残识烛火资源")?;
+            // The feature owns its one-time entry bonuses. Its descriptive
+            // 6 refers to candles on entry, not six copies/a direct payment.
+            deterministic_items.retain(|(id, _)| id != ap && id != &data.item_id);
+            additional_rewards.retain(|item| item.field_str("id").is_none_or(|id| id != ap && id != data.item_id));
+            deterministic_items.push((data.item_id.clone(), 1));
         }
         let random_support = deterministic_items.is_empty()
             && event_type == "GAME_INIT_SUPPORT" && data.func_icon.ends_with("_unknown");

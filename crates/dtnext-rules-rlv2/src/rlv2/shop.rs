@@ -395,6 +395,21 @@ fn merchant_dice(pkg: &Package) -> RuleResult<MerchantDice> {
     Ok(MerchantDice { group, bands })
 }
 
+pub(super) fn saved_merchant_result(pkg: &Package, result: &Value) -> bool {
+    let Ok(rule) = merchant_dice(pkg) else { return false };
+    if result.field_str("diceRuleGroupId") != Some(rule.group.as_str()) {
+        return false;
+    }
+    let Some(roll) = result.field_i64("diceRoll").filter(|&roll| roll > 0) else { return false };
+    let Some((&upper, _)) = rule.bands.range(roll..).next() else { return false };
+    result.field_str("diceEventId").filter(|id| !id.is_empty()).is_none_or(|id| {
+        pkg.rogue_module(crate::rlv2::runtime::profile::Topic::Rogue2.id()).and_then(|module| module.table("Dice"))
+            .and_then(|dice| dice.dict_record("DiceEvents", id)).is_some_and(|row| {
+                row.str("DiceGroupId") == Some(rule.group.as_str()) && row.i64("DicePointMax") == Some(upper)
+            })
+    })
+}
+
 pub(super) fn merchant_roll(pkg: &Package, roll: i64) -> RuleResult<DiceShelf> {
     let dice = merchant_dice(pkg)?;
     (roll > 0).then(|| dice.bands.range(roll..).next()).flatten().map(|(_, outcome)| *outcome)
@@ -1347,8 +1362,13 @@ fn buy_shop_good(
     };
     let plan=TradePlan::new(charge.quote.clone(),grants);
     let reward=RunRewards::new(pkg,theme,detail,now);
+    let gold_before = player["property"]["gold"].i64_or_zero();
     pushes.extend(plan.commit_with(&reward,state,player,current,|state,player,current|{
         charge.record(state,player,theme);
+        if matches!(theme, "rogue_2" | "rogue_3") && matches!(charge.counters.as_ref(), Some(SpendKind::Gold)) {
+            let gold_paid = gold_before.saturating_sub(player["property"]["gold"].i64_or_zero());
+            super::monthly::note_gold_spent(state, pkg, &current["game"], gold_paid)?;
+        }
         if let Some(bonus)=merchant.trade_bonus {bonus(state,pkg,detail,current,player,now)?;}
         if is_ticket {
             // Keep the shop's deferred ticket source and activation/receipt.
@@ -2005,10 +2025,16 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     let module_before = current.get("module").cloned();
 
     if method == "dice" {
+        // The dice table describes how the shelf is changed, not what can
+        // replace it. Reject before consuming a roll that cannot be confirmed.
+        local_shelf(pkg)?;
         let dice_group = merchant_dice(pkg)?;
         let quote=ResourceQuote::single(SpendKind::Reroll,1)?;
         if !quote.can_pay_parts(&player,&current) { return Ok(false); }
+        let before = current["module"]["dice"]["count"].i64_or_zero();
         play_merchant_dice(pkg,&quote,&mut player,&mut current)?;
+        let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
+        super::monthly::note_item_use(state, pkg, &current["game"], "DICE_POINT", paid)?;
         let seq = next_event_index(state)?;
         let dice_event = json!({
             "index": format!("e_{seq}"),

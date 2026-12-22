@@ -38,6 +38,10 @@ impl StartRules for Rogue2 {
         )?;
         Ok(())
     }
+    fn moved_ready(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
+        monthly::visit_water_node(p.state, p.pkg, &p.current["game"], p.kind);
+        Ok(())
+    }
     fn queued_authored(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
         let mut current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
         if combat::update_battle_layers(p.pkg, &mut current, None) {

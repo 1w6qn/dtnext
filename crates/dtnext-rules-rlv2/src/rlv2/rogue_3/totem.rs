@@ -75,31 +75,33 @@ fn real_type(node: &Value, shadow: &Value) -> i64 {
 }
 
 fn select_nodes(
+    pkg: &Package,
     layout: &Record<'_>,
     layout_id: &str,
     zone: &Value,
-    shadow: &Value,
+    portal: bool,
     origin: Option<(i64, i64)>,
     requested: &[String],
     wide: bool,
     rng_seed: u64,
 ) -> RuleResult<Vec<String>> {
     let nodes = zone.field_object("nodes").or_bad_request("当前区域没有可宣告的节点")?;
-    let portal = zone["id"]
-        .as_str()
-        .is_some_and(|id| id.starts_with("zone_s_"));
     let linked = if portal {
         "PortalLinkedNodeTypeData"
     } else {
         "LinkedNodeTypeData"
     };
-    let types = layout
-        .table(linked)
-        .and_then(|row| row.list("EffectiveNodeTypes"));
-    let accepted: Vec<_> = types
-        .iter()
-        .flat_map(|list| (0..list.len()).filter_map(|i| list.i64(i)))
-        .collect();
+    let rules = layout.table(linked).or_bad_request("原包缺少该密文板在当前区域的候选配置")?;
+    let types = |field| -> BTreeSet<i64> {
+        rules.list(field).into_iter()
+            .flat_map(|list| (0..list.len()).filter_map(move |index| list.i64(index)))
+            .collect()
+    };
+    let public_types = types("EffectiveNodeTypes");
+    let blur_types = types("BlurNodeTypes");
+    let blur = |name| pkg.enum_value("enum__Torappu_RoguelikeTotemBlurNodeType", name)
+        .is_some_and(|member| blur_types.contains(&member));
+    let (blur_battle, blur_nonbattle) = (blur("BATTLE"), blur("NO_BATTLE"));
     let min = layout.i64_or_zero("DistanceMin");
     let max = layout.i64_or_zero("DistanceMax");
     let vertical = layout.bool("VertPassable").unwrap_or(false);
@@ -107,11 +109,17 @@ fn select_nodes(
     let candidates: Vec<String> = reachable_nodes(nodes, origin, vertical)
         .into_iter()
         .filter_map(|(id, node, distance)| {
-            let ty = real_type(node, &shadow["nodes"][id]);
             let pos = position(&node["pos"])?;
-            (distance >= min
-                && distance <= max
-                && (accepted.is_empty() || accepted.contains(&ty))
+            // The map's wire visibility values are not the totem enum.
+            // A fully surveyed (3) node still has a public event type.
+            let eligible = match node.field_i64("visibility") {
+                Some(exploration::HIDE_BATTLE) => blur_battle,
+                Some(exploration::HIDE_INVISIBLE) => blur_nonbattle,
+                Some(0 | 3) | None => node.field_i64("type")
+                    .is_some_and(|kind| public_types.contains(&kind)),
+                _ => false,
+            };
+            (distance >= min && distance <= max && eligible
                 && (!only_vertical || edges(node).any(|(x, _)| x == pos.0)))
             .then(|| id.clone())
         })
@@ -267,7 +275,7 @@ pub fn use_totem(
     let zone_key = zone.to_string();
     let zone_data = current["map"]["zones"].get(&zone_key).or_bad_request("当前探索区域不存在")?;
     let zone_id = zone_data["id"].str_or_empty().to_owned();
-    let portal = zone_id.starts_with("zone_s_");
+    let portal = super::super::map::registered_portal(&detail, &zone_id);
     let origin =
         position(&current["player"]["cursor"]["position"]).or_else(|| portal.then_some((0, 0)));
     let mut shadow = super::super::exploration::truth_zone(state, &zone_key);
@@ -277,10 +285,11 @@ pub fn use_totem(
     let heal_affix = synergy && has_affix("rogue_3_totem_enchant_2");
     let cycle = synergy && has_affix("rogue_3_totem_enchant_3");
     let targets = select_nodes(
+        pkg,
         &layout.3,
         layout.1,
         zone_data,
-        shadow.as_ref().unwrap_or(&Value::Null),
+        portal,
         origin,
         requested,
         wide,

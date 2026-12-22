@@ -485,10 +485,20 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
         return Ok(false);
     }
     let mut quote=ResourceQuote::single(SpendKind::BankGold,total_spent)?;
-    if let Some(key)=exchange_cost { quote.add(SpendKind::Consumable(key.to_owned()),1)?; }
+    if let Some(key) = exchange_cost { quote.add(SpendKind::Consumable(key.to_owned()), 1)?; }
+    let key_before = exchange_cost.as_deref()
+        .filter(|id| theme == "rogue_2" && roguelike_item_type(pkg, &detail, id).as_deref() == Some("KEY_POINT"))
+        .map(|id| (id, current["inventory"]["consumable"][id].i64_or_zero()));
     let withdraw_after=withdraw_before+taken;
     let next_cost=if exchange {withdraw_after.max(1)} else {fee(withdraw_after+1)};
     (rules.before_grant)(&quote,&mut player,&mut current,&mut bank)?;
+    if let Some((id, before)) = key_before {
+        let paid = before.saturating_sub(current["inventory"]["consumable"][id].i64_or_zero());
+        if paid > 0 {
+            super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", paid)?;
+            super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "KEY_POINT", paid);
+        }
+    }
     bank["show"] = json!(true);
     let gain=(rules.convert_grant)(pkg,&current,taken);
     credit_gold(state,&mut player,&theme,gain,true);

@@ -52,7 +52,10 @@ pub(super) fn opening(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Gr
     grid
 }
 
-fn grid_rogue_2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
+fn grid_rogue_2_zone(
+    detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig,
+    bonus_columns: usize, locked_kinds: &[i64],
+) -> Grid {
     if zone == 6 {
         let mut grid = Grid::new(seed, 6, vec![1, 1, 1, 1]);
         for (x, node) in [BATTLE_SHOP, REST, BATTLE_NORMAL, BATTLE_BOSS].into_iter().enumerate() {
@@ -68,14 +71,19 @@ fn grid_rogue_2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorCon
     let (columns, max_branch) = (*columns, *max_branch);
     let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch, rules);
     heights.extend((0..bonus_columns).map(|position| 1 + Rng::new(seed, &format!("map|echo|{zone}|{position}")).below(max_branch)));
-    ColumnDraw {theme:"rogue_2",detail,zone,seed,rules}.build(
+    let weights = column_weights("rogue_2", zone).iter().copied()
+        .filter(|(kind, _)| !locked_kinds.contains(kind)).collect::<Vec<_>>();
+    ColumnDraw {theme:"rogue_2",detail,zone,seed,rules}.build_with_weights(
         heights, tail, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_2_vertical)),
-        |_| {},
+        &weights, |_| {},
     )
 }
 
 /// 官服抓包中第二层末有两处得偿所愿，第四层末另有一处诡意行商。
-pub(crate) fn generate_rogue_2_run_zone(detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>, variations: Vec<String>) -> Value {
+pub(crate) fn generate_rogue_2_run_zone(
+    detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>,
+    variations: Vec<String>, locked_kinds: &[i64],
+) -> Value {
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|zone|rogue_2|{zone}"));
@@ -86,7 +94,7 @@ pub(crate) fn generate_rogue_2_run_zone(detail: &Record<'_>, zone: i64, seed: u6
     });
     // This wording defines an extra column count, not a new topology or a roll weight.
     let bonus_columns = changed_width.next().filter(|_| changed_width.next().is_none()).unwrap_or(0);
-    let mut grid = grid_rogue_2_zone(detail, zone, seed, rules, bonus_columns);
+    let mut grid = grid_rogue_2_zone(detail, zone, seed, rules, bonus_columns, locked_kinds);
     grid.variation = variations;
     grid.into_zone()
 }
@@ -118,5 +126,5 @@ pub(crate) fn generate_rogue_2_hidden_zone(detail: &Record<'_>, seed: u64) -> Op
 }
 
 pub(super) fn draw(detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
-    Ok(grid_rogue_2_zone(detail, zone, seed, floor, 0))
+    Ok(grid_rogue_2_zone(detail, zone, seed, floor, 0, &[]))
 }

@@ -48,13 +48,18 @@ fn reward_relic_or_life(
             grant.property["hp"][key] = json!(before.saturating_add(count));
         }
     } else if id == rogue_2_combat::SURVIVOR_CONTRACT {
-        if let Some(current) = state.get(&["rlv2", "current"]) {
-            rogue_2_modes::progress(pkg, &current, &mut grant.player, "ITEM_GET", "RELIC", count);
-        }
         let mut current = json!({"inventory": grant.inventory.take()});
         add_inventory_relic(&mut current, id, now);
         rogue_2_combat::update_battle_layers(pkg, &mut current, None);
         grant.inventory = current["inventory"].take();
+        if let Some(current) = state.get(&["rlv2", "current"]) {
+            rogue_2_modes::progress(pkg, &current, &mut grant.player, "ITEM_GET", "RELIC", count);
+            if count > 0 && pkg.rogue_detail("rogue_2").is_some_and(|detail| {
+                content::roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
+            }) {
+                monthly::note_inventory_gain(state, pkg, &current["game"], "RELIC", 1)?;
+            }
+        }
     } else {
         return Ok(false);
     }

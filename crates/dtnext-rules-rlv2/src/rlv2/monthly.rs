@@ -4,7 +4,10 @@ use super::*;
 mod authored;
 mod objective;
 pub(in crate::rlv2) use objective::month_objective;
-pub(in crate::rlv2) use authored::{dungeon_entered, entered_first_zone, note_item_gain, note_item_use, record_chaos_change, transit_completed};
+pub(in crate::rlv2) use authored::{
+    dungeon_entered, entered_first_zone, note_gold_spent, note_inventory_gain, note_item_gain,
+    note_item_use, note_recruit_hope, record_chaos_change, transit_completed, visit_water_node,
+};
 
 const THEME: &str = "rogue_6";
 const ROGUE_4: &str = "rogue_4";
@@ -217,6 +220,7 @@ fn run_count(state: &mut PlayerState, key: &str) -> i64 {
 }
 
 const CLEARED_GRID_ZONES: &[&str] = &["rlv2", "run", "monthlyClearedGridZones"];
+const HUNT_VICTORIES: &str = "monthlyHuntVictories";
 
 /// A real main-grid exit (or verified ending) completes a zone once. The
 /// legacy score counter also includes travel that is not a completed zone.
@@ -233,6 +237,14 @@ pub(in crate::rlv2) fn record_completed_grid_zone(
         crate::ext::ext_set_i64(state, &path, 1)?;
     }
     Ok(())
+}
+
+pub(in crate::rlv2) fn note_hunt_victory(
+    state: &mut PlayerState, pkg: &Package, game: &Value, stage: &str,
+) {
+    if game["theme"] == THEME && authored::starts_in_active_period(pkg, game) {
+        run_counter_add(state, &[HUNT_VICTORIES, stage], 1);
+    }
 }
 
 fn task_progress(
@@ -266,6 +278,9 @@ fn task_progress(
         "UseAlchemy" => return Some(super::rogue_4_progress::run_count(state, "alchemy")),
         "TempUpgrade" => return Some(super::rogue_4_progress::run_count(state, "tempUpgrade")),
         "OpenRoad" => return Some(super::rogue_4_progress::run_count(state, "openRoad")),
+        "PassBattleStage" if theme == THEME && row.str("Id") == Some("rogue_6_task_29") => {
+            return Some(keyed(state, HUNT_VICTORIES));
+        }
         "PassBattleStage" => return Some(keyed(state, "wonStages")),
         "PassNodeSkyType" => return Some(keyed(state, "visitedSkyNodeTypes")),
         "PassNodeType" => return Some(keyed(state, "visitedNodeTypes")),

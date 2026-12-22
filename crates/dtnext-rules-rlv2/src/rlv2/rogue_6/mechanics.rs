@@ -223,6 +223,9 @@ pub(in crate::rlv2) fn finish_hunt(
         crate::ext::ext_set_i64(state, HUNT_CLEARED, zone)?;
         run_counter_add(state, &["huntWins"], 1);
         let mut current = state.get(&["rlv2", "current"]).or_internal("追猎对局缺失")?;
+        if let Some(stage) = hunt["stage"].as_str() {
+            super::super::monthly::note_hunt_victory(state, pkg, &current["game"], stage);
+        }
         if !has_relic(&current, HUNT_MEDAL) {
             let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
             pushes.extend(super::super::rogue_6_relics::gain(state, pkg, &detail, &mut current, player, HUNT_MEDAL, now)?);
@@ -703,9 +706,9 @@ pub(in crate::rlv2) fn weather_move<'a>(
 pub(in crate::rlv2) fn clear_weather(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
-    player: &mut Value,
     zone: i64,
     node: &str,
+    receipt: &str,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
@@ -715,24 +718,23 @@ pub(in crate::rlv2) fn clear_weather(
     for id in &covered {
         state.remove_value_with_delta(&["rlv2", "current", "module", "weather", "effectArea", id])?;
     }
-    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-    let buffs = relics(&current)
-        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
-        .filter(|buff| buff.key == "immediate_reward_on_weather_clear")
+    let buffs = super::relics::instances(&current)
+        .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
+        .filter_map(|(slot, relic)| Some((slot, relic["id"].as_str()?)))
+        .flat_map(|(slot, id)| relic_buffs(pkg, THEME, id).unwrap_or_default().into_iter().enumerate()
+            .filter(|(_, buff)| buff.key == "immediate_reward_on_weather_clear")
+            .map(move |(row, buff)| (format!("{slot}:{id}:{row}"), buff)))
         .collect::<Vec<_>>();
-    let mut messages = vec![clear.push_message()];
-    for buff in buffs {
+    let messages = vec![clear.push_message()];
+    for (source, buff) in buffs {
         let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 8);
         match buff.text("id").as_deref() {
             Some("rogue_6_ap") => {
                 let ap = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
                 current["module"]["gridZone"]["stepRemain"] = json!(ap.saturating_add(count));
             }
-            Some("pool_treasure") => {
-                messages.extend(super::super::rogue_6_relics::grant_effect(
-                    state, pkg, &detail, &mut current, player, "pool_treasure",
-                    count, now, &format!("clear-weather|{zone}|{node}"),
-                )?);
+            Some(pool @ "pool_treasure") => {
+                super::reward_pools::defer(state, "weatherClear", receipt, &source, pool, Some(count))?;
             }
             _ => {}
         }

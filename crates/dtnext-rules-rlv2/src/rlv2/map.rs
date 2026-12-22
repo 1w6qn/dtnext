@@ -664,8 +664,8 @@ fn fill_mid_columns(
     zone: i64,
     seed: u64,
     rules: &FloorConfig,
+    weights: &[(i64, i64)],
 ) {
-    let weights = column_weights(theme, zone);
     let columns = grid.columns.len().saturating_sub(1);
     for x in 0..columns {
         for y in 0..grid.columns[x].len() {
@@ -709,10 +709,18 @@ struct ColumnDraw<'a> {
 impl ColumnDraw<'_> {
     /// Shared draw → overrides → tail → edges pipeline. Hooks run after the
     /// original draws, so changing later cells does not change RNG consumption.
-    fn build(self, mut heights: Vec<usize>, tail: &[i64], vertical: Vertical, adjust: impl FnOnce(&mut Grid)) -> Grid {
+    fn build(self, heights: Vec<usize>, tail: &[i64], vertical: Vertical, adjust: impl FnOnce(&mut Grid)) -> Grid {
+        let weights = column_weights(self.theme, self.zone);
+        self.build_with_weights(heights, tail, vertical, weights, adjust)
+    }
+
+    fn build_with_weights(
+        self, mut heights: Vec<usize>, tail: &[i64], vertical: Vertical,
+        weights: &[(i64, i64)], adjust: impl FnOnce(&mut Grid),
+    ) -> Grid {
         heights.push(tail.len());
         let mut grid = Grid::new(self.seed,self.zone,heights);
-        fill_mid_columns(&mut grid,self.detail,self.theme,self.zone,self.seed,self.rules);
+        fill_mid_columns(&mut grid,self.detail,self.theme,self.zone,self.seed,self.rules,weights);
         adjust(&mut grid);
         fill_tail(&mut grid,self.detail,self.theme,self.zone,tail);
         grid.build_edges(false,vertical,self.rules);

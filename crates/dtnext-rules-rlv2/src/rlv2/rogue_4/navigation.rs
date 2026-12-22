@@ -57,6 +57,20 @@ fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Opti
 }
 fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
     rogue_4_relics::project_layers(f.pkg, f.detail, f.current, f.player);
+    if f.entry.retained || f.entry.recalled || f.entry.replacing_source || f.source_zone == f.entry.next_zone {
+        return Ok(());
+    }
+    let key = f.entry.next_zone.to_string();
+    let Some(zone) = f.current["map"]["zones"][&key].field_str("id") else { return Ok(()) };
+    let effects = difficulty_effects::current(f.pkg, f.current);
+    for (pool, count) in effects.floor_reward_pools(zone) {
+        // The package supplies the first-entry category and count, not the
+        // selection weights or exclusion rules for this draw.
+        let path = ["rlv2", "run", "deferredSarkazFloorRewards", zone, pool];
+        if crate::ext::ext_get(f.state, &path).is_none() {
+            crate::ext::ext_set(f.state, &path, json!({"count":count}))?;
+        }
+    }
     Ok(())
 }
 

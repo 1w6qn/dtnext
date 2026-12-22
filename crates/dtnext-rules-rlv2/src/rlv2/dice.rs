@@ -93,7 +93,21 @@ fn apply_dice_choice(
                 let shop_event_index = refresh_target
                     .strip_prefix("e_")
                     .and_then(|value| value.parse::<i64>().ok());
-                if let Some(shop_event_index) = shop_event_index {
+                let keep_saved_shelf = theme == Topic::Rogue2.id()
+                    && !pkg.allows_custom_rlv2_rules()
+                    && dice["_isSancheck"].as_bool() == Some(false)
+                    && dice["rerollCount"].as_i64() == Some(0)
+                    && super::shop::saved_merchant_result(pkg, &old_result)
+                    && pending.as_slice().first().is_some_and(|event| {
+                        event.field_str("index") == Some(refresh_target.as_str())
+                            && shop_content(event).is_some()
+                    });
+                if keep_saved_shelf && shop_event_index.is_some() {
+                    // Older rolls were already paid. Preserve the materialized
+                    // shelf and let the player leave the dice result; no refund
+                    // or replacement comes from the original result rows.
+                    crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
+                } else if let Some(shop_event_index) = shop_event_index {
                     let result = super::shop::merchant_roll(pkg, old_result["diceRoll"].i64_or_zero())?;
                     if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
@@ -192,9 +206,9 @@ fn apply_dice_choice(
             let mission_before = hooks.before_reroll(pkg, &current, &mut player);
             let before = current["module"]["dice"]["count"].i64_or_zero();
             quote.pay_parts(&mut player, &mut current)?;
-            if hooks.track_archive() && super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
+            if hooks.track_archive() {
                 let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
-                super::monthly::note_item_use(state, "DICE_POINT", paid);
+                super::monthly::note_item_use(state, pkg, &current["game"], "DICE_POINT", paid)?;
             }
             player["state"] = json!("PENDING");
             pending.install(&mut player);

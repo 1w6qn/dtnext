@@ -845,6 +845,37 @@ fn lose_hp(player: &mut Value, amount: i64) {
     add_hp(player, "current", -amount.min(hp.saturating_sub(1).max(0)));
 }
 
+fn scarlet_rest_tickets(detail: &Record<'_>) -> Vec<String> {
+    item_pool(detail, THEME, "ticket").into_iter()
+        .filter(|id| id.ends_with("_red") && detail.dict_record("RecruitTickets", id)
+            .and_then(|row| row.list("ExtraFreeRarity")).and_then(|row| row.i64(0)) == Some(5))
+        .collect()
+}
+
+/// Charge and entry are one landing transaction. The existing recruit queue
+/// prepends the ticket ahead of, rather than replacing, the safe-room scene.
+pub(in crate::rlv2) fn grant_scarlet_rest_ticket(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    detail: &Record<'_>,
+    current: &mut Value,
+    kind: i64,
+    now: i64,
+    event: &str,
+) -> RuleResult {
+    if kind != EV_REST || drama_id(current) != 18 || current["buff"]["capsule"]["active"] != true {
+        return Ok(());
+    }
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-rest|{event}")));
+    let id = draw(&mut rng, scarlet_rest_tickets(detail))
+        .or_internal("原包缺少猩红梦中奇缘的高级招募券")?;
+    let mut player = current["player"].clone();
+    RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, 1)?;
+    current["player"] = player;
+    current["buff"]["capsule"] = Value::Null;
+    Ok(())
+}
+
 pub(in crate::rlv2) fn scene_rewards(
     detail: &Record<'_>,
     current: &mut Value,
@@ -861,29 +892,18 @@ pub(in crate::rlv2) fn scene_rewards(
     match (node_type, capsule) {
         (16, 5 | 18) => {
             let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-rest|{event}")));
-            let tickets: Vec<_> = item_pool(detail, THEME, "ticket")
-                .into_iter()
-                .filter(|id| {
-                    if capsule == 18 {
-                        id.ends_with("_red")
-                    } else {
-                        id.rsplit_once('_').is_some_and(|(_, suffix)| {
-                            matches!(
-                                suffix,
-                                "pioneer"
-                                    | "warrior"
-                                    | "tank"
-                                    | "sniper"
-                                    | "caster"
-                                    | "support"
-                                    | "medic"
-                                    | "special"
-                                    | "5star"
-                            )
-                        })
-                    }
-                })
-                .collect();
+            let tickets = if capsule == 18 {
+                // Existing pending rest scenes may already have paid the HP.
+                scarlet_rest_tickets(detail)
+            } else {
+                item_pool(detail, THEME, "ticket").into_iter()
+                    .filter(|id| id.rsplit_once('_').is_some_and(|(_, suffix)| {
+                        matches!(suffix,
+                            "pioneer" | "warrior" | "tank" | "sniper" | "caster"
+                            | "support" | "medic" | "special" | "5star")
+                    }))
+                    .collect()
+            };
             if let Some(id) = draw(&mut rng, tickets) {
                 deterministic.push((id, 1));
             }

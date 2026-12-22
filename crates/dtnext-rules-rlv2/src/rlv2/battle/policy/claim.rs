@@ -109,9 +109,7 @@ impl ClaimRules for Rogue2 {
             let combat::TreasureAction::Dice { cost, .. } = combat::treasure_action(p.detail, p.sub)? else {
                 return Err(RuleError::bad_request("漂流秘匣未选择掷骰"));
             };
-            if crate::rlv2::monthly::mode_tracks_objectives(p.pkg, &p.current["game"]) {
-                crate::rlv2::monthly::note_item_use(p.state, "DICE_POINT", cost);
-            }
+            crate::rlv2::monthly::note_item_use(p.state, p.pkg, &p.current["game"], "DICE_POINT", cost)?;
             modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", cost);
             combat::on_spend_dice(p.pkg, p.current, cost);
             let seq = next_event_index(p.state)?;

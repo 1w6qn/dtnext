@@ -172,6 +172,7 @@ pub(in crate::rlv2) fn enter_floor(
     current: &mut Value,
     player: &mut Value,
     zone_id: &str,
+    same_region: bool,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
@@ -207,24 +208,29 @@ pub(in crate::rlv2) fn enter_floor(
         }
     }
 
-    for (slot, id, effect) in active_entries(pkg, current, "zone_into_reward") {
+    // 追忆重入原区域不算发现新区；zone_4_1 则有独立的原包入区条目。
+    if same_region {
+        return Ok(pushes);
+    }
+    for (ordinal, (slot, id, effect)) in active_entries(pkg, current, "zone_into_reward").into_iter().enumerate() {
         let reward = effect.text("id").unwrap_or_default();
-        if effect.text("zone").as_deref() != Some(zone_id)
-            || !matches!(reward.as_str(), "rogue_6_ap" | "pool_treasure")
-        {
-            continue;
+        let selector = effect.text("zone");
+        let count = positive(&effect, "count");
+        match reward.as_str() {
+            "rogue_6_ap" if selector.as_deref() == Some(zone_id) => {
+                pushes.extend(grant_effect(
+                    state, pkg, &detail, current, player, &reward, count, now,
+                    &format!("entry|{zone_id}|{id}|{slot}"),
+                )?);
+            }
+            "pool_treasure" if selector.as_deref() == Some(zone_id) => {
+                super::reward_pools::defer(state, "area", zone_id, &format!("{slot}:{id}:{ordinal}"), &reward, Some(count))?;
+            }
+            "pool_scrap_6" if selector.as_deref().is_none_or(|zone| zone == zone_id) => {
+                super::reward_pools::defer(state, "area", zone_id, &format!("{slot}:{id}:{ordinal}"), &reward, Some(count))?;
+            }
+            _ => {}
         }
-        pushes.extend(grant_effect(
-            state,
-            pkg,
-            &detail,
-            current,
-            player,
-            &reward,
-            positive(&effect, "count"),
-            now,
-            &format!("entry|{zone_id}|{id}|{slot}"),
-        )?);
     }
     if has_relic(current, HYDRA) {
         let layers = crate::ext::ext_get_i64(state, HYDRA_LAYERS)
@@ -534,6 +540,7 @@ pub(in crate::rlv2) fn artifact_kills(report: &Value) -> i64 {
 }
 
 pub(in crate::rlv2) fn battle_drops(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
@@ -542,6 +549,7 @@ pub(in crate::rlv2) fn battle_drops(
     kind: i64,
     zone: i64,
     now: i64,
+    receipt: &str,
     rewards: &mut Vec<Value>,
 ) -> RuleResult {
     let battle_id = snapshot["battleId"].str_or_empty();
@@ -584,8 +592,8 @@ pub(in crate::rlv2) fn battle_drops(
         _ if kind == 1 => Some("node_battle_normal"),
         _ => None,
     };
-    match pool {
-        Some(code) => Err(super::super::reward_pools::missing(code)),
-        None => Ok(()),
+    if let Some(code) = pool {
+        super::super::reward_pools::defer(state, "battle", receipt, "base-collectible", code, None)?;
     }
+    Ok(())
 }

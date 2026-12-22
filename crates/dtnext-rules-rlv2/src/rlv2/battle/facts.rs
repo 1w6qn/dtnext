@@ -1,5 +1,5 @@
 use super::super::*;
-use super::policy::{BattleRules, report::{SkyReport, ThemeFacts}};
+use super::policy::{BattleRules, report::{ReportContext, ThemeFacts}};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 
@@ -137,10 +137,10 @@ impl BattleOutcome {
         sky_snapshot: Option<&str>,
     ) -> RuleResult<Self> {
         let active = crate::ext::ext_get(state, &["rlv2", "battle"]);
-        let sky = SkyReport::match_active(active.as_ref(), report, sky_snapshot)?;
+        let context = ReportContext::match_active(active.as_ref(), report, sky_snapshot)?;
         let theme = current_theme(state).unwrap_or_default();
         let common = BattleFacts::from_report(report);
-        let theme = BattleRules::for_theme(&theme).report.read(state, pkg, report, &common, sky);
+        let theme = BattleRules::for_theme(&theme).report.read(state, pkg, report, &common, context);
         Ok(Self { common, theme })
     }
 
@@ -159,6 +159,20 @@ impl BattleOutcome {
     pub(in crate::rlv2) fn played_out(&self) -> bool {
         !self.give_up && !self.interrupt
     }
+}
+
+/// A named native receipt is identified by the complete kind, actor and event.
+/// Old and new report envelopes are alternatives, not additive receipts.
+pub(in crate::rlv2) fn simple_counter(report: &Value, actor: &str, event: &str) -> Option<i64> {
+    let info = &report["battleData"]["stats"]["extraBattleInfo"];
+    let keyed = info.object_entries().map(|(key, value)| (key.as_str(), value));
+    let pairs = info.array_items().filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
+    keyed.chain(pairs)
+        .filter(|(key, _)| key.strip_prefix("SIMPLE,").and_then(|fields| fields.split_once(','))
+            == Some((actor, event)))
+        .filter_map(|(_, value)| value.as_i64().filter(|count| *count >= 0))
+        .max()
+        .map(|count| count.min(1_000))
 }
 
 pub(in crate::rlv2) fn logged_counter(report: &Value, suffix: &str) -> i64 {

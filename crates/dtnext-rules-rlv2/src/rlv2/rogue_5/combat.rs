@@ -479,9 +479,8 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
         if effects.enabled("enemy.asp") {
             runes.targeted("enemy_attack_speed_down", &[("attack_speed", effects.count("enemy.asp") as f64)], &selector);
         }
-        if effects.enabled("enemy.resist") || tier == "BOSS" && effects.enabled("boss.resist") {
-            let key = if tier == "BOSS" && effects.enabled("boss.resist") { "boss.resist" } else { "enemy.resist" };
-            let scale = 1.0 - effects.fraction(key);
+        if effects.enabled("enemy.resist") {
+            let scale = 1.0 - effects.fraction("enemy.resist");
             for prefab in ["enemy_damage_scale[phy]", "enemy_damage_scale[mag]"] {
                 let labels = [
                     ("key", prefab),
@@ -490,6 +489,13 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
                 ];
                 runes.emit("global_buff_stack_base_one", &[("damage_scale", scale)], &labels);
             }
+        }
+        if tier == "BOSS" && effects.enabled("boss.resist") {
+            // Separate native incoming-physical/magical resistance; it must
+            // not replace the earlier all-enemy source or guess a joint rate.
+            runes.targeted("enemy_damage_resistance[inf]",
+                &[("damage_resistance", effects.fraction("boss.resist"))],
+                &[("selector.enemy_level_type", tier), ("selector.enemy_exclude", "enemy_10062_cjblon")]);
         }
     }
     if effects.enabled("talisman.hp") {
@@ -501,14 +507,13 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
         runes.attr("level_char_limit_add", &[("value", effects.count("deploy") as f64)]);
     }
     if effects.enabled("statue.hp") {
-        runes.targeted("enemy_max_hp_down", &[("max_hp", 1.0 + effects.fraction("statue.hp"))],
-            &[("selector.enemy", "trap_222_rgdysm|trap_258_rgcssm")]);
+        runes.emit("char_attribute_mul", &[("max_hp", effects.fraction("statue.hp"))],
+            &[("selector.char", SCULPTURE), ("selector.profession", "trap")]);
     }
     if effects.enabled("chess.atkHp") {
-        let n = 1.0 + effects.fraction("chess.atkHp");
-        let selector = [("selector.enemy", "trap_226_dychss")];
-        runes.targeted("enemy_atk_down", &[("atk",n)], &selector);
-        runes.targeted("enemy_max_hp_down", &[("max_hp",n)], &selector);
+        let n = effects.fraction("chess.atkHp");
+        runes.emit("char_attribute_mul", &[("atk", n), ("max_hp", n)],
+            &[("selector.char", CHESS_PIECE), ("selector.profession", "trap")]);
     }
     if effects.enabled("boss.dodge") {
         runes.emit("enemy_talent_blackboard_assign", &[("value", 1.0)],
@@ -734,7 +739,8 @@ pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
 }
 
 const MOVING_GOURD: &str = "enemy_2106_dyremy";
-const SCULPTURE: &str = "trap_222_rgdysm";
+pub(in crate::rlv2) const SCULPTURE: &str = "trap_222_rgdysm";
+const CHESS_PIECE: &str = "trap_226_dychss";
 
 pub(in crate::rlv2) fn record_battle_loot(
     facts: &mut super::super::rogue_5_mechanics::Rogue5BattleFacts,

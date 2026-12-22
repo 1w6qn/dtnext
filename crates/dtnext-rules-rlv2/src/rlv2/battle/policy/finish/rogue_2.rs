@@ -15,7 +15,8 @@ impl FinishRules for Rogue2 {
     fn early_damage(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution) -> RuleResult {
         let b = p.battle;
         let mut current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        commission::battle_dice(p.pkg, &mut current, p.player, b.started, b.outcome);
+        let spent = commission::battle_dice(p.pkg, &mut current, p.player, b.started, b.outcome);
+        crate::rlv2::monthly::note_item_use(p.state, p.pkg, &current["game"], "DICE_POINT", spent)?;
         let fx = combat::finish(p.state, p.pkg, &mut current, p.player, b.zone, b.outcome, b.is_nonterminal(r))?;
         r.damage = fx.damage.into();
         r.hp_gain = fx.hp;

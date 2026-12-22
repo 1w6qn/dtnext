@@ -22,7 +22,7 @@ pub(super) mod policy;
 use policy::{BattleRules, finish::{BattlePhase, FinishInput, FinishRules, Resolution}, start::{MovePhase, QueuePhase}};
 use damage::Damage;
 pub use facts::BattleOutcome;
-pub(super) use facts::logged_counter;
+pub(super) use facts::{logged_counter, simple_counter};
 
 #[derive(Debug, Clone)]
 pub struct BattleFinishOutcome {

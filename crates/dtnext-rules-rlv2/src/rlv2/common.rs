@@ -215,6 +215,31 @@ pub(super) fn challenge_completed(outer: &Value, id: &str) -> bool {
         || outer["challenge"]["reward"][id].as_i64() == Some(1)
 }
 
+/// Match the authored prerequisite, not the visual order of its entries.
+pub(super) fn challenge_requirement_met(
+    detail: &Record<'_>, row: &Record<'_>, cleared: impl Fn(&str) -> bool,
+) -> bool {
+    let Some(text) = row.nonempty_str("ChallengeUnlockDesc") else { return true };
+    let Some((target, suffix)) = text.strip_prefix("完成<").or_else(|| text.strip_prefix("通过<"))
+        .and_then(|rest| rest.split_once('>')) else { return false };
+    let entries = detail.records("Challenges").filter_map(|entry| entry.table("Value"));
+    if matches!(suffix, "解锁" | "后解锁") {
+        let mut candidates = entries.filter(|entry| entry.str("ChallengeName") == Some(target));
+        return candidates.next().and_then(|entry| entry.nonempty_str("ChallengeId")).is_some_and(cleared)
+            && candidates.next().is_none();
+    }
+    let count = suffix.strip_prefix("中任意").and_then(|text| {
+        text.strip_suffix("个调查目标解锁").or_else(|| text.strip_suffix("个探索条目后解锁"))
+    }).and_then(|n| match n {
+        "一" => Some(1), "二" | "两" => Some(2), "三" => Some(3),
+        _ => n.parse::<usize>().ok().filter(|&n| n > 0),
+    });
+    count.is_some_and(|n| entries
+        .filter(|entry| entry.str("ChallengeGroupName") == Some(target))
+        .filter_map(|entry| entry.nonempty_str("ChallengeId"))
+        .filter(|id| cleared(id)).take(n).count() == n)
+}
+
 pub(super) fn no_run() -> RuleError {
     RuleError::bad_request("当前没有进行中的集成战略对局")
 }

@@ -129,44 +129,11 @@ pub(in crate::rlv2) fn prepare_floor(
         }
     }
     if (3..=6).contains(&floor)
-        && has_relic(current, ROAD)
         && !has_relic(current, FLOWER)
         && crate::ext::ext_get_i64(state, &["rlv2", "run", "sami", "roadFloor"]) == Some(floor)
     {
-        let battle_x = last - 3;
-        if let (Some(before), Some(after)) = (
-            column(nodes, battle_x, true),
-            column(nodes, battle_x + 1, true),
-        ) {
-            let stage = truth["nodes"][&before]["stage"]
-                .as_str()
-                .map(str::to_owned)
-                .filter(|id| id.starts_with("ro3_e_"))
-                .or_else(|| {
-                    let stages = detail.list("Stages")?;
-                    (0..stages.len())
-                        .filter_map(|i| stages.table(i)?.str("Key"))
-                        .find(|id| id.starts_with(&format!("ro3_e_{floor}_")))
-                        .map(str::to_owned)
-                });
-            if let Some(stage) = stage {
-                set_node(nodes, truth, &before, 2, Some(&stage));
-            }
-            set_node(nodes, truth, &after, EV_STORY, None);
-            let pos = nodes[&after]["pos"].clone();
-            if let Some(next) = nodes
-                .get_mut(&before)
-                .and_then(|node| node["next"].as_array_mut())
-            {
-                next.retain(|edge| edge["x"].as_i64() != Some(battle_x));
-                if !next
-                    .iter()
-                    .any(|edge| edge["x"] == pos["x"] && edge["y"] == pos["y"])
-                {
-                    next.push(pos);
-                }
-            }
-            pin(state, &key, &after, "scene_ro3_story3_enter")?;
+        if let Some(limit) = authored_road_limit(pkg, detail, current) {
+            bind_ending_road(state, detail, nodes, truth, floor, last, limit)?;
         }
     }
     if floor == 7 {
@@ -178,6 +145,75 @@ pub(in crate::rlv2) fn prepare_floor(
         }
     }
     Ok(())
+}
+
+pub(in crate::rlv2) fn active_road_buffs(pkg: &Package, current: &Value) -> Option<Vec<RelicBuff>> {
+    if !current["inventory"]["relic"].object_values().any(|item| {
+        item["id"].as_str() == Some(ROAD) && item["used"].as_bool() != Some(true)
+    }) {
+        return None;
+    }
+    super::super::content::run_relic_buffs(pkg, current, THEME, ROAD)
+}
+
+fn authored_road_limit(pkg: &Package, detail: &Record<'_>, current: &Value) -> Option<usize> {
+    // Only the authored scout award and the active relic authorize this path.
+    let award = detail.dict_record("Choices", "choice_ro3_scout_3")?
+        .table("DisplayData")?.nonempty_str("ItemId")?;
+    if award != ROAD {
+        return None;
+    }
+    let buffs = active_road_buffs(pkg, current)?;
+    let mut rows = buffs.iter().filter(|buff| buff.key == "force_path_gen"
+        && buff.label_value("type") == Some("R3_ENDING_3"));
+    let row = rows.next()?;
+    let limit = row.num("max_in_layer")?;
+    // A positive weight enables the authored mechanism; it is not a percentage
+    // and the cap is not a request to generate that many paths.
+    (rows.next().is_none() && row.num("weight").is_some_and(|n| n.is_finite() && n > 0.0)
+        && limit.is_finite() && limit.fract() == 0.0 && (1.0..=f64::from(i32::MAX)).contains(&limit))
+        .then_some(limit as usize)
+}
+
+fn bind_ending_road(
+    state: &mut PlayerState, detail: &Record<'_>, nodes: &mut Map<String, Value>,
+    truth: &mut Value, floor: i64, last: i64, limit: usize,
+) -> RuleResult {
+    const SCENE: &str = "scene_ro3_story3_enter";
+    let zone = floor.to_string();
+    let pins = crate::ext::ext_get(state, &["rlv2", "run", "sami", "scenes", &zone]);
+    let placed = pins.as_ref().and_then(Value::as_object)
+        .map_or(0, |entries| entries.values().filter(|value| value.as_str() == Some(SCENE)).count());
+    if placed >= limit || detail.dict_record("ChoiceScenes", SCENE).is_none() {
+        return Ok(());
+    }
+
+    // Keep the established single placement and no new draws. Never force an
+    // orphaned story if the known layout lacks a battle, next edge list or node.
+    let battle_x = last - 3;
+    let (Some(before), Some(after)) = (column(nodes, battle_x, true), column(nodes, battle_x + 1, true))
+        else { return Ok(()) };
+    let pos = nodes[&after]["pos"].clone();
+    if map::NodeCoord::parse(&pos).is_none() || nodes[&before]["next"].as_array().is_none()
+        || pins.as_ref().and_then(|entries| entries.get(&after)).is_some()
+    {
+        return Ok(());
+    }
+    let elites = map::stage_pool(detail, &format!("ro3_e_{floor}_"));
+    let stage = truth["nodes"][&before]["stage"].as_str()
+        .and_then(|id| elites.iter().find(|candidate| candidate.as_str() == id))
+        .or_else(|| elites.first());
+    let Some(stage) = stage else { return Ok(()) };
+
+    set_node(nodes, truth, &before, 2, Some(stage));
+    set_node(nodes, truth, &after, EV_STORY, None);
+    if let Some(next) = nodes.get_mut(&before).and_then(|node| node["next"].as_array_mut()) {
+        next.retain(|edge| edge["x"].as_i64() != Some(battle_x));
+        if !next.iter().any(|edge| edge["x"] == pos["x"] && edge["y"] == pos["y"]) {
+            next.push(pos);
+        }
+    }
+    pin(state, &zone, &after, SCENE)
 }
 
 fn column(nodes: &Map<String, Value>, x: i64, bottom: bool) -> Option<String> {

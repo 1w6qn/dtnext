@@ -74,27 +74,13 @@ pub(in crate::rlv2) fn sync_outer(
     {
         return;
     }
-    let mut challenges: Vec<_> = key_values(detail.list("Challenges")).collect();
-    challenges.sort_by_key(|(id, row)| (row.i64("ChallengeGroup"), row.i64("SortId"), *id));
-    let required = [0, 1, 3, 1];
-    let mut totals = [0; 5];
-    let mut previous = None;
-    for (id, row) in challenges {
-        let Some(group @ 1..=4) = row.i64("ChallengeGroup") else {
-            continue;
-        };
-        let group = group as usize;
+    for (id, row) in key_values(detail.list("Challenges")) {
         let done = common::challenge_completed(outer, id);
-        let open = totals[group - 1] >= required[group - 1]
-            && previous.is_none_or(|(prior_group, prior_done)| prior_group != group || prior_done);
-        let field = &mut outer["challenge"]["grade"][id];
-        *field = json!(if done {
-            2
-        } else {
-            field.as_i64().unwrap_or(0).max(i64::from(open))
+        let open = common::challenge_requirement_met(detail, &row, |prerequisite| {
+            common::challenge_completed(outer, prerequisite)
         });
-        totals[group] += usize::from(done);
-        previous = Some((group, done));
+        let field = &mut outer["challenge"]["grade"][id];
+        *field = json!(if done { 2 } else { field.i64_or_zero().max(i64::from(open)) });
     }
 }
 
@@ -203,10 +189,7 @@ pub(in crate::rlv2) fn prepare_run(
         ext_set(state, INTERVIEW_CHAR, character)?;
     }
     let pending = current["player"]["pending"].as_array_mut().or_internal("缺少萨米开局事件")?;
-    let mut bands = vec_strings(init, "InitialBandRelic");
-    if id == "rogue_3_challenge_03" {
-        bands.retain(|band| band != "rogue_3_band_3");
-    }
+    let bands = vec_strings(init, "InitialBandRelic");
     for mut event in std::mem::take(pending) {
         match event["type"].as_str() {
             Some("GAME_INIT_GIFT" | "GAME_INIT_SUPPORT") => continue,
@@ -221,7 +204,11 @@ pub(in crate::rlv2) fn prepare_run(
     *pending = events;
     current["game"]["outer"] = json!({"support":false});
     if mode == INVESTIGATION {
-        current["player"]["property"]["maxLevel"] = json!(50);
+        if let Some(max) = investigation_levels(detail, current).into_iter().flat_map(|rows| rows.records())
+            .filter_map(|level| level.i64("Key")).filter(|&level| level > 0).max()
+        {
+            current["player"]["property"]["maxLevel"] = json!(max);
+        }
         add_inventory_relic(current, "rogue_3_feature_explore", now);
         current["player"]["innerMission"] = json!(challenge_tasks(state, pkg, current, detail));
     }
@@ -260,6 +247,12 @@ pub(in crate::rlv2) fn boss_stage(current: &Value, entropy: u64) -> Option<&'sta
         6 | 8 => "ro3_b_6",
         _ => ["ro3_b_4", "ro3_b_5", "ro3_b_6"][rng_below(&mut SeededRng::new(entropy), 3)],
     })
+}
+
+fn percentage(text: &str) -> Option<(i64, &str)> {
+    let (digits, rest) = text.split_once('%')?;
+    let value = digits.parse::<i64>().ok().filter(|&n| n >= 0)?;
+    Some((value, rest))
 }
 
 pub(in crate::rlv2) fn battle_exp(
@@ -309,15 +302,21 @@ pub(in crate::rlv2) fn battle_exp(
             .filter(|ratio| ratio.is_finite() && *ratio >= -1.0)
             .fold(100i64, |factor, ratio| factor.saturating_add((ratio * 100.0).round() as i64))
     } else { 100 };
-    let mut mode_factor = match challenge {
-        8..=10 => 120,
-        11..=13 => 150,
-        _ => 100,
-    };
-    if challenge == 12 {
-        let declarations = ext_get_i64(state, &["rlv2", "run", "totemsUsed"]).unwrap_or(0);
-        mode_factor += declarations.max(0).saturating_mul(5);
-    }
+    let conditions = current["game"]["predefined"].as_str()
+        .and_then(|id| detail.dict_record("Challenges", id))
+        .and_then(|row| row.list("ChallengeConditionDes"));
+    let base = dtnext_data::record::strings(conditions).find_map(|text| {
+        let (n, tail) = percentage(text.strip_prefix("调查熟练度获取效率+")?)?;
+        tail.starts_with("，将遭遇").then_some(n)
+    }).unwrap_or(0);
+    let per_use = dtnext_data::record::strings(conditions).find_map(|text| {
+        let (n, tail) = percentage(text.strip_prefix("使用密文板时调查熟练度获取效率永久提升")?)?;
+        tail.is_empty().then_some(n)
+    });
+    let added = per_use.map_or(0, |n| {
+        ext_get_i64(state, &["rlv2", "run", "totemsUsed"]).unwrap_or(0).max(0).saturating_mul(n)
+    });
+    let mode_factor = 100i64.saturating_add(base).saturating_add(added);
     Some(exp.saturating_mul(node_factor).saturating_mul(mode_factor) / 10_000)
 }
 

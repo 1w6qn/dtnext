@@ -134,6 +134,8 @@ impl RewardRules for Rogue5 {
         let kind = p.result.verdict.special;
         let base_award = p.result.verdict.base_award;
         let loot = p.extras.loot;
+        let sculpture_deaths = outcome.rogue_5().filter(|_| outcome.played_out())
+            .map_or(0, |facts| facts.sculpture_deaths);
         if kind == Encounter::Sky {
             let current = state
                 .get(&["rlv2", "current"])
@@ -151,7 +153,7 @@ impl RewardRules for Rogue5 {
                 base_award.map_or(0, |base| base.1),
                 &mut rewards,
             );
-            let copper_gift = copper::battle_drops(pkg, &current, &mut rewards);
+            let copper_gift = copper::battle_drops(pkg, &current, &mut rewards, true, sculpture_deaths);
             combat::tag_rewards(&mut rewards, loot, copper_gift);
             return Ok(rewards);
         }
@@ -224,13 +226,9 @@ impl RewardRules for Rogue5 {
                 }
             }
         }
-        let copper_gift = if ordinary || group_duel {
-            state.get(&["rlv2", "current"]).and_then(|current| {
-                copper::battle_drops(pkg, &current, &mut rewards)
-            })
-        } else {
-            None
-        };
+        let copper_gift = state.get(&["rlv2", "current"]).and_then(|current| {
+            copper::battle_drops(pkg, &current, &mut rewards, ordinary || group_duel, sculpture_deaths)
+        });
         combat::tag_rewards(&mut rewards, loot, copper_gift);
         Ok(rewards)
     }
@@ -245,7 +243,7 @@ impl RewardRules for Rogue5 {
                 base_award.map_or(0, |base| base.1),
                 &mut rewards,
             );
-            copper::battle_drops(pkg, &current, &mut rewards)
+            copper::battle_drops(pkg, &current, &mut rewards, true, 0)
         } else {
             None
         };

@@ -4,8 +4,9 @@ use dtnext_rules_core::prelude::*;
 use super::{ChoiceRules, SceneStyle};
 
 type NativeMenu = fn(&Record<'_>, &str) -> Option<Vec<String>>;
-const NATIVE_MENUS: [NativeMenu; 9] = [
+const NATIVE_MENUS: [NativeMenu; 10] = [
     blackstream_reward_claim,
+    garden_market_menu,
     authored_one_step_menus,
     super::routes::castle_music_menu,
     super::grid::authored_task_menu,
@@ -47,7 +48,35 @@ fn authored_one_step_menus(detail: &Record<'_>, scene: &str) -> Option<Vec<Strin
     Some(vec!["choice_leave".into()])
 }
 
+fn garden_market_menu(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let (option, next) = match scene {
+        "scene_ro5_market_21" => (Some("choice_ro5_market_35"), "scene_ro5_market_22"),
+        "scene_ro5_market_23" => (Some("choice_ro5_market_37"), "scene_ro5_market_24"),
+        "scene_ro5_market_25" => (Some("choice_ro5_market_41"), "scene_ro5_market_22"),
+        // The original destination and its narration exist, but it does
+        // not identify the trade partners/items. Only expose the safe exit.
+        "scene_ro5_market_22" | "scene_ro5_market_24" | "scene_ro5_market_26" => (None, ""),
+        _ => return None,
+    };
+    if detail.dict_record("ChoiceScenes", scene)?.str("Title") != Some("点睛") { return None; }
+    let mut result = Vec::new();
+    if let Some(option) = option {
+        if detail.dict_record("Choices", option)?.str("NextSceneId") != Some(next)
+            || detail.dict_record("ChoiceScenes", next)?.str("Title") != Some("点睛") {
+            return None;
+        }
+        result.push(option.into());
+    }
+    detail.dict_record("Choices", "choice_leave")?;
+    result.push("choice_leave".into());
+    Some(result)
+}
+
 fn blackstream_reward_claim(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    if scene == "scene_ro6_wish_1" {
+        return (detail.dict_record("ChoiceScenes", scene)?.str("Title") == Some("无人商店")
+            && detail.dict_record("Choices", "choice_leave").is_some()).then(|| vec!["choice_leave".into()]);
+    }
     let choice = match scene {
         "scene_ro6_normal4_26" => "choice_ro6_normal4_26",
         "scene_ro6_normal4_27" => "choice_leave",

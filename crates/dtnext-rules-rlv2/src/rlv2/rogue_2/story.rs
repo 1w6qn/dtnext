@@ -95,7 +95,7 @@ pub(in crate::rlv2) fn choice_cost(
     current: &mut Value,
     player: &mut Value,
     choice: &str,
-) -> bool {
+) -> RuleResult<bool> {
     match choice {
         "choice_ro2_bossa1_1" => {
             let population = &mut player["property"]["population"]["max"];
@@ -113,16 +113,13 @@ pub(in crate::rlv2) fn choice_cost(
             let key = "rogue_2_key";
             let before = current["inventory"]["consumable"][key].i64_or_zero().max(0);
             consumable_add(current, key, -1);
-            if current["game"]["theme"] == THEME
-                && super::super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
-                let paid = before.saturating_sub(current["inventory"]["consumable"][key].i64_or_zero().max(0));
-                super::super::monthly::note_item_use(state, "KEY_POINT", paid);
-            }
-            super::super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", 1);
+            let paid = before.saturating_sub(current["inventory"]["consumable"][key].i64_or_zero().max(0));
+            super::super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", paid)?;
+            super::super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", paid);
         }
-        _ => return false,
+        _ => return Ok(false),
     }
-    true
+    Ok(true)
 }
 
 fn knight_active(detail: &Record<'_>, current: &Value) -> bool {

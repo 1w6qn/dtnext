@@ -69,6 +69,11 @@ impl Effects {
     pub(super) fn castle_floor_rewards<'a>(
         &'a self, zone: &'a str,
     ) -> impl Iterator<Item = (&'a str, i64)> + 'a {
+        self.floor_reward_pools(zone)
+    }
+    pub(super) fn floor_reward_pools<'a>(
+        &'a self, zone: &'a str,
+    ) -> impl Iterator<Item = (&'a str, i64)> + 'a {
         self.rows.iter(Phase::EnterFloor.name(), "zone_into_reward_pool")
             .filter(move |buff| buff.label_value("zone") == Some(zone))
             .filter_map(|buff| Some((buff.label_value("pool")?, buff.num("count")? as i64)))
@@ -365,6 +370,30 @@ pub(super) fn current(pkg: &Package, run: &Value) -> Arc<Effects> {
     }
 }
 
+fn interpret_floor_reward(detail: &Record<'_>, theme: &str, text: &str, effects: &mut Effects) {
+    let Some((region, reward)) = text.strip_prefix("进入")
+        .and_then(|line| line.split_once("时，随机获得")) else { return };
+    let name = region.strip_prefix('【').and_then(|line| line.strip_suffix('】')).unwrap_or(region);
+    let pools: &[&str] = match (theme, reward) {
+        ("rogue_1", "一份剧作家手稿") => &["playwright_manuscript"],
+        ("rogue_1", "一个负面效果收藏品和一个特殊的正面效果收藏品") => {
+            &["negative_relic", "special_positive_relic"]
+        }
+        ("rogue_4", "一个遭诅古物") => &["curse_relic"],
+        _ => return,
+    };
+    let mut zones = key_values(detail.list("Zones"))
+        .filter(|(id, row)| row.str("Name") == Some(name)
+            && id.strip_prefix("zone_").is_some_and(|index| index.parse::<i64>().is_ok()));
+    let Some((zone, _)) = zones.next().filter(|_| zones.next().is_none()) else { return };
+    for &pool in pools {
+        let mut buff = RelicBuff::scalar("zone_into_reward_pool", "count", 1.0);
+        buff.entries.push(("zone".into(), None, Some(zone.to_owned())));
+        buff.entries.push(("pool".into(), None, Some(pool.to_owned())));
+        effects.rows.push(Phase::EnterFloor.name(), buff);
+    }
+}
+
 // These tokens identify a mechanic, not a difficulty level. A later release can move,
 // remove or repeat a line without carrying the previous release's thresholds or values.
 fn interpret(pkg: &Package, theme: &str, t: &str, detail: &Record<'_>, e: &mut Effects) {
@@ -413,30 +442,9 @@ fn interpret(pkg: &Package, theme: &str, t: &str, detail: &Record<'_>, e: &mut E
         e.read(t, "spawn.resist", "秒内受到物理和法术伤害", "%");
         e.read(t, "spawn.atk", "攻击力", "%");
     }
+    interpret_floor_reward(detail, theme, t, e);
     match theme {
         "rogue_1" => {
-            if let Some((name, reward)) = t.strip_prefix("进入【")
-                .and_then(|text| text.split_once("】时，随机获得"))
-            {
-                let mut zones = key_values(detail.list("Zones"))
-                    .filter(|(id, row)| row.str("Name") == Some(name)
-                        && id.strip_prefix("zone_").is_some_and(|n| n.parse::<i64>().is_ok()));
-                if let Some((zone, _)) = zones.next().filter(|_| zones.next().is_none()) {
-                    let pools: &[&str] = match reward {
-                        "一份剧作家手稿" => &["playwright_manuscript"],
-                        "一个负面效果收藏品和一个特殊的正面效果收藏品" => {
-                            &["negative_relic", "special_positive_relic"]
-                        }
-                        _ => &[],
-                    };
-                    for pool in pools {
-                        let mut buff = RelicBuff::scalar("zone_into_reward_pool", "count", 1.0);
-                        buff.entries.push(("zone".into(), None, Some(zone.to_owned())));
-                        buff.entries.push(("pool".into(), None, Some((*pool).to_owned())));
-                        e.rows.push(Phase::EnterFloor.name(), buff);
-                    }
-                }
-            }
             for (token, key) in [
                 ("初始随机获得一份剧作家手稿", "start.manuscript"),
                 ("初始改为随机获得一个负面效果收藏品", "start.negative"),

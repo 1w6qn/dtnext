@@ -363,6 +363,19 @@ pub(super) fn credit_gold(state:&mut PlayerState,player:&mut Value,theme:&str,co
     }
 }
 
+fn convert_current_life(detail: &Record<'_>, player: &mut Value, buff: &RelicBuff) -> bool {
+    if buff.key != "count_a_to_b"
+        || !NativeResource::Hp.id(detail).is_some_and(|id| buff.label_value("id_a") == Some(id))
+        || !NativeResource::Shield.id(detail).is_some_and(|id| buff.label_value("id_b") == Some(id))
+    {
+        return false;
+    }
+    let converted = player["property"]["hp"]["current"].i64_or_zero().saturating_sub(1).max(0);
+    add_hp(player, "current", -converted);
+    add_property_i64(player, "shield", converted);
+    true
+}
+
 fn grant_reward_item(
     grant: RunRewards<'_>,
     state: &mut PlayerState,
@@ -540,7 +553,9 @@ fn grant_reward_item(
                         super::portal::reveal_current_shops(state, pkg, current, player, now)?;
                     }
                     for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
-                        if buff.key != "immediate_reward" || buff.text("zone_type").is_some() {
+                        if convert_current_life(detail, player, &buff)
+                            || buff.key != "immediate_reward" || buff.text("zone_type").is_some()
+                        {
                             continue;
                         }
                         let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
@@ -592,14 +607,7 @@ fn grant_reward_item(
                                 detail, current, now, id, amount.max(0) as usize,
                             ),
                             "upgrade_dice" => super::rogue_2_combat::upgrade_dice(pkg, current),
-                            "count_a_to_b" if NativeResource::Hp.id(detail).is_some_and(|id| buff.label_value("id_a") == Some(id))
-                                && NativeResource::Shield.id(detail).is_some_and(|id| buff.label_value("id_b") == Some(id)) =>
-                            {
-                                let hp = player["property"]["hp"]["current"].i64_or_zero();
-                                let converted = hp.saturating_sub(1).max(0);
-                                add_hp(player, "current", -converted);
-                                add_property_i64(player, "shield", converted);
-                            }
+                            "count_a_to_b" => { convert_current_life(detail, player, &buff); }
                             _ => {}
                         }
                     }
@@ -607,6 +615,9 @@ fn grant_reward_item(
                 }
                 if theme == "rogue_3" && count > 0 {
                     for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
+                        if convert_current_life(detail, player, &buff) {
+                            continue;
+                        }
                         let sign = match buff.key.as_str() {
                             "immediate_reward" => 1,
                             "immediate_cost" => -1,
@@ -647,6 +658,12 @@ fn grant_reward_item(
         "MAX_WEIGHT" if theme == "rogue_6" => {
             pushes.extend(scrap::adjust_limit(current, count)?);
         }
+        "FEATURE" if theme == "rogue_5" && id == "rogue_5_relic_spband_1" && count > 0 => {
+            // The sky entry consumes the native feature's two one-time buffs together.
+            if !has_relic(current, id) {
+                add_inventory_relic(current, id, now);
+            }
+        }
         "SPECIAL_ZONE_AP" if theme == "rogue_5" => {
             if !super::portal::change_sky_ap(current, player, count)? {
                 consumable_add(current, id, count);
@@ -663,8 +680,8 @@ fn grant_reward_item(
                 let quote=locked_chest_quote(detail,theme)?;
                 quote.pay_parts(player,current)?;
                 let count=quote.costs.values().copied().next().expect("chest quote contains one key cost");
-                if theme == "rogue_2" && super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
-                    super::monthly::note_item_use(state, "KEY_POINT", count);
+                if theme == "rogue_2" {
+                    super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", count)?;
                 }
                 super::rogue_2_modes::progress(pkg,current,player,"ITEM_COST","KEY_POINT",count);
                 if theme=="rogue_2" && roguelike_item_type(pkg,detail,relic_id).as_deref()==Some("RELIC") {
@@ -728,6 +745,9 @@ fn grant_reward_item(
         }
         "ACTIVE_TOOL" if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5") && count > 0 => {
             add_active_tool(current, id, now);
+            if theme == "rogue_3" {
+                super::monthly::note_inventory_gain(state, pkg, &current["game"], "ACTIVE_TOOL", 1)?;
+            }
             if theme == "rogue_5" {
                 run_counter_add(state, &["activeTools"], 1);
             } else {
@@ -753,6 +773,7 @@ fn grant_reward_item(
         }
         "ACTIVE_TOOL" if theme == "rogue_2" && count > 0 => {
             add_active_tool(current, id, now);
+            super::monthly::note_inventory_gain(state, pkg, &current["game"], "ACTIVE_TOOL", 1)?;
             super::rogue_2_progress::note_collectible(state, id)?;
         }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {

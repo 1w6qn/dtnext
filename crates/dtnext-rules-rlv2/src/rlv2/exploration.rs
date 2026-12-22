@@ -355,7 +355,7 @@ pub(super) fn clear_run_context(state: &mut PlayerState) -> RuleResult {
 
 const EV_UNKNOWN: i64 = 256;
 pub(super) const HIDE_BATTLE: i64 = 2;
-const HIDE_INVISIBLE: i64 = 1;
+pub(super) const HIDE_INVISIBLE: i64 = 1;
 
 /// A saved map is state, not a request to reroll. A grid also needs its matching
 /// play-state and a recorded position; a column map starts before its first column.
@@ -732,10 +732,8 @@ pub(super) fn spend_route_key(
         .unwrap_or(0);
     RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
     consumable_add(current, &item_id, -count);
-    if super::monthly::mode_tracks_objectives(pkg, &current["game"])
-        && roguelike_item_type(pkg, detail, &item_id).as_deref() == Some("KEY_POINT")
-    {
-        super::monthly::note_item_use(state, "KEY_POINT", count);
+    if roguelike_item_type(pkg, detail, &item_id).as_deref() == Some("KEY_POINT") {
+        super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", count)?;
     }
     Ok(Some(RouteKeySpend::Consumable))
 }

@@ -310,12 +310,12 @@ pub(in crate::rlv2) fn battle_dice(
     player: &mut Value,
     event: &Value,
     outcome: &BattleOutcome,
-) {
+) -> i64 {
     if outcome.interrupt || outcome.give_up {
-        return;
+        return 0;
     }
-    let rolls = some_or!(event["content"]["battle"]["diceRoll"].as_array(), return);
-    let card = some_or!(rogue_2_difficulty::battle_dice_card(pkg, current), return);
+    let rolls = some_or!(event["content"]["battle"]["diceRoll"].as_array(), return 0);
+    let card = some_or!(rogue_2_difficulty::battle_dice_card(pkg, current), return 0);
     // 一次部署和对应的自动技能属于同一次掷骰。只认本场配发的卡和实际使用的预投前缀。
     let deployed = outcome.deployments.get(&card).copied().unwrap_or_default();
     let triggered = pkg
@@ -333,7 +333,7 @@ pub(in crate::rlv2) fn battle_dice(
         .min(rolls.len() as i64)
         .min(rogue_2_difficulty::battle_dice_limit(pkg, current));
     if spent <= 0 {
-        return;
+        return 0;
     }
     let before = resource(player, current);
     current["module"]["dice"]["count"] = json!(available - spent);
@@ -343,6 +343,7 @@ pub(in crate::rlv2) fn battle_dice(
     if let Some(highest) = rolls[..spent as usize].iter().filter_map(Value::as_i64).max() {
         rolled(pkg, player, highest);
     }
+    spent
 }
 
 fn reward_scene(scene: &str, now: i64, seq: i64, extra: bool) -> Option<Value> {

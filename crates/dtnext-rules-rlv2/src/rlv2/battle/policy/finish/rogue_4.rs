@@ -76,8 +76,11 @@ impl FinishRules for Rogue4 {
         } else { Vec::new() };
         relics::battle_finished(p.state, p.pkg, detail, &mut current, p.player, b.stage, b.kind, r.victory, perfect, b.outcome, before, level, b.now)?;
         mechanics::finish_battle(p.pkg, &mut current, before, level);
-        if r.victory {
+        // This is the continuing reward path, including a played-out rescued defeat.
+        if b.outcome.played_out() {
             era::extend(&mut current, b.outcome.rogue_4().map_or(0, |f| f.maze_exits));
+        }
+        if r.victory {
             if b.outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
                 p.pushes.extend(era::start_prosperity(p.state, p.pkg, &mut current, b.now)?);
             }

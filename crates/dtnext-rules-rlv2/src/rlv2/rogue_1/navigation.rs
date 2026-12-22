@@ -9,7 +9,7 @@ pub(super) const RULES: ExplorationRules = ExplorationRules {
     portal: PortalRules::BASE,
     exit: ExitRules { replacement: |id| id.starts_with("portal_zone_"), ..ExitRules::BASE },
     node: NodeRules {
-        enter, scene: scene_id, before_save_player, after_stock, save_changed_inventory: true,
+        enter, scene: scene_id, after_queue, before_save_player, after_stock, save_changed_inventory: true,
         ..NodeRules::BASE
     },
 };
@@ -91,6 +91,11 @@ fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
     let first_visit = v.first_visit();
     rogue_1_battle::node_enter(
         v.state, v.pkg, v.detail, v.current, v.landing.zone, v.landing.kind, first_visit, v.now, v.index,
+    )
+}
+fn after_queue(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
+    rogue_1_battle::grant_scarlet_rest_ticket(
+        v.state, v.pkg, v.detail, v.current, v.landing.kind, v.now, &format!("e_{}", v.index),
     )
 }
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {

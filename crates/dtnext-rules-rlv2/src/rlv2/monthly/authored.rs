@@ -25,6 +25,7 @@ pub(super) fn mission_fact(
             .fold(0i64, |sum, id| sum.saturating_add(count(state, &["recruitedProfessions", id]))),
         ("rogue_1", "CerternItem", item) if !item.is_empty() => count(state, &["monthlyItemsGained", item]),
         ("rogue_1", "ProtectBox", "") => count(state, &["protectBox"]),
+        ("rogue_1", "UsePopulation", "") => count(state, &["monthlyRecruitHopeSpent"]),
         ("rogue_2", "CompleteNodeMission", "") => count(state, &["nodeMissions"]),
         ("rogue_2", "UseItem", kind @ ("DICE_POINT" | "KEY_POINT")) => count(state, &["monthlyItemsUsed", kind]),
         ("rogue_3", "UseTotem", "") => count(state, &["totemsUsed"]),
@@ -41,11 +42,71 @@ pub(in crate::rlv2) fn note_item_gain(state: &mut PlayerState, theme: &str, id: 
     }
 }
 
-/// Call after the pending encounter or choice debits a real item, never for a free throw.
-pub(in crate::rlv2) fn note_item_use(state: &mut PlayerState, kind: &str, amount: i64) {
-    if matches!(kind, "DICE_POINT" | "KEY_POINT") && amount > 0 {
-        run_counter_add(state, &["monthlyItemsUsed", kind], amount);
+pub(super) fn starts_in_active_period(pkg: &Package, game: &Value) -> bool {
+    let (Some(theme), Some(start)) = (game["theme"].as_str(), game["start"].as_i64()) else { return false; };
+    super::mode_tracks_objectives(pkg, game) && pkg.rogue_detail(theme)
+        .is_some_and(|detail| update_id(pkg, &detail, theme, start).is_some())
+}
+
+pub(in crate::rlv2) fn visit_water_node(
+    state: &mut PlayerState, pkg: &Package, game: &Value, kind: i64,
+) {
+    if game["theme"] == "rogue_2" && starts_in_active_period(pkg, game) {
+        super::visit_node(state, pkg, kind);
     }
+}
+
+pub(in crate::rlv2) fn note_recruit_hope(state: &mut PlayerState, pkg: &Package, amount: i64) {
+    if amount > 0 && state.get(&["rlv2", "current", "game"])
+        .is_some_and(|game| game["theme"] == "rogue_1" && starts_in_active_period(pkg, &game))
+    {
+        run_counter_add(state, &["monthlyRecruitHopeSpent"], amount);
+    }
+}
+
+fn debit_or_gain(state: &mut PlayerState, key: &[&str], amount: i64) -> RuleResult {
+    let path = [RUN, key].concat();
+    let total = crate::ext::ext_get_i64(state, &path).unwrap_or(0).saturating_add(amount);
+    crate::ext::ext_set_i64(state, &path, total).map(drop)
+}
+
+pub(in crate::rlv2) fn note_gold_spent(
+    state: &mut PlayerState, pkg: &Package, game: &Value, amount: i64,
+) -> RuleResult {
+    if amount > 0 && matches!(game["theme"].as_str(), Some("rogue_2" | "rogue_3"))
+        && starts_in_active_period(pkg, game)
+    {
+        debit_or_gain(state, &["goldSpent"], amount)?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn note_inventory_gain(
+    state: &mut PlayerState, pkg: &Package, game: &Value, kind: &str, amount: i64,
+) -> RuleResult {
+    let key = match kind {
+        "RELIC" => "gainedRelics",
+        "ACTIVE_TOOL" => "activeTools",
+        _ => return Ok(()),
+    };
+    if amount > 0 && matches!(game["theme"].as_str(), Some("rogue_2" | "rogue_3"))
+        && starts_in_active_period(pkg, game)
+    {
+        debit_or_gain(state, &[key], amount)?;
+    }
+    Ok(())
+}
+
+/// Call after a real debit, never for a free roll or an offered option.
+pub(in crate::rlv2) fn note_item_use(
+    state: &mut PlayerState, pkg: &Package, game: &Value, kind: &str, amount: i64,
+) -> RuleResult {
+    if amount > 0 && game["theme"] == "rogue_2" && matches!(kind, "DICE_POINT" | "KEY_POINT")
+        && starts_in_active_period(pkg, game)
+    {
+        debit_or_gain(state, &["monthlyItemsUsed", kind], amount)?;
+    }
+    Ok(())
 }
 
 fn is_active_objective(pkg: &Package, current: &Value, now: i64) -> bool {

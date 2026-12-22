@@ -11,33 +11,35 @@ use crate::rlv2::{
 };
 use dtnext_rules_core::prelude::*;
 
-pub(in crate::rlv2::battle) struct SkyReport<'a> {
-    matched: bool,
+pub(in crate::rlv2::battle) struct ReportContext<'a> {
+    active_id_matches: bool,
+    sky: bool,
     snapshot: Option<&'a str>,
 }
 
-impl<'a> SkyReport<'a> {
+impl<'a> ReportContext<'a> {
     pub(in crate::rlv2::battle) fn match_active(active: Option<&Value>, report: &Value, snapshot: Option<&'a str>) -> RuleResult<Self> {
-        let matched = active.is_some_and(|battle| {
+        let active_id_matches = active.and_then(|battle| battle["battleId"].as_str())
+            .filter(|id| !id.is_empty()).is_some_and(|id| report["battleId"].as_str() == Some(id));
+        let sky = active.is_some_and(|battle| {
             battle["stage"].as_str().is_some_and(|stage| stage.starts_with("ro5_sv_"))
         });
-        RuleError::reject_if(matched && report["battleId"].as_str() != active.and_then(|b| b["battleId"].as_str()),
-            "战报与当前祸乱战斗不匹配")?;
-        Ok(Self { matched, snapshot })
+        RuleError::reject_if(sky && !active_id_matches, "战报与当前祸乱战斗不匹配")?;
+        Ok(Self { active_id_matches, sky, snapshot })
     }
 }
 
 pub(in crate::rlv2::battle) trait ReportRules: Sync {
-    fn read(&self, _state: &mut PlayerState, _pkg: &Package, _report: &Value, _common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts { ThemeFacts::None }
+    fn read(&self, _state: &mut PlayerState, _pkg: &Package, _report: &Value, _common: &BattleFacts, _sky: ReportContext<'_>) -> ThemeFacts { ThemeFacts::None }
 }
 impl ReportRules for Legacy {}
 impl ReportRules for Rogue1 {
-    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
+    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, _sky: ReportContext<'_>) -> ThemeFacts {
         ThemeFacts::Rogue1(rogue_1::report(pkg, report))
     }
 }
 impl ReportRules for Rogue2 {
-    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
+    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, common: &BattleFacts, _sky: ReportContext<'_>) -> ThemeFacts {
         ThemeFacts::Rogue2(Rogue2Facts {
             knight_lost: sea_story::knight_lost(pkg, report),
             healing: common.total_heal_milli.unwrap_or_default(),
@@ -48,28 +50,28 @@ impl ReportRules for Rogue2 {
     }
 }
 impl ReportRules for Rogue3 {
-    fn read(&self, state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
+    fn read(&self, state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, _sky: ReportContext<'_>) -> ThemeFacts {
         ThemeFacts::Rogue3(state.get(&["rlv2", "current"]).map_or(0, |c| chaos::box_gold(pkg, &c, report)))
     }
 }
 impl ReportRules for Rogue4 {
-    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
-        ThemeFacts::Rogue4(rogue_4::battle_facts(pkg, report))
+    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, context: ReportContext<'_>) -> ThemeFacts {
+        ThemeFacts::Rogue4(rogue_4::battle_facts(pkg, report, context.active_id_matches))
     }
 }
 impl ReportRules for Rogue5 {
-    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, sky: SkyReport<'_>) -> ThemeFacts {
-        let sky = if sky.matched {
-            SkyFacts { snapshot: sky.snapshot.and_then(sky_battle::decode), counts: sky_battle::counts(report) }
+    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, context: ReportContext<'_>) -> ThemeFacts {
+        let sky = if context.sky {
+            SkyFacts { snapshot: context.snapshot.and_then(sky_battle::decode), counts: sky_battle::counts(report) }
         } else { SkyFacts::default() };
-        ThemeFacts::Rogue5(garden::battle_report(pkg, report), sky)
+        ThemeFacts::Rogue5(garden::battle_report(pkg, report, context.active_id_matches), sky)
     }
 }
 impl ReportRules for Rogue6 {
-    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
+    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, common: &BattleFacts, context: ReportContext<'_>) -> ThemeFacts {
         ThemeFacts::Rogue6(Rogue6Facts {
             dog_exits: difficulty::dog_exit_count(pkg, report, &common.enemy_exits),
-            trader_escaped: grid::trader_escaped(report),
+            shop: grid::shop_battle_facts(report, context.active_id_matches, &common.enemy_exits, &common.enemy_kills),
             ending: story::battle_facts(pkg, report),
             artifact_kills: relics::triggers::artifact_kills(report),
         })
@@ -100,7 +102,7 @@ pub(in crate::rlv2) struct Rogue2Facts {
 #[derive(Debug, Clone)]
 pub(in crate::rlv2) struct Rogue6Facts {
     pub dog_exits: i64,
-    pub trader_escaped: bool,
+    pub shop: grid::ShopBattleFacts,
     pub ending: story::ExplorerBattleFacts,
     pub artifact_kills: i64,
 }

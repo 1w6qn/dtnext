@@ -104,27 +104,49 @@ pub(super) fn authored_choice_condition(
             if choice.ty == 4 && choice.item_id == "rogue_6_relic_artifact_4"
                 && choice.description == "获得收藏品<@ro6.lose>犬植浆</>" =>
             Some(detail.dict_record("Items", &choice.item_id).is_some()),
-        ("rogue_4", _, "") => authored_idea_cost(choice).map(|cost| {
-            detail.dict_record("Items", GARDEN_IDEA).and_then(|row| row.str("Name")) == Some("构想")
-                && current["module"]["fragment"]["fragments"].object_values().filter(|entry| {
-                    entry["id"] == GARDEN_IDEA && entry.field_bool("used") != Some(true)
+        ("rogue_4", _, _) => authored_idea_cost(choice).map(|cost| {
+            authored_idea_id(detail).is_some_and(|id| {
+                current["module"]["fragment"]["fragments"].object_values().filter(|entry| {
+                    entry["id"] == id && entry.field_bool("used") != Some(true)
                 }).take(cost as usize).count() == cost as usize
+            })
         }),
+        ("rogue_5", "choice_ro5_market_32", "") => garden_instrument_cost(choice)
+            .map(|cost| current["player"]["property"]["hp"]["max"].i64_or_zero() > cost),
         _ => None,
     }
 }
 
-pub(super) const GARDEN_IDEA: &str = "rogue_4_fragment_I_1";
+pub(super) fn authored_idea_id<'a>(detail: &Record<'a>) -> Option<&'a str> {
+    let id = detail.table("GameConst")?.nonempty_str("RefreshNodeItemId")?;
+    (id == "rogue_4_fragment_I_1" && detail.dict_record("Items", id)?.str("Name") == Some("构想"))
+        .then_some(id)
+}
 
 pub(super) fn authored_idea_cost(choice: &ChoiceRow) -> Option<i64> {
-    let item = match choice.id.as_str() {
-        "choice_ro4_rec1_2" => "rogue_4_recruit_ticket_all",
-        "choice_ro4_normal12_2" => "rogue_4_relic_explore_7",
+    let (item, target, lock) = match choice.id.as_str() {
+        "choice_ro4_rec1_2" => ("rogue_4_recruit_ticket_all", None, ""),
+        "choice_ro4_normal12_2" => ("rogue_4_relic_explore_7", None, ""),
+        "choice_ro4_normal6_2" => ("rogue_4_disaster_8", Some("scene_ro4_normal6_1"), "（需要<@ro4.lose>1缕</>构想）"),
+        "choice_ro4_normal8_2" => ("rogue_4_gold", Some("scene_ro4_normal8_2"), ""),
         _ => return None,
     };
-    (choice.ty == 4 && choice.item_id == item).then_some(())?;
+    (choice.ty == 4 && choice.item_id == item && choice.locked == lock
+        && target.is_none_or(|id| choice.next_scene == id)).then_some(())?;
+    let cost: i64 = choice.description.strip_prefix("消耗<@ro4.lose>")?
+        .split_once("缕</>构想，")?.0.parse().ok()?;
+    (cost > 0 && (target.is_none() || cost == 1)).then_some(cost)
+}
+
+pub(super) fn garden_instrument_cost(choice: &ChoiceRow) -> Option<i64> {
+    if choice.id != "choice_ro5_market_32" || choice.ty != 4
+        || choice.item_id != "rogue_5_relic_final_7" || choice.next_scene != "scene_ro5_market_20"
+    {
+        return None;
+    }
     choice.description.strip_prefix("消耗<@ro4.lose>")?
-        .split_once("缕</>构想，")?.0.parse().ok().filter(|&amount| amount > 0)
+        .strip_suffix("</>目标生命值上限，获得<@ro5.get>追忆仪</>")?
+        .parse::<i64>().ok().filter(|&cost| cost > 0)
 }
 
 pub(super) fn scene_choice_available(
@@ -144,6 +166,9 @@ pub(super) fn scene_choice_available_with_pkg(
         return allowed;
     }
     if theme == "rogue_5" {
+        if let Some(fee) = routes::garden_pacify_fee(choice) {
+            return pkg.is_some_and(|pkg| routes::can_pacify_garden(pkg, current, player, fee));
+        }
         if garden_hp_copper_exchange(choice) {
             // The base/花团锦簇 fees are authored, but without native exchange
             // candidates and a continuation this is not a payable transaction.

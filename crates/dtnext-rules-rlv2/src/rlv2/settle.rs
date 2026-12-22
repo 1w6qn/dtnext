@@ -378,7 +378,7 @@ fn build_score(
     let detail = local_score_breakdown(state, pkg, theme, mode, record, brief, success, current)?;
     let factor = score_factor(pkg, theme, mode, mode_grade)?;
     let raw = detail.iter().fold(0i64, |sum, row| sum.saturating_add(row[1]));
-    let score = ((raw as f64) * factor).floor() as i64;
+    let score = factor.apply(raw);
     let bp_from = outer_get_i64(outer, "bp", "point");
     let buff_score_before = outer_get_i64(outer, "buff", "score");
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
@@ -387,7 +387,7 @@ fn build_score(
     let accumulation_after = advance_buff_score(buff_score_before, score, growth_score_cap);
     Ok(json!({
         "detail": detail,
-        "scoreFactor": factor_json(factor),
+        "scoreFactor": factor_json(factor.display),
         "score": score,
         "buff": efficiency,
         "bp": { "cnt": bp_cnt, "from": bp_from, "to": bp_from },
@@ -397,14 +397,37 @@ fn build_score(
     }))
 }
 
-fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> RuleResult<f64> {
+struct ScoreFactor {
+    display: f64,
+    exact_hundredths: Option<i64>,
+}
+
+impl ScoreFactor {
+    fn from_row(row: &Record<'_>) -> Self {
+        // FlatBuffers omits an authored zero. BpValue is evidence for an exact
+        // integer ratio only when it describes the same ScoreFactor.
+        let display = factor_f64(row.f32("ScoreFactor").unwrap_or(0.0));
+        let exact_hundredths = row.i64_or_zero("BpValue").checked_add(100)
+            .filter(|&rate| rate >= 0 && display == rate as f64 / 100.0);
+        Self { display, exact_hundredths }
+    }
+
+    fn apply(&self, raw: i64) -> i64 {
+        if let Some(rate) = self.exact_hundredths {
+            let score = (i128::from(raw) * i128::from(rate)).div_euclid(100);
+            return i64::try_from(score).unwrap_or(i64::MAX);
+        }
+        (raw as f64 * self.display).floor() as i64
+    }
+}
+
+fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> RuleResult<ScoreFactor> {
     RuleError::reject_if(!matches!(mode, "NORMAL" | "EASY" | "HARD" | "MONTH_TEAM" | "CHALLENGE"),
         "未知集成战略模式没有结算倍率")?;
     pkg.rogue_detail(theme).and_then(|detail| {
         let rows = detail.list("Difficulties")?;
         let row = find_difficulty_row(&rows, mode_id(mode), mode_grade)?;
-        // 命中真实行以后，FlatBuffer 不存储值为零的标量；不能用其他模式的行代替缺行。
-        Some(factor_f64(row.f32("ScoreFactor").unwrap_or(0.0)))
+        Some(ScoreFactor::from_row(&row))
     }).ok_or_else(|| RuleError::bad_request(format!("当前原包没有 {theme}/{mode}/{mode_grade} 对应的结算倍率行")))
 }
 

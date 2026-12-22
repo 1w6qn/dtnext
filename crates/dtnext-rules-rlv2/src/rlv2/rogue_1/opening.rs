@@ -468,6 +468,7 @@ pub(in crate::rlv2) fn recruit(
     if upgraded {
         run_counter_add(state, &["upgradedChars"], 1);
     } else {
+        super::super::monthly::note_recruit_hope(state, pkg, cost);
         let counter = if assist { "assistRecruits" } else { "hiredChars" };
         run_counter_add(state, &[counter], 1);
         if temporary {

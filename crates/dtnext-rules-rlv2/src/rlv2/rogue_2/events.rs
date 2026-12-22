@@ -208,7 +208,144 @@ pub(in crate::rlv2) fn feeding_branch(
     Ok(Some(next.into()))
 }
 
+const SAFE_HOUSE_TITLE: &str = "安全屋";
+const SAFE_HOUSE_EXTRA: &str = "活用安全屋";
+const SAFE_HOUSE_REWARD_SCENE: &str = "scene_ro2_rest_7";
+
+fn safe_house_scene_number(scene: &str) -> Option<u8> {
+    scene.strip_prefix("scene_ro2_rest_")?.parse().ok()
+}
+
+fn safe_house_reuse_row(detail: &Record<'_>, choice: &str) -> bool {
+    matches!(choice, "choice_ro2_rest_7" | "choice_ro2_rest_8" | "choice_ro2_rest_15")
+        && detail.dict_record("Choices", choice).is_some_and(|row| {
+            row.i64("Type") == Some(2) && row.str("Title") == Some(SAFE_HOUSE_EXTRA)
+                && row.str("NextSceneId") == Some(SAFE_HOUSE_REWARD_SCENE)
+        })
+}
+
+fn safe_house_can_reuse(detail: &Record<'_>, current: &Value) -> bool {
+    current["inventory"]["relic"].object_values().any(|band| {
+        band["used"].as_bool() != Some(true) && band["id"].as_str().is_some_and(|id| {
+            matches!(id, "rogue_2_band_20" | "rogue_2_band_21" | "rogue_2_band_22")
+                && detail.dict_record("Items", id).and_then(|row| row.nonempty_str("Usage"))
+                    .is_some_and(|text| text.contains("在“安全的角落”节点可额外选择一次奖励"))
+        })
+    })
+}
+
+fn safe_house_reward(detail: &Record<'_>, n: u8) -> Option<(String, i64)> {
+    let (i, target) = match n {
+        1..=6 => (n, n),
+        9..=14 => (n - 8, n - 1),
+        _ => return None,
+    };
+    let (expected, count) = match i {
+        1 => ("rogue_2_hpmax", 3),
+        2 => ("rogue_2_upgrade_ticket_all", 1),
+        3 => ("rogue_2_population", 3),
+        4 => ("rogue_2_squad_capacity", 1),
+        5 => ("rogue_2_dice", 2),
+        6 => ("rogue_2_san", 15),
+        _ => return None,
+    };
+    let row = detail.dict_record("Choices", &format!("choice_ro2_rest_{n}"))?;
+    let target = format!("scene_ro2_rest_{target}");
+    let id = row.table("DisplayData")?.nonempty_str("ItemId")?;
+    let description = row.nonempty_str("Description")?;
+    let amount = if i == 2 && description == "获得进阶券"
+        && detail.dict_record("UpgradeTickets", id).is_some() {
+        1
+    } else {
+        description.split_once("<@ro2.get>")?.1.split_once("</>")?.0.parse().ok()?
+    };
+    (row.i64("Type") == Some(4) && row.str("NextSceneId") == Some(target.as_str())
+        && detail.dict_record("ChoiceScenes", &target)?.str("Title") == Some(SAFE_HOUSE_TITLE)
+        && id == expected && amount == count && detail.dict_record("Items", id).is_some())
+        .then(|| (id.to_owned(), amount))
+}
+
+fn safe_house_scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    if detail.dict_record("ChoiceScenes", scene)?.str("Title") != Some(SAFE_HOUSE_TITLE) {
+        return None;
+    }
+    if scene == "scene_ro2_rest_enter" || scene == SAFE_HOUSE_REWARD_SCENE {
+        let range = if scene == "scene_ro2_rest_enter" { 1..=6 } else { 9..=14 };
+        return range.map(|n| safe_house_reward(detail, n).map(|_| format!("choice_ro2_rest_{n}"))).collect();
+    }
+    matches!(safe_house_scene_number(scene), Some(1..=6 | 8..=13))
+        .then(|| vec!["choice_leave".into()])
+}
+
+pub(in crate::rlv2) fn safe_house_followup(
+    detail: &Record<'_>, current: &Value, scene: &mut Value,
+) {
+    if !safe_house_can_reuse(detail, current) { return; }
+    let Some(scene_id) = scene["id"].as_str() else { return };
+    if !matches!(safe_house_scene_number(scene_id), Some(1..=6))
+        || detail.dict_record("ChoiceScenes", scene_id).and_then(|row| row.str("Title")) != Some(SAFE_HOUSE_TITLE)
+        || !safe_house_reuse_row(detail, "choice_ro2_rest_7")
+    {
+        return;
+    }
+    // Three identical authored continuations share this destination, but
+    // the table does not associate any alias with a particular squad.
+    if scene["choices"].as_object().is_some_and(|choices| {
+        !["choice_ro2_rest_7", "choice_ro2_rest_8", "choice_ro2_rest_15"]
+            .into_iter().any(|id| choices.contains_key(id))
+    }) {
+        scene["choices"]["choice_ro2_rest_7"] = json!(1);
+        scene["choiceAdditional"]["choice_ro2_rest_7"] = json!({"rewards":[]});
+    }
+}
+
+pub(in crate::rlv2) fn repair_safe_house_pending(detail: &Record<'_>, current: &mut Value) {
+    if !safe_house_can_reuse(detail, current) { return; }
+    let Some(pending) = current["player"]["pending"].as_array() else { return };
+    let patches: Vec<_> = pending.iter().enumerate().filter_map(|(index, event)| {
+        if event["type"] != "SCENE" { return None; }
+        let scene = &event["content"]["scene"];
+        if !matches!(safe_house_scene_number(scene["id"].as_str()?), Some(1..=6)) {
+            return None;
+        }
+        let mut updated = scene.clone();
+        safe_house_followup(detail, current, &mut updated);
+        (updated != *scene).then_some((index, updated))
+    }).collect();
+    for (index, scene) in patches {
+        current["player"]["pending"][index]["content"]["scene"] = scene;
+    }
+}
+
+pub(in crate::rlv2) fn safe_house_selection(
+    detail: &Record<'_>, current: &Value, scene: &str, choice: &str,
+) -> RuleResult<Option<Vec<(String, i64)>>> {
+    let Some(n) = choice.strip_prefix("choice_ro2_rest_").and_then(|id| id.parse::<u8>().ok()) else {
+        return Ok(None);
+    };
+    RuleError::reject_if(
+        detail.dict_record("ChoiceScenes", scene).and_then(|row| row.str("Title")) != Some(SAFE_HOUSE_TITLE),
+        "安全屋选项不属于当前待办场景",
+    )?;
+    if matches!(n, 7 | 8 | 15) {
+        RuleError::reject_if(!matches!(safe_house_scene_number(scene), Some(1..=6))
+            || !safe_house_can_reuse(detail, current) || !safe_house_reuse_row(detail, choice),
+            "当前不能额外使用安全屋")?;
+        return Ok(Some(Vec::new()));
+    }
+    RuleError::reject_if(!match n {
+        1..=6 => scene == "scene_ro2_rest_enter",
+        9..=14 => scene == SAFE_HOUSE_REWARD_SCENE && safe_house_can_reuse(detail, current),
+        _ => false,
+    }, "安全屋奖励不属于当前阶段")?;
+    let reward = safe_house_reward(detail, n).or_bad_request("原包缺少该项安全屋奖励")?;
+    Ok(Some(vec![reward]))
+}
+
 pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    if scene.starts_with("scene_ro2_rest_") {
+        return safe_house_scene_options(detail, scene);
+    }
     let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
     let authored = detail.dict_record("ChoiceScenes", scene)?;
     let established: Option<&[&str]> = match (family, step, authored.str("Title")) {

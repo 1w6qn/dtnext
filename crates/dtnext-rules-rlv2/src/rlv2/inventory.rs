@@ -147,6 +147,9 @@ pub(super) fn gain_exploration_relic(
                 run_counter_add(state, &["bandProgress", "relics"], 1);
             }
             super::monthly::note_item_gain(state, theme, id, 1);
+            if matches!(theme, "rogue_2" | "rogue_3") {
+                super::monthly::note_inventory_gain(state, pkg, &current["game"], "RELIC", 1)?;
+            }
             if theme == "rogue_2" {
                 rogue_2_progress::note_collectible(state, id)?;
                 rogue_2_archive::gain_relic(state);

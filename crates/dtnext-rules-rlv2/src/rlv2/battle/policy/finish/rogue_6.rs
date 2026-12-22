@@ -2,7 +2,7 @@ use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
 use super::*;
 use crate::rlv2::{
     add_hp, clamp_hp_current, battle::experience, map, mercenary, portal,
-    rogue_6::{bands, battle, difficulty, mechanics, relic_archive, relics::{self, triggers}, scrap, story},
+    rogue_6::{bands, battle, difficulty, mechanics, relic_archive, relics::{self, triggers}, reward_pools, scrap, story},
 };
 
 pub(in crate::rlv2::battle) struct Rogue6;
@@ -71,11 +71,11 @@ impl FinishRules for Rogue6 {
         if b.hunt {
             p.pushes.extend(mechanics::finish_hunt(p.state, p.pkg, p.player, r.victory, b.now)?);
         }
-        if r.victory && !b.hunt {
+        if r.victory && !b.hunt && b.outcome.played_out() {
             let wandering = portal::is_wandering_resident(p.state, b.zone, b.node_index);
             p.pushes.extend(portal::settle_resident_victory(p.state, p.pkg, b.zone, b.node_index)?);
             if !wandering {
-                p.pushes.extend(mechanics::clear_weather(p.state, p.pkg, p.player, b.zone, b.node_index, b.now)?);
+                p.pushes.extend(mechanics::clear_weather(p.state, p.pkg, b.zone, b.node_index, battle_receipt(b)?, b.now)?);
             }
         }
         Ok(())
@@ -102,8 +102,10 @@ impl FinishRules for Rogue6 {
         }
         Ok((after - before).max(0))
     }
-    fn prepare_award(&self, b: &FinishInput<'_>, r: &mut Resolution) -> RuleResult {
-        if r.victory { r.verdict.base_award = Some(battle::base_award(b.stage)?); }
+    fn prepare_award(&self, _b: &FinishInput<'_>, r: &mut Resolution) -> RuleResult {
+        // This is an explicit no-grant until the authored base award is known.
+        // None would instead activate the generic legacy EXP amount.
+        if r.victory { r.verdict.base_award = Some((0, 0)); }
         Ok(())
     }
     fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
@@ -140,6 +142,12 @@ impl FinishRules for Rogue6 {
     }
 }
 
+fn battle_receipt<'a>(battle: &FinishInput<'a>) -> RuleResult<&'a str> {
+    battle.event.filter(|id| !id.is_empty())
+        .or_else(|| battle.snapshot["battleId"].as_str().filter(|id| !id.is_empty()))
+        .or_internal("缺少已受理的黑流战斗事件编号")
+}
+
 fn apply_vehicle_and_shop(p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, perfect: bool) -> RuleResult {
     if let Some(mut current) = r.vehicle_run.take() {
         let b = p.battle;
@@ -147,7 +155,9 @@ fn apply_vehicle_and_shop(p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, p
             battle::settle_shop_loot(p.player, b.outcome)?;
             battle::close_shop(p.state, &current, &b.zone.to_string(), b.node_index, r.victory)?;
         }
-        p.pushes.extend(scrap::on_battle(p.pkg, &mut current, perfect)?);
+        if b.outcome.played_out() {
+            p.pushes.extend(scrap::on_battle(p.pkg, &mut current, perfect)?);
+        }
         scrap::save(p.state, &current)?;
         if let Some(leave) = mercenary::retire(p.state, b.snapshot)? { p.pushes.push(leave); }
         if r.verdict.special == Encounter::PerfectDuel && r.victory {
@@ -176,6 +186,10 @@ impl RewardRules for Rogue6 {
         let b = p.battle;
         let (state, pkg, detail, stage, now, gold) = (p.state, p.pkg, p.detail, b.stage, b.now, p.extras.currency);
         let (hunt, zone, node_type, snapshot, island) = (b.hunt, b.zone, b.kind, b.snapshot, p.result.verdict.island);
+        let receipt = battle_receipt(b)?;
+        let stage_source = format!("base-stage:{stage}");
+        reward_pools::defer(state, "battle", receipt, &stage_source, "stage_base_exp", None)?;
+        reward_pools::defer(state, "battle", receipt, &stage_source, "stage_base_gold", None)?;
         if hunt && !b.hunt_boss {
             let mut rewards = mechanics::hunt_reward(detail, now, stage);
             if gold > 0 {
@@ -190,7 +204,11 @@ impl RewardRules for Rogue6 {
             _ => None,
         }
         .filter(|_| !stage.contains("_dlc"));
-        let mut rewards = scrap::battle_rewards(scrap_source)?;
+        reward_pools::defer(
+            state, "battle", receipt, "base-scrap",
+            scrap_source.unwrap_or("battle_scrap_unclassified"), None,
+        )?;
+        let mut rewards = Vec::new();
         let battle_id = snapshot["battleId"].str_or_empty();
         bands::ordinary_battle_rewards(
             detail,
@@ -206,6 +224,7 @@ impl RewardRules for Rogue6 {
                 rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
             }
             triggers::battle_drops(
+                state,
                 pkg,
                 detail,
                 &current,
@@ -214,9 +233,10 @@ impl RewardRules for Rogue6 {
                 node_type,
                 zone,
                 now,
+                receipt,
                 &mut rewards,
             )?;
-            bands::require_geology_reward(state, pkg, &current)?;
+            bands::note_geology_reward_modifier(state, pkg, &current, receipt)?;
         }
         if !hunt {
             story::extra_battle_reward(
@@ -230,14 +250,8 @@ impl RewardRules for Rogue6 {
             );
         }
         if snapshot["fertileHope"].as_bool() == Some(true) {
-            if let Some(id) = scrap::random_id(
-                pkg,
-                |_| true,
-                now,
-                &format!("fertile|{}", snapshot["battleId"]),
-            ) {
-                rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
-            }
+            // The weather describes a random scrap, not a uniform pool or an exact count.
+            reward_pools::defer(state, "battle", receipt, "fertile-hope", "fertile_hope_scrap", None)?;
         }
         Ok(rewards)
     }

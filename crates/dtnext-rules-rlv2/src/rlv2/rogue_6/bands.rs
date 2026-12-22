@@ -519,11 +519,14 @@ pub(in crate::rlv2) fn geology_stacks(state: &mut PlayerState, pkg: &Package, cu
         .map_or(0, |max| geology_node_types(state).len().min(max as usize))
 }
 
-pub(in crate::rlv2) fn require_geology_reward(
-    state: &mut PlayerState, pkg: &Package, current: &Value,
+pub(in crate::rlv2) fn note_geology_reward_modifier(
+    state: &mut PlayerState, pkg: &Package, current: &Value, receipt: &str,
 ) -> RuleResult {
-    if geology_stacks(state, pkg, current) > 0 {
-        return Err(super::reward_pools::missing("drop_extra_pool"));
+    let layers = geology_stacks(state, pkg, current);
+    if layers > 0 {
+        // This changes the probability of the base collectible, not its count.
+        super::reward_pools::defer(state, "battlePoolModifier", receipt,
+            &format!("{GEOLOGY_NOTES}:{layers}"), "drop_extra_pool", None)?;
     }
     Ok(())
 }

@@ -161,7 +161,6 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
         );
     }
     Some(match choice {
-        "choice_ro5_market_32" => true,
         "choice_ro5_end4_5" => has_relic(current, STELE),
         "choice_ro5_end4_6" => has_relic(current, SCROLL),
         "choice_ro5_end4_7" => has_relic(current, PAINT),
@@ -1219,10 +1218,11 @@ pub struct Rogue5BattleFacts {
     pub(in crate::rlv2) gourd_escapes: i64,
     pub(in crate::rlv2) moving_gourd_kills: i64,
     pub(in crate::rlv2) sculpture_loot: i64,
+    pub(in crate::rlv2) sculpture_deaths: i64,
     pub(in crate::rlv2) sculptures_alive: i64,
 }
 
-pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value) -> Rogue5BattleFacts {
+pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value, matched_battle: bool) -> Rogue5BattleFacts {
     let traps = pkg.rogue_detail(THEME).as_ref().map(super::super::battle::chest_traps).unwrap_or_default();
     let extra = &report["battleData"]["stats"]["extraBattleInfo"];
     let keyed = extra.object_entries()
@@ -1232,6 +1232,11 @@ pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value) -> Rogue5Bat
     let mut survivors = BTreeSet::new();
     let mut challengers = BTreeSet::new();
     let mut facts = Rogue5BattleFacts::default();
+    if matched_battle {
+        facts.sculpture_deaths = super::super::battle::simple_counter(
+            report, super::combat::SCULPTURE, "rgdysm_be_killed",
+        ).unwrap_or_default();
+    }
     for (key, count) in keyed.chain(pairs).filter_map(|(key, value)| {
         value.as_i64().filter(|count| *count > 0).map(|count| (key, count.min(1_000)))
     }) {

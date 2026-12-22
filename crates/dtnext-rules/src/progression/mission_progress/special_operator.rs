@@ -167,7 +167,7 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
         }
         let target = target_of(meta);
         let value = saved_value(state, meta);
-        let available = training_value(pkg, &meta.template, &meta.param, total);
+        let available = training_value(pkg, meta, total);
         if available > value {
             set_node(state, meta, MISSION_STATE_ACTIVE, target, available)?;
         }
@@ -232,13 +232,10 @@ pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Optio
 }
 
 /// 从同一主题的已结算事实回算任务。难度、结局、分队和招募条件必须在同一桶命中。
-fn training_value(
-    pkg: &Package,
-    template: &str,
-    params: &[String],
-    totals: &Value,
-) -> i64 {
+fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
     use std::collections::BTreeSet;
+    let template = meta.template.as_str();
+    let params = &meta.param;
     let p = |i: usize| params.get(i).map(String::as_str).unwrap_or("");
     let n = |i| p(i).parse::<i64>().unwrap_or(0);
     if p(0) != "1" {
@@ -259,7 +256,10 @@ fn training_value(
     let buckets = totals["modes"][mode].object_entries()
         .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
         .map(|(_, row)| row);
-    let detail = by_band
+    // 电弧的这条原包区域任务要求达成任意结局，不是中途从见字祠去下一层。
+    let requires_ending = meta.id == "t_uniequip1_1" && template == "Rlv2PassZoneSpec"
+        && p(1) == "rogue_5" && p(5) == "zone_5";
+    let detail = (by_band || requires_ending)
         .then(|| pkg.record(RLV2_TABLE, "Details", p(1)))
         .flatten();
     let positive = |value: &Value| value.i64_or_zero() > 0;
@@ -268,7 +268,7 @@ fn training_value(
     for row in buckets {
         let count = |key| row[key].i64_or_zero();
         let delta = match template {
-            "Rlv2PassZoneSpec" => row["zones"][p(5)].i64_or_zero(),
+            "Rlv2PassZoneSpec" if !requires_ending => row["zones"][p(5)].i64_or_zero(),
             "Rlv2PassNodeSpec" => p(4)
                 .split(',')
                 .map(|ty| row["nodes"][ty].i64_or_zero())
@@ -293,6 +293,11 @@ fn training_value(
                     continue;
                 }
                 match template {
+                    "Rlv2PassZoneSpec" if requires_ending && detail.as_ref()
+                        .is_some_and(|rows| rows.dict_record("Endings", ending).is_some()) =>
+                    {
+                        return 1;
+                    }
                     "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt"
                         if !band.is_empty()
                             && (template == "Rlv2BandGradeCnt" || ending == p(4)) =>
