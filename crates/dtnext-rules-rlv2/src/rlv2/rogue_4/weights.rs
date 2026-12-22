@@ -1,5 +1,5 @@
 use super::super::{rng_below, rogue_4_challenge, rogue_4_mechanics, Package, SeededRng, Value};
-use dtnext_rules_core::prelude::{RuleError, RuleResult};
+use dtnext_rules_core::prelude::{RuleError, RuleOptionExt, RuleResult};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 struct Observations {
     shop_fragments: Vec<(String, i64, usize)>,
     shop_relic_tiers: Vec<(i64, usize)>,
-    alchemy_rare_tiers: Vec<(i64, usize)>,
     battle_groups: BTreeMap<String, Vec<((usize, bool, Vec<i64>), usize)>>,
     battle_fragments: Vec<(String, usize)>,
     battle_relics: BTreeMap<String, usize>,
@@ -36,7 +35,6 @@ fn observations() -> RuleResult<&'static Observations> {
             || !valid(data.shop_fragments.iter().map(|e| e.2).collect())
             || data.shop_fragments.iter().any(|(id, cost, _)| id.is_empty() || *cost < 0)
             || !valid(data.shop_relic_tiers.iter().map(|e| e.1).collect())
-            || !valid(data.alchemy_rare_tiers.iter().map(|e| e.1).collect())
             || !valid(data.battle_fragments.iter().map(|e| e.1).collect())
             || ["normal","elite","boss","story","duel","duel_draw"].iter().any(|key|
                 data.battle_groups.get(*key).is_none_or(|rows| !valid(rows.iter().map(|e| e.1).collect()))),
@@ -58,10 +56,6 @@ fn tier(rows: &[(i64, usize)], rng: &mut SeededRng) -> RuleResult<i64> {
 
 pub(in crate::rlv2) fn shop_relic_tier(pkg: &Package, rng: &mut SeededRng) -> RuleResult<i64> {
     tier(&data(pkg)?.shop_relic_tiers, rng)
-}
-
-pub(in crate::rlv2) fn alchemy_rare_tier(pkg: &Package, rng: &mut SeededRng) -> RuleResult<i64> {
-    tier(&data(pkg)?.alchemy_rare_tiers, rng)
 }
 
 pub(in crate::rlv2) struct BattleDrops {
@@ -104,15 +98,38 @@ pub(in crate::rlv2) fn battle_relic_index(pkg: &Package, current: &Value, candid
     relic_index(candidates, rng, Some(&model.battle_relics), model.eligible_prior)
 }
 
+fn alchemy_observations(pkg: &Package, pool: &str, ssr: bool) -> RuleResult<&'static BTreeMap<String, usize>> {
+    let model = data(pkg)?;
+    let key = if ssr { "ssr" } else {
+        match pool {
+            "NORMAL" => "ordinary",
+            "RARE" | "SUPER_RARE" => "rare",
+            _ => return Err(RuleError::bad_request("本档解读缺少已观测收藏品")),
+        }
+    };
+    model.alchemy_relics.get(key).or_bad_request("本档解读缺少已观测收藏品")
+}
+
+pub(in crate::rlv2) fn require_alchemy_relics(
+    pkg: &Package, current: &Value, candidates: &[&str], pool: &str, ssr: bool, count: usize,
+) -> RuleResult {
+    if current["game"]["mode"].as_str() != Some("CHALLENGE") {
+        // The same explicitly enabled local policy applies its existing
+        // positive eligible_prior to every eligible candidate.
+        let _ = alchemy_observations(pkg, pool, ssr)?;
+    }
+    RuleError::reject_if(candidates.len() < count, "本档解读没有足够的合格收藏品；未扣除思绪")
+}
+
 pub(in crate::rlv2) fn alchemy_relic_index(
-    pkg: &Package, current: &Value, candidates: &[&str], tier: i64, ssr: bool, rng: &mut SeededRng,
+    pkg: &Package, current: &Value, candidates: &[&str], pool: &str, ssr: bool, rng: &mut SeededRng,
 ) -> RuleResult<usize> {
     if current["game"]["mode"].as_str() == Some("CHALLENGE") {
         return Ok(rogue_4_challenge::choose_relic(pkg, current, candidates, rng));
     }
-    let model = data(pkg)?;
-    let key = match (tier, ssr) { (_, true) => "ssr", (4, false) => "rare", (2, false) => "ordinary", _ => "" };
-    relic_index(candidates, rng, model.alchemy_relics.get(key), model.eligible_prior)
+    let observed = alchemy_observations(pkg, pool, ssr)?;
+    let prior = data(pkg)?.eligible_prior;
+    relic_index(candidates, rng, Some(observed), prior)
 }
 
 fn relic_index(

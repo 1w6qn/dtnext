@@ -106,7 +106,7 @@ fn rogue_3_select(
     state: &mut PlayerState, pkg: &Package, current: Value, _now: i64, choice: Option<&str>, leave: bool,
 ) -> RuleResult<Vec<Value>> {
     let detail = pkg.rogue_detail(rogue_3_story::THEME).or_internal("萨米主题缺失")?;
-    rogue_3_story::expedition_choice(state, &detail, current, choice, leave)?;
+    rogue_3_story::expedition_choice(state, pkg, &detail, current, choice, leave)?;
     Ok(Vec::new())
 }
 

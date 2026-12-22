@@ -115,7 +115,21 @@ pub(super) fn gain_exploration_relic(
     now: i64,
 ) -> RuleResult {
     if !id.is_empty() {
-        add_inventory_relic(current, id, now);
+        let (archive_id, slot_id) = if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5")
+            && current["game"]["theme"].as_str() == Some(theme)
+        {
+            if let Some(effective) = super::content::resolve_relic_family(pkg, current, id) {
+                if super::content::has_relic_family(pkg, current, id) {
+                    return Ok(());
+                }
+                (super::content::base_relic_id(pkg, theme, id), effective)
+            } else {
+                (id, id)
+            }
+        } else {
+            (id, id)
+        };
+        add_inventory_relic(current, slot_id, now);
         if theme == "rogue_3" {
             super::rogue_3_chaos::sync_vision_cap(current, pkg);
         }
@@ -126,6 +140,7 @@ pub(super) fn gain_exploration_relic(
             roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
+            super::monthly::note_item_gain(state, theme, id, 1);
             if theme == "rogue_2" {
                 rogue_2_progress::note_collectible(state, id)?;
                 rogue_2_archive::gain_relic(state);
@@ -136,7 +151,7 @@ pub(super) fn gain_exploration_relic(
             run_counter_add(state, &["gainedRelics"], 1);
         }
         if theme == "rogue_5" && current["game"]["mode"] == "NORMAL" {
-            run_counter_add(state, &["archive", "relic", id], 1);
+            run_counter_add(state, &["archive", "relic", archive_id], 1);
         }
     }
     Ok(())

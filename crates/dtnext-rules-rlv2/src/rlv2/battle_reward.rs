@@ -293,7 +293,7 @@ fn choose_battle_reward_inner(
     };
     current["player"] = player;
     // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
-    refresh_cursor_fog(state, &mut current)?;
+    refresh_cursor_fog(state, pkg, &mut current)?;
     hooks.before_map_update(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
     common::refresh_missions(state, pkg)?;
@@ -364,7 +364,7 @@ fn finish_battle_reward_inner(
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
     // 可见的战斗节点补齐预分配关卡（第二场战斗可直接开）。
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
-        refresh_cursor_fog(state, &mut refreshed)?;
+        refresh_cursor_fog(state, pkg, &mut refreshed)?;
         if map_changed || refreshed.get("map") != current.get("map") {
             state.save_part("map", &refreshed["map"])?;
         }

@@ -28,11 +28,23 @@ fn prepare_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
 fn after_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
     rogue_3_modes::refresh_investigation_tasks(f.state, f.pkg)
 }
-fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, truth: Option<&mut Value>) -> RuleResult {
+fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, mut truth: Option<&mut Value>) -> RuleResult {
     if !f.entry.retained {
         rogue_3_story::prepare_floor(
-            f.state, f.pkg, f.detail, f.current, generated, truth, f.entry.next_zone, f.now, f.seed,
+            f.state, f.pkg, f.detail, f.current, generated, truth.as_deref_mut(), f.entry.next_zone, f.now, f.seed,
         )?;
+        if difficulty_effects::current(f.pkg, f.current).alternate_boss_since()
+            .is_some_and(|since| f.now >= since)
+        {
+            // The replacement's enrolment is read by the difficulty resolver.
+            // Its authored stage pairs are a feature Buff, not a granted relic.
+            if let Some(buff) = relic_buffs(f.pkg, f.theme, "rogue_3_feature_enroll2_d12") {
+                let zone = f.entry.next_zone;
+                if let Some(public_zone) = generated["zones"].get_mut(zone.to_string()) {
+                    map::bind_boss_variants(f.detail, public_zone, truth, &buff, f.seed, zone);
+                }
+            }
+        }
     }
     Ok(())
 }

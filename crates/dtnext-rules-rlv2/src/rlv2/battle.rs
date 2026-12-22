@@ -1,11 +1,11 @@
 use dtnext_rules_core::prelude::*;
 use super::exploration::{LandingIntent, LandingPlan, RouteKeySpend, node_position_is, plan_landing};
 use super::*;
-use super::content::stage_pool;
+use super::map::stage_pool;
 use super::runtime::{RunTxn, pending::PendingQueue};
 
 mod chests;
-pub(super) use chests::{roll_chests, validate_catalog};
+pub(super) use chests::{chest_traps, roll_chests, validate_catalog};
 
 pub(super) fn chest_count(boxes: &Value) -> i64 {
     boxes.object_values().filter_map(Value::as_i64).sum()
@@ -133,7 +133,7 @@ fn start_battle_for_landing(
             )?
         }
     };
-    hooks.preflight_stage(&stage_id, zone, &current)?;
+    hooks.preflight_stage(pkg, &stage_id, zone, &current)?;
     let cost = landing.begin(state, pkg, theme, &detail, &mut current, now)?;
     let sky_zone = landing.sky;
     let key_edge = cost.key_edge;
@@ -150,7 +150,7 @@ fn start_battle_for_landing(
         }
     }
     landing.project_node(&mut map, now, Some(&stage_id))?;
-    landing.reveal(state, &mut map)?;
+    landing.reveal(state, pkg, theme, super::exploration::vision_value(&current["module"]), &mut map)?;
     let event_index = next_event_index(state)?;
     let sky_battle = hooks.sky_visit(sky_zone, &stage_id);
     let battle_id = if sky_battle {
@@ -183,6 +183,8 @@ fn start_battle_for_landing(
     state.save_part("map", map)?;
     state.save_changed(&current, "module", &cost.module_before_visit)?;
     fight.save(state, None)?;
+    let entered = common::require_current(state)?;
+    super::monthly::dungeon_entered(state, pkg, &entered, zone, now)?;
     super::collection::visit_node(state, pkg, now, node_type)?;
     Ok(battle_id)
 }
@@ -309,6 +311,8 @@ fn start_queued_battle_inner(
     }
     fight.save(state, Some(marker.hunt))?;
     hooks.after_queue_save(state, pkg, &stage, squad, marker)?;
+    let entered = common::require_current(state)?;
+    super::monthly::dungeon_entered(state, pkg, &entered, zone, now)?;
     Ok(battle_id)
 }
 

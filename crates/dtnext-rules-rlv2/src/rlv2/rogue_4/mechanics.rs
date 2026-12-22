@@ -93,7 +93,7 @@ pub(in crate::rlv2) fn update_weight(current: &mut Value) {
 }
 
 fn weight_changes(pkg: &Package, current: &Value) -> [i64; 4] {
-    let mut changes = [0, 0, 0, super::super::rogue_4_era::idea_weight_add(current)];
+    let mut changes = [0, 0, 0, super::super::rogue_4_era::idea_weight_add(pkg, current)];
     for buff in buffs(pkg, current).filter(|buff| buff.key == "change_fragment_type_weight") {
         let kind = match buff.text("type").as_deref() {
             Some("INSPIRATION") => INSPIRATION,
@@ -562,7 +562,8 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
                 && item.i64("Rarity").is_some_and(|rarity| rarities.contains(&rarity))
                 && !id.starts_with("rogue_4_relic_final_")
                 && !id.starts_with("rogue_4_relic_encounter_")
-                && !selected_items(current, id, "relic")
+                && super::super::content::base_relic_id(pkg, THEME, id) == id
+                && !super::super::content::has_relic_family(pkg, current, id)
                 && relic_upgrade(id).is_none_or(|(ty, upgrade)| {
                     super::super::rogue_4_upgrade::unlocked(current, ty, upgrade)
                 }))
@@ -571,13 +572,30 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
         .collect())
 }
 
+fn alchemy_tier(pkg: &Package, recipe: &Record<'_>) -> RuleResult<(&'static str, i64)> {
+    let tier = pkg.enum_name("enum__Torappu_AlchemyPoolRarityType", recipe.i64_or_zero("PoolRarity"))
+        .or_bad_request("原包解读配方的池档无效")?;
+    // Pool classes and item rarity are different native enums.
+    let name = match tier {
+        "NORMAL" => "NORMAL",
+        "RARE" => "RARE",
+        "SUPER_RARE" => "SUPER_RARE",
+        _ => return Err(RuleError::bad_request("原包解读配方没有有效的收藏品池档")),
+    };
+    let rarity = pkg.enum_value("enum__Torappu_RoguelikeGameItemRarity", name)
+        .or_bad_request("原包缺少收藏品稀有度枚举")?;
+    Ok((name, rarity))
+}
+
 fn alchemy_items(
     pkg: &Package,
     current: &Value,
     slots: [&Value; 2],
     rng: &mut SeededRng,
+    stable_seed: u64,
 ) -> RuleResult<(Vec<Value>, bool, bool)> {
     let table = table(pkg).or_bad_request("缺少思绪数据")?;
+    let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let [first, second] = slots.map(|slot| slot["id"].as_str().or_internal("思绪编号缺失"));
     let ids = [first?, second?];
     if let Some(formulas) = table.list("AlchemyFormulaData") {
@@ -585,16 +603,15 @@ fn alchemy_items(
             let ingredients = some_or!(row.list("FragmentIds"), continue);
             let pair = [ingredients.str(0), ingredients.str(1)];
             let actual = ids.map(Some);
-            if pair == actual || pair == [actual[1], actual[0]] {
-                return Ok((
-                    vec![json!({
-                        "id":row.str("RewardId").filter(|id| !id.is_empty())
-                            .or_internal("固定解读配方的奖励编号缺失")?,
-                        "count":row.i64("RewardCount").unwrap_or(1)
-                    })],
-                    false,
-                    false,
-                ));
+            if ingredients.len() == 2 && (pair == actual || pair == [actual[1], actual[0]]) {
+                let id = row.nonempty_str("RewardId").or_internal("固定解读配方缺少奖励编号")?;
+                let count = row.i64("RewardCount").filter(|n| *n > 0)
+                    .or_internal("固定解读配方奖励数量无效")?;
+                let kind = row.i64("RewardItemType").or_internal("固定解读配方缺少原包类别")?;
+                RuleError::reject_if(detail.dict_record("Items", id).and_then(|item| item.i64("Type")) != Some(kind),
+                    "固定解读配方与当前原包物品类型不匹配；未扣除思绪")?;
+                let id = super::super::content::effective_relic_id(pkg, current, id);
+                return Ok((vec![json!({"id":id,"count":count})], false, false));
             }
         }
     }
@@ -617,68 +634,84 @@ fn alchemy_items(
             row.i64_or_zero("FragmentSquareSum") == threshold
                 && (pair == types || pair == [types[1], types[0]])
         }).or_bad_request("这两缕思绪无法解读")?;
-    let recipe = row.nonempty_str("OverrideRecipeId")
-        .filter(|_| {
-            dtnext_data::record::strings(row.list("OverrideConditionBandIds"))
-                .any(|id| selected_items(current, id, "relic"))
-        })
-        .and_then(|id| dict_entry(recipes, id))
-        .unwrap_or(row);
-    let rarity = recipe.i64_or_zero("PoolRarity").clamp(2, 4);
+    let recipe = if let Some(id) = row.nonempty_str("OverrideRecipeId").filter(|_| {
+        dtnext_data::record::strings(row.list("OverrideConditionBandIds"))
+            .any(|id| selected_items(current, id, "relic"))
+    }) {
+        dict_entry(recipes, id).or_bad_request("原包缺少已激活的解读替代配方")?
+    } else {
+        row
+    };
+    let [relic, shield, hope] = ["RelicProp", "ShieldProp", "PopulationProp"]
+        .map(|name| recipe.f32(name).map(f64::from).unwrap_or(0.0));
+    let total = relic + shield + hope;
+    RuleError::reject_if(
+        [relic, shield, hope].into_iter().any(|p| !(0.0..=1.0).contains(&p))
+            || (total - 1.0).abs() > 1e-6,
+        "原包解读三类概率无效；未扣除思绪",
+    )?;
+    use super::super::rogue_4_weights;
+    let has_relic_policy = pkg.allows_custom_rlv2_rules() || current["game"]["mode"] == "CHALLENGE";
+    if relic == total && !has_relic_policy {
+        return Err(RuleError::bad_request("当前原包没有本档解读的收藏品池；未扣除思绪"));
+    }
+    let relic_plan = if relic > 0.0 && has_relic_policy {
+        let (pool, rarity) = alchemy_tier(pkg, &recipe)?;
+        let wants_two = recipe.list("FragmentTypeList")
+            .is_some_and(|kinds| kinds.i64(0) == Some(WISH) && kinds.i64(1) == Some(WISH));
+        let count = if wants_two { 2 } else { 1 };
+        let normal = relic_candidates(pkg, current, rarity..=rarity)?;
+        rogue_4_weights::require_alchemy_relics(pkg, current, &normal, pool, false, count)?;
+        let special = if super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_11") {
+            let rarity = pkg.enum_value("enum__Torappu_RoguelikeGameItemRarity", "SUPER_RARE")
+                .or_bad_request("原包缺少贵重收藏品稀有度")?;
+            let candidates = relic_candidates(pkg, current, rarity..=rarity)?;
+            rogue_4_weights::require_alchemy_relics(pkg, current, &candidates, pool, true, 2)?;
+            Some(candidates)
+        } else {
+            None
+        };
+        Some((pool, count, normal, special))
+    } else {
+        None
+    };
+    // The original package can still settle the known outcomes of a mixed
+    // recipe. An unavailable result is pinned to this run, event and unordered
+    // pair of fragment instances, so retrying cannot reroll an unknown result.
+    let mut stable_rng = SeededRng::new(stable_seed);
+    let rng = if relic > 0.0 && !has_relic_policy { &mut stable_rng } else { rng };
     let stabilized = super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_13");
     let era_fail = super::super::rogue_4_era::philosophy(current).map_or(0, |phase| [5, 10, 15][phase]);
     let failure = if stabilized { 2 } else { 5 } + era_fail;
     if rng_below(rng, 100) < failure {
         return Ok((vec![json!({"id":"rogue_4_fragment_D_15","count":1})], false, true));
     }
-    let roll = rng_below(rng, 10000) as f32 / 10000.0;
-    let relic = recipe.f32("RelicProp").unwrap_or(0.0);
-    let shield = recipe.f32("ShieldProp").unwrap_or(0.0);
+    // The native fields specify the class as a single categorical outcome, not
+    // independent probabilities. Normalise only the f32 storage rounding.
+    let roll = rng.next_f64() * total;
     if roll < relic {
-        let boosted = super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_11");
+        let (pool, regular_count, normal, special) = relic_plan
+            .or_bad_request("本次解读抽到原包缺少的收藏品池；未扣除思绪")?;
         let improved = super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_15");
-        let ssr = boosted && rng_below(rng, 100) < if improved { 25 } else { 10 };
-        let wishes = recipe.list("FragmentTypeList")
-            .is_some_and(|kinds| kinds.i64(0) == Some(WISH) && kinds.i64(1) == Some(WISH));
-        let count = if wishes || ssr { 2 } else { 1 };
-        let mut items = Vec::new();
+        let (mut candidates, count, ssr) = match special {
+            Some(candidates) if rng_below(rng, 100) < if improved { 25 } else { 10 } => (candidates, 2, true),
+            _ => (normal, regular_count, false),
+        };
+        let mut items = Vec::with_capacity(count);
         for _ in 0..count {
-            let requested = if rarity == 4 && !ssr {
-                super::super::rogue_4_weights::alchemy_rare_tier(pkg, rng)?
-            } else if ssr {
-                4
-            } else {
-                rarity
-            };
-            let mut candidates = relic_candidates(pkg, current, requested..=requested)?;
-            let not_offered = |id: &&str| !items.iter().any(|item: &Value| item["id"] == *id);
-            candidates.retain(not_offered);
-            if candidates.is_empty() && rarity == 4 && !ssr {
-                candidates = relic_candidates(pkg, current, 3..=4)?;
-                candidates.retain(not_offered);
-            }
-            if candidates.is_empty() {
-                break;
-            }
-            let index = super::super::rogue_4_weights::alchemy_relic_index(
-                pkg, current, &candidates, rarity, ssr, rng,
-            )?;
-            items.push(json!({"id":candidates.remove(index),"count":1}));
+            let index = rogue_4_weights::alchemy_relic_index(pkg, current, &candidates, pool, ssr, rng)?;
+            let id = super::super::content::effective_relic_id(pkg, current, candidates.remove(index));
+            items.push(json!({"id":id,"count":1}));
         }
-        if !items.is_empty() {
-            return Ok((items, ssr, false));
-        }
+        return Ok((items, ssr, false));
     }
-    let id = if roll < relic + shield && roll >= relic {
-        "rogue_4_shield"
+    use super::super::economy::NativeResource;
+    let (resource, count) = if roll < relic + shield {
+        (NativeResource::Shield, rank * super::super::rogue_4_challenge::alchemy_shield_multiplier(current))
     } else {
-        "rogue_4_population"
+        (NativeResource::Hope, rank)
     };
-    let count = if id == "rogue_4_shield" {
-        rank * super::super::rogue_4_challenge::alchemy_shield_multiplier(current)
-    } else {
-        rank
-    };
+    let id = resource.require(&detail)?;
     Ok((vec![json!({"id":id,"count":count})], false, false))
 }
 
@@ -745,7 +778,15 @@ fn alchemy_inner(
         THEME,
         &format!("alchemy|{event}|{first}|{second}"),
     ));
-    let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng)?;
+    let mut pair = [first.as_str(), second.as_str()];
+    pair.sort_unstable();
+    let source_event = current["player"]["pending"][0]["index"].str_or_empty();
+    let stable_seed = seed(
+        current["game"]["start"].i64_or_zero(),
+        THEME,
+        &format!("alchemy-partial|{source_event}|{}|{}", pair[0], pair[1]),
+    );
+    let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng, stable_seed)?;
     consume(&mut current, [first.as_str(), second.as_str()]);
     let extra = buff_amount(pkg, &current, "alchemy_extra_reward", "count");
     add_property_i64(&mut current["player"], "gold", extra);
@@ -810,17 +851,9 @@ pub(in crate::rlv2) fn narrator(
         return Ok(None);
     }
     let id = predefined.unwrap_or_default();
-    let char_id = super::super::monthly::narrator(pkg, detail, id, now).or_bad_request("讲述者尚未开放")?;
-    let mut character = super::super::monthly::build_character(pkg, char_id)?;
-    if let Some(template) = detail
-        .list("MonthSquad")
-        .and_then(|rows| dict_entry(rows, id))
-        .and_then(|row| row.list("TeamChars")?.table(0)?.str("TeamTmplId"))
-        .filter(|id| !id.is_empty())
-    {
-        character["currentTmpl"] = json!(template);
-    }
-    Ok(Some(character))
+    let member = super::super::monthly::monthly_member(pkg, detail, THEME, id, now)
+        .or_bad_request("讲述者尚未开放")?;
+    super::super::monthly::build_character(pkg, THEME, member).map(Some)
 }
 
 pub(in crate::rlv2) fn finish_narrator(
@@ -929,19 +962,15 @@ pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_lev
     }
 }
 
-pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value) -> i64 {
+pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value, node_type: i64) -> i64 {
     let unlocked = crate::ext::ext_get(state, DEVELOPMENTS);
     use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
     let growth = View::for_run(pkg, current).with_unlocked(unlocked.as_ref()).paid_growth(Phase::AfterBattle);
     let history: i64 = growth.percentages(
         EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", "rogue_4_exp"),
     ).sum();
-    // FragmentData.Value 是价值，经验百分比只在对应物品的 Usage 中给出。
-    let inspiration = match current["module"]["fragment"]["currInspiration"]["id"].as_str() {
-        Some("rogue_4_fragment_F_15") => 25,
-        Some("rogue_4_fragment_F_16") => 50,
-        _ => 0,
-    };
+    let inspiration = super::super::rogue_4_relics::inspiration_reward_percent(pkg, current, node_type, "rogue_4_exp")
+        .unwrap_or(0);
     history + inspiration
 }
 
@@ -1046,6 +1075,6 @@ pub(in crate::rlv2) fn battle_rewards(
     Ok(if draw {
         rewards
     } else {
-        super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, outcome, perfect, rewards, now)
+        super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, node_type, outcome, perfect, rewards, now)
     })
 }

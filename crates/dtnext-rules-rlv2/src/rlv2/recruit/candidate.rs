@@ -190,7 +190,8 @@ pub(in crate::rlv2) fn upgrade_source(state: &mut PlayerState, pkg: &Package, op
         }
         Some("FREE" | "THIRD") => {
             let rarity = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?.i64("Rarity")?;
-            temporary_recruit_candidate(pkg, char_id, 0, rarity, true, &[])
+            let theme = current_theme(state)?;
+            temporary_recruit_candidate(pkg, &theme, char_id, 0, rarity, true, &[])
         }
         Some("THIRD_LOW") => None,
         _ => owned_operator(state, operator),
@@ -478,6 +479,7 @@ pub(super) fn temporary_recruit_char(
 
 pub(super) fn temporary_recruit_candidate(
     pkg: &Package,
+    theme: &str,
     char_id: &str,
     index: usize,
     rarity: i64,
@@ -492,30 +494,10 @@ pub(super) fn temporary_recruit_candidate(
         candidate["skin"] = json!(format!("{char_id}#1"));
         candidate
     };
-    let phase = candidate["evolvePhase"].as_i64().unwrap_or(1);
-    for (skill, (_, unlock)) in candidate["skills"]
-        .as_array_mut()?
-        .iter_mut()
-        .zip(official_skills(pkg, char_id))
-    {
-        skill["unlock"] = json!(i64::from(unlock <= phase));
-        skill["specializeLevel"] = json!(if phase == 2 && unlock <= phase { 3 } else { 0 });
-    }
-    let equips = if phase == 2 { char_equips(pkg, char_id) } else { Vec::new() };
-    if let Some(equip) = equips.last() {
-        candidate["currentEquip"] = json!(equip.id);
-        candidate["equip"] = Value::Object(
-            equips
-                .iter()
-                .map(|equip| {
-                    (
-                        equip.id.clone(),
-                        json!({"hide":0,"locked":0,"level":if equip.free_unlock() { 1 } else { 3 }}),
-                    )
-                })
-                .collect(),
-        );
-    }
+    crate::rlv2::starting_character::apply(
+        pkg, theme, &mut candidate, crate::rlv2::starting_character::Member { id: char_id, template: None },
+        direct_upgrade, true,
+    )?;
     let potential = pkg
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
         .and_then(|row| row.i64("MaxPotentialLevel"))

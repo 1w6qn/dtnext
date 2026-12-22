@@ -140,6 +140,10 @@ fn position(node: &Value) -> Option<(i64, i64)> {
     Some((position.get("x")?.as_i64()?, position.get("y")?.as_i64()?))
 }
 
+pub(super) fn weather_row<'a>(pkg: &'a Package, field: &str, id: &str) -> Option<Record<'a>> {
+    crate::rlv2::difficulty_effects::module_row(pkg, "rogue_6", "Weather", field, id)
+}
+
 fn weather_ids<'a>(
     catalog: Record<'a>,
     field: &str,
@@ -210,16 +214,13 @@ impl Weather {
         self.main_is(FERTILE_HOPE) && self.effect_area.contains_key(node)
     }
 
-    pub(crate) fn storeroom_at(&self, node: &str) -> Option<(usize, i64)> {
-        if !self.main_is(STOREROOM) {
-            return None;
-        }
-        match self.main_at(node)?.rsplit_once('_')?.1 {
-            "a" => Some((1, 90)),
-            "b" => Some((2, 70)),
-            "c" => Some((3, 50)),
-            _ => None,
-        }
+    pub(crate) fn storeroom_at(&self, pkg: &Package, node: &str) -> Option<(usize, i64)> {
+        let row = weather_row(pkg, "MainWeatherData", self.main_at(node)?)?;
+        if row.nonempty_str("Type") != Some(STOREROOM) { return None; }
+        let text = row.nonempty_str("FunctionDesc")?.replace('％', "%");
+        let count = crate::rlv2::difficulty_effects::number_after(&text, "行商内商品栏位", "")?;
+        let sale = crate::rlv2::difficulty_effects::number_after(&text, "零件售出价值", "%")?;
+        Some((usize::try_from(count.checked_neg()?).ok()?, 100_i64.checked_add(sale)?.max(0)))
     }
 
     pub(crate) fn is_eye(&self, node: &str) -> bool {
@@ -243,6 +244,7 @@ impl Weather {
     /// `route` 是已验证并真正经过的节点，含落点，不含原地空步；只在常规层调用。
     pub(crate) fn advance_route<'a>(
         &mut self,
+        pkg: &Package,
         route: impl IntoIterator<Item = &'a str>,
         ignores_negative_policy: bool,
     ) -> PolicyImpact {
@@ -250,18 +252,30 @@ impl Weather {
         if self.current_main.is_empty() {
             return impact;
         }
+        let policy = weather_row(pkg, "SubWeatherData", &self.current_sub)
+            .and_then(|row| Some((row.nonempty_str("FunctionDesc")?, row.bool("IsPositive").unwrap_or_default())));
         for node in route {
             if !self.effect_area.contains_key(node) {
                 continue;
             }
             self.weather_step = self.weather_step.saturating_add(1);
-            match self.current_sub.as_str() {
-                BETTERMENT => impact.natural_scrap_value_gain += 2,
-                _ if ignores_negative_policy => {}
-                "rogue_6_subweather_1" => impact.gold_loss += 2,
-                "rogue_6_subweather_2" => impact.shield_loss += 1,
-                "rogue_6_subweather_3" => impact.hp_loss += 1,
-                _ => {}
+            if let Some((text, positive)) = policy {
+                use crate::rlv2::difficulty_effects::number_after;
+                if positive {
+                    if let Some(delta) = number_after(text, "自然物估价", "").filter(|n| *n > 0) {
+                        impact.natural_scrap_value_gain = impact.natural_scrap_value_gain.saturating_add(delta);
+                    }
+                } else if !ignores_negative_policy {
+                    for (label, loss) in [
+                        ("节点时源石锭", &mut impact.gold_loss),
+                        ("节点时护盾", &mut impact.shield_loss),
+                        ("节点时生命", &mut impact.hp_loss),
+                    ] {
+                        if let Some(delta) = number_after(text, label, "").filter(|n| *n < 0) {
+                            *loss = loss.saturating_add(delta.saturating_neg());
+                        }
+                    }
+                }
             }
         }
         impact

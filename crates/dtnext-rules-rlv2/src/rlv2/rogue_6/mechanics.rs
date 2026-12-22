@@ -4,7 +4,7 @@ use super::super::rogue_6_difficulty::{self as difficulty, DifficultyEffects};
 use super::super::rogue_6_effects::{
     self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,
 };
-use super::super::rogue_6_story::{self as story, BEACON, BLUEPRINT, PACT, PILGRIMAGE};
+use super::super::rogue_6_story::{self as story, BLUEPRINT, PACT, PILGRIMAGE};
 use super::super::*;
 use serde::Deserialize;
 use crate::rlv2::map::rogue_6::{generate_rogue_6_floor, Rogue6FloorOptions, Rogue6Route};
@@ -265,10 +265,10 @@ fn relics(current: &Value) -> impl Iterator<Item = &str> {
         .filter_map(|item| item.get("id")?.as_str())
 }
 
-fn route(current: &Value) -> Rogue6Route {
+fn route(pkg: &Package, current: &Value) -> Rogue6Route {
     if has_relic(current, PACT) {
         Rogue6Route::Replicate
-    } else if has_relic(current, BEACON) {
+    } else if story::has_expedition_ending_relic(pkg, current) {
         Rogue6Route::Reconcile
     } else {
         Rogue6Route::Reboot
@@ -342,7 +342,7 @@ pub(in crate::rlv2) fn enter_floor(
     pushes: &mut Vec<Value>,
 ) -> RuleResult<Value> {
     let difficulty = DifficultyEffects::for_run(pkg, current);
-    let route = route(current);
+    let route = route(pkg, current);
     let config = super::super::map::custom_floor_config(state, pkg, THEME, floor, "常规地图")?;
     let unlocked = crate::rlv2::development::run_nodes(state, THEME);
     let mut layout = generate_rogue_6_floor(
@@ -380,7 +380,7 @@ pub(in crate::rlv2) fn enter_floor(
     if let Some(id) = layout.island_story.as_deref() {
         crate::ext::ext_set(state, &["rlv2", "portal", "pinnedScenes", &key, id], json!(FateScene::RedButton.id()))?;
     }
-    story::prepare_clues(state, current, nodes, floor, map_seed, pushes);
+    story::prepare_clues(state, pkg, current, nodes, floor, map_seed, pushes);
     if let Some((x, y)) = layout.fate_box {
         if let Some(fate) = effects::assign_fifth_floor_fate(nodes, &(100 * x + y).to_string(), layout.island_story.as_deref()) {
             if let Some((node, buoy)) = fate.marker(
@@ -614,13 +614,13 @@ pub(in crate::rlv2) fn active_weather(current: &Value, zone: i64) -> Weather {
     }
 }
 
-pub(in crate::rlv2) fn storeroom_at(current: &Value, zone: &str, node: &str) -> Option<(usize, i64)> {
-    active_weather(current, zone.parse().ok()?).storeroom_at(node)
+pub(in crate::rlv2) fn storeroom_at(pkg: &Package, current: &Value, zone: &str, node: &str) -> Option<(usize, i64)> {
+    active_weather(current, zone.parse().ok()?).storeroom_at(pkg, node)
 }
 
-pub(in crate::rlv2) fn scrap_sale_value(current: &Value, value: i64) -> i64 {
+pub(in crate::rlv2) fn scrap_sale_value(pkg: &Package, current: &Value, value: i64) -> i64 {
     let percent = cursor_node(current)
-        .and_then(|CursorNode { zone_key: zone, index: node, .. }| storeroom_at(current, &zone, &node))
+        .and_then(|CursorNode { zone_key: zone, index: node, .. }| storeroom_at(pkg, current, &zone, &node))
         .map_or(100, |(_, percent)| percent);
     value.max(0).saturating_mul(percent) / 100
 }
@@ -636,7 +636,7 @@ pub(in crate::rlv2) fn weather_move<'a>(
         .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
         .any(|buff| buff.key == "ban_buff"
             && buff.text("buff_key").as_deref() == Some("immediate_cost_on_weather_step"));
-    let impact = weather.advance_route(route, ignores);
+    let impact = weather.advance_route(pkg, route, ignores);
     impact.apply_to_property(&mut player["property"]);
     scrap::appreciate_natural(pkg, current, impact.natural_scrap_value_gain)?;
     current["module"]["weather"] = json!(weather);

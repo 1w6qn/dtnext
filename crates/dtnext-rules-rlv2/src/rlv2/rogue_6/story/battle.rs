@@ -127,7 +127,7 @@ pub(in crate::rlv2) fn extra_battle_reward(
 ) {
     let current = some_or!(state.get(&["rlv2", "current"]), return);
     let reward = if stage == AUTOPSY
-        && has_relic(&current, BEACON)
+        && expedition_ending_relic_from(detail).is_some_and(|id| has_relic(&current, id))
         && !has_relic(&current, "rogue_6_relic_final_5")
     {
         Some(("rogue_6_relic_final_5".to_string(), false))

@@ -182,7 +182,7 @@ pub(in crate::rlv2) fn resolve_target(
         Some(n) => format!("zone_portal_normal_{family}_{n}"),
         None => format!("zone_portal_normal_{family}"),
     };
-    contains_key(detail, "Zones", &id).then_some((id, family))
+    crate::rlv2::map::registered_portal(detail, &id).then_some((id, family))
 }
 
 pub(in crate::rlv2) fn portal_family_available(family: usize, zone: i64) -> bool {
@@ -233,17 +233,11 @@ fn pick_variation(detail: &Record<'_>, family: usize, rng: &mut SeededRng) -> Ru
 
 fn blind_spot_types(detail: &Record<'_>, zone_id: &str) -> Vec<i64> {
     detail.dict_record("RollNodeData", zone_id)
-        .and_then(|row| row.list("Groups"))
-        .map(|rows| {
-            (0..rows.len())
-                .filter_map(|index| match rows.table(index)?.str("Key")? {
-                    "INCIDENT" => Some(INCIDENT),
-                    "BATTLE_NORMAL" => Some(BATTLE_NORMAL),
-                    "BATTLE_ELITE" => Some(BATTLE_ELITE),
-                    "BATTLE_SHOP" => Some(BATTLE_SHOP),
-                    "WISH" => Some(WISH),
-                    _ => None,
-                })
+        .map(|row| {
+            row.records("Groups")
+                .filter_map(|group| group.table("Value")?.i64("NodeType"))
+                // Native membership does not make an unsupported landing action legal.
+                .filter(|kind| matches!(*kind, INCIDENT | BATTLE_NORMAL | BATTLE_ELITE | BATTLE_SHOP | WISH))
                 .collect()
         })
         .unwrap_or_default()
@@ -1526,7 +1520,7 @@ fn finish_grid_route(
         // 商店先建立终点事件，回收报价则以移动后的库存和估价为准。
         let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
         super::super::shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, shop);
-        super::super::shop::sync_rogue_6_scrap_recycle(shop, &current, &detail);
+        super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
         super::super::shop::project_rogue_6_shelf(&mut current, map_key, last, shop);
     }
     changed.extend(
@@ -1731,7 +1725,7 @@ fn reopen_current_merchant(
         )?);
         triggers::dynamic_layers(candidate, pkg, &mut current);
         shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, &mut shelf);
-        shop::sync_rogue_6_scrap_recycle(&mut shelf, &current, &detail);
+        shop::sync_rogue_6_scrap_recycle(pkg, &mut shelf, &current, &detail);
         shop::project_rogue_6_shelf(&mut current, &zone, &node, &shelf);
         let mut pending = crate::rlv2::runtime::pending::PendingQueue::from_player(&player);
         pending.extend([json!({

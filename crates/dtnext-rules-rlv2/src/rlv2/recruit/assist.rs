@@ -408,6 +408,9 @@ fn recruit_assist_char_inner(
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
     ticket["result"] = result.clone();
     rules.count(state,&ticket,upgrade,false);
+    if !upgrade {
+        rules.record_profession(state, pkg, &result);
+    }
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;

@@ -1,12 +1,10 @@
 //! Difficulties 的附加条件累计生效，BossValue 只读所选档。
 
-use crate::rlv2::content::RogueTables;
 use super::super::add_property_i64;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::runes::Runes;
 
 const THEME: &str = "rogue_6";
-const DOG: &str = "enemy_2137_shsdgo";
 const DOG_EXIT_EVENT: &str = "rogue_6_level_11";
 const REGIONS_ENTERED: &[&str] = &["rlv2", "run", "blackstreamRegionsEntered"];
 
@@ -73,35 +71,8 @@ pub(in crate::rlv2) fn project_exit_choices(pkg: &Package, current: &Value, scen
 }
 
 pub(in crate::rlv2) fn relic_variant<'a>(pkg: &'a Package, current: &Value, id: &str) -> Option<&'a str> {
-    let game = &current["game"];
-    if game["theme"].as_str() != Some(THEME) || !id.starts_with("rogue_6_relic_legacy_") {
-        return None;
-    }
-    let grade = game["equivalentGrade"]
-        .as_i64()
-        .or_else(|| game["modeGrade"].as_i64())
-        .unwrap_or(0);
-    let groups = pkg.rogue_detail(THEME)?
-        .list("DifficultyUpgradeRelicGroups")?;
-    for group in groups.records() {
-        let Some(rows) = group
-            .table("Value")
-            .and_then(|value| value.list("RelicData"))
-        else {
-            continue;
-        };
-        let entries = || rows.records();
-        if entries().any(|row| row.str("RelicId") == Some(id)) {
-            return entries()
-                .filter_map(|row| {
-                    Some((row.i64_or_zero("EquivalentGrade"), row.str("RelicId")?))
-                })
-                .filter(|(minimum, _)| *minimum <= grade)
-                .max_by_key(|(minimum, _)| *minimum)
-                .map(|(_, variant)| variant);
-        }
-    }
-    None
+    if current["game"]["theme"].as_str() != Some(THEME) { return None; }
+    super::super::content::resolve_relic_family(pkg,current,id)
 }
 
 pub(in crate::rlv2) fn count_region_entry(
@@ -120,12 +91,32 @@ pub(in crate::rlv2) fn count_region_entry(
     Ok(())
 }
 
-pub(in crate::rlv2) fn dog_exit_count(report: &Value) -> i64 {
+/// The D14 name is bound to the same package's enemy by the cargo relic's
+/// native selector and the handbook. No type/name guesses from the stage id.
+fn hound_proto(pkg: &Package) -> Option<&str> {
+    let buffs = super::super::relic_buffs(pkg, THEME, "rogue_6_relic_cargo_12")?;
+    let mut candidates = buffs.iter().filter_map(|buff| {
+        let id = buff.label_value("selector.enemy")?;
+        let enemy = pkg.record("enemy_handbook_table", "EnemyData", id)?;
+        (enemy.nonempty_str("Name") == Some("猎犬proto"))
+            .then(|| enemy.nonempty_str("EnemyId")).flatten().filter(|actual| *actual == id)
+    });
+    let first = candidates.next()?;
+    candidates.all(|id| id == first).then_some(first)
+}
+
+pub(in crate::rlv2) fn dog_exit_count(
+    pkg: &Package, report: &Value, enemy_exits: &std::collections::BTreeMap<String, i64>,
+) -> i64 {
+    let Some(hound) = hound_proto(pkg) else { return 0; };
+    if let Some(&count) = enemy_exits.get(hound) {
+        return count;
+    }
+    // Legacy clients that produce the explicit report counter instead of
+    // enemyStats still work. Never add the same exit from two encodings.
     let event = &report["battleData"]["stats"]["extraBattleInfo"];
     let matches = |key: &str| {
-        key.strip_prefix("SIMPLE,")
-            .and_then(|key| key.split_once(','))
-            == Some((DOG, DOG_EXIT_EVENT))
+        key.strip_prefix("SIMPLE,").and_then(|key| key.split_once(',')) == Some((hound, DOG_EXIT_EVENT))
     };
     let keyed = event.object_entries()
         .filter(|(key, _)| matches(key))
@@ -133,18 +124,7 @@ pub(in crate::rlv2) fn dog_exit_count(report: &Value) -> i64 {
     let pairs = event.array_items()
         .filter(|row| row["Key"].as_str().is_some_and(matches))
         .filter_map(|row| row["Value"].as_i64());
-    if let Some(count) = keyed.chain(pairs).max() {
-        return count.max(0);
-    }
-    report["battleData"]["stats"]["enemyStats"].array_items()
-        .filter(|entry| {
-            let key = &entry["Key"];
-            key["enemyId"].as_str() == Some(DOG)
-                && (key["counterType"].as_str() == Some("REACH_EXIT")
-                    || key["counterType"].as_i64() == Some(2))
-        })
-        .filter_map(|row| row["Value"].as_i64())
-        .fold(0_i64, |sum, count| sum.saturating_add(count.max(0)))
+    keyed.chain(pairs).max().unwrap_or(0).max(0)
 }
 
 pub(in crate::rlv2) fn apply_battle_ap_penalty(pkg: &Package, current: &mut Value, dog_exits: i64) {
@@ -216,7 +196,9 @@ pub(in crate::rlv2) fn battle_runes(
     }
     crate::rlv2::difficulty_effects::custom_runes(pkg, THEME, &effects, "", &mut runes);
     if effects.count("dog.exit") < 0 {
-        runes.targeted(DOG_EXIT_EVENT, &[], &[("selector.enemy", DOG)]);
+        if let Some(hound) = hound_proto(pkg) {
+            runes.targeted(DOG_EXIT_EVENT, &[], &[("selector.enemy", hound)]);
+        }
     }
     for id in current["inventory"]["relic"].object_values()
         .filter_map(|slot| slot["id"].as_str())

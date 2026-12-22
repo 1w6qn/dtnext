@@ -3,7 +3,7 @@ use crate::rlv2::rogue_3::{progress, story};
 
 struct Rogue3;
 pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-    modes: SettlementModes { report: ReportScore::Normal, derive_remainder: true, save_remainder: false, ..SettlementModes::DEFAULT },
+    modes: SettlementModes { track_monthly: true, report: ReportScore::Normal, derive_remainder: true, save_remainder: false, ..SettlementModes::DEFAULT },
     summary: SummaryStyle { show_explore_tools: true, ..SummaryStyle::DEFAULT },
     ..SettlementRules::new(&Rogue3)
 };

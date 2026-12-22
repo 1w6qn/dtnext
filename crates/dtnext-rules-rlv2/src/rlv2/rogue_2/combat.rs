@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 const THEME: &str = "rogue_2";
 const EVOLVED: &str = "rogue_2_mutation_19";
-const BOX_TRAPS: [&str; 3] = ["trap_065_normbox", "trap_066_rarebox", "trap_068_badbox"];
 const FLOOR_GOLD: &[&str] = &["rlv2", "run", "echoGoldBaseline"];
 const EARNED_GOLD: &[&str] = &["rlv2", "run", "goldEarned"];
 const FAIL_PROTECTION: &str = "rogue_2_relic_fight_119";
@@ -591,10 +590,9 @@ pub(in crate::rlv2) fn rewards(
             );
         }
     }
-    let box_gold = BOX_TRAPS
-        .iter()
+    let box_gold = super::super::battle::chest_traps(detail).into_iter()
         .zip([2, 4, 10])
-        .map(|(id, count)| outcome.enemy_kills.get(*id).copied().unwrap_or(0) * count)
+        .filter_map(|(id, count)| Some(outcome.enemy_kills.get(id?).copied()? * count))
         .sum::<i64>();
     if box_gold > 0 {
         rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":"rogue_2_gold","sub":0,"count":box_gold,"exDrop":1}]}));

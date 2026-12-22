@@ -4,7 +4,7 @@ use crate::rlv2::rogue_2::{combat, modes, progress, story};
 
 struct Rogue2;
 pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-    modes: SettlementModes { reports_applied_count: false, derive_remainder: true, freeze_special_accumulation: true, ..SettlementModes::DEFAULT },
+    modes: SettlementModes { track_monthly: true, reports_applied_count: false, derive_remainder: true, freeze_special_accumulation: true, ..SettlementModes::DEFAULT },
     summary: SummaryStyle { from_last_visited_on_win: true, mission_addition: false, trace_recruit_record: false, ..SummaryStyle::DEFAULT },
     ..SettlementRules::new(&Rogue2)
 };

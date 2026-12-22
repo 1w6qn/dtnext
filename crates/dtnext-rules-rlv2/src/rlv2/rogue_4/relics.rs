@@ -1,5 +1,6 @@
 //! 萨卡兹藏品的服务端触发。战斗属性本身由客户端按藏品和 layer 投影。
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::buffs::{BuffSet, Phase, Stack};
 use super::super::*;
 
 const THEME: &str = super::super::rogue_4_mechanics::THEME;
@@ -88,8 +89,9 @@ pub(in crate::rlv2) fn on_gain(
 ) -> RuleResult<Vec<Value>> {
     let slot = some_or!(newest_slot(current, id), return Ok(Vec::new()));
     let buffs = relic_buffs(pkg, THEME, id).unwrap_or_default();
+    let base = content::base_relic_id(pkg, THEME, id);
     if current["game"]["mode"].as_str() == Some("NORMAL") {
-        run_counter_add(state, &["sarkaz", "relics", id], 1);
+        run_counter_add(state, &["sarkaz", "relics", base], 1);
     }
     if let Some(init) = buffs
         .iter()
@@ -99,7 +101,7 @@ pub(in crate::rlv2) fn on_gain(
         current["inventory"]["relic"][&slot]["layer"] = json!(init as i64);
     }
     super::super::training_effects::apply_band(state, pkg, THEME, id, &mut current["troop"])?;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-gain|{slot}|{id}")));
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-gain|{slot}|{base}")));
     let mut pushes = Vec::new();
     for buff in buffs {
         if buff.key == "count_a_to_b" && buff.text("id_b").as_deref() == Some("rogue_4_shield") {
@@ -353,6 +355,31 @@ pub(in crate::rlv2) fn hidden_rewards(
         .into_iter()
         .map(|(_, buff)| buff);
     grant_effects(state, pkg, detail, current, player, buffs, now, &mut rng)
+}
+
+/// Inspiration is a one-battle source kept in the fragment module, not an inventory relic.
+pub(in crate::rlv2) fn inspiration_reward_percent(
+    pkg: &Package, current: &Value, node_type: i64, currency: &str,
+) -> Option<i64> {
+    let id = current["module"]["fragment"]["currInspiration"].field_str("id")?;
+    let row = super::super::difficulty_effects::module_row(pkg, THEME, "Fragment", "FragmentBuffData", id)?;
+    if row.nonempty_str("ItemId") != Some(id) || node_type == 0 || row.i64_or_zero("MaskType") & node_type == 0 {
+        return None;
+    }
+    let label = match currency {
+        "rogue_4_exp" => "下次战斗获得的指挥经验",
+        GOLD => "下次战斗掉落的源石锭",
+        _ => return None,
+    };
+    let text = row.nonempty_str("Desc")?.replace('％', "%");
+    if !text.starts_with(label) { return None; }
+    let percent = super::super::difficulty_effects::number_after(&text, label, "%").filter(|n| *n > 0)?;
+    let mut effect = RelicBuff::scalar("up_reward", "up", percent as f64 / 100.0);
+    effect.entries.push(("id".into(), None, Some(currency.into())));
+    let mut effects = BuffSet::default();
+    effects.push(Phase::AfterBattle.name(), effect);
+    effects.amount(Phase::AfterBattle.name(), "up_reward", "up", Stack::First)
+        .map(|ratio| (ratio * 100.0).round() as i64)
 }
 
 fn resource_bonuses(pkg: &Package, current: &Value, id: &str) -> Vec<i64> {
@@ -643,6 +670,7 @@ pub(in crate::rlv2) fn battle_drops(
     pkg: &Package,
     current: &Value,
     battle_id: &str,
+    node_type: i64,
     outcome: &super::super::battle::BattleOutcome,
     perfect: bool,
     mut rewards: Vec<Value>,
@@ -650,8 +678,9 @@ pub(in crate::rlv2) fn battle_drops(
 ) -> Vec<Value> {
     let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-battle-drop|{battle_id}")));
     let bonuses = resource_bonuses(pkg, current, GOLD);
-    let multiplier = bonuses.iter().fold(1.0, |total, percent| {
-        total * (1.0 + *percent as f64 / 100.0)
+    let inspiration = inspiration_reward_percent(pkg, current, node_type, GOLD);
+    let multiplier = bonuses.into_iter().chain(inspiration).fold(1.0, |total, percent| {
+        total * (1.0 + percent as f64 / 100.0)
     });
     for item in rewards
         .iter_mut()

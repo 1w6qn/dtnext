@@ -112,7 +112,7 @@ pub(in crate::rlv2) fn resolve(
         };
         let scene_id = format!("scene_{family}_{}", rarity - 1);
         scene["content"]["scene"] =
-            super::super::choice::pinned_scene_content(&detail, &current, &player, &scene_id)?;
+            super::super::choice::pinned_scene_content_native(pkg, &detail, &current, &player, &scene_id)?;
         grant_trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
         run_counter_add(state, &["samiExchange"], 1);
         if totem {

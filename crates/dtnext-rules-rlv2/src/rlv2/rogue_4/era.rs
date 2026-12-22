@@ -32,11 +32,13 @@ pub(in crate::rlv2) fn shop_multiplier(current: &Value) -> f64 {
     }
 }
 
-pub(in crate::rlv2) fn idea_weight_add(current: &Value) -> i64 {
-    match active(current) {
-        Some((5, phase)) => [1, 1, 2][phase],
-        _ => 0,
-    }
+pub(in crate::rlv2) fn idea_weight_add(pkg: &Package, current: &Value) -> i64 {
+    active_rule(pkg,current).and_then(|row| number_after(row.str("FunctionDesc")?, "构想的负荷", ""))
+        .unwrap_or_default()
+}
+
+fn active_rule<'a>(pkg: &'a Package, current: &Value) -> Option<Record<'a>> {
+    super::super::difficulty_effects::module_row(pkg, THEME, "Disaster", "DisasterData", current_id(current)?)
 }
 
 pub(in crate::rlv2) fn philosophy(current: &Value) -> Option<usize> {
@@ -299,8 +301,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
     if difficulty.enabled("deploy") {
         runes.attr("level_char_limit_add",&[("value",difficulty.count("deploy") as f64)]);
     }
-    let Some(active_id) = current_id(current) else { return runes.entries; };
-    let Some(row) = pkg.rogue_module(THEME).and_then(|m|m.table("Disaster")?.dict_record("DisasterData",active_id)) else {return runes.entries;};
+    let Some(row) = active_rule(pkg,current) else { return runes.entries; };
     let text = row.str("FunctionDesc").unwrap_or_default();
     let percent = |before| number_after(text,before,"%").map(|n|n as f64/100.0);
     let n = |before| number_after(text,before,"").map(|n|n as f64);

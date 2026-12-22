@@ -1,11 +1,12 @@
 //! Sarkaz: preparation and payment are separate; the queued receipt pays on confirm.
 use crate::rlv2::{
-    apply_resource_gain,
     choice,
+    content,
+    economy::{NativeResource, RunRewards},
     common::RunState,
     content::RogueTables,
     development::effects::{self as native_growth, Effect as Growth},
-    has_relic, recruit,
+    recruit,
     rogue_4_mechanics::{self as mechanics, THEME},
     run_counter_add,
 };
@@ -63,7 +64,21 @@ pub(super) fn prepare_deferred_return(
         return Ok(());
     };
     let ideas = native_growth::run(state, pkg, THEME, Growth::Rogue4ReturnIdeas);
-    let gold = has_relic(current, "rogue_4_relic_explore_10");
+    let detail = pkg.rogue_detail(THEME).or_internal("萨卡兹内容包缺失")?;
+    let hope = NativeResource::Hope.require(&detail)?;
+    let mut extras = Vec::new();
+    for effect in content::inventory_buffs(pkg, current, THEME, false)
+        .filter(|effect| effect.key == "expedition_extra_random_reward")
+    {
+        let (Some(id), Some(min), Some(max)) = (effect.label_value("id"), effect.num("min"), effect.num("max")) else { continue };
+        // Currently 财眼 is fixed (min == max). The table does not establish
+        // probabilities for another future interval.
+        if min == max && min.fract() == 0.0 && min > 0.0 && min < i64::MAX as f64
+            && NativeResource::Gold.id(&detail) == Some(id)
+        {
+            extras.push((id.to_owned(), min as i64));
+        }
+    }
     let mut operators = Vec::new();
     let mut rewards = Vec::new();
     for inst in expedition.iter().filter_map(Value::as_str) {
@@ -72,9 +87,9 @@ pub(super) fn prepare_deferred_return(
             && recruit::upgrade_source(state, pkg, operator)
                 .is_some_and(|owned| owned["evolvePhase"].as_i64() == Some(2));
         operators.push(json!({"instId":inst,"isUpgrade":upgraded,"isCure":false}));
-        rewards.push(json!({"id":"rogue_4_population","count":2,"instId":inst}));
+        rewards.push(json!({"id":hope,"count":2,"instId":inst}));
         if ideas > 0 { rewards.push(json!({"id":mechanics::IDEA,"count":ideas,"instId":inst})); }
-        if gold { rewards.push(json!({"id":"rogue_4_gold","count":5,"instId":inst})); }
+        rewards.extend(extras.iter().map(|(id, count)| json!({"id":id,"count":count,"instId":inst})));
     }
     current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
     current["troop"]["hasExpeditionReturn"] = json!(true);
@@ -99,6 +114,9 @@ pub(super) fn confirm(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i6
             run_counter_add(state, &["upgradeChar"], 1);
         }
     }
+    let detail = pkg.rogue_detail(THEME).or_internal("萨卡兹内容包缺失")?;
+    let grant = RunRewards::new(pkg, THEME, &detail, now);
+    let mut player = current["player"].take();
     for reward in returned["rewards"].array_items() {
         let Some(id) = reward["id"].as_str() else { continue; };
         let count = reward["count"].i64_or_zero();
@@ -107,9 +125,10 @@ pub(super) fn confirm(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i6
                 mechanics::add_fragment(state, pkg, &mut current, id, now)?;
             }
         } else {
-            apply_resource_gain(&mut current["player"]["property"], id, count);
+            grant.give(state, &mut player, &mut current, id, count)?;
         }
     }
+    current["player"] = player;
     current["troop"]["expedition"] = json!([]);
     current["troop"]["hasExpeditionReturn"] = json!(false);
     if let Some(troop) = current["troop"].as_object_mut() {

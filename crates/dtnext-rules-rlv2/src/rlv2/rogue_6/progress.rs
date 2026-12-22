@@ -330,7 +330,7 @@ pub(crate) fn settle(
                     .map(|row| row.count)
             })
             .fold(0_i64, i64::saturating_add);
-        project_ending_archive(outer, &detail, ending, count, now);
+        endbook::project_witnessed_clear(pkg, &detail, outer, ending, count, now);
     }
     if mode != "NORMAL" {
         return Ok(());
@@ -351,43 +351,4 @@ pub(crate) fn settle(
     let endings = ending_clears(state, outer, "NORMAL");
     open_clear_bands(outer, &detail, now, &endings);
     Ok(())
-}
-
-fn project_ending_archive(
-    outer: &mut Value,
-    detail: &Record<'_>,
-    ending: &str,
-    count: i64,
-    now: i64,
-) {
-    let books = detail
-        .table("ArchiveComp")
-        .and_then(|row| row.table("Endbook"))
-        .and_then(|row| row.list("Endbook"));
-    let Some(books) = books else { return };
-    let Some(book) = (0..books.len())
-        .filter_map(|i| books.table(i)?.table("Value"))
-        .find(|book| book.str("EndingId") == Some(ending))
-    else {
-        return;
-    };
-    if let Some(cg) = book.nonempty_str("CgId") {
-        let row = &mut outer["collect"]["pic"][cg];
-        if row.i64_or_zero() < 1 {
-            *row = json!(1);
-        }
-    }
-    let items = some_or!(book.list("ClientEndbookItemDatas"), return);
-    for item in items.records() {
-        // 只有明确为重复见证结局的条目能从结算计数推进。
-        if item.i64("SortId") != Some(3) || !common::enrollment_open(detail, item.str("EnrollId"), now) {
-            continue;
-        }
-        if let Some(id) = item.str("EndBookId") {
-            let row = &mut outer["collect"]["endBook"][id];
-            if row["state"].as_i64() != Some(2) {
-                *row = endbook::repeated_ending_progress(count);
-            }
-        }
-    }
 }

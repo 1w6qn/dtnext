@@ -1,8 +1,10 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
 
+mod authored;
+pub(in crate::rlv2) use authored::{dungeon_entered, note_item_gain, note_item_use, record_chaos_change, transit_completed};
+
 const THEME: &str = "rogue_6";
-const ROGUE_5: &str = "rogue_5";
 const ROGUE_4: &str = "rogue_4";
 
 fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
@@ -13,6 +15,25 @@ fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
     pkg.rogue_topic(theme)?
         .i64("FullStoredTime")
         .filter(|&t| t > 0)
+}
+
+pub(super) fn month_available(pkg: &Package, theme: &str, row: &Record<'_>, now: i64) -> bool {
+    let Some(topic_start) = pkg.rogue_topic(theme).and_then(|topic| topic.i64("StartTime")) else {
+        return false;
+    };
+    if now < topic_start {
+        return false;
+    }
+    if stored_at(pkg, theme).is_some_and(|end| now >= end) {
+        return true;
+    }
+    // The first squad omits its zero-valued FlatBuffers StartTime.
+    let start = row.i64("StartTime").or_else(|| {
+        let field = pkg.class(row.class_name())?.field("StartTime")?;
+        (row.pos() != 0 && matches!(field.kind, dtnext_data::schema::Kind::Int(_))).then_some(0)
+    });
+    start.is_some_and(|start| now >= topic_start.max(start))
+        && row.i64("EndTime").is_some_and(|end| now < end)
 }
 
 pub(super) fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -> Option<&'a str> {
@@ -124,7 +145,7 @@ pub fn refresh_month_mission(
     theme: &str,
     index: i64,
 ) -> RuleResult<bool> {
-    if !matches!(theme, THEME | ROGUE_5 | ROGUE_4) || current_theme(state).is_some() {
+    if super::runtime::profile::Topic::parse(theme).is_none() || current_theme(state).is_some() {
         return Ok(false);
     }
     if !super::common::topic_open(state, pkg, theme, now) {
@@ -192,6 +213,9 @@ fn task_progress(
             .sum()
     };
     let template = row.str("Template")?;
+    if let Some(progress) = authored::mission_fact(state, theme, record, template, parameter) {
+        return Some(progress);
+    }
     if theme == ROGUE_4 {
         let count = |key| record[key].i64_or_zero();
         match template {
@@ -255,6 +279,9 @@ pub(crate) fn settle_missions(
         }
         return Ok(0);
     };
+    if won {
+        authored::terminal_floor(state, pkg, theme, now)?;
+    }
     let mut earned = 0_i64;
     if available > 0 && update_id(pkg, &detail, theme, start) == mission["updateId"].as_str() {
         let rows: std::collections::BTreeMap<_, _> = tasks(&detail)
@@ -286,15 +313,6 @@ fn month_squad<'a>(detail: &Record<'a>, id: &str) -> Option<Record<'a>> {
     detail.dict_record("MonthSquad", id)
 }
 
-pub(super) fn practitioner<'a>(
-    pkg: &'a Package,
-    detail: &Record<'a>,
-    id: &str,
-    now: i64,
-) -> Option<&'a str> {
-    monthly_character(pkg, detail, THEME, id, now)
-}
-
 pub(super) fn narrator<'a>(
     pkg: &'a Package, detail: &Record<'a>, id: &str, now: i64,
 ) -> Option<&'a str> {
@@ -304,40 +322,23 @@ pub(super) fn narrator<'a>(
 pub(super) fn monthly_character<'a>(
     pkg: &'a Package, detail: &Record<'a>, theme: &str, id: &str, now: i64,
 ) -> Option<&'a str> {
-    let topic = pkg.rogue_topic(theme)?;
-    if now < topic.i64("StartTime")? {
-        return None;
-    }
-    let row = month_squad(detail, id)?;
-    if !stored_at(pkg, theme).is_some_and(|end| now >= end)
-        && !(row.i64("StartTime").is_some_and(|start| now >= start)
-            && row.i64("EndTime").is_some_and(|end| now < end))
-    {
-        return None;
-    }
-    row.list("TeamChars")?.table(0)?.str("TeamCharId")
+    monthly_member(pkg, detail, theme, id, now).map(|member| member.id)
 }
 
-pub(in crate::rlv2) fn build_character(pkg: &Package, id: &str) -> RuleResult<Value> {
-    let mut character = mercenary::character(pkg, id, 1).or_internal("实践者养成数据缺失")?;
-    character["type"] = json!("MONTHLY");
-    character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
-    if character["evolvePhase"].as_i64() == Some(2) {
-        character["upgradeLimited"] = json!(true);
-        character["upgradePhase"] = json!(0);
-        for skill in character["skills"].as_array_mut().into_iter().flatten() {
-            skill["specializeLevel"] = json!(3);
-        }
-        if let Some(equip) = dtnext_rules_core::equipment::char_equips(pkg, id)
-            .into_iter()
-            .find(|equip| equip.show_phase == 2)
-        {
-            character["equip"][&equip.id] = json!({"hide":0,"locked":0,"level":3});
-            character["currentEquip"] = json!(equip.id);
-        }
+pub(super) fn monthly_member<'a>(
+    pkg: &'a Package, detail: &Record<'a>, theme: &str, id: &str, now: i64,
+) -> Option<super::starting_character::Member<'a>> {
+    let row = month_squad(detail, id)?;
+    if !month_available(pkg, theme, &row, now) {
+        return None;
     }
-    Ok(character)
+    super::starting_character::Member::from_month(row.list("TeamChars")?.table(0)?)
+}
+
+pub(in crate::rlv2) fn build_character(
+    pkg: &Package, theme: &str, member: super::starting_character::Member<'_>,
+) -> RuleResult<Value> {
+    super::starting_character::build(pkg, theme, member, 1, "MONTHLY", true)
 }
 
 fn practitioner_task<'a>(char_id: &'a str, tmpl_id: Option<&'a str>) -> (&'static str, &'a str) {
@@ -377,6 +378,8 @@ pub(super) fn practitioner_progress(
     let progress = previous.saturating_add(delta).min(target);
     Some((if theme == ROGUE_4 { progress.max(previous) } else { progress }, target))
 }
+
+pub(super) use authored::project_chat;
 
 pub(super) fn visit_node(state: &mut PlayerState, pkg: &Package, kind: i64) {
     if kind == 0 || kind == 268_435_456 {

@@ -97,6 +97,7 @@ pub(super) struct MovementRules {
     pub(super) check_move: CheckMove,
     pub(super) commit_move: CommitMove,
     pub(super) debit_key: DebitKey,
+    pub(super) vertical_key_surcharge: fn(&Package, &Value) -> i64,
     pub(super) reroll: Option<Reroll>,
     pub(super) after_column_move: fn(&mut PlayerState, &Package) -> RuleResult,
     pub(super) unvisited_visibility: fn(&Value) -> i64,
@@ -106,7 +107,7 @@ impl MovementRules {
         paint_fog: None, project_revealed: |_, _, _| {}, reveal_before_entry: false,
         duel_is_battle: true, resident_is_battle: false, hidden_duel_is_scene: false,
         vertical: |_, _| false, check_move: |_| Ok(()), commit_move: |_, _, _, _, _, _, _| Ok(()),
-        debit_key: |_, _, _, _| Ok(None), reroll: None, after_column_move: |_, _| Ok(()),
+        debit_key: |_, _, _, _| Ok(None), vertical_key_surcharge: |_, _| 0, reroll: None, after_column_move: |_, _| Ok(()),
         unvisited_visibility: |_| 0,
     };
 }
@@ -217,7 +218,15 @@ impl NextFloor<'_, '_, '_> {
         (require(self.theme)?.later.prepare_columns)(self, generated, truth)
     }
     pub(in crate::rlv2) fn after_columns(&mut self) -> RuleResult {
-        (require(self.theme)?.later.after_columns)(self)
+        (require(self.theme)?.later.after_columns)(self)?;
+        if self.source_zone > 0 && self.entry.next_zone != self.source_zone
+            && !self.entry.replacing_source && !self.entry.recalled
+        {
+            monthly::transit_completed(
+                self.state, self.pkg, self.current, self.source_zone, self.entry.next_zone, self.now,
+            )?;
+        }
+        Ok(())
     }
     pub(in crate::rlv2) fn count_passed_on_leaving(&self) -> bool {
         for_theme(self.theme).is_some_and(|rules| rules.later.count_passed_on_leaving)

@@ -49,7 +49,9 @@ pub(super) fn enter_first_main_floor(
     if let Some(truth) = truth {
         crate::ext::ext_set(floor.state, &["rlv2", "truth", "1"], truth)?;
         if rules.movement.paint_fog.is_none() {
-            reveal_entry_layer(floor.state, "1", floor.map, vision_value(floor.module))?;
+            let raw = vision_value(floor.module);
+            let distance = vision_distance(pkg, theme, raw).unwrap_or(raw);
+            reveal_entry_layer(floor.state, "1", floor.map, distance)?;
         }
     }
     let mut pending = PendingQueue::default();
@@ -219,7 +221,8 @@ fn open_landing(
     }
     landing.project_node(&mut visit.current["map"], now, None)?;
     (rules.after_projection)(&mut visit)?;
-    landing.reveal(visit.state, &mut visit.current["map"])?;
+    let vision = vision_value(&visit.current["module"]);
+    landing.reveal(visit.state, pkg, theme, vision, &mut visit.current["map"])?;
     (rules.after_reveal)(&mut visit)?;
 
     let mut player = common::player_from_current(visit.current)?;
@@ -289,7 +292,7 @@ fn open_node_scene(visit: &mut policy::NodeVisit<'_, '_, '_>, rules: &policy::No
     } else { None };
     let player = visit.current.get("player").unwrap_or(&Value::Null);
     let mut scene = if let Some(id) = pinned.as_ref().and_then(Value::as_str).or(special.as_deref()).or(portal.as_deref()) {
-        super::choice::pinned_scene_content(visit.detail, visit.current, player, id)?
+        super::choice::pinned_scene_content_native(visit.pkg, visit.detail, visit.current, player, id)?
     } else {
         build_scene_content(
             visit.pkg, visit.state, visit.detail, theme, visit.landing.kind, visit.current,
@@ -439,8 +442,25 @@ pub(super) fn vision_value(module: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-fn current_vision(current: &Value) -> i64 {
-    current.get("module").map(vision_value).unwrap_or(0)
+/// SightNum identifies the native VisionDatas row. DividedDis is its
+/// map information distance; UI Level and the forecast flag are not distances.
+fn vision_distance(pkg: &Package, theme: &str, value: i64) -> Option<i64> {
+    let module = pkg.rogue_module(theme)?;
+    let vision = module.table("Vision")?;
+    let row = vision.records("VisionDatas")
+        .find(|row| row.i64_or_zero("Key") == value)?
+        .table("Value")?;
+    if row.i64_or_zero("SightNum") != value {
+        return None;
+    }
+    row.i64("DividedDis").or_else(|| (value == 0).then_some(0)).filter(|distance| *distance >= 0)
+}
+
+fn sight_columns(map: &Value, zone_key: &str, start: i64, span: i64) -> Vec<i64> {
+    let end = start.saturating_add(span.max(1));
+    map["zones"][zone_key]["nodes"].object_values().filter_map(node_pos_x)
+        .filter(|x| (start..end).contains(x))
+        .collect::<std::collections::BTreeSet<_>>().into_iter().collect()
 }
 
 pub(super) fn vision_max(pkg: &Package, theme: &str) -> Option<i64> {
@@ -604,12 +624,15 @@ fn reveal_entry_layer(
         return Ok(false);
     };
     let entry_x = nodes.values().filter_map(node_pos_x).min().unwrap_or(0);
-    let count = (vision - 1).max(1);
-    let visible: Vec<i64> = (entry_x..entry_x + count).collect();
+    let visible = sight_columns(map, zone_key, entry_x, vision.saturating_sub(1));
     recompute_fog(state, zone_key, map, &visible, None)
 }
 
-pub(super) fn refresh_cursor_fog(state: &mut PlayerState, current: &mut Value) -> RuleResult {
+pub(super) fn refresh_cursor_fog(state: &mut PlayerState, pkg: &Package, current: &mut Value) -> RuleResult {
+    let theme = current["game"]["theme"].as_str().unwrap_or_default();
+    let raw = vision_value(&current["module"]);
+    let distance = vision_distance(pkg, theme, raw).unwrap_or(raw);
+
     let Some(zone) = current
         .get("player")
         .and_then(|player| player.get("cursor"))
@@ -625,9 +648,8 @@ pub(super) fn refresh_cursor_fog(state: &mut PlayerState, current: &mut Value) -
         .is_some_and(|rules| rules.movement.reveal_before_entry)
         && current["player"]["cursor"]["position"].is_null()
     {
-        let vision = current_vision(current);
         if let Some(map) = current.get_mut("map") {
-            reveal_entry_layer(state, &zone.to_string(), map, vision)?;
+            reveal_entry_layer(state, &zone.to_string(), map, distance)?;
         }
         return Ok(());
     }
@@ -641,10 +663,10 @@ pub(super) fn refresh_cursor_fog(state: &mut PlayerState, current: &mut Value) -
         return Ok(());
     };
     let mut map = some_or!(current.get("map").cloned(), return Ok(()));
-    let vision = current_vision(current);
-    let visible: Vec<i64> = (cx..cx + vision.max(1)).collect();
+    let zone_key = zone.to_string();
+    let visible = sight_columns(&map, &zone_key, cx, distance);
     recompute_fog(
-        state, &zone.to_string(), &mut map, &visible, current.pointer("/player/cursor/position"),
+        state, &zone_key, &mut map, &visible, current.pointer("/player/cursor/position"),
     )?;
     current["map"] = map;
     Ok(())
@@ -657,10 +679,12 @@ pub(super) enum RouteKeySpend {
 
 /// 原包指定路线费用，有独立资源账本的主题通过移动能力扣费。
 pub(super) fn spend_route_key(
+    state: &mut PlayerState,
     pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     current: &mut Value,
+    surcharge: i64,
 ) -> RuleResult<Option<RouteKeySpend>> {
     let game_const = detail.table("GameConst");
     let item_id = game_const
@@ -675,7 +699,8 @@ pub(super) fn spend_route_key(
         .as_ref()
         .and_then(|consts| consts.i64("UnlockRouteItemCount"))
         .unwrap_or(1)
-        .max(1);
+        .max(1)
+        .saturating_add(surcharge.max(0));
     if let Some(rules) = policy::for_theme(theme) {
         if let Some(spent) = (rules.movement.debit_key)(pkg, current, &item_id, count)? {
             return Ok(spent);
@@ -689,5 +714,10 @@ pub(super) fn spend_route_key(
         .unwrap_or(0);
     RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
     consumable_add(current, &item_id, -count);
+    if current["game"]["mode"] == "NORMAL"
+        && roguelike_item_type(pkg, detail, &item_id).as_deref() == Some("KEY_POINT")
+    {
+        super::monthly::note_item_use(state, "KEY_POINT", count);
+    }
     Ok(Some(RouteKeySpend::Consumable))
 }

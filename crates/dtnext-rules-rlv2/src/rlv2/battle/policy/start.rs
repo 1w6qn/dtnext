@@ -45,7 +45,7 @@ pub(in crate::rlv2::battle) trait StartRules: Sync {
     fn queued_squad(&self, _state: &mut PlayerState, _pkg: &Package, _squad: &Value) -> RuleResult { Ok(()) }
 
     fn stage_override(&self, _current: &Value, _zone: i64, _kind: i64) -> RuleResult<Option<String>> { Ok(None) }
-    fn preflight_stage(&self, _stage: &str, _zone: i64, _current: &Value) -> RuleResult { Ok(()) }
+    fn preflight_stage(&self, _pkg: &Package, _stage: &str, _zone: i64, _current: &Value) -> RuleResult { Ok(()) }
     fn landed_property(&self, _current: &Value, _player: &mut Value) {}
     fn spent_route_item(&self, _pkg: &Package, _detail: &Record<'_>, _current: &Value, _player: &mut Value) {}
     fn sky_visit(&self, _sky: bool, _stage: &str) -> bool { false }

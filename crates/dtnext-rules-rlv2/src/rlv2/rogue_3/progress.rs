@@ -274,50 +274,6 @@ pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) ->
             > 0
 }
 
-fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64) {
-    let Some(books) = detail
-        .table("ArchiveComp")
-        .and_then(|row| row.table("Endbook")?.list("Endbook"))
-    else {
-        return;
-    };
-    let Some(book) = (0..books.len())
-        .filter_map(|i| books.table(i)?.table("Value"))
-        .find(|book| book.str("EndingId") == Some(ending))
-    else {
-        return;
-    };
-    if let Some(id) = book.nonempty_str("CgId") {
-        let pic = &mut outer["collect"]["pic"][id];
-        if pic.i64_or_zero() < 1 {
-            *pic = json!(1);
-        }
-    }
-    let count = ["NORMAL", "MONTH_TEAM"]
-        .into_iter()
-        .map(|mode| {
-            outer["record"]["endingCnt"][mode][ending].i64_or_zero()
-        })
-        .sum::<i64>()
-        .clamp(0, 5);
-    if let Some(items) = book.list("ClientEndbookItemDatas") {
-        for item in items.records() {
-            if item.i64("SortId") != Some(3) || !common::enrollment_open(detail, item.str("EnrollId"), now) {
-                continue;
-            }
-            let id = some_or!(item.str("EndBookId"), continue);
-            let slot = &mut outer["collect"]["endBook"][id];
-            if slot["state"].i64_or_zero() == 0 {
-                *slot = if count >= 5 {
-                    json!({"state":1,"progress":null})
-                } else {
-                    json!({"state":0,"progress":[count,5]})
-                };
-            }
-        }
-    }
-}
-
 pub(crate) fn settle(
     state: &mut PlayerState,
     pkg: &Package,
@@ -333,7 +289,10 @@ pub(crate) fn settle(
     if success && !ending.is_empty() {
         increment(&mut outer["record"]["modeCnt"][mode], 1);
         increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
-        ending_archive(outer, &detail, ending, now);
+        let count = ["NORMAL", "MONTH_TEAM"].into_iter()
+            .map(|mode| outer["record"]["endingCnt"][mode][ending].i64_or_zero())
+            .fold(0_i64, i64::saturating_add);
+        crate::rlv2::endbook::project_witnessed_clear(pkg, &detail, outer, ending, count, now);
     }
     if mode != "NORMAL" {
         return Ok(());

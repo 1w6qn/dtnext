@@ -104,6 +104,9 @@ impl ClaimRules for Rogue2 {
     }
     fn granted(&self, p: &mut ClaimPhase<'_, '_>, item: &Value, plan: ClaimPlan) -> RuleResult {
         if plan.action == ClaimAction::Roll {
+            if p.current["game"]["mode"] == "NORMAL" {
+                crate::rlv2::monthly::note_item_use(p.state, "DICE_POINT", 1);
+            }
             modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", 1);
             combat::on_spend_dice(p.pkg, p.current, 1);
             let seq = next_event_index(p.state)?;

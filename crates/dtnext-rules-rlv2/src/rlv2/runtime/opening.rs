@@ -60,7 +60,7 @@ struct StageResult {
 
 #[derive(Clone, Copy)]
 struct StandardOpening {
-    preset_relics: Option<fn(&str, &str) -> &'static [&'static str]>,
+    preset_relics: Option<fn(&Package, &Record<'_>, &str, &str) -> RuleResult<Vec<String>>>,
     reached_support: fn(&mut PlayerState, &Value) -> bool,
     random_group_locked: bool,
     exact_preset_bands: bool,
@@ -191,7 +191,7 @@ fn standard_queue(
     let mut events = OpeningEvents::default();
     if preset {
         if let Some(relics) = recipe.preset_relics {
-            events.mode_relics(relics(e.mode(), predefined));
+            events.mode_relics(&relics(e.pkg, &e.detail, e.mode(), predefined)?);
         }
     }
     if let Some(character) = mapped {

@@ -7,9 +7,9 @@ use crate::rlv2::{
 
 pub(in crate::rlv2::battle) struct Rogue6;
 impl FinishRules for Rogue6 {
-    fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+    fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
         let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        let ending = story::stage_ending(b.stage, b.zone, &current).map(str::to_owned);
+        let ending = story::stage_ending(pkg, b.stage, b.zone, &current).map(str::to_owned);
         let island = !b.hunt && story::is_island(state, &b.zone.to_string(), b.node_index);
         let mut v = Verdict { final_battle: ending.is_some(), ending, island, ..Verdict::default() };
         if b.stage.starts_with("ro6_duel_") {

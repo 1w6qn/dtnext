@@ -393,7 +393,7 @@ pub(in crate::rlv2) fn sell(
         .and_then(|item| item.get("value"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let price = super::super::rogue_6_mechanics::scrap_sale_value(current, price);
+    let price = super::super::rogue_6_mechanics::scrap_sale_value(pkg, current, price);
     let (item, active) = remove(current, inst_id)?;
     let mut pushes = Vec::new();
     let id = item.field_str("id").unwrap_or_default();
@@ -524,7 +524,7 @@ pub fn scrap_discard(
                             )?;
                         }
                     }
-                    super::super::shop::sync_rogue_6_scrap_recycle(shop, &current, &detail);
+                    super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
                 }
             }
         }
@@ -625,7 +625,7 @@ pub fn scrap_identify(
         )?;
     }
     if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {
-        super::super::shop::sync_rogue_6_scrap_recycle(shop, &current, &detail);
+        super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
     }
     if player != current["player"] {
         state.save_part("player", player)?;

@@ -1,4 +1,4 @@
-use crate::rlv2::{self as engine, scene::ChoiceRow};
+use crate::rlv2::{self as engine, content::RogueTables, scene::ChoiceRow};
 use dtnext_rules_core::prelude::*;
 
 pub(in crate::rlv2) struct AfterSelection<'a, 'p, 'd> {
@@ -75,6 +75,23 @@ fn coin_story(a: AfterSelection<'_, '_, '_>) -> RuleResult<bool> {
     Ok(true)
 }
 
+/// LOWER is the native requirement whose lock copy says 严格大于. It
+/// never spends vision. An unproven comparator does not open the option.
+pub(in crate::rlv2) fn vision_choice_allows(
+    pkg: &Package, theme: &str, current: &Value, id: &str,
+) -> Option<bool> {
+    if theme != engine::rogue_3_story::THEME {
+        return None;
+    }
+    let rule = pkg.rogue_module(theme)?.table("Vision")?.dict_record("VisionChoices", id)?;
+    let threshold = rule.i64_or_zero("Value");
+    Some(
+        pkg.enum_name("enum__Torappu_RoguelikeVisionModuleData_VisionChoiceCheckType", rule.i64_or_zero("Type"))
+            == Some("LOWER")
+            && current["module"]["vision"]["value"].i64_or_zero() > threshold,
+    )
+}
+
 pub(in crate::rlv2) fn project_destination(theme: &str, now: i64, index: &str, row: &mut ChoiceRow) {
     if row.id == "choice_ro3_ex3_1" {
         let mut rng = engine::SeededRng::new(engine::seed(now, theme, index));
@@ -82,6 +99,21 @@ pub(in crate::rlv2) fn project_destination(theme: &str, now: i64, index: &str, r
     } else if let Some(scene) = engine::rogue_4_story::auction_result(&row.id, now, index) {
         row.next_scene = scene;
     }
+}
+
+pub(in crate::rlv2) fn choice_dequantization(
+    pkg: &Package, theme: &str, current: &Value, kind: &str, event: &str, choice: &str,
+) -> Option<engine::rogue_3_chaos::ChoiceDequantization> {
+    use engine::event_kind::{BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL};
+    if theme != engine::rogue_3_story::THEME || kind != "SCENE" {
+        return None;
+    }
+    let node_type = engine::choice::cursor_node(current)?.node.field_i64("type")?;
+    let battle = BATTLE_NORMAL | BATTLE_ELITE | BATTLE_BOSS | BATTLE_SHOP | DUEL;
+    if node_type <= 0 || node_type & battle != 0 {
+        return None;
+    }
+    engine::rogue_3_chaos::prepare_choice_dequantization(pkg, current, event, choice)
 }
 
 pub(in crate::rlv2) fn raise_collapse(

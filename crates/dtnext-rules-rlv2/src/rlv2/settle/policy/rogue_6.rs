@@ -44,7 +44,7 @@ impl SettlementHooks for Rogue6 {
     fn verified_ending(&self, state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
         // The prediction can change; the finishing stage, not the prediction, decides the ending.
         let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-        let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(stage, zone, current))
+        let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(pkg, stage, zone, current))
             .or_internal("黑流树海胜利结算没有结局关卡")?;
         let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
         RuleError::internal_if(detail.dict_record("Endings", ending).is_none(), "黑流树海结局不在内容包中")?;

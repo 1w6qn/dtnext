@@ -714,6 +714,28 @@ pub(in crate::rlv2) fn followup(
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
     RuleError::reject_if(choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current), "需要招募至少四名炎国阵营干员")?;
+    if let Some(row) = detail.dict_record("Choices", choice) {
+        let alias = row.table("DisplayData").and_then(|data| data.nonempty_str("ItemId"));
+        let text = row.str("Description").unwrap_or_default();
+        if let Some(alias) = alias.filter(|_| text.ends_with("获得并替换通宝")) {
+            use crate::rlv2::economy::{ResourceQuote, SpendKind};
+            let module = document(pkg, "Copper").or_bad_request("原包缺少通宝置换目录")?;
+            RuleError::reject_if(copper_replacement(&module, alias).is_none(), "原包缺少选项指定的通宝置换映射")?;
+            let gold = player["property"]["gold"].i64_or_zero().max(0);
+            let cost = match text {
+                "获得并替换通宝" => 0,
+                "失去<@ro5.lose>所有</>源石锭，获得并替换通宝" => gold,
+                "失去<@ro5.lose>一半</>源石锭，获得并替换通宝" => gold / 2 + gold % 2,
+                _ => return Err(RuleError::bad_request("原包通宝置换的成本语义不明；未扣除资产")),
+            };
+            ResourceQuote::single(SpendKind::Gold, cost)?.pay_parts(player, current)?;
+            if cost > 0 {
+                run_counter_add(state, &["goldSpent"], cost);
+            }
+            offer_coin(state, pkg, current, player, alias, now)?;
+            return Ok(true);
+        }
+    }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-reward|{choice}|{event}")));
     let relics = match choice {
         "choice_ro5_spband_1" | "choice_ro5_spband1_1" | "choice_ro5_lokk56_20" => 1,
@@ -799,14 +821,6 @@ pub(in crate::rlv2) fn followup(
                 _ => 50,
             };
             grant(state, pkg, detail, current, player, GOLD, -cost, now)?;
-        }
-        "choice_ro5_double4b_5" | "choice_ro5_heaven5_4" => {
-            let id = if choice == "choice_ro5_double4b_5" {
-                "rogue_5_copper_S_4_a"
-            } else {
-                "rogue_5_copper_U_3_a"
-            };
-            grant(state, pkg, detail, current, player, id, 1, now)?;
         }
         "choice_ro5_ticket_1" | "choice_ro5_spband_10" | "choice_ro5_spband1_9" => {
             let inventory = &mut current["inventory"];

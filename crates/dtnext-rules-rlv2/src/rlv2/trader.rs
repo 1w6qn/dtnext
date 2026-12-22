@@ -35,7 +35,7 @@ pub(in crate::rlv2) struct BankRules {
     forbid_challenge: bool,
     boss_must_be_present: bool,
     archive_unlock: bool,
-    recording: RecordBasis,
+    item_reward_high_water: bool,
     fee: WithdrawFee,
     deposit_hook: Option<fn(&mut Value,i64)>,
     saved_deposit: Option<fn(&mut PlayerState,&Package,&Record<'_>,&str,i64)->RuleResult>,
@@ -45,8 +45,6 @@ pub(in crate::rlv2) struct BankRules {
     pub limit_override: Option<fn(&Package,&Record<'_>,&Value)->RuleResult<i64>>,
     trader_return: bool,
 }
-#[derive(Clone,Copy)]
-enum RecordBasis { Maximum, Total, MaximumForItem }
 #[derive(Clone,Copy)]
 enum WithdrawFee { StepTable, Uncapped, NativeLimit, ResearchCap }
 
@@ -61,13 +59,6 @@ impl BankRules {
     }
     pub(in crate::rlv2) fn visible_investment(self,mode:Option<&str>)->bool {
         !self.suspended(mode) && (!self.keyed_exchange || !matches!(mode,Some("MONTH_TEAM"|"CHALLENGE")))
-    }
-    fn progress(self, record:i64,total:i64,reward_type:Option<&str>)->i64 {
-        match self.recording {
-            RecordBasis::Maximum=>record,
-            RecordBasis::Total=>total,
-            RecordBasis::MaximumForItem=>if reward_type==Some("UNLOCK_ITEM"){record}else{total},
-        }
     }
     fn quote_fee(self,terms:&BankTerms,current:&Value,n:i64,native_limit:i64)->i64 {
         let n=n.max(1);
@@ -100,7 +91,7 @@ fn archive_keyed_bank(state:&mut PlayerState,pkg:&Package,detail:&Record<'_>,the
 const BASIC_BANK:BankRules=BankRules {
     deferred_open:false,keyed_exchange:false,normal_only:false,suspended_in_presets:false,suspended_monthly:false,
     forbid_challenge:false,boss_must_be_present:false,archive_unlock:false,
-    recording:RecordBasis::Maximum,fee:WithdrawFee::NativeLimit,deposit_hook:None,saved_deposit:None,
+    item_reward_high_water:false,fee:WithdrawFee::NativeLimit,deposit_hook:None,saved_deposit:None,
     before_grant:ResourceQuote::pay_bank_parts,convert_grant:|_,_,n|n,after_grant:None,limit_override:None,
     trader_return:false,
 };
@@ -120,12 +111,12 @@ pub(in crate::rlv2) const BANK_4:BankRules=BankRules {
     limit_override:Some(rogue_4_withdraw_limit),trader_return:true,..BASIC_BANK
 };
 pub(in crate::rlv2) const BANK_5:BankRules=BankRules {
-    suspended_in_presets:true,recording:RecordBasis::Total,
+    suspended_in_presets:true,
     convert_grant:|pkg,current,n|super::rogue_5_copper::gain_count(pkg,current,"rogue_5_gold",n),
     after_grant:Some(super::rogue_5_progress::update_challenge),..BASIC_BANK
 };
 pub(in crate::rlv2) const BANK_6:BankRules=BankRules {
-    suspended_monthly:true,boss_must_be_present:true,recording:RecordBasis::MaximumForItem,
+    suspended_monthly:true,boss_must_be_present:true,item_reward_high_water:true,
     archive_unlock:true,saved_deposit:Some(|state,pkg,_,_,now|super::rogue_6_relic_archive::sync(state,pkg,now)),
     ..BASIC_BANK
 };
@@ -159,6 +150,27 @@ pub(super) fn has_bank_effect(
 ) -> bool {
     detail.records("BankRewards").any(|row| bank_reward_type(pkg, &row) == Some(kind)
         && bank_reward_field_str(&row, "RewardId", "rewardId").is_some_and(&earned))
+}
+
+pub(super) fn bank_stock_slots(
+    pkg: &Package, detail: &Record<'_>, unlocked: impl Fn(&str) -> bool,
+) -> usize {
+    detail.records("BankRewards")
+        .filter(|row| bank_reward_type(pkg, row) == Some("ADD_SHOP_POS"))
+        .filter_map(|row| bank_reward_field_str(&row, "RewardId", "rewardId"))
+        .filter(|id| unlocked(id))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
+fn bank_progress_uses_total(pkg: &Package, detail: &Record<'_>) -> RuleResult<bool> {
+    let constants = detail.table("GameConst").or_internal("原包缺少投资系统参数")?;
+    let value = bank_reward_field_i64(&constants, "BankRewardCountType", "bankRewardCountType").unwrap_or(0);
+    match pkg.enum_name("enum__Torappu_RoguelikeBankRewardCountType", value) {
+        Some("HIGHEST_RECORD") => Ok(false),
+        Some("TOTAL_SUM") => Ok(true),
+        _ => Err(RuleError::bad_request("原包投资系统的累计方式无效；未扣除资产")),
+    }
 }
 
 pub(super) fn bank_capacity(detail: &Record<'_>) -> RuleResult<i64> {
@@ -301,6 +313,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     };
 
     let rules=policy::require(&theme)?.bank;
+    let total_for_rewards = bank_progress_uses_total(pkg, &detail)?;
     let mut can_withdraw = has_bank_effect(pkg, &detail, "UNLOCK_WITHDRAW", |id| rewards.contains_key(id));
     let mut can_battle = !rules.deferred_open && has_bank_effect(pkg, &detail, "UNLOCK_SHOP_BATTLE", |id| rewards.contains_key(id));
     if let Some(rows) = detail.list("BankRewards") {
@@ -314,7 +327,13 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
             let threshold =
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
-            let progress=rules.progress(record,total_put,reward_type);
+            // Blackstream counts ordinary reward unlocks cumulatively; its
+            // Golden Chalice explicitly checks the highest bank balance.
+            let progress = if total_for_rewards && !(rules.item_reward_high_water && reward_type == Some("UNLOCK_ITEM")) {
+                total_put
+            } else {
+                record
+            };
             if progress < threshold {
                 continue;
             }

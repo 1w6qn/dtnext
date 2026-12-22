@@ -3,7 +3,7 @@ use crate::rlv2::{development, rogue_1::{endings, opening}};
 
 struct Rogue1;
 pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-    modes: SettlementModes { candles: true, use_live_predefined_mode: true, ..SettlementModes::DEFAULT },
+    modes: SettlementModes { track_monthly: true, candles: true, use_live_predefined_mode: true, ..SettlementModes::DEFAULT },
     summary: SummaryStyle { authored_end_zone: true, show_explore_tools: true, ..SummaryStyle::DEFAULT },
     ..SettlementRules::new(&Rogue1)
 };

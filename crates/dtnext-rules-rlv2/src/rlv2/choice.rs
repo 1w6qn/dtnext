@@ -295,6 +295,12 @@ impl<'a> DescribedCost<'a> {
     }
 }
 
+#[derive(Default)]
+struct ChoiceCostReceipt {
+    paid_gold_or_hope: bool,
+    collapse_growth_already_rewarded: bool,
+}
+
 fn apply_choice_cost(
     cost: Option<DescribedCost<'_>>,
     state: &mut PlayerState,
@@ -305,6 +311,7 @@ fn apply_choice_cost(
     choice: &ChoiceRow,
     now: i64,
     pushes: &mut Vec<Value>,
+    receipt: &mut ChoiceCostReceipt,
 ) -> RuleResult {
     let Some(DescribedCost { loss, resource }) = cost else {
         return Ok(());
@@ -326,7 +333,9 @@ fn apply_choice_cost(
     RuleError::reject_if(choice.description.contains("绝望"), "该选项需要尚未接入的收藏品效果")?;
     let amount = loss.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<i64>().unwrap_or(0);
     if choice.description.contains("提升") && choice.description.contains("坍缩值") {
+        let before = current["module"]["chaos"]["value"].i64_or_zero();
         routes::raise_collapse(state, pkg, current, player, amount);
+        receipt.collapse_growth_already_rewarded = current["module"]["chaos"]["value"].i64_or_zero() > before;
         return Ok(());
     }
     if theme == "rogue_6" {
@@ -417,6 +426,7 @@ fn apply_choice_cost(
             amount
         };
         pay_choice_resource(player, current, SpendKind::Gold, cost, "gold 不足")?;
+        receipt.paid_gold_or_hope |= cost > 0;
         if theme == "rogue_2" {
             routes::commission_gold_spent(player, cost);
         }
@@ -455,14 +465,21 @@ fn apply_choice_cost(
         };
         let reduce_max = resource.contains("及等量上限");
         pay_choice_resource(player, current, SpendKind::Hope { reduce_max }, amount, "希望不足")?;
+        receipt.paid_gold_or_hope |= amount > 0;
         if theme == "rogue_1" {
             run_counter_add(state, &["hopeSpent"], amount);
         }
         return Ok(());
     }
     if resource.contains("掷骰次数") {
+        let hooks = selection::for_theme(theme).dice;
+        let before = current["module"]["dice"]["count"].i64_or_zero();
         pay_choice_resource(player, current, SpendKind::Reroll, amount.max(1), "模块资源不足")?;
-        selection::for_theme(theme).dice.spend_from_choice(pkg, current, player, amount.max(1));
+        if hooks.track_archive() && current["game"]["mode"] == "NORMAL" {
+            let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
+            super::monthly::note_item_use(state, "DICE_POINT", paid);
+        }
+        hooks.spend_from_choice(pkg, current, player, amount.max(1));
         return Ok(());
     }
     if resource.contains("灯火") {
@@ -607,19 +624,11 @@ pub(super) fn dice_event_content(
     if !reward.is_empty() {
         result.insert("reward".into(), Value::Array(reward));
     }
-    let reroll_count = if theme == "rogue_2" && is_sancheck && reroll_count > 0 {
-        let minimum = pkg.rogue_module(theme)
-            .and_then(|module| module.table("Dice"))
-            .and_then(|dice| dice.dict_record("DiceRuleGroups", group))
-            .and_then(|row| row.i64("MinGoodNum")).unwrap_or(6);
-        let rolled = result["diceRoll"].i64_or_zero();
-        i64::from(rolled < minimum)
-    } else {
-        reroll_count
-    };
+    let result = Value::Object(result);
+    let reroll_count = super::dice::projected_reroll_count(pkg, theme, &result, reroll_count, is_sancheck);
     json!({
         "dice": {
-            "result": Value::Object(result),
+            "result": result,
             "rerollCount": reroll_count,
             "_isSancheck": is_sancheck,
             "_done": false,
@@ -634,13 +643,25 @@ pub(super) fn pinned_scene_content(
     player: &Value,
     scene_id: &str,
 ) -> RuleResult<Value> {
+    pinned_scene_content_inner(None, detail, current, player, scene_id)
+}
+
+pub(super) fn pinned_scene_content_native(
+    pkg: &Package, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str,
+) -> RuleResult<Value> {
+    pinned_scene_content_inner(Some(pkg), detail, current, player, scene_id)
+}
+
+fn pinned_scene_content_inner(
+    pkg: Option<&Package>, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str,
+) -> RuleResult<Value> {
     let mut menu = encounter::SceneMenu::default();
     let rows = detail_choices(detail);
     let ids=encounter::scene_choices(detail,scene_id,&rows)?
         .ok_or_else(||RuleError::bad_request(format!("没有为当前场景定义可用菜单：{scene_id}")))?;
     for id in ids {
         let choice = some_or!(rows.iter().find(|choice| choice.id == id), continue);
-        let enabled = scene_choice_available(current, player, detail, choice);
+        let enabled = scene::scene_choice_available_with_pkg(pkg, current, player, detail, choice);
         menu.insert(id, enabled, Vec::new());
     }
     let mut scene = menu.finish(scene_id);
@@ -675,6 +696,13 @@ pub(super) fn chain_scene_event(
     event_seq: i64,
 ) -> RuleResult<Value> {
     let scene = pinned_scene_content(detail, current, player, scene_id)?;
+    Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
+}
+
+fn chain_scene_event_native(
+    pkg: &Package, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str, event_seq: i64,
+) -> RuleResult<Value> {
+    let scene = pinned_scene_content_native(pkg, detail, current, player, scene_id)?;
     Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
 }
 
@@ -1049,7 +1077,7 @@ fn apply_choice_plan(
         false
     };
     if !rules.show_choice(state, pkg, &detail, &current, choice, now, true)
-        || !super::scene_choice_available_id(&current, &player, &detail, choice)
+        || !scene::scene_choice_available_id_native(pkg, &current, &player, &detail, choice)
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
@@ -1064,7 +1092,10 @@ fn apply_choice_plan(
                 let mut player = player;
                 let mut push_messages = Vec::new();
                 let cost = DescribedCost::read(&theme, &data.description);
-                apply_choice_cost(cost, state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages)?;
+                apply_choice_cost(
+                    cost, state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages,
+                    &mut ChoiceCostReceipt::default(),
+                )?;
                 replace_choice_at(&mut player, pos, draw);
                 state.save_part("player", player)?;
                 return Ok(SelectChoiceOutcome { push_messages, ..Default::default() });
@@ -1103,6 +1134,8 @@ fn apply_choice_plan(
         return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: change.pushes });
     }
     let described_cost = DescribedCost::read(&theme, &data.description);
+    let vision_choice_fee = routes::vision_choice_allows(pkg, &theme, &current, choice).is_some()
+        && incident_has_cost(&data.description);
     let portal_target = if data.ty == CHOICE_TELEPORT && theme == "rogue_3" {
         portal_scene_destination(&detail, &current, choice)
     } else {
@@ -1177,6 +1210,8 @@ fn apply_choice_plan(
     };
     let rogue_4_wish_all = theme == Topic::Rogue4.id() && routes::unconditional_wish(choice);
     let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL) && !rogue_4_wish_all;
+    let dequantization = routes::choice_dequantization(pkg, &theme, &current, &event_type, &event_index, choice);
+    let mut cost_receipt = ChoiceCostReceipt::default();
     let mut current = current;
     let mut player = player;
     let mission_before = if theme == "rogue_2" {
@@ -1241,6 +1276,7 @@ fn apply_choice_plan(
             clamp_hp_current(&mut player);
         } else if !divine_applied && (event_type == "GAME_INIT_SUPPORT" || rogue_1_node == 128
             || (is_incident && (theme == "rogue_1" || incident_has_cost(&data.description)))
+            || vision_choice_fee
             || (choice.starts_with("choice_ro4_ent3_") && incident_has_cost(&data.description))
             || (theme == "rogue_2" && event_type == "SCENE" &&
                 (tagged_loss(&data.description).is_some() || choice == "choice_ro2_5_1"))
@@ -1259,9 +1295,12 @@ fn apply_choice_plan(
                     pkg, &mut current, scrap::Kind::Move, 1, now, None,
                 )?);
             } else if !grid_entry
-                && !routes::archive_choice_cost(pkg, &mut current, &mut player, choice)
+                && !routes::archive_choice_cost(state, pkg, &mut current, &mut player, choice)
                 && !routes::uses_idea_instead(choice) && !(rogue_1_node == 128 && routes::theater_act(&current) == 13) {
-                apply_choice_cost(described_cost, state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages)?;
+                apply_choice_cost(
+                    described_cost, state, pkg, &theme, &mut current, &mut player, &data, now,
+                    &mut push_messages, &mut cost_receipt,
+                )?;
             }
             if theme == "rogue_2" {
                 let before = current["player"]["property"]["hp"]["current"].i64_or_zero();
@@ -1397,6 +1436,12 @@ fn apply_choice_plan(
         state, pkg, detail: &detail, current: &mut current, player: &mut player,
         choice: &data, now, finale_scene: rogue_1_route, pushes: &mut push_messages,
     })?;
+    if let Some(dequantization) = dequantization {
+        dequantization.finish(
+            state, pkg, &mut current, &mut player, cost_receipt.paid_gold_or_hope,
+            cost_receipt.collapse_growth_already_rewarded,
+        );
+    }
     let mut next_state = "WAIT_MOVE";
     let mut events: Vec<Value> = Vec::new();
     let mut relic_exchange = None;
@@ -1421,7 +1466,7 @@ fn apply_choice_plan(
                     "recruitCostAdd": if rules.coin.is_some() { -2 } else { 0 }
                 }},
             }));
-            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq + 1)?);
+            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq + 1)?);
             set_event_seq(state, seq + 2)?;
             next_state = "PENDING";
         }
@@ -1463,7 +1508,7 @@ fn apply_choice_plan(
         }
         _ if grid_payment => {
             let seq = next_event_index(state)?;
-            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq)?);
+            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq)?);
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
@@ -1573,7 +1618,7 @@ fn apply_choice_plan(
         {
             coin::finalize_roster(state, pkg, &mut current, choice)?;
             let seq = next_event_index(state)?;
-            events.push(chain_scene_event(&detail, &current, &player, &data.next_scene, seq)?);
+            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq)?);
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
@@ -1633,14 +1678,15 @@ fn apply_choice_plan(
             if theme == "rogue_2" && dice["dice"]["result"]["diceRoll"].as_i64() == Some(1)
                 && native_growth::run(state, pkg, "rogue_2", Growth::WishReroll) > 0
             {
-                dice["dice"]["rerollCount"] = json!(1);
+                let count = super::dice::projected_reroll_count(pkg, &theme, &dice["dice"]["result"], 1, false);
+                dice["dice"]["rerollCount"] = json!(count);
             }
             events.push(json!({
                 "index": format!("e_{seq}"),
                 "type": "DICE",
                 "content": dice,
             }));
-            events.push(chain_scene_event(
+            events.push(chain_scene_event_native(pkg,
                 &detail,
                 &current,
                 &player,
@@ -1775,7 +1821,7 @@ fn apply_choice_plan(
                     "type": "DICE",
                     "content": dice,
                 }));
-                events.push(chain_scene_event(
+                events.push(chain_scene_event_native(pkg,
                     &detail,
                     &current,
                     &player,
@@ -1791,7 +1837,7 @@ fn apply_choice_plan(
                         || choice.starts_with("choice_ro6_sacrifice")))
             {
                 let seq = next_event_index(state)?;
-                events.push(chain_scene_event(
+                events.push(chain_scene_event_native(pkg,
                     &detail,
                     &current,
                     &player,
@@ -1921,7 +1967,7 @@ fn apply_choice_plan(
         state.save_present(&current, &["map"])?;
     }
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
-        refresh_cursor_fog(state, &mut refreshed)?;
+        refresh_cursor_fog(state, pkg, &mut refreshed)?;
         state.save_present(&refreshed, &["map"])?;
     }
     state.save_changed(&current, "inventory", &inventory_before)?;

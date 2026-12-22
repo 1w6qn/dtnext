@@ -70,6 +70,7 @@ mod growth_bands;
 mod inventory;
 mod opening;
 mod predefined;
+mod starting_character;
 mod random;
 mod runes;
 mod scene;
@@ -137,7 +138,6 @@ use scene::{
     detail_choices,
     item_pool,
     item_pool_kind,
-    scene_choice_available,
     scene_choice_available_id,
 };
 

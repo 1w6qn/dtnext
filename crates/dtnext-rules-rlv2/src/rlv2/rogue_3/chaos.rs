@@ -76,6 +76,81 @@ fn rng_for(current: &Value, salt: &str) -> SeededRng {
     SeededRng::new(seed(ts, THEME, &format!("{zone}|{position}|{salt}")))
 }
 
+/// Captured once from the active paradigm at the start of the selected option.
+pub(in crate::rlv2) struct ChoiceDequantization {
+    chance: f64,
+    extra: i64,
+    before_value: i64,
+    before_level: i64,
+    rng: SeededRng,
+}
+
+pub(in crate::rlv2) fn prepare_choice_dequantization(
+    pkg: &Package, current: &Value, event: &str, choice: &str,
+) -> Option<ChoiceDequantization> {
+    let table = chaos_data(pkg)?;
+    let base = table.dict_record("ChaosDatas", "rogue_3_chaos_1")?;
+    let chaos = &current["module"]["chaos"];
+    let owned = |id: &str| chaos["chaosList"].array_items().any(|row| row.as_str() == Some(id));
+    let active = if let Some(next) = base.nonempty_str("NextChaosId").filter(|id| owned(id)) {
+        table.dict_record("ChaosDatas", next)?
+    } else if owned(base.str("ChaosId")?) {
+        base
+    } else {
+        return None;
+    };
+    // The original package exposes this particular effect as explicit function
+    // text, not a generic combat Buff or an extra roll tied to all chaos changes.
+    let effect = active.str("FunctionDesc")?
+        .strip_prefix("在非战斗节点选项中付出希望、源石锭或增长坍缩值时，有")?;
+    let (chance, extra) = effect.split_once("%概率提升")?;
+    let chance: u32 = chance.parse().ok().filter(|percent: &u32| *percent <= 100)?;
+    let extra: i64 = extra.strip_suffix('点')?.parse().ok().filter(|amount: &i64| *amount > 0)?;
+    Some(ChoiceDequantization {
+        chance: f64::from(chance) / 100.0,
+        extra,
+        before_value: chaos["value"].i64_or_zero(),
+        before_level: chaos["level"].i64_or_zero(),
+        rng: rng_for(current, &format!("choice-dequantize|{event}|{choice}")),
+    })
+}
+
+impl ChoiceDequantization {
+    /// One attempt for the whole option. A payment and a rise together are one
+    /// trigger, and the increment from this very effect cannot trigger itself.
+    pub(in crate::rlv2) fn finish(
+        mut self, state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value,
+        paid: bool, collapse_growth_already_rewarded: bool,
+    ) {
+        let before_bonus = current["module"]["chaos"]["value"].i64_or_zero();
+        let grew_during_choice = before_bonus > self.before_value;
+        if (!paid && !grew_during_choice) || before_bonus == i64::MAX
+            || !rng_chance(&mut self.rng, self.chance)
+        {
+            return;
+        }
+        let prior_delta = grew_during_choice.then(|| current["module"]["chaos"]["deltaChaos"].clone());
+        change(current, pkg, self.extra);
+        let after = current["module"]["chaos"]["value"].i64_or_zero();
+        if after <= before_bonus {
+            return;
+        }
+        if let Some(prior) = prior_delta {
+            // The client receives one option result, so retain any paradigms
+            // crossed by the base increase as well as by the extra increase.
+            let delta = &mut current["module"]["chaos"]["deltaChaos"];
+            let ids: Vec<Value> = prior["dChaos"].array_items()
+                .chain(delta["dChaos"].array_items()).cloned().collect();
+            delta["preLevel"] = json!(self.before_level);
+            delta["dValue"] = json!(after.saturating_sub(self.before_value));
+            delta["dChaos"] = json!(ids);
+        }
+        if !collapse_growth_already_rewarded {
+            growth_reward(state, pkg, current, player, before_bonus);
+        }
+    }
+}
+
 fn pick<'a, T>(candidates: &'a [T], rng: &mut SeededRng) -> Option<&'a T> {
     candidates.get((rng.next_f64() * candidates.len() as f64) as usize)
 }
@@ -229,6 +304,7 @@ pub(in crate::rlv2) fn record_changes(
     current: &Value,
     now: i64,
 ) -> RuleResult {
+    super::super::monthly::record_chaos_change(state, pkg, current, now)?;
     for id in current["module"]["chaos"]["chaosList"].array_items()
         .filter_map(Value::as_str)
     {

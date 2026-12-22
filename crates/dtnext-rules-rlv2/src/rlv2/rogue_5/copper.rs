@@ -95,6 +95,10 @@ fn document<'a>(pkg: &'a Package, field: &str) -> Option<Record<'a>> {
     pkg.rogue_module(THEME)?.table(field)
 }
 
+fn copper_replacement<'a>(module: &Record<'a>, alias: &str) -> Option<&'a str> {
+    module.list("ChangeCopperMap")?.find_by_str("Key", alias)?.nonempty_str("Value")
+}
+
 pub(in crate::rlv2) fn projection() -> Value {
     json!({"bag": {}, "redrawCost": 0, "redrawFreeze": false, "redrawFreezeCnt": 0})
 }
@@ -178,7 +182,7 @@ fn initial_bag(
             .ok_or_else(|| RuleError::internal(format!("初始通宝配置缺失：{id}")))?;
         current["module"]["copper"]["bag"][format!("c_{index}")] =
             coin_instance(pkg, coin, id, now);
-        coin_gained(state, pkg, coin, current, now)?;
+        coin_gained(state, pkg, coin, current, now, true)?;
     }
     Ok(())
 }
@@ -858,7 +862,14 @@ pub(in crate::rlv2) fn offer_coin(
 ) -> RuleResult {
     let module = some_or!(document(pkg, "Copper"), return Ok(()));
     let coins = records(&module, "CopperData");
-    let row = some_or!(coins.get(id), return Ok(()));
+    let replacement = copper_replacement(&module, id);
+    let id = replacement.unwrap_or(id);
+    let Some(row) = coins.get(id) else {
+        if replacement.is_some() {
+            return Err(RuleError::bad_request("原包通宝置换映射指向不存在的通宝；未扣除资产"));
+        }
+        return Ok(());
+    };
     let mut rng = SeededRng::new(seed(
         now,
         THEME,
@@ -872,7 +883,7 @@ pub(in crate::rlv2) fn offer_coin(
         Some("rogue_5_challenge_06") => Some('j'),
         _ => None,
     };
-    if row.str("GildTypeId").is_none_or(str::is_empty)
+    if replacement.is_none() && row.str("GildTypeId").is_none_or(str::is_empty)
         && (fixed.is_some() || rate.is_some_and(|n| rng_chance(&mut rng,n)))
     {
         let detail = pkg.rogue_detail(THEME);
@@ -969,32 +980,36 @@ fn prepare_redraw(
 ) -> RuleResult<CopperDraw> {
     RuleError::reject_if(current["player"]["state"] != "WAIT_MOVE", "当前不能重投通宝")?;
     initial_bag(state, pkg, current, coins, now)?;
+    use crate::rlv2::economy::{NativeResource, ResourceQuote, SpendKind};
     let frozen: BTreeSet<_> = freeze_indexes.iter().map(String::as_str).collect();
     let copper = &current["module"]["copper"];
+    let consts = module.table("ModuleConsts").or_internal("通宝常量缺失")?;
+    let freeze_costs = consts.list("CopperDrawFreezeCostCount");
+    let limit = freeze_costs.as_ref().map_or(0, |costs| costs.len());
     if frozen.len() != freeze_indexes.len()
-        || frozen.len() > 2
+        || frozen.len() > limit
         || frozen.iter().any(|index| !drawn(&copper["bag"][*index]))
         || (!frozen.is_empty() && copper["redrawFreeze"].as_bool() != Some(true))
     {
         return Err(RuleError::bad_request("留钱选择无效"));
     }
-    let consts = module.table("ModuleConsts").or_internal("通宝常量缺失")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
+    let mut quote = ResourceQuote::default();
     let gold_cost = if frozen.is_empty() {
         0
     } else {
-        consts
-            .list("CopperDrawFreezeCostCount")
-            .and_then(|costs| costs.i64(frozen.len() - 1)).or_bad_request("留钱数量无效")?
+        let freeze_id = consts.nonempty_str("CopperDrawFreezeCostItemId").or_bad_request("原包缺少留钱币种")?;
+        let price = freeze_costs.and_then(|costs| costs.i64(frozen.len() - 1))
+            .or_bad_request("留钱数量无效")?;
+        let is_gold = NativeResource::Gold.id(&detail) == Some(freeze_id);
+        quote.add(if is_gold { SpendKind::Gold } else { SpendKind::Consumable(freeze_id.to_owned()) }, price)?;
+        if is_gold { price } else { 0 }
     };
     let used = crate::ext::ext_get_i64(state, REDRAWS).unwrap_or(0).max(0);
     let cost = redraw_cost(pkg,current,used).or_bad_request("当前内容未提供本次重投的票券数")?;
     let next_cost = redraw_cost(pkg,current,used+1).or_bad_request("当前内容未提供重投后的票券报价")?;
-    if current["inventory"]["consumable"][TICKET].i64_or_zero()
-        < cost
-        || current["player"]["property"]["gold"].i64_or_zero() < gold_cost
-    {
-        return Err(RuleError::bad_request("票券或源石锭不足"));
-    }
+    quote.add(SpendKind::Consumable(NativeResource::Divination.require(&detail)?.to_owned()), cost)?;
+    RuleError::reject_if(!quote.can_pay_parts(&current["player"], current), "票券或源石锭不足")?;
     let seq = next_event_index(state)?;
     let zone = current["player"]["cursor"]["zone"].i64_or_zero().to_string();
     let sky = current["map"]["zones"][zone]["type"] == "SP";
@@ -1012,13 +1027,12 @@ fn prepare_redraw(
             record_coin(state, coin)?;
         }
     }
-    if cost > 0 {
-        consumable_add(current, TICKET, -cost);
-    }
+    let mut player = current["player"].take();
+    quote.pay_parts(&mut player, current)?;
+    current["player"] = player;
     if !frozen.is_empty() {
         super::super::collection::freeze_copper(state, pkg, now, frozen.len() as i64)?;
     }
-    add_property_i64(&mut current["player"], "gold", -gold_cost);
     if gold_cost > 0 {
         run_counter_add(state, &["goldSpent"], gold_cost);
     }
@@ -1089,7 +1103,8 @@ pub fn copper_command(
         CopperCommand::Change { index } => {
             let event = remove_event(&mut current, "CHANGE_COPPER")?;
             if !index.is_empty() {
-                let id = event["content"]["changeCopper"]["newCopper"].as_str().or_internal("新通宝缺失")?;
+                let proposed = event["content"]["changeCopper"]["newCopper"].as_str().or_internal("新通宝缺失")?;
+                let id = copper_replacement(&module, proposed).unwrap_or(proposed);
                 let item = current
                     .pointer_mut("/module/copper/bag")
                     .and_then(Value::as_object_mut)
@@ -1105,7 +1120,7 @@ pub fn copper_command(
                         }
                     }
                 }
-                coin_gained(&mut candidate, pkg, coin, &mut current, now)?;
+                coin_gained(&mut candidate, pkg, coin, &mut current, now, true)?;
                 let change_rewards = held_buffs(pkg, &current)
                     .into_iter()
                     .filter(|buff| buff.key == "copper_change_reward");
@@ -1144,6 +1159,8 @@ pub fn copper_command(
                         .as_deref().filter(|k| bag.contains_key(*k)).or_bad_request("请选择通宝")?
                         .to_owned()]
                 };
+                let aliases: BTreeSet<_> = module.records("ChangeCopperMap")
+                    .filter_map(|row| row.nonempty_str("Key")).collect();
                 let mut changed = Vec::new();
                 for index in indexes {
                     let item = &mut bag[&index];
@@ -1154,7 +1171,7 @@ pub fn copper_command(
                     let Some(group) = old else { continue };
                     let variants: Vec<_> = coins.iter().filter_map(|(&next, row)| {
                         let kind = row.str("GildTypeId")?;
-                        (row.str("GroupId") == Some(group) && !kind.is_empty()
+                        (!aliases.contains(next) && row.str("GroupId") == Some(group) && !kind.is_empty()
                             && id.is_none_or(|fixed| fixed == kind)).then_some(next)
                     }).collect();
                     if !variants.is_empty() {
@@ -1170,7 +1187,7 @@ pub fn copper_command(
                     run_counter_add(&mut candidate, &["goldSpent"], cost);
                 }
                 for coin in changed {
-                    coin_gained(&mut candidate, pkg, coin, &mut current, now)?;
+                    coin_gained(&mut candidate, pkg, coin, &mut current, now, false)?;
                 }
                 // 后续价格逐次提高，应用本次花费及品相效果后再判断可选性。
                 let next_scene = action["nextScene"].as_str().or_internal("筹谋续幕缺失")?;
@@ -1258,9 +1275,17 @@ fn coin_gained(
     coin: &Record<'_>,
     current: &mut Value,
     now: i64,
+    added_to_bag: bool,
 ) -> RuleResult {
     record_coin(state, coin)?;
     let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
+    let gain_buffs = if added_to_bag {
+        held_buffs(pkg, current)
+    } else {
+        Vec::new()
+    };
+    let lucky = coin.i64("LuckyLevel")
+        .and_then(|level| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", level));
     let mut player = current["player"].take();
     let sky = player["cursor"]["zone"].as_i64().is_some_and(|zone| {
         current["map"]["zones"][zone.to_string()]["type"].as_str() == Some("SP")
@@ -1287,6 +1312,16 @@ fn coin_gained(
             }
             _ => {}
         }
+    }
+    let rewards = RunRewards::new(pkg, THEME, &detail, now);
+    for buff in gain_buffs.into_iter().filter(|buff| buff.key == "copper_gain_reward") {
+        if lucky.is_none() || buff.label_value("lucky_level") != lucky {
+            continue;
+        }
+        let id = buff.label_value("id").or_internal("原包通宝入盒奖励缺少物品编号")?;
+        let count = buff.num("count").filter(|n| n.fract() == 0.0 && *n > 0.0 && *n < i64::MAX as f64)
+            .or_internal("原包通宝入盒奖励数量无效")?;
+        rewards.give(state, &mut player, current, id, count as i64)?;
     }
     current["player"] = player;
     Ok(())

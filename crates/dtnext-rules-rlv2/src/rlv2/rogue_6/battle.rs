@@ -76,7 +76,7 @@ pub(in crate::rlv2) fn close_shop(
     Ok(())
 }
 
-fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
+fn battle_runes(pkg: &Package, main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
     let enemy = "enemy_attribute_mul";
     let ally = "char_attribute_mul";
     let mut runes = Runes::new(THEME);
@@ -110,50 +110,66 @@ fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
         ),
         _ => {}
     }
-    let (family, suffix) = some_or!(main.and_then(|id| id.rsplit_once('_')), return runes.entries);
-    let index = match suffix {
-        "a" => 0,
-        "b" => 1,
-        "c" => 2,
-        _ => return runes.entries,
-    };
+    let row = some_or!(
+        main.and_then(|id| super::effects::weather_row(pkg, "MainWeatherData", id)),
+        return runes.entries
+    );
+    let family = row.nonempty_str("Type").unwrap_or_default();
+    let level = row.i64_or_zero("Level");
+    let text = row.str("FunctionDesc").unwrap_or_default().replace('％', "%");
+    let n = |label, unit| super::super::difficulty_effects::decimal_after(&text,label,unit);
+    let pct = |label| n(label, "%").map(|value| value / 100.0);
     match family {
         "rogue_6_weather_1" => {
-            let mult = [0.1, 0.2, 0.3][index];
-            runes.attr(enemy, &[("atk", mult), ("max_hp", mult)]);
-            // 关卡资产确认这些组都是猎犬 proto；少数关卡只有一到两组。
-            for group in &["shsdgo", "shsdgo2", "shsdgo3", "shsdgo4"][..[1, 2, 4][index]] {
-                runes.prefab("level_hidden_group_enable", group, &[]);
+            if let (Some(atk), Some(hp)) = (pct("敌方攻击"), pct("，生命")) {
+                runes.attr(enemy, &[("atk", atk), ("max_hp", hp)]);
+            }
+            // Keep the established stage-specific group projection. The native
+            // description says "additional/more" but does not enumerate groups.
+            if let Some(count) = [1, 2, 4].get(level.saturating_sub(1) as usize).filter(|_| level > 0) {
+                for group in &["shsdgo", "shsdgo2", "shsdgo3", "shsdgo4"][..*count] {
+                    runes.prefab("level_hidden_group_enable", group, &[]);
+                }
             }
         }
         "rogue_6_weather_2" => {
-            runes.attr(enemy, &[("move_speed", -0.15)]);
-            runes.prefab("misc_add_env_system",
-                "env_047_rogue6_storm", &[("atk", [-0.2, -0.35, -0.5][index])]);
+            if let Some(speed) = pct("敌方移速") { runes.attr(enemy, &[("move_speed", speed)]); }
+            if let Some(atk) = pct("干员攻击力降低") {
+                runes.prefab("misc_add_env_system", "env_047_rogue6_storm", &[("atk", -atk)]);
+            }
         }
         "rogue_6_weather_3" => {
-            runes.prefab("char_ability_new",
-                "rogue_6_frozen[limited][once]", &[("freeze", [5.0, 10.0, 15.0][index])]);
-            runes.global(
-                "rogue_6_weather_3",
-                &[
-                    ("interval", [60.0, 45.0, 30.0][index]),
-                    ("cold_duration", 15.0),
-                ],
-            );
+            if let Some(freeze) = n("部署时冻结", "秒") {
+                runes.prefab("char_ability_new", "rogue_6_frozen[limited][once]", &[("freeze", freeze)]);
+            }
+            if let (Some(interval), Some(cold)) = (n("秒，每", "秒"), n("为全体单位施加", "秒寒冷")) {
+                runes.global("rogue_6_weather_3", &[("interval", interval), ("cold_duration", cold)]);
+            }
         }
-        "rogue_6_weather_4" => runes.global("damage_scale[in][phy]", &[("damage_scale", [1.25, 1.4, 1.7][index])]),
-        "rogue_6_weather_6" => runes.global("rogue_6_char_loss_hp[max]", &[("hp_ratio", [0.3, 0.5, 0.7][index])]),
-        "rogue_6_weather_7" => runes.attr("level_cost_increase_time_mul", &[("scale", 1.0 / [0.8, 0.75, 0.6][index])]),
-        "rogue_6_weather_8" => runes.attr(
-            ally,
-            &[
-                ("atk", [0.1, 0.15, 0.2][index]),
-                ("max_hp", [0.1, 0.2, 0.3][index]),
-            ],
-        ),
-        // 资产名的 Balck 拼写是原名，不是迷彩；只锁定模型色。
-        "rogue_6_weather_10" => runes.prefab("char_ability_new", "rogue_3_SetSpineColorBalck", &[]),
+        "rogue_6_weather_4" => {
+            if let Some(scale) = pct("受到的物理伤害提高") {
+                runes.global("damage_scale[in][phy]", &[("damage_scale", 1.0 + scale)]);
+            }
+        }
+        "rogue_6_weather_6" => {
+            if let Some(ratio) = pct("部署后损失") {
+                runes.global("rogue_6_char_loss_hp[max]", &[("hp_ratio", ratio)]);
+            }
+        }
+        "rogue_6_weather_7" => {
+            if let Some(rate) = pct("费用自然回复效率").filter(|rate| *rate > -1.0) {
+                runes.attr("level_cost_increase_time_mul", &[("scale", 1.0 / (1.0 + rate))]);
+            }
+        }
+        "rogue_6_weather_8" => {
+            if let (Some(atk), Some(hp)) = (pct("我方单位攻击"), pct("，生命")) {
+                runes.attr(ally, &[("atk", atk), ("max_hp", hp)]);
+            }
+        }
+        "rogue_6_weather_10" if text.contains("我方形象不再可见") => {
+            // Balck is the asset name, not camouflage.
+            runes.prefab("char_ability_new", "rogue_3_SetSpineColorBalck", &[]);
+        }
         _ => {}
     }
     runes.entries
@@ -177,7 +193,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
     let stage = snapshot["stage"].as_str().or_bad_request("当前黑流战斗缺少关卡标识")?;
     let zone = snapshot["zone"].i64_or_zero();
-    if super::story::stage_ending(stage, zone, &current).is_none() {
+    if super::story::stage_ending(pkg, stage, zone, &current).is_none() {
         base_award(stage)?;
     }
     if let Some(away) = current["troop"]["expedition"].as_array() {
@@ -195,7 +211,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     let weather = super::super::rogue_6_mechanics::active_weather(&current, zone);
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
-    let mut runes = battle_runes(main, utopia);
+    let mut runes = battle_runes(pkg, main, utopia);
     runes.extend(super::super::rogue_6_relics::triggers::floor_entry_runes(state, pkg));
     let stage = snapshot["stage"].str_or_empty();
     let island = !hunt && super::super::rogue_6_story::is_island(state, &zone.to_string(), node);

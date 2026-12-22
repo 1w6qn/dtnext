@@ -1,6 +1,22 @@
 use dtnext_rules_core::some_or;
 use super::*;
 
+fn candle_hope_discount(detail: &Record<'_>, current: &Value) -> i64 {
+    let game = &current["game"];
+    let mode = game["mode"].as_str().map(mode_id);
+    let grade = game["modeGrade"].i64_or_zero();
+    detail.records("Difficulties")
+        .filter(|row| row.i64("ModeDifficulty") == mode && row.i64_or_zero("Grade") <= grade)
+        .filter_map(|row| {
+            let (_, tail) = row.str("RuleDesc")?.split_once("燃烛时招募及进阶干员减少希望变为")?;
+            let end = tail.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(tail.len());
+            let discount = tail[..end].parse::<i64>().ok()?;
+            Some((row.i64_or_zero("Grade"), discount))
+        })
+        .max_by_key(|&(grade, _)| grade)
+        .map_or(2, |(_, discount)| discount)
+}
+
 pub fn active_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -57,7 +73,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
         return Ok(false);
     }
     let ticket_id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
-    if let Some(special)=rules.special_ticket(Some(ticket_id)) {
+    if let Some(special)=rules.special_ticket(pkg, &detail, Some(ticket_id)) {
         let choices=(special.candidates)(current);
         open_ticket(current,id,choices);
         if special.add_pending {ensure_recruit_pending(state,&mut current["player"],id)?;}
@@ -80,8 +96,10 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     let effects = band_recruit_effect(state, pkg, current);
     let mut owned = std::collections::BTreeMap::new();
 
-    let candle_discount=if !rules.allow_stash_assist && ticket["from"].as_str()==Some("stash"){
-        2
+    let candle_discount = if !rules.allow_stash_assist && ticket["from"].as_str() == Some("stash")
+        && crate::rlv2::training::candle_buff_for_ticket(pkg, &theme, ticket_id).is_some()
+    {
+        candle_hope_discount(&detail, current)
     } else {
         0
     };
@@ -325,6 +343,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     for (char_id, temp_rarity, kind) in temporary_chars {
         let mut candidate = temporary_recruit_candidate(
             pkg,
+            &theme,
             &char_id,
             rows.len(),
             temp_rarity,

@@ -146,6 +146,8 @@ struct Slot {
 struct NativeTheme {
     bands: std::collections::HashSet<String>,
     relics: std::collections::HashMap<String, Slot>,
+    /// Alias -> authored group row. Ambiguous membership is not a selectable family.
+    upgrade_groups: std::collections::HashMap<String, Option<usize>>,
 }
 struct NativeIndex(std::collections::HashMap<String, NativeTheme>);
 
@@ -157,10 +159,30 @@ fn native_index(pkg: &Package) -> std::sync::Arc<NativeIndex> {
                 let bands = dtnext_data::record::key_values(detail.list("Items"))
                     .filter(|(_, item)| pkg.enum_name(RLV2_ITEM_TYPE_ENUM, item.i64_or_zero("Type")) == Some("BAND"))
                     .map(|(id, _)| id.to_owned()).collect();
-                let relics = detail.records("Relics").enumerate().filter_map(|(ordinal, row)| {
+                let relics: std::collections::HashMap<_, _> = detail.records("Relics").enumerate().filter_map(|(ordinal, row)| {
                     Some((row.str("Key")?.to_owned(), Slot { ordinal, buffs: Default::default() }))
                 }).collect();
-                themes.insert(theme.to_owned(), NativeTheme { bands, relics });
+                let mut upgrade_groups = std::collections::HashMap::new();
+                for (index, group) in detail.records("DifficultyUpgradeRelicGroups").enumerate() {
+                    let Some(group) = group.table("Value") else { continue; };
+                    let mut grades = std::collections::BTreeMap::new();
+                    let mut valid = true;
+                    for member in group.records("RelicData") {
+                        let Some(id) = member.nonempty_str("RelicId") else { valid = false; break; };
+                        let grade = member.i64_or_zero("EquivalentGrade");
+                        if grade < 0 || !relics.contains_key(id) || grades.insert(grade, id).is_some() {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if !valid || grades.len() < 2 || !grades.contains_key(&0) { continue; }
+                    for id in grades.into_values() {
+                        upgrade_groups.entry(id.to_owned())
+                            .and_modify(|slot| *slot = None)
+                            .or_insert(Some(index));
+                    }
+                }
+                themes.insert(theme.to_owned(), NativeTheme { bands, relics, upgrade_groups });
             }
         }
         NativeIndex(themes)
@@ -177,6 +199,48 @@ pub(super) fn is_band(pkg: &Package, theme: &str, id: &str) -> bool {
     native_index(pkg).0.get(theme).is_some_and(|rows| rows.bands.contains(id))
 }
 
+fn relic_family_row<'a>(pkg: &'a Package, theme: &str, id: &str) -> Option<Record<'a>> {
+    let index = native_index(pkg);
+    let ordinal = index.0.get(theme)?.upgrade_groups.get(id)?.as_ref()?;
+    pkg.rogue_detail(theme)?.list("DifficultyUpgradeRelicGroups")?.table(*ordinal)?.table("Value")
+}
+
+/// The grade-zero identity is stable across drops, purchases, and older saves.
+pub(in crate::rlv2) fn base_relic_id<'a>(pkg: &'a Package, theme: &str, id: &'a str) -> &'a str {
+    relic_family_row(pkg, theme, id)
+        .and_then(|row| row.records("RelicData").find(|member| member.i64_or_zero("EquivalentGrade") == 0))
+        .and_then(|row| row.nonempty_str("RelicId")).unwrap_or(id)
+}
+
+/// Select a single native variant at the run's equivalent grade, without mutating its saved slot.
+pub(in crate::rlv2) fn effective_relic_id<'a>(pkg: &'a Package, current: &Value, id: &'a str) -> &'a str {
+    resolve_relic_family(pkg,current,id).unwrap_or(id)
+}
+
+pub(super) fn resolve_relic_family<'a>(pkg: &'a Package, current: &Value, id: &str) -> Option<&'a str> {
+    let game = &current["game"];
+    let theme = game.field_str("theme")?;
+    let grade = game.field_i64("equivalentGrade").or_else(|| game.field_i64("modeGrade")).unwrap_or(0);
+    relic_family_row(pkg, theme, id)?
+        .records("RelicData")
+        .filter(|m| m.i64_or_zero("EquivalentGrade") <= grade)
+        .max_by_key(|m| m.i64_or_zero("EquivalentGrade"))?
+        .nonempty_str("RelicId")
+}
+
+pub(in crate::rlv2) fn has_relic_family(pkg: &Package, current: &Value, id: &str) -> bool {
+    let theme = current["game"]["theme"].str_or_empty();
+    let base = base_relic_id(pkg, theme, id);
+    current["inventory"]["relic"].object_values()
+        .filter_map(|row| row.field_str("id"))
+        .any(|held| base_relic_id(pkg, theme, held) == base)
+}
+
+pub(in crate::rlv2) fn run_relic_buffs(pkg: &Package, current: &Value, theme: &str, id: &str) -> Option<Vec<RelicBuff>> {
+    let id = if current["game"]["theme"].as_str() == Some(theme) { effective_relic_id(pkg,current,id) } else { id };
+    relic_buffs(pkg, theme, id)
+}
+
 /// Project native slots in save order. A used slot cannot re-enter a live
 /// phase unless that caller explicitly includes it (old saves use this for
 /// persistent passives). Virtual origins never enter the inventory.
@@ -186,7 +250,8 @@ pub(super) fn dispatch_held(pkg: &Package, current: &Value, theme: &str, phase: 
     for (slot,item) in current["inventory"]["relic"].object_entries() {
         let Some(id) = item["id"].as_str() else { continue };
         if !include_used && item["used"] == true || bands_only && !is_band(pkg,theme,id) { continue; }
-        dispatch_relic(pkg,theme,id,phase,slot,&mut result);
+        let effective = effective_relic_id(pkg, current, id);
+        dispatch_relic(pkg, theme, effective, phase, slot, &mut result);
     }
     result
 }
@@ -215,7 +280,8 @@ pub(super) fn active_relic_buffs<'a>(
         .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
         .filter_map(move |(slot, relic)| {
             let mut set = super::buffs::BuffSet::default();
-            dispatch_relic(pkg,theme,relic["id"].as_str()?,"held",slot,&mut set)?;
+            let id = effective_relic_id(pkg, current, relic["id"].as_str()?);
+            dispatch_relic(pkg, theme, id, "held", slot, &mut set)?;
             Some((slot,set.into_buffs().collect()))
         })
 }

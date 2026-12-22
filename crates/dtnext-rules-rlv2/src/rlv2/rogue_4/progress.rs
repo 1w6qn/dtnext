@@ -263,9 +263,13 @@ pub(crate) fn settle(
     }
     if let Some(row) = success.then(|| detail.dict_record("Endings", ending)).flatten() {
         increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
-        if let Some(cg) = row.str("BgId") {
-            outer["collect"]["pic"][cg] = json!(1);
+        if let Some(cg) = row.nonempty_str("BgId")
+            .filter(|id| crate::rlv2::endbook::released(pkg, &detail, "PIC", id, None, now))
+        {
+            let slot = &mut outer["collect"]["pic"][cg];
+            *slot = json!(slot.i64_or_zero().max(1));
         }
+        crate::rlv2::endbook::project_clear(pkg, &detail, outer, current, ending, now);
         if mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);
             common::record_band(outer, root, ending, grade, 0);
@@ -293,8 +297,6 @@ pub(crate) fn settle(
             }
         }
         common::record_history(outer, &detail, THEME, brief, success, now);
-    } else {
-        settle_narrator_chat(outer, &detail, current);
     }
     sync_unlocks(outer, pkg, &detail, now);
     Ok(())
@@ -306,116 +308,34 @@ fn increment(slot: &mut Value, count: i64) {
     }
 }
 
-fn visited_zone(current: &Value, id: &str) -> bool {
-    let zones = &current["map"]["zones"];
-    let is_zone = |key: String| zones[&key]["id"].as_str() == Some(id);
-    current["player"]["cursor"]["zone"].as_i64()
-        .is_some_and(|zone| is_zone(zone.to_string()))
-        || current["player"]["trace"].array_items()
-            .filter_map(|row| row["zone"].as_i64())
-            .any(|zone| is_zone(zone.to_string()))
-}
-
-fn settle_narrator_chat(outer: &mut Value, detail: &Record<'_>, current: &Value) {
-    let team = some_or!(current["game"]["predefined"].as_str(), return);
-    let chat = some_or!(detail.dict_record("MonthSquad", team).and_then(|row| row.str("ChatId")), return);
-    let archive = detail
-        .table("ArchiveComp")
-        .and_then(|arc| arc.table("Chat"));
-    let rows = archive
-        .and_then(|arc| arc.dict_record("Chat", chat))
-        .and_then(|row| row.list("ChatItemList"));
-    let mut visited = outer["collect"]["chatV2"][chat]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let mut floors = 0;
-    if let Some(rows) = rows {
-        for row in rows.records() {
-            if let Some(zone) = row
-                .str("ChatZoneId")
-                .filter(|zone| visited_zone(current, zone))
-            {
-                let zone = json!(zone);
-                if !visited.contains(&zone) {
-                    visited.push(zone);
-                }
-                floors = floors.max(row.i64_or_zero("Floor"));
-            }
+pub(in crate::rlv2) fn opening_relics(
+    pkg: &Package, detail: &Record<'_>, mode: &str, id: &str,
+) -> RuleResult<Vec<String>> {
+    if mode == "CHALLENGE" {
+        let items = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?.items;
+        if id == "rogue_4_challenge_03" && items.is_empty() {
+            // The original description specifies four cursed relics, not their identities.
+            return Ok(["rogue_4_relic_curse_1", "rogue_4_relic_curse_3",
+                "rogue_4_relic_curse_4", "rogue_4_relic_curse_5"].map(str::to_owned).to_vec());
         }
+        return Ok(items);
     }
-    if !visited.is_empty() {
-        outer["collect"]["chatV2"][chat] = json!(visited);
-        let floor = &mut outer["collect"]["chat"][chat];
-        *floor = json!(floor.as_i64().unwrap_or(0).max(floors));
-    }
-}
-
-pub(in crate::rlv2) fn opening_relics(mode: &str, id: &str) -> &'static [&'static str] {
-    match (mode, id) {
-        ("MONTH_TEAM", "month_team_1") => &["rogue_4_relic_fight_11"],
-        ("MONTH_TEAM", "month_team_2") => &["rogue_4_relic_fight_5"],
-        ("MONTH_TEAM", "month_team_3") => &["rogue_4_relic_fight_2"],
-        ("MONTH_TEAM", "month_team_4") => &["rogue_4_relic_legacy_149"],
-        ("MONTH_TEAM", "month_team_5") => &["rogue_4_relic_legacy_76"],
-        ("MONTH_TEAM", "month_team_6") => &["rogue_4_relic_fight_19"],
-        ("MONTH_TEAM", "month_team_7") => &["rogue_4_relic_fight_3"],
-        ("MONTH_TEAM", "month_team_8") => &["rogue_4_relic_fight_15"],
-        ("CHALLENGE", "rogue_4_challenge_01") => &[
-            "rogue_4_relic_legacy_54",
-            "rogue_4_relic_legacy_53",
-            "rogue_4_relic_legacy_173",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_02") => &[
-            "rogue_4_fragment_F_08",
-            "rogue_4_relic_fight_4",
-            "rogue_4_relic_legacy_26",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_03") => &[
-            "rogue_4_relic_curse_1",
-            "rogue_4_relic_curse_3",
-            "rogue_4_relic_curse_4",
-            "rogue_4_relic_curse_5",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_04") => &[
-            "rogue_4_fragment_D_08",
-            "rogue_4_fragment_D_08",
-            "rogue_4_relic_fight_22",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_05") => &["rogue_4_relic_fight_16"],
-        ("CHALLENGE", "rogue_4_challenge_06") => {
-            &["rogue_4_relic_legacy_176", "rogue_4_relic_legacy_183"]
+    let monthly: &[&str] = if mode == "MONTH_TEAM" {
+        match id {
+            "month_team_1" => &["rogue_4_relic_fight_11"],
+            "month_team_2" => &["rogue_4_relic_fight_5"],
+            "month_team_3" => &["rogue_4_relic_fight_2"],
+            "month_team_4" => &["rogue_4_relic_legacy_149"],
+            "month_team_5" => &["rogue_4_relic_legacy_76"],
+            "month_team_6" => &["rogue_4_relic_fight_19"],
+            "month_team_7" => &["rogue_4_relic_fight_3"],
+            "month_team_8" => &["rogue_4_relic_fight_15"],
+            _ => &[],
         }
-        ("CHALLENGE", "rogue_4_challenge_07") => &[
-            "rogue_4_relic_hand_5",
-            "rogue_4_relic_fight_19",
-            "rogue_4_relic_fight_2",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_08") => {
-            &["rogue_4_relic_explore_7", "rogue_4_relic_fight_18"]
-        }
-        ("CHALLENGE", "rogue_4_challenge_09") => &[
-            "rogue_4_relic_legacy_95",
-            "rogue_4_relic_legacy_73",
-            "rogue_4_relic_legacy_167",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_10") => &[
-            "rogue_4_relic_legacy_165",
-            "rogue_4_relic_legacy_87",
-            "rogue_4_relic_legacy_138",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_11") => &[
-            "rogue_4_relic_legacy_158",
-            "rogue_4_relic_res_6",
-            "rogue_4_relic_legacy_153",
-        ],
-        ("CHALLENGE", "rogue_4_challenge_12") => &[
-            "rogue_4_relic_explore_10",
-            "rogue_4_relic_res_16",
-            "rogue_4_relic_legacy_173",
-        ],
-        _ => &[],
-    }
+    } else {
+        &[]
+    };
+    Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
 }
 
 pub(in crate::rlv2) fn finish_initial_holdings(
@@ -424,9 +344,6 @@ pub(in crate::rlv2) fn finish_initial_holdings(
     now: i64,
     mut current: Value,
 ) -> RuleResult {
-    let mode = current["game"]["mode"].str_or_empty();
-    let id = current["game"]["predefined"].str_or_empty();
-    let items = opening_relics(mode, id);
     let queue = current["player"]["pending"]
         .as_array_mut()
         .filter(|queue| {
@@ -434,16 +351,9 @@ pub(in crate::rlv2) fn finish_initial_holdings(
                 .first()
                 .is_some_and(|event| event["type"].as_str() == Some("GAME_INIT_MODE_RELIC"))
         }).or_bad_request("当前没有待确认的初始持有物")?;
-    queue.remove(0);
-    let detail = pkg.rogue_detail(THEME).or_internal("缺少萨卡兹主题内容")?;
+    let event = queue.remove(0);
     let mut player = current["player"].take();
-    for &item in items {
-        if item.starts_with("rogue_4_fragment_") {
-            super::super::rogue_4_mechanics::add_fragment(state, pkg, &mut current, item, now)?;
-        } else {
-            RunRewards::new(pkg, THEME, &detail, now).give(state, &mut player, &mut current, &item, 1)?;
-        }
-    }
+    super::super::opening::grant_mode_relics(state, pkg, now, THEME, &mut current, &mut player, &event)?;
     current["player"] = player;
     super::super::rogue_4_mechanics::write_current(state, current)
 }

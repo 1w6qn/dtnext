@@ -4,6 +4,11 @@ use std::sync::OnceLock;
 
 const TYPE_FIELDS: [&str; 3] = ["NormBoxTrapId", "RareBoxTrapId", "BadBoxTrapId"];
 
+pub(in crate::rlv2) fn chest_traps<'a>(detail: &Record<'a>) -> [Option<&'a str>; 3] {
+    let constants = detail.table("GameConst");
+    TYPE_FIELDS.map(|field| constants.as_ref().and_then(|row| row.nonempty_str(field)))
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChestRules {
@@ -42,9 +47,10 @@ pub(in crate::rlv2) fn roll_chests(
     boost: f64,
     guaranteed: bool,
 ) -> RuleResult<Value> {
-    let Some(constants) = detail.table("GameConst") else {
+    if detail.table("GameConst").is_none() {
         return Ok(json!({}));
-    };
+    }
+    let traps = chest_traps(detail);
     let slots = detail
         .dict_record("Stages", stage)
         .and_then(|row| row.list("BoxProb"));
@@ -68,19 +74,18 @@ pub(in crate::rlv2) fn roll_chests(
     let total = rules.type_weights.iter().sum();
     for _ in 0..count {
         let mut roll = rng_below(rng, total);
-        let field = TYPE_FIELDS
-            .into_iter()
+        let trap = traps.into_iter()
             .zip(rules.type_weights)
-            .find_map(|(field, weight)| {
+            .find_map(|(trap, weight)| {
                 if roll < weight {
-                    Some(field)
+                    Some(trap)
                 } else {
                     roll -= weight;
                     None
                 }
             })
             .expect("validated chest weights");
-        if let Some(id) = constants.str(field) {
+        if let Some(id) = trap {
             let amount = boxes.get(id).and_then(Value::as_i64).unwrap_or(0);
             boxes.insert(id.into(), json!(amount + 1));
         }

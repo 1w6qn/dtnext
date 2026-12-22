@@ -1218,7 +1218,8 @@ pub struct Rogue5BattleFacts {
     pub(in crate::rlv2) sculptures_alive: i64,
 }
 
-pub(in crate::rlv2) fn battle_report(report: &Value) -> Rogue5BattleFacts {
+pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value) -> Rogue5BattleFacts {
+    let traps = pkg.rogue_detail(THEME).as_ref().map(super::super::battle::chest_traps).unwrap_or_default();
     let extra = &report["battleData"]["stats"]["extraBattleInfo"];
     let keyed = extra.object_entries()
         .map(|(k, v)| (k.as_str(), v));
@@ -1255,7 +1256,7 @@ pub(in crate::rlv2) fn battle_report(report: &Value) -> Rogue5BattleFacts {
                 }
             }
             (Some("SIMPLE"), Some(id), Some(event), None, None)
-                if super::super::rogue_5_combat::record_battle_loot(&mut facts, id, event, count) => {}
+                if super::super::rogue_5_combat::record_battle_loot(&mut facts, traps, id, event, count) => {}
             (Some("SIMPLE"), Some(id), Some(event), None, None)
                 if !id.is_empty() && id.len() <= 128 =>
             {

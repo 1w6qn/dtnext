@@ -1,6 +1,6 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
-use super::economy::{ResourceQuote, SpendKind, TradePlan, policy, record_shop_payment};
+use super::economy::{NativeResource, ResourceQuote, SpendKind, TradePlan, policy, record_shop_payment};
 use super::runtime::{Decision, RunTxn, pending::PendingQueue};
 use super::rogue_6_relics as relics;
 use super::*;
@@ -235,7 +235,7 @@ fn posted_quote(
 fn graded_quote(
     pkg:&Package,detail:&Record<'_>,current:&Value,good:&Value,theme:&str,kind:&str,half:bool,
 )->RuleResult<Option<i64>> {
-    if good["priceId"].as_str()==Some(format!("{theme}_gold").as_str()) && good["_retainDiscount"].as_f64()!=Some(0.0) {
+    if good["priceId"].as_str()==NativeResource::Gold.id(detail) && good["_retainDiscount"].as_f64()!=Some(0.0) {
         return Ok(Some(good["origCost"].as_i64().map_or_else(
             ||good["priceCount"].as_i64().unwrap_or(-1),
             |base|research_offer_price(pkg,detail,current,good["itemId"].str_or_empty(),base,half||good["_retainDiscount"]==0.5),
@@ -264,7 +264,8 @@ fn reprice_vision_offer(pkg:&Package,detail:&Record<'_>,current:&Value,goods:&mu
     if item==ROGUE_3_HAMMER {apply_rogue_3_hammer(pkg,detail,current,goods);}
 }
 fn reprice_graded_offer(pkg:&Package,detail:&Record<'_>,current:&Value,goods:&mut [Value],_item:&str,half:bool) {
-    for good in goods.iter_mut().filter(|good|good["priceId"]=="rogue_4_gold" && good["_retainDiscount"].as_f64()!=Some(0.0)) {
+    let Some(gold) = NativeResource::Gold.id(detail) else { return };
+    for good in goods.iter_mut().filter(|good|good["priceId"]==gold && good["_retainDiscount"].as_f64()!=Some(0.0)) {
         if let (Some(id),Some(base))=(good["itemId"].as_str(),good["origCost"].as_i64()) {
             let price=research_offer_price(pkg,detail,current,id,base,half||good["_retainDiscount"]==0.5);
             good["priceCount"]=json!(price);
@@ -408,8 +409,6 @@ struct ShelfRules {
     rogue_5_candle: String,
     rogue_5_whistle_price: i64,
     rogue_5_shelf_zones: [i64; 2],
-    rogue_1_bank_extra: Vec<String>,
-    bank_extra_other: Vec<String>,
     rogue_2_bank_cost_multipliers: Vec<(String, f64)>,
     rogue_2_base_roll_rate: f64,
     rogue_2_refresh_relic_chance: f64,
@@ -514,6 +513,7 @@ pub(super) fn build_shop_content(
         return Err(RuleError::bad_request("当前主题没有可生成的指定行商货架"));
     }
     let rules = local_shelf(pkg)?;
+    let gold_id = NativeResource::Gold.require(detail)?;
     let (refresh_generation, high_roll) = match round {
         ShopRound::Direct(n) => (n, false),
         ShopRound::Dice(result) => (1, result == DiceShelf::Premium),
@@ -549,8 +549,14 @@ pub(super) fn build_shop_content(
         None
     };
     let available = |id: &str| !previous.as_ref().is_some_and(|shop| {
-        shop["goods"].array_items().any(|good| good["itemId"] == id)
+        let base = content::base_relic_id(pkg, theme, id);
+        shop["goods"].array_items().filter_map(|good| good.field_str("itemId"))
+            .any(|id| content::base_relic_id(pkg, theme, id) == base)
     });
+    let live_family = |id: &str| {
+        content::resolve_relic_family(pkg, current, id).is_none()
+            || (content::base_relic_id(pkg, theme, id) == id && !content::has_relic_family(pkg, current, id))
+    };
     let fixed_candle = merchant.copper_extensions && zone == 1 && node.is_object();
     let discs: Vec<_> = if fixed_candle {
         dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id, _)| {
@@ -561,14 +567,15 @@ pub(super) fn build_shop_content(
         Vec::new()
     };
     let relic_pool=if let Some(archived_stock)=merchant.archive_stock {
-        archived_stock(state,pkg,detail,current).into_iter().filter(|id|available(id)).collect()
+        archived_stock(state,pkg,detail,current).into_iter().filter(|id|available(id) && live_family(id)).collect()
     } else if merchant.graded_collection {
         Vec::new()
     } else {
         item_pool(detail, theme, "relic").into_iter()
             .filter(|id| !locked.contains(id.as_str())
                 && !(fixed_candle && (id == &rules.rogue_5_candle || discs.contains(id)))
-                && !has_relic(current, id))
+                && !has_relic(current, id)
+                && live_family(id))
             .collect()
     };
     let draw = |kind: &str| {
@@ -630,8 +637,7 @@ pub(super) fn build_shop_content(
         take_shop_item(&draw, "totem", rules.rogue_3_totem_price, &mut rng, &mut specs, pool_config);
     }
     if let Some((id,price))=merchant.fragment_stock.and_then(|pick|pick(pkg,&mut rng)) {specs.push((id.to_owned(),price));}
-    let bank_slots = if profile.bank.deferred_open { &rules.rogue_1_bank_extra } else { &rules.bank_extra_other };
-    let extra_slots = bank_slots.iter().filter(|id| has(id)).count();
+    let extra_slots = super::trader::bank_stock_slots(pkg, detail, &has);
     let bonus_slots = if (merchant.individual_regions || tiered || merchant.copper_extensions) && !investigation {
         let learned = super::development::run_nodes(state,theme);
         native_growth::linked(pkg,theme,learned.as_ref(),&current["game"],Growth::ShopSlots,None).max(0) as usize
@@ -693,9 +699,9 @@ pub(super) fn build_shop_content(
             let retain = if sale || (half && !(merchant.individual_regions || tiered)) { json!(rules.sale_ratio) } else { json!(1) };
             json!({
                 "index": index.to_string(),
-                "itemId": item_id,
+                "itemId": content::effective_relic_id(pkg, current, &item_id),
                 "count": 1,
-                "priceId": format!("{theme}_gold"),
+                "priceId": gold_id,
                 "priceCount": price,
                 "origCost": base,
                 "displayPriceChg": display,
@@ -872,17 +878,8 @@ pub(super) fn offer_rogue_2_refresh_relic(
     }
 }
 
-pub(super) fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
-    detail
-        .table("GameConst")
-        .and_then(|consts| {
-            consts
-                .str("GoldItemId")
-                .or_else(|| consts.str("goldItemId"))
-        })
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{theme}_gold"))
+pub(super) fn shop_gold_id(detail: &Record<'_>, _theme: &str) -> String {
+    NativeResource::Gold.id(detail).map(str::to_owned).unwrap_or_default()
 }
 
 pub(super) fn is_rogue_6_merchant(node_type: i64) -> bool {
@@ -1074,7 +1071,7 @@ pub(super) fn require_rogue_6_merchant_stock(node_type: i64) -> RuleResult {
 
 /// 客户端用 recycleGoods[].index 反查 scrap.inventory；回收报价是实例当前估价，
 /// 不能从物品 ID 合并，也不能用内容包的初始估价覆盖已经变化的 value。
-pub(super) fn sync_rogue_6_scrap_recycle(shop: &mut Value, current: &Value, detail: &Record<'_>) {
+pub(super) fn sync_rogue_6_scrap_recycle(pkg: &Package, shop: &mut Value, current: &Value, detail: &Record<'_>) {
     if !shop.get("recycleGoods").is_some_and(Value::is_array) {
         return;
     }
@@ -1085,7 +1082,7 @@ pub(super) fn sync_rogue_6_scrap_recycle(shop: &mut Value, current: &Value, deta
         for (inst_id, scrap) in inventory {
             let item_id = some_or!(scrap.field_str("id"), continue);
             let value = some_or!(scrap.field_i64("value"), continue);
-            let price = super::rogue_6_mechanics::scrap_sale_value(current, value);
+            let price = super::rogue_6_mechanics::scrap_sale_value(pkg, current, value);
             recycle.push(json!({
                 "index": inst_id,
                 "itemId": item_id,
@@ -1187,15 +1184,17 @@ impl ShelfCharge {
     }
 }
 
-fn shelf_quote(detail:&Record<'_>,theme:&str,id:&str,amount:i64)->RuleResult<ShelfCharge> {
+fn shelf_quote(detail:&Record<'_>,_theme:&str,id:&str,amount:i64)->RuleResult<ShelfCharge> {
     RuleError::reject_if(amount<0 || (amount>0 && id.is_empty()),"货位报价缺失或无效")?;
     if amount==0 {
         return Ok(ShelfCharge{quote:ResourceQuote::default(),counters:None,amount});
     }
-    let kind=if id==shop_gold_id(detail,theme) {
+    let kind=if NativeResource::Gold.id(detail)==Some(id) {
         SpendKind::Gold
-    } else if detail.table("GameConst").and_then(|r|r.nonempty_str("HpItemId"))==Some(id) {
+    } else if NativeResource::Hp.id(detail)==Some(id) {
         SpendKind::Hp{keep_one:true}
+    } else if NativeResource::Shield.id(detail)==Some(id) {
+        SpendKind::Shield
     } else {
         SpendKind::Consumable(id.to_owned())
     };
@@ -1254,12 +1253,18 @@ fn buy_shop_good(
         return Ok(false);
     }
     let Some(kind)=roguelike_item_type(pkg,detail,&item_id).filter(|kind|kind!="NONE") else { return Ok(false); };
+    if matches!(kind.as_str(), "RELIC" | "LEGACY")
+        && content::resolve_relic_family(pkg, current, &item_id).is_some()
+        && content::has_relic_family(pkg, current, &item_id)
+    {
+        return Ok(false);
+    }
     let merchant=policy::require(theme)?.shop;
     let Some(price_count)=(merchant.quote_offer)(pkg,detail,current,good,theme,&kind,half)? else {return Ok(false)};
     let charge=shelf_quote(detail,theme,&price_id,price_count)?;
     if !charge.quote.can_pay_parts(player,current) { return Ok(false); }
     let is_ticket=kind=="RECRUIT_TICKET" || kind=="UPGRADE_TICKET"
-        || (kind=="CUSTOM_TICKET" && item_id.ends_with("_candle"));
+        || (kind=="CUSTOM_TICKET" && recruit::custom_ticket_effect(pkg, detail, &item_id)==Some(recruit::TicketEffect::Candle));
     let source_grant=is_ticket || kind=="EXPLORE_TOOL";
     let grants = if source_grant { Vec::new() } else {
         vec![json!({"id":item_id,"type":"ITEM","count":1})]
@@ -1634,7 +1639,7 @@ fn apply_shop_action(
     if merchant.grid_merchant && !employ && !loot && !closed {
         sync_rogue_6_merchant_shelf(pkg, &detail, &current, &mut shop);
         if can_recycle {
-            sync_rogue_6_scrap_recycle(&mut shop, &current, &detail);
+            sync_rogue_6_scrap_recycle(pkg, &mut shop, &current, &detail);
         }
     }
 
@@ -1711,7 +1716,7 @@ fn apply_shop_action(
     if merchant.individual_regions && module_before.as_ref().map(super::exploration::vision_value)
         != current.get("module").map(super::exploration::vision_value)
     {
-        super::exploration::refresh_cursor_fog(state, &mut current)?;
+        super::exploration::refresh_cursor_fog(state, pkg, &mut current)?;
     }
     state.save_changed(&current,"troop",&troop_before)?;
     if merchant.dice_refresh && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
@@ -1868,8 +1873,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         let remaining = some_or!(rogue_6_refresh_remaining(state, pkg, &current, &shop, node_type), return Ok(false));
         require_rogue_6_merchant_stock(node_type)?;
         let cost = rogue_6_refresh_cost(pkg, &current, node_type, remaining)?;
-        let gold = shop_gold_id(&detail, &theme);
-        if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &gold, cost)
+        let cost_id = NativeResource::ShopRefresh.require(&detail)?;
+        if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, cost_id, cost)
             || !refresh_rogue_6_shelf(state, pkg, &current, &detail, &mut shop, now, event_index)?
         {
             return Ok(false);
@@ -1970,15 +1975,12 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     } else {
         (1, 1)
     };
-    let cost_id = detail
-        .table("GameConst")
-        .and_then(|consts| consts.str("ShopRefreshCostId"))
-        .unwrap_or_default()
-        .to_string();
-    if !cost_id.is_empty()
-        && !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &cost_id, cost)
-    {
-        return Ok(false);
+    if let Some(cost_id) = NativeResource::ShopRefresh.id(&detail) {
+        if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, cost_id, cost) {
+            return Ok(false);
+        }
+    } else if merchant.regional_market.is_some() {
+        return Err(RuleError::bad_request("原包缺少商店刷新币种；未刷新货架"));
     }
     let Some(mut rebuilt) = rebuild_shop_for_event(
         state, pkg, now, &theme, &detail, &current, event_index, ShopRound::Direct(generation), pool_config.as_ref(),

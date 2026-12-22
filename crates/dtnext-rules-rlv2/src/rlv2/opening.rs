@@ -1,3 +1,6 @@
+mod holdings;
+pub(in crate::rlv2) use holdings::challenge_holdings;
+
 use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
@@ -317,24 +320,10 @@ pub(super) fn grant_mode_relics(
         .ok_or_else(|| RuleError::internal(format!("缺少集成战略主题内容 {theme}")))?;
     let items = event["content"]["initModeRelic"]["items"].as_array().or_internal("开局藏品列表缺失")?;
     let mut pushes = Vec::new();
-    let mut grant = |id: &str, count: i64| -> RuleResult {
-        pushes.extend(RunRewards::new(pkg, theme, &detail, now).give(state, player, current, &id, count)?);
-        Ok(())
-    };
+    let rewards = RunRewards::new(pkg, theme, &detail, now);
     for item in items {
         let id = item.as_str().filter(|id| !id.is_empty()).or_internal("开局藏品编号缺失")?;
-        grant(id, 1)?;
-        if theme == "rogue_2" {
-            for buff in relic_buffs(pkg, theme, id)
-                .into_iter()
-                .flatten()
-                .filter(|buff| buff.key == "immediate_reward")
-            {
-                if let Some(reward) = buff.text("id") {
-                    grant(&reward, buff.num("count").unwrap_or(1.0) as i64)?;
-                }
-            }
-        }
+        pushes.extend(rewards.give(state, player, current, id, 1)?);
     }
     Ok(pushes)
 }

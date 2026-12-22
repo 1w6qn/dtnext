@@ -78,9 +78,9 @@ pub(in crate::rlv2) fn check_entry(
         }
         "MONTH_TEAM" if grade == 0 => {
             RuleError::reject_if(!played_normal(&outer) && saved(mode, grade) == 0, "请先进行一次常规行动")?;
-            let char_id = monthly::monthly_character(pkg, detail, THEME, predefined, now)
+            let member = monthly::monthly_member(pkg, detail, THEME, predefined, now)
                 .or_bad_request("该界园游客尚未开放")?;
-            return super::super::monthly::build_character(pkg, char_id).map(Some);
+            return monthly::build_character(pkg, THEME, member).map(Some);
         }
         "CHALLENGE" if grade == 0 => {
             if highest_clear(&outer).is_none() && saved(mode, grade) == 0
@@ -97,24 +97,29 @@ pub(in crate::rlv2) fn check_entry(
     Ok(None)
 }
 
-pub(in crate::rlv2) fn opening_relics(mode: &str, id: &str) -> &'static [&'static str] {
-    match (mode, id) {
-        ("MONTH_TEAM", "month_team_1") => &["rogue_5_relic_fight_15"],
-        ("MONTH_TEAM", "month_team_2") => &["rogue_5_relic_blockg_2"],
-        ("MONTH_TEAM", "month_team_3") => &["rogue_5_relic_legacy_18"],
-        ("MONTH_TEAM", "month_team_4") => &["rogue_5_relic_legacy_46"],
-        ("MONTH_TEAM", "month_team_5") => &["rogue_5_relic_fight_2"],
-        ("MONTH_TEAM", "month_team_6") => &["rogue_5_relic_legacy_80"],
-        ("MONTH_TEAM", "month_team_7") => &["rogue_5_relic_fight_4"],
-        ("MONTH_TEAM", "month_team_8") => &["rogue_5_relic_legacy_57"],
-        ("CHALLENGE", "rogue_5_challenge_01") => &["rogue_5_relic_legacy_41"],
-        ("CHALLENGE", "rogue_5_challenge_04") => &["rogue_5_relic_legacy_128"],
-        ("CHALLENGE", "rogue_5_challenge_05") => &["rogue_5_relic_speg_3", "rogue_5_relic_speg_4"],
-        ("CHALLENGE", "rogue_5_challenge_06") => &["rogue_5_relic_speg_2", "rogue_5_relic_speg_5", "rogue_5_relic_speg_6"],
-        ("CHALLENGE", "rogue_5_challenge_09") => &["rogue_5_relic_explore_1", "rogue_5_relic_explore_3"],
-        ("CHALLENGE", "rogue_5_challenge_10") => &["rogue_5_relic_speg_2"],
-        _ => &[],
+pub(in crate::rlv2) fn opening_relics(
+    pkg: &Package, detail: &Record<'_>, mode: &str, id: &str,
+) -> RuleResult<Vec<String>> {
+    if mode == "CHALLENGE" {
+        let items = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?.items;
+        return Ok(items);
     }
+    let monthly: &[&str] = if mode == "MONTH_TEAM" {
+        match id {
+            "month_team_1" => &["rogue_5_relic_fight_15"],
+            "month_team_2" => &["rogue_5_relic_blockg_2"],
+            "month_team_3" => &["rogue_5_relic_legacy_18"],
+            "month_team_4" => &["rogue_5_relic_legacy_46"],
+            "month_team_5" => &["rogue_5_relic_fight_2"],
+            "month_team_6" => &["rogue_5_relic_legacy_80"],
+            "month_team_7" => &["rogue_5_relic_fight_4"],
+            "month_team_8" => &["rogue_5_relic_legacy_57"],
+            _ => &[],
+        }
+    } else {
+        &[]
+    };
+    Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
 }
 
 pub(in crate::rlv2) fn monthly_tickets(
@@ -246,7 +251,27 @@ pub(crate) fn settle_normal(
         }
     }
     if success {
-        let bonus = native_growth::run(state, pkg, THEME, Growth::EndingInvestment);
+        let mut bonus = native_growth::run(state, pkg, THEME, Growth::EndingInvestment);
+        if let Some(current) = state.get(&["rlv2", "current"]) {
+            if detail.dict_record("Endings", ending).is_some() {
+                crate::rlv2::endbook::project_clear(pkg, &detail, outer, &current, ending, now);
+            }
+            if let Some(effect) = content::inventory_buffs(pkg, &current, THEME, false)
+                .find(|effect| effect.key == "game_pass_count_item_to_bank")
+            {
+                let gold_id = super::super::economy::NativeResource::Gold.require(&detail)?;
+                RuleError::reject_if(effect.label_value("id") != Some(gold_id),
+                    "原包结算投资效果不是本主题的源石锭")?;
+                let ratio = effect.num("ratio").filter(|n| (0.0..=1.0).contains(n))
+                    .or_internal("原包结算投资比例无效")?;
+                let limit = effect.num("limit").filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n < i64::MAX as f64)
+                    .or_internal("原包结算投资上限无效")?;
+                let gold = current["player"]["property"]["gold"].i64_or_zero().max(0);
+                // A bank unit is integral. Don't credit a fraction or exceed the
+                // native per-run cap, even if an old run contains a duplicate slot.
+                bonus = bonus.saturating_add(((gold as f64 * ratio).min(limit)).floor() as i64);
+            }
+        }
         trader::credit_bank_bonus(outer, &detail, bonus)?;
     }
     sync_modes(outer, &detail, now);

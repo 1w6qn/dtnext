@@ -618,16 +618,6 @@
           35
         ]
       ],
-      "alchemy_rare_tiers": [
-        [
-          3,
-          12
-        ],
-        [
-          4,
-          18
-        ]
-      ],
       "battle_groups": {
         "normal": [
           [
@@ -1034,14 +1024,6 @@
       "rogue_5_shelf_zones": [
         1,
         8
-      ],
-      "rogue_1_bank_extra": [
-        "bank_reward_1",
-        "bank_reward_5"
-      ],
-      "bank_extra_other": [
-        "bank_reward_3",
-        "bank_reward_5"
       ],
       "rogue_2_bank_cost_multipliers": [
         [

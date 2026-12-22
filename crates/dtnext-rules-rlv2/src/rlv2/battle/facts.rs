@@ -10,6 +10,7 @@ pub struct BattleFacts {
     pub complete_state: i64,
     pub kill_cnt: i64,
     pub leaked_enemies: i64,
+    pub(in crate::rlv2) enemy_exits: BTreeMap<String, i64>,
     pub interrupt: bool,
     pub give_up: bool,
     pub deployments: BTreeMap<String, i64>,
@@ -79,19 +80,25 @@ impl DuelFacts {
 impl BattleFacts {
     fn from_report(report: &Value) -> Self {
         let stats = &report["battleData"]["stats"];
-        let leaked_enemies = stats["enemyStats"]
-            .array_items()
-            .filter(|entry| {
-                entry.pointer("/Key/counterType").is_some_and(|kind| {
-                    kind.as_i64() == Some(2) || kind.as_str() == Some("REACH_EXIT")
-                })
-            })
-            .filter_map(|entry| entry.field_i64("Value"))
-            .fold(0_i64, |sum, n| sum.saturating_add(n.max(0)));
+        let mut exits = BTreeMap::<String, i64>::new();
+        let mut leaked_enemies = 0_i64;
+        for entry in stats["enemyStats"].array_items() {
+            let key = &entry["Key"];
+            if key["counterType"].as_i64() != Some(2) && key["counterType"].as_str() != Some("REACH_EXIT") {
+                continue;
+            }
+            let Some(count) = entry.field_i64("Value").filter(|n| *n >= 0) else { continue; };
+            leaked_enemies = leaked_enemies.saturating_add(count);
+            if let Some(id) = key["enemyId"].as_str().filter(|id| !id.is_empty()) {
+                let total = exits.entry(id.to_owned()).or_default();
+                *total = total.saturating_add(count);
+            }
+        }
         Self {
             complete_state: report.field_i64("completeState").unwrap_or(0),
             kill_cnt: report.field_i64("killCnt").unwrap_or(0),
             leaked_enemies,
+            enemy_exits: exits,
             interrupt: report.field_bool("interrupt").unwrap_or(false),
             give_up: report.field_bool("giveUp").unwrap_or(false),
             deployments: counts(stats, "charStats", "charId", Some("SPAWN")),
@@ -128,11 +135,9 @@ impl BattleOutcome {
         let active = crate::ext::ext_get(state, &["rlv2", "battle"]);
         let sky = SkyReport::match_active(active.as_ref(), report, sky_snapshot)?;
         let theme = current_theme(state).unwrap_or_default();
-        let theme = BattleRules::for_theme(&theme).report.read(state, pkg, report, sky);
-        Ok(Self {
-            common: BattleFacts::from_report(report),
-            theme,
-        })
+        let common = BattleFacts::from_report(report);
+        let theme = BattleRules::for_theme(&theme).report.read(state, pkg, report, &common, sky);
+        Ok(Self { common, theme })
     }
 
     pub(in crate::rlv2) fn perfect(&self) -> bool {

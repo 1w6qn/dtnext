@@ -687,6 +687,8 @@ pub(in crate::rlv2) fn enter(
     ) {
         (Some(zone), Some(meta)) if current["map"]["zones"].get(&key).is_some() => (zone, meta),
         (None, None) if current["map"]["zones"].get(&key).is_none() => {
+            // zone_sky_3 is a native Zones row but is not a GameConst.PortalZones entry.
+            detail.dict_record("Zones", zone_id).or_bad_request("原包没有该岁兽残识区域")?;
             super::super::map::custom_floor_config(state, pkg, "rogue_5", return_zone, "岁兽残识地图")?;
             let columns = constants.and_then(|record| record.i64("SkyMaxColumns")).filter(|n| *n > 0)
                 .or_bad_request("原包缺少岁兽残识列数")?;

@@ -4,7 +4,7 @@ use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::random::{pool_index, pool_pick_indices, rng_below};
 use super::{has_relic, development, encounter, portal, recruit, scrap, seed, training_effects};
-use super::runtime::profile::choice::{self as selection, menu, rewards, SceneStyle};
+use super::runtime::profile::choice::{self as selection, menu, rewards, routes, SceneStyle};
 
 pub(super) use super::event_kind::{
     BATTLE_SHOP as EV_BATTLE_SHOP, EXPEDITION as EV_EXPEDITION, PORTAL as EV_PORTAL,
@@ -15,6 +15,9 @@ use super::event_kind::VISIBLE_PATH as EV_EVACUATE;
 
 #[derive(Clone)]
 pub(super) struct ChoiceRow {
+    // Native display hints (including ForceShowWhenOnlyLeave, SortId, and
+    // IsHiddenChoice) are not server permission guards. The menu snapshot
+    // remains authoritative, including hidden supports projected by a script.
     pub(super) id: String,
     pub(super) ty: i64,
     pub(super) next_scene: String,
@@ -49,7 +52,19 @@ pub(super) fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
-    let rules = selection::for_theme(current["game"]["theme"].as_str().unwrap_or_default());
+    scene_choice_available_with_pkg(None, current, player, detail, choice)
+}
+
+pub(super) fn scene_choice_available_with_pkg(
+    pkg: Option<&Package>, current: &Value, player: &Value, detail: &Record<'_>, choice: &ChoiceRow,
+) -> bool {
+    let theme = current["game"]["theme"].as_str().unwrap_or_default();
+    let rules = selection::for_theme(theme);
+    if let Some(allowed) = pkg.and_then(|pkg| routes::vision_choice_allows(pkg, theme, current, &choice.id)) {
+        return allowed
+            && rules.existing_condition(current, player, detail, choice).unwrap_or(true)
+            && choice_costs_affordable(current, player, &choice.description);
+    }
     if let Some(available) = rules.existing_condition(current, player, detail, choice) {
         return available;
     }
@@ -205,6 +220,14 @@ pub(super) fn scene_choice_available_id(
 ) -> bool {
     find_choice(detail, choice_id)
         .is_some_and(|choice| scene_choice_available(current, player, detail, &choice))
+}
+
+pub(super) fn scene_choice_available_id_native(
+    pkg: &Package, current: &Value, player: &Value, detail: &Record<'_>, choice: &str,
+) -> bool {
+    find_choice(detail, choice).is_some_and(|row| {
+        scene_choice_available_with_pkg(Some(pkg), current, player, detail, &row)
+    })
 }
 
 pub(super) fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceRow> {
@@ -470,7 +493,7 @@ pub(super) fn build_scene_content(
             .map(|suffix| format!("{family_prefix}{suffix}"))
             .filter(|id| training_effects::choice_available(state, id)
                 && all_choices.iter().any(|choice| choice.id == *id
-                    && scene_choice_available(current, player, detail, choice)))
+                    && scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice)))
             .collect();
         let mut selected: Vec<_> = pool_pick_indices(&mut rng, &ids, 3, pool_config, PoolKind::SceneChoice)
             .into_iter().filter_map(|i| all_choices.iter().find(|choice| choice.id == ids[i])).collect();
@@ -496,7 +519,7 @@ pub(super) fn build_scene_content(
                 pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
                     != Some(0)
             })
-            .filter(|choice| scene_choice_available(current, player, detail, choice))
+            .filter(|choice| scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice))
             .collect();
         let count = if family.is_empty() {
             0
@@ -547,7 +570,7 @@ pub(super) fn build_scene_content(
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
-        let enabled = scene_choice_available(current, player, detail, choice);
+        let enabled = scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice);
         let rewards = if enabled {
             roll_choice_rewards(
                 state, pkg,

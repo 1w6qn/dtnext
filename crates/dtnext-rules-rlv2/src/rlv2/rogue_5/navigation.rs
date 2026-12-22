@@ -69,6 +69,7 @@ fn vertical(pkg: &Package, current: &Value) -> bool {
 }
 
 fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
+    crate::rlv2::rogue_5_combat::wrath_on_nonbattle_entry(v.pkg, v.current, v.now, v.index);
     rogue_5_mechanics::on_enter(v.state, v.pkg, v.current, v.landing.zone, v.landing.kind)?;
     if v.first_visit() {
         rogue_5_copper::grant_nonbattle_rewards(v.state, v.pkg, v.detail, v.current, v.now)?;

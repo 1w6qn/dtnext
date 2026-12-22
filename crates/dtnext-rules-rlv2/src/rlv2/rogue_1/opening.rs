@@ -34,10 +34,6 @@ fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
             > 0
 }
 
-fn available_month(row: &Record<'_>, stored: bool, now: i64) -> bool {
-    stored || (now >= row.i64_or_zero("StartTime") && row.i64("EndTime").is_some_and(|end| now < end))
-}
-
 pub(in crate::rlv2) fn check_entry(
     state: &mut PlayerState,
     pkg: &Package,
@@ -48,7 +44,7 @@ pub(in crate::rlv2) fn check_entry(
 ) -> RuleResult {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let outer = state.get(OUTER).unwrap_or_default();
-    let topic = pkg.rogue_topic(THEME).or_internal("古堡主题内容缺失")?;
+    pkg.rogue_topic(THEME).or_internal("古堡主题内容缺失")?;
     let cooldown_field = if mode == "MONTH_TEAM" {
         "MonthModeReOpenCoolDown"
     } else {
@@ -73,8 +69,7 @@ pub(in crate::rlv2) fn check_entry(
         }
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
             let row = detail.dict_record("MonthSquad", id).or_bad_request("未知月度小队")?;
-            let stored = topic.i64("FullStoredTime").is_some_and(|time| now >= time);
-            RuleError::reject_if(!available_month(&row, stored, now), "该月度小队尚未开放")
+            RuleError::reject_if(!monthly::month_available(pkg, THEME, &row, now), "该月度小队尚未开放")
         }
         "CHALLENGE"
             if grade == 0
@@ -127,10 +122,7 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
         }
     }
     if outer["collect"]["mode"]["MONTH_TEAM"]["state"] == 1 {
-        let stored = pkg.rogue_topic(THEME)
-            .and_then(|topic| topic.i64("FullStoredTime"))
-            .is_some_and(|time| now >= time);
-        sync_months(outer, &detail, |row| available_month(row, stored, now));
+        sync_months(outer, &detail, |row| monthly::month_available(pkg, THEME, row, now));
     }
     if outer["collect"]["mode"]["CHALLENGE"]["state"] == 1 {
         if !outer["challenge"].is_object() {
@@ -174,14 +166,6 @@ fn positive_relic(pkg:&Package, detail:&Record<'_>, rng:&mut SeededRng) -> RuleR
     super::battle::draw(rng,ids).map(str::to_owned).or_bad_request("古堡正面收藏品池无可用候选")
 }
 
-fn named_relic(detail:&Record<'_>, name:&str) -> RuleResult<String> {
-    let mut matching=dtnext_data::record::key_values(detail.list("Items"))
-        .filter_map(|(id,row)| (row.str("Name")==Some(name) && detail.dict_record("Relics",id).is_some()).then_some(id));
-    let id=matching.next().ok_or_else(||RuleError::bad_request(format!("原包中没有名为{name}的收藏品")))?;
-    RuleError::reject_if(matching.next().is_some(),"原包内开局收藏品名称不唯一")?;
-    Ok(id.to_owned())
-}
-
 fn mode_relics(pkg:&Package, detail:&Record<'_>, game:&Value, rng:&mut SeededRng) -> RuleResult<Vec<String>> {
     let mode=game["mode"].str_or_empty();
     let id=game["predefined"].str_or_empty();
@@ -198,12 +182,10 @@ fn mode_relics(pkg:&Package, detail:&Record<'_>, game:&Value, rng:&mut SeededRng
     } else if mode=="EASY" {
         items.push(effects.opening_relic().map(str::to_owned).or_bad_request("原包未指明古堡观光的支援藏品")?);
     } else if mode=="CHALLENGE" {
-        let challenge=detail.dict_record("Challenges",id).or_bad_request("当前原包没有该项古堡调查")?;
-        for line in dtnext_data::record::strings(challenge.list("ChallengeConditionDes")) {
-            let Some(names)=line.strip_prefix("初始持有收藏品").or_else(||line.strip_prefix("初始拥有收藏品")) else {continue;};
-            let (known,random)=names.strip_suffix("及一件随机负面收藏品").map_or((names,false),|fixed|(fixed,true));
-            for name in known.split('、') { items.push(named_relic(detail,name)?); }
-            if random { items.push(random_curse(pkg,detail,"normal",rng)?); }
+        let holdings = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?;
+        items.extend(holdings.items);
+        if holdings.random_negative {
+            items.push(random_curse(pkg, detail, "normal", rng)?);
         }
     } else if mode=="NORMAL" {
         let category=if effects.enabled("start.reforged") { Some("reforged") }
@@ -239,30 +221,17 @@ fn predefined_team(pkg: &Package, detail: &Record<'_>, game: &Value) -> RuleResu
             let id=v.as_str().or_internal("初始精英干员缺少 ID")?;
             let _native=pkg.rogue_root().and_then(|root| root.table("Constant")?.dict_record("PredefinedChars",id))
                 .or_bad_request("初始精英干员不在当前包的预设表")?;
-            fixed_character(pkg,id,index,false)
+            super::super::starting_character::build(
+                pkg, THEME, super::super::starting_character::Member { id, template: None },
+                index as i64 + 1, "FREE", false,
+            )
         }).collect();
     };
-    (0..members.len())
-        .map(|index| {
-            let id = members
-                .table(index).and_then(|row| row.str("TeamCharId")).or_internal("月度小队干员 ID 缺失")?;
-            fixed_character(pkg, id, index, true)
-        })
-        .collect()
-}
-
-fn fixed_character(pkg: &Package, id: &str, index: usize, monthly: bool) -> RuleResult<Value> {
-    let mut character = mercenary::character(pkg, id, index as i64 + 1)
-        .or_internal("古堡预设干员养成数据缺失")?;
-    character["type"] = json!(if monthly { "MONTHLY" } else { "FREE" });
-    character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
-    if character["evolvePhase"] == 2 {
-        for skill in character["skills"].as_array_mut().into_iter().flatten() {
-            skill["specializeLevel"] = json!(3);
-        }
-    }
-    Ok(character)
+    members.records().enumerate().map(|(index, row)| {
+        let member = super::super::starting_character::Member::from_month(row)
+            .or_internal("月度小队干员 ID 缺失")?;
+        super::super::starting_character::build(pkg, THEME, member, index as i64 + 1, "MONTHLY", false)
+    }).collect()
 }
 
 pub(in crate::rlv2) fn prepare(
@@ -289,7 +258,7 @@ pub(in crate::rlv2) fn prepare(
             .iter()
             .map(|ch| {
                 json!({
-                    "charId":ch["charId"],"tmplId":null,"uniEquipIdOfChar":null,"type":ch["type"],
+                    "charId":ch["charId"],"tmplId":ch["currentTmpl"],"uniEquipIdOfChar":ch["currentEquip"],"type":ch["type"],
                 })
             })
             .collect();

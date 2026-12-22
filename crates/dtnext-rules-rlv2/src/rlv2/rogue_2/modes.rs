@@ -12,16 +12,6 @@ fn topic_stored(pkg: &Package, now: i64) -> bool {
         .is_some_and(|end| end > 0 && now >= end)
 }
 
-fn active_month(row: &Record<'_>, now: i64) -> bool {
-    let start = row.i64_or_zero("StartTime");
-    let end = row.i64_or_zero("EndTime");
-    (start..end).contains(&now)
-}
-
-fn available_month(pkg: &Package, row: &Record<'_>, now: i64) -> bool {
-    topic_stored(pkg, now) || active_month(row, now)
-}
-
 fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
     detail.records("Challenges").filter_map(|row| row.table("Value"))
 }
@@ -46,7 +36,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
         }
     }
     if normal_run {
-        sync_months(outer, &detail, |row| available_month(pkg, row, now));
+        sync_months(outer, &detail, |row| monthly::month_available(pkg, THEME, row, now));
     }
     if challenge_open {
         if !outer["challenge"].is_object() {
@@ -98,11 +88,10 @@ pub(in crate::rlv2) fn check_entry(
                 .filter(|_| {
                     allowed && outer["collect"]["mode"][MONTH_TEAM]["state"].as_i64() == Some(1)
                 }).or_bad_request("该追忆映射尚未开放")?;
-            let char_id = row
-                .list("TeamChars")
-                .and_then(|chars| chars.table(0))
-                .and_then(|char| char.str("TeamCharId")).or_internal("追忆映射干员内容缺失")?;
-            Some(super::super::monthly::build_character(pkg, char_id)?)
+            let member = row.list("TeamChars").and_then(|chars| chars.table(0))
+                .and_then(super::super::starting_character::Member::from_month)
+                .or_internal("追忆映射干员内容缺失")?;
+            Some(monthly::build_character(pkg, THEME, member)?)
         }
         CHALLENGE if grade == 0 => {
             if outer["collect"]["mode"][CHALLENGE]["state"].as_i64() != Some(1)
@@ -131,57 +120,30 @@ pub(in crate::rlv2) fn investigation(current: &Value) -> Option<i64> {
         .ok()
 }
 
-// 内容包未结构化各期固定收藏品。按 PRTS 的收藏品编号和 ArchiveComp.Relic.OrderId 对应。
-pub(in crate::rlv2) fn opening_relics(mode: &str, id: &str) -> &'static [&'static str] {
-    match (mode, id) {
-        (MONTH_TEAM, "month_team_1") => &["rogue_2_relic_fight_127"],
-        (MONTH_TEAM, "month_team_2") => &["rogue_2_relic_fight_107"],
-        (MONTH_TEAM, "month_team_3") => &["rogue_2_relic_fight_130"],
-        (MONTH_TEAM, "month_team_4") => &["rogue_2_relic_fight_30"],
-        (MONTH_TEAM, "month_team_5") => &["rogue_2_relic_fight_85"],
-        (MONTH_TEAM, "month_team_6") => &["rogue_2_relic_fight_80"],
-        (MONTH_TEAM, "month_team_7") => &["rogue_2_relic_fight_54"],
-        (MONTH_TEAM, "month_team_8") => &["rogue_2_relic_fight_132"],
-        (CHALLENGE, "rogue_2_challenge_01") => &["rogue_2_relic_fight_124"],
-        (CHALLENGE, "rogue_2_challenge_02") => {
-            &["rogue_2_relic_grace_50", "rogue_2_relic_grace_51"]
-        }
-        (CHALLENGE, "rogue_2_challenge_03") => {
-            &["rogue_2_relic_fight_113", "rogue_2_relic_fight_114"]
-        }
-        (CHALLENGE, "rogue_2_challenge_04") => &["rogue_2_relic_grace_59"],
-        (CHALLENGE, "rogue_2_challenge_05") => &["rogue_2_relic_grace_61"],
-        (CHALLENGE, "rogue_2_challenge_06") => &["rogue_2_relic_fight_12"],
-        (CHALLENGE, "rogue_2_challenge_07") => {
-            &["rogue_2_relic_fight_65", "rogue_2_relic_fight_67"]
-        }
-        (CHALLENGE, "rogue_2_challenge_08") => &[
-            "rogue_2_relic_fight_122",
-            "rogue_2_relic_fight_145",
-            "rogue_2_relic_fight_146",
-        ],
-        (CHALLENGE, "rogue_2_challenge_09") => &[
-            "rogue_2_relic_fight_133",
-            "rogue_2_relic_fight_81",
-            "rogue_2_relic_fight_84",
-        ],
-        (CHALLENGE, "rogue_2_challenge_10") => &[
-            "rogue_2_relic_fight_29",
-            "rogue_2_relic_fight_104",
-            "rogue_2_relic_fight_130",
-        ],
-        (CHALLENGE, "rogue_2_challenge_11") => &[
-            "rogue_2_relic_fight_85",
-            "rogue_2_relic_fight_78",
-            "rogue_2_relic_fight_80",
-        ],
-        (CHALLENGE, "rogue_2_challenge_12") => &[
-            "rogue_2_relic_fight_83",
-            "rogue_2_relic_fight_70",
-            "rogue_2_relic_fight_69",
-        ],
-        _ => &[],
+// 月队的固定开局藏品没有列在 MonthSquad（Items 是完成奖励）。
+pub(in crate::rlv2) fn opening_relics(
+    pkg: &Package, detail: &Record<'_>, mode: &str, id: &str,
+) -> RuleResult<Vec<String>> {
+    if mode == "CHALLENGE" {
+        let items = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?.items;
+        return Ok(items);
     }
+    let monthly: &[&str] = if mode == "MONTH_TEAM" {
+        match id {
+            "month_team_1" => &["rogue_2_relic_fight_127"],
+            "month_team_2" => &["rogue_2_relic_fight_107"],
+            "month_team_3" => &["rogue_2_relic_fight_130"],
+            "month_team_4" => &["rogue_2_relic_fight_30"],
+            "month_team_5" => &["rogue_2_relic_fight_85"],
+            "month_team_6" => &["rogue_2_relic_fight_80"],
+            "month_team_7" => &["rogue_2_relic_fight_54"],
+            "month_team_8" => &["rogue_2_relic_fight_132"],
+            _ => &[],
+        }
+    } else {
+        &[]
+    };
+    Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
 }
 
 pub(in crate::rlv2) fn opening_virtues(
@@ -403,5 +365,5 @@ pub(in crate::rlv2) fn record_month_floor(
 }
 
 pub(in crate::rlv2) fn awards_samples(pkg: &Package, row: &Record<'_>, now: i64) -> bool {
-    active_month(row, now) && !topic_stored(pkg, now)
+    monthly::month_available(pkg, THEME, row, now) && !topic_stored(pkg, now)
 }

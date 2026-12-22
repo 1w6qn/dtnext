@@ -4,9 +4,10 @@ use crate::rlv2::{
     common::RunState,
     content::RogueTables,
     development::{self, effects::{self as native_growth, Effect as Growth}},
+    economy::{NativeResource, RunRewards},
     has_relic, mercenary, push, recruit,
     rogue_6_mechanics as mechanics, rogue_6_relics as relics,
-    rogue_6_story::{self as story, BEACON, PACT},
+    rogue_6_story::{self as story, PACT},
     run_counter_add, scrap,
 };
 use dtnext_rules_core::prelude::*;
@@ -97,16 +98,16 @@ pub(super) fn on_new_floor(
     else {
         return Ok(Vec::new());
     };
-    let mut pushes = Vec::new();
-    let mut rewards = vec![json!({"id":"rogue_6_population","count":2,"instId":""})];
-    let hope = player["property"]["population"]["max"].i64_or_zero();
-    player["property"]["population"]["max"] = json!(hope.saturating_add(2));
-    run_counter_add(state, &["hopeGained"], 2);
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+    let hope = NativeResource::Hope.require(&detail)?;
+    let mut pushes = RunRewards::new(pkg, THEME, &detail, now).give(state, player, current, hope, 2)?;
+    let mut rewards = vec![json!({"id":hope,"count":2,"instId":""})];
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
-    if ending && !has_relic(current, BEACON) {
-        let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-        pushes.extend(relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
-        rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
+    if let Some(beacon) = story::expedition_ending_relic(pkg)
+        .filter(|_| ending && !story::has_expedition_ending_relic(pkg, current))
+    {
+        pushes.extend(relics::gain(state, pkg, &detail, current, player, beacon, now)?);
+        rewards.push(json!({"id":beacon,"count":1,"instId":""}));
         if !has_relic(current, PACT) {
             pushes.extend(story::notify_ending(player, "ro6_ending_3"));
         }

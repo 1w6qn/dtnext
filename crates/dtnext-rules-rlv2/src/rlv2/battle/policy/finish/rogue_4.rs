@@ -52,7 +52,7 @@ impl FinishRules for Rogue4 {
     }
     fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
         let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        let mut bonuses = vec![mechanics::battle_exp_bonus(p.state, p.pkg, &current)];
+        let mut bonuses = vec![mechanics::battle_exp_bonus(p.state, p.pkg, &current, p.battle.kind)];
         bonuses.extend(relics::battle_exp_bonus(p.pkg, &current));
         Ok(Experience { base: Some(mechanics::battle_exp(p.battle.stage)), bonuses })
     }

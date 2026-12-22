@@ -2,8 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote,SpendKind,policy};
 use super::runtime::{Decision,RunTxn};
 use super::*;
-use dtnext_rules_core::character::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::equipment::char_equips;
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER};
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,11 +45,26 @@ pub use activation::repair_pending_reward_tickets;
 
 
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum TicketEffect { Cure, Candle }
+pub(in crate::rlv2) enum TicketEffect { Cure, Candle }
+
+pub(in crate::rlv2) fn custom_ticket_effect(
+    pkg: &Package, detail: &Record<'_>, id: &str,
+) -> Option<TicketEffect> {
+    let ticket = detail.dict_record("CustomTickets", id)?;
+    if ticket.nonempty_str("Id") != Some(id)
+        || roguelike_item_type(pkg, detail, id).as_deref() != Some("CUSTOM_TICKET")
+    {
+        return None;
+    }
+    match pkg.enum_name("enum__Torappu_CustomTicketType", ticket.i64_or_zero("SubType"))? {
+        "PURIFY" => Some(TicketEffect::Cure),
+        "GET_CANDLE" => Some(TicketEffect::Candle),
+        _ => None,
+    }
+}
 
 #[derive(Clone,Copy)]
 struct SpecialTicket {
-    id:&'static str,
     effect:TicketEffect,
     candidates:fn(&Value)->Vec<Value>,
     prepare:fn(&mut PlayerState,&Value,&mut Value)->RuleResult<Option<String>>,
@@ -68,6 +82,7 @@ pub(in crate::rlv2) struct RecruitRules {
     pub wait_for_initial_group:bool,
     allow_stash_assist:bool,
     check_assist_rarity:bool,
+    record_professions:bool,
     monthly_troop:bool,
     run_seed:Option<fn(&mut PlayerState,&Value)->i64>,
     forced_starting_ticket:Option<(&'static str,i64)>,
@@ -87,8 +102,21 @@ pub(in crate::rlv2) struct RecruitRules {
 }
 
 impl RecruitRules {
-    fn special_ticket(self,id:Option<&str>)->Option<SpecialTicket> {
-        self.special.filter(|ticket|Some(ticket.id)==id)
+    fn special_ticket(self, pkg: &Package, detail: &Record<'_>, id: Option<&str>) -> Option<SpecialTicket> {
+        let effect = custom_ticket_effect(pkg, detail, id?)?;
+        self.special.filter(|ticket| ticket.effect == effect)
+    }
+
+    fn record_profession(self, state: &mut PlayerState, pkg: &Package, result: &Value) {
+        if !self.record_professions {
+            return;
+        }
+        let profession = result.field_str("currentTmpl")
+            .and_then(|id| dtnext_rules_core::character::char_profession(pkg, id))
+            .or_else(|| dtnext_rules_core::character::char_profession(pkg, result["charId"].as_str()?));
+        if let Some(profession) = profession {
+            run_counter_add(state, &["recruitedProfessions", &profession], 1);
+        }
     }
 
     fn count(self,state:&mut PlayerState,ticket:&Value,upgrade:bool,cure:bool) {
@@ -151,17 +179,17 @@ fn record_commission_roster(state:&mut PlayerState,pkg:&Package,current:&Value,p
 }
 
 const PLAIN_RECRUIT:RecruitRules=RecruitRules{
-    wait_for_initial_group:false,allow_stash_assist:true,check_assist_rarity:false,monthly_troop:false,run_seed:None,
+    wait_for_initial_group:false,allow_stash_assist:true,check_assist_rarity:false,record_professions:false,monthly_troop:false,run_seed:None,
     forced_starting_ticket:None,qualified_temporary:None,artifice_rarities:None,operator_discount:None,
     challenge_upgrade_cost:None,refresh_progress:None,special:None,counter:RecruitCounter::None,prepare_direct:None,
     bind:None,recruited:None,roster:None,opening:None,troop_refresh:None,
 };
 pub(in crate::rlv2) const RECRUIT_1:RecruitRules=RecruitRules{
-    wait_for_initial_group:true,opening:Some(super::rogue_1_opening::recruit),..PLAIN_RECRUIT
+    wait_for_initial_group:true,record_professions:true,opening:Some(super::rogue_1_opening::recruit),..PLAIN_RECRUIT
 };
 pub(in crate::rlv2) const RECRUIT_2:RecruitRules=RecruitRules{
     special:Some(SpecialTicket {
-        id:"rogue_2_custom_ticket_purify",effect:TicketEffect::Cure,candidates:super::rogue_2_combat::purify_candidates,
+        effect:TicketEffect::Cure,candidates:super::rogue_2_combat::purify_candidates,
         prepare:prepare_cure,add_pending:true,
     }),
     counter:RecruitCounter::NewOperator,monthly_troop:true,recruited:Some(super::rogue_2_modes::recruit),
@@ -179,7 +207,7 @@ pub(in crate::rlv2) const RECRUIT_4:RecruitRules=RecruitRules{
 };
 pub(in crate::rlv2) const RECRUIT_5:RecruitRules=RecruitRules{
     allow_stash_assist:false,special:Some(SpecialTicket{
-        id:super::rogue_5_mechanics::BORROW_TICKET,effect:TicketEffect::Candle,
+        effect:TicketEffect::Candle,
         candidates:super::rogue_5_mechanics::candle_candidates,prepare:prepare_candle,add_pending:false,
     }),..PLAIN_RECRUIT
 };
@@ -455,7 +483,8 @@ fn recruit_char_inner(
     else {
         return Ok(RecruitOutcome::empty());
     };
-    let special=rules.special_ticket(ticket["id"].as_str());
+    let detail = common::theme_detail(pkg, ticket_theme(&current)?)?;
+    let special = rules.special_ticket(pkg, &detail, ticket["id"].as_str());
     let candle_only=special.is_some_and(|s|s.effect==TicketEffect::Candle);
     let cure_only=special.is_some_and(|s|s.effect==TicketEffect::Cure);
     let custom_only=special.is_some();
@@ -539,6 +568,9 @@ fn recruit_char_inner(
     }
     ticket["result"] = result.clone();
     rules.count(state,&ticket,upgrade,cure_only);
+    if !custom_only && !upgrade {
+        rules.record_profession(state, pkg, &result);
+    }
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;

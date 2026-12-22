@@ -444,7 +444,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
     if effects.enabled("hidden.enemies") {
         runes.prefab("level_hidden_group_enable", "extra_enemy", &[]);
     }
-    runes.entries.extend(wrath_runes(current));
+    runes.entries.extend(wrath_runes(pkg, current));
     runes.entries
 }
 
@@ -455,117 +455,143 @@ const OPERATORS: &[(&str, &str)] = &[(
 const ANIMATED: &[(&str, &str)] = &[("selector.tag", "animated")];
 const CANDLE_BUFF: &str = "rogue_5_character_in_candle_holder_common_buff";
 
-fn wrath_runes(current: &Value) -> Vec<Value> {
+fn active_wrath<'a>(pkg: &'a Package, current: &Value) -> Vec<(&'a str, bool, &'a str)> {
+    let mut seen = std::collections::BTreeSet::new();
+    current["module"]["wrath"]["wraths"].array_items()
+        .filter_map(|id| {
+            let row = difficulty_effects::module_row(pkg, THEME, "Wrath", "WrathData", id.as_str()?)?;
+            let group = row.nonempty_str("Group")?.strip_prefix("rogue_5_wrath_")?;
+            let text = row.nonempty_str("FunctionDesc")?;
+            seen.insert(group).then_some((group, row.bool("IsPacified") == Some(true), text))
+        }).collect()
+}
+
+fn wrath_professions(text: &str) -> Option<String> {
+    let names = text.strip_suffix("干员首次部署后立即受到便符附着")?;
+    let professions = names.split('、').map(|name| Some(match name {
+        "近卫" => "warrior",
+        "狙击" => "sniper",
+        "重装" => "tank",
+        "医疗" => "medic",
+        "辅助" => "support",
+        "术师" => "caster",
+        "特种" => "special",
+        "先锋" => "pioneer",
+        _ => return None,
+    })).collect::<Option<Vec<_>>>()?;
+    Some(professions.join("|"))
+}
+
+fn wrath_runes(pkg: &Package, current: &Value) -> Vec<Value> {
+    use difficulty_effects::decimal_after;
     let mut runes = Runes::new(THEME);
-    for id in current["module"]["wrath"]["wraths"].array_items()
-        .filter_map(|id| id.as_str()?.strip_prefix("rogue_5_wrath_"))
-    {
-        let (group, variant) = some_or!(id.split_once('_'), continue);
-        let level = match variant.as_bytes().first() {
-            Some(b'a') => 0,
-            Some(b'b') => 1,
-            Some(b'c') => 2,
-            _ => 3,
-        };
-        match group {
-            "1" if level < 3 => {
-                let professions = match variant {
-                    "a_1" => "special",
-                    "a_2" => "sniper",
-                    "a_3" => "support",
-                    "a_4" => "caster",
-                    "a_5" => "warrior",
-                    "a_6" => "pioneer",
-                    "b_1" => "warrior|support",
-                    "b_2" => "special|sniper",
-                    "b_3" => "caster|pioneer",
-                    "c_1" => "warrior|support|special",
-                    "c_2" => "pioneer|sniper|caster",
-                    _ => continue,
-                };
-                runes.targeted(
-                    "rogue_5_character_first_deploy_with_enemy",
-                    &[("cnt", 1.0)],
-                    &[
-                        ("selector.profession", professions),
-                        ("enemy_key", "enemy_2101_dyspll"),
-                    ],
-                );
-            }
-            "1" => runes.targeted("periodic_damage[enemy]", &[("damage", 1.0)], ANIMATED),
-            "2" if level < 3 => {
-                runes.emit("char_attribute_add", &[("cost", (level + 2) as f64)], OPERATORS);
-            }
-            "2" => {
-                runes.emit("char_attribute_add", &[("cost", -6.0)], OPERATORS);
-                runes.targeted("rogue_5_first_character_create_card_buff_to_deck",
-                    &[("value", 6.0)], OPERATORS);
-            }
-            "4" if level == 3 => {
-                runes.attr("level_life_point_add", &[("value", 1.0)]);
-            }
-            "5" if level < 3 => {
-                runes.targeted("rogue_5_character_deploy_lose_sp",
-                    &[("prob", 1.0), ("sp", [0.1, 0.2, 0.3][level])], OPERATORS);
-            }
-            "5" => {
-                runes.emit("char_skill_cost_mul", &[("scale", 0.95)], OPERATORS);
-            }
-            "6" if level < 3 => {
-                runes.targeted(
-                    "rogue_5_character_deploy_attribute_down",
-                    &[
-                        ("prob", [0.1, 0.1, 0.15][level]),
-                        ("max_hp", [-0.2, -0.3, -0.4][level]),
-                    ],
-                    OPERATORS,
-                );
-            }
-            "6" => runes.global(CANDLE_BUFF, &[("max_hp", 0.1)]),
-            "7" if level == 3 => runes.global(CANDLE_BUFF, &[("atk", 0.1)]),
-            "7" => runes.global("rogue_5_enemy_speg_weather", &[("damage_scale", [1.1, 1.15, 1.25][level])]),
-            "8" => {
-                let factor = [1.1, 1.2, 1.3, 0.95][level];
-                runes.targeted("enemy_atk_down", &[("atk", factor)], ANIMATED);
-                if level < 3 {
-                    runes.targeted("enemy_max_hp_down", &[("max_hp", factor)], ANIMATED);
+    for (group, pacified, desc) in active_wrath(pkg, current) {
+        let desc = desc.replace('％', "%");
+        let num = |before, unit| decimal_after(&desc, before, unit);
+        let pct = |before| num(before, "%").map(|value| value / 100.0);
+        match (group, pacified) {
+            ("1", false) => {
+                if let Some(professions) = wrath_professions(&desc) {
+                    runes.targeted("rogue_5_character_first_deploy_with_enemy", &[("cnt", 1.0)],
+                        &[("selector.profession", &professions), ("enemy_key", "enemy_2101_dyspll")]);
                 }
             }
-            "9" if level < 3 => {
-                runes.global(
-                    "rogue_5_character_random_add_stun",
-                    &[
-                        ("prob", [0.005, 0.01, 0.01][level]),
-                        ("duration", [0.5, 0.5, 1.0][level]),
-                    ],
-                );
+            ("1", true) => {
+                if let Some(damage) = num("所有【化物】敌人每秒受到", "点伤害") {
+                    runes.targeted("periodic_damage[enemy]", &[("damage", damage)], ANIMATED);
+                }
             }
-            "9" => runes.targeted("rogue_5_first_attack_with_stun", &[("duration", 1.0)], OPERATORS),
-            "10" => {
-                runes.global(
-                    "rogue_5_enemy_take_damage_random_sleep",
-                    &[("prob", 0.01), ("duration", 5.0)],
-                );
-                if level == 3 {
-                    for prefab in [
-                        "enemy_damage_scale[phy]",
-                        "enemy_damage_scale[mag]",
-                        "enemy_damage_scale[pure]",
-                    ] {
-                        runes.prefab("global_buff_stack_base_one", prefab, &[("damage_scale", 1.05)]);
+            ("2", first_only) => {
+                let marker = if first_only { "首位干员部署费用" } else { "干员部署费用" };
+                if let Some(cost) = num(marker, "") {
+                    runes.emit("char_attribute_add", &[("cost", cost)], OPERATORS);
+                    if first_only {
+                        runes.targeted("rogue_5_first_character_create_card_buff_to_deck",
+                            &[("value", -cost)], OPERATORS);
                     }
                 }
             }
-            "11" if level == 3 => {
-                runes.attr("level_init_cost_add", &[("value", 3.0)]);
-            }
-            "12" => {
-                let mut labels = vec![("key", "rogue_5_sp_recovery_with_tag")];
-                if level < 3 {
-                    labels.push(("selector.tag", "sui"));
+            ("4", true) => {
+                if let Some(hp) = num("每场战斗获得", "点临时目标生命值") {
+                    runes.attr("level_life_point_add", &[("value", hp)]);
                 }
-                runes.emit("global_buff_normal",
-                    &[("interval", [4.0, 3.0, 2.0, 3.0][level]), ("sp_value", 1.0)], &labels);
+            }
+            ("5", false) => {
+                if let Some(sp) = num("所有我方干员部署时，流失", "%最大技力值") {
+                    runes.targeted("rogue_5_character_deploy_lose_sp",
+                        &[("prob", 1.0), ("sp", sp / 100.0)], OPERATORS);
+                }
+            }
+            ("5", true) => {
+                if let Some(sp) = pct("所有我方干员技力消耗") {
+                    runes.emit("char_skill_cost_mul", &[("scale", 1.0 + sp)], OPERATORS);
+                }
+            }
+            ("6", false) => {
+                if let (Some(prob), Some(hp)) = (num("所有我方干员部署时，有", "%概率"), pct("最大生命值")) {
+                    runes.targeted("rogue_5_character_deploy_attribute_down",
+                        &[("prob", prob / 100.0), ("max_hp", hp)], OPERATORS);
+                }
+            }
+            ("6", true) => {
+                if let Some(hp) = pct("【伺烛客】生命值") {
+                    runes.global(CANDLE_BUFF, &[("max_hp", hp)]);
+                }
+            }
+            ("7", false) => {
+                if let Some(damage) = num("所有敌人对非秉烛状态干员造成", "%额外伤害") {
+                    runes.global("rogue_5_enemy_speg_weather", &[("damage_scale", 1.0 + damage / 100.0)]);
+                }
+            }
+            ("7", true) => {
+                if let Some(atk) = pct("【伺烛客】攻击力") {
+                    runes.global(CANDLE_BUFF, &[("atk", atk)]);
+                }
+            }
+            ("8", _) => {
+                let marker = if pacified { "【化物】敌人攻击力" } else { "【化物】敌人生命值、攻击力" };
+                if let Some(delta) = pct(marker) {
+                    let factor = 1.0 + delta;
+                    runes.targeted("enemy_atk_down", &[("atk", factor)], ANIMATED);
+                    if !pacified {
+                        runes.targeted("enemy_max_hp_down", &[("max_hp", factor)], ANIMATED);
+                    }
+                }
+            }
+            ("9", false) => {
+                if let (Some(prob), Some(duration)) = (num("所有我方单位造成伤害后有", "%概率晕眩"), num("%概率晕眩", "秒")) {
+                    runes.global("rogue_5_character_random_add_stun", &[("prob", prob / 100.0), ("duration", duration)]);
+                }
+            }
+            ("9", true) => {
+                if let Some(duration) = num("首次伤害时还会使敌方晕眩", "秒") {
+                    runes.targeted("rogue_5_first_attack_with_stun", &[("duration", duration)], OPERATORS);
+                }
+            }
+            ("10", _) => {
+                if let (Some(prob), Some(duration)) = (num("所有敌方受到伤害后有", "%概率【沉睡】"), num("【沉睡】", "秒")) {
+                    runes.global("rogue_5_enemy_take_damage_random_sleep", &[("prob", prob / 100.0), ("duration", duration)]);
+                }
+                if let Some(delta) = pct("所有敌方受到伤害+") {
+                    for prefab in ["enemy_damage_scale[phy]", "enemy_damage_scale[mag]", "enemy_damage_scale[pure]"] {
+                        runes.prefab("global_buff_stack_base_one", prefab, &[("damage_scale", 1.0 + delta)]);
+                    }
+                }
+            }
+            ("11", true) => {
+                if let Some(cost) = num("初始部署费用", "") {
+                    runes.attr("level_init_cost_add", &[("value", cost)]);
+                }
+            }
+            ("12", _) => {
+                let marker = if pacified { "所有干员每" } else { "所有岁阵营干员每" };
+                if let Some(interval) = num(marker, "秒回复一点技力") {
+                    let mut labels = vec![("key", "rogue_5_sp_recovery_with_tag")];
+                    if !pacified {
+                        labels.push(("selector.tag", "sui"));
+                    }
+                    runes.emit("global_buff_normal", &[("interval", interval), ("sp_value", 1.0)], &labels);
+                }
             }
             _ => {}
         }
@@ -573,28 +599,72 @@ fn wrath_runes(current: &Value) -> Vec<Value> {
     runes.entries
 }
 
-const GOURDS: [&str; 3] = ["trap_223_dynbox", "trap_224_dyrbox", "trap_225_dysbox"];
+/// Fires on accepted scene landings, not on preview, option selection or replay.
+pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
+    pkg: &Package, current: &mut Value, now: i64, sequence: i64,
+) {
+    let mut effects = buffs::BuffSet::default();
+    let phase = buffs::Phase::Map.name();
+    for (group, pacified, desc) in active_wrath(pkg, current) {
+        if group != "4" || pacified {
+            continue;
+        }
+        let desc = desc.replace('％', "%");
+        let Some(prob) = difficulty_effects::decimal_after(&desc, "每进入一个非战斗节点，有", "%概率")
+            .filter(|n| (0.0..=100.0).contains(n)) else { continue; };
+        let Some(cost) = difficulty_effects::number_after(&desc, "目标生命值", "")
+            .filter(|n| *n < 0) else { continue; };
+        let mut buff = RelicBuff::scalar("node_entry_resource_cost", "prob", prob / 100.0);
+        buff.entries.push(("hp".into(), Some(cost as f64), None));
+        if desc.contains("%概率希望、目标生命值") {
+            buff.entries.push(("hope".into(), Some(cost as f64), None));
+        }
+        effects.emit_once(phase, "rogue_5_wrath_4", 0, buff);
+    }
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("wrath|scene|{sequence}")));
+    for buff in effects.iter(phase, "node_entry_resource_cost") {
+        if !buff.num("prob").is_some_and(|prob| rng_chance(&mut rng, prob)) {
+            continue;
+        }
+        let player = &mut current["player"];
+        if let Some(before) = player.pointer("/property/hp/current").and_then(Value::as_i64).filter(|n| *n > 1) {
+            let hp = buff.num("hp").unwrap_or_default() as i64;
+            add_hp(player, "current", before.saturating_add(hp).max(1) - before);
+        }
+        // 失去的是当前希望，不降低希望上限，也不透支之后的招募。
+        if let Some(hope) = player.pointer_mut("/property/population").and_then(Value::as_object_mut) {
+            let max = hope.field_i64("max").unwrap_or_default();
+            let spent = hope.field_i64("cost").unwrap_or_default();
+            let loss = (-(buff.num("hope").unwrap_or_default() as i64)).min(max.saturating_sub(spent).max(0));
+            if loss > 0 {
+                hope.insert("cost".into(), json!(spent.saturating_add(loss)));
+            }
+        }
+    }
+}
+
 const MOVING_GOURD: &str = "enemy_2106_dyremy";
 const SCULPTURE: &str = "trap_222_rgdysm";
 
 pub(in crate::rlv2) fn record_battle_loot(
     facts: &mut super::super::rogue_5_mechanics::Rogue5BattleFacts,
+    traps: [Option<&str>; 3],
     actor: &str,
     event: &str,
     count: i64,
 ) -> bool {
-    if let Some(index) = GOURDS.iter().position(|id| *id == actor && *id == event) {
-        facts.gourd_kills[index] = count;
+    if let Some(index) = traps.iter().position(|id| *id == Some(actor) && actor == event) {
+        facts.gourd_kills[index] = facts.gourd_kills[index].max(count);
         return true;
     }
     let target = match (actor, event) {
-        (MOVING_GOURD, "trap_225_dysbox") => &mut facts.moving_gourd_kills,
+        (MOVING_GOURD, trap) if Some(trap) == traps[2] => &mut facts.moving_gourd_kills,
         (MOVING_GOURD, "rogue_thief_reach_exit") => &mut facts.gourd_escapes,
         (SCULPTURE, "rgdysm_get_coin") => &mut facts.sculpture_loot,
         (SCULPTURE, "rgdysm_still_alive") => &mut facts.sculptures_alive,
         _ => return false,
     };
-    *target = count;
+    *target = (*target).max(count);
     true
 }
 
@@ -623,6 +693,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
         .zip([2, 5, 10])
         .map(|(count, gold)| count * gold)
         .sum::<i64>();
+    let traps = pkg.rogue_detail(THEME).as_ref().map(super::super::battle::chest_traps).unwrap_or_default();
     for buff in relics
         .iter()
         .chain(&active)
@@ -630,7 +701,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
     {
         if let Some(index) = buff
             .text("id")
-            .and_then(|id| GOURDS.iter().position(|trap| *trap == id))
+            .and_then(|id| traps.iter().position(|trap| *trap == Some(id.as_str())))
         {
             gold += gourd_counts[index] * buff.num("count").unwrap_or(0.0) as i64;
         }

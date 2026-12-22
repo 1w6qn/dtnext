@@ -28,27 +28,6 @@ pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, c
     }
 }
 
-fn interview_character(pkg: &Package, id: &str) -> RuleResult<Value> {
-    let mut character = super::super::mercenary::character(pkg, id, 1)
-        .or_internal("萨米访谈对象养成数据缺失")?;
-    character["type"] = json!("MONTHLY");
-    character["potentialRank"] = json!(5);
-    character["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
-    character["upgradeLimited"] = json!(true);
-    character["upgradePhase"] = json!(0);
-    for skill in character["skills"].as_array_mut().into_iter().flatten() {
-        skill["specializeLevel"] = json!(3);
-    }
-    if let Some(module) = dtnext_rules_core::equipment::char_equips(pkg, id)
-        .into_iter()
-        .find(|equip| equip.show_phase == 2)
-    {
-        character["equip"][&module.id] = json!({"hide":0,"locked":0,"level":3});
-        character["currentEquip"] = json!(module.id);
-    }
-    Ok(character)
-}
-
 fn has_ending(outer: &Value) -> bool {
     outer["record"]["endingCnt"]["NORMAL"]
         .as_object()
@@ -149,17 +128,7 @@ fn initial_relics(mode: &str, id: &str) -> &'static [&'static str] {
         (INTERVIEW, "month_team_6") => &["138"],
         (INTERVIEW, "month_team_7") => &["230"],
         (INTERVIEW, "month_team_8") => &["144"],
-        (INVESTIGATION, "rogue_3_challenge_01") => &["033"],
-        (INVESTIGATION, "rogue_3_challenge_02") => &["139", "140"],
-        (INVESTIGATION, "rogue_3_challenge_03") => &["194", "196"],
-        (INVESTIGATION, "rogue_3_challenge_04") => &["202", "235"],
-        (INVESTIGATION, "rogue_3_challenge_05") => &["236", "201"],
         (INVESTIGATION, "rogue_3_challenge_07") => &["071", "074", "077"],
-        (INVESTIGATION, "rogue_3_challenge_08") => &["208", "232", "233"],
-        (INVESTIGATION, "rogue_3_challenge_09") => &["106", "204"],
-        (INVESTIGATION, "rogue_3_challenge_10") => &["093", "095"],
-        (INVESTIGATION, "rogue_3_challenge_11") => &["209", "210", "234"],
-        (INVESTIGATION, "rogue_3_challenge_13") => &["192", "207", "213"],
         _ => &[],
     }
 }
@@ -202,18 +171,23 @@ pub(in crate::rlv2) fn prepare_run(
         .to_owned();
     let mut events = Vec::new();
     let numbers = initial_relics(&mode, &id);
-    if !numbers.is_empty() {
+    let relics = if mode == INVESTIGATION && numbers.is_empty() {
+        super::super::opening::challenge_holdings(pkg, detail, THEME, &id)?.items
+    } else if !numbers.is_empty() {
         let archive = detail
             .table("ArchiveComp").and_then(|row| row.table("Relic")).or_internal("缺少萨米开局收藏品目录")?;
-        let relics = numbers
-            .iter()
+        numbers.iter()
             .map(|number| {
                 key_values(archive.list("Relic"))
                     .find(|(_, row)| row.str("OrderId") == Some(number))
-                    .map(|(id, _)| id)
+                    .map(|(id, _)| id.to_owned())
                     .ok_or_else(|| RuleError::internal(format!("收藏品目录缺少编号 {number}")))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    if !relics.is_empty() {
         events.push(pending_event(
             "GAME_INIT_MODE_RELIC",
             0,
@@ -221,10 +195,10 @@ pub(in crate::rlv2) fn prepare_run(
         ));
     }
     if mode == INTERVIEW {
-        let char_id = monthly::monthly_character(pkg, detail, THEME, &id, now).or_internal("缺少探索者档案访谈对象")?;
-        let character = interview_character(pkg, char_id)?;
+        let member = monthly::monthly_member(pkg, detail, THEME, &id, now).or_internal("缺少探索者档案访谈对象")?;
+        let character = monthly::build_character(pkg, THEME, member)?;
         events.push(pending_event("GAME_INIT_TEAM",0,json!({"initTeam":{
-            "team":id,"chars":[{"charId":char_id,"tmplId":null,"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
+            "team":id,"chars":[{"charId":member.id,"tmplId":character["currentTmpl"],"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
         }})));
         ext_set(state, INTERVIEW_CHAR, character)?;
     }

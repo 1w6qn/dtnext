@@ -7,7 +7,9 @@ pub(super) const RULES: ExplorationRules = ExplorationRules {
     },
     map: &map::TRAVEL_COLUMNS,
     movement: MovementRules {
-        duel_is_battle: false, check_move, commit_move, debit_key, reroll: Some(reroll), ..MovementRules::BASE
+        duel_is_battle: false, check_move, commit_move, debit_key,
+        vertical_key_surcharge: |pkg, run| difficulty_effects::current(pkg, run).count("route.verticalCost"),
+        reroll: Some(reroll), ..MovementRules::BASE
     },
     node: NodeRules { enter, custom_event, scene: scene_id, filter_scene, after_save, ..NodeRules::BASE },
     portal: PortalRules { hidden_destination, after_hidden, ..PortalRules::BASE },
@@ -102,14 +104,7 @@ fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) ->
         2 => format!("ro4_e_{zone}_"),
         _ => return None,
     };
-    let mut pool = Vec::new();
-    let stages = detail.list("Stages")?;
-    for i in 0..stages.len() {
-        let stage = some_or!(stages.table(i).and_then(|row| row.str("Key")), continue);
-        if stage.starts_with(&prefix) {
-            pool.push(stage.to_string());
-        }
-    }
+    let pool = map::stage_pool(detail, &prefix);
     if pool.is_empty() {
         None
     } else {

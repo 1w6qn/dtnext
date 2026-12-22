@@ -79,13 +79,22 @@ pub(crate) fn generate_rogue_2_run_zone(detail: &Record<'_>, zone: i64, seed: u6
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|zone|rogue_2|{zone}"));
-    let bonus_columns = if variations.iter().any(|id| id == "rogue_2_variation_1") { 2 } else { 0 };
+    let mut changed_width = variations.iter().filter_map(|id| {
+        let description = detail.dict_record("VariationData", id)?.str("FunctionDesc")?;
+        let (width, _) = description.strip_prefix("本层+")?.split_once("节点长度")?;
+        width.parse::<u16>().ok().map(usize::from)
+    });
+    // This wording defines an extra column count, not a new topology or a roll weight.
+    let bonus_columns = changed_width.next().filter(|_| changed_width.next().is_none()).unwrap_or(0);
     let mut grid = grid_rogue_2_zone(detail, zone, seed, rules, bonus_columns);
     grid.variation = variations;
     grid.into_zone()
 }
 
 pub(crate) fn generate_rogue_2_hidden_zone(detail: &Record<'_>, seed: u64) -> Option<Value> {
+    if !registered_portal(detail, "zone_7") {
+        return None;
+    }
     let mut grid = Grid::new(seed, 7, vec![2, 2, 2, 1]);
     for y in 0..2 {
         grid.set_type(0, y, WISH);

@@ -168,16 +168,21 @@ impl LandingPlan {
     ) -> RuleResult<LandingCost> {
         let profile = policy::require(theme)?;
         let rules = &profile.movement;
-        let key_edge = match &self.route {
+        let (key_edge, vertical_key) = match &self.route {
             Route::Column { from, entry_x } if !self.sky => {
                 let nodes = current["map"]["zones"][&self.zone_key]["nodes"].as_object()
                     .or_bad_request("当前层地图不存在")?;
-                check_reachable(nodes, from, self.x, self.y, *entry_x, (rules.vertical)(pkg, current))?
+                let locked = check_reachable(nodes, from, self.x, self.y, *entry_x, (rules.vertical)(pkg, current))?;
+                let same_column = NodeCoord::parse(from).is_some_and(|origin| origin.x == self.x);
+                (locked, locked && same_column)
             }
-            _ => false,
+            _ => (false, false),
         };
         (rules.check_move)(current)?;
-        let key_spend = if key_edge { spend_route_key(pkg, theme, detail, current)? } else { None };
+        let key_spend = if key_edge {
+            let surcharge = if vertical_key { (rules.vertical_key_surcharge)(pkg, current) } else { 0 };
+            spend_route_key(state, pkg, theme, detail, current, surcharge)?
+        } else { None };
         let module_before_visit = (self.intent == LandingIntent::Battle)
             .then(|| current.get("module").cloned()).flatten();
         (rules.commit_move)(
@@ -232,10 +237,13 @@ impl LandingPlan {
         Ok(())
     }
 
-    pub(in crate::rlv2) fn reveal(&self, state: &mut PlayerState, map: &mut Value) -> RuleResult {
-        let columns = [self.x, self.x.saturating_add(1)];
-        let len = if self.intent == LandingIntent::Battle { 2 } else { 1 };
-        recompute_fog(state, &self.zone_key, map, &columns[..len], Some(&NodeCoord::new(self.x,self.y).position())).map(|_| ())
+    pub(in crate::rlv2) fn reveal(
+        &self, state: &mut PlayerState, pkg: &Package, theme: &str, raw_vision: i64, map: &mut Value,
+    ) -> RuleResult {
+        let minimum = if self.intent == LandingIntent::Battle { 2 } else { 1 };
+        let span = vision_distance(pkg, theme, raw_vision).map_or(minimum, |distance| distance.max(minimum));
+        let columns = sight_columns(map, &self.zone_key, self.x, span);
+        recompute_fog(state, &self.zone_key, map, &columns, Some(&NodeCoord::new(self.x,self.y).position())).map(|_| ())
     }
 
     pub(in crate::rlv2) fn install_cursor(&self, player: &mut Value) {

@@ -3,12 +3,14 @@
 
 use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
-use super::content::stage_pool;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
 
 mod listed;
 mod graph;
+mod stages;
+pub(super) use stages::stage_pool;
+pub(super) use stages::bind_boss_variants;
 pub(super) use graph::{NodeCoord, ZoneGraph};
 mod bosses;
 pub(super) use bosses::linked_ending;
@@ -35,6 +37,14 @@ pub(crate) fn validate_catalog() -> RuleResult {
     listed::validate()?;
     rogue_3_investigation::validate_catalog()?;
     rogue_6::validate_catalog()
+}
+
+/// The selected package must register the destination for a new portal map.
+/// Some native special zones (e.g. the sky's link branch) are not portals in this list.
+pub(in crate::rlv2) fn registered_portal(detail: &Record<'_>, zone: &str) -> bool {
+    detail.dict_record("Zones", zone).is_some()
+        && detail.table("GameConst").and_then(|row| row.list("PortalZones"))
+            .is_some_and(|portals| (0..portals.len()).any(|index| portals.str(index) == Some(zone)))
 }
 
 fn missing_layout(theme: &str, floor: i64, kind: &str) -> RuleError {

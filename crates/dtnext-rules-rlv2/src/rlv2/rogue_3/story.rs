@@ -534,6 +534,7 @@ pub(in crate::rlv2) fn choice_stage(choice: &str) -> Option<&'static str> {
 
 pub(in crate::rlv2) fn expedition_choice(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     mut current: Value,
     choice: Option<&str>,
@@ -569,7 +570,8 @@ pub(in crate::rlv2) fn expedition_choice(
                 event["index"].as_str() == origin.as_deref()
                     && event["content"]["scene"]["id"].as_str() == Some("scene_ro3_scout_enter")
             }).or_bad_request("缺少先行一步场景")?;
-        scene["content"]["scene"] = super::super::choice::pinned_scene_content(
+        scene["content"]["scene"] = super::super::choice::pinned_scene_content_native(
+            pkg,
             detail,
             &current,
             &current["player"],
@@ -663,7 +665,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(state: &mut PlayerState, pkg: &
     current["troop"]["expedition"] = json!([]);
     current["troop"]["hasExpeditionReturn"] = json!(false);
     current["troop"]["expeditionReturn"] = Value::Null;
-    exploration::refresh_cursor_fog(state, &mut current)?;
+    exploration::refresh_cursor_fog(state, pkg, &mut current)?;
     for section in ["player", "troop", "module", "map"] {
         state.set_value(&["rlv2", "current", section], current[section].take())?;
     }

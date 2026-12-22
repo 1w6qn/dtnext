@@ -33,6 +33,9 @@ fn binding(key: &str) -> EffectContract<'_> {
         "chaos.imperfect" | "dog.exit" | "failure.support" | "failure.supportStop" => {
             (Settlement, key, "value")
         }
+        "route.verticalCost" => (Map, "vertical_route_cost", "delta"),
+        "necrosis.received" => (Battle, "char_take_necrosis", "percent"),
+        "era.enemy.resist" => (Battle, "era_enemy_damage_resistance", "percent"),
         "copper.redrawSurcharge" => (Copper, key, "value"),
         "shop.ticketSurcharge" => (Shop, key, "value"),
         "mutation.combined" => (Mutation, key, "value"),
@@ -184,6 +187,22 @@ pub(super) fn number_after(text: &str, before: &str, after: &str) -> Option<i64>
         return None;
     }
     start[..start.len() - digits.len() + count].parse().ok()
+}
+
+/// Read a decimal from an exact native rule fragment. A complete qualifier,
+/// including the unit, keeps unrelated numbers in the same sentence out.
+pub(super) fn decimal_after(text: &str, before: &str, unit: &str) -> Option<f64> {
+    let rest = text.split_once(before)?.1.trim_start();
+    let digits = rest.strip_prefix(['+', '-']).unwrap_or(rest);
+    let count = digits.bytes().take_while(|byte| byte.is_ascii_digit() || *byte == b'.').count();
+    if count == 0 || !digits[count..].starts_with(unit) { return None; }
+    rest[..rest.len() - digits.len() + count].parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+pub(super) fn module_row<'a>(
+    pkg: &'a Package, theme: &str, module: &str, table: &str, id: &str,
+) -> Option<Record<'a>> {
+    pkg.rogue_module(theme)?.table(module)?.dict_record(table,id)
 }
 
 struct Index(BTreeMap<String, BTreeMap<(i64, i64), Arc<Effects>>>);
@@ -506,6 +525,9 @@ fn interpret(pkg: &Package, theme: &str, t: &str, detail: &Record<'_>, e: &mut E
         "rogue_4" => {
             for (key, before, after) in [
                 ("spike.hp", "<年代之刺>与<饮泣之刺>的最大生命值", "%"),
+                ("route.verticalCost", "开通纵向通路消耗的构想", ""),
+                ("necrosis.received", "我方单位受到的凋亡损伤提升", "%"),
+                ("era.enemy.resist", "处于年代印痕中的敌人受到的物理与法术伤害降低", "%"),
                 ("elite.hp", "精英及领袖敌人的生命值", "%"),
                 ("elite.atk", "精英及领袖敌人的攻击力", "%"),
                 (

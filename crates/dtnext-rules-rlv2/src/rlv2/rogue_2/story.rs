@@ -86,6 +86,7 @@ pub(in crate::rlv2) fn choice_available(current: &Value, player: &Value, choice:
 }
 
 pub(in crate::rlv2) fn choice_cost(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
     player: &mut Value,
@@ -105,7 +106,13 @@ pub(in crate::rlv2) fn choice_cost(
         }
         "choice_ro2_bossb2_6" => {}
         "choice_ro2_teleport_1" => {
-            consumable_add(current, "rogue_2_key", -1);
+            let key = "rogue_2_key";
+            let before = current["inventory"]["consumable"][key].i64_or_zero().max(0);
+            consumable_add(current, key, -1);
+            if current["game"]["theme"] == THEME && current["game"]["mode"] == "NORMAL" {
+                let paid = before.saturating_sub(current["inventory"]["consumable"][key].i64_or_zero().max(0));
+                super::super::monthly::note_item_use(state, "KEY_POINT", paid);
+            }
             super::super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", 1);
         }
         _ => return false,
@@ -293,13 +300,19 @@ pub(in crate::rlv2) fn relic_ending_preview(current: &Value, player: &mut Value,
     }
 }
 
-pub(in crate::rlv2) fn knight_lost(report: &Value) -> bool {
+pub(in crate::rlv2) fn knight_lost(pkg: &Package, report: &Value) -> bool {
+    let Some(name) = pkg.rogue_detail(THEME).and_then(|detail| detail.dict_record("Items", KNIGHT))
+        .and_then(|item| item.nonempty_str("Usage"))
+        .and_then(|usage| usage.split_once("获得后【")?.1.split_once("】出现在战场").map(|(name, _)| name))
+    else { return false; };
     report["battleData"]["stats"]["charStats"].array_items()
         .any(|row| {
-            row["Key"]["charId"].as_str() == Some("trap_079_allydonq")
-                && (row["Key"]["counterType"].as_str() == Some("DEAD")
-                    || row["Key"]["counterType"].as_i64() == Some(1))
+            let key = &row["Key"];
+            (key["counterType"].as_str() == Some("DEAD") || key["counterType"].as_i64() == Some(1))
                 && row["Value"].as_i64().is_some_and(|count| count > 0)
+                && key["charId"].as_str()
+                    .and_then(|id| pkg.record("character_table", "Characters", id))
+                    .and_then(|unit| unit.nonempty_str("Name")) == Some(name)
         })
 }
 

@@ -160,8 +160,8 @@ pub(in crate::rlv2) fn check_entry(
             let outer = state.get(OUTER).unwrap_or(Value::Null);
             RuleError::reject_if(!practitioner_unlocked(state, &outer), "请先完成一次常规行动")?;
             let id = args.predefined_id.as_deref().unwrap_or_default();
-            let char_id = monthly::practitioner(pkg, detail, id, now).or_bad_request("该实践者列表未开放")?;
-            monthly::build_character(pkg, char_id).map(Some)
+            let member = monthly::monthly_member(pkg, detail, THEME, id, now).or_bad_request("该实践者列表未开放")?;
+            monthly::build_character(pkg, THEME, member).map(Some)
         }
         _ => Err(RuleError::bad_request("黑流树海不支持此行动模式和保密等级")),
     }
@@ -269,7 +269,7 @@ pub(in crate::rlv2) fn prepare(
     events.mode_relics(&mode_relics);
     if let Some(character) = practitioner {
         events.push("GAME_INIT_TEAM", "initTeam", json!({
-            "chars":[{"charId":character["charId"],"tmplId":null,
+            "chars":[{"charId":character["charId"],"tmplId":character["currentTmpl"],
                 "uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}],
             "team":game["predefined"],
         }));

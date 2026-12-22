@@ -177,10 +177,7 @@ pub(in crate::rlv2) const ROGUE_4: OpeningRecipe = OpeningRecipe {
 
 pub(in crate::rlv2) const ROGUE_5: OpeningRecipe = OpeningRecipe {
     band: &band::ROGUE_5,
-    check: |state, pkg, detail, args, mode, now| {
-        rogue_5_progress::check_entry(state, pkg, detail, args, mode, now)?;
-        Ok(None)
-    },
+    check: rogue_5_progress::check_entry,
     outer: Some(|state, e| {
         if e.mode == Mode::Normal {
             monthly::initialise_theme_missions(state, e.pkg, e.theme(), e.now)?;

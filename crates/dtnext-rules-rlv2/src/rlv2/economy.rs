@@ -5,6 +5,33 @@ pub(in crate::rlv2) mod policy;
 use super::battle_reward::gain_rogue_3_totem;
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) enum NativeResource {
+    Gold,
+    Hp,
+    Shield,
+    Hope,
+    Divination,
+    ShopRefresh,
+}
+
+impl NativeResource {
+    pub(in crate::rlv2) fn id<'a>(self, detail: &Record<'a>) -> Option<&'a str> {
+        detail.table("GameConst")?.nonempty_str(match self {
+            Self::Gold => "GoldItemId",
+            Self::Hp => "HpItemId",
+            Self::Shield => "ShieldItemId",
+            Self::Hope => "PopulationItemId",
+            Self::Divination => "DivinationKitItemId",
+            Self::ShopRefresh => "ShopRefreshCostId",
+        })
+    }
+
+    pub(in crate::rlv2) fn require<'a>(self, detail: &Record<'a>) -> RuleResult<&'a str> {
+        self.id(detail).or_bad_request("原包缺少当前主题资源编号；未执行交易")
+    }
+}
+
 /// The server prices native inventory, not a display label or a client-supplied amount.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum SpendKind {
@@ -409,6 +436,17 @@ fn grant_reward_item(
         "SHIELD" => add_property_i64(player, "shield", count),
         "RELIC" | "LEGACY" => {
             let id = actual.unwrap_or(id);
+            let id = if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5") {
+                match content::resolve_relic_family(pkg, current, id) {
+                    Some(_) if count <= 0 || content::has_relic_family(pkg, current, id) => {
+                        return Ok(pushes);
+                    }
+                    Some(effective) => effective,
+                    None => id,
+                }
+            } else {
+                id
+            };
             if theme == "rogue_3" && count > 0 && player["state"].as_str() != Some("INIT") {
                 run_counter_add(state, &["samiRelics"], count);
             }
@@ -425,7 +463,7 @@ fn grant_reward_item(
                         state, pkg, detail, current, player, id, now,
                     )?);
                 }
-                if theme == "rogue_5" && count > 0 && relic_buffs(pkg, theme, id)
+                if theme == "rogue_5" && count > 0 && content::run_relic_buffs(pkg, current, theme, id)
                     .is_some_and(|buffs| buffs.iter().any(|buff| buff.key == "wrath_pacify"))
                 {
                     super::rogue_5_copper::pacify(state, pkg, current)?;
@@ -434,7 +472,7 @@ fn grant_reward_item(
                     if id == super::rogue_5_mechanics::SHUTTLE {
                         super::portal::reveal_current_shops(state, pkg, current, player, now)?;
                     }
-                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
                         if buff.key != "immediate_reward" || buff.text("zone_type").is_some() {
                             continue;
                         }
@@ -457,7 +495,7 @@ fn grant_reward_item(
                     if rogue_1_exploring {
                         run_counter_add(state, &["gainedRelics"], 1);
                     }
-                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
                         if buff.key != "immediate_reward" {
                             continue;
                         }
@@ -472,7 +510,7 @@ fn grant_reward_item(
                     }
                 }
                 if theme == "rogue_2" && count > 0 {
-                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
                         let amount = buff.num("count").unwrap_or(0.0) as i64;
                         match buff.key.as_str() {
                             "immediate_reward" | "immediate_cost" => {
@@ -487,8 +525,8 @@ fn grant_reward_item(
                                 detail, current, now, id, amount.max(0) as usize,
                             ),
                             "upgrade_dice" => super::rogue_2_combat::upgrade_dice(pkg, current),
-                            "count_a_to_b" if buff.text("id_a").as_deref() == Some("rogue_2_hp")
-                                && buff.text("id_b").as_deref() == Some("rogue_2_shield") =>
+                            "count_a_to_b" if NativeResource::Hp.id(detail).is_some_and(|id| buff.label_value("id_a") == Some(id))
+                                && NativeResource::Shield.id(detail).is_some_and(|id| buff.label_value("id_b") == Some(id)) =>
                             {
                                 let hp = player["property"]["hp"]["current"].i64_or_zero();
                                 let converted = hp.saturating_sub(1).max(0);
@@ -501,7 +539,7 @@ fn grant_reward_item(
                     pushes.extend(super::rogue_2_story::relic_ending_preview(current, player, id));
                 }
                 if theme == "rogue_3" && count > 0 {
-                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
                         let sign = match buff.key.as_str() {
                             "immediate_reward" => 1,
                             "immediate_cost" => -1,
@@ -558,6 +596,9 @@ fn grant_reward_item(
                 let quote=locked_chest_quote(detail,theme)?;
                 quote.pay_parts(player,current)?;
                 let count=quote.costs.values().copied().next().expect("chest quote contains one key cost");
+                if theme == "rogue_2" && current["game"]["mode"] == "NORMAL" {
+                    super::monthly::note_item_use(state, "KEY_POINT", count);
+                }
                 super::rogue_2_modes::progress(pkg,current,player,"ITEM_COST","KEY_POINT",count);
                 if theme=="rogue_2" && roguelike_item_type(pkg,detail,relic_id).as_deref()==Some("RELIC") {
                     pushes.extend(grant.give(state,player,current,relic_id,1)?);
@@ -566,14 +607,23 @@ fn grant_reward_item(
                 }
             }
         }
-        "CUSTOM_TICKET" if theme == "rogue_2" && id == "rogue_2_custom_ticket_purify" => {
-            if count > 0 && !super::rogue_2_combat::purify_candidates(current).is_empty() {
-                gain_recruit_ticket(state, pkg, player, current, id, now)?;
+        "CUSTOM_TICKET" => {
+            use super::recruit::TicketEffect;
+            match super::recruit::custom_ticket_effect(pkg, detail, id) {
+                Some(TicketEffect::Cure) => {
+                    if count > 0 && !super::rogue_2_combat::purify_candidates(current).is_empty() {
+                        gain_recruit_ticket(state, pkg, player, current, id, now)?;
+                    }
+                }
+                Some(TicketEffect::Candle) => {
+                    for _ in 0..count {
+                        gain_recruit_ticket(state, pkg, player, current, id, now)?;
+                    }
+                }
+                None => return Err(RuleError::bad_request("当前原包缺少该特殊招募券的可用类型")),
             }
         }
-        "RECRUIT_TICKET" | "UPGRADE_TICKET" | "CUSTOM_TICKET"
-            if kind != "CUSTOM_TICKET" || id.ends_with("_candle") =>
-        {
+        "RECRUIT_TICKET" | "UPGRADE_TICKET" => {
             for _ in 0..count {
                 gain_recruit_ticket(state, pkg, player, current, id, now)?;
             }
@@ -659,7 +709,7 @@ fn grant_reward_item(
         "WRATH" if theme == "rogue_5" && count > 0 => {
             super::rogue_5_copper::gain_wrath(state, pkg, current, id)?;
         }
-        "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
+        "KEY_POINT" | "ACTIVE_TOOL" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
         | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT" | "EXPLORE_TOOL"
         | "MAX_WEIGHT" => {
             consumable_add(current, id, count);

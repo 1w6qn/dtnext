@@ -136,6 +136,9 @@ impl Predefined<'_> {
         let detail = some_or!(pkg.rogue_detail(theme), return Ok(None));
         let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
         let start = current["game"]["start"].as_i64().unwrap_or(now);
+        if monthly::month_available(pkg, theme, &row, start) {
+            monthly::project_chat(state, pkg, theme, &detail, &row, current, outer);
+        }
         let floor = || current["map"]["zones"].object_values()
             .filter_map(|zone| zone["id"].as_str()?.strip_prefix("zone_")?.parse::<i64>().ok())
             .max().unwrap_or(0);
@@ -161,10 +164,6 @@ impl Predefined<'_> {
         } else {
             let target = row.str("ZoneId").and_then(|id| id.strip_prefix("zone_")?.parse::<i64>().ok()).unwrap_or(3);
             let reached = if theme == "rogue_1" { current["player"]["cursor"]["zone"].i64_or_zero() } else { floor() };
-            if let Some(chat) = row.nonempty_str("ChatId").filter(|_| reached > 0) {
-                let previous = outer["collect"]["chat"][chat].i64_or_zero();
-                outer["collect"]["chat"][chat] = json!(previous.max(reached));
-            }
             if theme == "rogue_2" {
                 rogue_2_modes::sync_outer(pkg, outer, now);
             }
@@ -187,12 +186,6 @@ impl Predefined<'_> {
             if active {
                 let limit = if theme == "rogue_1" { sample_cap(pkg, theme, now).unwrap_or(i64::MAX) } else { cap };
                 to = points.saturating_add(row.i64_or_zero("TokenRewardNum")).min(limit).max(points);
-            }
-        }
-        if theme == "rogue_3" {
-            if let Some(chat) = row.str("ChatId") {
-                let previous = outer["collect"]["chat"][chat].i64_or_zero();
-                outer["collect"]["chat"][chat] = json!(previous.max(floor()));
             }
         }
         let process = if theme == "rogue_6" { json!([progress]) } else { json!([progress, target]) };

@@ -13,7 +13,20 @@ mod battle;
 pub(in crate::rlv2) use battle::{after_battle, battle_facts, battle_runes, extra_battle_reward};
 
 const THEME: &str = "rogue_6";
-pub(in crate::rlv2) const BEACON: &str = "rogue_6_relic_final_3";
+fn expedition_ending_relic_from<'a>(detail: &Record<'a>) -> Option<&'a str> {
+    let id = detail.table("GameConst")?.nonempty_str("ExpedEndingRelic")?;
+    detail.dict_record("Items", id)?;
+    detail.dict_record("Relics", id)?;
+    Some(id)
+}
+
+pub(in crate::rlv2) fn expedition_ending_relic(pkg: &Package) -> Option<&str> {
+    expedition_ending_relic_from(&pkg.rogue_detail(THEME)?)
+}
+
+pub(in crate::rlv2) fn has_expedition_ending_relic(pkg: &Package, current: &Value) -> bool {
+    expedition_ending_relic(pkg).is_some_and(|id| content::has_relic_family(pkg, current, id))
+}
 pub(in crate::rlv2) const PILGRIMAGE: &str = "rogue_6_relic_final_7";
 pub(in crate::rlv2) const PACT: &str = "rogue_6_relic_final_8";
 pub(in crate::rlv2) const OMEN: &str = "rogue_6_relic_final_9";
@@ -78,7 +91,7 @@ pub(in crate::rlv2) fn show_choice(
             matches!(
                 current["player"]["cursor"]["zone"].as_i64(),
                 Some(1001..=1003)
-            ) && !has_relic(current, BEACON)
+            ) && expedition_ending_relic_from(detail).is_some_and(|id| !has_relic(current, id))
                 && base_routes_unlocked(state, current)
         }
         "choice_ro6_end2_5" => has_relic(current, PACT),
@@ -171,11 +184,11 @@ fn configure_wish(scene: &mut Value) {
     }
 }
 
-pub(crate) fn stage_ending(stage: &str, zone: i64, current: &Value) -> Option<&'static str> {
+pub(crate) fn stage_ending(pkg: &Package, stage: &str, zone: i64, current: &Value) -> Option<&'static str> {
     match (zone, stage) {
-        (1004, "ro6_b_4" | "ro6_b_4_b") if !continues(current) => Some("ro6_ending_1"),
-        (1004, "ro6_b_5" | "ro6_b_5_b") if !continues(current) => Some("ro6_ending_2"),
-        (1005, "ro6_b_6") if has_relic(current, BEACON) && !has_relic(current, PACT) => {
+        (1004, "ro6_b_4" | "ro6_b_4_b") if !continues(pkg, current) => Some("ro6_ending_1"),
+        (1004, "ro6_b_5" | "ro6_b_5_b") if !continues(pkg, current) => Some("ro6_ending_2"),
+        (1005, "ro6_b_6") if has_expedition_ending_relic(pkg, current) && !has_relic(current, PACT) => {
             Some("ro6_ending_3")
         }
         (1005, "ro6_b_7" | "ro6_b_7_b") if has_relic(current, PACT) => Some("ro6_ending_4"),
@@ -183,8 +196,8 @@ pub(crate) fn stage_ending(stage: &str, zone: i64, current: &Value) -> Option<&'
     }
 }
 
-pub(in crate::rlv2) fn continues(current: &Value) -> bool {
-    has_relic(current, BEACON) || has_relic(current, PACT)
+fn continues(pkg: &Package, current: &Value) -> bool {
+    has_expedition_ending_relic(pkg, current) || has_relic(current, PACT)
 }
 
 pub(in crate::rlv2) fn notify_ending(player: &mut Value, ending: &str) -> Option<Value> {
@@ -283,6 +296,7 @@ pub(in crate::rlv2) fn stage_scene(
 
 pub(in crate::rlv2) fn prepare_clues(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     nodes: &mut Map<String, Value>,
     floor: i64,
@@ -315,7 +329,7 @@ pub(in crate::rlv2) fn prepare_clues(
             pushes.push(push::buoy_appeared(marker));
         }
     }
-    if (3..=5).contains(&floor) && has_relic(current, BEACON) {
+    if (3..=5).contains(&floor) && has_expedition_ending_relic(pkg, current) {
         for (kind, relic, marker, stage) in [
             (INCIDENT, "rogue_6_relic_final_4", "rogue_6_bubble_05", None),
             (
@@ -495,7 +509,7 @@ pub(in crate::rlv2) fn resolve(
     } else {
         match choice {
             "choice_ro6_end2_1" | "choice_ro6_end2_4" | "choice_ro6_end2_7"
-                if !continues(current) =>
+                if !continues(pkg, current) =>
             {
                 out.pushes.extend(notify_ending(player, "ro6_ending_2"));
             }
