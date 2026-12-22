@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SKY_UNLOCK: i64 = 1;
 const SKY_CLOSE: i64 = 3;
-const AP_ITEM: &str = "rogue_5_sky_ap";
 const ENTRY: &[&str] = &["rlv2", "run", "sky", "entry"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -732,16 +731,19 @@ pub(in crate::rlv2) fn enter(
     let module = pkg.rogue_module("rogue_5")
         .and_then(|record| record.table("Sky")).or_internal("岁兽残识模块数据缺失")?;
     let constants = module.table("ModuleConsts");
-    let ap_item = constants.and_then(|record| record.str("SkyApItemId")).unwrap_or(AP_ITEM);
+    let ap_item = constants.and_then(|record| record.str("SkyApItemId"))
+        .filter(|id| !id.is_empty()).or_bad_request("原包缺少岁兽残识行动点物品")?;
     let mut rng = SeededRng::new(seed(now, "rogue_5", &format!("sky|{choice}|{zone_id}|{zone_key}")));
     let meta_path = ["rlv2", "run", "sky", "maps", &key];
     let (mut sky_zone, meta) = match (
         current.pointer(&zone_path(zone_key)).cloned(),
         zone_meta(state, zone_key),
     ) {
-        (Some(zone), Some(meta)) => (zone, meta),
-        _ => {
-            let columns = constants.and_then(|record| record.i64("SkyMaxColumns")).unwrap_or(7);
+        (Some(zone), Some(meta)) if current["map"]["zones"].get(&key).is_some() => (zone, meta),
+        (None, None) if current["map"]["zones"].get(&key).is_none() => {
+            super::super::map::custom_floor_config(state, pkg, "rogue_5", return_zone, "岁兽残识地图")?;
+            let columns = constants.and_then(|record| record.i64("SkyMaxColumns")).filter(|n| *n > 0)
+                .or_bad_request("原包缺少岁兽残识列数")?;
             let subtypes = sky_subtypes(pkg, &module);
             let challenge = current["game"]["predefined"].str_or_empty();
             let (zone, map, meta) = make_zones(zone_id, zone_key, layout, columns, challenge, detail, &subtypes, &mut rng)?;
@@ -749,6 +751,7 @@ pub(in crate::rlv2) fn enter(
             crate::ext::ext_set(state, &meta_path, meta.clone())?;
             (zone, meta)
         }
+        _ => return Err(RuleError::bad_request("已有岁兽残识地图、模块或入场记录不完整，未重建")),
     };
     let origin = meta["origin"].as_i64().or_internal("岁兽残识起点缺失")?;
     let revealed_before = current.pointer(&zone_path(zone_key)).map_or(0, revealed);

@@ -537,6 +537,7 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.package.as_deref(),
             &mut opened_release,
             custom_content_path.as_deref(),
+            cfg.custom_gameplay_inputs && cfg.rlv2_map_path.is_some(),
         )?,
     };
     let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));

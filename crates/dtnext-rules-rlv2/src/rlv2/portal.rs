@@ -6,7 +6,7 @@ pub(super) mod sky_battle;
 use dtnext_rules_core::prelude::*;
 use super::*;
 
-pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, leave as leave_hidden};
+pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, require_caerula_layout, leave as leave_hidden};
 pub(super) use sky::{
     battle_rewards as sky_battle_rewards, change_ap as change_sky_ap,
     choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,
@@ -74,7 +74,7 @@ pub use grid::{
 pub(super) use grid::{
     complete_domain_node, enter as enter_grid, finish_duel_node, initialize_zone_dynamics,
     is_portal as in_grid_portal, is_wandering_resident, leave_if_exhausted as grid_leave_if_exhausted,
-    portal_family_available, resolve_scene_node, resolve_target as grid_entry_target,
+    portal_family_available, require_new_portal_layout, resolve_scene_node, resolve_target as grid_entry_target,
     settle_resident_victory, variation as utopia_variation,
 };
 

@@ -337,16 +337,13 @@ pub(in crate::rlv2) fn enter_floor(
 ) -> RuleResult<Value> {
     let difficulty = DifficultyEffects::for_run(pkg, current);
     let route = route(current);
-    let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
-        .as_ref()
-        .map(|v| crate::rlv2::map::RunMapConfig::from_snapshot(THEME, v))
-        .transpose()?;
+    let config = super::super::map::custom_floor_config(state, pkg, THEME, floor, "常规地图")?;
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
     let mut layout = generate_rogue6_floor(
         pkg,
         floor,
         map_seed,
-        config.as_ref(),
+        Some(&config),
         Rogue6FloorOptions {
             mode_grade: difficulty.map_grade(),
             route,

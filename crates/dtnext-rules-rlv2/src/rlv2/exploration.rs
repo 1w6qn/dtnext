@@ -3,6 +3,10 @@ use super::*;
 
 /// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
 pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
+    state.try_update(|candidate| finish_event_inner(candidate, pkg, now))
+}
+
+fn finish_event_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
     let theme = common::require_playable_theme(state, pkg)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::finish_event(state, pkg, now);
@@ -58,15 +62,30 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
     let mode_grade = current["game"]["modeGrade"].i64_or_zero();
     let map_seed = seed(now, &theme, &mode_grade.to_string());
-    let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
+    let retained = saved_floor_cursor(&current, &player, 1, false)?;
+    if let Some(cursor) = retained.as_ref().filter(|cursor| cursor["position"].is_object()) {
+        player["cursor"] = cursor.clone();
+        player["pending"] = json!([]);
+        player["state"] = json!("WAIT_MOVE");
+        state.save_part("player", player)?;
+        return Ok(Vec::new());
+    }
     let mut map = current.get("map").cloned().unwrap_or_else(|| json!({}));
-    merge_generated_zones(&mut map, &generated);
+    let truth = if retained.is_some() {
+        None
+    } else {
+        let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
+        merge_generated_zones(&mut map, &generated);
+        truth
+    };
     // 迷雾主题：难度 >=12 进层先 -1，再按新 vision 揭示入口列（官方 1671 grade15→vision2 仅 x0）。
     let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
     if theme == super::sarkaz_mechanics::THEME {
-        super::sarkaz_story::configure_floor(state, &current, 1, &mut map);
-        super::sarkaz_challenge::configure_floor(pkg, &current, 1, &mut map["zones"]["1"], map_seed);
-        super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
+        if retained.is_none() {
+            super::sarkaz_story::configure_floor(state, &current, 1, &mut map);
+            super::sarkaz_challenge::configure_floor(pkg, &current, 1, &mut map["zones"]["1"], map_seed);
+            super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
+        }
         super::sarkaz_mechanics::on_floor(state, pkg, &mut current, &mut player, 1, now)?;
         module = current["module"].take();
         state.save_part("inventory", current["inventory"].take())?;
@@ -103,7 +122,9 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     player["state"] = json!(next_state);
     player["cursor"] = json!({"zone":1,"position":null});
     super::caerula_modes::progress(pkg, &current, &mut player, "ZONE_ENTER", "", 1);
-    player["trace"] = json!([]);
+    if retained.is_none() {
+        player["trace"] = json!([]);
+    }
     player["pending"] = Value::Array(next_pending);
     if theme == "rogue_1" {
         crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
@@ -928,6 +949,36 @@ const EV_UNKNOWN: i64 = 256;
 pub(super) const HIDE_BATTLE: i64 = 2;
 const HIDE_INVISIBLE: i64 = 1;
 
+/// A saved map is state, not a request to reroll. A grid also needs its matching
+/// play-state and a recorded position; a column map starts before its first column.
+pub(super) fn saved_floor_cursor(current: &Value, player: &Value, zone: i64, grid: bool) -> RuleResult<Option<Value>> {
+    let Some(row) = current["map"]["zones"].get(zone.to_string()) else { return Ok(None) };
+    let id = row.field_str("id").filter(|id| !id.is_empty()).or_bad_request("已有地图缺少区域标识，未重建")?;
+    let nodes = row.field_object("nodes").filter(|nodes| !nodes.is_empty()).or_bad_request("已有地图缺少节点，未重建")?;
+    RuleError::reject_if(row.field_i64("index").is_some_and(|index| index != zone), "已有地图的区域标识不符，未重建")?;
+    let grid_nodes = if grid {
+        let module = &current["module"]["gridZone"];
+        RuleError::reject_if(!module.field_i64("stepRemain").is_some_and(|steps| steps >= 0), "已有网格缺少行动点，未重建")?;
+        Some(module["zones"][id].field_object("nodes").filter(|nodes| !nodes.is_empty())
+            .or_bad_request("已有地图缺少对应网格，未重建")?)
+    } else { None };
+    let mut cursors = player.get("cursor").into_iter()
+        .chain(player.field_array("trace").into_iter().flatten().rev())
+        .filter(|cursor| cursor.field_i64("zone") == Some(zone));
+    if let Some(position) = cursors.find_map(|c| c.get("position").filter(|p| !p.is_null())) {
+        let key = position.field_i64("x").filter(|x| *x >= 0).and_then(|x|
+            x.checked_mul(100)?.checked_add(position.field_i64("y").filter(|y| (0..100).contains(y))?)
+        ).map(|key| key.to_string()).or_bad_request("已有地图的游标无效，未重建")?;
+        RuleError::reject_if(nodes.get(&key).is_none_or(|node| node["pos"]["x"] != position["x"] || node["pos"]["y"] != position["y"])
+            || grid_nodes.is_some_and(|nodes| !nodes.contains_key(&key)), "已有地图的游标没有对应节点，未重建")?;
+        return Ok(Some(json!({"zone":zone,"position":position})));
+    }
+    if grid {
+        return Err(RuleError::bad_request("已有网格无可确认的入场位置，未重建"));
+    }
+    Ok(Some(json!({"zone":zone,"position":null})))
+}
+
 pub(super) fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
     crate::ext::ext_get(state, &["rlv2", "truth", zone_key])
 }
@@ -959,10 +1010,7 @@ fn generate_run_zone_inner(
     seed: u64,
     returning: bool,
 ) -> RuleResult<(Value, Option<Value>)> {
-    let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
-        .as_ref()
-        .map(|snapshot| crate::rlv2::map::RunMapConfig::from_snapshot(theme, snapshot))
-        .transpose()?;
+    let config = Some(super::map::custom_floor_config(state, pkg, theme, zone, "区域地图")?);
     let pool_config = active_pool_config(state, theme)?;
     let investigation = (theme == super::sami_story::THEME)
         .then(|| state.get(&["rlv2", "current"]))

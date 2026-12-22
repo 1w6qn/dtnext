@@ -32,6 +32,7 @@ pub struct Package {
     pub tables: HashMap<String, Table>,
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
+    custom_rlv2_layouts: bool,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
 }
@@ -178,9 +179,20 @@ impl Package {
             tables,
             schema,
             custom_content: None,
+            custom_rlv2_layouts: false,
             prefix_stage_ids: RwLock::default(),
             projections: projection::ProjectionCache::default(),
         })
+    }
+
+    /// Enables the separately selected local map generator, never a property of an original release.
+    pub fn with_custom_rlv2_layouts(mut self, enabled: bool) -> Self {
+        self.custom_rlv2_layouts = enabled;
+        self
+    }
+
+    pub fn allows_custom_rlv2_layouts(&self) -> bool {
+        self.custom_rlv2_layouts
     }
 
     pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {

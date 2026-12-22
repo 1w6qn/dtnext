@@ -989,8 +989,19 @@ fn advance_after_exit(
     } else {
         zone + 1
     };
+    let is_grid = theme == "rogue_6";
+    let target = if is_grid { next_zone + 999 } else { next_zone };
+    // A recall/frenzy replacement is a new layout even when it reuses the same zone key.
+    let retained = if recalled || returning_to_castle { None } else {
+        super::exploration::saved_floor_cursor(current, player, target, is_grid)?
+    };
+    if let Some(cursor) = retained.as_ref().filter(|cursor| cursor["position"].is_object()) {
+        player["cursor"] = cursor.clone();
+        player["state"] = json!("WAIT_MOVE");
+        return Ok(LeaveAdvance { map_changed: true, ..unchanged });
+    }
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
-    if theme == "rogue_6" {
+    if is_grid {
         let remain = current["module"]["gridZone"]["stepRemain"].i64_or_zero().max(0);
         let unlocked = super::development::run_unlocked(state);
         if !chased && matches!(node_type, Some(8_388_608 | 16_777_216))
@@ -1037,27 +1048,35 @@ fn advance_after_exit(
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,pushes,..unchanged});
     }
-    let (mut generated, mut truth) = if returning_to_castle {
+    let (mut generated, mut truth) = if retained.is_some() {
+        (json!({"zones":{}}), None)
+    } else if returning_to_castle {
         super::exploration::return_to_castle_floor(state, pkg, zone, map_seed)?
     } else {
         generate_run_zone(state, pkg, theme, next_zone, map_seed)?
     };
     if theme == super::sarkaz_mechanics::THEME {
-        super::sarkaz_story::configure_floor(state, current, next_zone, &mut generated);
-        super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
-        super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
+        if retained.is_none() {
+            super::sarkaz_story::configure_floor(state, current, next_zone, &mut generated);
+            super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
+            super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
+        }
         super::sarkaz_mechanics::on_floor(state, pkg, current, player, next_zone, now)?;
         super::blackstream_expedition::prepare_sarkaz_return(state, pkg, current)?;
         state.save_part("inventory", &current["inventory"])?;
     } else if theme == "rogue_2" {
         super::caerula_archive::floor(state, pkg, current, player, zone)?;
         super::caerula_combat::cross_floor(state, current, player, zone)?;
-        super::caerula_story::prepare_floor(state, detail, current, &mut generated, next_zone)?;
-    } else if theme == super::sami_story::THEME {
+        if retained.is_none() {
+            super::caerula_story::prepare_floor(state, detail, current, &mut generated, next_zone)?;
+        }
+    } else if theme == super::sami_story::THEME && retained.is_none() {
         super::sami_story::prepare_floor(state, detail, current, &mut generated, truth.as_mut(), next_zone, now, map_seed)?;
     }
     if theme == "rogue_5" {
-        super::jiyuan_mechanics::prepare_floor(current, &mut generated, next_zone);
+        if retained.is_none() {
+            super::jiyuan_mechanics::prepare_floor(current, &mut generated, next_zone);
+        }
         super::jiyuan_mechanics::on_new_floor(state, pkg, current, player, next_zone, now)?;
         run_counter_add(state, &["passedZones"], 1);
         run_counter_add(state, &["enteredZones", &format!("zone_{next_zone}")], 1);
@@ -1429,6 +1448,10 @@ fn select_choice_inner(
     };
     let grid_entry = grid_target.is_some() && choice.ends_with("_4");
     let grid_payment = grid_target.is_some() && !grid_entry;
+    if grid_payment {
+        let source_zone = player["cursor"].field_i64("zone").or_bad_request("黑潭入口缺少来源区域")?;
+        super::portal::require_new_portal_layout(state, pkg, source_zone)?;
+    }
     if grid_entry {
         let paid_scene = choice.strip_suffix("_4")
             .and_then(|id| id.strip_prefix("choice_"))
@@ -1437,6 +1460,9 @@ fn select_choice_inner(
     }
     let rogue2_teleport =
         data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
+    if theme == "rogue_2" && choice == "choice_ro2_teleport_1" {
+        super::portal::require_caerula_layout(state, pkg, &current, &player)?;
+    }
     RuleError::reject_if(rogue2_teleport && scene["id"].as_str() != Some("scene_ro2_teleport_1"), "请先消耗钥匙再进入绀碧摇篮")?;
     let sky_entry = data.ty == CHOICE_TELEPORT
         && theme == "rogue_5"
@@ -1453,14 +1479,15 @@ fn select_choice_inner(
     }
     let portal_generated = if let Some((zone_id, zone_index)) = &portal_target {
         let zone_key = zone_index.to_string();
-        let exists = current
-            .get("map")
-            .and_then(|map| map.get("zones"))
-            .and_then(|zones| zones.get(&zone_key))
-            .is_some();
-        if exists {
+        let existing = current["map"]["zones"].get(&zone_key);
+        if let Some(zone) = existing {
+            RuleError::reject_if(zone.field_str("id") != Some(zone_id.as_str())
+                || !zone.field_object("nodes").is_some_and(|nodes| !nodes.is_empty()),
+                "已存传送区域与目标不符，未重建")?;
             None
         } else {
+            let source = player["cursor"].field_i64("zone").or_bad_request("传送缺少来源层")?;
+            super::map::custom_floor_config(state, pkg, &theme, source, "萨米传送地图")?;
             let portal_seed = seed(now, &theme, &format!("portal|{choice}|{zone_id}"));
             Some(
                 crate::rlv2::map::generate_rogue3_portal_zone(
@@ -1886,7 +1913,7 @@ fn select_choice_inner(
                 map_changed = true;
             } else if rogue2_teleport {
                 let map_seed = seed(now, &theme, &format!("teleport|{choice}|{event_index}"));
-                super::portal::enter_caerula(state, &detail, &mut current, &mut player, map_seed)?;
+                super::portal::enter_caerula(state, pkg, &detail, &mut current, &mut player, map_seed)?;
                 let sanity = current["module"]["san"]["sanity"].as_i64()
                     .unwrap_or(100);
                 let base = sancheck_group(pkg, &theme, sanity)

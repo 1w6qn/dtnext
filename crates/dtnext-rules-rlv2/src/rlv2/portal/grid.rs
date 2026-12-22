@@ -202,6 +202,14 @@ fn random_index(rng: &mut SeededRng, len: usize) -> usize {
     ((rng.next_f64() * len as f64) as usize).min(len.saturating_sub(1))
 }
 
+pub(in crate::rlv2) fn require_new_portal_layout(
+    state: &mut PlayerState, pkg: &Package, source_zone: i64,
+) -> RuleResult {
+    let floor = source_zone.checked_sub(999).filter(|floor| *floor > 0)
+        .or_bad_request("黑潭入口缺少来源层")?;
+    super::super::map::custom_floor_config(state, pkg, "rogue_6", floor, "树洞地图").map(|_| ())
+}
+
 fn pick_template(family: usize, rng: &mut SeededRng) -> RuleResult<&'static Rogue6Construction> {
     let candidates = rogue6_portal_templates(family as u8).collect::<Vec<_>>();
     candidates.get(random_index(rng, candidates.len())).copied().or_internal("黑潭构造模板缺失")
@@ -581,6 +589,7 @@ pub(in crate::rlv2) fn enter(
     if current["map"]["zones"][return_zone.to_string()]["nodes"][return_node.to_string()]["type"].as_i64() != Some(PORTAL) {
         return Err(RuleError::bad_request("当前节点不是黑潭入口"));
     }
+    require_new_portal_layout(state, pkg, return_zone)?;
     let return_step_remain = grid.field_i64("stepRemain").unwrap_or(20);
 
     let random_seed = seed(

@@ -556,6 +556,13 @@ fn enter_first_floor(
     mut player: Value,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
+    if let Some(cursor) = super::super::exploration::saved_floor_cursor(current, &player, 1000, true)? {
+        player["cursor"] = cursor;
+        player["pending"] = json!([]);
+        player["state"] = json!("WAIT_MOVE");
+        state.save_part("player", player)?;
+        return Ok(Vec::new());
+    }
     let map_seed = run_seed(state, current);
     let unlocked = development::run_unlocked(state);
     let extra_ap = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"))

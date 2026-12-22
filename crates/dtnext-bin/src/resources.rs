@@ -213,6 +213,7 @@ pub fn load_runtime_package(
     configured: Option<&str>,
     opened: &mut Option<OpenedRelease>,
     custom_content_path: Option<&Path>,
+    custom_rlv2_layouts: bool,
 ) -> Result<Option<Arc<Package>>> {
     let source = PackageSource::select(cli, configured, opened.as_ref().map(|value| &value.release))?;
     let base = match source {
@@ -225,7 +226,7 @@ pub fn load_runtime_package(
             return Ok(None);
         }
     };
-    let package = with_custom_content(base, custom_content_path)?;
+    let package = with_custom_content(base, custom_content_path)?.with_custom_rlv2_layouts(custom_rlv2_layouts);
     let (classes, enums) = package.schema_stats();
     tracing::info!(
         tables = package.table_count(),

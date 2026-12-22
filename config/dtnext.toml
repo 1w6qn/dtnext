@@ -46,7 +46,7 @@ max_hot_players_per_shard = 1   # 每片保留解析树和同步缓存的玩家�
 
 # 4. 显式自创玩法（需 custom_gameplay_inputs=true，不是官方原包的补全方式）
 # stage_drop_patterns_path = "config/my-stage-drops.json" # 自定义掉落分布；原包缺数量/权重不估算
-# rlv2_map_path = "config/rlv2-map.local.json"          # 自创布局
+# rlv2_map_path = "config/rlv2-map.local.json"          # 仅为有显式本层参数的自创局启用本地地图生成器
 # rlv2_pool_path = "config/rlv2-pools.local.json"       # 自创候选池
 # autochess_season_path = "config/my-autochess/activity_table.json" # 自创赛季；历史原版应选择整个同版发行
 # autochess_regulation_path = "config/my-autochess-regulation/activity_table.json"

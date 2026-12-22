@@ -17,6 +17,26 @@ pub mod rogue6;
 pub(crate) use castle::{generate_castle_zone, mask_castle_zone, refresh_castle_fog};
 use config::FloorConfig;
 pub use config::{MapConfig, RunMapConfig};
+
+fn missing_layout(theme: &str, floor: i64, kind: &str) -> RuleError {
+    RuleError::bad_request(format!("所选原包无法核对 {theme} 第 {floor} 层{kind}的完整节点、连边与抽取规则，不能生成新地图"))
+}
+
+pub(super) fn custom_floor_config(
+    state: &mut PlayerState, pkg: &Package, theme: &str, floor: i64, kind: &str,
+) -> RuleResult<RunMapConfig> {
+    if !pkg.allows_custom_rlv2_layouts() {
+        return Err(missing_layout(theme, floor, kind));
+    }
+    let snapshot = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
+        .ok_or_else(|| missing_layout(theme, floor, kind))?;
+    let config = RunMapConfig::from_snapshot(theme, &snapshot)?;
+    if config.floor(floor).is_none() {
+        return Err(missing_layout(theme, floor, kind));
+    }
+    Ok(config)
+}
+
 pub(crate) use rogue5::Rogue5FloorOptions;
 use rogue6::{ROGUE6_F1_FAR, ROGUE6_F1_NEAR, rogue6_types};
 pub use rogue6::{

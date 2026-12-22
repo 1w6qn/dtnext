@@ -689,6 +689,16 @@ pub fn alchemy(
     leave: bool,
     indices: &[String],
 ) -> RuleResult<Vec<Value>> {
+    state.try_update(|candidate| alchemy_inner(candidate, pkg, now, leave, indices))
+}
+
+fn alchemy_inner(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    leave: bool,
+    indices: &[String],
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     RuleError::reject_if(current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY"), "当前没有去伪存真事件")?;
     if leave {
