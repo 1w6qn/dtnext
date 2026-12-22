@@ -11,7 +11,14 @@ pub(crate) fn valid_birthday(month: i64, day: i64) -> bool {
     (1..=days).contains(&day)
 }
 
-pub fn bind_birthday(state: &mut PlayerState, month: i64, day: i64) -> RuleResult<bool> {
+pub fn birthday_enabled(package: &Package) -> bool {
+    dtnext_rules_core::gamedata::root(package)
+        .and_then(|root| root.bool("IsBirthdayFuncEnabled")) == Some(true)
+}
+
+pub fn bind_birthday(
+    state: &mut PlayerState, package: Option<&Package>, month: i64, day: i64,
+) -> RuleResult<bool> {
     RuleError::reject_if(!valid_birthday(month, day), "无效的生日日期")?;
 
     let old_month = state.get_i64(&["status", "birthday", "month"]);
@@ -25,6 +32,9 @@ pub fn bind_birthday(state: &mut PlayerState, month: i64, day: i64) -> RuleResul
         }
     }
 
+    // BirthdaySettingShowStageId selects the native prompt, not a
+    // permission check for an explicit bind from the profile.
+    RuleError::reject_if(!package.is_some_and(birthday_enabled), "当前内容包未启用生日设置")?;
     Ok(state.set_value(
         &["status", "birthday"],
         json!({ "month": month, "day": day }),

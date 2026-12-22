@@ -7,6 +7,7 @@ pub mod drop_catalog;
 pub mod equipment;
 pub mod ext;
 pub mod favor;
+pub mod gamedata;
 pub mod item;
 pub mod medal;
 pub mod mission;

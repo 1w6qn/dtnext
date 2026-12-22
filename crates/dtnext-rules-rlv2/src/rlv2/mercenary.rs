@@ -141,7 +141,7 @@ pub(super) fn refresh_cost(pkg: &Package, current: &Value, node_type: i64, base:
 pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value> {
     let data = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
     let phase = data.list("Phases")?.len().checked_sub(1)?.min(2);
-    let rarity = usize::try_from(data.i64("Rarity")?).ok()?;
+    let rarity = usize::try_from(dtnext_rules_core::character::character_rarity(&data)?).ok()?;
     let level = pkg
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|record| record.int_lists("MaxLevel"))

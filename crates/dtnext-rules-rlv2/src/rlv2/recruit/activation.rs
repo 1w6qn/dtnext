@@ -183,7 +183,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
             let pool = temporary_pool(pkg, current, &professions, None);
             for char_id in pick_n(seed(run_seed, &theme, &format!("elite|{id}")), &pool, elite_count) {
                 if let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
-                    .and_then(|row| row.i64("Rarity"))
+                    .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
                 {
                     temporary_chars.push((char_id, rarity, "THIRD"));
                 }
@@ -228,7 +228,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
                 continue;
             }
             let data = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), continue);
-            let rarity = data.i64("Rarity").unwrap_or(-1);
+            let rarity = some_or!(dtnext_rules_core::character::character_rarity(&data), continue);
             if !list_contains_i64(&rarities, rarity) {
                 continue;
             }
@@ -396,7 +396,7 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
             }
             let Some(rarity) = pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                .and_then(|row| row.i64("Rarity"))
+                .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
             else {
                 continue;
             };

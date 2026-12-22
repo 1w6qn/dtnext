@@ -13,13 +13,15 @@ pub fn apply(
     match action {
         "buildingVisitors" => Ok(Some(crate::meeting_board::building_visitors(state, now))),
         "startShare" => {
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
             crate::social_credit::refresh_daily(state, package, now)?;
             crate::meeting_board::start_info_share_session(state, package, now)?;
             Ok(Some(Value::Null))
         }
         "shareReward" => {
-            crate::social_credit::refresh_daily(state, package, now)?;
             let share = args.field_i64("share").or_bad_request("缺少情报分享会话")?;
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
+            crate::social_credit::refresh_daily(state, package, now)?;
             let claimed = crate::meeting_board::claim_info_share_reward(state, package, now, share)?;
             Ok(Some(json!({"claimed":claimed})))
         }

@@ -22,7 +22,7 @@ player_rules! { |now, player|
         |package| changed = rules::set_background(package, &bg_id)
         log("player::account", background = %bg_id, changed, "setBackground") => set_background_body;
     BindBirthday { month: i64, day: i64 } [user OP_BIND_BIRTHDAY]
-        |_| _ = rules::birthday::bind_birthday(month, day) => bind_birthday_body;
+        |package| _ = rules::birthday::bind_birthday(package, month, day) => bind_birthday_body;
     SetFriendPrivate { enabled: bool } [user OP_SET_FRIEND_PRIVATE]
         |_| _ = rules::social_profile::set_friend_private(enabled) => set_friend_private_body;
     SetLowPower { new_value: i64 } [user OP_SET_LOW_POWER]

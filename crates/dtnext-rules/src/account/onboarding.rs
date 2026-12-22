@@ -1,5 +1,7 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::gamedata;
+use dtnext_state::WalletCurrency;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::{char_grant, home, user_profile};
 pub use crate::onboarding_phase::{mark_new, pending, started};
@@ -60,45 +62,39 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     {
         return crate::onboarding_phase::clear(state);
     }
-    let Some(ap) = package
-        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-        .and_then(|row| row.list(PLAYER_AP_MAP))
-        .and_then(|ap| ap.i64(0))
-        .filter(|ap| *ap > 0)
-        .or_else(|| {
-            package
-                .tables
-                .get(GAME_DATA_TABLE)
-                .and_then(|table| table.json())
-                .and_then(|bytes| dtnext_json::from_slice::<Value>(bytes).ok())
-                .and_then(|root| root["playerApMap"][0].as_i64())
-                .filter(|ap| *ap > 0)
-        })
-    else {
-        // Partial development packages remain usable without claiming official initialization.
-        return Ok(());
-    };
-    if package
-        .record(STAGE_TABLE, STAGES_CONTAINER, "main_00-01")
-        .is_none()
-        || package.record(CHARACTER_TABLE, CHARS_CONTAINER, AMIYA).is_none()
+    let levels = gamedata::player_levels(package);
+    let Some(ap) = levels.as_ref().as_ref().and_then(|curve| curve.ap(1)) else { return Ok(()) };
+    let Some(data) = gamedata::root(package) else { return Ok(()) };
+    let Some((gold, shards)) = data.native_enum_i32("InitPlayerGold")
+        .zip(data.native_enum_i32("InitPlayerDiamondShard"))
+        .filter(|&(gold, shards)| gold >= 0 && shards >= 0)
+    else { return Ok(()) };
+    let Some(list) = data.list("InitCharIdList") else { return Ok(()) };
+    let Some(ids) = (0..list.len()).map(|index| list.str(index)).collect::<Option<Vec<_>>>()
+    else { return Ok(()) };
+    let distinct: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+    if distinct.len() != ids.len()
+        || !distinct.contains(AMIYA)
+        || ids.iter().any(|id| !package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+            .is_some_and(|record| record.native_bool("IsNotObtainable") == Some(false)))
+        || package.record(STAGE_TABLE, STAGES_CONTAINER, "main_00-01").is_none()
         || home::starter_appearance(package).is_none()
     {
         return Ok(());
     }
-    let existing = state.get_i64(&["dexNav", "character", AMIYA, "charInstId"]);
-    let instance = match existing {
-        Some(instance) if instance > 0 => instance,
-        _ if char_grant::seed_history_roster(state, package, now, std::iter::once(AMIYA))? == 1 => {
-            1
-        }
-        _ => return Err(RuleError::internal("开局所需阿米娅数据缺失")),
-    };
+    char_grant::seed_starting_roster(state, package, now, &ids)?;
+    let instance = state.get_i64(&["dexNav", "character", AMIYA, "charInstId"])
+        .filter(|&id| id > 0).or_internal("开局所需阿米娅数据缺失")?;
     let inst = instance.to_string();
     RuleError::internal_if(
         state.get_str(&["troop", "chars", &inst, "charId"]).as_deref() != Some(AMIYA),
         "开局阿米娅与图鉴实例不一致",
     )?;
+    for (currency, initial) in [(WalletCurrency::Gold, gold), (WalletCurrency::DiamondShard, shards)] {
+        if initial > 0 && state.wallet_balance(currency) == 0 {
+            state.wallet_set(currency, initial)?;
+        }
+    }
     state.set_i64(&["troop", "chars", &inst, "gainTime"], now)?;
     for (key, val) in [
         ("registerTs", now),
@@ -109,7 +105,8 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
         ("maxAp", ap),
     ] {
         if key == "ap" {
-            state.wallet_set(dtnext_state::WalletCurrency::Ap, val)?;
+            let actual = state.wallet_balance(WalletCurrency::Ap);
+            state.wallet_set(WalletCurrency::Ap, actual.max(val))?;
         } else {
             state.set_i64(&["status", key], val)?;
         }
@@ -123,5 +120,6 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     }
     home::initialize_starter_appearance(state, package, now)?;
     user_profile::initialize_default_avatars(state, package, now)?;
+    crate::recruit::mark_initial_tags_pending(state)?;
     crate::onboarding_phase::mark_started(state)
 }

@@ -298,6 +298,10 @@ pub(in crate::rlv2) fn create(
     pool: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
     RunTxn::apply(state, |state| {
+        RuleError::reject_if(
+            dtnext_rules_core::gamedata::feature_flag(pkg, "IsRoguelikeTopicFuncEnabled") == Some(false),
+            "集成战略当前未开放新探索",
+        )?;
         let theme = args.theme.as_str();
         let detail = pkg
             .rogue_detail(theme)

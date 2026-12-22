@@ -4,6 +4,9 @@ use crate::rlv2;
 
 // 样本上限只决定初始进度，不代表购买等级或完成过对局。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    if dtnext_rules_core::gamedata::feature_flag(package, "IsRoguelikeTopicFuncEnabled") == Some(false) {
+        return Ok(());
+    }
     let mut draft = state.fork();
     let mut themes = package.keys(RLV2_TABLE, "Topics").unwrap_or_default();
     themes.sort_unstable();

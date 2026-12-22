@@ -145,24 +145,61 @@ fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
     activity_id.is_some_and(|id| activity_open(package, id, now))
 }
 
-pub(super) fn eligible_stage(package: &Package, stage_id: &str, now: i64) -> bool {
-    let row = some_or!(stage_record_at(package, stage_id, now), return false);
-    let zone = row.str("ZoneId").unwrap_or("");
-    let kind = package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"));
-    row.bool("CanMultipleBattle") == Some(true)
-        && row.i64("ApCost").is_some_and(|cost| cost > 0)
-        && match kind {
-            Some("MAIN" | "DAILY") => true,
-            Some("SUB") => zone.starts_with("main_"),
-            Some("ACTIVITY") => {
-                // 复刻把常用关卡的 ZoneId 指向当期区域，原活动仍用同一关卡 ID。
-                stage_id
-                    .rsplit_once('_')
-                    .is_some_and(|(id, _)| activity_open(package, id, now))
-                    || active_activity_zone(package, zone, now)
-            }
-            _ => false,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BatchStage {
+    Standard,
+    ArchivedMainline,
+}
+
+fn mainline_sub_stage(package: &Package, stage_id: &str, zone: &str, now: i64) -> Option<BatchStage> {
+    let row = package.record("zone_table", "Zones", zone)?;
+    let zone_type = |value| package.enum_name("enum__Torappu_ZoneType", value);
+    match zone_type(row.i64("Type")?)? {
+        "MAINLINE" => Some(BatchStage::Standard),
+        "MAINLINE_ACTIVITY" if active_activity_zone(package, zone, now) => Some(BatchStage::Standard),
+        "MAINLINE_RETRO" => {
+            let original = row.nonempty_str("BindMainlineZoneId")?;
+            let chapter = package.record("zone_table", "Zones", original)?;
+            let source_stage = package.record(
+                dtnext_rules_core::stage::STAGE_TABLE,
+                dtnext_rules_core::stage::STAGES_CONTAINER,
+                stage_id,
+            )?;
+            // Verify both directions; an ordinary side-story archive is not a mainline stage.
+            (zone_type(chapter.i64("Type")?) == Some("MAINLINE_ACTIVITY")
+                && chapter.nonempty_str("BindMainlineRetroZoneId") == Some(zone)
+                && source_stage.nonempty_str("ZoneId") == Some(original))
+                .then_some(BatchStage::ArchivedMainline)
         }
+        _ => None,
+    }
+}
+
+fn batch_stage(package: &Package, stage_id: &str, now: i64) -> Option<BatchStage> {
+    let row = stage_record_at(package, stage_id, now)?;
+    if row.bool("CanMultipleBattle") != Some(true)
+        || row.bool("CanBattleReplay") != Some(true)
+        || row.bool("IsStoryOnly") == Some(true)
+        || !row.i64("ApCost").is_some_and(|cost| cost > 0)
+    {
+        return None;
+    }
+    let zone = row.str("ZoneId").unwrap_or("");
+    match package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"))? {
+        "MAIN" | "DAILY" => Some(BatchStage::Standard),
+        "SUB" => mainline_sub_stage(package, stage_id, zone, now),
+        "ACTIVITY" => {
+            // Reissued stages retain their IDs but use the current activity's zone.
+            (stage_id.rsplit_once('_').is_some_and(|(id, _)| activity_open(package, id, now))
+                || active_activity_zone(package, zone, now))
+                .then_some(BatchStage::Standard)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn eligible_stage(package: &Package, stage_id: &str, now: i64) -> bool {
+    batch_stage(package, stage_id, now).is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -180,12 +217,13 @@ pub fn start(
         AutoDeploy::Continuous(count) | AutoDeploy::Multiple(count) => count,
     };
     let package = some_or!(package, return Ok(StandardBattleStartOutcome::rejected()));
+    let eligible = some_or!(batch_stage(package, stage_id, now),
+        return Ok(StandardBattleStartOutcome::rejected()));
     if !batch_policy(package).bounds().is_some_and(|range| range.contains(&count))
         || !options.is_replay
-        || options.is_retro
+        || (options.is_retro && eligible != BatchStage::ArchivedMainline)
         || options.assist_friend.is_some()
         || options.use_practice_ticket
-        || !eligible_stage(package, stage_id, now)
         || !stage_cleared(state, "tr_06")
         || stage_state(state, stage_id) != COMPLETE_STATE
         || state.get_i64(&[DUNGEON, "stages", stage_id, "hasBattleReplay"]) != Some(1)

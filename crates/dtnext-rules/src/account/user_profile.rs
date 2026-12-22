@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::item::{buy_ap_daily_limit, current_ap, grant_ap, Resource};
+use dtnext_rules_core::item::{buy_ap_unlimited, current_ap, grant_ap, Resource};
 use dtnext_rules_core::reset::game_day_key;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
 use dtnext_state::WalletCurrency;
@@ -191,17 +190,14 @@ pub fn buy_ap(
     if ap.saturating_add(one_diamond_ap) > threshold {
         return Ok(BuyApOutcome { allowed: false, ap });
     }
+    let unlimited = package.and_then(buy_ap_unlimited)
+        .or_internal("内容包缺少有效的理智购买次数规则")?;
     let mut next = state.fork();
-    if let Some(limit) = package.and_then(buy_ap_daily_limit) {
-        let reset = state.get_i64(&["status", "lastRefreshTs"])
-            .is_some_and(|last| last > 0 && game_day_key(last) < game_day_key(now));
-        let remain = if reset {
-            next.set_i64(&["status", "lastRefreshTs"], now)?;
-            limit
-        } else {
-            state.get_i64(&["status", "buyApRemainTimes"]).unwrap_or(limit)
-        };
-        if remain <= 0 {
+    if !unlimited {
+        let current_day = state.get_i64(&["status", "lastRefreshTs"])
+            .is_some_and(|last| last > 0 && game_day_key(last) == game_day_key(now));
+        let remain = state.get_i64_or_zero(&["status", "buyApRemainTimes"]);
+        if !current_day || remain <= 0 {
             return Ok(BuyApOutcome { allowed: false, ap });
         }
         next.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
@@ -240,7 +236,7 @@ pub fn exchange_diamond_shard(
 }
 
 fn positive_constant(package: Option<&Package>, field: &str) -> RuleResult<i64> {
-    package.and_then(|pkg| pkg.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
+    package.and_then(dtnext_rules_core::gamedata::root)
         .and_then(|row| row.i64(field)).filter(|value| *value > 0)
         .ok_or_else(|| RuleError::internal(format!("内容包缺少有效的 gamedata_const.{field}")))
 }

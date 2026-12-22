@@ -94,7 +94,7 @@ fn row_value(rows: &[Vec<i64>], phase: i64, index: i64) -> Option<i64> {
 /// 星级索引（Rarity 枚举值，TIER_1 = 0 … TIER_6 = 5）。
 fn rarity_index(package: &Package, char_id: &str) -> Option<i64> {
     let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
-    record.i64("Rarity").filter(|value| *value >= 0)
+    dtnext_rules_core::character::character_rarity(&record)
 }
 
 fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> {

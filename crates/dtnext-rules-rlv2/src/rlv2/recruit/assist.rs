@@ -117,7 +117,7 @@ pub fn get_ticket_assist_list(
             };
             let rarity = pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                .and_then(|row| row.i64("Rarity"));
+                .and_then(|row| dtnext_rules_core::character::character_rarity(&row));
             if !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity)) {
                 continue;
             }
@@ -204,7 +204,7 @@ fn build_assist_recruit_candidate(
 ) -> Option<Value> {
     let char_id = source.field_str("charId")?;
     let character = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
-    let rarity = character.i64("Rarity").unwrap_or(-1);
+    let rarity = dtnext_rules_core::character::character_rarity(&character)?;
     let source_evolve = source.field_i64("evolvePhase")
         .unwrap_or(0);
     let mut evolve_phase = source_evolve;
@@ -342,7 +342,7 @@ fn recruit_assist_char_inner(
         || !matching_profession
         || !pkg
             .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
-            .and_then(|row| row.i64("Rarity"))
+            .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
             .is_some_and(|rarity| ticket_allows_rarity(&info, rarity))
     {
         return Ok(RecruitOutcome::empty());

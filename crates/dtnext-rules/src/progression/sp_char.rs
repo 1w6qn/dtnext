@@ -79,6 +79,10 @@ pub fn get_sp_char_mission_reward(
             "任务奖励已领取: {mission_id}"
         )));
     }
+    let closes_at = dtnext_rules_core::gamedata::root(package)
+        .and_then(|row| row.i64("RejectSpCharMission"))
+        .filter(|&ts| ts > 0);
+    RuleError::reject_if(closes_at.is_some_and(|ts| now >= ts), "旧异格干员任务已结束")?;
     let cond_type = mission.i64_or_zero("CondType");
     let cond_name = package
         .enum_name(MISSION_COND_ENUM, cond_type)

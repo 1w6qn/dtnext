@@ -72,8 +72,14 @@ player_operation! { |uid, now|
             Ok(crate::ShardReply::plain(response::set_card_show_medal_body(part.as_bytes())))
         });
     ReceiveSocialPoint {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, _| {
-            let outcome = dtnext_rules::receive_social_point(&mut player.player, player.package.as_deref())?;
+        commit_user_request_checked(persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, package| {
+            if let Some(package) = package {
+                // Expire the preceding day's excess before today's new grant.
+                // Refreshing the separately stored reward is not a credit.
+                dtnext_rules::credit_shop::settle_daily_carryover(&mut player.player, package, now)?;
+                dtnext_rules::social_credit::refresh_daily(&mut player.player, package, now)?;
+            }
+            let outcome = dtnext_rules::receive_social_point(&mut player.player, package)?;
             operation_info!("player::account", point = outcome.point, "receiveSocialPoint");
             player.social_point_reply(outcome.point, response::receive_social_point_body)
         });

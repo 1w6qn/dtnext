@@ -1,4 +1,3 @@
-use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::reward::GrantedItem;
 use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::prelude::*;
@@ -7,13 +6,11 @@ pub use crate::reward::ITEM_TYPE_ENUM;
 
 mod ap;
 pub mod consumable;
+pub mod practice;
 pub use ap::{ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap};
 
-/// 仅旧版内容包关闭 BuyApTimeNoLimitFlag 时限制每日购买次数。
-pub fn buy_ap_daily_limit(package: &Package) -> Option<i64> {
-    let unlimited = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
-        .bool("BuyApTimeNoLimitFlag")?;
-    (!unlimited).then_some(10)
+pub fn buy_ap_unlimited(package: &Package) -> Option<bool> {
+    crate::gamedata::feature_flag(package, "BuyApTimeNoLimitFlag")
 }
 
 pub fn status_currency(item_type: &str) -> Option<dtnext_state::WalletCurrency> {

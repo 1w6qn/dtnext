@@ -8,7 +8,7 @@ pub struct NativeQuestAssist {
 
 player_operation! {
     QuestAssistContext { squad_id: Option<String> }
-    [Skip] |worker, uid, _now| worker.quest_assist_context(uid, squad_id.as_deref())
+    [Skip] |worker, uid, now| worker.quest_assist_context(uid, squad_id.as_deref(), now)
 }
 
 player_operation! {

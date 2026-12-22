@@ -25,6 +25,11 @@ pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
         .unwrap_or_default()
 }
 
+pub fn character_rarity(record: &Record<'_>) -> Option<i64> {
+    (record.class_name() == "clz_Torappu_CharacterData").then_some(())?;
+    record.native_enum_i32("Rarity").filter(|value| (0..6).contains(value))
+}
+
 /// MaxPotentialLevel 为稀疏 FlatBuffers 字段；可由同一干员记录的潜能表确认实际档数。
 pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
     record.i64("MaxPotentialLevel")

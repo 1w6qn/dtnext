@@ -122,6 +122,57 @@ impl<'a> Record<'a> {
         self.scalar(name, Kind::Bool)?.bool()
     }
 
+    /// In explicitly zero-default native fields, absence of a physical slot is
+    /// different from absence of the field in the schema or an invalid value.
+    fn native_scalar(&self, field: &SchemaField, width: usize) -> Option<Option<ValueRef<'a>>> {
+        match self.source {
+            ValueRef::FlatBuffer { buf, pos } => {
+                let slots = vtable(buf, pos)?;
+                let size = usize::from(u16le(slots, 2)?);
+                buf.get(pos..)?.get(..size)?;
+                if size < 4 || slots.len() % 2 != 0 {
+                    return None;
+                }
+                if field.slot >= slots.len() {
+                    return Some(None);
+                }
+                let off = usize::from(u16le(slots, field.slot)?);
+                if off == 0 {
+                    return Some(None);
+                }
+                if off < 4 || off.checked_add(width)? > size {
+                    return None;
+                }
+                Some(Some(ValueRef::FlatBuffer { buf, pos: pos.checked_add(off)? }))
+            }
+            ValueRef::Json(object) => Some(Some(ValueRef::Json(object.get(&field.name)?))),
+        }
+    }
+
+    pub fn native_bool(&self, name: &str) -> Option<bool> {
+        let field = self.class.field(name)?;
+        if field.kind != Kind::Bool { return None; }
+        match self.native_scalar(field, 1)? {
+            None => Some(false),
+            Some(ValueRef::FlatBuffer { buf, pos }) => match buf.get(pos)? {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            },
+            Some(ValueRef::Json(value)) => value.as_bool(),
+        }
+    }
+
+    pub fn native_enum_i32(&self, name: &str) -> Option<i64> {
+        let field = self.class.field(name)?;
+        if field.ty != "enum" { return None; }
+        match self.native_scalar(field, 4)? {
+            None => Some(0),
+            Some(ValueRef::FlatBuffer { buf, pos }) => read_int(buf, pos, 4),
+            Some(ValueRef::Json(value)) => i32::try_from(value.as_i64()?).ok().map(i64::from),
+        }
+    }
+
     pub fn table(&self, name: &str) -> Option<Record<'a>> {
         let (value, field) = self.field_value(name)?;
         if field.kind != Kind::Table {

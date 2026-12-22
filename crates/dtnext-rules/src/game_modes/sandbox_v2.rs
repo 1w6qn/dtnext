@@ -9,7 +9,7 @@ use dtnext_rules_core::prelude::*;
 
 pub use content::Content;
 
-use super::sandbox::{flag, list, number, root_defaults, PARTITION};
+use super::sandbox::{flag, list, number, opens_new_topics, root_defaults, PARTITION};
 
 const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
 const TEMPLATE: &str = "SANDBOX_V2";
@@ -190,6 +190,9 @@ pub fn refresh(
     uid: &str,
     now: i64,
 ) -> Result<()> {
+    if !opens_new_topics(package) {
+        return Ok(());
+    }
     root_defaults(player)?;
     for (topic, _) in content.topics.object_entries() {
         if !player.contains(&[PARTITION, "template", TEMPLATE, topic]) {
@@ -213,6 +216,13 @@ pub fn apply(
     request: &Value,
 ) -> Result<Value> {
     let topic = request["topicId"].as_str().context("缺少生息演算主题")?;
+    if !opens_new_topics(package) && !(topic.is_empty() && action == Action::PinTopic) {
+        let saved = player.object_row(&[PARTITION, "template", TEMPLATE, topic]).is_some();
+        anyhow::ensure!(
+            saved && !matches!(action, Action::CreateGame | Action::GuideLoad | Action::EnterChallenge),
+            "生息演算当前不开放新主题或挑战"
+        );
+    }
     root_defaults(player)?;
     if matches!(action, Action::ChangeTopic | Action::PinTopic) {
         let key = if action == Action::ChangeTopic {

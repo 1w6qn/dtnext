@@ -534,7 +534,6 @@ const MINIMAL_SAVE: &str = r#"{
     "registerTs": 1700000000,
     "lastApAddTime": 1700000000,
     "ap": 0,
-    "maxAp": 135,
     "mainStageProgress": "main_00-01",
     "secretary": "char_002_amiya",
     "secretarySkinId": "char_002_amiya#1",

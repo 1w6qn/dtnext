@@ -8,6 +8,9 @@ const V2: &str = "SANDBOX_V2";
 const V3: &str = "SANDBOX_V3";
 
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    if dtnext_rules_core::gamedata::feature_flag(package, "IsSandboxPermFuncEnabled") == Some(false) {
+        return Ok(());
+    }
     let root = some_or!(package.root_record(SANDBOX_TABLE, "clz_Torappu_SandboxPermTable"), return Ok(()));
     let detail = some_or!(root.table("Detail"), return Ok(()));
     let is_open = |id: &str| {

@@ -33,6 +33,20 @@ pub(crate) mod activity;
 pub mod continuous;
 
 mod policy;
+mod compatibility;
+
+struct CompleteGainBonus(Option<f64>);
+
+pub(super) fn complete_gain_bonus(package: &Package) -> RuleResult<f64> {
+    package.cached_projection(|| {
+        let value = dtnext_rules_core::gamedata::root(package)
+            .and_then(|row| row.f32("CompleteGainBonus"))
+            .filter(|value| value.is_finite() && *value > 0.0)
+            // Preserve the authored f32's shortest decimal in the wider wire number.
+            .and_then(|value| value.to_string().parse::<f64>().ok());
+        CompleteGainBonus(value)
+    }).0.or_bad_request("当前原包缺少三星作战基础结算倍率（CompleteGainBonus）")
+}
 pub use policy::battle_policy_diagnostics;
 pub mod drop_patterns;
 pub mod archive;
@@ -288,48 +302,40 @@ fn write_paradox_addon(
     state.set_value(&path, value)?;
     Ok(())
 }
-/// 玩家等级曲线：PlayerExpMap[i] = 从 Lv(i+1) 升到 Lv(i+2) 所需经验，
-/// PlayerApMap[i] = Lv(i+1) 的 maxAp。
-fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
-    let root = some_or!(package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS), return (Vec::new(), Vec::new()));
-    let ints = |list: Option<dtnext_data::List<'_>>| -> Vec<i64> {
-        list.map(|list| {
-            (0..list.len())
-                .filter_map(|index| list.i64(index))
-                .collect()
-        })
-        .unwrap_or_default()
-    };
-    (
-        ints(root.list(PLAYER_EXP_MAP)),
-        ints(root.list(PLAYER_AP_MAP)),
-    )
-}
-
 pub(crate) fn grant_player_exp(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
+    now: i64,
     amount: i64,
 ) -> RuleResult {
-    if amount <= 0 {
-        return Ok(());
-    }
-    let (exp_map, ap_map) = package.map(level_maps).unwrap_or_default();
-    let mut level = state.get_i64(&["status", "level"]).unwrap_or(1).max(1);
-    let mut exp = state.get_i64_or_zero(&["status", "exp"])
-        .saturating_add(amount);
-    while let Some(need) = exp_map.get(level.saturating_sub(1) as usize) {
-        if *need <= 0 || exp < *need {
-            break;
-        }
-        exp -= *need;
+    if amount <= 0 { return Ok(()); }
+    let authored = dtnext_rules_core::gamedata::player_levels(package);
+    let curve = authored.as_ref().as_ref().or_internal("内容包缺少有效的博士等级和理智曲线")?;
+    let previous_level = state.get_i64(&["status", "level"]).unwrap_or(1).max(1);
+    if previous_level > curve.max() { return Ok(()); }
+    let saved_exp = state.get_i64_or_zero(&["status", "exp"]).max(0);
+    let mut level = previous_level;
+    let mut exp = saved_exp.saturating_add(amount);
+    while level < curve.max() {
+        let need = curve.exp_to_next(level).or_internal("内容包缺少有效的博士经验曲线")?;
+        if exp < need { break; }
+        exp -= need;
         level += 1;
-        if let Some(max_ap) = ap_map.get(level.saturating_sub(1) as usize) {
-            state.set_i64(&["status", "maxAp"], *max_ap)?;
-            state.wallet_set(dtnext_state::WalletCurrency::Ap, *max_ap)?;
-        }
     }
-    state.set_i64(&["status", "level"], level)?;
+    if level == curve.max() {
+        let saved_at_cap = if previous_level == level { saved_exp } else { 0 };
+        exp = curve.terminal_exp().map_or(saved_at_cap, |cap| exp.min(cap).max(saved_at_cap));
+    }
+
+    if level != previous_level {
+        let max_ap = curve.ap(level).or_internal("新博士等级没有对应的理智上限")?;
+        let available = dtnext_rules_core::item::current_ap(state, Some(package), now);
+        if available < max_ap {
+            dtnext_rules_core::item::grant_ap(state, Some(package), now, max_ap - available)?;
+        }
+        state.set_i64(&["status", "maxAp"], max_ap)?;
+        state.set_i64(&["status", "level"], level)?;
+    }
     state.set_i64(&["status", "exp"], exp)?;
     Ok(())
 }
@@ -664,7 +670,15 @@ fn battle_finish_checked(
             grant_ap(state, Some(package), now, outcome.ap_fail_return)?;
         }
     } else {
-        let scale = if complete_state == COMPLETE_STATE { 1.2 } else { 1.0 };
+        let scale = if complete_state != COMPLETE_STATE {
+            1.0
+        } else if stage.exp_gain > 0 || stage.gold_gain > 0 {
+            complete_gain_bonus(package)?
+        } else {
+            // An absent multiplier cannot affect a zero base. Independent fixed
+            // rewards below retain their authored total and aren't scaled.
+            complete_gain_bonus(package).unwrap_or_default()
+        };
         outcome.exp_scale = scale;
         outcome.gold_scale = scale;
         outcome.exp_gain = ((stage.exp_gain as f64 * scale).floor() as i64).saturating_mul(runs);
@@ -727,8 +741,14 @@ fn battle_finish_checked(
             ty: GOLD_TYPE.to_string(),
         });
     }
-    grant_player_exp(state, Some(package), outcome.exp_gain)?;
+    grant_player_exp(state, package, now, outcome.exp_gain)?;
     activity.grant_rewards(state, &mut outcome, &mut rewards, total_won_ap, runs, first_pass, drop_patterns)?;
+    if complete_state == COMPLETE_STATE && !campaign_entry && !is_replay
+        && !continuous && multiple.is_none() && !continuous::flag(&report, "giveUp")
+        && !continuous::flag(&report, "interrupt")
+    {
+        compatibility::sync_completed(state, package, &stage, &pending, started_at, now, &mut outcome)?;
+    }
     // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
     let ap_spent = total_won_ap.saturating_sub(outcome.ap_fail_return);
     // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。

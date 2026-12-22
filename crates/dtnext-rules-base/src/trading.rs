@@ -3,6 +3,7 @@
 
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap};
+use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
 use crate::building_skills::{Operator, buff_group_key, ActiveBuff};
@@ -47,6 +48,7 @@ activation_switch!(PENDING_ORDER_ENABLED, fixed_orders_enabled, enable_fixed_ord
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TradingConstants {
     pub gold_rate: i64,
+    diamond_rate: Option<i64>,
     pub reduce_time_unit: i64,
     pub order_limits: [i64; 3],
     order_rarities: [i64; 3],
@@ -89,6 +91,9 @@ pub fn load_trading_constants(package: &Package) -> Option<TradingConstants> {
     if gold.next().is_some() { return None; }
     Some(TradingConstants {
         gold_rate,
+        diamond_rate: package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .and_then(|row| row.i64("DiamondMaterialToShardExchangeRatio"))
+            .filter(|&n| (1..=i64::from(i32::MAX) / 2).contains(&n)),
         reduce_time_unit: root.i64("TradingReduceTimeUnit").filter(|value| *value > 0)?,
         order_limits,
         order_rarities,
@@ -363,44 +368,46 @@ fn generate_order(
     constants: &TradingConstants,
     max_point: &mut i64,
     fixed: bool,
-) -> Value {
+) -> Option<Value> {
     if strategy == "O_DIAMOND" {
+        let delivery = 2_i64;
+        let shards = delivery.checked_mul(constants.diamond_rate?)?;
         if fixed {
             *max_point = DIAMOND_ORDER_SECONDS;
         }
-        return json!({
+        return Some(json!({
             "instId": inst_id,
-            "delivery": [{ "id": "3141", "type": "MATERIAL", "count": 2 }],
+            "delivery": [{ "id": "3141", "type": "MATERIAL", "count": delivery }],
             "type": "O_DIAMOND",
-            "gain": { "id": "4003", "type": "DIAMOND_SHD", "count": 20 },
+            "gain": { "id": "4003", "type": "DIAMOND_SHD", "count": shards },
             "buff": [],
-        });
+        }));
     }
     if traits.special == Some(SpecialOrder::Pepe) {
         if fixed {
             *max_point = PEPE_ORDER_SECONDS;
         }
-        return json!({
+        return Some(json!({
             "instId": inst_id,
             "delivery": [],
             "type": "O_GOLD",
             "gain": { "id": "4001", "type": "GOLD", "count": if fixed { PEPE_FIXED_GAIN } else { constants.gold_rate * 2 } },
             "buff": [],
             "special": "pepe",
-        });
+        }));
     }
     if traits.special == Some(SpecialOrder::Closure) {
         if fixed {
             *max_point = order_seconds(2);
         }
-        return json!({
+        return Some(json!({
             "instId": inst_id,
             "delivery": [{ "id": "3003", "type": "MATERIAL", "count": 2 }],
             "type": "O_GOLD",
             "gain": { "id": "4001", "type": "GOLD", "count": if fixed { CLOSURE_FIXED_GAIN } else { constants.gold_rate * 3 } },
             "buff": [],
             "special": "closure",
-        });
+        }));
     }
     let rarity = if fixed && traits.use_order_rarity {
         constants.order_rarity(level)
@@ -448,7 +455,7 @@ fn generate_order(
     if let Some(special) = special {
         order["special"] = json!(special);
     }
-    order
+    Some(order)
 }
 
 fn pending_path(slot: &str) -> [&str; 3] {
@@ -621,9 +628,9 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
             let mut points = work.max_point;
             let traits = trade_order_traits(state, Some(package), &slot);
             let strategy = state.get_str(&tr_path(&slot, "strategy"));
-            let order = generate_order(
+            let Some(order) = generate_order(
                 uid, pending, level, strategy.as_deref().unwrap_or("O_GOLD"), traits, &constants, &mut points, true,
-            );
+            ) else { continue };
             state.set_i64(&tr_next_path(&slot, "order"), pending)?;
             state.set_i64(&tr_next_path(&slot, "processPoint"), points)?;
             state.set_i64(&tr_next_path(&slot, "maxPoint"), points)?;
@@ -896,6 +903,10 @@ impl TradeWork {
         let (mut pending, mut ceiling) = trading_order_ids(state, slot);
         let fixed = fixed_orders_enabled(state);
         let mut plan = fixed_order(state, slot, pending);
+        let strategy = state.get_str(&tr_path(slot, "strategy"));
+        if strategy.as_deref() == Some("O_DIAMOND") && constants.diamond_rate.is_none() && plan.is_none() {
+            return Ok(out);
+        }
         let mut speed = order_rate(plan.as_ref(), self.bonus);
         let mut remaining = self.remaining();
         let mut max = self.max_point;
@@ -940,7 +951,6 @@ impl TradeWork {
         let Some(Value::Array(mut stock)) = state.get(&tr_path(slot, "stock")) else { return Ok(out) };
         let Some(Value::Object(mut next)) = state.get(&tr_path(slot, "next")) else { return Ok(out) };
         let uid = state.get_i64_or_zero(&status_path("uid"));
-        let strategy = state.get_str(&tr_path(slot, "strategy"));
         let traits = trade_order_traits(state, package, slot);
         let generate = |id, points: &mut i64, lock| generate_order(
             uid, id, self.level, strategy.as_deref().unwrap_or("O_GOLD"), traits, constants, points, lock,
@@ -953,7 +963,8 @@ impl TradeWork {
         while (stock.len() as i64) < self.limit {
             if fixed {
                 if plan.is_none() && remaining == max as f64 {
-                    plan = Some(generate(pending, &mut max, true));
+                    let Some(order) = generate(pending, &mut max, true) else { break };
+                    plan = Some(order);
                     remaining = max as f64;
                     speed = order_rate(plan.as_ref(), self.bonus);
                 }
@@ -969,7 +980,8 @@ impl TradeWork {
                 break;
             }
             // 导入时已在计时且未锁定的订单沿用旧生成规则。
-            stock.push(plan.take().unwrap_or_else(|| generate(pending, &mut max, false)));
+            let Some(order) = plan.take().or_else(|| generate(pending, &mut max, false)) else { break };
+            stock.push(order);
             out.orders_generated += 1;
             ceiling = ceiling.saturating_add(1);
             pending = ceiling;
@@ -1072,6 +1084,12 @@ pub fn accelerate_production(
     {
         return Ok(AccelerateOutcome::default());
     }
+    if constants.diamond_rate.is_none()
+        && state.get_str(&tr_path(slot_id, "strategy")).as_deref() == Some("O_DIAMOND")
+        && fixed_order(state, slot_id, order_id).is_none()
+    {
+        return Ok(AccelerateOutcome::default());
+    }
     let remaining = work.remaining();
     // 原生无人机页按基础工作量除以 TradingReduceTimeUnit 计算需求；
     // 干员效率只影响自然流逝，不能再次乘到无人机贡献上。
@@ -1113,7 +1131,8 @@ fn strategy_locked(
     let completed = state.get_i64(&["building", "roomSlots", slot_id, "state"])
         .map_or(level, |status| crate::construction::completed_slot_level(status, level));
     !matches!(strategy, "O_GOLD" | "O_DIAMOND")
-        || (strategy == "O_DIAMOND" && completed < constants.strategy_unlock_level.max(1))
+        || (strategy == "O_DIAMOND" && (constants.diamond_rate.is_none()
+            || completed < constants.strategy_unlock_level.max(1)))
 }
 
 /// Native negotiation selects the strategy for subsequently generated orders.

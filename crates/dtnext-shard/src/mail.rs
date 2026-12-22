@@ -136,7 +136,26 @@ impl ShardWorker {
             None => self.mail_seed_row(uid, now)?,
         };
         self.refresh_collection(uid, now)?;
-        self.mail_deliver_collection_refunds(uid, list)
+        let mut list = self.mail_deliver_collection_refunds(uid, list)?;
+        self.resolve_birthday_mail_archive(uid, &mut list)?;
+        Ok(list)
+    }
+
+    fn resolve_birthday_mail_archive(&mut self, uid: &str, list: &mut [MailItem]) -> Result<(), ShardError> {
+        if list.is_empty() {
+            return Ok(());
+        }
+        let Some(package) = self.resources.package.clone() else { return Ok(()); };
+        let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        let Some(birthday) = player.get_i64(&["status", "birthday", "month"])
+            .zip(player.get_i64(&["status", "birthday", "day"])) else { return Ok(()); };
+        for item in list.iter_mut().filter(|item| item.archive_extra.is_none()) {
+            if let Some(archive) = mail::birthday_archive_for_delivery(&package, birthday, item) {
+                item.collection_id.clone_from(&archive.id);
+                item.archive_extra = Some(archive);
+            }
+        }
+        Ok(())
     }
 
     fn mail_claim_receipts(&self, uid: &str) -> Result<Option<BTreeMap<i64, i64>>, ShardError> {
@@ -523,7 +542,8 @@ impl ShardWorker {
     }
 
     pub(super) fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {
-        let inbox = self.mail_row(uid)?.unwrap_or_default();
+        let mut inbox = self.mail_row(uid)?.unwrap_or_default();
+        self.resolve_birthday_mail_archive(uid, &mut inbox)?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let history = Self::mail_collection_history(&mut player.player, &inbox);
         // 客户端可能比服务端内容包新；已拥有的记录不能再被旧展示目录过滤掉。

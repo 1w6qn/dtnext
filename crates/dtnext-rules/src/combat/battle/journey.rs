@@ -172,6 +172,13 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         return view;
     };
     let fee = super::battle_fee(&progress,package,now,&stage,false,super::ApMode::Standard);
+    if let Some(quote) = super::compatibility::quote(state, package, &stage, now) {
+        view["compatibility"] = json!({
+            "lowerStage": quote.lower.stage_id,
+            "nativeAdditionalAp": quote.lower.ap_cost,
+            "supported": quote.supports_sync(),
+        });
+    }
     if super::policy::require_event_drops(package, &stage, now, rank != super::COMPLETE_STATE).is_err()
         && view["issue"].is_null()
     {
@@ -187,12 +194,15 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     if charged == 0 || (super::policy::require_refund(package).is_ok() && fee.ap_fail_return == charged) {
         view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));
     }
-    let ticket = stage.practice_ticket_cost;
-    let held = state.get_i64_or_zero(&["status","practiceTicket"]);
-    view["practice"] = json!(if !flag("CanPractice") { "此关不支持演习".to_owned() }
-        else if super::policy::require_practice_cost(package, &stage).is_err() { "当前原包无法确认是否免券，暂不开启演习".to_owned() }
-        else if held < ticket { format!("还差 {} 张演习券",ticket - held) }
-        else { format!("演习券 {ticket} 张，不消耗理智") });
+    let ticket = rule.and_then(|record| super::policy::practice_cost(record).ok());
+    let held = dtnext_rules_core::item::practice::balance_at(state, package, now);
+    view["practice"] = json!(match (flag("CanPractice"), ticket) {
+        (false, _) => "此关不支持演习".to_owned(),
+        (true, None) => "当前原包没有有效的演习券费用，暂不开启演习".to_owned(),
+        (true, Some(0)) => "不消耗演习券或理智".to_owned(),
+        (true, Some(cost)) if held < cost => format!("还差 {} 张演习券", cost.saturating_sub(held)),
+        (true, Some(cost)) => format!("演习券 {cost} 张，不消耗理智"),
+    });
     let replay = !super::load_battle_replay(state,id).is_empty();
     let single = if !flag("CanBattleReplay") { "此关不支持代理" }
         else if rank < 2 { "还未通关，请先手动作战并保存代理" }

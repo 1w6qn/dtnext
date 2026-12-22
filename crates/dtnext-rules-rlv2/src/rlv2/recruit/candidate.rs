@@ -189,7 +189,7 @@ pub(in crate::rlv2) fn upgrade_source(state: &mut PlayerState, pkg: &Package, op
                 .filter(|source| source["charId"] == char_id)
         }
         Some("FREE" | "THIRD") => {
-            let rarity = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?.i64("Rarity")?;
+            let rarity = dtnext_rules_core::character::character_rarity(&pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?)?;
             let theme = current_theme(state)?;
             temporary_recruit_candidate(pkg, &theme, char_id, 0, rarity, true, &[])
         }
@@ -457,7 +457,7 @@ pub(super) fn temporary_pool(
         .filter(|(id, _)| {
             !crate::rlv2::mercenary::in_troop(current, id, false)
                 && pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_some_and(|ch| {
-                    rarity.is_none_or(|rarity| ch.i64("Rarity") == Some(rarity))
+                    rarity.is_none_or(|rarity| dtnext_rules_core::character::character_rarity(&ch) == Some(rarity))
                         && record_profession(pkg, &ch).is_some_and(|role| professions.contains(&role))
                 })
         })

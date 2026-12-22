@@ -8,11 +8,12 @@ fn has_stage_fields(package: &Package, fields: &[&str]) -> bool {
     })
 }
 
-pub(super) fn require_practice_cost(package: &Package, stage: &super::StandardBattleStage) -> RuleResult {
-    RuleError::reject_if(!has_stage_fields(package, &["PracticeTicketCost"]),
-        "当前原包缺少关卡演习券费用字段（PracticeTicketCost）")?;
-    RuleError::reject_if(stage.practice_ticket_cost > 0,
-        "当前原包无法确认是否免演习券，未扣券，暂不能开始本关演习")
+pub(super) fn practice_cost(stage: Record<'_>) -> RuleResult<i64> {
+    // A correctly typed, omitted FlatBuffers scalar is zero; an unknown
+    // schema or malformed row does not authorize a free practice attempt.
+    stage.native_enum_i32("PracticeTicketCost")
+        .filter(|&amount| amount >= 0)
+        .or_bad_request("当前原包缺少有效的关卡演习券费用（PracticeTicketCost）")
 }
 
 pub(super) fn require_refund(package: &Package) -> RuleResult {

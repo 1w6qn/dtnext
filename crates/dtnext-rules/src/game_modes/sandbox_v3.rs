@@ -10,7 +10,7 @@ use bag::BagSlot;
 use dtnext_rules_core::prelude::*;
 use crate::TemplateShopTables;
 
-use super::sandbox::{flag, list, number, root_defaults, Context, PARTITION};
+use super::sandbox::{flag, list, number, opens_new_topics, root_defaults, Context, PARTITION};
 const TEMPLATE: &str = "SANDBOX_V3";
 const BAND_SELECT: i64 = 0;
 const INIT_GAP: i64 = 1;
@@ -61,6 +61,7 @@ pub struct Content {
     basic: Value,
     items: Value,
     toolkit_ids: Vec<String>,
+    new_topics_open: bool,
 }
 
 impl Content {
@@ -89,6 +90,7 @@ impl Content {
             basic: root["basicInfo"].take(),
             items: Value::Object(items),
             toolkit_ids,
+            new_topics_open: opens_new_topics(package),
         }))
     }
 
@@ -203,10 +205,15 @@ fn archive_map_music(music: &mut Value) -> Result<bool> {
 }
 
 pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
-    root_defaults(player)?;
+    if content.new_topics_open {
+        root_defaults(player)?;
+    }
     for (topic, data) in content.topics.object_entries() {
-        content.restore_shop_toolkits(player, topic)?;
         let path = [PARTITION, "template", TEMPLATE, topic];
+        if !content.new_topics_open && player.object_row(&path).is_none() {
+            continue;
+        }
+        content.restore_shop_toolkits(player, topic)?;
         if !player.contains(&path) {
             player.set_value(&path, Value::Null)?;
         }
@@ -238,9 +245,13 @@ pub fn select_topic(
     pin: bool,
 ) -> Result<Value> {
     ensure!(content.contains(topic), "未知重启锚点主题");
+    let path = [PARTITION, "template", TEMPLATE, topic];
+    ensure!(
+        content.new_topics_open || player.object_row(&path).is_some(),
+        "重启锚点当前不开放新主题"
+    );
     root_defaults(player)?;
     content.restore_shop_toolkits(player, topic)?;
-    let path = [PARTITION, "template", TEMPLATE, topic];
     let mut save = player.get(&path).unwrap_or_default();
     let data = &content.topics[topic];
     let mut response = if pin { json!({}) } else { json!({"result": 0}) };
@@ -289,9 +300,13 @@ pub fn apply(
 ) -> Result<Value> {
     let topic = string(request, "topicId")?;
     ensure!(content.contains(topic), "未知重启锚点主题");
+    let path = [PARTITION, "template", TEMPLATE, topic];
+    ensure!(
+        content.new_topics_open || (action != Action::CreateGame && player.object_row(&path).is_some()),
+        "重启锚点当前不开放新主题或探索"
+    );
     root_defaults(player)?;
     content.restore_shop_toolkits(player, topic)?;
-    let path = [PARTITION, "template", TEMPLATE, topic];
     let private_path = ["dnExt", "sandboxV3", topic];
     let previous = player.get(&path).unwrap_or_default();
     let previous_private = player.get(&private_path).unwrap_or_else(|| json!({}));

@@ -24,7 +24,7 @@ impl ShardWorker {
             ShardReply::json_with_delta(&body, &mut player.player, &[], "商店响应体不是对象")
         };
         use dtnext_rules::ShopListKind as Kind;
-        if !matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra | Kind::Gp | Kind::Social) {
+        if !matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra | Kind::Gp | Kind::Social | Kind::Lmtgs | Kind::Epgs) {
             return render(self.player_mut(uid).map_err(anyhow_to_shard)?);
         }
 
@@ -37,7 +37,17 @@ impl ShardWorker {
             match kind {
                 Kind::Low => { dtnext_rules::refresh_ls_shop(state, &tables, now)?; }
                 Kind::Gp => { dtnext_rules::refresh_gp_shop(state, &tables, now)?; }
-                Kind::Social => { dtnext_rules::credit_shop::refresh_daily(state, now)?; }
+                Kind::Social => {
+                    if let Some(package) = package.as_deref() {
+                        dtnext_rules::credit_shop::settle_daily_carryover(state, package, now)?;
+                    }
+                    dtnext_rules::credit_shop::refresh_daily(state, now)?;
+                }
+                Kind::Lmtgs | Kind::Epgs => {
+                    if let Some(package) = package.as_deref() {
+                        dtnext_rules::limited_shop::settle_expired_contracts(state, package, now)?;
+                    }
+                }
                 Kind::High | Kind::Classic => { dtnext_rules::template_shop::refresh_firework_exchange(state)?; }
                 _ => {}
             }

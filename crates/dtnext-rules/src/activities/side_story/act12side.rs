@@ -383,7 +383,11 @@ fn set_squad(
 }
 
 fn validate_squad(state: &mut PlayerState, package: &Package, squad: &[String]) -> RuleResult {
-    RuleError::reject_if(squad.len() > 5, "最多配置五个标志物")?;
+    let limit = dtnext_rules_core::gamedata::root(package)
+        .and_then(|row| row.i64("CharmEquipCount"))
+        .and_then(|limit| usize::try_from(limit).ok())
+        .or_bad_request("当前原包缺少多索雷斯标志物槽位上限（CharmEquipCount）")?;
+    RuleError::reject_if(squad.len() > limit, &format!("最多配置 {limit} 个标志物"))?;
     let mut used = BTreeSet::new();
     for id in squad {
         let class = content::charm(package, id)

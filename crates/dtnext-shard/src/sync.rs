@@ -53,6 +53,10 @@ impl ShardWorker {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_SYNC_DATA, |player, package| {
             let state = &mut player.player;
+            if let Some(package) = package {
+                dtnext_rules::credit_shop::settle_daily_carryover(state, package, ts)?;
+                dtnext_rules::limited_shop::settle_expired_contracts(state, package, ts)?;
+            }
             if matches!(kind, AccountSync::Data { .. } | AccountSync::Status) {
                 dtnext_rules::construction::repair_empty_training_room(state)?;
             }

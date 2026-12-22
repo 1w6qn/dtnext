@@ -2,7 +2,7 @@
 
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, patch_default_skin, CHARACTER_TABLE,
+    patch_default_skin, CHARACTER_TABLE,
     CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, load_max_favor,
 };
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, UNIEQUIP_TABLE};
@@ -293,11 +293,10 @@ fn maxed_seed(
         let red_currency = shop_operator_completion::starting_red_currency(shop, now, MATERIAL_STOCK);
         inventory.insert("4006".to_owned(), json!(red_currency));
     }
-    let (doctor_level, max_ap) = package
-        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-        .and_then(|record| record.list(PLAYER_AP_MAP))
-        .and_then(|map| Some((map.len(), map.i64(map.len().checked_sub(1)?)?)))
-        .filter(|(_, ap)| *ap > 0).or_internal("Content does not define the maximum level and AP")?;
+    let levels = dtnext_rules_core::gamedata::player_levels(package);
+    let authored = levels.as_ref().as_ref().or_internal("Content does not define the maximum level and AP")?;
+    let doctor_level = authored.max();
+    let max_ap = authored.ap(doctor_level).or_internal("Content does not define the maximum level and AP")?;
     let mut seed = PlayerState::default_minimal();
     let mut save: Value = dtnext_json::from_slice(&seed.to_bytes())
         .map_err(|err| RuleError::internal(err.to_string()))?;

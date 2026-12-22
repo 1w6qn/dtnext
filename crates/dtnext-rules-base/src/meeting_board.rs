@@ -353,17 +353,12 @@ pub fn claim_info_share_reward(
 }
 
 fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
-    let slot = state.find_map_str_field(&["building", "roomSlots"], "roomId", |id, room| {
-        (room == "MEETING").then(|| id.to_owned())
-    })?;
-    Some(state.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(1))
+    i64::try_from(completed_friend_assist_slots(state)).ok().filter(|&level| level > 0)
 }
 
-/// PRTS《罗德岛基建/会客室》建造与升级：每级解锁对应的一个助战栏。
+/// 建造目标不等于已完工等级。保留旧公开 API 与已存槽位的下标。
 pub fn unlocked_assist_slots(state: &mut PlayerState) -> usize {
-    meeting_slot_level(state)
-        .and_then(|level| usize::try_from(level).ok())
-        .unwrap_or(0)
+    completed_friend_assist_slots(state)
 }
 
 /// Strict completed-room gate for writing or materializing the player’s assist slots.

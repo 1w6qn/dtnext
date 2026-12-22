@@ -13,6 +13,10 @@ const WEEKLY: &str = "SPECIAL_OPERATOR_WEEKLY";
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut draft = state.fork();
     seed_paradox_progress(&mut draft, package, now)?;
+    if dtnext_rules_core::gamedata::feature_flag(package, "IsSoCharEnabled") == Some(false) {
+        *state = draft;
+        return Ok(());
+    }
     mission_progress::sync_special_training(&mut draft, package)?;
     mission_progress::sync_special_weekly(&mut draft, package, now)?;
 

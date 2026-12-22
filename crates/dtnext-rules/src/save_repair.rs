@@ -13,7 +13,7 @@ const DEFAULTS: &str = r#"{
     "nickName":"Doctor", "nickNumber":"0001", "level":1, "exp":0,
     "socialPoint":0, "gachaTicket":0, "tenGachaTicket":0, "instantFinishTicket":0,
     "hggShard":0, "lggShard":0, "recruitLicense":0, "buyApRemainTimes":0,
-    "ap":0, "maxAp":135, "androidDiamond":0, "iosDiamond":0, "diamondShard":0,
+    "ap":0, "androidDiamond":0, "iosDiamond":0, "diamondShard":0,
     "gold":0, "practiceTicket":0, "lastRefreshTs":0, "lastApAddTime":0,
     "registerTs":0, "lastOnlineTs":0, "resume":"", "flags":{}
   },
@@ -327,30 +327,22 @@ fn changes(before: Option<&Value>, after: &Value, path: &str, out: &mut Map<Stri
 }
 
 fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
-    use crate::char_rotation::{DEFAULT_BACKGROUND, DEFAULT_THEME};
     let registered = root["status"]["registerTs"].i64_or_zero();
     let unlock = registered.max(1);
-
-    // These two placeholders came from the minimal seed, not from player selections.
-    if root.get("background").and_then(|b| b.get("selected")).and_then(Value::as_str) == Some("bg_black")
-        && !crate::home::background_known(package, "bg_black")
-        && crate::home::background_known(package, DEFAULT_BACKGROUND)
-    {
-        let background = root.get_mut("background").unwrap().as_object_mut().unwrap();
-        normalize(background.entry("bgs").or_insert_with(|| json!({})), &json!({}));
-        background["bgs"].as_object_mut().unwrap().entry(DEFAULT_BACKGROUND.to_owned())
-            .or_insert_with(|| json!({"unlock": unlock}));
-        background.insert("selected".into(), json!(DEFAULT_BACKGROUND));
-    }
-    if root.get("homeTheme").and_then(|t| t.get("selected")).and_then(Value::as_str) == Some("default")
-        && !crate::home::theme_known(package, "default")
-        && crate::home::theme_known(package, DEFAULT_THEME)
-    {
-        let theme = root.get_mut("homeTheme").unwrap().as_object_mut().unwrap();
-        normalize(theme.entry("themes").or_insert_with(|| json!({})), &json!({}));
-        theme["themes"].as_object_mut().unwrap().entry(DEFAULT_THEME.to_owned())
-            .or_insert_with(|| json!({"unlock": unlock}));
-        theme.insert("selected".into(), json!(DEFAULT_THEME));
+    // Only the now-invalid placeholders from the package-free seed can be replaced.
+    if let Some((bg, theme)) = crate::home::starter_appearance(package) {
+        for (part, assets, placeholder, default, placeholder_known) in [
+            ("background", "bgs", "bg_black", bg, crate::home::background_known(package, "bg_black")),
+            ("homeTheme", "themes", "default", theme, crate::home::theme_known(package, "default")),
+        ] {
+            if placeholder_known { continue; }
+            let Some(section) = root.get_mut(part).and_then(Value::as_object_mut) else { continue };
+            if section.get("selected").and_then(Value::as_str) != Some(placeholder) { continue; }
+            normalize(section.entry(assets).or_insert_with(|| json!({})), &json!({}));
+            section.get_mut(assets).and_then(Value::as_object_mut).unwrap().entry(default.to_owned())
+                .or_insert_with(|| json!({"unlock": unlock}));
+            section.insert("selected".into(), json!(default));
+        }
     }
 
     const AMIYA: &str = "char_002_amiya";
@@ -464,6 +456,17 @@ fn plan(
     // UID 属于账号与分片，不能相信导入模板或损坏字段中的 UID。
     let status = root.get_mut("status").and_then(Value::as_object_mut).unwrap();
     status.insert("uid".into(), json!(uid));
+    if !status.get("maxAp").and_then(Value::as_i64).is_some_and(|value| value > 0) {
+        let stored_numeric = status.get("maxAp").and_then(Value::as_str)
+            .and_then(|text| text.trim().parse::<i64>().ok()).filter(|&ap| ap > 0);
+        let authored = || {
+            let (package, level) = package.zip(status.get("level").and_then(Value::as_i64))?;
+            dtnext_rules_core::gamedata::player_levels(package).as_ref().as_ref()?.ap(level)
+        };
+        if let Some(ap) = stored_numeric.or_else(authored) {
+            status.insert("maxAp".into(), json!(ap));
+        }
+    }
     repair_birthday(status);
     if let Some(values) = root.get_mut("inventory").and_then(Value::as_object_mut) {
         for count in values.values_mut() {

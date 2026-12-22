@@ -31,6 +31,43 @@ pub fn friend_rules(package: Option<&Package>) -> FriendRules {
     }
 }
 
+/// Stable roster period in the content table's local-day schedule.
+pub fn quest_assist_epoch(package: &Package, now: i64) -> Option<i64> {
+    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::reset::GAME_RESET_UTC_OFFSET_SECONDS;
+    const SLOT_CLASS: &str = "clz_Torappu_GameDataConsts_CharAssistRefreshTimeState";
+    let root = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    let schedule = root.list("CharAssistRefreshTime")?;
+    let row_schema = package.schema.class(SLOT_CLASS)?;
+    if schedule.is_empty()
+        || !matches!(row_schema.field("Hour")?.kind, Kind::Int(_))
+        || !matches!(row_schema.field("Minute")?.kind, Kind::Int(_))
+    {
+        return None;
+    }
+    let mut slots = Vec::with_capacity(schedule.len());
+    for row in schedule.records() {
+        // FlatBuffers omit the zero-valued minute, but a malformed value is
+        // not a midnight/default refresh.
+        let hour = if row.has("Hour") { row.i64("Hour")? } else { 0 };
+        let minute = if row.has("Minute") { row.i64("Minute")? } else { 0 };
+        if !(0..24).contains(&hour) || !(0..60).contains(&minute) {
+            return None;
+        }
+        slots.push(hour * 3_600 + minute * 60);
+    }
+    if slots.len() != schedule.len() { return None; }
+    slots.sort_unstable();
+    if slots.windows(2).any(|pair| pair[0] == pair[1]) { return None; }
+    let local = now.saturating_add(GAME_RESET_UTC_OFFSET_SECONDS);
+    let day = local.div_euclid(86_400);
+    let slot = slots.partition_point(|&sec| sec <= local.rem_euclid(86_400));
+    let count = i64::try_from(slots.len()).ok()?;
+    // Ordinals advance by one at either boundary, including the last
+    // window of the prior civil day. No player state or RNG is rerolled.
+    Some(day.saturating_mul(count).saturating_add(i64::try_from(slot).ok()? - 1))
+}
+
 /// An explicitly non-player loan roster for the local service's empty directory.
 #[derive(Default)]
 pub struct LocalQuestAssistCatalog {

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use dtnext_data::record::strings;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    char_object, template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
+    char_object, character_rarity, template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
     GAME_DATA_CLASS, GAME_DATA_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::squad::{slot_skill_index, slot_string};
@@ -96,7 +96,7 @@ pub fn set_assist_char_list(
         let limit = rarity_limit[slot];
         if limit >= 0 {
             let rarity = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                .and_then(|record| record.i64("Rarity"))
+                .as_ref().and_then(character_rarity)
                 .ok_or_else(|| RuleError::internal(format!("助战干员缺少稀有度: {char_id}")))?;
             if rarity > limit {
                 return Err(RuleError::bad_request(format!(

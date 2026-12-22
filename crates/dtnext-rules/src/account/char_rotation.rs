@@ -368,9 +368,8 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
         let Ok(id) = next_preset_id(presets) else {
             return Ok(());
         };
-        let name = game_consts(package)
-            .and_then(|data| const_string(data, "DefaultCrpresetName"))
-            .unwrap_or(DEFAULT_PRESET_NAME);
+        let Ok(name) = game_consts(package)
+            .and_then(|data| const_string(data, "DefaultCrpresetName")) else { return Ok(()) };
         let slots = json!([{ "charId": char_id, "skinId": skin_id, "skinSp": skin_sp }]);
         presets.insert(
             id.clone(),

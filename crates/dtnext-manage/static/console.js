@@ -206,7 +206,8 @@ function renderResources(resources) {
     ? continuous.bounds.min + "～" + continuous.bounds.max + " 场"
     : continuous?.source === "invalid" ? "配置无效" : continuous ? "关闭" : "—");
   const credit = resources?.gameplay?.creditCarryover;
-  setText("resourceCreditLimit", credit ? credit.tableLimit + "（表值，未执行扣减）" : "—");
+  setText("resourceCreditLimit", credit ? credit.tableLimit + (credit.enforced
+    ? "（已知跨日时结转，同日可超）" : "（表值，未执行扣减）") : "—");
 }
 
 function renderApRegeneration(rule) {

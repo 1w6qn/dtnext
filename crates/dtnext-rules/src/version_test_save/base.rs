@@ -49,7 +49,7 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
     }
     if net_power < 0 { return Err(fail("net power")); }
     if dorms != dorm_capacity { return Err(fail("incomplete dormitory layout")); }
-    let constants = package.root_record(super::GAME_DATA_TABLE, super::GAME_DATA_CLASS)
+    let constants = dtnext_rules_core::gamedata::root(package)
         .ok_or_else(|| fail("game constants"))?;
     let width = |field| constants.list(field).map(|slots| slots.len()).filter(|count| *count > 0)
         .ok_or_else(|| fail(field));

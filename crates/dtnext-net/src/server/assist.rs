@@ -65,7 +65,7 @@ impl AssistRefresh {
 }
 
 impl RefreshEntry {
-    fn view(&mut self, now: i64, ask: bool, battle: Option<String>) -> (usize, i64) {
+    fn view(&mut self, now: i64, ask: bool, battle: Option<String>, epoch: Option<i64>) -> (usize, i64) {
         if self.quest_seen && self.last_battle != battle {
             self.rotation = self.rotation.wrapping_add(1);
         }
@@ -82,7 +82,10 @@ impl RefreshEntry {
             self.allow_ask = now.saturating_add(cooldown);
             self.rotation = self.rotation.wrapping_add(1);
         }
-        (self.rotation, self.allow_ask.max(now))
+        // The original scheduled change affects the ordinary roster only.
+        // Leave the manual cooldown, battle-based offset and ticket pages alone.
+        let rotation = self.rotation.wrapping_add(epoch.unwrap_or(0) as usize);
+        (rotation, self.allow_ask.max(now))
     }
 }
 
@@ -127,7 +130,7 @@ pub(super) async fn quest_list(
         return bad_request();
     }
     let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
-    let (excluded, last_battle): (BTreeSet<String>, Option<String>) =
+    let (excluded, last_battle, epoch): (BTreeSet<String>, Option<String>, Option<i64>) =
         match send_to_shard(state, uid, now, player_ops::battle::QuestAssistContext { squad_id })
         .await
         {
@@ -138,7 +141,7 @@ pub(super) async fn quest_list(
             out => return shard_reply(out, 200),
         };
     let mut candidate = entry.clone();
-    let (rotation, allow_ask) = candidate.view(now, ask_refresh, last_battle);
+    let (rotation, allow_ask) = candidate.view(now, ask_refresh, last_battle, epoch);
     let profiles = match providers(state, uid, now, rotation, false).await {
         Ok(profiles) => profiles,
         Err(out) => return out,

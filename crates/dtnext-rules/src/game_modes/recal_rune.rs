@@ -130,11 +130,16 @@ pub struct RecalRuneTables {
     unlock_level_ids: Vec<String>,
     junior_reward_medals: i64,
     senior_reward_medals: i64,
+    new_seasons_open: bool,
 }
 
 impl RecalRuneTables {
     pub fn load(package: &Package) -> Self {
-        let mut tables = Self::default();
+        let mut tables = Self {
+            new_seasons_open: dtnext_rules_core::gamedata::feature_flag(package, "IsRecalRuneFuncEnabled")
+                != Some(false),
+            ..Self::default()
+        };
         let root = some_or!(package.root_record(CRISIS_V2_TABLE, CRISIS_V2_CLASS), return tables);
         let shared = some_or!(root.table(RECAL_RUNE_FIELD), return tables);
         if let Some(consts) = shared.table("ConstData") {
@@ -214,8 +219,15 @@ impl RecalRuneTables {
     ) -> Vec<&RecalSeason> {
         self.seasons
             .values()
-            .filter(|season| self.playable_season(state, &season.season_id, now).is_ok())
+            .filter(|season| {
+                self.season_entry_open(state, &season.season_id)
+                    && self.playable_season(state, &season.season_id, now).is_ok()
+            })
             .collect()
+    }
+
+    fn season_entry_open(&self, state: &mut PlayerState, id: &str) -> bool {
+        self.new_seasons_open || state.object_row(&[ROOT, "seasons", id]).is_some()
     }
 
     pub fn junior_reward_medals(&self) -> i64 {
@@ -227,18 +239,22 @@ impl RecalRuneTables {
     }
 
     pub(crate) fn next_opening(&self, now: i64) -> i64 {
+        if !self.new_seasons_open {
+            return i64::MAX;
+        }
         self.seasons.values().map(|season| season.start_ts)
             .filter(|&start| start > now).min().unwrap_or(i64::MAX)
     }
 
     /// 客户端需要玩家分区和关卡条目才能显示全息作战矩阵批次。
     pub fn sync_progress(&self, state: &mut PlayerState, now: i64) -> RuleResult {
-        let mut seasons = self
+        let seasons: Vec<_> = self
             .seasons
             .values()
-            .filter(|season| season.start_ts <= now && !season.stages.is_empty())
-            .peekable();
-        if seasons.peek().is_none() {
+            .filter(|season| season.start_ts <= now && !season.stages.is_empty()
+                && self.season_entry_open(state, &season.season_id))
+            .collect();
+        if seasons.is_empty() {
             return Ok(());
         }
         let mut root = read_root(state);
@@ -360,6 +376,7 @@ pub fn battle_start(
     let season_id = season_id.trim();
     let stage_id = stage_id.trim();
     let season = tables.playable_season(state, season_id, now)?;
+    RuleError::reject_if(!tables.season_entry_open(state, season_id), "全息作战当前不开放新批次")?;
     let stage = season
         .stage(stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知重构符文关卡：{}", label(stage_id))))?;

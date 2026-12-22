@@ -60,6 +60,7 @@ pub(crate) fn apply_sender(
         "gift" => {
             let target = text(args, "target")?;
             RuleError::reject_if(target == uid, "不能向自己赠送线索")?;
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
             if crate::accrue::building_clock(state).is_some() {
                 crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
             }

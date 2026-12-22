@@ -3,6 +3,10 @@ use dtnext_rules_core::prelude::*;
 
 pub(super) const PARTITION: &str = "sandboxPerm";
 
+pub(super) fn opens_new_topics(package: &Package) -> bool {
+    dtnext_rules_core::gamedata::feature_flag(package, "IsSandboxPermFuncEnabled") != Some(false)
+}
+
 pub(super) struct Context<'a, Mode = ()> {
     pub player: &'a mut PlayerState,
     pub package: &'a Package,

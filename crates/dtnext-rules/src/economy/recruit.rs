@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{GACHA_TABLE, GACHA_CLASS};
 use dtnext_rules_core::item::Resource;
@@ -24,6 +24,7 @@ const GACHA_DETAIL: &str = "RecruitDetail";
 const RECRUIT_LICENSE_ID: &str = "7001";
 const INSTANT_TICKET_ID: &str = "7002";
 const TAG_COUNT: usize = 5;
+const INITIAL_TAGS_PENDING: &[&str] = &["recruit", "initialTagsPending"];
 /// 客户端 RecruitBuildConfigStateBean.MIN_BUILD_TIME / MAX_TAG_SELECT_NUM。
 const MIN_RECRUIT_SECONDS: i64 = 3_600;
 const MAX_SELECTED_TAGS: usize = 3;
@@ -454,6 +455,21 @@ fn write_slot(
     Ok(changed)
 }
 
+pub(crate) fn mark_initial_tags_pending(state: &mut PlayerState) -> RuleResult {
+    crate::ext::ext_set_i64(state, INITIAL_TAGS_PENDING, 1)?;
+    Ok(())
+}
+
+fn native_initial_tags(package: &Package, data: &RecruitData) -> Option<Vec<i64>> {
+    let row = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    let list = row.list("InitRecruitTagList")?;
+    if list.len() != TAG_COUNT { return None }
+    let tags: Vec<i64> = (0..list.len()).map(|i| {
+        list.i64(i).filter(|tag| data.candidate_tags.contains(tag))
+    }).collect::<Option<_>>()?;
+    (tags.iter().collect::<BTreeSet<_>>().len() == tags.len()).then_some(tags)
+}
+
 pub fn sync_normal_gacha(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -463,20 +479,34 @@ pub fn sync_normal_gacha(
     let mut changed = false;
     if let Some(package) = package {
         let rules = slot_rules::rules(package);
-        let unlocked: Vec<_> = rules.as_ref().iter().flatten().enumerate()
-            .filter_map(|(index, gate)| {
-                let id = i64::try_from(index).ok()?;
-                (matches!(read_slot_i64(state, id, "state"), None | Some(0))
-                    && check_recruit_slot_unlock(state, package, gate, id).is_ok())
-                    .then_some(id)
-            })
-            .collect();
+        let gates = rules.as_ref().as_deref().unwrap_or_default();
+        let initial_gate = match gates.first() {
+            Some(slot_rules::Gate::StagePassed { id })
+                if crate::ext::ext_get_i64(state, INITIAL_TAGS_PENDING) == Some(1) => Some(id.as_str()),
+            _ => None,
+        };
+        let unlocked: Vec<_> = gates.iter().enumerate().filter_map(|(index, gate)| {
+            let id = i64::try_from(index).ok()?;
+            (matches!(read_slot_i64(state, id, "state"), None | Some(0))
+                && check_recruit_slot_unlock(state, package, gate, id).is_ok())
+                .then_some((id, matches!(gate, slot_rules::Gate::StagePassed { id }
+                    if Some(id.as_str()) == initial_gate)))
+        }).collect();
         if !unlocked.is_empty() {
             let data = load(package)?;
+            let initial_tags = initial_gate.and_then(|_| native_initial_tags(package, &data));
+            let mut initialized = false;
             let mut rng = Rng::new(seed);
-            for id in unlocked {
-                let tags = refresh_tags(&data, &mut rng)?;
+            for (id, first) in unlocked {
+                let tags = match (first, &initial_tags) {
+                    (true, Some(tags)) => tags.clone(),
+                    _ => refresh_tags(&data, &mut rng)?,
+                };
                 changed |= write_empty_slot(state, id, &tags)?;
+                initialized |= first;
+            }
+            if initialized {
+                changed |= crate::ext::ext_remove(state, INITIAL_TAGS_PENDING)?;
             }
         }
     }

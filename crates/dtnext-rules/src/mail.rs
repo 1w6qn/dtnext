@@ -5,6 +5,9 @@ use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use serde::{Deserialize, Serialize};
 
+mod birthday;
+pub use birthday::birthday_archive_for_delivery;
+
 pub const TYPE_FROM_PERSON: &str = "FROM_PERSON";
 pub const TYPE_FROM_SYSTEM: &str = "FROM_SYSTEM";
 pub const TYPE_SURVEY: &str = "SURVEY";

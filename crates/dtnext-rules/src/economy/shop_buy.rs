@@ -382,7 +382,15 @@ fn buy_store_good(
         crate::shop::refresh_ls_shop(state, tables, now)?;
     }
     if kind == ShopListKind::Social {
+        if let Some(package) = package {
+            crate::credit_shop::settle_daily_carryover(state, package, now)?;
+        }
         crate::credit_shop::refresh_daily(state, now)?;
+    }
+    if matches!(kind, ShopListKind::Lmtgs | ShopListKind::Epgs) {
+        if let Some(package) = package {
+            crate::limited_shop::settle_expired_contracts(state, package, now)?;
+        }
     }
     let table = match kind {
         Social => Cow::Owned(tables.social_list(package, state, now)),
@@ -1255,8 +1263,13 @@ pub fn use_voucher_skin(
         {
             return Ok(BuyOutcome::rejected());
         }
+        use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+        let vouchers = package.and_then(|package| package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
+            .and_then(|root| root.i64("VoucherSkinRedeem"))
+            .filter(|&count| (1..=i64::from(i32::MAX)).contains(&count))
+            .or_bad_request("当前原包缺少普通时装自选凭证用量")?;
         acquire_shop_skin(state, package, now, good_id, skin, |state|
-            charge_consumable(state, now, item, Some(inst), 1))
+            charge_consumable(state, now, item, Some(inst), vouchers))
     })
 }
 

@@ -922,7 +922,7 @@ pub fn battle_sweep(
         now,
         &[RewardBundle::new("4001", gain.gold_gain, "GOLD")],
     )?;
-    crate::battle::grant_player_exp(state, Some(package), gain.exp_gain)?;
+    crate::battle::grant_player_exp(state, package, now, gain.exp_gain)?;
     Ok(SweepOutcome {
         result: 0,
         current_fee_before: before,

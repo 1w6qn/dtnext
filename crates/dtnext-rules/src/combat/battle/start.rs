@@ -56,6 +56,7 @@ fn apply_start(
     )?;
     activity::save_and_pay(state, writes)?;
     if writes.is_practice {
+        dtnext_rules_core::item::practice::refresh(state, package, writes.ts)?;
         if writes.practice_cost > 0 {
             dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::PracticeTicket)
                 .debit(state, None, "演习券", writes.practice_cost)?;
@@ -291,6 +292,19 @@ pub(super) fn battle_fee(
     BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit }
 }
 
+fn stage_start_squad_allowed(
+    state: &mut PlayerState, package: &Package, stage: &str, squad: &Value,
+) -> bool {
+    let Some(condition) = stage_start_cond(package, stage) else { return true };
+    if condition.is_not_pass && stage_cleared(state, stage) {
+        return true;
+    }
+    let stats = squad_char_stats(state, squad);
+    condition.require_chars.iter().all(|(char_id, need)| {
+        stats.iter().any(|(id, phase, _)| id == char_id && phase >= need)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn battle_start_checked(
     state: &mut PlayerState,
@@ -307,7 +321,10 @@ fn battle_start_checked(
     let use_practice_ticket = options.use_practice_ticket;
     let is_interlock = interlock_stage.is_some();
     let requested = stage_id.trim();
-    if requested.is_empty() || (options.is_retro && !activity::retro_allowed(requested)) {
+    if requested.is_empty()
+        || (options.is_retro && !activity::retro_allowed(requested))
+        || (use_practice_ticket && options.is_replay)
+    {
         return Ok(StandardBattleStartOutcome::rejected());
     }
     let Some((stage, mut entry)) =
@@ -338,18 +355,8 @@ fn battle_start_checked(
         return Ok(StandardBattleStartOutcome::rejected());
     }
     // 8-16 等关卡要求编队中有精二阿米娅，普通前置关卡条件无法表达。
-    if let Some(cond) = stage_start_cond(package, &stage.stage_id) {
-        if !(cond.is_not_pass && stage_cleared(state, &stage.stage_id)) {
-            let stats = squad_char_stats(state, squad);
-            let satisfied = cond.require_chars.iter().all(|(char_id, need)| {
-                stats
-                    .iter()
-                    .any(|(id, phase, _)| id == char_id && phase >= need)
-            });
-            if !satisfied {
-                return Ok(StandardBattleStartOutcome::rejected());
-            }
-        }
+    if !stage_start_squad_allowed(state, package, &stage.stage_id, squad) {
+        return Ok(StandardBattleStartOutcome::rejected());
     }
     if !use_practice_ticket && !is_interlock {
         let may_first = dtnext_rules_core::activity::stage_state(state, &stage.stage_id) != COMPLETE_STATE;
@@ -361,17 +368,19 @@ fn battle_start_checked(
         }
     }
     let practice_cost = if use_practice_ticket {
-        policy::require_practice_cost(package, &stage)?;
-        stage.practice_ticket_cost
+        let Some(record) = activity::quest_record(package, &stage.stage_id, now, options.is_retro)
+            .filter(|record| record.native_bool("CanPractice") == Some(true))
+        else {
+            return Ok(StandardBattleStartOutcome::rejected());
+        };
+        let cost = policy::practice_cost(record)?;
+        if cost > 0 && dtnext_rules_core::item::practice::balance_at(state, package, now) < cost {
+            return Ok(StandardBattleStartOutcome::rejected());
+        }
+        cost
     } else {
         0
     };
-    if use_practice_ticket && practice_cost > 0 {
-        let held = state.get_i64_or_zero(&["status", "practiceTicket"]);
-        if held < practice_cost {
-            return Ok(StandardBattleStartOutcome::rejected());
-        }
-    }
     if !entry.prepare_tickets(state, use_practice_ticket) {
         return Ok(StandardBattleStartOutcome::rejected());
     }
@@ -388,6 +397,9 @@ fn battle_start_checked(
         }
     }
     if !use_practice_ticket && !stage.is_campaign() && !is_interlock && !is_six_star_run {
+        if stage.exp_gain > 0 || stage.gold_gain > 0 {
+            super::complete_gain_bonus(package)?;
+        }
         policy::require_favor(package, 2)?;
         policy::require_favor(package, COMPLETE_STATE)?;
         for favor in [stage.pass_favor, stage.complete_favor] {
@@ -409,6 +421,15 @@ fn battle_start_checked(
     if deferred_ap && !continuous::debit_ap(state, Some(package), now, ap_debit)? {
         return Ok(StandardBattleStartOutcome::rejected());
     }
+    let compatibility = if ap_mode == ApMode::Standard && !use_practice_ticket && !options.is_replay
+        && !options.is_retro && !is_interlock && !stage.is_campaign() && addon_char_id.is_none()
+        && entry.obsidian_entry.is_none() && entry.escort_task.is_none()
+    {
+        compatibility::quote(state, package, &stage, now).filter(|quote| {
+            quote.supports_sync()
+                && stage_start_squad_allowed(state, package, &quote.lower.stage_id, squad)
+        })
+    } else { None };
     let login_time = dtnext_rules_core::report::login_time_of(state);
     apply_start(
         state,
@@ -431,6 +452,9 @@ fn battle_start_checked(
         if deferred_ap { 0 } else { ap_debit },
         (entry.escort_task.is_none() && !is_six_star_run).then_some(progress),
     )?;
+    if let Some(compatibility) = compatibility {
+        compatibility.freeze(state)?;
+    }
     if is_six_star_run {
         ext_set(state, &["battle", PENDING_BATTLE, "sixStarSimulation"], json!(true))?;
     }

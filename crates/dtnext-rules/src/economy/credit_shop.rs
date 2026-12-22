@@ -6,14 +6,35 @@ use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
 const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
 pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
 const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
+const CARRYOVER_DAY: &[&str] = &["shop", "creditCarryoverDay"];
 
-/// 提供同一内容包声明的结转阈值。尚未确认首次跨日提醒及余额例外，不执行扣减。
+/// 同一内容包声明的跨日余额上限，不限制当天的信用获取。
 pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
     use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 
     package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .i64("CreditLimit")
         .filter(|limit| *limit > 0)
+}
+
+/// Importing a save without our day marker only establishes the baseline.
+pub fn settle_daily_carryover(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
+    let Some(limit) = diagnostic_credit_limit(package) else { return Ok(false) };
+    let day = crate::reset::game_day_key(now);
+    let previous = crate::ext::ext_get_i64(state, CARRYOVER_DAY);
+    if previous.is_some_and(|known| known >= day) {
+        return Ok(false);
+    }
+    state.try_update(|candidate| {
+        if previous.is_some() {
+            let currency = dtnext_state::WalletCurrency::SocialPoint;
+            let balance = candidate.wallet_balance(currency);
+            if balance > limit {
+                candidate.wallet_set(currency, limit)?;
+            }
+        }
+        crate::ext::ext_set_i64(candidate, CARRYOVER_DAY, day)
+    })
 }
 
 pub fn day_index(now: i64) -> i64 {

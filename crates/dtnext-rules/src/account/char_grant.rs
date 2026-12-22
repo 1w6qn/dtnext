@@ -146,13 +146,39 @@ pub fn seed_history_roster<'a>(
         if package.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none() {
             continue;
         }
-        create_char(state, package, now, inst, id)?;
-        state.set_i64(&["dexNav", "character", id, "charInstId"], inst)?;
-        state.set_i64(&["dexNav", "character", id, "count"], 1)?;
+        seed_owned_char(state, package, now, inst, id)?;
         inst += 1;
     }
     state.set_i64(&["troop", "curCharInstId"], inst)?;
     Ok((inst - 1) as usize)
+}
+
+fn seed_owned_char(
+    state: &mut PlayerState, package: &Package, now: i64, inst: i64, id: &str,
+) -> RuleResult {
+    create_char(state, package, now, inst, id)?;
+    state.set_i64(&["dexNav", "character", id, "charInstId"], inst)?;
+    state.set_i64(&["dexNav", "character", id, "count"], 1)?;
+    Ok(())
+}
+
+pub(crate) fn seed_starting_roster(
+    state: &mut PlayerState, package: &Package, now: i64, ids: &[&str],
+) -> RuleResult {
+    let mut next = state.get_i64(&["troop", "curCharInstId"]).unwrap_or(1).max(1);
+    for &id in ids {
+        if let Some(inst) = state.get_i64(&["dexNav", "character", id, "charInstId"]) {
+            RuleError::internal_if(inst <= 0 || state.get_str(&["troop", "chars", &inst.to_string(), "charId"]).as_deref() != Some(id),
+                "开局干员与图鉴实例不一致")?;
+            next = next.max(inst.checked_add(1).or_internal("开局干员实例编号已耗尽")?);
+            continue;
+        }
+        RuleError::internal_if(state.contains(&["troop", "chars", &next.to_string()]), "开局干员实例已占用")?;
+        seed_owned_char(state, package, now, next, id)?;
+        next = next.checked_add(1).or_internal("开局干员实例编号已耗尽")?;
+    }
+    state.set_i64(&["troop", "curCharInstId"], next)?;
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

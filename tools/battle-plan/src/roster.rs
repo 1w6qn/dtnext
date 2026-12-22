@@ -399,6 +399,30 @@ fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Default)]
+struct NormalAttackTypes(BTreeMap<String, Effect>);
+
+impl NormalAttackTypes {
+    fn load(pkg: &Package) -> Self {
+        let Some(table) = pkg.root_record("gamedata_const", "clz_Torappu_GameDataConsts") else {
+            return Self::default();
+        };
+        Self(table.records("SubProfessionDamageTypePairs").filter_map(|row| {
+            let id = row.nonempty_str("Key")?;
+            let effect = match pkg.enum_name(
+                "enum__Torappu_SubProfessionAttackType", row.i64_or_zero("Value"),
+            )? {
+                "PHYSICAL" => Effect::Physical,
+                "MAGICAL" => Effect::Arts,
+                "HEAL" => Effect::Heal,
+                // A baseline NONE does not make this branch an attack model.
+                _ => return None,
+            };
+            Some((id.to_owned(), effect))
+        }).collect())
+    }
+}
+
 fn build(
     pkg: &Package,
     row: Record<'_>,
@@ -419,25 +443,21 @@ fn build(
         "技能等级必须为 0–10"
     );
     let kind = row.str("SubProfessionId").context("没有分支职业")?;
-    // Only model branches with an unambiguous baseline normal attack. This is a
-    // positive list of mechanics, not a list of character IDs or stage solutions.
-    let (effect, air, aoe) = match kind {
-        "fastshot" | "longrange" | "closerange" | "siegesniper" | "lord" => {
-            (Effect::Physical, true, false)
-        }
-        "bombarder" => (Effect::Physical, false, true),
-        "aoesniper" => (Effect::Physical, true, true),
-        "corecaster" | "slower" | "underminer" | "primcaster" | "funnel" => {
-            (Effect::Arts, true, false)
-        }
-        "splashcaster" => (Effect::Arts, true, true),
-        "artsfghter" => (Effect::Arts, false, false),
-        "physician" | "ringhealer" | "wandermedic" | "healer" => (Effect::Heal, false, false),
-        "centurion" | "fighter" | "fearless" | "sword" | "protector" | "guardian" | "pioneer"
+    // Baseline damage classification does not establish targeting mechanics.
+    // Retain the original positive list of modelled branches.
+    let (air, aoe) = match kind {
+        "fastshot" | "longrange" | "closerange" | "siegesniper" | "lord"
+        | "corecaster" | "slower" | "underminer" | "primcaster" | "funnel" => (true, false),
+        "bombarder" => (false, true),
+        "aoesniper" | "splashcaster" => (true, true),
+        "artsfghter" | "physician" | "ringhealer" | "wandermedic" | "healer"
+        | "centurion" | "fighter" | "fearless" | "sword" | "protector" | "guardian" | "pioneer"
         | "charger" | "artsprotector" | "agent" | "shotprotector" | "primguard"
-        | "primprotector" | "instructor" | "crusher" => (Effect::Physical, false, false),
+        | "primprotector" | "instructor" | "crusher" => (false, false),
         _ => bail!("unsupported_archetype:{kind}"),
     };
+    let effect = pkg.cached_projection(|| NormalAttackTypes::load(pkg)).0.get(kind).copied()
+        .with_context(|| format!("unsupported_normal_attack_type:{kind}"))?;
     let tile: u8 = row.i64("Position").unwrap_or_default().try_into()?;
     ensure!((1..=3).contains(&tile), "unsupported_position");
     let frames: Vec<_> = phase.records("AttributesKeyFrames").collect();

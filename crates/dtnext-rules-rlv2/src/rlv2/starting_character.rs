@@ -98,7 +98,7 @@ pub(super) fn apply(
         profile.phase.clamp(0, cap)
     });
     if phase != before_phase {
-        let rarity = usize::try_from(base.i64("Rarity")?).ok()?;
+        let rarity = usize::try_from(dtnext_rules_core::character::character_rarity(&base)?).ok()?;
         let max_levels = pkg
             .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
             .int_lists("MaxLevel")?;

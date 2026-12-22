@@ -97,7 +97,7 @@ fn configured_assist_count(state: &mut PlayerState, package: &Package) -> i64 {
     let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
         return 0;
     };
-    let unlocked = dtnext_rules_base::meeting_board::unlocked_assist_slots(state)
+    let unlocked = dtnext_rules_base::meeting_board::completed_friend_assist_slots(state)
         .min(assist_rarity_limit(Some(package)).len());
     entries.iter().take(unlocked)
         .filter_map(|entry| entry["charInstId"].as_i64())

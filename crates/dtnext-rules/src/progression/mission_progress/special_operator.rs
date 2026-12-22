@@ -100,7 +100,9 @@ pub(super) fn seed_special_operator_weekly(
     reset: bool,
     owned: &HashSet<String>,
 ) -> RuleResult<usize> {
-    if owned.is_empty() {
+    if owned.is_empty()
+        || dtnext_rules_core::gamedata::feature_flag(pkg, "IsSoCharEnabled") == Some(false)
+    {
         return Ok(0);
     }
     let bucket = SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE;
@@ -135,7 +137,9 @@ pub(super) fn seed_special_operator(
     pkg: &Package,
     owned: &HashSet<String>,
 ) -> RuleResult<usize> {
-    if owned.is_empty() {
+    if owned.is_empty()
+        || dtnext_rules_core::gamedata::feature_flag(pkg, "IsSoCharEnabled") == Some(false)
+    {
         return Ok(0);
     }
     let mut touched = 0;

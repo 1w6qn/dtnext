@@ -17,7 +17,7 @@ pub(crate) fn runtime_resources(package: &Package, custom_gameplay_inputs: bool)
                 .map(|(stage, days)| json!({ "unlockStage": stage, "days": days })),
             "continuousBattle": dtnext_rules::battle::continuous::batch_policy_diagnostics(package),
             "creditCarryover": dtnext_rules::credit_shop::diagnostic_credit_limit(package)
-                .map(|limit| json!({ "tableLimit": limit, "enforced": false })),
+                .map(|limit| json!({ "tableLimit": limit, "enforced": true })),
         },
     })
 }

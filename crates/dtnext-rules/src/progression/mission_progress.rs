@@ -361,6 +361,7 @@ fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(Arc<
 
 pub fn mission_period_due(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
     dtnext_rules_core::mission::mission_period_due(state, now)
+        || dtnext_rules_core::item::practice::refill_due(state, pkg, now)
         || !weekly_changes(state, pkg, now).is_empty()
 }
 
@@ -380,11 +381,16 @@ fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
 
 // 业务操作前只刷新周期，不能改变在线时间或战斗会话密钥。
 pub fn refresh_mission_period(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
-    let reset = some_or!(begin_period_reset(state, now)?, return update_weekly_windows(state, pkg, now));
-    let mut touched = reset.changed;
-    // 购买理智也使用 lastRefreshTs，推进共享刷新锚前必须先重置旧内容包的额度。
-    if let Some(limit) = dtnext_rules_core::item::buy_ap_daily_limit(pkg) {
-        touched += usize::from(state.set_i64(&["status", "buyApRemainTimes"], limit)?);
+    let mut touched = dtnext_rules_core::item::practice::refresh(state, pkg, now)?;
+    let Some(reset) = begin_period_reset(state, now)? else {
+        return Ok(touched + update_weekly_windows(state, pkg, now)?);
+    };
+    touched += reset.changed;
+    // 旧包只证实有限次；换日后已存的昨日余次失效，不能补一个未知额度。
+    if dtnext_rules_core::item::buy_ap_unlimited(pkg) == Some(false)
+        && state.get_i64_or_zero(&["status", "buyApRemainTimes"]) > 0
+    {
+        touched += usize::from(state.set_i64(&["status", "buyApRemainTimes"], 0)?);
     }
     touched += reseed_daily(state, pkg, now)?;
     if reset_rewards_ladder(state, pkg, false, now)? {

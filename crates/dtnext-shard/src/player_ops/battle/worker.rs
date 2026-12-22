@@ -1,11 +1,13 @@
 use crate::*;
 
 impl ShardWorker {
-    pub(super) fn quest_assist_context(&mut self, uid: &str, squad_id: Option<&str>) -> ShardResult {
-        let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+    pub(super) fn quest_assist_context(&mut self, uid: &str, squad_id: Option<&str>, now: i64) -> ShardResult {
+        let worker = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let epoch = worker.package.as_deref().and_then(|package| dtnext_rules::social::quest_assist_epoch(package, now));
+        let player = &mut worker.player;
         let excluded = dtnext_rules::quest::squad_operator_ids(player, squad_id)?;
         let last_battle = player.get(&["dnExt", "socialAssistLastBattle"]);
-        let bytes = serde_json::to_vec(&(excluded, last_battle))?;
+        let bytes = serde_json::to_vec(&(excluded, last_battle, epoch))?;
         Ok(ShardReply::plain(bytes))
     }
 

@@ -330,7 +330,8 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
         return json!([]);
     };
     let mut out = vec![Value::Null; entries.len()];
-    let unlocked = crate::meeting_board::unlocked_assist_slots(state);
+    let unlocked = crate::meeting_board::completed_friend_assist_slots(state)
+        .min(dtnext_rules_core::character::assist_rarity_limit(package).len());
     for (slot, entry) in entries.into_iter().take(unlocked).enumerate() {
         let Some(inst_id) = entry["charInstId"].as_i64() else { continue };
         let Some(mut char) = char_object(state, inst_id) else { continue };
