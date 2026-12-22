@@ -39,10 +39,13 @@ pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
     if let Some(row) = level_config(ctx.data, level) {
         ctx.save["supply"]["slotCnt"] = row["entryCount"].clone();
     }
-    if let Some(cap) = ctx.mode.racing.and_then(|rule| rule.rearing_capacity(level)) {
-        if cap > number(&ctx.save["racing"]["bag"]["cap"]) {
-            ctx.save["racing"]["bag"]["cap"] = json!(cap);
-        }
+    let racing = &ctx.save["racing"];
+    if racing["unlock"].as_bool() == Some(true)
+        && racing["bagTmp"]["cap"].as_i64().is_some_and(|limit| limit > 0)
+        && let Some(capacity) = ctx.mode.racing.and_then(|rule| rule.rearing_capacity(level))
+        && racing["bag"]["cap"].as_i64().is_some_and(|limit| (1..capacity).contains(&limit))
+    {
+        ctx.save["racing"]["bag"]["cap"] = json!(capacity);
     }
     let basic = &ctx.data["basicConst"];
     let game = &ctx.data["gameConst"];

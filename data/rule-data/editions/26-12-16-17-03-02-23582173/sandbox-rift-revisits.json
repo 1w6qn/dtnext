@@ -1,0 +1,75 @@
+{
+  "order_rift_fixed": {
+    "orders": [
+      {
+        "path": [
+          "1.1",
+          "2.1"
+        ],
+        "rift": "fixed_dungeon_2",
+        "whenReserved": false
+      },
+      {
+        "path": [
+          "1.1",
+          "2.2"
+        ],
+        "rift": "fixed_dungeon_3",
+        "whenReserved": false
+      },
+      {
+        "path": [
+          "1.1",
+          "2.3",
+          "3.1"
+        ],
+        "rift": "fixed_dungeon_4",
+        "whenReserved": false
+      },
+      {
+        "path": [
+          "1.1",
+          "2.3",
+          "3.2"
+        ],
+        "rift": "fixed_dungeon_5",
+        "whenReserved": false
+      },
+      {
+        "path": [
+          "1.2",
+          "4.1"
+        ],
+        "rift": "fixed_dungeon_2",
+        "whenReserved": true
+      },
+      {
+        "path": [
+          "1.2",
+          "4.2"
+        ],
+        "rift": "fixed_dungeon_3",
+        "whenReserved": true
+      },
+      {
+        "path": [
+          "1.2",
+          "4.3",
+          "5.1"
+        ],
+        "rift": "fixed_dungeon_4",
+        "whenReserved": true
+      },
+      {
+        "path": [
+          "1.2",
+          "4.3",
+          "5.2"
+        ],
+        "rift": "fixed_dungeon_5",
+        "whenReserved": true
+      }
+    ],
+    "topic": "sandbox_1"
+  }
+}

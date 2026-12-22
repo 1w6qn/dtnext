@@ -10,7 +10,7 @@ const ROOT: &str = "clz_Torappu_SandboxPermTable";
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct RacingBoxRule {
     minimum_base_level: i64,
-    pub(super) capture_box_capacity: i64,
+    pub(super) capture_box_capacity: Option<std::num::NonZeroU32>,
     pub(super) unlock_achievement: String,
     rearing_box_capacities: Vec<RacingTier>,
 }
@@ -42,7 +42,6 @@ impl RacingBoxRule {
                 !topic.is_empty()
                     && !rule.unlock_achievement.is_empty()
                     && rule.minimum_base_level > 0
-                    && rule.capture_box_capacity > 0
                     && levels.contains(&rule.minimum_base_level)
                     && levels.len() == rule.rearing_box_capacities.len()
                     && rule.rearing_box_capacities.iter().all(|tier| {
