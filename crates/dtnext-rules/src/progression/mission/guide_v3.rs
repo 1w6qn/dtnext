@@ -126,24 +126,71 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
     obtained >= count as usize
 }
 
+#[derive(Default)]
+struct GuideStages {
+    daily: std::collections::BTreeMap<i64, Vec<String>>,
+    chips: Vec<String>,
+    challenges: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl GuideStages {
+    fn load(package: &Package) -> Self {
+        let mut out = Self::default();
+        for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).unwrap_or_default() {
+            let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &id) else { continue };
+            let Some(zone) = row.nonempty_str("ZoneId") else { continue };
+            match super::battle::stage_type(package, row) {
+                Some("DAILY") => {
+                    let kind = package.record("zone_table", "WeeklyAdditionInfo", zone)
+                        .and_then(|zone| v3::weekly_type(package, zone));
+                    if !matches!(kind, Some("MATERIAL" | "SPECIAL" | "EVOLVE")) { continue; }
+                    if kind == Some("EVOLVE") { out.chips.push(id.clone()); }
+                    if let Some(level) = row.i64("DailyStageDifficulty").filter(|n| *n > 0) {
+                        out.daily.entry(level).or_default().push(id);
+                    }
+                }
+                Some("MAIN") => {
+                    let Some(hard) = row.nonempty_str("HardStagedId").filter(|hard| *hard != id) else { continue };
+                    if package.record(STAGE_TABLE, STAGES_CONTAINER, hard).is_some_and(|target|
+                        target.str("ZoneId") == Some(zone) && super::battle::stage_type(package, target) == Some("MAIN"))
+                    {
+                        out.challenges.entry(zone.to_owned()).or_default().push(hard.to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
 fn resource_done(state: &mut PlayerState, package: &Package, description: &str) -> bool {
-    let chip_stage = description.contains("芯片关");
-    let difficulty = number_after(description, "难度");
-    let mut stages = some_or!(state.object_rows(&["dungeon", "stages"]), return false);
-    stages.any(|(id, row)| {
-        let matching = if chip_stage {
-            id.starts_with("pro_")
-        } else {
-            difficulty.is_some_and(|difficulty| {
-                (id.starts_with("wk_") || id.starts_with("pro_"))
-                    && package
-                        .record(STAGE_TABLE, STAGES_CONTAINER, id)
-                        .and_then(|stage| stage.i64("DailyStageDifficulty"))
-                        == Some(difficulty)
-            })
-        };
-        matching && row.get_i64("state").is_some_and(|rank| rank >= 2)
-    })
+    let stages = package.cached_projection(|| GuideStages::load(package));
+    let pool = if description == "通过任意芯片关，获得精英化所需芯片" {
+        &stages.chips
+    } else {
+        let Some(level) = description.strip_prefix("在资源收集中通过任意难度")
+            .and_then(|rest| rest.strip_suffix("的关卡"))
+            .filter(|raw| !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|raw| raw.parse::<i64>().ok()) else { return false };
+        let Some(pool) = stages.daily.get(&level) else { return false };
+        pool
+    };
+    pool.iter().any(|id| stage_cleared(state, id))
+}
+
+fn challenge_done(state: &mut PlayerState, package: &Package, place: &str, description: &str) -> bool {
+    let Some(episode) = description.strip_prefix("在突袭模式下，通过主题曲EP")
+        .and_then(|rest| rest.strip_suffix("任意关卡1次"))
+        .filter(|raw| !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit())) else { return false };
+    let Some(anchor) = package.record(STAGE_TABLE, STAGES_CONTAINER, place) else { return false };
+    if super::battle::stage_type(package, anchor) != Some("MAIN") { return false; }
+    let Some(zone) = anchor.nonempty_str("ZoneId") else { return false };
+    let agrees = package.record("zone_table", "Zones", zone).is_some_and(|row|
+        package.enum_name("enum__Torappu_ZoneType", row.i64_or_zero("Type")) == Some("MAINLINE")
+            && row.str("ZoneNameTitleCurrent") == Some(episode));
+    agrees && package.cached_projection(|| GuideStages::load(package)).challenges.get(zone)
+        .is_some_and(|ids| ids.iter().any(|id| stage_cleared(state, id)))
 }
 
 pub(super) const VOUCHER_STORES: [&str; 4] = ["LS", "HS", "CLASSIC", "ES"];
@@ -231,15 +278,17 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
                 .get_i64(&["status", "level"])
                 .is_some_and(|current| current >= level)
         }),
-        1 if description.contains("突袭模式") => {
-            let mut stages = some_or!(state.object_rows(&["dungeon", "stages"]), return false);
-            stages.any(|(id, row)| {
-                id.starts_with("main_00-")
-                    && id.ends_with("#f#")
-                    && row.get_i64("state").is_some_and(|rank| rank >= 2)
-            })
+        1 => {
+            if let Some(code) = description.strip_prefix("通关主题曲")
+                .or_else(|| description.strip_prefix("继续推进主题曲，通关"))
+            {
+                package.record(STAGE_TABLE, STAGES_CONTAINER, place).is_some_and(|stage|
+                    super::battle::stage_type(package, stage) == Some("MAIN") && stage.nonempty_str("Code") == Some(code))
+                    && stage_cleared(state, place)
+            } else {
+                challenge_done(state, package, place, description)
+            }
         }
-        1 => stage_cleared(state, place),
         2 => character_done(state, package, description),
         3 => resource_done(state, package, description),
         4 => place == "LQCSHOP" && exchange_done(state),

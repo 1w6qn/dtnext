@@ -1,11 +1,48 @@
 use crate::building_timeline::ActivationFlag;
-use super::{has_time_reduction, room_chars, trainee_inst, trainer_inst};
+use super::{is_dispersed, room_chars, trainee_inst, trainer_inst, TRAINING_ROOM_TYPE};
+use crate::building_skills::Operator;
+use dtnext_rules_core::character::{active_profile_ref, char_key, char_object, char_profession};
 use crate::ext::{ext_read, ext_remove, ext_write};
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const TRAINING_ASSIST: ActivationFlag = ActivationFlag(&["building", "trainingAssistSince"]);
-const QUALIFY_SECONDS: f64 = 5.0 * 3600.0;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Reduction {
+    pub qualify_seconds: i64,
+    pub fraction: f64,
+}
+
+fn parse_reduction(description: &str) -> Option<Reduction> {
+    let (hours, rest) = description.strip_prefix("进驻训练室单次协助一名干员训练时长达<@cc.vup>")?
+        .split_once("</>小时，则该名干员下次训练所需时间<@cc.vup>-")?;
+    let percent = rest.strip_suffix("%</>（任意一方离开训练室时，效果消失）")?;
+    let digits = |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(hours) || !percent.split_once('.').map_or_else(
+        || digits(percent), |(whole, fraction)| digits(whole) && digits(fraction),
+    ) { return None; }
+    let qualify_seconds = hours.parse::<i64>().ok()?.checked_mul(3_600)?;
+    let fraction = percent.parse::<f64>().ok()? / 100.0;
+    (qualify_seconds > 0 && fraction > 0.0 && fraction <= 1.0)
+        .then_some(Reduction { qualify_seconds, fraction })
+}
+
+pub(super) fn reduction_for(
+    state: &mut PlayerState, package: &Package, trainer: i64, trainee: i64,
+) -> Option<Reduction> {
+    if trainer <= 0 { return None; }
+    let operator = Operator::read(state, &char_key(trainer))?;
+    let buffs = operator.buffs(package, TRAINING_ROOM_TYPE, false, crate::accrue::building_clock(state).is_some());
+    let mut candidates = buffs.iter().filter(|buff| buff.family().is("train_spd_reduceTime")).peekable();
+    candidates.peek()?;
+    let student = char_object(state, trainee)?;
+    let profession = char_profession(package, active_profile_ref(&student)?.0)?;
+    let mut eligible = candidates.filter(|buff| buff.targets.is_empty() || buff.targets.contains(&profession))
+        .map(|buff| parse_reduction(&buff.description));
+    let rule = eligible.next()??;
+    eligible.all(|other| other == Some(rule)).then_some(rule)
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct Assistance {
@@ -62,13 +99,11 @@ pub(crate) fn accrue_assistance(
     let previous = ext_read::<Assistance>(state, &path(slot))?;
     let (trainer, trainee) = some_or!(pair(state, slot, room), return clear(state, slot));
     let same = previous.filter(|saved| (saved.trainer, saved.trainee) == (trainer, trainee));
-    if same.is_some_and(|saved| saved.seconds >= QUALIFY_SECONDS) {
-        return Ok(());
-    }
-    if !has_time_reduction(state, package, trainer) {
-        return clear(state, slot);
-    }
-    let seconds = (same.map_or(0.0, |saved| saved.seconds) + elapsed).min(QUALIFY_SECONDS);
+    let Some(rule) = reduction_for(state, package, trainer, trainee) else { return clear(state, slot) };
+    let threshold = rule.qualify_seconds as f64;
+    if same.is_some_and(|saved| saved.seconds >= threshold) { return Ok(()); }
+    if is_dispersed(state, trainer) { return clear(state, slot); }
+    let seconds = (same.map_or(0.0, |saved| saved.seconds) + elapsed).min(threshold);
     let saved = Assistance {
         trainer,
         trainee,
@@ -85,12 +120,13 @@ pub(super) fn consume_reduction(
     room: &Value,
     trainee: i64,
 ) -> RuleResult<f64> {
-    let eligible = ext_read::<Assistance>(state, &path(slot))?.is_some_and(|saved| {
-        saved.seconds >= QUALIFY_SECONDS
-            && saved.trainee == trainee
-            && pair(state, slot, room) == Some((saved.trainer, saved.trainee))
-            && has_time_reduction(state, package, saved.trainer)
-    });
+    let reduction = ext_read::<Assistance>(state, &path(slot))?
+        .filter(|saved| saved.trainee == trainee && !is_dispersed(state, saved.trainer)
+            && pair(state, slot, room) == Some((saved.trainer, trainee)))
+        .and_then(|saved| {
+            let rule = reduction_for(state, package, saved.trainer, trainee)?;
+            (saved.seconds >= rule.qualify_seconds as f64).then_some(rule.fraction)
+        });
     clear(state, slot)?;
-    Ok(if eligible { 0.5 } else { 0.0 })
+    Ok(reduction.unwrap_or(0.0))
 }

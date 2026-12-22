@@ -18,6 +18,9 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
         .and_then(|record| record.list("Slots")).ok_or_else(|| fail("authored slots"))?;
     let slots = state.get(&["building", "roomSlots"]).ok_or_else(|| fail("room slots"))?;
     let slots = slots.as_object().ok_or_else(|| fail("room slots"))?;
+    let dorm_capacity = construction::maxed_dorm_capacity(package, &layout)
+        .filter(|count| *count > 0).ok_or_else(|| fail("dormitory layout capacity"))?;
+    let mut dorms = 0;
     let mut net_power = 0i64;
     for i in 0..expected.len() {
         let id = expected.table(i).and_then(|entry| entry.table("Value"))
@@ -28,6 +31,7 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
         let level = slot["level"].as_i64().filter(|level| *level > 0)
             .ok_or_else(|| fail("room level"))?;
         if slot["state"] != 2 { return Err(fail("unfinished room")); }
+        if room == "DORMITORY" { dorms += 1; }
         let phase = construction::room_phase(package, room, level).ok_or_else(|| fail("room phase"))?;
         net_power = net_power.checked_add(phase.electricity).ok_or_else(|| fail("power overflow"))?;
         if matches!(room, "ELEVATOR" | "CORRIDOR") { continue; }
@@ -44,13 +48,20 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
         if !valid { return Err(fail("room runtime")); }
     }
     if net_power < 0 { return Err(fail("net power")); }
-    if !(0..4).all(|index|state.get_i64(&["recruit", "normal", "slots", &index.to_string(), "state"])==Some(1)) {
-        return Err(fail("four available public recruitment slots"));
+    if dorms != dorm_capacity { return Err(fail("incomplete dormitory layout")); }
+    let constants = package.root_record(super::GAME_DATA_TABLE, super::GAME_DATA_CLASS)
+        .ok_or_else(|| fail("game constants"))?;
+    let width = |field| constants.list(field).map(|slots| slots.len()).filter(|count| *count > 0)
+        .ok_or_else(|| fail(field));
+    let recruit_slots = width("NormalGachaUnlockPrice")?;
+    if !(0..recruit_slots).all(|index|state.get_i64(&["recruit", "normal", "slots", &index.to_string(), "state"])==Some(1)) {
+        return Err(fail("unavailable authored public recruitment slot"));
     }
-    if !state.get(&["social", "assistCharList"]).is_some_and(|value|
-        value.as_array().is_some_and(|slots|slots.len()==3 && slots.iter().all(serde_json::Value::is_null)))
+    let assists = width("FriendAssistRarityLimit")?.min(crate::meeting_board::completed_friend_assist_slots(state));
+    if assists == 0 || !state.get(&["social", "assistCharList"]).is_some_and(|value|
+        value.as_array().is_some_and(|slots|slots.len()==assists && slots.iter().all(serde_json::Value::is_null)))
     {
-        return Err(fail("three available friend assist slots"));
+        return Err(fail("unavailable authored friend assist slot"));
     }
     Ok(())
 }

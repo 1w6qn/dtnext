@@ -324,6 +324,22 @@ impl RoomFootprint {
     }
 }
 
+/// 房型数量是上限；当前模板布局实际能容纳的宿舍可能更少。
+pub(crate) fn maxed_dorm_capacity(package: &Package, layout: &str) -> Option<usize> {
+    let room = package.record(BUILDING_TABLE, ROOMS_CONTAINER, "DORMITORY")?;
+    let limit = room.i64("MaxCount")?;
+    let footprint = RoomFootprint::read(room)?;
+    let slots = package.record(BUILDING_TABLE, "Layouts", layout)?.list("Slots")?;
+    let mut matching = 0;
+    for entry in slots.records() {
+        let slot = entry.table("Value")?;
+        if slot.i64("Category") == Some(footprint.category) && RoomFootprint::read(slot)?.accepts(&footprint) {
+            matching += 1;
+        }
+    }
+    Some(usize::try_from(limit).map_or(matching, |limit| matching.min(limit)))
+}
+
 fn layout_id(state: &mut PlayerState) -> String {
     state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into())
 }

@@ -33,7 +33,7 @@ pub fn on_battle_finish_with_enemy_stats(
 }
 
 // FBO 省略为零的 StageType，主线关卡仍要参与收集和日周常任务。
-fn stage_type<'a>(pkg: &'a Package, stage: Record<'a>) -> Option<&'a str> {
+pub(super) fn stage_type<'a>(pkg: &'a Package, stage: Record<'a>) -> Option<&'a str> {
     stage.str("StageType").or_else(|| {
         pkg.enum_name("enum__Torappu_StageType", stage.i64_or_zero("StageType"))
     })

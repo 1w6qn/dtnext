@@ -27,9 +27,9 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
     let rooms = some_or!(draft.get(&["building","roomSlots"]), return Err(fail("missing rooms")));
     let dorms: Vec<_> = rooms.object_entries()
         .filter(|(_,room)| room["roomId"]=="DORMITORY").collect();
-    if dorms.len()!=4 || dorms.iter().any(|(_,room)| room["state"]!=2
+    if dorms.is_empty() || dorms.iter().any(|(_,room)| room["state"]!=2
         || room["completeConstructTime"].as_i64().is_none_or(|ts|ts>start)) {
-        return Err(fail("four dorms must already be fully built at scenario start"));
+        return Err(fail("all dormitories must already be fully built at scenario start"));
     }
     crate::mission::refresh_missions(&mut draft,package,start)?;
     let opening = social_credit::refresh_daily(&mut draft,package,start)?;

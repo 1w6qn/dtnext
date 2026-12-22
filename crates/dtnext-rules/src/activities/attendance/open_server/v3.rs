@@ -63,7 +63,7 @@ pub fn diagnostic_resource_config(package: &Package) -> Option<(String, i64)> {
     Some((rules.unlock_stage.clone(), rules.duration))
 }
 
-fn weekly_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&'a str> {
+pub(crate) fn weekly_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&'a str> {
     package.enum_name(WEEKLY_TYPE, row.i64("Type")?)
 }
 

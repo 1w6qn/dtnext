@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use crate::{construction::{room_type_flag, BUILDING_TABLE}, diy, load_furniture_index, RuleError};
 
-const ROOMS: usize = 4;
 const FURNITURE_TYPE: &str = "enum__Torappu_BuildingData_FurnitureType";
 
 // 只采用完整的 QuickSetup 布局，预设是摆放位置和朝向的依据。
@@ -40,7 +39,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         dorms.push((slot.as_str(),cap));
     }
     dorms.sort_unstable();
-    if dorms.len()!=ROOMS { return Err(missing("four dormitories required")); }
+    if dorms.is_empty() { return Err(missing("no completed dormitories")); }
 
     let index=load_furniture_index(package);
     let mut candidates=Vec::new();

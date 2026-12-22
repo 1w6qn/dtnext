@@ -277,7 +277,6 @@ fn trainer_inst(room: &Value, slot_chars: &[i64]) -> i64 {
     }
 }
 
-/// 教官 `train_spd_reduceTime`：同一学员单次协助满 5 小时，下一次减半。
 fn training_time_reduction(
     state: &mut PlayerState,
     package: &Package,
@@ -290,23 +289,11 @@ fn training_time_reduction(
     }
     let slot_chars = room_chars(state, slot_id);
     let trainer = trainer_inst(room, &slot_chars);
-    if !has_time_reduction(state, package, trainer) {
-        return Ok(0.0);
-    }
+    if is_dispersed(state, trainer) { return Ok(0.0); }
+    let Some(rule) = assistance::reduction_for(state, package, trainer, trainee) else { return Ok(0.0) };
     let key = char_key(trainer);
     let warmup_sec = state.get_i64_or_zero(&["building", "chars", key.as_str(), "warmupSec"]);
-    Ok(if warmup_sec >= 5 * 3600 { 0.5 } else { 0.0 })
-}
-
-fn has_time_reduction(state: &mut PlayerState, package: &Package, trainer: i64) -> bool {
-    if trainer <= 0 || is_dispersed(state, trainer) {
-        return false;
-    }
-    let key = char_key(trainer);
-    let Some(operator) = crate::building_skills::Operator::read(state, &key) else { return false };
-    operator.buffs(package, TRAINING_ROOM_TYPE, false, crate::accrue::building_clock(state).is_some())
-        .iter()
-        .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"))
+    Ok(if warmup_sec >= rule.qualify_seconds { rule.fraction } else { 0.0 })
 }
 
 fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
