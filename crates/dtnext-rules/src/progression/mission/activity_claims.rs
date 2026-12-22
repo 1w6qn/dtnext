@@ -46,7 +46,7 @@ pub fn confirm_activity_missions(
         ),
         crate::act5d0::ORIGINAL | crate::act5d0::RERUN => (true, DuplicateIds::Keep),
         crate::multiplayer::interlock::ID => return interlock::claim(state, pkg, now, claim),
-        crate::multiplay::ID => (crate::multiplay::mission_reward_activity(state, now).is_some(), DuplicateIds::Keep),
+        crate::multiplay::ID => (crate::multiplay::mission_reward_activity(state, pkg, now).is_some(), DuplicateIds::Keep),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => (
             crate::act11d0::edition_at(pkg, now, true) == Some(activity_id) && act11d0::unlocked(state),
             DuplicateIds::Skip,

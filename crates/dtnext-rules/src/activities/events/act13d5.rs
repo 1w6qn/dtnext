@@ -10,7 +10,6 @@ use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
-use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
 use dtnext_rules_core::activity::act13d5::{ORIGINAL_SHOP, RERUN_SHOP, RERUN_TOKEN, TOKEN};
@@ -194,29 +193,12 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at: now, stage, rank: victory, .. }: DropRound<'_>,
     Drops { first, normal, .. }: &mut Drops,
 ) {
-    let code = some_or!(stage.stage_id.strip_prefix("act13d5_"), return);
+    if !stage.stage_id.starts_with("act13d5_") { return }
     sidestory::battle::clear_currency(first, normal, is_securities);
     let id = some_or!(edition_at(package, now, false), return);
     let token = some_or!(detail(package, id).and_then(|row| row.str("TokenItemId")), return);
 
-    if victory == COMPLETE_STATE {
-        if let Some(count) = crate::act9d0::first_coin_count(id, &stage.stage_id) {
-            first.push(RewardBundle::new(token, count, "ACTIVITY_ITEM"));
-        }
-    }
-    let regular = if matches!(code, "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08") {
-        stage.ap_cost
-    } else {
-        0
-    };
-    let regular = match victory {
-        COMPLETE_STATE => regular,
-        2 => regular / 2,
-        _ => 0,
-    };
-    if regular > 0 {
-        normal.push(RewardBundle::new(token, regular, "ACTIVITY_ITEM"));
-    }
+    crate::act9d0::append_coin_drops(first, normal, package, id, &stage.stage_id, victory, token, "ACTIVITY_ITEM");
 }
 
 pub(crate) fn battle_favor<'a>(

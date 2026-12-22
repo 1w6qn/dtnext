@@ -181,6 +181,14 @@ impl Room {
         }
     }
 
+    fn battle_open(&self, now: i64) -> bool {
+        self.members.values().all(|member| {
+            let bounds = &member.profile["activityPlayWindow"];
+            bounds[0].as_i64().zip(bounds[1].as_i64())
+                .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
+        })
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -364,7 +372,7 @@ impl Room {
     }
 
     pub fn scene_squads(&self, now: i64) -> Result<Option<BTreeMap<String, (i32, Squad)>>, ()> {
-        if !dtnext_rules::multiplay::battle_window_open(now)
+        if !self.battle_open(now)
             || self.in_scene
             || self.members.len() != 2
             || !self
@@ -411,7 +419,7 @@ impl Room {
         }
         let instant = Instant::now();
         self.refresh_deadline(now);
-        if instant >= self.deadline || !dtnext_rules::multiplay::battle_window_open(now) {
+        if instant >= self.deadline || !self.battle_open(now) {
             self.close();
             return;
         }

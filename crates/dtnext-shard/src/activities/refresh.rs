@@ -81,7 +81,7 @@ impl ShardWorker {
         self.commit_activity_refresh(uid, now, OP_ACT12D6, rules::act12d6::refresh)?;
         self.refresh_open_activity(
             uid, now, OP_MULTIPLAY,
-            |_, now| rules::multiplay::reward_window_open(now), rules::multiplay::refresh,
+            rules::multiplay::reward_window_open, rules::multiplay::refresh,
         )?;
         self.commit_activity_refresh(uid, now, OP_MULTIPLAY_V3, rules::multiplay_v3::refresh)?;
         self.refresh_open_activity(

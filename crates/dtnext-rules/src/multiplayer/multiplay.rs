@@ -5,7 +5,7 @@ mod squad;
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use content::{catalog, Stage, FAMILY};
+use content::{catalog, Catalog, Stage, FAMILY};
 
 pub use content::{BattleCounters, Floor, ID};
 pub(crate) use missions::{claim_progress, mission_reward_activity};
@@ -44,7 +44,6 @@ pub fn execute(
     args: &Value,
 ) -> RuleResult<Value> {
     require_activity(args)?;
-    let opened = catalog().battle_open(now) && catalog().entry_unlocked(state);
     match action {
         Action::BattleFinish => {
             if ext_get(state, ACTIVE).is_some() {
@@ -57,16 +56,17 @@ pub fn execute(
         }
         Action::RecordOutcome => return record_scene(state, package, now, args),
         Action::BattleStart => {
+            let Some(catalog) = catalog(package) else { return Ok(json!({"result":1})) };
             let scene = field(args, "sceneId")?;
             let (Some(started_at), Some(stage), Some(partner)) = (
                 args["startedAt"].as_i64(), args["stageId"].as_str(), args["partnerUid"].as_str(),
             ) else {
                 return Ok(json!({"result":1}));
             };
-            if !catalog().battle_open(started_at)
+            if !catalog.battle_open(started_at)
                 || now < started_at
-                || !catalog().entry_unlocked(state)
-                || catalog()
+                || !catalog.entry_unlocked(state)
+                || catalog
                     .stage(stage)
                     .is_none_or(|stage| !stage_unlocked(state, stage))
                 || partner == uid
@@ -77,7 +77,7 @@ pub fn execute(
                 ext_set(
                     state,
                     ACTIVE,
-                    json!({"sceneId":scene, "startedAt":started_at}),
+                    json!({"sceneId":scene, "startedAt":started_at, "playWindow":[catalog.battle_start,catalog.end]}),
                 )?;
             }
             return Ok(json!({"result":0}));
@@ -85,17 +85,18 @@ pub fn execute(
         _ => {}
     }
 
-    RuleError::reject_if(!opened, "罗德岛防御协议未开放或未解锁")?;
+    let catalog = catalog(package).or_bad_request("当前内容包未配置罗德岛防御协议")?;
+    RuleError::reject_if(!catalog.battle_open(now) || !catalog.entry_unlocked(state), "罗德岛防御协议未开放或未解锁")?;
     match action {
         Action::CreateTeam | Action::JoinTeam | Action::StartMatch => {
             if action == Action::StartMatch && matching_frozen_until(state, now) > 0 {
                 return Ok(json!({"result":1}));
             }
-            Ok(squad::admission(state, uid))
+            Ok(squad::admission(state, &catalog, uid))
         }
         Action::QueryMatch | Action::GetFriendTeamList => Ok(json!({"result":0})),
         Action::CopySquad | Action::SquadFormation | Action::SetSquadName => {
-            squad::edit(state, action, args)
+            squad::edit(state, &catalog, action, args)
         }
         _ => unreachable!("handled before entry check"),
     }
@@ -103,10 +104,10 @@ pub fn execute(
 
 /// 客户端的 frozen 是绝对时间戳，已过期时回零。
 pub fn forbidden_status(
-    state: &mut PlayerState, now: i64, has_content: bool, args: &Value,
+    state: &mut PlayerState, now: i64, package: Option<&Package>, args: &Value,
 ) -> RuleResult<Value> {
     require_activity(args)?;
-    let opened = has_content && catalog().battle_open(now) && catalog().entry_unlocked(state);
+    let opened = package.and_then(catalog).is_some_and(|catalog| catalog.battle_open(now) && catalog.entry_unlocked(state));
     let frozen = matching_frozen_until(state, now);
     Ok(json!({"frozen": frozen, "multiplayerClose": !opened}))
 }
@@ -121,13 +122,20 @@ fn matching_frozen_until(state: &mut PlayerState, now: i64) -> i64 {
 }
 
 /// 客户端可能在活动结束或进程重启后补传；只认本账号持久化的当前/最近一场。
-pub fn validate_client_log(state: &mut PlayerState, now: i64, args: &Value) -> RuleResult<Value> {
+pub fn validate_client_log(state: &mut PlayerState, package: Option<&Package>, now: i64, args: &Value) -> RuleResult<Value> {
     require_activity(args)?;
     let scene = field(args, "sceneId")?;
     let known = [ACTIVE, RECENT].into_iter().any(|key| {
         ext_get(state, key).is_some_and(|stored| {
             stored["sceneId"] == scene && stored["startedAt"].as_i64().is_some_and(|start| {
-                catalog().battle_open(start) && (0..=86_400).contains(&now.saturating_sub(start))
+                let window = &stored["playWindow"];
+                let open = if window.is_null() {
+                    package.and_then(catalog).is_some_and(|data| data.battle_open(start))
+                } else {
+                    window[0].as_i64().zip(window[1].as_i64())
+                        .is_some_and(|(from, to)| from > 0 && (from..=to).contains(&start))
+                };
+                open && (0..=86_400).contains(&now.saturating_sub(start))
             })
         })
     });
@@ -153,15 +161,19 @@ fn record_scene(
     let partner = field(args, "partnerUid")?;
     let started_at = args["startedAt"]
         .as_i64()
-        .filter(|start| *start <= now && catalog().battle_open(*start))
+        .filter(|start| *start > 0 && *start <= now)
         .or_bad_request("无效的多维合作开战时间")?;
     let recent = ext_get(state, RECENT);
     if recent
         .as_ref()
         .is_some_and(|stored| stored["sceneId"] == scene)
     {
+        let receipt = recent.as_ref().expect("matched scene receipt");
+        RuleError::reject_if(receipt["startedAt"].as_i64() != Some(started_at) || receipt["partnerUid"] != partner, "多维合作回执不匹配")?;
         return Ok(json!({"result":0}));
     }
+    let catalog = catalog(package).or_internal("当前内容包未配置罗德岛防御协议结算")?;
+    RuleError::reject_if(!catalog.battle_open(started_at), "无效的多维合作开战时间")?;
     let active = ext_get(state, ACTIVE);
     // A late delivery can never replace a newer in-progress scene or receipt.
     if active
@@ -182,6 +194,7 @@ fn record_scene(
         record_battle(
             state,
             package,
+            &catalog,
             started_at,
             BattleOutcome {
                 stage_id,
@@ -212,20 +225,17 @@ fn record_scene(
     ext_set(
         state,
         RECENT,
-        json!({"sceneId":scene, "partnerUid":partner, "startedAt":started_at}),
+        json!({"sceneId":scene, "partnerUid":partner, "startedAt":started_at, "playWindow":[catalog.battle_start,catalog.end]}),
     )?;
     Ok(json!({"result":0}))
 }
 
-pub fn reward_window_open(now: i64) -> bool {
-    catalog().rewards_open(now)
+pub fn reward_window_open(package: &Package, now: i64) -> bool {
+    catalog(package).is_some_and(|data| data.rewards_open(now))
 }
 
-pub fn battle_window_open(now: i64) -> bool {
-    catalog().battle_open(now)
-}
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let catalog = catalog();
+    let Some(catalog) = catalog(package) else { return Ok(()) };
     if !catalog.rewards_open(now) || !catalog.entry_unlocked(state) {
         return Ok(());
     }
@@ -234,8 +244,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     if state.get(&troop).is_none_or(|value| value.is_null()) {
         state.set_value(&troop, json!({}))?;
     }
-    refresh_stages(state)?;
-    missions::refresh(state, package, now)
+    refresh_stages(state, &catalog)?;
+    missions::refresh(state, package, &catalog, now)
 }
 
 fn stage_unlocked(state: &mut PlayerState, stage: &Stage) -> bool {
@@ -246,8 +256,8 @@ fn stage_unlocked(state: &mut PlayerState, stage: &Stage) -> bool {
     })
 }
 
-fn refresh_stages(state: &mut PlayerState) -> RuleResult {
-    for stage in &catalog().stages {
+fn refresh_stages(state: &mut PlayerState, catalog: &Catalog) -> RuleResult {
+    for stage in &catalog.stages {
         let path = ["activity", FAMILY, ID, "stages", stage.id.as_str()];
         if state.get(&path).is_none_or(|value| value.is_null()) && stage_unlocked(state, stage) {
             state.set_value(
@@ -269,10 +279,10 @@ struct BattleOutcome<'a> {
 fn record_battle(
     state: &mut PlayerState,
     package: &Package,
+    catalog: &Catalog,
     started_at: i64,
     outcome: BattleOutcome<'_>,
 ) -> RuleResult {
-    let catalog = catalog();
     let stage = catalog
         .stage(outcome.stage_id)
         .filter(|stage| stage_unlocked(state, stage))
@@ -293,10 +303,11 @@ fn record_battle(
     } else if !state.contains(&progress("completeTimes")) {
         state.set_i64(&progress("completeTimes"), 0)?;
     }
-    refresh_stages(state)?;
+    refresh_stages(state, catalog)?;
     missions::record_battle(
         state,
         package,
+        catalog,
         started_at,
         stage,
         outcome.floor,

@@ -80,12 +80,12 @@ pub fn retro_pass_reward(
         if act9d0::retro_id(package, stage, ts) != Some(retro_id) {
             return Err(unavailable());
         }
-        if let Some(count) = act9d0::first_coin_count(activity_id, stage) {
+        if let Some(count) = act9d0::first_coin_count(package, activity_id, stage) {
             total = total.checked_add(count).ok_or_else(unavailable)?;
             let furniture =
                 supplemental_furniture(package, activity_id, stage).ok_or_else(unavailable)?;
             bundles.extend(furniture.into_iter().map(|id| RewardBundle::new(id, 1, "FURN")));
-        } else if stage_displays_coin(package, stage, coin) {
+        } else if act9d0::coin_display(package, activity_id, stage).is_none_or(|(first, _)| first) {
             return Err(unavailable());
         }
     }
@@ -108,17 +108,6 @@ pub fn retro_pass_reward(
     draft.set_i64(&["dnExt", HISTORY, "claimed", activity_id], now)?;
     *state = draft;
     Ok(items)
-}
-
-fn stage_displays_coin(package: &Package, stage: &str, coin: &str) -> bool {
-    package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
-        .and_then(|row| row.table("StageDropInfo"))
-        .and_then(|row| row.list("DisplayDetailRewards"))
-        .is_some_and(|rows| {
-            rows.records()
-                .any(|row| row.i64("DropType") == Some(8) && row.str("Id") == Some(coin))
-        })
 }
 
 // The live and archived stage records independently declare their first-clear furniture.

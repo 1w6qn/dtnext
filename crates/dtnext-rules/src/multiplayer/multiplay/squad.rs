@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use super::{catalog, field, stage_unlocked, Action, FAMILY, ID};
+use super::{Catalog, field, stage_unlocked, Action, FAMILY, ID};
 use dtnext_rules_core::squad;
 
 const SQUAD_COUNT: usize = 6;
@@ -33,9 +33,9 @@ fn empty_squads() -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn edit(state: &mut PlayerState, action: Action, args: &Value) -> RuleResult<Value> {
+pub(super) fn edit(state: &mut PlayerState, catalog: &Catalog, action: Action, args: &Value) -> RuleResult<Value> {
     let group = field(args, "stageGroupId")?;
-    RuleError::reject_if(!catalog().stages.iter().any(|stage| stage.group_id == group), "未知多维合作测试区域")?;
+    RuleError::reject_if(!catalog.stages.iter().any(|stage| stage.group_id == group), "未知多维合作测试区域")?;
     let path = ["activity", FAMILY, ID, "troop", group];
     let mut troop = state.get(&path).unwrap_or_default();
     let mut squads = troop.field_array("squads")
@@ -195,8 +195,8 @@ fn item(state: &mut PlayerState, slot: &squad::SquadSlot) -> Option<SquadItem> {
     })
 }
 
-pub(super) fn admission(state: &mut PlayerState, uid: &str) -> Value {
-    let groups = catalog()
+pub(super) fn admission(state: &mut PlayerState, catalog: &Catalog, uid: &str) -> Value {
+    let groups = catalog
         .stages
         .iter()
         .map(|stage| stage.group_id.as_str())
@@ -224,7 +224,7 @@ pub(super) fn admission(state: &mut PlayerState, uid: &str) -> Value {
         squads.insert(group, entries);
     }
     let profile = state.get(&["status"]).unwrap_or_default();
-    let eligible = catalog()
+    let eligible = catalog
         .stages
         .iter()
         .map(|stage| {
@@ -237,6 +237,7 @@ pub(super) fn admission(state: &mut PlayerState, uid: &str) -> Value {
         })
         .collect::<BTreeMap<_, _>>();
     json!({"result":0, "eligible":eligible, "profile":{
+        "activityPlayWindow":[catalog.battle_start,catalog.end],
         "uid":uid, "nickName":profile["nickName"].as_str().unwrap_or(uid),
         "nickNumber":profile["nickNumber"].as_str().unwrap_or_default(), "level":int(&profile["level"]),
         "avatar":profile["avatar"], "serverName":"", "lastOnlineTs":profile["lastOnlineTs"].as_i64().unwrap_or(0),

@@ -1,9 +1,7 @@
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use serde::Deserialize;
+use dtnext_rules_core::activity::tables::{first_detail, verified_basic};
+use dtnext_rules_core::activity::window::validated_times;
 use super::{ID, STABLE};
 
 const FAMILY: &str = "ROGUELIKE";
@@ -13,69 +11,61 @@ const BUFF_TOKEN: &[&str] = &["activity", FAMILY, ID, "buffToken"];
 const MILESTONE_TOKEN: &[&str] = &["activity", FAMILY, ID, "milestone", "token"];
 const LAST_TS: &[&str] = &["activity", FAMILY, ID, "game", "lastTs"];
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct History {
-    start_time: i64,
-    end_time: i64,
-    reward_end_time: i64,
-    relic_unlock_time: i64,
-    re_open_cool_down: i64,
-    score_per_buff_token: i64,
-    score_per_milestone_token: i64,
-    unlock_relic_buff_token: i64,
-    unlock_relic_milestone_token: i64,
-    entry_stages: [String; 2],
-    out_buff_costs: BTreeMap<String, Vec<i64>>,
-    milestone: Vec<Milestone>,
+pub(super) struct Config<'a> {
+    detail: Record<'a>,
+    start: i64,
+    end: i64,
+    reward_end: i64,
+    unlock: i64,
+    cooldown: i64,
+    ratios: [f64; 4],
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Milestone {
-    mile_stone_id: String,
-    token_num: i64,
-    item: RewardBundle,
-}
-
-fn history() -> &'static History {
-    static HISTORY: OnceLock<History> = OnceLock::new();
-    HISTORY.get_or_init(|| {
-        dtnext_json::from_str(include_str!("../../../../../../data/act12d6/activity.json"))
-            .expect("灰蕈迷境历史活动配置无效")
-    })
-}
-
-fn window(package: &Package) -> Option<(i64, i64, i64)> {
-    if let Some(row) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID) {
-        if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?) != Some(FAMILY) {
+impl<'a> Config<'a> {
+    pub(super) fn load(package: &'a Package) -> Option<Self> {
+        let (start, end, reward_end) = validated_times(verified_basic(package, ID, FAMILY)?)?;
+        let detail = first_detail(package, "DefaultRoguelikeData", ID)?;
+        let unlock = detail.i64("RelicUnlockTime").filter(|ts| (start..=end).contains(ts))?;
+        let cooldown = detail.i64("ReOpenCoolDown").filter(|v| *v >= 0)?;
+        let ratio = |field| detail.f32(field).filter(|v| v.is_finite() && *v > 0.).map(f64::from);
+        let ratios = [ratio("OuterBuffTokenRatio")?, ratio("MilestoneTokenRatio")?,
+            ratio("RelicOuterBuffTokenRatio")?, ratio("RelicTokenRatio")?];
+        let unlock_conds = detail.list("UnlockConds")?;
+        if !unlock_conds.records().any(|r| r.nonempty_str("StageId").is_some() && r.nonempty_str("ActId").is_none())
+            || detail.list("OutBuffInfos")?.is_empty() || detail.list("Milestone")?.is_empty()
+        {
             return None;
         }
-        return crate::activities::shared::window::validated_times(row);
+        Some(Self { detail, start, end, reward_end, unlock, cooldown, ratios })
     }
-    let table = history();
-    Some((table.start_time, table.end_time, table.reward_end_time))
+
+    pub(super) fn playing(&self, now: i64) -> bool {
+        (self.start..=self.end).contains(&now)
+    }
+
+    pub(super) fn rewarding(&self, now: i64) -> bool {
+        (self.start..=self.reward_end).contains(&now)
+    }
+
+    pub(super) fn full_unlock(&self, now: i64) -> bool {
+        now >= self.unlock
+    }
+
+    pub(super) fn entered(&self, state: &mut PlayerState, now: i64) -> bool {
+        self.detail.list("UnlockConds").is_some_and(|conds| {
+            !conds.is_empty() && (0..conds.len()).all(|i| {
+                conds.table(i).is_some_and(|row| {
+                    row.nonempty_str("StageId").is_some_and(|id| {
+                        (self.full_unlock(now) && row.nonempty_str("ActId").is_some()) || stage_cleared(state, id)
+                    })
+                })
+            })
+        })
+    }
 }
 
-pub(super) fn playing(package: &Package, now: i64) -> bool {
-    window(package).is_some_and(|(start, end, _)| (start..=end).contains(&now))
-}
-
-pub(super) fn rewarding(package: &Package, now: i64) -> bool {
-    window(package).is_some_and(|(start, _, end)| (start..=end).contains(&now))
-}
-
-pub(super) fn full_unlock(now: i64) -> bool {
-    now >= history().relic_unlock_time
-}
-
-pub(super) fn entered(state: &mut PlayerState, now: i64) -> bool {
-    let [event_stage, main_stage] = &history().entry_stages;
-    stage_cleared(state, main_stage) && (full_unlock(now) || stage_cleared(state, event_stage))
-}
-
-pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    if !rewarding(package, now) {
+pub(super) fn refresh(state: &mut PlayerState, config: &Config<'_>, now: i64) -> RuleResult {
+    if !config.rewarding(now) {
         if let Some(visible) = state.get(ACTIVITY) {
             if visible.is_object() {
                 state.set_value(SAVED, visible)?;
@@ -113,31 +103,32 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> R
     Ok(())
 }
 
-pub(super) fn start(state: &mut PlayerState, now: i64) -> RuleResult {
+pub(super) fn start(state: &mut PlayerState, config: &Config<'_>, now: i64) -> RuleResult {
     let last = state.get_i64_or_zero(LAST_TS);
-    RuleError::reject_if(now < last.saturating_add(history().re_open_cool_down), "请等待灰蕈迷境开局冷却结束")?;
+    RuleError::reject_if(now < last.saturating_add(config.cooldown), "请等待灰蕈迷境开局冷却结束")?;
     state.set_i64(LAST_TS, now)?;
     Ok(())
 }
 
 pub(super) fn settle(
     state: &mut PlayerState,
+    config: &Config<'_>,
     score: i64,
     unlock_relic_count: i64,
     now: i64,
 ) -> RuleResult<Value> {
-    let table = history();
     let score = score.clamp(0, i64::from(i32::MAX));
-    let bonus_relics = if full_unlock(now) {
+    let bonus_relics = if config.full_unlock(now) {
         0
     } else {
         unlock_relic_count.max(0)
     };
-    let buff_token = score / table.score_per_buff_token;
-    let milestone_token = score / table.score_per_milestone_token;
-    let unlock_relic_buff_token = bonus_relics.saturating_mul(table.unlock_relic_buff_token);
-    let unlock_relic_milestone_token =
-        bonus_relics.saturating_mul(table.unlock_relic_milestone_token);
+    let [buff, milestone, relic_buff, relic_milestone] = config.ratios;
+    let tokens = |count: i64, ratio: f64| (count as f64 * ratio).floor() as i64;
+    let buff_token = tokens(score, buff);
+    let milestone_token = tokens(score, milestone);
+    let unlock_relic_buff_token = tokens(bonus_relics, relic_buff);
+    let unlock_relic_milestone_token = tokens(bonus_relics, relic_milestone);
 
     for (path, earned, bonus) in [
         (BUFF_TOKEN, buff_token, unlock_relic_buff_token),
@@ -160,21 +151,23 @@ pub(super) fn settle(
     }))
 }
 
-pub(super) fn upgrade(state: &mut PlayerState, buff_id: &str) -> RuleResult<Value> {
-    let costs = history()
-        .out_buff_costs
-        .get(buff_id).or_bad_request("灰蕈迷境强化项目不存在")?;
+pub(super) fn upgrade(state: &mut PlayerState, config: &Config<'_>, buff_id: &str) -> RuleResult<Value> {
+    let buff = config.detail.dict_record("OutBuffInfos", buff_id)
+        .filter(|buff| buff.str("BuffId") == Some(buff_id)).or_bad_request("灰蕈迷境强化项目不存在")?;
+    let levels = buff.list("BuffUnlockInfos").or_internal("灰蕈迷境缺少强化配置")?;
     let level_path = [STABLE[0], STABLE[1], "outBuff", buff_id];
-    let level = state.get_i64_or_zero(&level_path);
-    let next_level = usize::try_from(level.saturating_add(1))
-        .ok()
-        .filter(|level| *level > 0)
-        .filter(|level| *level < costs.len()).or_bad_request("灰蕈迷境强化已达最高等级或等级无效")?;
-    let cost = costs[next_level];
+    let next_level = state.get_i64_or_zero(&level_path).checked_add(1)
+        .filter(|n| *n > 0).or_bad_request("灰蕈迷境强化等级无效")?;
+    let next = levels.records().find(|r| r.i64("Key") == Some(next_level))
+        .and_then(|r| r.table("Value")).or_bad_request("灰蕈迷境强化已达最高等级或等级无效")?;
+    let cost = next.i64("Cost").filter(|c| *c > 0)
+        .filter(|_| next.i64("BuffLevel") == Some(next_level))
+        .filter(|_| next.nonempty_str("ItemId").is_some_and(|id| Some(id) == config.detail.nonempty_str("OuterBuffToken")))
+        .or_internal("灰蕈迷境缺少有效强化费用")?;
     let balance = state.get_i64_or_zero(BUFF_TOKEN);
     RuleError::reject_if(balance < cost, "灰蕈迷境蘑菇不足")?;
 
-    state.set_i64(&level_path, next_level as i64)?;
+    state.set_i64(&level_path, next_level)?;
     state.set_i64(BUFF_TOKEN, balance - cost)?;
     // 客户端在成功回调中直接关闭强化详情，未读取 result 的字符串值。
     Ok(json!({"result": "success"}))
@@ -184,22 +177,25 @@ pub(super) fn claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
+    config: &Config<'_>,
     mid: Option<&str>,
 ) -> RuleResult<Value> {
-    let table = history();
+    let rows = config.detail.list("Milestone").filter(|list| !list.is_empty())
+        .or_internal("灰蕈迷境缺少里程碑配置")?;
     let token = state.get_i64_or_zero(MILESTONE_TOKEN);
-    if let Some(mid) = mid {
-        let milestone = table
-            .milestone
-            .iter().find(|row| row.mile_stone_id == mid).or_bad_request("灰蕈迷境奖励档位不存在")?;
-        RuleError::reject_if(token < milestone.token_num, "灰蕈迷境蜜饼不足")?;
-    }
-
+    let mut matched = false;
     let mut items = Vec::new();
     let mut draft = state.fork();
-    for row in &table.milestone {
-        let id = row.mile_stone_id.as_str();
-        if mid.is_some_and(|mid| mid != id) || token < row.token_num {
+    for i in 0..rows.len() {
+        let row = rows.table(i).or_internal("灰蕈迷境里程碑配置无效")?;
+        let id = row.nonempty_str("MileStoneId").or_internal("灰蕈迷境里程碑缺少 ID")?;
+        if mid.is_some_and(|mid| mid != id) {
+            continue;
+        }
+        matched = true;
+        let required = row.i64("TokenNum").filter(|v| *v > 0).or_internal("灰蕈迷境里程碑缺少门槛")?;
+        if token < required {
+            RuleError::reject_if(mid.is_some(), "灰蕈迷境蜜饼不足")?;
             continue;
         }
         let received = ["activity", FAMILY, ID, "milestone", "got", id];
@@ -207,14 +203,17 @@ pub(super) fn claim(
             continue;
         }
 
+        let item = row.table("Item").and_then(|r| RewardBundle::try_from_record(package, r, |id| !id.is_empty()).ok())
+            .or_internal("灰蕈迷境里程碑缺少有效奖励")?;
         items.extend(crate::grant_rewards(
             &mut draft,
             Some(package),
             now,
-            std::slice::from_ref(&row.item),
+            std::slice::from_ref(&item),
         )?);
         draft.set_i64(&received, now)?;
     }
+    RuleError::reject_if(mid.is_some() && !matched, "灰蕈迷境奖励档位不存在")?;
     *state = draft;
     Ok(json!({"items": items}))
 }

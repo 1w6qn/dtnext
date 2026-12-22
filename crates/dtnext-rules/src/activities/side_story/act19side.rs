@@ -10,7 +10,6 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive};
-use crate::activities::shared::sidestory::battle as side_battle;
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -146,13 +145,10 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, edition, coin)) = drops.edition_currency(
+    let Some((_, edition, coin)) = drops.edition_currency(
         &stage.stage_id, STAGES.prefix, CURRENCIES, || (STAGES.active_id)(package, started_at),
     ) else { return };
-    if let Some(count) = crate::act9d0::first_coin_count(edition, &stage.stage_id) {
-        drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-    }
-    if suffix.len() == 2 {
-        drops.normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
-    }
+    crate::act9d0::append_coin_drops(
+        &mut drops.first, &mut drops.normal, package, edition, &stage.stage_id, rank, coin, "ACTIVITY_ITEM",
+    );
 }

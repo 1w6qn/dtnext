@@ -249,6 +249,9 @@ impl<'a> Battle<'a> {
             crate::act38side::adjust_drops(round, &mut drops);
             crate::act44side::adjust_drops(round, &mut drops);
             snow_mountain::adjust_drops(round, &mut drops);
+            if !matches!(activities.shared, SharedStage::Retro | SharedStage::DefaultActivity) && victory_state >= 2 {
+                crate::act9d0::require_battle_coins(package, stage, started_at, outcome.first_clear, Some(victory_state))?;
+            }
             crate::act13d5::adjust_drops(round, &mut drops);
             match activities.shared {
                 SharedStage::Retro => {}

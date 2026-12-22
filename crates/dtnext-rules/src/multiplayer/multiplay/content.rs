@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::Arc;
+use dtnext_data::Package;
+use dtnext_rules_core::activity::{tables::verified_basic, window::validated_times};
 
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
@@ -95,8 +97,9 @@ impl KillScope {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Catalog {
-    battle_start: i64,
-    end: i64,
+    content_hash: String,
+    pub(crate) battle_start: i64,
+    pub(crate) end: i64,
     reward_end: i64,
     entry_stages: Vec<String>,
     pub(crate) linked_activity: String,
@@ -122,10 +125,21 @@ impl Catalog {
     }
 }
 
-pub(crate) fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        dtnext_json::from_str(include_str!("../../../../../data/multiplay/act17d1.json"))
-            .expect("invalid act17d1 catalog")
-    })
+pub(crate) fn catalog(package: &Package) -> Option<Arc<Catalog>> {
+    struct Current(Option<Arc<Catalog>>);
+    let result = package.cached_projection(|| {
+        let load = || {
+            let (start, end, reward_end) = validated_times(verified_basic(package, ID, FAMILY)?)?;
+            let data: Catalog = dtnext_json::from_slice(package.rule_data("multiplay-act17d1")?).ok()?;
+            (data.content_hash == package.content_hash && data.end == end && data.reward_end == reward_end
+                && (start..=end).contains(&data.battle_start)
+                && !data.linked_activity.is_empty()
+                && !data.entry_stages.is_empty() && data.entry_stages.iter().all(|stage| !stage.is_empty())
+                && !data.stages.is_empty() && data.stages.iter().all(|stage| !stage.id.is_empty() && !stage.group_id.is_empty()
+                    && stage.unlock_stages.iter().all(|id| data.stage(id).is_some())))
+                .then(|| Arc::new(data))
+        };
+        Current(load())
+    });
+    result.0.clone()
 }

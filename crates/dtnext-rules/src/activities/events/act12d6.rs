@@ -245,13 +245,14 @@ fn save_changed<'a>(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    progress::refresh(state, package, now)?;
+    let Some(config) = progress::Config::load(package) else { return Ok(()) };
+    progress::refresh(state, &config, now)?;
     if let Some(current) = state.get(CURRENT) {
-        if !progress::playing(package, now) {
+        if !config.playing(now) {
             save_changed(state, &mut CURRENT.to_vec(), &current, &empty_current())?;
             state.remove_value(META)?;
         }
-    } else if progress::playing(package, now) && progress::entered(state, now) {
+    } else if config.playing(now) && config.entered(state, now) {
         state.set_value(CURRENT, empty_current())?;
         if !state.contains(STABLE) {
             state.set_value(STABLE, empty_stable())?;
@@ -268,16 +269,17 @@ pub fn execute(
     command: Command,
     nonce: &str,
 ) -> RuleResult<Value> {
-    RuleError::reject_if(activity_id != ID || !progress::rewarding(package, now), "灰蕈迷境活动未开放")?;
-    progress::refresh(state, package, now)?;
+    let config = progress::Config::load(package).or_bad_request("当前内容包未提供灰蕈迷境活动")?;
+    RuleError::reject_if(activity_id != ID || !config.rewarding(now), "灰蕈迷境活动未开放")?;
+    progress::refresh(state, &config, now)?;
     match command {
         Command::Claim { milestone_id } => {
-            return progress::claim(state, package, now, Some(&milestone_id));
+            return progress::claim(state, package, now, &config, Some(&milestone_id));
         }
-        Command::ClaimAll => return progress::claim(state, package, now, None),
+        Command::ClaimAll => return progress::claim(state, package, now, &config, None),
         _ => {}
     }
-    RuleError::reject_if(!progress::playing(package, now) || !progress::entered(state, now), "灰蕈迷境冒险未开放或前置关卡未通关")?;
+    RuleError::reject_if(!config.playing(now) || !config.entered(state, now), "灰蕈迷境冒险未开放或前置关卡未通关")?;
     let table = content(package)?;
     let prior = state.get(CURRENT).unwrap_or(Value::Null);
     let stable = state.get(STABLE).unwrap_or(Value::Null);
@@ -297,7 +299,7 @@ pub fn execute(
             .map_err(|err| RuleError::internal(format!("读取灰蕈迷境对局状态：{err}")))?
             .unwrap_or_default(),
     };
-    if progress::full_unlock(now) {
+    if config.full_unlock(now) {
         run.meta.full_unlock = true;
     }
     let response = match command {
@@ -309,7 +311,7 @@ pub fn execute(
                 nonce,
                 state.get_i64_or_zero(LAST_PASSED),
             )?;
-            progress::start(state, now)?;
+            progress::start(state, &config, now)?;
             state.remove_value(RECEIPT)?;
             json!({})
         }
@@ -336,7 +338,7 @@ pub fn execute(
             records::settle(&mut run)?;
             let record = &run.current["record"];
             let unlocked = record["unlockRelic"].as_array().map_or(0, Vec::len) as i64;
-            let response = progress::settle(state, number(&record["totalScore"]), unlocked, now)?;
+            let response = progress::settle(state, &config, number(&record["totalScore"]), unlocked, now)?;
             state.set_i64(LAST_PASSED, number(&record["passedZone"]))?;
             run.current = empty_current();
             run.meta = RunMeta::default();
@@ -387,7 +389,7 @@ pub fn execute(
         } => battle::end(&mut run, &data, &battle_data, battle_log.as_deref())?,
         Command::Upgrade { buff_id } => {
             run.require(NONE)?;
-            return progress::upgrade(state, &buff_id);
+            return progress::upgrade(state, &config, &buff_id);
         }
         Command::Claim { .. } | Command::ClaimAll => unreachable!(),
     };

@@ -13,12 +13,12 @@ impl ShardWorker {
         args: &Value,
     ) -> ShardResult {
         if matches!(action, Action::GetForbiddenStatus | Action::UploadClientLog) {
-            let has_content = self.resources.package.is_some();
+            let package = self.resources.package.clone();
             let player = &mut self.player_mut(uid).map_err(super::anyhow_to_shard)?.player;
             let response = if action == Action::GetForbiddenStatus {
-                multiplay::forbidden_status(player, now, has_content, args)?
+                multiplay::forbidden_status(player, now, package.as_deref(), args)?
             } else {
-                multiplay::validate_client_log(player, now, args)?
+                multiplay::validate_client_log(player, package.as_deref(), now, args)?
             };
             return ShardReply::json(&response);
         }

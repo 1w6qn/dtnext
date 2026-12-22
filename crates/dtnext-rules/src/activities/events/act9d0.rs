@@ -4,7 +4,8 @@ use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use serde::Deserialize;
+use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
@@ -20,9 +21,6 @@ pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, ent
 use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
 
 pub(crate) mod retro_pass;
-
-const FIRST_CLEAR: &str = include_str!("../../../../../data/act9d0/first-clear.json");
-const NORMAL_COIN: &str = include_str!("../../../../../data/act9d0/normal-coin.json");
 
 pub(crate) fn edition_for_shop<'a>(package: &'a Package, shop: &str, now: i64) -> Option<&'a str> {
     active_ids(package, now, true).find(|id| {
@@ -629,48 +627,136 @@ pub(crate) fn adjust_drops(
         return;
     }
     let native_coin = some_or!(config.str("TokenItemId"), return);
-    let normal_coin = stage
-        .drop_entries
-        .iter()
-        .any(|item| item.item_id == native_coin);
-    sidestory::battle::clear_currency(first, normal, |item| item == native_coin);
-    let id = some_or!(edition_for_stage(package, &stage.stage_id, now), return);
-    let coin = some_or!(token(package, id), return);
-    if let Some(count) = first_coin_count(id, &stage.stage_id) {
-        first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    let active = edition_for_stage(package, &stage.stage_id, now)
+        .and_then(|id| Some((id, token(package, id)?)));
+    sidestory::battle::clear_currency(first, normal, |item| {
+        item == native_coin || active.is_some_and(|(_, coin)| item == coin)
+    });
+    let Some((id, coin)) = active else { return };
+    append_coin_drops(first, normal, package, id, &stage.stage_id, rank, coin, "ACTIVITY_ITEM");
+}
+
+pub(crate) fn append_coin_drops(
+    first: &mut Vec<RewardBundle>, normal: &mut Vec<RewardBundle>, package: &Package,
+    id: &str, stage: &str, rank: i64, coin: &str, item_type: &str,
+) {
+    if let Some(count) = first_coin_count(package, id, stage).filter(|n| *n > 0) {
+        first.push(RewardBundle::new(coin, count, item_type));
     }
-    static NORMAL_COUNTS: OnceLock<StageCoins> = OnceLock::new();
-    let count = coin_count(
-        NORMAL_COUNTS.get_or_init(|| dtnext_json::from_str(NORMAL_COIN).expect("内置别传常规代币")),
-        id,
-        &stage.stage_id,
-    )
-    .unwrap_or(stage.ap_cost);
-    let count = if rank == COMPLETE_STATE {
-        count
+    if let Some(count) = normal_coin_count(package, id, stage, rank).filter(|n| *n > 0) {
+        normal.push(RewardBundle::new(coin, count, item_type));
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StageCoins {
+    content_hash: String,
+    editions: BTreeMap<String, BTreeMap<String, CoinAmounts>>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+struct CoinAmounts {
+    first: Option<i64>,
+    pass: Option<i64>,
+    complete: Option<i64>,
+}
+
+fn configured(package: &Package, id: &str, stage: &str) -> Option<CoinAmounts> {
+    struct Config(Option<StageCoins>);
+    let config = package.cached_projection(|| Config(
+        package.rule_data("act9d0-stage-coins")
+            .and_then(|bytes| dtnext_json::from_slice::<StageCoins>(bytes).ok())
+            .filter(|data| data.content_hash == package.content_hash)
+    ));
+    config.0.as_ref()?.editions.get(id)?.get(stage).copied()
+}
+
+fn native_first(package: &Package, id: &str, stage: &str) -> Option<i64> {
+    let coin = token(package, id)?;
+    let info = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")?;
+    let mut total: Option<i64> = None;
+    for field in ["FirstPassRewards", "FirstCompleteRewards"] {
+        let Some(rows) = info.list(field) else { continue };
+        for i in 0..rows.len() {
+            let row = rows.table(i)?;
+            if row.str("Id") == Some(coin) {
+                let item = RewardBundle::try_from_record(package, row, |id| id == coin).ok()?;
+                let amount = item.count;
+                total = Some(total.unwrap_or(0).checked_add(amount)?);
+            }
+        }
+    }
+    total
+}
+
+pub(crate) fn first_coin_count(package: &Package, id: &str, stage: &str) -> Option<i64> {
+    native_first(package, id, stage)
+        .or_else(|| configured(package, id, stage)?.first.filter(|n| *n >= 0))
+}
+
+fn normal_coin_count(package: &Package, id: &str, stage: &str, rank: i64) -> Option<i64> {
+    let amounts = configured(package, id, stage)?;
+    match rank { COMPLETE_STATE => amounts.complete, 2 => amounts.pass, _ => None }.filter(|n| *n >= 0)
+}
+
+pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(bool, bool)> {
+    let coin = token(package, id)?;
+    let native = native_zone(package, stage)?.2.nonempty_str("TokenItemId")?;
+    let info = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")?;
+    let list = info.list("DisplayDetailRewards")?;
+    let (mut first, mut normal) = (false, false);
+    for i in 0..list.len() {
+        let row = list.table(i)?;
+        let item = row.nonempty_str("Id")?;
+        if item == native || item == coin {
+            match row.i64_or_zero("DropType") {
+                1 | 8 => first = true,
+                2 => normal = true,
+                _ => {}
+            }
+        }
+    }
+    Some((first, normal))
+}
+
+fn drop_edition<'a>(package: &'a Package, stage: &str, now: i64) -> Option<&'a str> {
+    if crate::default_activity::stage_open(package, stage, now) == Some(true) {
+        return None;
+    }
+    if crate::act11d0::stage_belongs(stage) {
+        crate::act11d0::active_id(package, now)
+    } else if stage.starts_with("act13d5_") {
+        crate::act13d5::edition_at(package, now, false)
+    } else if crate::act19side::stage_belongs(stage) {
+        crate::act19side::edition_at(package, now, false)
+    } else if crate::act32side::stage_belongs(stage) {
+        crate::act32side::battle::stage_open(package, stage, now).then_some(crate::act32side::ID)
     } else {
-        count / 2
-    };
-    if normal_coin && count > 0 {
-        normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+        edition_for_stage(package, stage, now).filter(|id| !custom_edition(id))
     }
 }
 
-type StageCoins = BTreeMap<String, BTreeMap<String, i64>>;
-
-fn coin_count(counts: &StageCoins, id: &str, stage: &str) -> Option<i64> {
-    counts
-        .get(id)?
-        .get(stage)
-        .copied()
-        .filter(|count| *count > 0)
-}
-
-pub(crate) fn first_coin_count(id: &str, stage: &str) -> Option<i64> {
-    static COUNTS: OnceLock<StageCoins> = OnceLock::new();
-    coin_count(
-        COUNTS.get_or_init(|| dtnext_json::from_str(FIRST_CLEAR).expect("内置别传首通代币")),
-        id,
-        stage,
-    )
+/// A display card has no quantity. Check any attainable rank before a paid run is started.
+pub(crate) fn require_battle_coins(
+    package: &Package, stage: &StandardBattleStage, now: i64, first: bool, rank: Option<i64>,
+) -> RuleResult {
+    let Some(id) = drop_edition(package, &stage.stage_id, now) else { return Ok(()) };
+    let coin = token(package, id).or_internal("当前内容包缺少别传活动代币")?;
+    let native = native_zone(package, &stage.stage_id).and_then(|(_, _, row)| row.str("TokenItemId"));
+    let shows = |item: &str| item == coin || Some(item) == native;
+    let display = coin_display(package, id, &stage.stage_id);
+    if first && (display.is_none_or(|(offered, _)| offered) || stage.first_rewards.iter().any(|reward| shows(&reward.id)))
+        && first_coin_count(package, id, &stage.stage_id).is_none()
+    {
+        return Err(RuleError::internal(format!("当前内容包缺少别传首通代币数量：{id}/{}", stage.stage_id)));
+    }
+    if display.is_none_or(|(_, offered)| offered) || stage.drop_entries.iter().any(|entry| shows(&entry.item_id)) {
+        for required in [2, COMPLETE_STATE] {
+            if rank.is_none_or(|r| r == required) && normal_coin_count(package, id, &stage.stage_id, required).is_none() {
+                return Err(RuleError::internal(format!("当前内容包缺少别传 {required} 星代币数量：{id}/{}", stage.stage_id)));
+            }
+        }
+    }
+    Ok(())
 }

@@ -61,7 +61,7 @@ pub(super) fn refresh_permissions(state: &mut PlayerState, package: &Package, no
             if tracked[retro_id].as_object().is_some_and(|stages| {
                 stages
                     .keys()
-                    .any(|stage| super::first_coin_count(id, stage).is_some())
+                    .any(|stage| super::first_coin_count(package, id, stage).is_some_and(|n| n > 0))
             }) {
                 additions.push(retro_id);
             }

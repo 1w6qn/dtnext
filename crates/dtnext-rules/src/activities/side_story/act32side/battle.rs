@@ -2,7 +2,6 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage) && playing(package, now) && sidestory::stage_valid(package, stage, now)
@@ -38,22 +37,10 @@ pub(crate) fn adjust_drops(
     if !stage_belongs(&stage.stage_id) {
         return;
     }
-    let active = stage_open(package, &stage.stage_id, started_at);
-    let first_count = crate::act9d0::first_coin_count(ID, &stage.stage_id).unwrap_or(0);
-    first.retain_mut(|reward| {
-        if reward.id != COIN {
-            return true;
-        }
-        reward.count = first_count;
-        active && reward.count > 0
-    });
-    normal.retain_mut(|reward| {
-        if reward.id != COIN {
-            return true;
-        }
-        reward.count = stage.ap_cost;
-        active && rank == COMPLETE_STATE && reward.count > 0
-    });
+    sidestory::battle::clear_currency(first, normal, |item| item == COIN);
+    if stage_open(package, &stage.stage_id, started_at) {
+        crate::act9d0::append_coin_drops(first, normal, package, ID, &stage.stage_id, rank, COIN, "ACTIVITY_ITEM");
+    }
 }
 
 pub(crate) fn material_count(stage: &str, item: &str, roll: u64) -> Option<i64> {

@@ -354,6 +354,10 @@ fn battle_start_checked(
             }
         }
     }
+    if !use_practice_ticket && !options.is_retro && !is_interlock {
+        let may_first = dtnext_rules_core::activity::stage_state(state, &stage.stage_id) != COMPLETE_STATE;
+        crate::act9d0::require_battle_coins(package, &stage, now, may_first, None)?;
+    }
     let effective_policy = policy::at_start(package, now)?;
     let practice_cost = if effective_policy.free_practice {
         0

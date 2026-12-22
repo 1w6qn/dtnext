@@ -5,7 +5,6 @@ use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub mod fog;
 
@@ -105,29 +104,16 @@ pub(crate) fn replicate_furniture(
     dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
 
-/// 旧版 StageDropInfo 仅保留物品和展示档位，数量来自首开与复刻的关卡记录。
 pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, edition, coin)) = drops.edition_currency(
+    let Some((_, edition, coin)) = drops.edition_currency(
         &stage.stage_id, "act11d0_", CURRENCIES, || active_id(package, started_at),
     ) else { return };
-    let story_battle = matches!(
-        suffix,
-        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
+    crate::act9d0::append_coin_drops(
+        &mut drops.first, &mut drops.normal, package, edition, &stage.stage_id, rank, coin, "ACTIVITY_COIN",
     );
-    if story_battle {
-        let count = if rank >= COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        drops.normal.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
-    }
-    if let Some(count) = crate::act9d0::first_coin_count(edition, &stage.stage_id) {
-        drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
-    }
 }
 
 pub(crate) fn favor_gain(

@@ -4,7 +4,7 @@ use dtnext_rules_core::mission::{
     saved_value, state_of, write_node, MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use super::content::{catalog, BattleCounters, Floor, KillScope, Stage, FAMILY, ID};
+use super::content::{catalog, Catalog, BattleCounters, Floor, KillScope, Stage, FAMILY, ID};
 
 enum Objective<'a> {
     Clear {
@@ -25,7 +25,7 @@ enum Objective<'a> {
 }
 
 impl<'a> Objective<'a> {
-    fn from_mission(meta: &'a MissionDef) -> Option<Self> {
+    fn from_mission(meta: &'a MissionDef, catalog: &'a Catalog) -> Option<Self> {
         let param = |i| param_at(meta, i);
         let positive = |i| param(i).parse::<i64>().ok().filter(|&count| count > 0);
         Some(match (meta.template.as_str(), param(0)) {
@@ -44,7 +44,7 @@ impl<'a> Objective<'a> {
                 count: positive(5)?,
             },
             ("StageWithEnemyKill", "2") => Self::KillEnemies {
-                scope: catalog().kill_scopes.get(&meta.id)?,
+                scope: catalog.kill_scopes.get(&meta.id)?,
                 enemies: param(2),
                 target: positive(1)?,
             },
@@ -91,6 +91,7 @@ impl<'a> Objective<'a> {
 fn sync_missions(
     state: &mut PlayerState,
     pkg: &Package,
+    catalog: &Catalog,
     progress: impl Fn(&Objective<'_>) -> i64,
 ) -> RuleResult {
     let (group, missions) =
@@ -106,7 +107,7 @@ fn sync_missions(
         if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
             continue;
         }
-        let objective = some_or!(Objective::from_mission(meta), continue);
+        let objective = some_or!(Objective::from_mission(meta, catalog), continue);
         let prior = saved_value(state, meta).max(0);
         let value = objective.progress(state, prior, progress(&objective));
         write_node(state, meta, MISSION_STATE_ACTIVE, objective.target(), value)?;
@@ -114,10 +115,9 @@ fn sync_missions(
     complete_rewardless_activity_group(state, ID, &group)
 }
 
-pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-    let catalog = catalog();
+pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, catalog: &Catalog, now: i64) -> RuleResult {
     if catalog.rewards_open(now) && catalog.entry_unlocked(state) {
-        sync_missions(state, pkg, |_| 0)?;
+        sync_missions(state, pkg, catalog, |_| 0)?;
     }
     Ok(())
 }
@@ -125,28 +125,29 @@ pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
 pub(super) fn record_battle(
     state: &mut PlayerState,
     pkg: &Package,
+    catalog: &Catalog,
     started_at: i64,
     stage: &Stage,
     floor: Floor,
     won: bool,
     counters: &BattleCounters,
 ) -> RuleResult {
-    let catalog = catalog();
     if catalog.battle_open(started_at) && catalog.entry_unlocked(state) {
-        sync_missions(state, pkg, |objective| {
+        sync_missions(state, pkg, catalog, |objective| {
             objective.battle_delta(stage, floor, won, counters)
         })?;
     }
     Ok(())
 }
 
-pub(crate) fn mission_reward_activity(state: &mut PlayerState, now: i64) -> Option<&'static str> {
-    let catalog = catalog();
-    (catalog.rewards_open(now) && catalog.entry_unlocked(state)).then_some(catalog.linked_activity.as_str())
+pub(crate) fn mission_reward_activity(state: &mut PlayerState, package: &Package, now: i64) -> Option<String> {
+    let catalog = catalog(package)?;
+    (catalog.rewards_open(now) && catalog.entry_unlocked(state)).then(|| catalog.linked_activity.clone())
 }
 
-pub(crate) fn claim_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, i64)> {
-    let objective = Objective::from_mission(meta)?;
+pub(crate) fn claim_progress(state: &mut PlayerState, package: &Package, meta: &MissionDef) -> Option<(i64, i64)> {
+    let data = catalog(package)?;
+    let objective = Objective::from_mission(meta, &data)?;
     let previous = match state_of(state, &meta.ty, &meta.id) {
         MISSION_STATE_CLAIMED => return None,
         MISSION_STATE_ACTIVE => saved_value(state, meta).max(0),
