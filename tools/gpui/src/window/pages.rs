@@ -706,12 +706,11 @@ impl Desktop {
         let mut hero = banner(&self.art.server, 190., compact);
         let mut actions = row().absolute().bottom(px(13.)).right(px(14.)).gap(px(10.));
         if let Some(s) = s {
-            let port = s.manage;
             head = head.child(click(
                 "console",
-                primary("external", "打开管理台", p),
+                primary("grid", "打开控制台", p),
                 cx,
-                move |_, _, c| c.open_url(&format!("http://127.0.0.1:{port}/console/")),
+                Self::open_console,
             ));
             hero = hero.child(summary(
                 "运行中",

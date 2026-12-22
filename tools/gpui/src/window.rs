@@ -1,4 +1,5 @@
 mod art;
+mod console;
 mod controls;
 mod dialogs;
 mod logs;
@@ -61,6 +62,7 @@ struct Preferences {
 }
 
 struct Desktop {
+    consoles: std::collections::HashMap<u32, WindowHandle<Root>>,
     repo: PathBuf,
     art: art::Artwork,
     page: Page,
@@ -94,6 +96,7 @@ impl Desktop {
             prefs.custom = colors;
         }
         let mut desktop = Self {
+            consoles: Default::default(),
             repo,
             art,
             page: prefs.start,

@@ -81,7 +81,7 @@ fn status(error: &anyhow::Error) -> Option<StatusCode> {
     error.downcast_ref::<HttpError>().map(|e| e.0)
 }
 
-struct Session {
+pub(crate) struct Session {
     client: Client,
     process: os::Process,
     pid: u32,
@@ -101,7 +101,52 @@ impl Session {
             port >= 1024 && pid != 0 && work != root && work.starts_with(root),
             "本窗口启动的服务尚未就绪，不会查询其他实例。"
         );
-        let process = os::Process::server(&repo, pid)
+        let mut session = Self::connect(&repo, pid, port, wait, || Self::token_file(&work))?;
+        session.trace = args
+            .get("TraceId")
+            .filter(|s| {
+                s.len() == 16
+                    && s.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+            .map(|id| {
+                (
+                    id.to_string(),
+                    Mutex::new(json!({"id":id, "version":1,"partitions":{}})),
+                )
+            });
+        Ok(session)
+    }
+
+    pub(crate) fn console(
+        repo: &Path,
+        service: &crate::service::Service,
+        token: Option<String>,
+    ) -> Result<Self> {
+        Self::connect(repo, service.pid, service.manage, false, || match token {
+            Some(value) => Ok(value),
+            None => Self::token_file(service.managed_work()?),
+        })
+    }
+
+    fn token_file(work: &Path) -> Result<String> {
+        let path = work.join("state/admin-token");
+        ensure!(path.canonicalize()? == path, "管理凭据路径无效。");
+        let bytes = backend::read_limit(&path, 4096)?;
+        Ok(std::str::from_utf8(&bytes)?
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .to_owned())
+    }
+
+    fn connect(
+        repo: &Path,
+        pid: u32,
+        port: u16,
+        wait: bool,
+        credential: impl FnOnce() -> Result<String>,
+    ) -> Result<Self> {
+        let process = os::Process::server(repo, pid)
             .context("本窗口启动的服务尚未就绪，不会查询其他实例。")?;
         // 进程启动时管理端口可能还没绑定。只等监听就绪，不重试写请求。
         let mut retries = if wait { 3 } else { 0 };
@@ -113,12 +158,7 @@ impl Session {
             retries -= 1;
             thread::sleep(Duration::from_millis(200));
         }
-        let path = work.join("state/admin-token");
-        ensure!(path.canonicalize()? == path, "管理凭据路径无效。");
-        let bytes = backend::read_limit(&path, 4096)?;
-        let token = std::str::from_utf8(&bytes)?
-            .trim_start_matches('\u{feff}')
-            .trim();
+        let token = credential()?;
         ensure!(
             !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()),
             "管理凭据格式不正确。"
@@ -134,25 +174,17 @@ impl Session {
             process,
             pid,
             port,
-            token: token.to_owned(),
-            trace: args
-                .get("TraceId")
-                .filter(|s| {
-                    s.len() == 16
-                        && s.bytes()
-                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                })
-                .map(|id| {
-                    (
-                        id.to_string(),
-                        Mutex::new(json!({"id":id, "version":1,"partitions":{}})),
-                    )
-                }),
+            token,
+            trace: None,
         })
     }
 
-    fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         self.process.running() && os::listening(self.port, self.pid)
+    }
+
+    pub(crate) fn unauthorized(error: &anyhow::Error) -> bool {
+        status(error) == Some(StatusCode::UNAUTHORIZED)
     }
 
     fn send(&self, route: &str, body: Option<Vec<u8>>) -> Result<(StatusCode, Vec<u8>)> {
@@ -183,7 +215,13 @@ impl Session {
     fn request(&self, route: &str, body: Option<Vec<u8>>) -> Result<Value> {
         let (code, bytes) = self.send(route, body)?;
         if !code.is_success() {
-            bail!(HttpError(code));
+            let failure = anyhow::Error::new(HttpError(code));
+            if let Ok(data) = dtnext_json::from_slice::<Value>(&bytes)
+                && let Some(message) = data["error"]["msg"].as_str()
+            {
+                return Err(failure.context(message.to_owned()));
+            }
+            return Err(failure);
         }
         let started = Instant::now();
         let mut envelope: Value = dtnext_json::from_slice(&bytes)?;
@@ -205,11 +243,11 @@ impl Session {
         Ok(envelope["data"].take())
     }
 
-    fn get(&self, route: &str) -> Result<Value> {
+    pub(crate) fn get(&self, route: &str) -> Result<Value> {
         self.request(route, None)
     }
 
-    fn post(&self, route: &str, data: &Value) -> Result<Value> {
+    pub(crate) fn post(&self, route: &str, data: &Value) -> Result<Value> {
         self.request(route, Some(serde_json::to_vec(data)?))
     }
 

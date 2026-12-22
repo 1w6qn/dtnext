@@ -11,6 +11,23 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let key = path.trim_start_matches("icons/").trim_end_matches(".svg");
         let lines = match key {
+            "grid" => "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z",
+            "users" => {
+                "M15 21V19A5 5 0 0 0 10 14H7A5 5 0 0 0 2 19V21 M12.5 7A4 4 0 1 1 4.5 7A4 4 0 1 1 12.5 7 M16 3.5A4 4 0 0 1 16 10.8 M22 21V19A5 5 0 0 0 18 14.1"
+            }
+            "pulse" => "M2 12H7L10 3 14 21 17 12H22",
+            "requests" => "M3 6H20L16 2 M20 6L16 10 M21 18H4L8 22 M4 18L8 14",
+            "sun" => {
+                "M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 2V4 M12 20V22 M2 12H4 M20 12H22 M5 5L6 6 M18 18L19 19 M5 19L6 18 M18 6L19 5"
+            }
+            "moon" => "M20.8 14A9 9 0 1 1 10 3.2 7.7 7.7 0 0 0 20.8 14Z",
+            "exit" => "M10 3H4V21H10 M9 12H21 M16 7L21 12 16 17",
+            "database" => {
+                "M20 5C20 9 4 9 4 5S20 1 20 5Z M20 5V19C20 23 4 23 4 19V5 M4 12C4 16 20 16 20 12"
+            }
+            "mail" => "M2 5H22V19H2Z M2 5L12 13 22 5",
+            "upload" => "M12 15V3 M7 8L12 3 17 8 M4 15V20H20V15",
+            "trash" => "M4 7H20 M9 7V4H15V7 M6 7L7 21H17L18 7 M10 11V17 M14 11V17",
             "home" => "M3 10 12 3 21 10V21H15V14H9V21H3Z",
             "layers" => "M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17",
             "archive" => "M2 4H22V9H2Z M4 9V20H20V9 M9 13H15",
@@ -82,13 +99,40 @@ pub(super) struct Artwork {
     pub server: Arc<RenderImage>,
 }
 
+fn into_bgra(mut pixels: image::RgbaImage) -> image::RgbaImage {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    pixels
+}
+
+pub(super) fn console(cx: &App) -> Result<Arc<RenderImage>> {
+    // GPUI 0.2.2 的 SVG 解码分支返回 RGBA，Windows 的图像纹理使用 BGRA。
+    let svg = Image::from_bytes(
+        ImageFormat::Svg,
+        include_bytes!("../../resources/console.svg").to_vec(),
+    );
+    let rendered = svg.to_image_data(cx.svg_renderer())?;
+    let size = rendered.size(0);
+    let pixels = image::RgbaImage::from_raw(
+        size.width.0 as u32,
+        size.height.0 as u32,
+        rendered
+            .as_bytes(0)
+            .context("控制台插画没有可用帧")?
+            .to_vec(),
+    )
+    .context("控制台插画尺寸无效")?;
+    Ok(Arc::new(RenderImage::new([image::Frame::new(into_bgra(
+        pixels,
+    ))])))
+}
+
 impl Artwork {
     pub fn load() -> Result<Self> {
-        let mut sheet =
-            image::load_from_memory(include_bytes!("../../resources/panorama.png"))?.into_rgba8();
-        for pixel in sheet.pixels_mut() {
-            pixel.0.swap(0, 2);
-        }
+        let sheet = into_bgra(
+            image::load_from_memory(include_bytes!("../../resources/panorama.png"))?.into_rgba8(),
+        );
         let strip = |y, bottom| {
             let data =
                 image::imageops::crop_imm(&sheet, 0, y, sheet.width(), bottom - y).to_image();

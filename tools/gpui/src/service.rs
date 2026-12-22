@@ -246,6 +246,12 @@ impl Service {
         self.work.is_some()
     }
 
+    pub(crate) fn managed_work(&self) -> Result<&Path> {
+        let work = self.work.as_deref().context("非托管服务需要输入管理令牌")?;
+        self.receipt()?;
+        Ok(work)
+    }
+
     fn receipt(&self) -> Result<Vec<u8>> {
         let run = self.log.parent().context("没有桌面托管记录")?;
         let marker = run.join("host.json");

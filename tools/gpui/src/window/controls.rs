@@ -23,11 +23,11 @@ pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> Di
 pub(super) fn bold(text: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
     label(text, size, color).font_weight(FontWeight::SEMIBOLD)
 }
-pub(super) fn click(
+pub(super) fn click<V: 'static>(
     id: impl Into<ElementId>,
     content: Div,
-    cx: &Context<Desktop>,
-    action: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
+    cx: &Context<V>,
+    action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     content
         .id(id)

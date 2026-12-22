@@ -29,7 +29,7 @@ impl Desktop {
         }
     }
 
-    fn appearance(&mut self, theme: Appearance, cx: &mut Context<Self>) {
+    pub(super) fn appearance(&mut self, theme: Appearance, cx: &mut Context<Self>) {
         if let Err(e) = save(&self.repo, "appearance.json", &theme) {
             return self.notice(format!("无法保存主题 · {e:#}"), true, cx);
         }
