@@ -74,9 +74,6 @@ impl CreditRows {
         Self { rows }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
 }
 
 struct Rng {
@@ -141,18 +138,11 @@ fn snapshot_contract_spend(state: &mut PlayerState) -> RuleResult<bool> {
     crate::ext::ext_set(state, &SPENT_KEY, json!(spent))
 }
 
-fn item_meta(package: Option<&Package>, item_id: &str) -> (String, String) {
-    let package = some_or!(package, return (item_id.to_string(), "MATERIAL".to_string()));
-    let Some(record) = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id) else {
-        return (item_id.to_string(), "MATERIAL".to_string());
-    };
-    let name = record.str("Name").unwrap_or(item_id).to_string();
-    let ty = record
-        .i64("ItemType")
-        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-        .unwrap_or("MATERIAL")
-        .to_string();
-    (name, ty)
+fn item_meta<'a>(package: &'a Package, item_id: &str) -> Option<(&'a str, &'a str)> {
+    let record = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?;
+    let name = record.nonempty_str("Name")?;
+    let ty = package.enum_name(ITEM_TYPE_ENUM, record.i64("ItemType")?)?;
+    (ty != "NONE").then_some((name, ty))
 }
 
 fn char_name(package: Option<&Package>, char_id: &str) -> String {
@@ -173,31 +163,21 @@ struct CreditShopRules {
     _source: Option<String>,
 }
 
-fn credit_rules(package: Option<&Package>) -> std::sync::Arc<CreditShopRules> {
-    const BUNDLED: &[u8] = include_bytes!("../../../../data/rule-data/credit-shop-rules.json");
-    static BASELINE: std::sync::OnceLock<std::sync::Arc<CreditShopRules>> = std::sync::OnceLock::new();
-    let baseline = || BASELINE.get_or_init(|| {
-        std::sync::Arc::new(dtnext_json::from_slice(BUNDLED).expect("bundled credit shop rules"))
-    }).clone();
-    let Some(package) = package else { return baseline() };
+fn credit_rules(package: &Package) -> std::sync::Arc<Option<CreditShopRules>> {
     package.cached_projection(|| {
-        let Some(bytes) = package.rule_data("credit-shop-rules") else { return baseline() };
+        let bytes = package.rule_data("credit-shop-rules")?;
         match dtnext_json::from_slice::<CreditShopRules>(bytes) {
             Ok(rules) if (1..=64).contains(&rules.shelf_slots)
                 && rules.by_unlock_spend.iter().all(|(threshold, price)| {
                     threshold.parse::<i64>().is_ok_and(|value| value >= 0 && value.to_string() == threshold.as_str())
                         && *price > 0
-                }) => std::sync::Arc::new(rules),
+                }) => Some(rules),
             _ => {
                 tracing::warn!("invalid credit shop rule configuration");
-                baseline()
+                None
             }
         }
-    }).as_ref().clone()
-}
-
-pub(crate) fn shelf_slots(package: Option<&Package>) -> usize {
-    credit_rules(package).shelf_slots
+    })
 }
 
 struct ContractTier {
@@ -285,7 +265,8 @@ pub(crate) fn contract_spend_plan(
 ) -> Option<(i64, i64)> {
     let tiers = contract_tiers(Some(package), now);
     let mut purchases = char_purchase(state);
-    let rules = credit_rules(Some(package));
+    let config = credit_rules(package);
+    let rules = config.as_ref().as_ref()?;
     let (_, next, _) = contract_progress(&tiers, &purchases);
     let next = next?;
     let first_price = rules.by_unlock_spend.get(&next.unlock.to_string())?;
@@ -293,7 +274,7 @@ pub(crate) fn contract_spend_plan(
     purchases.insert(next.char_id.clone(), json!(count));
     let (_, following, _) = contract_progress(&tiers, &purchases);
     if let Some(following) = following {
-        let reserve = rules.by_unlock_spend.get(&following.unlock.to_string()).copied().unwrap_or(0);
+        let reserve = rules.by_unlock_spend.get(&following.unlock.to_string()).copied()?;
         Some((next.unlock.max(following.unlock), first_price.saturating_add(reserve)))
     } else {
         Some((next.unlock, *first_price))
@@ -317,7 +298,7 @@ fn discount(rng: &mut Rng, entry: &CreditEntry) -> f64 {
 
 fn normal_goods(
     rows: &CreditRows,
-    package: Option<&Package>,
+    package: &Package,
     prefix: &str,
     count: usize,
 ) -> Vec<Value> {
@@ -366,7 +347,7 @@ fn normal_goods(
     }
     let mut goods: Vec<(Value, f64, usize)> = Vec::new();
     for (index, (entry, roll)) in picked.iter().enumerate() {
-        let (name, ty) = item_meta(package, &entry.id);
+        let Some((name, ty)) = item_meta(package, &entry.id) else { continue };
         let price = (entry.origin_price as f64 * (1.0 - roll)).round() as i64;
         let good = json!({
             "goodId": format!("{prefix}_T2_goods_{}_{}", index + 1, index + 1),
@@ -409,10 +390,11 @@ pub fn social_good_list(
         Some(_) => derived_opening,
         None => spent,
     };
-    let rules = credit_rules(package);
-    let contract = next.filter(|tier| tier.unlock <= opening_spent)
-        .and_then(|tier| rules.by_unlock_spend.get(&tier.unlock.to_string()).copied().map(|price| (tier, price)));
-    let normal_count = rules.shelf_slots.saturating_sub(usize::from(contract.is_some()));
+    let rules = package.map(credit_rules);
+    let rules = rules.as_deref().and_then(Option::as_ref);
+    let contract = rules.zip(next.filter(|tier| tier.unlock <= opening_spent))
+        .and_then(|(rules, tier)| rules.by_unlock_spend.get(&tier.unlock.to_string()).copied().map(|price| (tier, price)));
+    let normal_count = rules.map_or(0, |rules| rules.shelf_slots.saturating_sub(usize::from(contract.is_some())));
     let mut good_list = Vec::new();
     if let Some((tier, price)) = contract {
         let name = char_name(package, &tier.char_id);
@@ -434,8 +416,8 @@ pub fn social_good_list(
         }));
     }
     let offset = good_list.len();
-    for (index, mut good) in normal_goods(rows, package, &prefix, normal_count)
-        .into_iter()
+    for (index, mut good) in package.map(|package| normal_goods(rows, package, &prefix, normal_count))
+        .into_iter().flatten()
         .enumerate()
     {
         if let Some(map) = good.as_object_mut() {

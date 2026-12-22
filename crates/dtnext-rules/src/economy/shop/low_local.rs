@@ -3,12 +3,6 @@ use crate::calendar::{civil_from_days, days_from_civil};
 
 pub(super) const FILE: &str = "local-low-shelf.json";
 
-pub(super) fn bundled() -> RuleResult<Value> {
-    const DATA: &[u8] = include_bytes!("../../../../../data/shop/local-low-shelf.json");
-    dtnext_json::from_slice(DATA)
-        .map_err(|error| crate::RuleError::internal(format!("invalid bundled Green Certificate shelf: {error}")))
-}
-
 // Civil days in the store cross their in-game boundary at 04:00 China time.
 const MONTH_OFFSET: i64 = 4 * 3600;
 const DAY: i64 = 86_400;

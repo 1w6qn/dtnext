@@ -4,8 +4,6 @@ use dtnext_rules_core::tables::RARITY_ENUM as RARITY;
 use serde::Deserialize;
 
 const NAME: &str = "festival-contract-certificates";
-const BUNDLED: &[u8] =
-    include_bytes!("../../../../../data/rule-data/festival-contract-certificates.json");
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -104,23 +102,10 @@ pub(super) fn receipt(package: &Package, classic: bool, rarity: i64) -> RuleResu
         _ => return Err(RuleError::bad_request("中坚甄选招聘合同的干员稀有度无效")),
     };
     let projected = package.cached_projection(|| {
-        if let Some(bytes) = package.rule_data(NAME) {
-            match parse(bytes) {
-                Ok(rules) => return Some(Arc::new(rules)),
-                Err(error) => {
-                    tracing::warn!(%error, "invalid festival contract certificates override")
-                }
-            }
-        }
-        match parse(BUNDLED) {
-            Ok(rules) => Some(Arc::new(rules)),
-            Err(error) => {
-                tracing::error!(%error, "invalid bundled festival contract certificates rules");
-                None
-            }
-        }
+        let bytes = package.rule_data(NAME).or_internal("中坚甄选招聘合同缺少当期凭证规则")?;
+        parse(bytes).map(Arc::new).map_err(RuleError::internal)
     });
-    let rules = projected.as_ref().clone().or_internal("中坚甄选招聘合同缺少有效的凭证规则")?;
+    let rules = projected.as_ref().clone()?;
     Ok(Receipt {
         rules,
         classic,

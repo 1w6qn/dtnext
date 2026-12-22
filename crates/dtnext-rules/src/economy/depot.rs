@@ -1,12 +1,11 @@
 // 自选白名单只证明可选范围，不能据此推断随机池等权。
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{GrantOutcome, ITEM_TYPE_ENUM};
 use dtnext_rules_core::item::{
-    full_potential_target, is_consumable_type, item_type_name, status_field, Resource, ARKODC_SUPPLY_PACK,
+    full_potential_target, is_consumable_type, item_type_name, status_field, Resource,
 };
 
 use crate::char_grant::{grant_char, CharGetOutcome};
@@ -17,51 +16,6 @@ mod char_voucher_rules;
 mod material_vouchers;
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
-
-const YEAR5_SUPPLY_PACK: &str = "randomMaterial_10";
-const RHODES_SUPPLY_VIII: &str = "randomMaterial_11";
-
-fn builtin_pool(id: &str) -> Option<&'static Value> {
-    macro_rules! pool {
-        ($file:literal, $error:literal) => {{
-            static POOL: LazyLock<Value> = LazyLock::new(|| {
-                dtnext_json::from_str(include_str!(concat!("depot/", $file, ".json"))).expect($error)
-            });
-            &*POOL
-        }};
-    }
-
-    // 未公开权重时默认等权，部署侧可用 materialGacha 覆盖。候选按内置文件原序返回。
-    let builtin = match id {
-        // PRTS r430419。
-        ARKODC_SUPPLY_PACK => pool!("arkodc_supply_pack", "旅行小记补给包内置配置无效"),
-        dtnext_rules_core::activity::act38side::FIREWORK_BUCKET => pool!("firework_bucket", "狂欢烟花桶内置配置无效"),
-        // PRTS r431456。
-        "randomMaterial_act42side" => pool!("firearm_workshop_giftbox", "铳械工坊赠品盒内置配置无效"),
-        // PRTS r431157。
-        "randomMaterial_leith2" => pool!("act29side_supply_pack", "查访补给内置配置无效"),
-        // 企鹅物流国服首开与复刻合并样本。
-        "randomMaterial_rhine2" => pool!("act25side_supply_pack", "技术调查补给内置配置无效"),
-        // 企鹅物流国服 488 份开箱样本。
-        "randomMaterial_siesta2" => pool!("act27side_supply_pack", "峯联贸易物流补给内置配置无效"),
-        // PRTS r430726。
-        "randomMaterial_act46side" => pool!("act46side_rescue_pack", "应急救援包内置配置无效"),
-        // 公告仅确认养成素材，暂按当期 T3 材料单件等权。
-        "randomMaterial_act55side" => pool!("act55side_ursus_compilation", "乌萨斯汇编集内置配置无效"),
-        // PRTS r430519。
-        "randomMaterial_amiya" => pool!("amiya_giftbox", "兔兔礼品盒内置配置无效"),
-        // 候选与顺序来自 2024 年详情抓包。VII 按历史样本拟合 T3 25%、T2 75%，档内等权。
-        YEAR5_SUPPLY_PACK => pool!("year5_supply_pack", "罗德岛物资补给VII 内置配置无效"),
-        // PRTS r431358 至 r431360。IX 采用企鹅物流 3838 次国服开箱频数，VIII/X 复用档位比例（T2 2839、T3 999），档内等权。
-        RHODES_SUPPLY_VIII => pool!("rhodes_supply_viii", "罗德岛物资补给VIII内置配置无效"),
-        "randomMaterial_12" => pool!("rhodes_supply_ix", "罗德岛物资补给IX内置配置无效"),
-        "randomMaterial_13" => pool!("rhodes_supply_x", "罗德岛物资补给X内置配置无效"),
-        // 抓包仅确认候选及顺序，无运营权重时仅可预览。
-        "randomMaterial_7d5" => pool!("thank_you_2026_supply", "2026感谢庆典物资补给详情无效"),
-        _ => return None,
-    };
-    voucher_detail(builtin, id)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoucherItem {
@@ -331,33 +285,18 @@ fn voucher_detail<'a>(info: &'a Value, id: &str) -> Option<&'a Value> {
         .then_some(info)
 }
 
-/// 预览允许退回已知内置详情；显式但无效的运营配置不能授权实际抽取。
 fn random_info<'a>(
     package: &Package,
     table: Option<&'a VoucherTable>,
     id: &str,
     kind: GachaKind,
-    preview: bool,
 ) -> Option<&'a Value> {
     let (family, field) = match kind {
         GachaKind::Character => ("VOUCHER_CGACHA", "charGacha"),
         GachaKind::Material => ("VOUCHER_MGACHA", "materialGacha"),
     };
-    if item_type_name(package, id).as_deref() != Some(family) {
-        return None;
-    }
-    if let Some(configured) = table.and_then(|table| table.raw.get(id)).and_then(|row| row.get(field)) {
-        if let Some(info) = voucher_detail(configured, id) {
-            return Some(info);
-        }
-        if !preview {
-            return None;
-        }
-    }
-    if kind == GachaKind::Character {
-        return None;
-    }
-    builtin_pool(id)
+    (item_type_name(package, id).as_deref() == Some(family)).then_some(())?;
+    voucher_detail(table?.raw.get(id)?.get(field)?, id)
 }
 
 pub fn char_info_json(
@@ -365,7 +304,7 @@ pub fn char_info_json(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    random_info(package?, table, id, GachaKind::Character, true).cloned()
+    random_info(package?, table, id, GachaKind::Character).cloned()
 }
 
 pub fn material_info_json_with_table(
@@ -373,13 +312,10 @@ pub fn material_info_json_with_table(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    let mut info = random_info(package?, table, id, GachaKind::Material, true)?.clone();
-    if matches!(id, YEAR5_SUPPLY_PACK | RHODES_SUPPLY_VIII) {
-        // 官服详情只列候选材料。抽样权重由服务端配置持有。
-        for row in info.get_mut("pool")?.as_array_mut()? {
-            if let Some(row) = row.as_object_mut() {
-                row.remove("weight");
-            }
+    let mut info = random_info(package?, table, id, GachaKind::Material)?.clone();
+    for row in info.get_mut("pool")?.as_array_mut()? {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("weight");
         }
     }
     Some(info)
@@ -509,7 +445,8 @@ pub fn voucher_gacha_with_items(
     }
     let pick = some_or!(info.items.iter().find(|item| item.id == char_id && item.ty == "CHAR"), return Ok(None));
     redeem_voucher(state, item_id, inst_id, now, 1, |next| {
-        if pick.count == 1 && char_voucher_rules::duplicate_grants_token_only(package, item_id) {
+        let duplicate = next.contains(&["dexNav", "character", &pick.id]);
+        if pick.count == 1 && duplicate && char_voucher_rules::duplicate_grants_token_only(package, item_id)? {
             crate::grant::grant_rewards_with_char_granter(
                 next,
                 package,
@@ -536,7 +473,7 @@ fn weighted_pool(
     kind: GachaKind,
     now: i64,
 ) -> Option<WeightedPool> {
-    let info = random_info(package, table, id, kind, false)?;
+    let info = random_info(package, table, id, kind)?;
     let char_pool = kind == GachaKind::Character;
     let start = info.field_i64("startTime").unwrap_or(-1);
     let end = info.field_i64("endTime").unwrap_or(-1);
@@ -747,7 +684,7 @@ pub fn use_full_potential(
     ) else {
         return Ok(false);
     };
-    let max = crate::char_ops::max_potential_rank(&record);
+    let max = crate::char_ops::max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置")?;
     let out = crate::char_ops::boost_potential(state, Some(package), now, inst, item_id, max)?;
     Ok(out.changed)
 }

@@ -125,8 +125,8 @@ pub(crate) fn grant_activity_potential(
         let inst = received.char_inst_id;
         let max = package
             .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-            .and_then(|record| record.i64("MaxPotentialLevel"))
-            .unwrap_or(5);
+            .and_then(|record| crate::char_ops::max_potential_rank(&record))
+            .or_internal("内容包缺少该干员的潜能配置")?;
         let current = state.get_i64_or_zero(&["troop", "chars", &inst.to_string(), "potentialRank"]);
         let next = current.saturating_add(copies).min(max);
         if next > current {

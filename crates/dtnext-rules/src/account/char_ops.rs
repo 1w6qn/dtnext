@@ -12,7 +12,6 @@ use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_CLASS, ITEM_TABLE
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
 pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
-const DEFAULT_MAX_POTENTIAL: i64 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CharOutcome {
@@ -339,12 +338,7 @@ pub fn change_skin_sp_state(
     })
 }
 
-pub(crate) fn max_potential_rank(record: &Record<'_>) -> i64 {
-    record
-        .i64("MaxPotentialLevel")
-        .unwrap_or(DEFAULT_MAX_POTENTIAL)
-        .max(1)
-}
+pub(crate) use dtnext_rules_core::character::max_potential_rank;
 
 pub(crate) fn potential_ranks(
     state: &mut PlayerState,
@@ -356,7 +350,7 @@ pub(crate) fn potential_ranks(
     let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)?;
     Some((
         char_i64(&character, "potentialRank").unwrap_or(0),
-        max_potential_rank(&record),
+        max_potential_rank(&record)?,
     ))
 }
 
@@ -374,7 +368,7 @@ pub fn boost_potential(
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let max = max_potential_rank(&record);
+    let max = max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置")?;
     let current = char_i64(&char, "potentialRank").unwrap_or(0);
     if current >= max {
         return Ok(CharOutcome::empty(char_inst_id));

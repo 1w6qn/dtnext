@@ -550,14 +550,14 @@ mod friend_request_tests {
             assert_eq!(root.i64("MaxSquadAssistDisplayNum"), Some(9));
             assert_eq!(dtnext_rules_core::character::assist_rarity_limit(Some(&package)), [4, -1, -1]);
             let mut player = dtnext_state::PlayerState::default_minimal();
-            assert_eq!(crate::meeting_board::friend_limit(Some(&package), &mut player), 115);
+            assert_eq!(crate::meeting_board::friend_limit(Some(&package), &mut player).unwrap(), 115);
             assert_eq!(crate::meeting_board::unlocked_assist_slots(&mut player), 0);
             for (level, limit) in [(1, 125), (2, 135), (3, 150)] {
                 let data = serde_json::json!({
                     "building":{"roomSlots":{"fixture":{"roomId":"MEETING", "level":level}}}
                 });
                 let mut player = dtnext_state::PlayerState::from_save_str(&data.to_string()).unwrap();
-                assert_eq!(crate::meeting_board::friend_limit(Some(&package), &mut player), limit);
+                assert_eq!(crate::meeting_board::friend_limit(Some(&package), &mut player).unwrap(), limit);
                 assert_eq!(crate::meeting_board::unlocked_assist_slots(&mut player), level);
             }
         }

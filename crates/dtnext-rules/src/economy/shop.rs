@@ -27,7 +27,6 @@ const FILE_SKIN: &str = "SkinGoodList.json";
 const FILE_CASH: &str = "CashGoodList.json";
 const FILE_GP: &str = "GPGoodList.json";
 const FILE_FURNI: &str = "FurniGoodList.json";
-const FILE_SOCIAL: &str = "SocialGoodList.json";
 const FILE_SCHEDULE: &str = "shop-schedule.json";
 
 pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
@@ -61,7 +60,6 @@ pub struct ShopTables {
     cash: Value,
     gp: Value,
     furni: Value,
-    social: Value,
     rows: crate::credit_shop::CreditRows,
     schedule: Option<ShopSchedule>,
 }
@@ -74,16 +72,7 @@ impl ShopTables {
         let mut gp = load_source(src, FILE_GP)?;
         supplement_local_level_gp(src, &mut gp)?;
         let low = load_source(src, FILE_LOW)?;
-        let low_local = if src.contains_key(low_local::FILE) {
-            load_source(src, low_local::FILE)?
-        } else if low["shopEndTime"].as_i64().is_some_and(|end| end > 0)
-            && low["groups"].as_array().is_some_and(|groups| !groups.is_empty())
-            && low["goodList"].as_array().is_some_and(|goods| !goods.is_empty())
-        {
-            low_local::bundled()?
-        } else {
-            Value::Null
-        };
+        let low_local = load_source(src, low_local::FILE)?;
         Ok(Self {
             low,
             low_local,
@@ -97,7 +86,6 @@ impl ShopTables {
             cash,
             gp,
             furni: load_source(src, FILE_FURNI)?,
-            social: load_source(src, FILE_SOCIAL)?,
             rows: crate::credit_shop::CreditRows::from_source(src)?,
             schedule,
         })
@@ -116,7 +104,7 @@ impl ShopTables {
             ShopListKind::Cash => &self.cash,
             ShopListKind::Gp => &self.gp,
             ShopListKind::Furni => &self.furni,
-            ShopListKind::Social => &self.social,
+            ShopListKind::Social => &Value::Null,
         }
     }
 
@@ -161,44 +149,19 @@ impl ShopTables {
             &self.cash,
             &self.gp,
             &self.furni,
-            &self.social,
         ]
         .iter()
         .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
         .count()
     }
 
-    /// 合同和累计消费始终按当前玩家投影；缺少候选池时仅从快照补普通货品。
     pub fn social_list(
         &self,
         package: Option<&Package>,
         state: &mut PlayerState,
         now: i64,
     ) -> Value {
-        let mut out = crate::credit_shop::social_good_list(state, package, &self.rows, now);
-        if !self.rows.is_empty() {
-            return out;
-        }
-        let goods = some_or!(out.get_mut("goodList").and_then(Value::as_array_mut), return out);
-        let snapshot_goods = some_or!(self.social.field_array("goodList"), return out);
-        // 玩家快照只能补普通商品，不能用其中的合同和进度生成兑换目录。
-        let remaining_slots = crate::credit_shop::shelf_slots(package).saturating_sub(goods.len());
-        goods.extend(
-            snapshot_goods
-                .iter()
-                .filter(|good| {
-                    good.get("item")
-                        .and_then(|item| item.get("type"))
-                        .and_then(Value::as_str)
-                        .is_some_and(|kind| kind != crate::credit_shop::CHAR_TYPE)
-                })
-                .take(remaining_slots)
-                .cloned(),
-        );
-        for (index, good) in goods.iter_mut().enumerate() {
-            set_field(good, "slotId", json!(index + 1));
-        }
-        out
+        crate::credit_shop::social_good_list(state, package, &self.rows, now)
     }
 
     pub fn list_body(
@@ -649,9 +612,9 @@ fn gp_window_open(value: &Value, now: i64) -> bool {
 
 fn supplement_local_level_gp(src: &ConfigBlobs, gp: &mut Value) -> RuleResult {
     const FILE: &str = "local-level-gp.json";
-    const BUNDLED: &[u8] = include_bytes!("../../../../data/shop/local-level-gp.json");
+    let bytes = some_or!(src.get(FILE), return Ok(()));
     let offers = some_or!(gp.get_mut("levelGP").and_then(Value::as_array_mut), return Ok(()));
-    let extra: Value = dtnext_json::from_slice(src.get(FILE).map(Vec::as_slice).unwrap_or(BUNDLED))
+    let extra: Value = dtnext_json::from_slice(bytes)
         .map_err(|err| RuleError::internal(format!("本机等级礼包配置无效：{err}")))?;
     let anchor = some_or!(extra["anchorGoodId"].as_str(), return Ok(()));
     if !offers.iter().any(|row| row["goodId"] == anchor

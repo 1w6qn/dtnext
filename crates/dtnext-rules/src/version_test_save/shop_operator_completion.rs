@@ -247,7 +247,8 @@ mod tests {
             .unwrap()
             .unwrap()
             .path();
-        let package = Package::open(package_dir)?;
+        let package = Package::open(package_dir)?
+            .with_rule_data_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rule-data"))?;
         let mut configs = crate::ConfigBlobs::new();
         for entry in std::fs::read_dir(release.join("configs").join("shop")).unwrap() {
             let entry = entry.unwrap();
@@ -258,11 +259,6 @@ mod tests {
                 );
             }
         }
-        configs
-            .entry(crate::credit_shop::FILE_ROWS.to_owned())
-            .or_insert_with(|| {
-                include_bytes!("../../../../data/shop/credit-shop-rows.json").to_vec()
-            });
         let shop = ShopTables::from_source(&configs)?;
         let now = 1_797_664_200;
         let mut state = super::super::save_template_with_shop(

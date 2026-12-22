@@ -29,7 +29,7 @@ impl ShardWorker {
     fn require_shop_release(&self) -> Result<(), ShardError> {
         if self.resources.shop_release_match == Some(false) {
             return Err(dtnext_rules::RuleError::bad_request(
-                "商店配置库和服务内容包不属于同一发布，未扣款。请恢复同版资源与配置后重新读取货架。",
+                "商店配置和服务内容包不属于同一发布，未扣款。请恢复同版资源与配置后重新读取货架。",
             ).into());
         }
         Ok(())

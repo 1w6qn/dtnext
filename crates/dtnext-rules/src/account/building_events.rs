@@ -64,9 +64,9 @@ fn receive_visit(
         let share = state.get_i64_or_zero(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]);
         let duration = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
             .and_then(|root| root.i64("CommunicationDuration"))
-            .filter(|value| *value > 0).unwrap_or(86_400);
+            .filter(|value| *value > 0);
         // 原始访问时刻决定会话归属；迟到投递不计入后续新分享。
-        if share > 0 && ts < share && ts >= share.saturating_sub(duration)
+        if share > 0 && ts < share && duration.is_some_and(|seconds| ts >= share.saturating_sub(seconds))
             && payload.field_i64("share") == Some(share)
         {
             if ext_get_i64(state, &["socialRelations", "shareVisitors", "share"]) != Some(share) {

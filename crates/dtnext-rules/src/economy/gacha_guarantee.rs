@@ -137,7 +137,7 @@ fn initialize(state: &mut PlayerState, tables: &GachaTables, pool: &PoolInfo) ->
     Ok(ledger)
 }
 
-fn plain_text(value: &Value, out: &mut String) {
+pub(super) fn plain_text(value: &Value, out: &mut String) {
     match value {
         Value::Array(items) => items.iter().for_each(|value| plain_text(value, out)),
         Value::Object(item) if item.field_str("gachaObject") == Some("TEXT") => {
@@ -159,7 +159,7 @@ fn plain_text(value: &Value, out: &mut String) {
 }
 
 fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<String> {
-    let detail = tables.detail(&pool.pool_id).or_internal("卡池缺少本池保障详情，不能使用通用池回退")?;
+    let detail = tables.detail(&pool.pool_id).or_internal("卡池缺少本期保障详情")?;
     let mut text = String::new();
     if let Some(list) = detail.get("gachaObjList") {
         plain_text(list, &mut text);
@@ -179,9 +179,6 @@ pub(super) fn number_between(text: &str, prefix: &str, suffix: &str) -> Option<i
 }
 
 fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<i64> {
-    if let Some(rule) = tables.generated_single_rules.get(&pool.pool_id) {
-        return Ok(rule.threshold);
-    }
     let text = rule_text(tables, pool)?;
     RuleError::internal_if(!text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次"), "卡池缺少可核验的定向选调条款")?;
     number_between(&text, "连续", "次没有获得本期出率上升的六星干员")
@@ -197,11 +194,6 @@ fn valid_ids(package: &Package, ids: Vec<String>, rank: i64) -> Vec<String> {
 }
 
 fn up_ids(package: &Package, tables: &GachaTables, pool: &PoolInfo, rank: i64) -> Vec<String> {
-    if rank == SIX_STAR {
-        if let Some(rule) = tables.generated_single_rules.get(&pool.pool_id) {
-            return valid_ids(package, vec![rule.target.clone()], rank);
-        }
-    }
     valid_ids(package, static_up_list(tables, &pool.pool_id, rank), rank)
 }
 
@@ -210,27 +202,17 @@ fn nonempty(ids: Vec<String>) -> RuleResult<Option<Vec<String>>> {
     Ok(Some(ids))
 }
 
-fn skip_generated_single(tables: &GachaTables, pool: &PoolInfo, pity_scope: &str) -> bool {
-    pool.rule_type == "SINGLE" && tables.generated_details.contains_key(&pool.pool_id)
-        && (!tables.verified_generated_single(&pool.pool_id) || pity_scope != "standard")
-}
-
 pub(super) fn candidates(
     state: &mut PlayerState,
     package: &Package,
     tables: &GachaTables,
     pool: &PoolInfo,
     rank: i64,
-    pity_scope: &str,
 ) -> RuleResult<Option<Vec<String>>> {
     if !matches!(
         pool.rule_type.as_str(),
         "SINGLE" | "ATTAIN" | "CLASSIC_ATTAIN" | "LINKAGE"
     ) {
-        return Ok(None);
-    }
-    // 独立计数的 SINGLE 池不使用共享目标保障。
-    if skip_generated_single(tables, pool, pity_scope) {
         return Ok(None);
     }
     // 先验证 SINGLE 规则文本，不把详情污染或缺失解释成“本池没有保障”。
@@ -310,15 +292,11 @@ pub(super) fn finish(
     pool: &PoolInfo,
     char_id: &str,
     now: i64,
-    pity_scope: &str,
 ) -> RuleResult {
     if !matches!(
         pool.rule_type.as_str(),
         "SINGLE" | "ATTAIN" | "CLASSIC_ATTAIN" | "LINKAGE"
     ) {
-        return Ok(());
-    }
-    if skip_generated_single(tables, pool, pity_scope) {
         return Ok(());
     }
     RuleError::internal_if(now < 0, "寻访目标保障业务时间无效")?;

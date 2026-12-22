@@ -17,24 +17,19 @@ pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
 pub const PLAYER_AP_MAP: &str = "PlayerApMap";
 pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
 
-/// 2.7.71 的 FriendAssistRarityLimit 首槽最多五星，其余两槽不限。
-const DEFAULT_ASSIST_RARITY_LIMIT: [i64; 3] = [4, -1, -1];
-
 pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
-    let parsed = package
+    package
         .and_then(|package| package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
         .and_then(|root| root.list("FriendAssistRarityLimit"))
-        .map(|list| {
-            (0..list.len())
-                .filter_map(|index| list.i64(index))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if parsed.is_empty() {
-        DEFAULT_ASSIST_RARITY_LIMIT.to_vec()
-    } else {
-        parsed
-    }
+        .and_then(|list| (0..list.len()).map(|i| list.i64(i)).collect())
+        .unwrap_or_default()
+}
+
+/// MaxPotentialLevel 为稀疏 FlatBuffers 字段；可由同一干员记录的潜能表确认实际档数。
+pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
+    record.i64("MaxPotentialLevel")
+        .or_else(|| i64::try_from(record.list("PotentialRanks")?.len()).ok())
+        .filter(|n| *n >= 0)
 }
 
 /// 信赖上限缺省值（官方 `FavorTable.maxFavor`）。

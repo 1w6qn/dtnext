@@ -28,7 +28,6 @@ pub struct CharGetOutcome {
     pub items: Vec<GrantedItem>,
 }
 
-const DEFAULT_MAX_POTENTIAL: i64 = 5;
 const HGG_VOUCHER_ID: &str = "4004";
 const HGG_VOUCHER_TYPE: &str = "HGG_SHD";
 const LGG_VOUCHER_ID: &str = "4005";
@@ -249,12 +248,11 @@ fn grant_char_inner(
     let festival = festival_contract
         .then(|| festival_certificates::receipt(package, classic, rarity))
         .transpose()?;
-    let max_potential = record
-        .i64("MaxPotentialLevel")
-        .unwrap_or(DEFAULT_MAX_POTENTIAL);
-
     let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
+    let max_potential = (source == GrantSource::Ordinary && !is_new)
+        .then(|| crate::char_ops::max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置"))
+        .transpose()?;
     let mut items: Vec<GrantedItem> = Vec::new();
     let mut potent: Option<CharPotent> = None;
 
@@ -331,7 +329,7 @@ fn grant_char_inner(
         } else if festival_contract {
             return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
         }
-        if source == GrantSource::Ordinary {
+        if let Some(max_potential) = max_potential {
             let current_rank = char_object(state, inst_id)
                 .as_ref()
                 .and_then(|char| char_i64(char, "potentialRank"))

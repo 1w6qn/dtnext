@@ -15,18 +15,13 @@ mod generated_detail;
 #[path = "gacha_kernel_target.rs"]
 mod kernel_target;
 
-#[path = "gacha_audit_rules.rs"]
-mod audit_rules;
-
 pub use dtnext_rules_core::tables::GACHA_TABLE;
 pub use dtnext_data::enums::GACHA_RULE_TYPE as RULE_TYPE_ENUM;
 const SPECIFIED_SIX: &str = "GACHAWITHSPECIFIED6";
 
 const DIAMOND_SHARD_ID: &str = "4003";
-const DEFAULT_FIVE_STAR_GUARANTEE_DRAWS: i64 = 10;
 const SIX_STAR: i64 = 5;
 const FIVE_STAR: i64 = 4;
-const DEFAULT_UP_PERCENT: f64 = 0.35;
 pub mod gacha_type {
     pub const DIAMOND: i64 = 0;
     pub const SINGLE_TICKET: i64 = 1;
@@ -79,6 +74,9 @@ pub struct PoolInfo {
     pub main_6_rarity_char_id: String,
     pub sub_6_rarity_char_id: String,
     pub attain_rare_6_num: i64,
+    guarantee_name: String,
+    guarantee_five: bool,
+    guarantee_five_count: Option<i64>,
 }
 
 struct LinkageWell {
@@ -109,12 +107,8 @@ pub struct GachaTables {
     limited_coin_end: HashMap<(String, String), i64>,
     selections: HashMap<String, Vec<SelectionRank>>,
     details: Map<String, Value>,
-    all_operators: Option<Value>,
-    generated_details: HashMap<String, Value>,
-    generated_single_rules: HashMap<String, audit_rules::SingleRule>,
-    generated_classic_shared: HashSet<String>,
+    six_star_rules: HashMap<String, SixStarRule>,
     kernel_target_rules: HashMap<String, kernel_target::Rule>,
-    unavailable_roster_fallbacks: HashSet<String>,
 }
 
 impl fmt::Debug for GachaTables {
@@ -189,6 +183,9 @@ impl GachaTables {
                 main_6_rarity_char_id: meta["main6RarityCharId"].str_or_empty().to_owned(),
                 sub_6_rarity_char_id: meta["sub6RarityCharId"].str_or_empty().to_owned(),
                 attain_rare_6_num: meta["attainRare6Num"].i64_or_zero(),
+                guarantee_name: rec.str("GuaranteeName").unwrap_or_default().to_owned(),
+                guarantee_five: rec.i64_or_zero("Guarantee5Avail") != 0,
+                guarantee_five_count: rec.i64("Guarantee5Count").filter(|n| *n > 0),
                 ..Default::default()
             });
         }
@@ -227,132 +224,41 @@ impl GachaTables {
                     .or_insert(end);
             }
         }
-        let all_operators = all_operator_detail(package);
         let mut details = Map::new();
+        let mut six_star_rules = HashMap::new();
+        let mut kernel_target_rules = HashMap::new();
         let sources = detail.and_then(|root| root.field_object("details"));
-        for (pool_id, source) in sources.into_iter().flatten() {
-            let mut detail = source.clone();
-            filter_detail(package, &mut detail);
-            if pools.get(pool_id).is_some_and(|pool| pool.rule_type == SPECIFIED_SIX)
-                && !generated_detail::matches_specified_six(package, pool_id, &detail)
+        for pool in pools.values() {
+            let id = &pool.pool_id;
+            let authored = sources.and_then(|rows| rows.get(id));
+            let detail = match authored {
+                Some(row) => row.clone(),
+                None if pool.rule_type == "NEWBEE" => {
+                    let Some(row) = generated_detail::from_newbee_text(package, id) else { continue };
+                    row
+                }
+                None => continue,
+            };
+            if pool.rule_type == SPECIFIED_SIX
+                && !generated_detail::matches_specified_six(package, id, &detail)
             {
                 continue;
             }
-            if has_avail(&detail) {
-                details.insert(pool_id.clone(), detail);
+            let Some(base) = validate_detail(package, pool, &detail) else { continue };
+            let Some(rate) = SixStarRule::from_detail(pool, &detail, base) else { continue };
+            let target = kernel_target::from_capture(package, pool, &detail);
+            if matches!(pool.guarantee_name.as_str(), "标准选调" | "中坚选调")
+                && matches!(pool.rule_type.as_str(), "DOUBLE" | "CLASSIC_DOUBLE")
+                && target.is_none()
+            {
+                continue;
             }
+            if let Some(rule) = target {
+                kernel_target_rules.insert(id.clone(), rule);
+            }
+            details.insert(id.clone(), detail);
+            six_star_rules.insert(id.clone(), rate);
         }
-        let audited = audit_rules::load(package);
-        // 只认本池原始快照，不能从详情兜底、补全或相邻期推导选调目标。
-        let kernel_target_rules = pools
-            .values()
-            .filter(|pool| {
-                audited.capture_double
-                    || (pool.rule_type == "CLASSIC_DOUBLE"
-                        && audited.classic_target.contains(&pool.pool_id))
-            })
-            .filter_map(|pool| {
-                let source = sources?.get(&pool.pool_id)?;
-                let rule = kernel_target::from_capture(package, pool, source)?;
-                Some((pool.pool_id.clone(), rule))
-            })
-            .collect();
-        // 节庆自选池的 UP 元数据可能早于详情发布，缺口只从真实中坚池补齐。
-        let kernel_fallbacks = selections.iter().filter_map(|(id, ranks)| {
-            let pool = pools.get(id)?;
-            if pool.rule_type != "FESCLASSIC" || details.contains_key(id) {
-                return None;
-            }
-            let base = pools.values()
-                .filter(|candidate| candidate.rule_type == "CLASSIC")
-                .filter_map(|candidate| {
-                    let detail = details.get(&candidate.pool_id)?;
-                    let distance = if pool.open_time < candidate.open_time {
-                        candidate.open_time.abs_diff(pool.open_time)
-                    } else if pool.open_time >= candidate.end_time {
-                        pool.open_time.abs_diff(candidate.end_time)
-                    } else { 0 };
-                    Some((distance, candidate.open_time.abs_diff(pool.open_time), &candidate.pool_id, detail))
-                })
-                .min_by_key(|(distance, start, key, _)| (*distance, *start, key.as_str()))
-                .map(|(_, _, _, detail)| detail)?;
-            kernel_selection_detail(base, ranks).map(|detail| (id.clone(), detail))
-        }).collect::<Vec<_>>();
-        // 先解析中坚自选依赖和展示数据，避免普通池补全影响两者。
-        let mut unavailable_roster_fallbacks = HashSet::new();
-        if let (Some(all), Some(sources)) = (all_operators.as_ref(), sources) {
-            for (pool_id, source) in sources {
-                if !pools.get(pool_id).is_some_and(|pool| allows_roster_fallback(pool, &selections)) {
-                    continue;
-                }
-                let mut repaired = details.get(pool_id).cloned().unwrap_or_else(|| {
-                    let mut filtered = source.clone();
-                    filter_detail(package, &mut filtered);
-                    filtered
-                });
-                let changed = fill_missing_draw_candidates(source, &mut repaired, all);
-                if (changed || !has_avail(&repaired)) && missing_featured_candidates(source, &repaired) {
-                    unavailable_roster_fallbacks.insert(pool_id.clone());
-                } else if changed {
-                    details.insert(pool_id.clone(), repaired);
-                }
-            }
-        }
-        details.extend(kernel_fallbacks);
-        let mut generated_details = HashMap::new();
-        if let Some(base) = &all_operators {
-            for pool in pools.values() {
-                let pool_id = &pool.pool_id;
-                if details.contains_key(pool_id)
-                    || unavailable_roster_fallbacks.contains(pool_id)
-                    || (pool.rule_type == "NORMAL" && allows_roster_fallback(pool, &selections))
-                {
-                    continue;
-                }
-                if let Some(detail) = generated_detail::from_package(
-                    package,
-                    pool,
-                    base,
-                    selections.get(pool_id).map(Vec::as_slice),
-                ) {
-                    generated_details.insert(pool_id.clone(), detail);
-                }
-            }
-        }
-        let generated_single_rules = audited
-            .single
-            .into_iter()
-            .filter_map(|(pool_id, rule)| {
-                if rule.threshold <= 0
-                    || !pools.get(&pool_id).is_some_and(|pool| pool.rule_type == "SINGLE")
-                    || char_rarity(package, &rule.target) != Some(SIX_STAR)
-                {
-                    return None;
-                }
-                let target_name = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &rule.target)?
-                    .str("Name")?.to_string();
-                let generated = generated_details.get_mut(&pool_id)?;
-                let roster = avail_chars(generated, SIX_STAR);
-                if let Some(percent) = rule.featured_six_percent {
-                    if !roster.iter().any(|id| id == &rule.target)
-                        || !roster.iter().any(|id| id != &rule.target)
-                        || !generated_detail::add_verified_single_group(
-                            generated, SIX_STAR, std::slice::from_ref(&rule.target), percent,
-                        )
-                    {
-                        return None;
-                    }
-                }
-                if let Some(group) = &rule.featured_five {
-                    generated_detail::add_verified_single_five(package, generated, group);
-                }
-                (roster.iter().any(|id| id == &rule.target)
-                    && roster.iter().any(|id| id != &rule.target))
-                    .then_some((pool_id, audit_rules::SingleRule { target: rule.target,
-                        threshold: rule.threshold, target_name }))
-            })
-            .collect();
-        let generated_classic_shared = audited.classic_shared;
         Self {
             pools,
             free,
@@ -361,23 +267,9 @@ impl GachaTables {
             limited_coin_end,
             selections,
             details,
-            all_operators,
-            generated_details,
-            generated_single_rules,
-            generated_classic_shared,
+            six_star_rules,
             kernel_target_rules,
-            unavailable_roster_fallbacks,
         }
-    }
-
-    fn verified_generated_single(&self, pool_id: &str) -> bool {
-        self.generated_single_rules.contains_key(pool_id)
-    }
-
-    fn verified_generated_classic(&self, pool: &PoolInfo) -> bool {
-        pool.rule_type == "CLASSIC_DOUBLE"
-            && self.generated_classic_shared.contains(&pool.pool_id)
-            && self.generated_details.contains_key(&pool.pool_id)
     }
 
     pub fn limited_pools(&self) -> Vec<&PoolInfo> {
@@ -404,7 +296,6 @@ impl GachaTables {
             .rev()
             .find(|pool| pool.open_time <= now)
             .copied()
-            .or_else(|| pools.first().copied())
     }
 
     /// 限定兑换商店的到期与寻访池关闭时间不同；价格币与排期必须精确匹配。
@@ -440,238 +331,66 @@ impl GachaTables {
     }
 
     pub fn detail(&self, pool_id: &str) -> Option<&Value> {
-        if self.unavailable_roster_fallbacks.contains(pool_id) {
+        self.details.get(pool_id)
+    }
+}
+
+fn validate_detail(package: &Package, pool: &PoolInfo, detail: &Value) -> Option<f64> {
+    let mut candidates: HashMap<i64, HashSet<&str>> = HashMap::new();
+    let mut probability_sum = 0.0;
+    let mut six_star = None;
+    for row in detail.pointer("/availCharInfo/perAvailList")?.as_array()? {
+        let rank = row.field_i64("rarityRank").filter(|n| (0..=SIX_STAR).contains(n))?;
+        let weight = row["totalPercent"].as_f64().filter(|n| (0.0..=1.0).contains(n))?;
+        let list = row.field_array("charIdList")?;
+        let ids: HashSet<_> = list.iter().map(|id| {
+            id.as_str().filter(|id| char_rarity(package, id) == Some(rank))
+        }).collect::<Option<_>>()?;
+        if ids.is_empty() || ids.len() != list.len()
+            || candidates.insert(rank, ids).is_some()
+        {
             return None;
         }
-        self.details
-            .get(pool_id)
-            .or_else(|| self.generated_details.get(pool_id))
-            .or_else(|| {
-                let pool = self.pools.get(pool_id)?;
-                allows_roster_fallback(pool, &self.selections)
-                    .then_some(self.all_operators.as_ref())
-                    .flatten()
-            })
+        if rank == SIX_STAR { six_star = Some(weight) }
+        probability_sum += weight;
     }
-}
-
-fn allows_roster_fallback(pool: &PoolInfo, selections: &HashMap<String, Vec<SelectionRank>>) -> bool {
-    matches!(pool.rule_type.as_str(), "NORMAL" | "CLASSIC")
-        && !selections.contains_key(&pool.pool_id)
-        && pool.main_6_rarity_char_id.is_empty()
-        && pool.sub_6_rarity_char_id.is_empty()
-        && pool.attain_rare_6_num == 0
-        && !pool.has_free_char
-        && pool.limited_char_id.is_empty()
-        && pool.linkage_rule_id.is_empty()
-        && pool.guarantee_target_6_count == 0
-        && pool.loop_target_6_count == 0
-        && pool.guarantee_target_6_char.is_empty()
-}
-
-/// 仅补抽取可达的缺失档位，保留原权重和 UP，补入的候选不参与 UP。
-fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value) -> bool {
-    let no_available_rows = !has_avail(detail);
-    if no_available_rows && !source.pointer("/upCharInfo/perCharList")
-        .and_then(Value::as_array).is_some_and(|up| !up.is_empty()) {
-        return false;
-    }
-
-    let mut recovered = Vec::new();
-    for rank in 0..=SIX_STAR {
-        let Some(roster_row) = avail_entry(all, rank) else { continue };
-        let row = if let Some(current) = avail_entry(detail, rank) {
-            let Some(up) = per_char_entry(detail, rank) else { continue };
-            let chance = up["percent"].as_f64().unwrap_or(DEFAULT_UP_PERCENT)
-                * up["count"].as_i64().unwrap_or(1) as f64;
-            let names = string_list(up.get("charIdList"));
-            let existing_off = string_list(current.get("charIdList"))
-                .iter().any(|id| !names.contains(id));
-            let weighted_off = detail.field_array("weightUpCharInfoList")
-                .into_iter().flatten().any(|extra| {
-                    extra["rarityRank"].as_i64() == Some(rank)
-                        && extra["charId"].as_str().is_some_and(|id| names.iter().all(|up| up != id))
-                });
-            if chance >= 1.0 || existing_off || weighted_off {
-                continue;
-            }
-            let mut row = current.clone();
-            let mut ids = string_list(row.get("charIdList"));
-            for id in string_list(roster_row.get("charIdList")) {
-                if !names.contains(&id) && !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            if ids.len() == string_list(current.get("charIdList")).len() {
-                continue;
-            }
-            row["charIdList"] = json!(ids);
-            row
-        } else {
-            let original = avail_entry(source, rank);
-            let configured_weight = original.and_then(|row| row["totalPercent"].as_f64());
-            if !no_available_rows && rank != FIVE_STAR && rank != SIX_STAR
-                && configured_weight.unwrap_or(0.0) <= 0.0 {
-                continue;
-            }
-            let mut row = original.cloned().unwrap_or_else(|| json!({"rarityRank": rank}));
-            row["charIdList"] = roster_row["charIdList"].clone();
-            // 补五星只为首次十抽保底，不增加权重。缺六星时已有 2% 基础概率。
-            if configured_weight.is_none() {
-                row["totalPercent"] = if no_available_rows {
-                    roster_row["totalPercent"].clone()
-                } else {
-                    json!(if rank == SIX_STAR { base_six_rate(source) } else { 0.0 })
-                };
-            }
-            row
-        };
-        recovered.push((rank, row));
-    }
-    if !recovered.is_empty() {
-        if no_available_rows {
-            detail["availCharInfo"] = json!({"perAvailList": []});
-        }
-        let Some(rows) = detail.pointer_mut("/availCharInfo/perAvailList").and_then(Value::as_array_mut) else {
-            return false;
-        };
-        for (rank, row) in &recovered {
-            if let Some(index) = rows.iter().position(|current| current["rarityRank"].as_i64() == Some(*rank)) {
-                rows[index] = row.clone();
-            } else {
-                let index = rows.iter().position(|current| current["rarityRank"].as_i64().is_some_and(|current| current < *rank))
-                    .unwrap_or(rows.len());
-                rows.insert(index, row.clone());
-            }
-        }
-        if let Some(object) = detail.as_object_mut() {
-            let list = object.entry("gachaObjList").or_insert_with(|| json!([]));
-            if list.is_null() {
-                *list = json!([]);
-            }
-            if let Some(list) = list.as_array_mut() {
-                let tiers = recovered.iter().map(|(rank, _)| (rank + 1).to_string()).collect::<Vec<_>>().join(", ");
-                list.push(json!({
-                    "gachaObject": "TEXT", "type": 4, "imageType": 0,
-                    "param": format!("部分星级缺少干员资料（{tiers} 星），使用私服同星级兜底候选；原 UP 机制不变。"),
-                }));
-            }
-        }
-    }
-    !recovered.is_empty()
-}
-
-/// 当前版本缺少指定 UP 干员时，不得替换为其他干员。
-fn missing_featured_candidates(source: &Value, filtered: &Value) -> bool {
-    source.pointer("/upCharInfo/perCharList").and_then(Value::as_array)
-        .into_iter().flatten().filter_map(|row| {
-            Some((row["rarityRank"].as_i64()?, string_list(row.get("charIdList"))))
-        }).any(|(rank, source_ids)| {
-            let retained = per_char_entry(filtered, rank)
-                .map(|row| string_list(row.get("charIdList"))).unwrap_or_default();
-            source_ids.iter().any(|id| !retained.contains(id))
-        })
-}
-
-fn kernel_selection_detail(base: &Value, ranks: &[SelectionRank]) -> Option<Value> {
-    let mut available = base.pointer("/availCharInfo/perAvailList")?.as_array()?.clone();
-    for rank in ranks {
-        let row = available.iter_mut().find(|value| value["rarityRank"].as_i64() == Some(rank.rank))?;
-        let chars = row.get_mut("charIdList")?.as_array_mut()?;
-        for candidate in &rank.candidates {
-            if !chars.iter().any(|value| value.as_str() == Some(candidate.as_str())) {
-                chars.push(json!(candidate));
-            }
-        }
-        if chars.len() <= rank.count && rank.percent < 1.0 {
-            return None;
-        }
-    }
-    Some(json!({
-        "gachaObjGroups": null,
-        "availCharInfo": {"perAvailList": available},
-        "upCharInfo": {"perCharList": []},
-        "limitedChar": [],
-        "weightUpCharInfoList": [],
-        "gachaObjList": [],
-    }))
-}
-
-fn all_operator_detail(package: &Package) -> Option<Value> {
-    let mut ranks: [Vec<String>; 6] = Default::default();
-    let mut ids = package.keys(CHARACTER_TABLE, CHARS_CONTAINER)?;
-    ids.sort_unstable();
-    ids.dedup();
-    for id in ids {
-        if !id.starts_with("char_") {
-            continue;
-        }
-        let record = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
-        if record.bool("IsNotObtainable") == Some(true) {
-            continue;
-        }
-        let rank = some_or!(ranks.get_mut(record.i64_or_zero("Rarity") as usize), continue);
-        rank.push(id);
-    }
-    // 首次十抽与六星保底必须有可抽的对应稀有度。
-    if ranks[FIVE_STAR as usize].is_empty() || ranks[SIX_STAR as usize].is_empty() {
+    let base = six_star?;
+    if (probability_sum - 1.0).abs() > 1e-6 || base <= 0.0
+        || (pool.guarantee_five && (pool.guarantee_five_count.is_none() || !candidates.contains_key(&FIVE_STAR)))
+    {
         return None;
     }
-    // 私服概率（1★ 至 6★）；同星级等概率，不沿用任何别的卡池的 UP。
-    let weights = [1.0, 2.0, 37.0, 50.0, 8.0, 2.0];
-    let total: f64 = ranks.iter().zip(weights)
-        .filter(|(ids, _)| !ids.is_empty())
-        .map(|(_, weight)| weight)
-        .sum();
-    let rows: Vec<_> = ranks.into_iter().zip(weights).enumerate().rev()
-        .filter(|(_, (ids, _))| !ids.is_empty())
-        .map(|(rank, (ids, weight))| json!({
-            "rarityRank": rank, "charIdList": ids, "totalPercent": weight / total,
-        }))
-        .collect();
-    Some(json!({
-        "gachaObjGroups": null,
-        "availCharInfo": {"perAvailList": rows},
-        "upCharInfo": {"perCharList": []},
-        "limitedChar": null,
-        "weightUpCharInfoList": null,
-        "gachaObjList": [
-            {"gachaObject": "TEXT", "type": 0, "imageType": 0, "param": "全角色兜底池（私服）"},
-            {"gachaObject": "TEXT", "type": 4, "imageType": 0, "param": "本期详情缺失，按下方的私服概率抽取，同星级等概率，无 UP。"},
-            {"gachaObject": "AVAIL_CHAR", "type": 0, "imageType": 0, "param": null},
-        ],
-    }))
-}
 
-fn has_avail(detail: &Value) -> bool {
-    detail
-        .get("availCharInfo")
-        .and_then(|value| value.get("perAvailList"))
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .any(|entry| !string_list(entry.get("charIdList")).is_empty())
-        })
-        .unwrap_or(false)
-}
-
-/// 按当前内容包过滤详情里不存在的干员（版本差会让池里残留已删除干员）。
-fn filter_detail(package: &Package, detail: &mut Value) {
-    let available = |id: &Value| id.as_str().is_some_and(|id| char_exists(package, id));
-    for path in ["/availCharInfo/perAvailList", "/upCharInfo/perCharList"] {
-        let list = some_or!(detail.pointer_mut(path).and_then(Value::as_array_mut), continue);
-        list.retain_mut(|entry| {
-            let ids = some_or!(entry.get_mut("charIdList").and_then(Value::as_array_mut), return false);
-            ids.retain(available);
-            !ids.is_empty()
-        });
+    let mut up_ranks = HashSet::new();
+    let ups = match detail.pointer("/upCharInfo/perCharList").filter(|v| !v.is_null()) {
+        Some(rows) => rows.as_array()?.as_slice(),
+        None => &[],
+    };
+    for row in ups {
+        let rank = row.field_i64("rarityRank")?;
+        let available = candidates.get(&rank)?;
+        let percent = row["percent"].as_f64().filter(|n| *n > 0.0)?;
+        let count = usize::try_from(row.field_i64("count")?).ok()?;
+        let ids = row.field_array("charIdList")?;
+        let featured: HashSet<_> = ids.iter().map(|id| id.as_str().filter(|id| available.contains(id))).collect::<Option<_>>()?;
+        let total = percent * count as f64;
+        if !up_ranks.insert(rank) || count == 0 || count != ids.len() || count != featured.len()
+            || total > 1.000_001 || (total < 1.0 - 1e-12 && count == available.len())
+        {
+            return None;
+        }
     }
-    if let Some(list) = detail.get_mut("limitedChar").and_then(Value::as_array_mut) {
-        list.retain(available);
+    let mut weight_ids = HashSet::new();
+    for row in detail.field_array("weightUpCharInfoList").into_iter().flatten() {
+        let rank = row.field_i64("rarityRank")?;
+        let id = row.field_str("charId")?;
+        row.field_i64("weight").filter(|weight| *weight > 0)?;
+        if !candidates.get(&rank)?.contains(id) || !weight_ids.insert((rank,id)) { return None }
     }
-    if let Some(list) = detail.get_mut("weightUpCharInfoList").and_then(Value::as_array_mut) {
-        list.retain(|entry| available(&entry["charId"]));
+    for id in detail.field_array("limitedChar").into_iter().flatten() {
+        if !candidates.get(&SIX_STAR)?.contains(id.as_str()?) { return None }
     }
+    Some(base)
 }
 
 pub fn char_exists(package: &Package, char_id: &str) -> bool {
@@ -720,11 +439,47 @@ fn non_six_weights(detail: &Value) -> Vec<(i64, f64)> {
         .collect()
 }
 
-fn base_six_rate(detail: &Value) -> f64 {
-    avail_entry(detail, SIX_STAR)
-        .and_then(|entry| entry.get("totalPercent"))
-        .and_then(Value::as_f64)
-        .unwrap_or(0.02)
+#[derive(Clone, Copy)]
+struct SixStarRule {
+    base: f64,
+    ramp: Option<(i64, f64)>,
+}
+
+impl SixStarRule {
+    fn from_detail(pool: &PoolInfo, detail: &Value, base: f64) -> Option<Self> {
+        if pool.rule_type == "NEWBEE" || base == 1.0 {
+            return Some(Self { base, ramp: None });
+        }
+        let mut text = String::new();
+        guarantee::plain_text(detail.get("gachaObjList")?, &mut text);
+        let text = text.replace("六星", "6星");
+        let mut rates = text.lines().filter(|line| line.contains("达") && line.contains("100%") && line.contains("必定获得6星干员"))
+            .filter_map(|line| {
+                let misses = guarantee::number_between(line, "如果连续", "次没有获得6星干员")?;
+                let initial = percentage_before(line.split_once("概率将从原本")?.1.trim_start_matches('的'))?;
+                let first = percentage_before(line.split_once("提升至")?.1)?;
+                let step = percentage_before(line.split_once("每次提高")?.1)?;
+                ((initial - base).abs() < 1e-6 && (first - base - step).abs() < 1e-6 && step > 0.0)
+                    .then_some((misses, step))
+            });
+        let ramp = rates.next()?;
+        rates.all(|next| next == ramp).then_some(Self { base, ramp: Some(ramp) })
+    }
+
+    fn rate(self, misses: i64) -> f64 {
+        let extra = self.ramp.filter(|(start, _)| misses >= *start)
+            .map_or(0.0, |(start, step)| (misses - start + 1) as f64 * step);
+        (self.base + extra).min(1.0)
+    }
+}
+
+fn percentage_before(text: &str) -> Option<f64> {
+    let (number, _) = text.split_once('%')?;
+    if number.is_empty() || !number.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.') {
+        return None;
+    }
+    let n: f64 = number.parse().ok()?;
+    (0.0..=100.0).contains(&n).then_some(n / 100.0)
 }
 
 fn selection_container(rule_type: &str) -> Option<&'static str> {
@@ -801,13 +556,6 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> RuleResult<Strin
     if pool.rule_type == "BACKFLOW" {
         return Ok(format!("pool:{pool_id}"));
     }
-    if tables.verified_generated_single(pool_id) {
-        return Ok("standard".to_string());
-    }
-    // 中坚甄选即使缺少延续文案也继承中坚寻访的六星计数。
-    if pool.rule_type == "FESCLASSIC" || tables.verified_generated_classic(pool) {
-        return Ok("classic".to_string());
-    }
     fn collect(value: &Value, scopes: &mut (bool, bool)) {
         match value {
             Value::Array(values) => values.iter().for_each(|value| collect(value, scopes)),
@@ -852,10 +600,7 @@ fn live_gacha_pity_scope(
     state: &mut PlayerState,
     pool_id: &str,
 ) -> RuleResult<String> {
-    if tables.verified_generated_single(pool_id)
-        || tables
-            .pool(pool_id)
-            .is_some_and(|pool| tables.verified_generated_classic(pool))
+    if tables.pool(pool_id).is_some_and(|pool| matches!(pool.rule_type.as_str(), "SINGLE" | "CLASSIC_DOUBLE"))
     {
         let isolated = format!("pool:{pool_id}");
         if state.contains(&["dnExt", "gacha", "pityV3", &isolated]) {
@@ -1014,16 +759,13 @@ fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> RuleRes
     Ok(())
 }
 
-fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
+fn read_pity(state: &mut PlayerState, pool: &PoolInfo) -> PityState {
+    let pool_id = &pool.pool_id;
     PityState {
         cnt: state.get_i64_or_zero(&["gacha", "normal", pool_id, "cnt"]),
-        max_cnt: state
-            .get_i64(&["gacha", "normal", pool_id, "maxCnt"])
-            .unwrap_or(DEFAULT_FIVE_STAR_GUARANTEE_DRAWS),
-        avail: state
-            .get(&["gacha", "normal", pool_id, "avail"])
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true),
+        max_cnt: pool.guarantee_five_count.unwrap_or(0),
+        avail: pool.guarantee_five && state.get(&["gacha", "normal", pool_id, "avail"])
+            .and_then(|value| value.as_bool()).unwrap_or(true),
         non_hit: ext_get_i64(state, &["gacha", "normal", pool_id, "nonHit"]).unwrap_or(0),
     }
 }
@@ -1234,24 +976,13 @@ impl Rng {
     }
 }
 
-/// 展示与抽取共用的六星概率，连续 50 抽未中后每抽增加 2 个百分点。
-fn six_star_rate(detail: &Value, non_hit: i64) -> f64 {
-    (base_six_rate(detail)
-        + if non_hit < 49 {
-            0.0
-        } else {
-            (non_hit - 49) as f64 * 0.02
-        })
-    .clamp(0.0, 1.0)
-}
-
 fn roll_rank(
     rng: &mut Rng,
     draw: &DrawPool<'_>,
     non_hit: i64,
     guaranteed_five: bool,
 ) -> RuleResult<i64> {
-    if rng.next_f64() < six_star_rate(draw.detail, non_hit) {
+    if rng.next_f64() < draw.six_star.rate(non_hit) {
         return Ok(SIX_STAR);
     }
     match rng.weighted(&draw.non_six_weights) {
@@ -1284,28 +1015,30 @@ fn choose_char(rng: &mut Rng, draw: &DrawPool<'_>, rank: i64) -> RuleResult<Stri
     }
     let static_entry = per_char_entry(detail, rank);
     let candidates: Vec<String> = if let Some(entry) = static_entry {
-        let percent = entry
-            .get("percent")
-            .and_then(Value::as_f64)
-            .unwrap_or(DEFAULT_UP_PERCENT);
-        let count = entry.field_i64("count").unwrap_or(1);
+        let percent = entry["percent"].as_f64().or_internal("当期寻访缺少 UP 概率")?;
+        let count = entry.field_i64("count").or_internal("当期寻访缺少 UP 数量")?;
         let up_set = string_list(entry.get("charIdList"));
         if rng.next_f64() < percent * count as f64 {
             up_set
         } else {
-            let mut list = avail_chars(detail, rank);
-            if let Some(weights) = detail.field_array("weightUpCharInfoList") {
-                for extra in weights {
-                    if extra.field_i64("rarityRank") != Some(rank) {
-                        continue;
-                    }
-                    if let Some(char_id) = extra.field_str("charId") {
-                        list.extend(std::iter::repeat(char_id.to_string()).take(4));
-                    }
-                }
+            let candidates = avail_chars(detail, rank).into_iter().filter(|id| !up_set.contains(id));
+            let weights = detail.field_array("weightUpCharInfoList").into_iter().flatten()
+                .filter(|row| row.field_i64("rarityRank") == Some(rank))
+                .filter_map(|row| Some((row.field_str("charId")?, u64::try_from(row.field_i64("weight")?).ok()?)))
+                .collect::<HashMap<_,_>>();
+            // 抓包中的 500 对应公告“五倍权值”；普通非 UP 干员为单位权重 100。
+            let options: Vec<_> = candidates.map(|id| {
+                let weight = weights.get(id.as_str()).copied().unwrap_or(100);
+                (id, weight)
+            }).collect();
+            let range = options.iter().try_fold(0_u64, |sum, (_, weight)| sum.checked_add(*weight))
+                .filter(|total| *total > 0).or_internal("本期寻访缺少非 UP 候选或权重无效")?;
+            let mut point = crate::random::next_u64(&mut rng.state) % range;
+            for (id, weight) in options {
+                if point < weight { return Ok(id) }
+                point -= weight;
             }
-            list.retain(|char_id| !up_set.contains(char_id));
-            list
+            return Err(RuleError::internal("非 UP 权重抽样越界"));
         }
     } else {
         avail_chars(detail, rank)
@@ -1543,6 +1276,7 @@ struct DrawPool<'a> {
     up: Option<Value>,
     linkage: Option<LinkageWell>,
     non_six_weights: Vec<(i64, f64)>,
+    six_star: SixStarRule,
 }
 
 fn validate_draw<'a>(
@@ -1563,6 +1297,7 @@ fn validate_draw<'a>(
         up,
         linkage: LinkageWell::for_pool(package, pool, detail),
         non_six_weights: non_six_weights(detail),
+        six_star: *tables.six_star_rules.get(&pool.pool_id).or_internal("当期寻访缺少六星概率")?,
     })
 }
 
@@ -1653,7 +1388,7 @@ fn pull_one_v3(
         advance_limit_cnt(state, pool_id)?;
     }
     // 共享值只用于本次稀有度判定。历史未知时沿用本池计数，首次实际六星后立即建立共享基线。
-    let mut pity = read_pity(state, pool_id);
+    let mut pity = read_pity(state, pool);
     let ordinal = pity
         .cnt
         .checked_add(1).or_internal("寻访累计次数溢出")?;
@@ -1666,7 +1401,7 @@ fn pull_one_v3(
         let non_hit = shared.non_hit_before.unwrap_or(pity.non_hit);
         roll_rank(rng, draw, non_hit, pity.avail && ordinal == pity.max_cnt)?
     };
-    let guaranteed = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
+    let guaranteed = guarantee::candidates(state, package, tables, pool, rank)?;
     let char_id = if let Some(char_id) = linkage_target {
         char_id
     } else if let Some(char_id) = kernel_draw.as_ref().and_then(|draw| draw.select(rank, rng)) {
@@ -1689,7 +1424,7 @@ fn pull_one_v3(
     }
     write_pity(state, pool_id, &pity)?;
     // ATTAIN 的持有判断必须在发放前完成。
-    guarantee::finish(state, package, tables, pool, &char_id, now, &shared.scope)?;
+    guarantee::finish(state, package, tables, pool, &char_id, now)?;
     if let Some(draw) = kernel_draw {
         draw.finish(state, pool, ordinal, rank, &char_id)?;
     }
@@ -1856,18 +1591,7 @@ pub fn pool_detail(
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     let mut out = detail.clone();
-    let generated = tables.generated_details.contains_key(pool_id);
-    if let Some(rule) = tables.generated_single_rules.get(pool_id) {
-        generated_detail::describe_verified_single(
-            &mut out,
-            scope == "standard",
-            rule.threshold,
-            &rule.target_name,
-        );
-    }
-    if !generated || pool.rule_type != "LINKAGE" || per_char_entry(detail, SIX_STAR).is_some() {
-        ensure_pool_rule_detail(pool, &mut out);
-    }
+    ensure_pool_rule_detail(pool, &mut out);
     let selections = tables.selections.get(pool_id);
     if pool.rule_type == "FESCLASSIC" {
         if let Some(ranks) = selections {
@@ -1937,10 +1661,11 @@ pub fn pool_detail(
     // RATE_UP_6 表示连续未中的出率提升，历史未知时展示本池计数。
     let non_hit = read_pity_record_v3(state, scope, pool_id)?
         .and_then(|record| record.non_hit_before)
-        .unwrap_or_else(|| read_pity(state, pool_id).non_hit);
+        .unwrap_or_else(|| read_pity(state, pool).non_hit);
+    let six_star = tables.six_star_rules.get(pool_id).or_internal("当期寻访缺少六星概率")?;
     Ok(PoolDetail {
         detail: out,
-        has_rate_up: six_star_rate(detail, non_hit) > base_six_rate(detail),
+        has_rate_up: six_star.rate(non_hit) > six_star.base,
     })
 }
 
