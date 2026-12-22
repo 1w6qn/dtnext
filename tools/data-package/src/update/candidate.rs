@@ -328,32 +328,15 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             bail!("资源目录缺少 JSON 文件：{}", dir.display());
         }
     }
-    // 已结束的池不再出现在官服同步结果里；以此前校验发布继承它们。
-    if cfg.preserve_gacha_history() {
-        if let Some(bytes) = update
-            .baseline
-            .as_ref()
-            .and_then(|release| release.configs.get(GACHA_DETAIL_KEY))
-        {
-            merge_gacha_details(&mut configs, dtnext_json::from_slice(bytes)?, true)?;
-        }
-    }
-
     if let Some(session) = &cfg.official_session {
         let package = manifest
             .package
             .as_ref()
             .map(|p| dtnext_data::Package::open(stage.join(p)))
             .transpose()?;
-        for (key, value) in
-            official_resources::fetch(client, &relative(base, session), package.as_ref())?
-        {
-            if key == GACHA_DETAIL_KEY {
-                merge_gacha_details(&mut configs, value, true)?;
-            } else {
-                configs.insert(key, value);
-            }
-        }
+        configs.extend(official_resources::fetch(
+            client, &relative(base, session), package.as_ref(),
+        )?);
     }
     for source in &cfg.json {
         let bytes = if source.source.starts_with("https://") || source.source.starts_with("http://")
@@ -373,12 +356,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
         }
         let value: Value = dtnext_json::from_slice(&bytes)
             .with_context(|| format!("invalid JSON source: {}", source.key))?;
-        if source.merge_missing {
-            resources::validate_config(GACHA_DETAIL_KEY, &value)?;
-            merge_gacha_details(&mut configs, value, false)?;
-        } else {
-            configs.insert(source.key.clone(), value);
-        }
+        configs.insert(source.key.clone(), value);
     }
     for (key, mut value) in configs {
         // 官服响应信封中的玩家 delta 不能成为资源库的一部分。

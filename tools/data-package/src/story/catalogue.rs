@@ -37,7 +37,7 @@ impl Review {
     pub(super) fn entries(&self) -> Entries {
         let Self::Unique(script) = self else { return Entries::new() };
         entries(script).unwrap_or_else(|error| {
-            dtnext_log::diagnostic!("剧情回顾表不可用，沿用脚本标题和文件名分类：{error:#}");
+            dtnext_log::diagnostic!("剧情回顾表不可用，分类未确认：{error:#}");
             Entries::new()
         })
     }

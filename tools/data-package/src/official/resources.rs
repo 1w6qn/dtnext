@@ -80,7 +80,7 @@ fn active_pools(package: Option<&Package>) -> Result<Vec<String>> {
 /// "base_url":"https://ak-gs-gf.hypergryph.com" }`，其中 base_url 可省略。
 /// 文件会原子写回序号；调用期间不得让其它客户端使用同一会话。
 /// 传输结果不确定时留下 pending_seqnum，要求用户刷新会话，绝不自动重放。
-/// 返回的 key 可直接写入配置库；无内容包或无开放池时保留原详情，不返回空覆盖。
+/// 无内容包或无开放池时，不返回寻访详情。
 pub(crate) fn fetch(
     client: &Client,
     session_path: &Path,

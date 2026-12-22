@@ -22,7 +22,7 @@ const MAX_STORY: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// 列出本机已安装资源里的剧情。
+    /// 列出本机已安装资源里的剧情；没有回顾记录时分类为空。
     List {
         #[arg(long)]
         game_dir: PathBuf,
@@ -42,7 +42,7 @@ pub(crate) enum Command {
         /// 目录返回的脚本摘要；用于同名脚本或检测刷新后的内容变化。
         #[arg(long)]
         sha256: Option<String>,
-        /// 复用已扫描的目录，要求资源来源未变，不再跨包查找篇名。
+        /// 复用已扫描的目录；和 --bundle 同用时，不跨包读取标题或分类。
         #[arg(long, requires = "sha256")]
         source_id: Option<String>,
         /// 不整理对白，保留原始 AVG 脚本。
@@ -94,8 +94,8 @@ struct Story<'a> {
     id: String,
     title: String,
     sha256: String,
-    category: &'static str,
-    category_source: &'static str,
+    category: Option<&'static str>,
+    category_source: Option<&'static str>,
     bundle: &'a str,
     bytes: usize,
 }
@@ -247,28 +247,6 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b'#' | b'.'))
-}
-
-fn category(id: &str, entry: Option<&catalogue::Entry>) -> (&'static str, &'static str) {
-    if let Some(category) = entry.and_then(|entry| entry.category) {
-        return (category, "storyReview");
-    }
-    let id = id.to_ascii_lowercase();
-    let short = id.strip_prefix("level_").unwrap_or(&id);
-    let label = if short.starts_with("main_") || short.starts_with("sub_") {
-        "主线"
-    } else if short.starts_with("act") {
-        "活动"
-    } else if short.starts_with("memory_") || short.starts_with("story_") {
-        "回顾与密录"
-    } else if short.starts_with("training_") || short.starts_with("mechanism_") {
-        "教学"
-    } else if short.starts_with("rogue") || short.starts_with("sandbox") {
-        "玩法"
-    } else {
-        "其他"
-    };
-    (label, "filenameHeuristic")
 }
 
 fn story_text(asset: dtnext_unityfs::TextAsset) -> Option<(String, String)> {
@@ -512,9 +490,13 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 if duplicates {
                     title.push_str(&format!(" · {}", &hash[..8]));
                 }
-                let (category, category_source) = category(&id, entry);
-                (key.contains(&query) || title.to_ascii_lowercase().contains(&query) || category.contains(&query))
-                    .then_some(Story { id, title, sha256: hash, category, category_source, bundle, bytes })
+                let category = entry.and_then(|row| row.category);
+                (key.contains(&query) || title.to_ascii_lowercase().contains(&query)
+                    || category.is_some_and(|label| label.contains(&query)))
+                    .then_some(Story {
+                        id, title, sha256: hash, category, category_source: category.map(|_| "storyReview"),
+                        bundle, bytes,
+                    })
             }).collect();
             print_json(
                 &json!({"versionId":inventory.version_id,"stories":stories,"sourceId":inventory.source_id(),"missingBundles":inventory.missing_bundles,"unreadableBundles":unreadable_bundles}),
@@ -611,11 +593,11 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 } else {
                     None
                 };
-                let (category, category_source) = category(&name, entry);
+                let category = entry.and_then(|row| row.category);
                 let title = entry.and_then(|row| row.title.as_deref()).or_else(|| header_title(source)).unwrap_or(&name);
                 let current_source = source_id.unwrap_or_else(|| inventory.source_id());
                 print_json(
-                    &json!({"id":name,"title":title,"sha256":hash,"sourceId":current_source,"category":category,"categorySource":category_source,"text":view,"raw":raw,"versionId":inventory.version_id}),
+                    &json!({"id":name,"title":title,"sha256":hash,"sourceId":current_source,"category":category,"categorySource":category.map(|_| "storyReview"),"text":view,"raw":raw,"versionId":inventory.version_id}),
                 )
             }
         }

@@ -21,7 +21,6 @@ use serde_json::Value;
 
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 256 * 1024 * 1024;
-const GACHA_DETAIL_KEY: &str = "gacha/gacha_detail_table.json";
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -38,7 +37,6 @@ struct Config {
     /// 可选已存在的包（excel=false 时也可发布该包并为卡池同步提供表）。
     package: Option<PathBuf>,
     official_session: Option<PathBuf>,
-    preserve_gacha_history: Option<bool>,
     trust: Option<trust::Trust>,
     json: Vec<JsonSource>,
     directory: Vec<DirectorySource>,
@@ -60,7 +58,6 @@ impl Default for Config {
             retries: 2,
             package: None,
             official_session: None,
-            preserve_gacha_history: None,
             trust: None,
             json: Vec::new(),
             directory: Vec::new(),
@@ -75,8 +72,6 @@ struct JsonSource {
     /// HTTPS URL 或相对配置文件的本地快照路径。URL 失败时不悄悄回退旧数据。
     source: String,
     sha256: Option<String>,
-    #[serde(default)]
-    merge_missing: bool,
 }
 
 #[derive(Deserialize)]
@@ -94,40 +89,6 @@ fn relative(base: &Path, path: &Path) -> PathBuf {
     } else {
         base.join(path)
     }
-}
-
-fn merge_gacha_details(
-    configs: &mut BTreeMap<String, Value>,
-    mut incoming: Value,
-    overwrite: bool,
-) -> Result<()> {
-    use std::collections::btree_map::Entry;
-    match configs.entry(GACHA_DETAIL_KEY.to_owned()) {
-        Entry::Vacant(entry) => {
-            entry.insert(incoming);
-        }
-        Entry::Occupied(mut entry) => {
-            let old = entry
-                .get_mut()
-                .get_mut("details")
-                .and_then(Value::as_object_mut)
-                .context("gacha baseline details must be an object")?;
-            let new = incoming
-                .as_object_mut()
-                .and_then(|obj| obj.remove("details"))
-                .and_then(|value| match value {
-                    Value::Object(details) => Some(details),
-                    _ => None,
-                })
-                .context("incoming gacha details must be an object")?;
-            for (pool, detail) in new {
-                if overwrite || !old.contains_key(&pool) {
-                    old.insert(pool, detail);
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
@@ -216,9 +177,6 @@ fn load_config(path: &Path) -> Result<Config> {
                 bail!("invalid JSON source sha256: {}", source.key);
             }
         }
-        if source.merge_missing && (source.key != GACHA_DETAIL_KEY || source.sha256.is_none()) {
-            bail!("merge_missing requires the gacha detail key and a pinned sha256");
-        }
     }
     if let Some(trust) = &cfg.trust { trust.check()?; }
     Ok(cfg)
@@ -239,14 +197,6 @@ struct Update {
     baseline: Option<resources::Release>,
     _release_lock: File,
     _cache_lock: File,
-}
-
-impl Config {
-    fn preserve_gacha_history(&self) -> bool {
-        self.preserve_gacha_history.unwrap_or_else(|| {
-            self.official_session.is_some() || self.json.iter().any(|source| source.merge_missing)
-        })
-    }
 }
 
 fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
@@ -339,7 +289,7 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
     fs::create_dir_all(&cache)?;
     let release_lock = lock_directory(&root, "another resource update is running")?;
     let cache_lock = lock_directory(&cache, "resource cache is in use")?;
-    let baseline = if matches!(mode, Mode::Prepare { .. }) || cfg.excel || cfg.preserve_gacha_history() {
+    let baseline = if matches!(mode, Mode::Prepare { .. }) || cfg.excel {
         resources::load_current_if_present(&root).context("verify resource baseline")?
     } else {
         None

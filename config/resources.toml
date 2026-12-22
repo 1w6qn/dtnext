@@ -15,10 +15,9 @@ client_version = "2.8.01"           # 版本漂移先停，确认协议/schema �
 timeout_sec = 120
 retries = 2                         # 0..5；仅公开下载重试
 
-# 辅助 JSON 的覆盖顺序：目录 < 专用官服会话 < 显式 JSON。
-# 准备候选模式不会消费官服会话；如需沿用已发布卡池详情，显式启用保留。
+# 辅助 JSON 按整份文件覆盖：目录 < 专用官服会话 < 显式 JSON。
+# 准备候选模式不消费官服会话。需要完整寻访详情时，显式指定对应 JSON。
 # official_session = "../run/official-resource-session.json"
-# preserve_gacha_history = true
 
 [[directory]]
 prefix = "shop"
@@ -45,7 +44,6 @@ source = "../data/crisisV2"
 # key = "shop/HighGoodList.json"
 # source = "../run/resource-snapshots/HighGoodList.json"  # 或受信任的 HTTP(S) 地址
 # sha256 = "<64 位 SHA-256>"
-# merge_missing = false  # 仅固定 SHA-256 的 gacha/gacha_detail_table.json 可设 true
 
 # 仅自动切换 current.json 需要。公钥由维护者经独立受信渠道预置，
 # 不能从候选本身取公钥。未配置时仍可在本机 prepare 和检查候选。
