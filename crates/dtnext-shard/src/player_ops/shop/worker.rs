@@ -137,7 +137,7 @@ impl ShardWorker {
     }
 
     pub(super) fn template_shop_get_good_list(&mut self, uid: &str, now: i64, shop_id: &str) -> ShardResult {
-        let mut outcome = match self.resources.template_shop.get_good_list(shop_id, now) {
+        let mut outcome = match self.resources.template_shop.get_good_list(self.resources.package.as_deref(), shop_id, now) {
             Ok(outcome) => {
                 if shop_id == "shop_act38side" { self.refresh_act38side(uid, now)?; }
                 outcome

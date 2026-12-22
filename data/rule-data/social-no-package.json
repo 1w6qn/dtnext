@@ -1,6 +1,0 @@
-{
-  "source": "Clientless fallback; gamedata_const FriendAddUidLimit, RequestSameFriendCd (seconds), MaxStarFriendNum on verified CN packages 7b477ef3/690cf020/37e0b96a/bd798852.",
-  "dailyAddUids": 100,
-  "sameFriendCooldownSecs": 14400,
-  "maxStarFriends": 5
-}

@@ -213,11 +213,9 @@ function renderResources(resources) {
 
 function renderApRegeneration(rule) {
   const seconds = rule?.secondsPerPoint;
-  const source = rule?.source === "content" ? "生效内容包"
-    : rule?.source === "legacyFallback" ? "旧版兼容默认" : null;
-  const defaultRate = source && Number.isSafeInteger(seconds) && seconds > 0
-    ? seconds + " 秒/点（" + source + "）"
-    : rule?.source === "missing" ? "未知（未加载内容包）" : "未知";
+  const defaultRate = rule?.source === "content" && Number.isSafeInteger(seconds) && seconds > 0
+    ? seconds + " 秒/点（内容包）"
+    : rule?.source === "missing" ? "不可用（未加载内容包）" : "不可用（本期缺少理智恢复周期）";
   setText("resourceApRegeneration", defaultRate);
 }
 

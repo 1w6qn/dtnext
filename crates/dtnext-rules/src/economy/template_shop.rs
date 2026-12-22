@@ -40,17 +40,17 @@ const ACT19_RERUN_SHOP_ID: &str = "shop_act19sre";
 const ACT19_ORIGINAL_SHOP_ID: &str = "shop_act19side";
 const NEXT_SYNC_TIME: i64 = -1;
 
-/// 模板商店静态表。营业窗口以内容包活动时间为准，外置表 startTime/endTime 仅兜底。
+/// 已配置的商品目录。活动货架还必须位于当期内容包的营业窗口。
 #[derive(Debug, Clone, Default)]
 pub struct TemplateShopTables {
     shops: Map<String, Value>,
     disabled: HashSet<String>,
-    historical: HashSet<String>,
 }
 
 impl TemplateShopTables {
     pub fn from_source(src: &ConfigBlobs, package: Option<&Package>) -> RuleResult<Self> {
         let mut tables = Self::default();
+        if package.is_none() { return Ok(tables) }
         if let Some(bytes) = src.get(FILE_TEMPLATE_SHOP) {
             let raw: Value = dtnext_json::from_slice(bytes).map_err(|err| {
                 RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
@@ -65,59 +65,7 @@ impl TemplateShopTables {
                 }
             }
         }
-        // 缺文件或缺条目都不是禁用；历史货架须由同包活动、日期和货币共同确认。
-        if let Some(pkg) = package {
-            tables.add_historical(pkg)?;
-        }
         Ok(tables)
-    }
-
-    fn add_historical(&mut self, package: &Package) -> RuleResult {
-        #[derive(serde::Deserialize)]
-        struct History {
-            packages: HashMap<String, String>,
-            shops: Map<String, Value>,
-        }
-        let dir = package.rule_data("template-shop-history")
-            .unwrap_or(include_bytes!("../../../../data/rule-data/template-shop-history.json"));
-        let mut history: History = dtnext_json::from_slice(dir)
-            .map_err(|err| RuleError::internal(format!("无效模板商店历史配置: {err}")))?;
-        if !history.packages.contains_key(&package.content_hash) {
-            return Ok(());
-        }
-        let Some(windows) = shop_windows(Some(package)) else { return Ok(()) };
-        let older: Map<String, Value> = dtnext_json::from_slice(
-            include_bytes!("../../../../data/act9d0/shops.json")
-        ).expect("内置别传商店货单");
-        for (id, row) in older {
-            history.shops.entry(id).or_insert(row);
-        }
-        for (id, row) in history.shops {
-            if self.disabled.contains(&id) || self.shops.contains_key(&id) { continue; }
-            let (Some(start), Some(end), Some(currency), Some(editions)) = (
-                row.field_i64("startTime"), row.field_i64("endTime"),
-                row["price"]["id"].as_str(), windows.windows.get(&id),
-            ) else { continue };
-            if row["shopId"].as_str() != Some(id.as_str()) || currency.is_empty() || row["price"]["type"] != "ACTIVITY_ITEM" {
-                continue;
-            }
-            let mut matched = editions.iter().filter(|window| {
-                window.start <= start && start <= end && window.end == end
-                    && dtnext_data::record::strings(package.record_string_list(
-                        ACTIVITY_TABLE, "ActivityItems", &window.activity_id,
-                    )).any(|token| token == currency)
-            });
-            if matched.next().is_some() && matched.next().is_none() {
-                self.shops.insert(id.clone(), normalize_shop(&id, &row));
-                self.historical.insert(id);
-            }
-        }
-        Ok(())
-    }
-
-    fn catalog_at(&self, id: &str, now: i64) -> Option<&Value> {
-        let row = self.shops.get(id)?;
-        (!self.historical.contains(id) || shop_time_open(row, now)).then_some(row)
     }
 
     pub fn local_act9d0_shop<'a>(
@@ -129,7 +77,7 @@ impl TemplateShopTables {
     fn act9d0_window<'a>(
         &self, package: &'a Package, shop_id: &str, now: i64,
     ) -> Option<(&'a str, i64, i64)> {
-        let shop = self.catalog_at(shop_id, now)?;
+        let shop = self.shops.get(shop_id)?;
         if shop["dtnextAct9d0Wallet"].as_bool() != Some(true) { return None; }
         let index = shop_windows(Some(package))?;
         let window = index.unique_open(shop_id, now)?;
@@ -156,7 +104,7 @@ impl TemplateShopTables {
     pub fn unavailable_activity_list(
         &self, package: Option<&Package>, shop_id: &str, now: i64,
     ) -> Option<GoodListOutcome> {
-        if self.catalog_at(shop_id, now).is_some() || self.disabled.contains(shop_id) {
+        if self.shops.get(shop_id).is_some() || self.disabled.contains(shop_id) {
             return None;
         }
         let package = package?;
@@ -191,7 +139,7 @@ impl TemplateShopTables {
     }
 
     pub(crate) fn sandbox_points_room(&self, state: &mut PlayerState, shop_id: &str, now: i64) -> Option<i64> {
-        let shop = self.catalog_at(shop_id, now)?;
+        let shop = self.shops.get(shop_id)?;
         let ceiling = shop["allPriceDict"].as_array()?.iter()
             .filter_map(|row| Some((row["startTime"].as_i64()?, row["maxPrice"].as_i64()?)))
             .filter(|(start, _)| *start <= now)
@@ -219,11 +167,18 @@ impl TemplateShopTables {
     }
 
     /// 商品列表只读；价格计划直接保留来源值，不能从商品售价重算。
-    pub fn get_good_list(&self, shop_id: &str, now: i64) -> RuleResult<GoodListOutcome> {
+    pub fn get_good_list(
+        &self, package: Option<&Package>, shop_id: &str, now: i64,
+    ) -> RuleResult<GoodListOutcome> {
         if self.disabled.contains(shop_id) {
             return Err(RuleError::bad_request("模板商店已在本期配置中禁用"));
         }
-        let mut data = self.catalog_at(shop_id, now).cloned().or_bad_request("本期无此模板商店货架")?;
+        let shop = self.shops.get(shop_id).or_bad_request("本期无此模板商店货架")?;
+        RuleError::reject_if(!shop_open(shop_id, shop, package, now), "模板商店不在本期营业时间内")?;
+        Ok(Self::project_good_list(shop.clone(), now))
+    }
+
+    fn project_good_list(mut data: Value, now: i64) -> GoodListOutcome {
         // 原生用此值显示下一次扩充倒计时；没有未来分组时与已抓取响应一样为 -1。
         let next_sync_time = data.field_object("shopGroup")
             .into_iter()
@@ -233,14 +188,12 @@ impl TemplateShopTables {
             .min()
             .unwrap_or(NEXT_SYNC_TIME);
         if let Some(view) = data.as_object_mut() { view.remove("dtnextAct9d0Wallet"); view.remove("dtnextAct9d0ProgressCharacter"); view.remove("dtnextAct9d0DirectFurniture"); }
-        Ok(GoodListOutcome {
-            data,
-            next_sync_time,
-        })
+        GoodListOutcome { data, next_sync_time }
     }
 
     pub(crate) fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value> {
-        self.get_good_list(shop_id, now).ok().map(|outcome| outcome.data)
+        let shop = self.shops.get(shop_id).filter(|row| shop_time_open(row, now))?;
+        Some(Self::project_good_list(shop.clone(), now).data)
     }
 }
 
@@ -365,7 +318,7 @@ impl TemplateShopTables {
         {
             return Err(purchase_rejected());
         }
-        let shop = self.catalog_at(shop_id, now).ok_or_else(purchase_rejected)?;
+        let shop = self.shops.get(shop_id).ok_or_else(purchase_rejected)?;
         let local_act9d0 = shop["dtnextAct9d0Wallet"].as_bool() == Some(true);
         let log_rejection = |phase| {
             if local_act9d0 { tracing::warn!(phase, "local act9d0 template shop purchase rejected"); }
@@ -906,24 +859,13 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
 }
 
 fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
-    if let Some(package) = package {
-        let edition = match shop_id {
-            ACT19_ORIGINAL_SHOP_ID => Some(crate::act19side::ORIGINAL),
-            ACT19_RERUN_SHOP_ID => Some(crate::act19side::RERUN),
-            _ => None,
-        };
-        if let Some(edition) = edition {
-            return crate::act19side::edition_at(package, now, true) == Some(edition);
-        }
+    if shop["price"]["type"] == "ACTIVITY_ITEM" {
+        return shop_windows(package).is_some_and(|index| index.unique_open(shop_id, now).is_some());
     }
-    if let Some(index) = shop_windows(package) {
-        if let Some(list) = index.windows.get(shop_id) {
-            return list
-                .iter()
-                .any(|window| now >= window.start && (window.end <= 0 || now <= window.end));
-        }
-    }
-    shop_time_open(shop, now)
+    // 常驻独立玩法的发布目录本身声明了营业时间，不属于活动货架。
+    shop["startTime"].as_i64().is_some_and(|start| start > 0)
+        && shop["endTime"].as_i64().is_some_and(|end| end == -1 || end > 0)
+        && shop_time_open(shop, now)
 }
 
 fn shop_time_open(shop: &Value, now: i64) -> bool {

@@ -1,11 +1,9 @@
 use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use crate::ext::{ext_get_i64, ext_set_i64, ONBOARDING_PHASE, ONBOARDING_STARTED};
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::prelude::*;
 use dtnext_state::WalletCurrency;
 
 const REGEN_FIELD: &str = "PlayerApRegenSpeed";
-// 旧账号没有记录周期时，沿用接入内容包配置前的恢复速度。
-const LEGACY_SECONDS: i64 = 360;
 const AP: &[&str] = &["status", "ap"];
 const MAX: &[&str] = &["status", "maxAp"];
 const AT: &[&str] = &["status", "lastApAddTime"];
@@ -26,12 +24,12 @@ fn configured_period(package: &Package) -> Option<i64> {
     )).0
 }
 
-/// 已有账号可沿用自身周期，缺表时不能用默认值覆盖。
+/// 展示当前包是否能提供恢复周期，不借用旧版本速率。
 pub fn ap_regeneration_summary(package: Option<&Package>) -> serde_json::Value {
     let (source, seconds) = match package {
         Some(package) => match configured_period(package) {
             Some(seconds) => ("content", Some(seconds)),
-            None => ("legacyFallback", Some(LEGACY_SECONDS)),
+            None => ("unavailable", None),
         },
         None => ("missing", None),
     };
@@ -48,7 +46,7 @@ struct Clock {
     balance: i64,
     cap: i64,
     at: i64,
-    period: i64,
+    period: Option<i64>,
 }
 
 impl Clock {
@@ -57,68 +55,62 @@ impl Clock {
     }
 
     fn settle(self, now: i64) -> Self {
-        if !self.regenerating() {
-            return self;
-        }
-        let ticks = now.saturating_sub(self.at).max(0).div_euclid(self.period);
+        let Some(period) = self.period.filter(|_| self.regenerating()) else { return self };
+        let ticks = now.saturating_sub(self.at).max(0).div_euclid(period);
         let balance = self.balance.saturating_add(ticks).min(self.cap);
-        let elapsed = balance.saturating_sub(self.balance).saturating_mul(self.period);
+        let elapsed = balance.saturating_sub(self.balance).saturating_mul(period);
         Self { balance, at: self.at.saturating_add(elapsed), ..self }
     }
 
-    fn convert(self, now: i64, next: i64, known: bool) -> Self {
-        if self.period == next {
+    fn convert(self, now: i64, next: i64) -> Self {
+        if self.period == Some(next) {
             return self.settle(now);
         }
-        let previous = if known { self.settle(now) } else { self };
+        let previous = self.settle(now);
         let at = if previous.at > now {
             // 时钟回拨不重复计算恢复时间。
             previous.at
-        } else if !known || !previous.regenerating() {
-            now
-        } else {
-            // 按比例保留不足一点的进度，向下取整避免切换时多发理智。
-            let elapsed = now.saturating_sub(previous.at).clamp(0, previous.period - 1);
-            let carried = (i128::from(elapsed) * i128::from(next) / i128::from(previous.period)) as i64;
+        } else if let Some(period) = previous.period.filter(|_| previous.regenerating()) {
+            // 只用实际记下的旧周期换算不足一点的进度。
+            let elapsed = now.saturating_sub(previous.at).clamp(0, period - 1);
+            let carried = (i128::from(elapsed) * i128::from(next) / i128::from(period)) as i64;
             now.saturating_sub(carried)
+        } else {
+            // 无历史周期不能用当前版本回填旧时间。
+            now
         };
-        Self { at, period: next, ..previous }
+        Self { at, period: Some(next), ..previous }
     }
 }
 
 struct Reading {
     raw: Clock,
     effective: Clock,
-    save_period: bool,
+    content_period: Option<i64>,
 }
 
 impl Reading {
     fn read(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Self {
-        let configured_period = package.and_then(configured_period);
-        let recorded_period = ext_get_i64(state, PERIOD).filter(|&x| x > 0);
-        let period = recorded_period.unwrap_or(LEGACY_SECONDS);
-        let next = configured_period.unwrap_or(period);
-        // 完整 JSON 导入会丢弃 dnExt，只有已记录的周期或本地引导完成记录能证明用过旧周期。
-        let known = recorded_period.is_some()
-            || (next != period && ext_get_i64(state, ONBOARDING_PHASE) == Some(ONBOARDING_STARTED));
+        let content_period = package.and_then(configured_period);
         let raw = Clock {
             balance: state.get_i64_or_zero(AP),
             cap: state.get_i64_or_zero(MAX),
             at: state.get_i64_or_zero(AT),
-            period,
+            period: ext_get_i64(state, PERIOD).filter(|&x| x > 0),
         };
         Self {
             raw,
-            effective: raw.convert(now, next, known),
-            save_period: configured_period.is_some() && configured_period != recorded_period,
+            effective: content_period.map_or(raw, |period| raw.convert(now, period)),
+            content_period,
         }
     }
 
     fn write(&self, state: &mut PlayerState) -> RuleResult {
         let clock = self.effective;
         let balance_changed = clock.balance != self.raw.balance;
-        let time_changed = clock.at != self.raw.at;
-        if !balance_changed && !time_changed && !self.save_period {
+        let time_changed = self.content_period.is_some() && clock.at != self.raw.at;
+        let period_changed = self.content_period.filter(|&seconds| Some(seconds) != self.raw.period);
+        if !balance_changed && !time_changed && period_changed.is_none() {
             return Ok(());
         }
         state.try_update(|candidate| {
@@ -128,8 +120,8 @@ impl Reading {
             if time_changed {
                 candidate.set_i64(AT, clock.at)?;
             }
-            if self.save_period {
-                ext_set_i64(candidate, PERIOD, clock.period)?;
+            if let Some(seconds) = period_changed {
+                ext_set_i64(candidate, PERIOD, seconds)?;
             }
             Ok(())
         })
@@ -142,6 +134,7 @@ pub fn current_ap(state: &mut PlayerState, package: Option<&Package>, now: i64) 
 
 pub fn refresh_ap_clock(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
     let mut reading = Reading::read(state, package, now);
+    if reading.content_period.is_none() { return Ok(()) }
     let clock = &mut reading.effective;
     if clock.at <= 0 && clock.cap > 0 && now > 0 {
         clock.at = now;
@@ -201,32 +194,32 @@ mod tests {
     use super::*;
 
     fn clock(balance: i64, at: i64, period: i64) -> Clock {
-        Clock { balance, cap: 20, at, period }
+        Clock { balance, cap: 20, at, period: Some(period) }
     }
 
     #[test]
     fn rate_cutover_settles_old_ticks_then_scales_partial_progress() {
         let old = clock(4, 1000, 360);
-        let fast = old.convert(1540, 120, true);
+        let fast = old.convert(1540, 120);
         assert_eq!(fast, clock(5, 1480, 120));
         assert_eq!(fast.settle(1599).balance, 5);
         assert_eq!(fast.settle(1600).balance, 6);
-        let slow = fast.convert(1660, 360, true);
+        let slow = fast.convert(1660, 360);
         assert_eq!(slow, clock(6, 1480, 360));
         assert_eq!(slow.settle(1840).balance, 7);
     }
 
     #[test]
     fn untracked_import_cannot_backfill_at_a_new_rate() {
-        assert_eq!(clock(4, 1000, 360).convert(1540, 120, false), clock(4, 1540, 120));
-        assert_eq!(clock(4, 1800, 360).convert(1540, 120, false), clock(4, 1800, 120));
-        assert_eq!(clock(4, 0, 360).convert(1540, 120, true), clock(4, 1540, 120));
+        assert_eq!(Clock { period: None, ..clock(4, 1000, 360) }.convert(1540, 120), clock(4, 1540, 120));
+        assert_eq!(Clock { period: None, ..clock(4, 1800, 360) }.convert(1540, 120), clock(4, 1800, 120));
+        assert_eq!(clock(4, 0, 360).convert(1540, 120), clock(4, 1540, 120));
     }
 
     #[test]
     fn cutover_does_not_bank_time_at_or_above_cap() {
-        assert_eq!(clock(19, 1000, 360).convert(3000, 120, true), clock(20, 3000, 120));
-        assert_eq!(clock(25, 1000, 360).convert(3000, 120, true), clock(25, 3000, 120));
+        assert_eq!(clock(19, 1000, 360).convert(3000, 120), clock(20, 3000, 120));
+        assert_eq!(clock(25, 1000, 360).convert(3000, 120), clock(25, 3000, 120));
         assert_eq!(seconds_from_minutes(6), Some(360));
         assert_eq!(seconds_from_minutes(0), None);
         assert_eq!(seconds_from_minutes(i64::MAX), None);
@@ -269,14 +262,9 @@ mod tests {
         }
     }
 
-    fn player(local: bool) -> PlayerState {
-        let mut state = PlayerState::from_save_str(
-            r#"{"status":{"ap":4,"maxAp":20,"lastApAddTime":1000}}"#,
-        ).expect("synthetic player");
-        if local {
-            ext_set_i64(&mut state, ONBOARDING_PHASE, ONBOARDING_STARTED).unwrap();
-        }
-        state
+    fn player() -> PlayerState {
+        PlayerState::from_save_str(r#"{"status":{"ap":4,"maxAp":20,"lastApAddTime":1000}}"#)
+            .expect("synthetic player")
     }
 
     #[test]
@@ -285,7 +273,8 @@ mod tests {
         let (_new, fast) = PackageFixture::new(2);
         assert_eq!(configured_period(&legacy), Some(360));
         assert_eq!(configured_period(&fast), Some(120));
-        let mut state = player(true);
+        let mut state = player();
+        refresh_ap_clock(&mut state, Some(&legacy), 1000).unwrap();
         let initial = state.storage_bytes();
         assert_eq!(current_ap(&mut state, Some(&fast), 1540), 5);
         assert!(!debit_ap(&mut state, Some(&fast), 1540, 6).unwrap());
@@ -294,7 +283,8 @@ mod tests {
         assert_eq!(state.get_i64(AT), Some(1480));
         assert_eq!(ext_get_i64(&mut state, PERIOD), Some(120));
         let mut state = PlayerState::from_save_json(&state.storage_bytes()).unwrap();
-        assert_eq!(current_ap(&mut state, None, 1600), 6);
+        assert_eq!(current_ap(&mut state, None, 1600), 5);
+        assert_eq!(current_ap(&mut state, Some(&fast), 1600), 6);
         assert!(debit_ap(&mut state, Some(&fast), 1600, 2).unwrap());
         refund_ap(&mut state, Some(&fast), 1600, 1).unwrap();
         assert_eq!(current_ap(&mut state, Some(&fast), 1600), 5);
@@ -308,14 +298,14 @@ mod tests {
     #[test]
     fn imported_state_starts_at_cutover_and_rewards_can_exceed_cap_without_banking_time() {
         let (_hold, fast) = PackageFixture::new(2);
-        let mut state = player(false);
+        let mut state = player();
         assert_eq!(current_ap(&mut state, Some(&fast), 1540), 4);
         refresh_ap_clock(&mut state, Some(&fast), 1540).unwrap();
         assert_eq!(state.get_i64(AT), Some(1540));
         assert_eq!(current_ap(&mut state, Some(&fast), 1660), 5);
         assert_eq!(grant_ap(&mut state, Some(&fast), 1660, 20).unwrap(), 25);
         refund_ap(&mut state, Some(&fast), 1720, 1).unwrap();
-        assert_eq!(current_ap(&mut state, None, 1780), 26);
+        assert_eq!(current_ap(&mut state, Some(&fast), 1780), 26);
         assert!(debit_ap(&mut state, Some(&fast), 1780, 7).unwrap());
         assert_eq!(current_ap(&mut state, Some(&fast), 1899), 19);
         assert_eq!(current_ap(&mut state, Some(&fast), 1900), 20);
@@ -325,12 +315,12 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_rate_distinguishes_content_legacy_and_no_package() {
+    fn diagnostic_distinguishes_content_invalid_and_no_package() {
         let (_valid, fast) = PackageFixture::new(2);
         let (_unavailable, unavailable) = PackageFixture::new(0);
         let rules = [
             (Some(&fast), "content", Some(120)),
-            (Some(&unavailable), "legacyFallback", Some(360)),
+            (Some(&unavailable), "unavailable", None),
             (None, "missing", None),
         ];
         for (package, source, seconds) in rules {
@@ -340,6 +330,17 @@ mod tests {
             assert_eq!(summary["scope"], "unrecordedPlayerDefault");
             assert!(summary["playerSecondsPerPoint"].is_null());
         }
+        let mut state = player();
+        refresh_ap_clock(&mut state, Some(&fast), 1000).unwrap();
+        let before = state.storage_bytes();
+        for package in [Some(&unavailable), None] {
+            refresh_ap_clock(&mut state, package, 1540).unwrap();
+            assert_eq!(current_ap(&mut state, package, 1540), 4);
+            assert_eq!(state.storage_bytes(), before);
+        }
+        assert_eq!(grant_ap(&mut state, Some(&unavailable), 1540, 3).unwrap(), 7);
+        assert_eq!(state.get_i64(AT), Some(1000));
+        assert_eq!(ext_get_i64(&mut state, PERIOD), Some(120));
     }
 
     #[test]

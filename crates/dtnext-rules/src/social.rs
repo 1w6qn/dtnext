@@ -5,23 +5,16 @@ use dtnext_data::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Default)]
 pub struct FriendRules {
-    daily_add_uids: usize,
+    daily_add_uids: Option<usize>,
     same_friend_cooldown_secs: Option<i64>,
     pub max_star_friends: Option<usize>,
 }
 
-fn clientless_rules() -> FriendRules {
-    static RULES: std::sync::OnceLock<FriendRules> = std::sync::OnceLock::new();
-    *RULES.get_or_init(|| dtnext_json::from_slice(include_bytes!("../../../data/rule-data/social-no-package.json"))
-        .expect("bundled clientless friend rules"))
-}
-
 pub fn friend_rules(package: Option<&Package>) -> FriendRules {
     use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-    let Some(package) = package else { return clientless_rules() };
+    let Some(package) = package else { return FriendRules::default() };
     let root = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS);
     let class = package.schema.class(GAME_DATA_CLASS);
     let nonnegative = |name: &str| {
@@ -32,7 +25,7 @@ pub fn friend_rules(package: Option<&Package>) -> FriendRules {
         root.i64(name).filter(|n| *n >= 0)
     };
     FriendRules {
-        daily_add_uids: friend_add_uid_limit(Some(package)),
+        daily_add_uids: nonnegative("FriendAddUidLimit").and_then(|n| usize::try_from(n).ok()),
         same_friend_cooldown_secs: nonnegative("RequestSameFriendCd"),
         max_star_friends: nonnegative("MaxStarFriendNum").and_then(|n| usize::try_from(n).ok()),
     }
@@ -93,23 +86,6 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         }));
     }
     catalog
-}
-
-pub fn friend_add_uid_limit(package: Option<&Package>) -> usize {
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-    const FIELD: &str = "FriendAddUidLimit";
-    let Some(package) = package else { return clientless_rules().daily_add_uids; };
-    let Some(field) = package.schema.class(GAME_DATA_CLASS).and_then(|class| class.field(FIELD)) else {
-        return clientless_rules().daily_add_uids;
-    };
-    if !matches!(field.kind, Kind::Int(_)) {
-        return 0;
-    }
-    // 槽位省略与显式 0 都不放行新的申请对象；缺根记录/非法值同样关闭。
-    package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-        .and_then(|record| record.i64(FIELD))
-        .and_then(|value| usize::try_from(value).ok())
-        .unwrap_or(0)
 }
 
 pub use crate::reset::latest_game_day_start as daily_start;
@@ -317,7 +293,8 @@ impl SocialState {
                 left_secs: cooldown.saturating_sub(elapsed),
             });
         }
-        if self.today_added_uids(from, now) >= rules.daily_add_uids && last < daily_start(now) {
+        let limit = rules.daily_add_uids.ok_or(SocialReject::MissingRule)?;
+        if self.today_added_uids(from, now) >= limit && last < daily_start(now) {
             return Err(SocialReject::DailyAddLimit);
         }
         Ok(())
@@ -496,20 +473,27 @@ mod friend_request_tests {
     }
 
     #[test]
-    fn friend_request_limit_uses_content_and_fails_closed_on_invalid_new_field() {
-        assert_eq!(friend_add_uid_limit(None), 100);
+    fn friend_request_limit_uses_content_and_fails_closed_on_invalid_field() {
+        let now = daily_start(1_800_000_000) + 1;
+        let mut graph = SocialState::default();
+        assert_eq!(graph.send_request("from", "to", now, friend_rules(None)), Err(SocialReject::MissingRule));
         for (kind, val, valid_root, expected) in [
-            (None, None, true, 100),
-            (Some("int"), Some(2), true, 2),
-            (Some("int"), Some(0), true, 0),
-            (Some("int"), None, true, 0),
-            (Some("int"), Some(-1), true, 0),
-            (Some("bool"), Some(1), true, 0),
-            (Some("int"), Some(2), false, 0),
+            (None, None, true, None),
+            (Some("int"), Some(2), true, Some(2)),
+            (Some("int"), Some(0), true, Some(0)),
+            (Some("int"), None, true, Some(0)),
+            (Some("int"), Some(-1), true, None),
+            (Some("bool"), Some(1), true, None),
+            (Some("int"), Some(2), false, None),
         ] {
             let (_scratch, package) = limit_fixture(kind, val, valid_root);
-            assert_eq!(friend_add_uid_limit(Some(&package)), expected, "{kind:?} {val:?}");
+            let rules = friend_rules(Some(&package));
+            assert_eq!(rules.daily_add_uids, expected, "{kind:?} {val:?}");
+            if expected.is_none() {
+                assert_eq!(graph.send_request("from", "to", now, rules), Err(SocialReject::MissingRule));
+            }
         }
+        assert!(graph.players.is_empty());
     }
 
     #[test]
@@ -520,11 +504,11 @@ mod friend_request_tests {
         let mut state = SocialState::default();
         let (_scratch, package) = limit_fixture(Some("int"), Some(2), true);
         let rules = friend_rules(Some(&package));
-        assert_eq!(rules.daily_add_uids, 2);
+        assert_eq!(rules.daily_add_uids, Some(2));
         assert_eq!(rules.max_star_friends, Some(2));
         assert_eq!(rules.same_friend_cooldown_secs, Some(180));
         let cooldown = rules.same_friend_cooldown_secs.unwrap();
-        assert_eq!(state.check_send_request(from, first, now, FriendRules { daily_add_uids: 0, ..rules }), Err(SocialReject::DailyAddLimit));
+        assert_eq!(state.check_send_request(from, first, now, FriendRules { daily_add_uids: Some(0), ..rules }), Err(SocialReject::DailyAddLimit));
         assert!(state.send_request(from, first, now, rules).is_ok());
         assert!(state.send_request(from, second, now, rules).is_ok());
         assert_eq!(state.today_added_uids(from, now), 2);
@@ -558,7 +542,7 @@ mod friend_request_tests {
             let path = std::env::var_os(env).unwrap_or_else(|| panic!("set {env} to the required package"));
             let package = Package::open_tables(path, &["gamedata_const", "building_data"]).unwrap();
             let rules = friend_rules(Some(&package));
-            assert_eq!((rules.daily_add_uids, rules.max_star_friends, rules.same_friend_cooldown_secs), (100, Some(5), Some(14_400)));
+            assert_eq!((rules.daily_add_uids, rules.max_star_friends, rules.same_friend_cooldown_secs), (Some(100), Some(5), Some(14_400)));
             let root = package.root_record("gamedata_const", "clz_Torappu_GameDataConsts").unwrap();
             let class = package.schema.class("clz_Torappu_GameDataConsts").unwrap();
             assert_eq!(class.field("FriendAddUidLimit").unwrap().slot, expected_slot);

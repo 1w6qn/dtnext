@@ -463,7 +463,7 @@ pub fn sync_normal_gacha(
     let mut changed = false;
     if let Some(package) = package {
         let rules = slot_rules::rules(package);
-        let unlocked: Vec<_> = rules.slots.iter().enumerate()
+        let unlocked: Vec<_> = rules.as_ref().iter().flatten().enumerate()
             .filter_map(|(index, gate)| {
                 let id = i64::try_from(index).ok()?;
                 (matches!(read_slot_i64(state, id, "state"), None | Some(0))
@@ -543,7 +543,8 @@ pub fn buy_recruit_slot(
         }
     }
     let rules = slot_rules::rules(package);
-    let gate = usize::try_from(slot_id).ok().and_then(|index| rules.slots.get(index))
+    let slots = rules.as_ref().as_ref().or_internal("内容包缺少可确认的公开招募槽位解锁条件")?;
+    let gate = usize::try_from(slot_id).ok().and_then(|index| slots.get(index))
         .ok_or_else(|| RuleError::bad_request(format!("未知招募位: {slot_id}")))?;
     check_recruit_slot_unlock(state, package, gate, slot_id)?;
     let existing = state
@@ -596,7 +597,7 @@ fn check_recruit_slot_unlock(
 
 fn check_slot_state(state: &mut PlayerState, slot_id: i64, allowed: &[i64]) -> RuleResult {
     // Existing slots remain operable even when the resource version changes.
-    // Only adding an empty slot requires a current verified policy.
+    // 新槽位的条件由当前内容包提供。
     if slot_id < 0 || !slot_exists(state, slot_id) {
         return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
     }
