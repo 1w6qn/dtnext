@@ -3,7 +3,6 @@ use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_2";
 const KNIGHT: &str = "rogue_2_relic_grace_83";
-const KNIGHT_LOST: &str = "rogue_2_relic_grace_84";
 const RESEARCH: &str = "rogue_2_relic_curse_7";
 const HEART: &str = "rogue_2_relic_curse_8";
 const MEMORY: &str = "rogue_2_relic_curse_9";
@@ -25,11 +24,16 @@ const SONG_SCENE: &str = "scene_ro2_bossb3_enter";
 const RITUAL_SCENE: &str = "scene_ro2_bossc2_enter";
 const TRANSFORM_SCENE: &str = "scene_ro2_bossc3_enter";
 
-pub(in crate::rlv2) fn quest_relic(id: &str) -> bool {
+fn defeated_knight_relic<'a>(detail: &Record<'a>) -> Option<&'a str> {
+    let id = detail.table("GameConst")?.nonempty_str("TrapRewardRelicId")?;
+    detail.dict_record("Relics", id)?;
+    Some(id)
+}
+
+pub(in crate::rlv2) fn quest_relic(detail: &Record<'_>, id: &str) -> bool {
     matches!(
         id,
         KNIGHT
-            | KNIGHT_LOST
             | RESEARCH
             | HEART
             | MEMORY
@@ -37,7 +41,7 @@ pub(in crate::rlv2) fn quest_relic(id: &str) -> bool {
             | "rogue_2_relic_grace_85"
             | "rogue_2_relic_grace_86"
             | "rogue_2_relic_grace_87"
-    ) || RESOLVE.contains(&id)
+    ) || RESOLVE.contains(&id) || defeated_knight_relic(detail) == Some(id)
 }
 
 pub(in crate::rlv2) fn story_scene(id: &str) -> bool {
@@ -120,8 +124,9 @@ pub(in crate::rlv2) fn choice_cost(
     true
 }
 
-fn knight_active(current: &Value) -> bool {
-    has_relic(current, KNIGHT) && !has_relic(current, KNIGHT_LOST)
+fn knight_active(detail: &Record<'_>, current: &Value) -> bool {
+    has_relic(current, KNIGHT)
+        && !defeated_knight_relic(detail).is_some_and(|id| has_relic(current, id))
 }
 
 fn deeper_ending(current: &Value) -> Option<&'static str> {
@@ -185,7 +190,7 @@ pub(in crate::rlv2) fn prepare_floor(
         4 if has_relic(current, MEMORY) => {
             vec![(RITUAL_SCENE, 3), (TRANSFORM_SCENE, 2)]
         }
-        4 if knight_active(current) => vec![(HAS_KNIGHT_SCENE, 2)],
+        4 if knight_active(detail, current) => vec![(HAS_KNIGHT_SCENE, 2)],
         5 if has_relic(current, MEMORY) && deeper_ending(current).is_none() => {
             vec![(TRANSFORM_SCENE, 2)]
         }
@@ -216,7 +221,7 @@ pub(in crate::rlv2) fn prepare_floor(
             json!(scene),
         )?;
     }
-    if let Some(stage) = boss_stage(current, zone) {
+    if let Some(stage) = boss_stage(detail, current, zone) {
         RuleError::internal_if(detail.dict_record("Stages", stage).is_none(), "水月与深蓝之树结局关卡缺失")?;
         for node in nodes
             .values_mut()
@@ -230,6 +235,7 @@ pub(in crate::rlv2) fn prepare_floor(
 
 pub(in crate::rlv2) fn take_scene(
     state: &mut PlayerState,
+    detail: &Record<'_>,
     current: &Value,
     zone: &str,
     node: &str,
@@ -239,7 +245,7 @@ pub(in crate::rlv2) fn take_scene(
     crate::ext::ext_remove(state, &path)?;
     let scene = some_or!(scene.as_str(), return Ok(None));
     let eligible = match scene {
-        HAS_KNIGHT_SCENE => knight_active(current),
+        HAS_KNIGHT_SCENE => knight_active(detail, current),
         HEART_SCENE => {
             super::super::rogue_2_combat::light(current) >= 20 && has_relic(current, RESEARCH)
         }
@@ -253,9 +259,9 @@ pub(in crate::rlv2) fn take_scene(
     Ok(eligible.then(|| scene.to_owned()))
 }
 
-pub(in crate::rlv2) fn boss_stage(current: &Value, zone: i64) -> Option<&'static str> {
+pub(in crate::rlv2) fn boss_stage(detail: &Record<'_>, current: &Value, zone: i64) -> Option<&'static str> {
     match zone {
-        5 => Some(if knight_active(current) {
+        5 => Some(if knight_active(detail, current) {
             "ro2_b_5"
         } else {
             "ro2_b_4"
@@ -269,8 +275,8 @@ pub(in crate::rlv2) fn boss_stage(current: &Value, zone: i64) -> Option<&'static
     }
 }
 
-pub(crate) fn stage_ending(current: &Value, zone: i64, stage: &str) -> Option<&'static str> {
-    if boss_stage(current, zone) != Some(stage) || (zone == 5 && deeper_ending(current).is_some()) {
+pub(crate) fn stage_ending(detail: &Record<'_>, current: &Value, zone: i64, stage: &str) -> Option<&'static str> {
+    if boss_stage(detail, current, zone) != Some(stage) || (zone == 5 && deeper_ending(current).is_some()) {
         return None;
     }
     match stage {
@@ -282,8 +288,8 @@ pub(crate) fn stage_ending(current: &Value, zone: i64, stage: &str) -> Option<&'
     }
 }
 
-fn preview_ending(current: &Value, player: &mut Value) -> Option<Value> {
-    let ending = deeper_ending(current).unwrap_or(ENDINGS[usize::from(knight_active(current))]);
+fn preview_ending(detail: &Record<'_>, current: &Value, player: &mut Value) -> Option<Value> {
+    let ending = deeper_ending(current).unwrap_or(ENDINGS[usize::from(knight_active(detail, current))]);
     if player["toEnding"].as_str() == Some(ending) {
         return None;
     }
@@ -292,27 +298,26 @@ fn preview_ending(current: &Value, player: &mut Value) -> Option<Value> {
     Some(push::change_ending())
 }
 
-pub(in crate::rlv2) fn relic_ending_preview(current: &Value, player: &mut Value, id: &str) -> Vec<Value> {
-    if matches!(id, KNIGHT | KNIGHT_LOST | HEART) || RESOLVE.contains(&id) {
-        preview_ending(current, player).into_iter().collect()
+pub(in crate::rlv2) fn relic_ending_preview(
+    detail: &Record<'_>, current: &Value, player: &mut Value, id: &str,
+) -> Vec<Value> {
+    if matches!(id, KNIGHT | HEART) || RESOLVE.contains(&id) || defeated_knight_relic(detail) == Some(id) {
+        preview_ending(detail, current, player).into_iter().collect()
     } else {
         Vec::new()
     }
 }
 
 pub(in crate::rlv2) fn knight_lost(pkg: &Package, report: &Value) -> bool {
-    let Some(name) = pkg.rogue_detail(THEME).and_then(|detail| detail.dict_record("Items", KNIGHT))
-        .and_then(|item| item.nonempty_str("Usage"))
-        .and_then(|usage| usage.split_once("获得后【")?.1.split_once("】出现在战场").map(|(name, _)| name))
+    let Some(trap) = pkg.rogue_detail(THEME).and_then(|detail| detail.table("GameConst"))
+        .and_then(|constants| constants.nonempty_str("SpecialTrapId"))
     else { return false; };
     report["battleData"]["stats"]["charStats"].array_items()
         .any(|row| {
             let key = &row["Key"];
             (key["counterType"].as_str() == Some("DEAD") || key["counterType"].as_i64() == Some(1))
                 && row["Value"].as_i64().is_some_and(|count| count > 0)
-                && key["charId"].as_str()
-                    .and_then(|id| pkg.record("character_table", "Characters", id))
-                    .and_then(|unit| unit.nonempty_str("Name")) == Some(name)
+                && key["charId"].as_str() == Some(trap)
         })
 }
 
@@ -325,12 +330,17 @@ pub(in crate::rlv2) fn after_battle(
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
-    if !(3..=4).contains(&zone) || !outcome.rogue_2().is_some_and(|f| f.knight_lost) || !knight_active(&current) {
+    if !(3..=4).contains(&zone) || !outcome.rogue_2().is_some_and(|f| f.knight_lost) {
         return Ok(Vec::new());
     }
-    gain_exploration_relic(state, pkg, &mut current, THEME, KNIGHT_LOST, now)?;
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(Vec::new()); };
+    let Some(reward) = defeated_knight_relic(&detail) else { return Ok(Vec::new()); };
+    if !knight_active(&detail, &current) {
+        return Ok(Vec::new());
+    }
+    gain_exploration_relic(state, pkg, &mut current, THEME, reward, now)?;
     state.save_part("inventory", &current["inventory"])?;
-    Ok(preview_ending(&current, player).into_iter().collect())
+    Ok(preview_ending(&detail, &current, player).into_iter().collect())
 }
 
 const RUBBLE_LEFT: u8 = 1;

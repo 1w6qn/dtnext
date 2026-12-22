@@ -116,7 +116,7 @@ fn generate(f: &mut MapDraft<'_>) -> RuleResult<Option<GeneratedFloor>> {
 }
 
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
-    rogue_2_story::take_scene(v.state, v.current, &v.landing.zone_key, &v.landing.index)
+    rogue_2_story::take_scene(v.state, v.detail, v.current, &v.landing.zone_key, &v.landing.index)
 }
 fn before_queue(v: &mut NodeVisit<'_, '_, '_>, event: &Value) -> RuleResult {
     rogue_2_archive::node(v.state, v.landing.kind, &event["content"]["scene"])

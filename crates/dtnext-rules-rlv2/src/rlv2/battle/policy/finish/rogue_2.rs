@@ -1,12 +1,15 @@
+use crate::rlv2::content::RogueTables;
 use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
 use super::*;
 use crate::rlv2::{battle::experience, buffs::{EffectQuery, Phase, Stack}, rogue_2::{archive, combat, commission, difficulty, modes, progress, story}};
 
 pub(in crate::rlv2::battle) struct Rogue2;
 impl FinishRules for Rogue2 {
-    fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
-        let ending = state.get(&["rlv2", "current"])
-            .and_then(|current| story::stage_ending(&current, b.zone, b.stage)).map(str::to_owned);
+    fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        let ending = pkg.rogue_detail(story::THEME).and_then(|detail| {
+            let current = state.get(&["rlv2", "current"])?;
+            story::stage_ending(&detail, &current, b.zone, b.stage)
+        }).map(str::to_owned);
         Ok(Verdict { final_battle: ending.is_some(), ending, ..Verdict::default() })
     }
     fn early_damage(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution) -> RuleResult {

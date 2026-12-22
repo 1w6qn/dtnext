@@ -26,9 +26,10 @@ impl SettlementHooks for Rogue2 {
     fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, _mode: &str) -> RuleResult<SampleMultiplier> {
         Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, outer), true))
     }
-    fn verified_ending(&self, state: &mut PlayerState, _pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
+    fn verified_ending(&self, state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
+        let detail = pkg.rogue_detail(story::THEME).or_internal("水月与深蓝之树主题缺失")?;
         let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-        let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(current, zone, stage))
+        let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(&detail, current, zone, stage))
             .or_internal("水月与深蓝之树胜利结算没有结局关卡")?;
         Ok(Some(ending.to_owned()))
     }

@@ -258,7 +258,7 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                 ty == 9
                     && rarity >= 2
                     && !key.contains("_boss_")
-                    && !style.excludes_relic(key)
+                    && !style.excludes_relic(detail, key)
                     && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
                     && !(matches!(theme, "rogue_4" | "rogue_5" | "rogue_6")
                         && key

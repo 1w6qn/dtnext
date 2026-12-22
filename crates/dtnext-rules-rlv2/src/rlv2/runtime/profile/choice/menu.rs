@@ -104,10 +104,10 @@ impl SceneStyle {
         }
     }
 
-    pub(in crate::rlv2) fn excludes_relic(self, key: &str) -> bool {
+    pub(in crate::rlv2) fn excludes_relic(self, detail: &Record<'_>, key: &str) -> bool {
         match self {
             Self::Rogue1 => engine::rogue_1_endings::route_item(key),
-            Self::Commission => engine::rogue_2_story::quest_relic(key),
+            Self::Commission => engine::rogue_2_story::quest_relic(detail, key),
             Self::CoinRest => matches!(key, engine::rogue_5_mechanics::WHISTLE | engine::rogue_5_mechanics::TOWER | "rogue_5_relic_farmer_2"),
             _ => false,
         }

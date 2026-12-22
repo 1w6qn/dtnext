@@ -111,7 +111,7 @@ fn start_battle_for_landing(
     let node_index = landing.index.as_str();
     let (node_type, public_type, stage_zone) = (landing.kind, landing.public_kind, landing.stage_zone);
     let detail = common::theme_detail(pkg, theme)?;
-    let story_stage = hooks.stage_override(&current, zone, node_type)?;
+    let story_stage = hooks.stage_override(&detail, &current, zone, node_type)?;
     let stage_id = match story_stage.or_else(|| landing.public_stage.clone()).or_else(|| landing.truth_stage.clone()) {
         Some(stage) => stage,
         None => {

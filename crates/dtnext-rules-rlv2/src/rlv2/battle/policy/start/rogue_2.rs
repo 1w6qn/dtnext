@@ -17,9 +17,9 @@ impl StartRules for Rogue2 {
         modes::record_squad(state, squad)?;
         progress::record_squad(state, squad)
     }
-    fn stage_override(&self, current: &Value, zone: i64, kind: i64) -> RuleResult<Option<String>> {
+    fn stage_override(&self, detail: &Record<'_>, current: &Value, zone: i64, kind: i64) -> RuleResult<Option<String>> {
         if kind == 4 && (5..=6).contains(&zone) {
-            Ok(Some(story::boss_stage(current, zone).or_bad_request("尚未解锁该层结局关卡")?.to_owned()))
+            Ok(Some(story::boss_stage(detail, current, zone).or_bad_request("尚未解锁该层结局关卡")?.to_owned()))
         } else { Ok(None) }
     }
     fn spent_route_item(&self, pkg: &Package, detail: &Record<'_>, current: &Value, player: &mut Value) {

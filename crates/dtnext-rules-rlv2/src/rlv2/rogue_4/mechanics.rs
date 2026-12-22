@@ -788,7 +788,14 @@ fn alchemy_inner(
     );
     let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng, stable_seed)?;
     consume(&mut current, [first.as_str(), second.as_str()]);
-    let extra = buff_amount(pkg, &current, "alchemy_extra_reward", "count");
+    let extra = pkg.rogue_detail(THEME)
+        .and_then(|detail| super::super::economy::NativeResource::Gold.id(&detail))
+        .map_or(0, |gold| {
+            buffs(pkg, &current)
+                .filter(|buff| buff.key == "alchemy_extra_reward" && buff.label_value("id") == Some(gold))
+                .filter_map(|buff| buff.num("count").map(|count| count as i64))
+                .sum()
+        });
     add_property_i64(&mut current["player"], "gold", extra);
     run_counter_add(state, &["sarkaz", "alchemy"], 1);
     run_counter_add(state, &["sarkaz", "goldGained"], extra);

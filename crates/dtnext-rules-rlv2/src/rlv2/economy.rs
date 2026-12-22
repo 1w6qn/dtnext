@@ -536,7 +536,7 @@ fn grant_reward_item(
                             _ => {}
                         }
                     }
-                    pushes.extend(super::rogue_2_story::relic_ending_preview(current, player, id));
+                    pushes.extend(super::rogue_2_story::relic_ending_preview(detail, current, player, id));
                 }
                 if theme == "rogue_3" && count > 0 {
                     for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
