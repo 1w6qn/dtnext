@@ -10,6 +10,8 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::rule_data;
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Current {
@@ -40,6 +42,7 @@ pub struct Release {
     pub root: PathBuf,
     pub manifest: Manifest,
     pub configs: BTreeMap<String, Vec<u8>>,
+    pub rule_data: Option<rule_data::Summary>,
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -63,6 +66,7 @@ pub fn validate_key(key: &str) -> Result<()> {
     match key.split_once('/') {
         Some(("shop" | "gacha" | "crisis" | "crisisV2" | "depot", file))
             if !file.contains('/') && file.ends_with(".json") => Ok(()),
+        Some(("rule-data", file)) if rule_data::file_stem(file).is_some() => Ok(()),
         _ => bail!("unsupported resource config key: {key}"),
     }
 }
@@ -359,6 +363,10 @@ impl OpenedRelease {
         validate_release_id(id)?;
         open_release_dir(root.join("releases").join(id), id)
     }
+
+    pub fn verify_dir(dir: PathBuf, id: &str) -> Result<Self> {
+        open_release_dir(dir, id)
+    }
 }
 
 pub fn load_current_if_present(root: &Path) -> Result<Option<Release>> {
@@ -504,7 +512,7 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
 fn load_release_dir(
     root: PathBuf, id: &str, manifest: Manifest, tables: Option<&[&str]>,
 ) -> Result<OpenedRelease> {
-    let package = if let Some(package) = &manifest.package {
+    let mut package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
         let table_files = package_manifest.tables.iter().flat_map(|table| {
             let indexes = table.indexes.iter().flatten().map(|index| index.file.as_str());
@@ -527,14 +535,34 @@ fn load_release_dir(
         None
     };
     let mut configs = BTreeMap::new();
+    let mut rule_files = Vec::new();
     for key in &manifest.config_keys {
-        let bytes = fs::read(root.join(format!("configs/{key}")))?;
-        let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
-        validate_config_shape(key, &value).with_context(|| format!("invalid resource config {key}"))?;
-        configs.insert(key.clone(), bytes);
+        let relative = format!("configs/{key}");
+        if let Some(file) = key.strip_prefix(rule_data::PREFIX) {
+            rule_files.push((file, relative));
+        } else {
+            let bytes = fs::read(root.join(relative))?;
+            let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
+            validate_config_shape(key, &value).with_context(|| format!("invalid resource config {key}"))?;
+            configs.insert(key.clone(), bytes);
+        }
+    }
+    let mut rule_data = None;
+    if !rule_files.is_empty() {
+        let package = package.as_mut().context("rule data requires a release with a content package")?;
+        let bundle = rule_data::Bundle::from_artifacts(rule_files.into_iter().map(|(file, relative)| {
+            let bytes = rule_data::read_artifact(&root.join(&relative))
+                .with_context(|| format!("read release rule data {relative}"))?;
+            anyhow::ensure!(sha256(&bytes) == manifest.files[&relative],
+                "resource hash mismatch: {relative}");
+            Ok((file.to_owned(), bytes))
+        }))?;
+        bundle.check_release(&package.content_hash, manifest.client_version.as_deref(), manifest.res_version.as_deref())?;
+        package.install_rule_data(bundle);
+        rule_data = package.rule_data_summary();
     }
     Ok(OpenedRelease {
-        release: Release { id: id.to_owned(), root, manifest, configs },
+        release: Release { id: id.to_owned(), root, manifest, configs, rule_data },
         package,
     })
 }

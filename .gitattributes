@@ -1,0 +1,2 @@
+# Edition manifests hash the raw JSON bytes.
+data/rule-data/editions/**/*.json text eol=lf

@@ -9,7 +9,7 @@ use memmap2::Mmap;
 
 mod custom_content;
 mod projection;
-mod rule_data;
+pub mod rule_data;
 pub mod enums;
 pub mod fbo;
 pub mod index;
@@ -187,9 +187,39 @@ impl Package {
     }
 
     pub fn with_rule_data_dir(mut self, dir: impl AsRef<Path>) -> Result<Self> {
-        self.rule_data = rule_data::load(dir.as_ref())?;
-        self.projections = projection::ProjectionCache::default();
+        ensure!(self.release.is_none(), "rule_data_dir cannot override an immutable resource release");
+        ensure!(self.rule_data.is_empty(), "content package already has rule data");
+        let bundle = rule_data::Bundle::open(dir.as_ref())?;
+        bundle.check_standalone(&self.content_hash)?;
+        ensure!(self.table_content_hash() == self.content_hash,
+            "standalone content tables do not match their declared content_hash");
+        self.install_rule_data(bundle);
         Ok(self)
+    }
+
+    fn table_content_hash(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut tables: Vec<_> = self.tables.iter().collect();
+        tables.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        let mut hasher = Sha256::new();
+        for (name, table) in tables {
+            let (encoding, bytes): (_, &[u8]) = match &table.payload {
+                TablePayload::Fbo(bytes) => ("fbo", bytes),
+                TablePayload::Json(bytes) => ("aes-json", bytes),
+            };
+            let line = format!("{name}:{encoding}:{}\n", resources::sha256(bytes));
+            hasher.update(line.as_bytes());
+        }
+        format!("{:x}", hasher.finalize())
+    }
+
+    fn install_rule_data(&mut self, bundle: rule_data::Bundle) {
+        self.rule_data = bundle.into_entries();
+        self.projections = projection::ProjectionCache::default();
+    }
+
+    pub fn rule_data_summary(&self) -> Option<rule_data::Summary> {
+        rule_data::summary(&self.rule_data)
     }
 
     pub fn rule_data(&self, name: &str) -> Option<&[u8]> {

@@ -81,6 +81,12 @@ enum Cmd {
         game_dir: Option<PathBuf>,
         #[arg(long, requires = "game_dir")]
         installed_client_version: Option<String>,
+        /// 以确切的已核验发行 ID 制作离线规则候选；保留原发行的同版内容。
+        #[arg(long, conflicts_with_all = ["game_dir", "library_root"])]
+        from_release: Option<String>,
+        /// 既有发行所在的资源库；省略时使用配置中的资源库。
+        #[arg(long, requires = "from_release")]
+        source_root: Option<PathBuf>,
     },
     /// 列出每个 .dat 里解出的 TextAsset（名称/大小/类型猜测）
     List {
@@ -121,6 +127,12 @@ enum Cmd {
         /// 校验调用方指定的表和字段探针（JSON v1）。
         #[arg(long)]
         contract: Option<PathBuf>,
+        /// 校验与显式独立内容包配套的规则目录。
+        #[arg(long, requires = "package")]
+        rule_data_dir: Option<PathBuf>,
+        /// 要求指定规则名已随发布或独立包加载，不含 .json 后缀；可重复。
+        #[arg(long)]
+        require_rule_data: Vec<String>,
         #[arg(long)]
         require_table: Vec<String>,
         #[arg(long)]
@@ -168,9 +180,12 @@ fn main_inner() -> Result<()> {
             library_root,
             game_dir,
             installed_client_version,
+            from_release,
+            source_root,
         } => update::prepare(
             &config, expect_res_version.as_deref(), expect_root.as_deref(), library_root.as_deref(),
             game_dir.as_deref().zip(installed_client_version.as_deref()),
+            from_release.as_deref().map(|id| (id, source_root.as_deref())),
         ),
         Cmd::List {
             input,
@@ -186,10 +201,11 @@ fn main_inner() -> Result<()> {
             hot_update,
             output,
         } => package::build(&input, &hot_update, &output),
-        Cmd::Verify { package, resource_root, release, complete, contract, require_table, optional_table,
-            expect_content_hash, expect_fingerprint, json } => package::verify_with(package::VerifyOptions {
+        Cmd::Verify { package, resource_root, release, complete, contract, rule_data_dir,
+            require_rule_data, require_table, optional_table, expect_content_hash, expect_fingerprint, json } => package::verify_with(package::VerifyOptions {
                 package: package.as_deref(), resource_root: resource_root.as_deref(), release: release.as_deref(),
-                complete, contract:contract.as_deref(), require_table:&require_table, optional_table:&optional_table,
+                complete, contract:contract.as_deref(), rule_data_dir:rule_data_dir.as_deref(),
+                require_rule_data:&require_rule_data, require_table:&require_table, optional_table:&optional_table,
                 expect_content_hash:expect_content_hash.as_deref(), expect_fingerprint:expect_fingerprint.as_deref(), json,
             }).map(|_| ()),
         Cmd::Index { package, schemas } => package::index_package(&package, &schemas).map(|_| ()),

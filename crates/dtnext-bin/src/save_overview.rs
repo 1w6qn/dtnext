@@ -398,20 +398,15 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     // Accept a verified release directory to exercise the exact same static
     // economy tables the desktop host uses. Existing package-only previews
     // remain usable but cannot settle tasks that need the actual shop tables.
-    let release = if path.join("release.json").is_file() {
+    let (release, package) = if path.join("release.json").is_file() {
         let root = path.canonicalize()?;
         let id = root.file_name().and_then(|id| id.to_str())
             .context("Invalid preview release identity")?.to_owned();
-        Some(dtnext_data::resources::verify_release_dir(root, &id)?)
+        let opened = dtnext_data::resources::OpenedRelease::verify_dir(root, &id)?;
+        (Some(opened.release), opened.package.context("Preview release has no matching content package")?)
     } else {
-        None
+        (None, Package::open(path)?)
     };
-    let package_path = if let Some(release) = &release {
-        release.package_path().context("Preview release has no matching content package")?
-    } else {
-        path.to_owned()
-    };
-    let package = Package::open(&package_path)?;
     let shop_sources = release.as_ref().map(|release| {
         let mut source = dtnext_rules::ConfigBlobs::new();
         for (key, bytes) in &release.configs {
@@ -442,6 +437,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     );
     overview["templateProgress"] = template_progress(&seed, &package);
     overview["templateProgress"]["verifiedShopConfig"] = json!(shop.is_some());
+    overview["templateProgress"]["ruleData"] = json!(package.rule_data_summary());
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["activityShopStatus"] = json!(seed["tshop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);

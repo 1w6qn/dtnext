@@ -4,6 +4,7 @@ use crate::official::resources as official_resources;
 
 pub(super) fn build(
     update: &Update, expected_res: Option<&str>, installed: Option<&installed::Installed>,
+    archive: Option<resources::Release>,
 ) -> Result<Candidate> {
     // 与发布库同盘，失败时清理本次未发布的半成品。
     let staging = tempfile::Builder::new()
@@ -11,17 +12,23 @@ pub(super) fn build(
         .tempdir_in(&update.root)
         .context("create resource staging directory")?;
     let stage = staging.path();
-    let mut manifest = Manifest {
-        format_version: 1,
-        res_version: None,
-        client_version: None,
-        package: None,
-        config_keys: Vec::new(),
-        files: BTreeMap::new(),
+    let mut manifest = if let Some(source) = archive {
+        stage_archive(update, stage, source, expected_res)?
+    } else {
+        let mut manifest = Manifest {
+            format_version: 1,
+            res_version: None,
+            client_version: None,
+            package: None,
+            config_keys: Vec::new(),
+            files: BTreeMap::new(),
+        };
+        stage_package(update, stage, &mut manifest, expected_res, installed)?;
+        stage_configs(update, stage, &mut manifest)?;
+        manifest
     };
-    stage_package(update, stage, &mut manifest, expected_res, installed)?;
     eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
-    stage_configs(update, stage, &mut manifest)?;
+    stage_rule_data(update, stage, &mut manifest)?;
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
     }
@@ -33,6 +40,51 @@ pub(super) fn build(
     let id = resources::sha256(&bytes);
     fs::write(stage.join("release.json"), bytes)?;
     Ok(Candidate { stage: staging, id })
+}
+
+fn stage_archive(
+    update: &Update, stage: &Path, source: resources::Release, expected_res: Option<&str>,
+) -> Result<Manifest> {
+    let mut manifest = source.manifest;
+    let version = manifest.res_version.as_deref().context("source release has no resource version")?;
+    anyhow::ensure!(expected_res.is_none_or(|expected| expected == version),
+        "source release resource version does not match --expect-res-version");
+    anyhow::ensure!(manifest.client_version == update.config.client_version && manifest.package.is_some(),
+        "source release requires a matching client_version and a content package");
+    let hot_file = "hot_update_list.json";
+    anyhow::ensure!(manifest.files.contains_key(hot_file), "source release has no resource list");
+    let hot: Value = dtnext_json::from_slice(&installed::read_file(&source.root.join(hot_file), MAX_JSON)?)?;
+    anyhow::ensure!(hot["versionId"].as_str() == Some(version),
+        "source release resource list does not match its declared version");
+    // 仅组装新的候选；原发布的配套配置逐文件保留，旧规则只能由本次显式目录整组替换。
+    manifest.config_keys.retain(|key| !key.starts_with(dtnext_data::rule_data::PREFIX));
+    let rule_files = format!("configs/{}", dtnext_data::rule_data::PREFIX);
+    manifest.files.retain(|path, _| !path.starts_with(&rule_files));
+    for name in manifest.files.keys() {
+        let dest = stage.join(name);
+        fs::create_dir_all(dest.parent().context("invalid staged artifact path")?)?;
+        fs::copy(source.root.join(name), &dest)
+            .with_context(|| format!("copy verified source release file {name}"))?;
+    }
+    Ok(manifest)
+}
+
+fn stage_rule_data(update: &Update, stage: &Path, manifest: &mut Manifest) -> Result<()> {
+    let Some(source) = &update.config.rule_data_dir else { return Ok(()) };
+    let path = relative(&update.base, source);
+    let bundle = dtnext_data::rule_data::Bundle::open(&path)?;
+    let package = manifest.package.as_ref().context("rule data requires a content package")?;
+    let base = dtnext_data::manifest::PackageManifest::load(&stage.join(package))?;
+    bundle.check_release(
+        &base.content_hash, manifest.client_version.as_deref(), manifest.res_version.as_deref(),
+    ).with_context(|| format!("bind rule data {}", path.display()))?;
+    let target = stage.join("configs").join(dtnext_data::rule_data::PREFIX);
+    fs::create_dir_all(&target)?;
+    for (file, bytes) in bundle.artifacts() {
+        fs::write(target.join(&file), bytes)?;
+        manifest.config_keys.push(format!("{}{file}", dtnext_data::rule_data::PREFIX));
+    }
+    Ok(())
 }
 
 fn excel_inputs(

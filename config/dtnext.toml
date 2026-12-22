@@ -42,7 +42,8 @@ max_hot_players_per_shard = 1   # 每片保留解析树和同步缓存的玩家�
 # voucher_path = "data/depot/voucher.json"
 # gacha_detail_path = "data/gacha/gacha_detail_table.json"
 # custom_content_path = "config/custom-content.json" # 可选，要求已选定基础内容包
-# rule_data_dir = "config/rule-data" # 可选，覆盖历史玩法 JSON；要求已选定基础内容包
+# rule_data_dir = "config/rule-data" # 仅独立包用；manifest.json 声明 formatVersion、contentHash 和文件 SHA-256，不填 clientVersion/resVersion
+# 选择资源发布时，它的补充规则随发布加载，不接受此路径覆盖。
 
 # 4. 按需玩法数据
 # stage_drop_patterns_path = "data/stage-drops-cn.json" # 国服逐局掉落快照，省略时用估算值

@@ -24,6 +24,8 @@ pub(crate) struct VerifyOptions<'a> {
     pub release: Option<&'a str>,
     pub complete: bool,
     pub contract: Option<&'a Path>,
+    pub rule_data_dir: Option<&'a Path>,
+    pub require_rule_data: &'a [String],
     pub require_table: &'a [String],
     pub optional_table: &'a [String],
     pub expect_content_hash: Option<&'a str>,
@@ -191,7 +193,12 @@ pub(crate) fn verify_with(options: VerifyOptions<'_>) -> Result<BTreeMap<String,
 
 fn locate(options: &VerifyOptions<'_>, report: &mut Report) -> Result<PathBuf> {
     if let Some(path) = options.package {
-        return path.canonicalize().context("内容包目录不存在或不可读");
+        let path = path.canonicalize().context("内容包目录不存在或不可读")?;
+        let summary = options.rule_data_dir.map(|dir| {
+            Package::open(&path)?.with_rule_data_dir(dir).map(|package| package.rule_data_summary())
+        }).transpose()?.flatten();
+        report_rule_data(options, report, summary.as_ref());
+        return Ok(path);
     }
     let root = options
         .resource_root
@@ -204,6 +211,7 @@ fn locate(options: &VerifyOptions<'_>, report: &mut Report) -> Result<PathBuf> {
     };
     let opened = opened?;
     let release = opened.release;
+    report_rule_data(options, report, release.rule_data.as_ref());
     report.data["release"] = json!({"releaseId":release.id,"clientVersion":release.manifest.client_version,
         "resVersion":release.manifest.res_version,"verified":true});
     release
@@ -211,6 +219,22 @@ fn locate(options: &VerifyOptions<'_>, report: &mut Report) -> Result<PathBuf> {
         .context("指定发布不含内容包")?
         .canonicalize()
         .context("定位已核验发布的内容包")
+}
+
+fn report_rule_data(
+    options: &VerifyOptions<'_>,
+    report: &mut Report,
+    summary: Option<&dtnext_data::rule_data::Summary>,
+) {
+    report.data["ruleData"] = json!(summary);
+    for name in options.require_rule_data {
+        if summary.is_none_or(|data| !data.names.contains(name)) {
+            report.issue(
+                "requiredRuleDataMissing", name, "所选内容没有这一规则",
+                "选择已登记且与该版本匹配的规则发布或独立目录", true,
+            );
+        }
+    }
 }
 
 fn inspect(o: &VerifyOptions<'_>, out: &mut Report) -> Result<()> {

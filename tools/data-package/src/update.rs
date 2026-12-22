@@ -36,6 +36,7 @@ struct Config {
     retries: u32,
     /// 可选已存在的包（excel=false 时也可发布该包并为卡池同步提供表）。
     package: Option<PathBuf>,
+    rule_data_dir: Option<PathBuf>,
     official_session: Option<PathBuf>,
     trust: Option<trust::Trust>,
     json: Vec<JsonSource>,
@@ -57,6 +58,7 @@ impl Default for Config {
             timeout_sec: 120,
             retries: 2,
             package: None,
+            rule_data_dir: None,
             official_session: None,
             trust: None,
             json: Vec::new(),
@@ -129,8 +131,15 @@ pub fn inspect_release(root: &Path, id: Option<&str>) -> Result<()> {
     println!("{summary}");
     Ok(())
 }
-pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>, library_root: Option<&Path>, game: Option<(&Path, &str)>) -> Result<()> {
-    update_once(path, Mode::Prepare { expected_res, expected_root, library_root, game })
+pub fn prepare(
+    path: &Path,
+    expected_res: Option<&str>,
+    expected_root: Option<&Path>,
+    library_root: Option<&Path>,
+    game: Option<(&Path, &str)>,
+    archive: Option<(&str, Option<&Path>)>,
+) -> Result<()> {
+    update_once(path, Mode::Prepare { expected_res, expected_root, library_root, game, archive })
 }
 
 #[derive(Clone, Copy)]
@@ -141,6 +150,7 @@ enum Mode<'a> {
         expected_root: Option<&'a Path>,
         library_root: Option<&'a Path>,
         game: Option<(&'a Path, &'a str)>,
+        archive: Option<(&'a str, Option<&'a Path>)>,
     },
 }
 
@@ -150,7 +160,8 @@ fn release_summary(release: &resources::Release) -> Value {
         "clientVersion": release.manifest.client_version,
         "resVersion": release.manifest.res_version,
         "contentHash": release.manifest.package.as_deref().and_then(|path| path.strip_prefix("pkg/")),
-        "configCount": release.manifest.config_keys.len(),
+        "configCount": release.configs.len(),
+        "ruleData": release.rule_data,
     })
 }
 
@@ -162,9 +173,18 @@ fn load_config(path: &Path) -> Result<Config> {
     if cfg.root.as_os_str().is_empty() || cfg.cache.as_os_str().is_empty() || cfg.root == cfg.cache {
         bail!("resource root and cache must be nonempty, distinct directories");
     }
+    if let Some(dir) = &cfg.rule_data_dir {
+        anyhow::ensure!(cfg.excel && cfg.client_version.as_deref().is_some_and(|v| !v.is_empty())
+            && !dir.as_os_str().is_empty(),
+            "rule_data_dir requires Excel, an explicit client_version and a nonempty directory");
+    }
+    anyhow::ensure!(!cfg.directory.iter().any(|source| source.prefix == "rule-data"),
+        "use rule_data_dir to configure a bound rule data directory");
     // 先拒绝静态配置错误，避免在下载和同步结束后才发现本批无法发布。
     let mut keys = BTreeSet::new();
     for source in &cfg.json {
+        anyhow::ensure!(!source.key.starts_with(dtnext_data::rule_data::PREFIX),
+            "use rule_data_dir to configure a bound rule data directory");
         resources::validate_key(&source.key)?;
         if !keys.insert(&source.key) {
             bail!("duplicate JSON source: {}", source.key);
@@ -215,7 +235,12 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
             .with_context(|| format!("PC {version} · 资源 {}。本机文件缺失或发生变化时，可在「本机资源」导入对应版本的完整发布。",
                 expected_res.unwrap_or("本机当前版本")))?)
     } else { None };
-    let candidate = candidate::build(&update, expected_res, installed.as_ref()).with_context(|| {
+    let archive = if let Mode::Prepare { archive: Some((id, source_root)), .. } = mode {
+        let root = source_root.unwrap_or(&update.root);
+        Some(resources::load_release(root, id).with_context(|| format!("verify source release {id}"))?)
+    } else { None };
+    let archive_id = archive.as_ref().map(|release| release.id.clone());
+    let candidate = candidate::build(&update, expected_res, installed.as_ref(), archive).with_context(|| {
         if let Some(game) = &installed {
             format!("PC {} · 资源 {} 准备失败。请补齐下列文件，或在「本机资源」导入同版本完整发布。",
                 game.version["clientVersion"].as_str().unwrap_or("?"),
@@ -223,7 +248,7 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         } else { "资源准备失败，原版本未改变".to_owned() }
     })?;
     if let Some(trust) = &update.config.trust {
-        trust.verify(&update, &candidate, installed.is_some())?;
+        trust.verify(&update, &candidate, installed.is_some() || archive_id.is_some())?;
     }
     // 持有更新锁期间，当前不可变发布已在 open_update 完整校验。
     let release = match update.baseline.as_ref() {
@@ -234,7 +259,7 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         _ => &install_candidate(&update.root, candidate)?,
     };
     match mode {
-        Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), release),
+        Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), release, archive_id.as_deref()),
         Mode::Publish => activate_release(&update.root, release),
     }
 }
@@ -254,6 +279,11 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
     let cfg = load_config(&path)?;
     if matches!(mode, Mode::Publish) && cfg.trust.is_none() {
         bail!("自动切换必须配置 [trust] 中的发布公钥与独立签名。请先使用 prepare 核对候选，不会改变 current.json。");
+    }
+    if matches!(mode, Mode::Prepare { archive: Some(_), .. }) {
+        anyhow::ensure!(cfg.rule_data_dir.is_some() && cfg.directory.is_empty()
+            && cfg.json.is_empty() && cfg.official_session.is_none(),
+            "--from-release requires rule_data_dir and preserves the source release's other JSON; remove directory, json and official_session settings");
     }
     if matches!(mode, Mode::Prepare { .. }) {
         if !cfg.excel || cfg.client_version.as_deref().is_none_or(str::is_empty) {
@@ -289,7 +319,9 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
     fs::create_dir_all(&cache)?;
     let release_lock = lock_directory(&root, "another resource update is running")?;
     let cache_lock = lock_directory(&cache, "resource cache is in use")?;
-    let baseline = if matches!(mode, Mode::Prepare { .. }) || cfg.excel {
+    let baseline = if matches!(mode, Mode::Prepare { archive: Some(_), .. }) {
+        None
+    } else if matches!(mode, Mode::Prepare { .. }) || cfg.excel {
         resources::load_current_if_present(&root).context("verify resource baseline")?
     } else {
         None
@@ -335,13 +367,14 @@ fn install_candidate(root: &Path, candidate: Candidate) -> Result<resources::Rel
     }
 }
 
-fn report_candidate(old: Option<&resources::Release>, release: &resources::Release) -> Result<()> {
+fn report_candidate(old: Option<&resources::Release>, release: &resources::Release, archive_id: Option<&str>) -> Result<()> {
     let client_changed = old.and_then(|old| old.manifest.client_version.as_ref())
         .map(|old| Some(old) != release.manifest.client_version.as_ref());
     let resource_changed = old.and_then(|old| old.manifest.res_version.as_ref())
         .map(|old| Some(old) != release.manifest.res_version.as_ref());
     println!("{}", serde_json::to_string(&serde_json::json!({
         "baseline": old.map(release_summary),
+        "sourceRelease": archive_id,
         "candidate": release_summary(release),
         "clientVersionChanged": client_changed,
         "resVersionChanged": resource_changed,

@@ -371,8 +371,13 @@ impl Config {
         if config.custom_content_path.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
             return Err(crate::Error::config("custom_content_path must not be empty"));
         }
-        if config.rule_data_dir.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
-            return Err(crate::Error::config("rule_data_dir must not be empty"));
+        if let Some(dir) = &config.rule_data_dir {
+            if dir.as_os_str().is_empty() {
+                return Err(crate::Error::config("rule_data_dir must not be empty"));
+            }
+            if config.resource_update.is_some() {
+                return Err(crate::Error::config("rule_data_dir is for standalone packages; publish release rule data with the resources.toml setting instead"));
+            }
         }
         Ok(config)
     }

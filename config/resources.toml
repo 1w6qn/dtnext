@@ -7,6 +7,8 @@ cache = "../data/resource-cache"
 schemas = "../data/schemas"          # 使用和目标客户端匹配的 FlatBuffers schema
 excel = true                        # false 时只处理配置 JSON 或指定的本地内容包
 # package = "../data/pkg/<content_hash>"  # 仅在 excel=false 时用作已有内容包
+# rule_data_dir = "../data/rule-data/editions/<resVersion>" # 显式同版补充；manifest.json 绑定 formatVersion、contentHash、clientVersion、resVersion 及 files 的原文件 SHA-256
+# prepare --from-release <ID> [--source-root <库>] 只离线组装；专用配置不再设置 directory、json 或 official_session。
 
 # 国服 Windows 版本来源
 version_url = "https://ak-conf.hypergryph.com/config/prod/official/Windows/version"
