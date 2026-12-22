@@ -84,10 +84,31 @@ macro_rules! component {
 #[cfg(any(windows, target_os = "android"))]
 enum Embedded {
     Standalone(&'static str),
-    Packed {
-        text: &'static str,
-        register: bool,
-    },
+    Packed { text: &'static str, register: bool },
+}
+
+#[cfg(any(windows, target_os = "android"))]
+fn packed_section<'a>(text: &'a str, path: &str) -> Option<&'a str> {
+    let mut sections = text.split("\n-- dtnext-module ").skip(1).peekable();
+    let mut found = None;
+    while let Some(section) = sections.next() {
+        let (header, body) = section.split_once('\n')?;
+        let crlf = header.ends_with('\r');
+        if header.strip_suffix('\r').unwrap_or(header) != path {
+            continue;
+        }
+        // On a CRLF checkout split consumes only the LF of the next section
+        // separator. Remove that separator's CR, not a newline in the Lua body.
+        let body = if crlf && sections.peek().is_some() {
+            body.strip_suffix('\r')?
+        } else {
+            body
+        };
+        if found.replace(body).is_some() {
+            return None;
+        }
+    }
+    found
 }
 
 #[cfg(any(windows, target_os = "android"))]
@@ -98,11 +119,7 @@ impl Source {
         match self.code {
             Embedded::Standalone(code) => Some(std::borrow::Cow::Borrowed(code)),
             Embedded::Packed { text, register } => {
-                let body = text
-                    .split("\n-- dtnext-module ")
-                    .skip(1)
-                    .filter_map(|section| section.split_once('\n'))
-                    .find_map(|(path, body)| (path == self.path).then_some(body))?;
+                let body = packed_section(text, self.path)?;
                 let code = if register {
                     format!(
                         "local _ENV=assert(DTNEXT_RUNTIME)\nreturn DTNEXT_MANAGER:Register((function()\n{body}\nend)(), '{}')",
