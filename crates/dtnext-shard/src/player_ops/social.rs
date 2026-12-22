@@ -80,10 +80,6 @@ player_operation! { |uid, now|
 }
 
 player_rules! { |now, player|
-    VisitBuilding { friend_id: String } [user OP_VISIT_BUILDING]
-        |package| outcome = dtnext_rules::visit_building(package, now, &friend_id)
-        log("player::building::social", credited = outcome.credited, social_point = outcome.social_point,
-            "visitBuilding") => visit_building_body(b"null", b"[]", b"[]", 0);
     SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [user OP_SET_ASSIST_CHAR_LIST_V2]
         |_| outcome = dtnext_rules::set_assist_char_list(player.package.as_deref(), &assist_char_list)
         log("player::account", count = outcome.count, "setAssistCharList") => set_assist_char_list_body;

@@ -163,7 +163,9 @@ impl ShardWorker {
 
     pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult<Option<usize>> {
         let package = self.resources.package.clone();
-        Ok(self.find_social_player(uid)?.map(|p| dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut p.player)))
+        self.find_social_player(uid)?
+            .map(|p| dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut p.player))
+            .transpose().map_err(Into::into)
     }
 
     pub(super) fn social_profile(

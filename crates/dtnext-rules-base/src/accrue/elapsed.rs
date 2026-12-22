@@ -19,10 +19,10 @@ const MAX_SEGMENTS: usize = 512;
 pub fn advance_building(
     state: &mut PlayerState,
     package: Option<&Package>,
-    constants: &BuildingConstants,
+    constants: Option<&BuildingConstants>,
     formulas: &HashMap<String, ManufactFormula>,
     trading: &TradingConstants,
-    clue: &ClueConstants,
+    clue: Option<&ClueConstants>,
     now: i64,
 ) -> anyhow::Result<bool> {
     advance_interval(state, package, constants, formulas, trading, clue, now, None)
@@ -32,10 +32,10 @@ pub fn advance_building(
 fn advance_interval(
     state: &mut PlayerState,
     package: Option<&Package>,
-    constants: &BuildingConstants,
+    constants: Option<&BuildingConstants>,
     formulas: &HashMap<String, ManufactFormula>,
     trading: &TradingConstants,
-    clue: &ClueConstants,
+    clue: Option<&ClueConstants>,
     now: i64,
     wall_now: Option<i64>,
 ) -> anyhow::Result<bool> {
@@ -71,8 +71,10 @@ fn advance_interval(
                 .min(now)
                 .min(next_order_completion(state, trading, cursor).unwrap_or(now))
                 .min(
-                    crate::clue::next_clue_completion_at(state, package, clue, cursor, wall_now)?
-                        .unwrap_or(now),
+                    if let Some(clue) = clue {
+                        crate::clue::next_clue_completion_at(state, package, clue, cursor, wall_now)?
+                            .unwrap_or(now)
+                    } else { now },
                 )
                 .min(super::hire::next_hire_full(state, package, cursor)?.unwrap_or(now))
         } else {
@@ -94,14 +96,18 @@ fn advance_interval(
         if let Some(package) = package.filter(|_| track_contacts) {
             super::hire::advance_hire(state, package, next)?;
         }
-        crate::clue::accrue_meeting_interval(state, package, clue, next, wall_now)?;
+        if let Some(clue) = clue {
+            crate::clue::accrue_meeting_interval(state, package, clue, next, wall_now)?;
+        }
         if let Some(package) = package {
             if !track_contacts {
                 super::hire::advance_hire(state, package, next)?;
             }
             crate::recycle::advance(state, package, next)?;
         }
-        advance_labor(state, constants, next)?;
+        if let Some(constants) = constants {
+            advance_labor(state, constants, next)?;
+        }
         recovered = accrue_char_ap(state, next)?.1;
         ext_set_i64(state, CLOCK, next)?;
         accrue_warmup(state, next)?;
@@ -120,7 +126,7 @@ fn advance_interval(
     if wall_now.is_none() {
         if crate::intimacy::favor_bubbles_enabled(state) {
             crate::intimacy::accrue_favor_bubbles(state, package, now)?;
-        } else {
+        } else if let Some(constants) = constants {
             accrue_favor(state, constants, package, now)?;
         }
     }
@@ -140,10 +146,10 @@ fn advance_interval(
 pub fn fast_forward_work(
     state: &mut PlayerState,
     package: &Package,
-    constants: &BuildingConstants,
+    constants: Option<&BuildingConstants>,
     formulas: &HashMap<String, ManufactFormula>,
     trading: &TradingConstants,
-    clue: &ClueConstants,
+    clue: Option<&ClueConstants>,
     now: i64,
     seconds: i64,
 ) -> anyhow::Result<()> {

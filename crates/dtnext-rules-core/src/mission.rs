@@ -123,8 +123,7 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
         } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
             state_of(state, definitions::mission_type(pkg, &row), pre)
         } else {
-            let pre_meta = some_or!(act3d0_daily::mission(pre), return false);
-            state_of(state, &pre_meta.ty, pre)
+            return false;
         };
         if phase != MISSION_STATE_CLAIMED {
             return false;
@@ -424,7 +423,7 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
 
 impl MissionIndex {
     pub fn definition(&self, id: &str) -> Option<Arc<MissionDef>> {
-        self.definitions.get(id).cloned().or_else(|| act3d0_daily::mission(id).map(Arc::new))
+        self.definitions.get(id).cloned()
     }
 
     pub fn weekly_in_group(&self, group: &str) -> &[Arc<MissionDef>] {
@@ -434,19 +433,15 @@ impl MissionIndex {
     pub fn unlock_candidates(
         &self,
         state: &mut PlayerState,
-        pkg: &Package,
         bucket: &str,
     ) -> Vec<(Arc<str>, Arc<MissionDef>)> {
         let path = ["mission", "missions", bucket];
-        let indexed = self.unlockable.get(bucket);
-        if bucket != "DAILY" {
-            let Some(indexed) = indexed else { return Vec::new() };
-            if indexed.len() < state.object_len(&path).unwrap_or(0) {
-                return indexed.iter().filter(|(id, _)| {
-                    state.object_row(&state_path(bucket, id))
-                        .and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_LOCKED)
-                }).map(|(id, meta)| (Arc::clone(id), Arc::clone(meta))).collect();
-            }
+        let Some(indexed) = self.unlockable.get(bucket) else { return Vec::new() };
+        if indexed.len() < state.object_len(&path).unwrap_or(0) {
+            return indexed.iter().filter(|(id, _)| {
+                state.object_row(&state_path(bucket, id))
+                    .and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_LOCKED)
+            }).map(|(id, meta)| (Arc::clone(id), Arc::clone(meta))).collect();
         }
         let mut out = Vec::new();
         if let Some(rows) = state.object_rows(&path) {
@@ -454,16 +449,7 @@ impl MissionIndex {
                 if row.get_i64("state") != Some(MISSION_STATE_LOCKED) {
                     continue;
                 }
-                let meta = indexed.and_then(|by_id| by_id.get(id)).cloned().or_else(|| {
-                    if bucket != "DAILY" || self.definitions.contains_key(id.as_ref()) {
-                        return None;
-                    }
-                    act3d0_daily::mission(id)
-                        .filter(|meta| !meta.pre_mission_ids.is_empty()
-                            || !meta.unlock_condition.is_empty()
-                            || group_dependency(pkg, &meta.mission_group).is_some())
-                        .map(Arc::new)
-                });
+                let meta = indexed.get(id).cloned();
                 if let Some(meta) = meta {
                     out.push((Arc::clone(id), meta));
                 }
@@ -485,7 +471,7 @@ impl MissionIndex {
                 if phase.is_some_and(|expected| row.get_i64("state") != Some(expected)) {
                     continue;
                 }
-                // 特勤训练等独立任务表不参与通用回算。旧日常别名仍按存档键排序和读状态。
+                // 特勤训练等独立任务表不参与通用回算。
                 if let Some(meta) = self.definition(id) {
                     tasks.push((Arc::clone(id), meta));
                 }
@@ -514,14 +500,14 @@ pub struct PeriodReset {
     pub weekly: bool,
 }
 
-/// 换日先清理独立计数和已结束的限定日常。上层完成任务播种与兑换档位重建后才更新刷新锚。
+/// 换日先清理独立计数。上层完成任务播种与兑换档位重建后才更新刷新锚。
 pub fn begin_period_reset(state: &mut PlayerState, now: i64) -> RuleResult<Option<PeriodReset>> {
     let last = last_refresh_ts(state);
     if !refresh_due(last, now) {
         return Ok(None);
     }
     Ok(Some(PeriodReset {
-        changed: act3d0_daily::reset(state, last, now)?,
+        changed: act3d0_daily::reset(state)?,
         weekly: last <= 0 || game_week_key(last) < game_week_key(now),
     }))
 }

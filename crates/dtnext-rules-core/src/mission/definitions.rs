@@ -73,10 +73,8 @@ pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
 }
 
 pub fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    match pkg.record(MISSION_TABLE, "Missions", mission_id) {
-        Some(rec) => Some(meta_from_record(pkg, mission_id, &rec, None)),
-        None => act3d0_daily::mission(mission_id),
-    }
+    let row = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
+    Some(meta_from_record(pkg, mission_id, &row, None))
 }
 
 pub fn meta_from_record(
@@ -103,14 +101,14 @@ pub fn meta_from_record(
 }
 
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let rec = some_or!(pkg.record(MISSION_TABLE, "Missions", mission_id), return act3d0_daily::mission(mission_id));
+    let rec = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
     let mut meta = meta_from_record(pkg, mission_id, &rec, None);
     meta.rewards = rewards_of(pkg, &rec);
     Some(meta)
 }
 
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
-    let rec = some_or!(pkg.record(MISSION_TABLE, "MissionGroups", group_id), return act3d0_daily::group(group_id));
+    let rec = pkg.record(MISSION_TABLE, "MissionGroups", group_id)?;
     Some(GroupDef::from_record(pkg, &rec, mission_type(pkg, &rec)))
 }
 
@@ -132,36 +130,18 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
     if let Some(rec) = pkg.record(MISSION_TABLE, "PeriodicalRewards", reward_id) {
         return Some(PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), false));
     }
-    if let Some((_, def)) = act3d0_daily::rewards().find(|(_, def)| def.id == reward_id) {
-        return Some(def);
-    }
     let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", reward_id)?;
     Some(PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), true))
 }
 
 /// Period 以周一为 1，任务组和奖励组使用不同的 ID。
 fn daily_period_groups(pkg: &Package, now: i64) -> Option<(&str, &str)> {
-    if act3d0_daily::in_period(now) {
-        return Some((act3d0_daily::GROUP, act3d0_daily::REWARD_GROUP));
-    }
     let root = pkg.root_record(MISSION_TABLE, "clz_Torappu_MissionTable")?;
     // 星期与任务重置共用 04:00 游戏日；午夜到 04:00 仍属于前一日，不能提前切周末组。
     let weekday = weekday_from_game_day(game_day_key(now));
-    let mut next_period = None;
-    for period in root.records("DailyMissionPeriodInfo") {
-        let start = period.i64_or_zero("StartTime");
-        let end = period.i64_or_zero("EndTime");
-        if (start..=end).contains(&now) {
-            if let Some(groups) = daily_groups_for_weekday(period, weekday) {
-                return Some(groups);
-            }
-        } else if now < start && next_period.as_ref().is_none_or(|(next, _)| start < *next) {
-            next_period = Some((start, period));
-        }
-    }
-    let (_, period) = next_period?;
-    collection::historical_daily_point(pkg, now)?;
-    daily_groups_for_weekday(period, weekday)
+    root.records("DailyMissionPeriodInfo")
+        .filter(|period| (period.i64_or_zero("StartTime")..=period.i64_or_zero("EndTime")).contains(&now))
+        .find_map(|period| daily_groups_for_weekday(period, weekday))
 }
 
 fn daily_groups_for_weekday(period: Record<'_>, weekday: i64) -> Option<(&str, &str)> {
@@ -218,17 +198,10 @@ impl RewardPeriod {
 
     /// 单领与自动兑换共用当期档位内容，旧组的奖励 ID 不能在新周期重复兑换。
     pub fn for_reward(pkg: &Package, now: i64, reward_id: &str) -> Option<(Self, PeriodRewardDef)> {
-        let mut reward = load_period_reward(pkg, reward_id)?;
+        let reward = load_period_reward(pkg, reward_id)?;
         let period = Self::current(pkg, now, reward.is_weekly);
         if period.group.is_empty() || reward.group_id != period.group {
             return None;
-        }
-        if !reward.is_weekly && collection::historical_daily_point(pkg, now).is_some() {
-            if let Some((_, current)) = period_rewards_for_group(pkg, false, &period.group, now)
-                .into_iter().find(|(_, def)| def.id == reward_id)
-            {
-                reward.rewards = current.rewards;
-            }
         }
         Some((period, reward))
     }
@@ -243,8 +216,9 @@ pub fn period_rewards_for_group(
     pkg: &Package,
     is_weekly: bool,
     group: &str,
-    now: i64,
+    _now: i64,
 ) -> Vec<(i64, PeriodRewardDef)> {
+    if group.is_empty() { return Vec::new(); }
     let container = if is_weekly {
         "WeeklyRewards"
     } else {
@@ -253,27 +227,14 @@ pub fn period_rewards_for_group(
     let mut out = Vec::new();
     for key in pkg.keys(MISSION_TABLE, container).unwrap_or_default() {
         let rec = some_or!(pkg.record(MISSION_TABLE, container, &key), continue);
-        if !group.is_empty() && rec.str("GroupId") != Some(group) {
+        if rec.str("GroupId") != Some(group) {
             continue;
         }
         let def = PeriodRewardDef::from_record(pkg, &rec, key, is_weekly);
-        if group.is_empty() && is_weekly && !(def.begin..=def.end).contains(&now) {
-            continue;
-        }
         let sort = rec.i64_or_zero("SortIndex");
         out.push((sort, def));
     }
-    if !is_weekly && group == act3d0_daily::REWARD_GROUP {
-        out.extend(act3d0_daily::rewards().filter(|(_, def)| {
-            pkg.record(MISSION_TABLE, container, &def.id).is_none()
-        }));
-    }
     out.sort_by_key(|(sort, _)| *sort);
-    if !is_weekly {
-        if let Some(point_id) = collection::historical_daily_point(pkg, now) {
-            collection::add_historical_daily_points(&point_id, &mut out);
-        }
-    }
     out
 }
 

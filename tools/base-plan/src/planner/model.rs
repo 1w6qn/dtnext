@@ -234,7 +234,10 @@ impl<'a> Model<'a> {
             exp_formula,
             reserve,
             delivery_floor: reserve,
-            input_capacity: rules::manufact_input_capacity(package),
+            input_capacity: rules::manufact_input_capacity(package)
+                .ok_or_else(|| anyhow::anyhow!("内容包缺少制造站投料容量"))?,
+            manufact_drone_unit: rules::manufact_reduce_time_unit(package)
+                .ok_or_else(|| anyhow::anyhow!("内容包缺少制造站无人机加速参数"))?,
             boost_beam: options.boost_beam,
             drain_natural_drones: options.drain_natural_drones,
             options,

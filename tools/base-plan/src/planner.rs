@@ -318,6 +318,7 @@ struct Model<'a> {
     reserve: i64,
     delivery_floor: i64,
     input_capacity: i64,
+    manufact_drone_unit: i64,
     boost_beam: usize,
     drain_natural_drones: bool,
     options: &'a Options,
@@ -1389,14 +1390,15 @@ pub(crate) fn solve(
     ensure!(start < finish && finish <= horizon, "剩余时段已结束或超过计划范围");
     let shifts = schedule::shifts(calendar, start, finish)?;
     let formulas = rules::load_manufact_formulas(package);
-    let constants = rules::accrue::load_building_constants(package);
+    let constants = rules::accrue::load_building_constants(package)
+        .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
     let trading = rules::load_trading_constants(package);
-    let clue = rules::clue::load_clue_constants(package);
+    let clue = rules::clue::load_clue_constants(package)?;
     let tick = BuildingTickResources {
         formulas: &formulas,
-        constants: &constants,
+        constants: Some(&constants),
         trading: &trading,
-        clue: &clue,
+        clue: Some(&clue),
         package: Some(package),
     };
     building::tick_elapsed(

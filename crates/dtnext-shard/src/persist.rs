@@ -64,7 +64,7 @@ pub const OP_COMPLETE_UPGRADE_SPECIALIZATION: u16 = 43;
 
 pub const OP_SET_PUSH_FLAG: u16 = 44;
 
-pub const OP_VISIT_BUILDING: u16 = 45;
+// 45 保留给已停用的早期拜访记账操作。
 
 pub const OP_CHANGE_SECRETARY: u16 = 49;
 pub const OP_CHANGE_AVATAR: u16 = 50;

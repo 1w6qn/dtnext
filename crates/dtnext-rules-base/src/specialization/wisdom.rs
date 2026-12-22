@@ -1,5 +1,5 @@
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
-use super::{assistance, is_dispersed, training_rooms, wisdom_points, wisdom_profession, WISDOM_CAP};
+use super::{assistance, is_dispersed, training_rooms, wisdom_points, wisdom_profession};
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use dtnext_rules_core::prelude::*;
 
@@ -10,11 +10,12 @@ pub fn training_wisdom_enabled(state: &mut PlayerState) -> bool {
 }
 
 pub fn enable_training_wisdom(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    let Some(cap) = cap(package) else { return Ok(()); };
     ext_set_i64(state, ENABLED, now)?;
     // 旧存档的房间积分只能归到启用时可确认的协助员，不倒推完训资格。
     for (slot, room) in training_rooms(state).into_iter().flatten() {
         if let Some(trainer) = seated_trainer(state, package, &slot, &room) {
-            let imported = wisdom_points(&room).clamp(0, cap(package));
+            let imported = wisdom_points(&room).clamp(0, cap);
             let carried = points(state, trainer).max(imported);
             set_points(state, trainer, carried)?;
         }
@@ -22,12 +23,11 @@ pub fn enable_training_wisdom(state: &mut PlayerState, package: &Package, now: i
     Ok(())
 }
 
-pub(super) fn cap(package: &Package) -> i64 {
+pub(super) fn cap(package: &Package) -> Option<i64> {
     package
         .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
         .and_then(|root| root.i64("TrainingBonusMax"))
         .filter(|v| *v > 0)
-        .unwrap_or(WISDOM_CAP)
 }
 
 pub(super) fn points(state: &mut PlayerState, trainer: i64) -> i64 {
@@ -117,8 +117,8 @@ pub(crate) fn settle_assistance(
         return Ok(());
     }
     if let Some(plan) = ext_get(state, &plan_path(slot)) {
-        if let Some((trainer, level)) = qualified(state, package, slot, room, &plan) {
-            let value = points(state, trainer).saturating_add(level).min(cap(package));
+        if let (Some((trainer, level)), Some(cap)) = (qualified(state, package, slot, room, &plan), cap(package)) {
+            let value = points(state, trainer).saturating_add(level).min(cap);
             set_points(state, trainer, value)?;
         }
         cancel_plan(state, slot)?;
@@ -147,8 +147,9 @@ pub(super) fn project(
     if trainer.is_none() && room["buff"]["reduceTimeBd"].is_null() {
         return Ok(());
     }
-    let count = trainer.map_or(0, |trainer| points(state, trainer).clamp(0, cap(package)));
-    let enabled = count >= cap(package) && trainer.is_some_and(|trainer| !is_dispersed(state, trainer));
+    let Some(cap) = cap(package) else { return Ok(()); };
+    let count = trainer.map_or(0, |trainer| points(state, trainer).clamp(0, cap));
+    let enabled = count >= cap && trainer.is_some_and(|trainer| !is_dispersed(state, trainer));
     let path = |field| ["building", "rooms", "TRAINING", slot, "buff", "reduceTimeBd", field];
     state.set_i64(&path("cnt"), count)?;
     state.set_value(&path("activated"), json!(enabled))?;

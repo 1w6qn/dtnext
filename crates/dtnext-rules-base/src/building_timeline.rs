@@ -19,9 +19,9 @@ const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 #[derive(Clone, Copy)]
 pub struct BuildingTickResources<'a> {
     pub formulas: &'a HashMap<String, ManufactFormula>,
-    pub constants: &'a BuildingConstants,
+    pub constants: Option<&'a BuildingConstants>,
     pub trading: &'a TradingConstants,
-    pub clue: &'a ClueConstants,
+    pub clue: Option<&'a ClueConstants>,
     pub package: Option<&'a Package>,
 }
 
@@ -139,8 +139,9 @@ pub fn refresh_events(
         target = target.min(next);
     }
     if crate::clue::ELAPSED_IDLE.enabled(player) {
-        if let Some(package) = package {
-            let constants = crate::clue::load_clue_constants(package);
+        if let Some((package, constants)) = package.and_then(|pkg| {
+            crate::clue::load_clue_constants(pkg).ok().map(|constants| (pkg, constants))
+        }) {
             if let Some(next) =
                 crate::clue::next_clue_completion(player, package, &constants, ts)?
             {

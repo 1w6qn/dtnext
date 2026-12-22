@@ -11,17 +11,12 @@ pub use reservation::has_manufacture_reservation;
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
 pub use dtnext_rules_core::tables::BUILDING_ROOT_CLASS as BUILDING_DATA_CLASS;
-/// 加速单位（秒/架无人机）缺省值；官方 `building_data.ManufactReduceTimeUnit = 180`。
-pub const DEFAULT_MANUFACT_REDUCE_TIME_UNIT: i64 = 180;
 pub const MANUFACT_DATA_FIELD: &str = "ManufactData";
 pub const OUTPUT_CAPACITY_FIELD: &str = "OutputCapacity";
 
-pub fn manufact_reduce_time_unit(package: &Package) -> i64 {
-    package
-        .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)
-        .and_then(|root| root.i64("ManufactReduceTimeUnit"))
-        .filter(|unit| *unit > 0)
-        .unwrap_or(DEFAULT_MANUFACT_REDUCE_TIME_UNIT)
+pub fn manufact_reduce_time_unit(package: &Package) -> Option<i64> {
+    package.root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)?
+        .i64("ManufactReduceTimeUnit").filter(|value| *value > 0)
 }
 
 /// 官服存档的 capacity 为基础仓容，1 至 3 级分别为 24、36、54。
@@ -376,15 +371,9 @@ pub fn accrue_manufacture_with(
     })
 }
 
-/// 制造站单次排产份数上限缺省值（官方 building_data 实测 99）。
-pub const MANUFACT_INPUT_CAPACITY: i64 = 99;
-
-pub fn manufact_input_capacity(package: &Package) -> i64 {
-    package
-        .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)
-        .and_then(|root| root.i64("ManufactInputCapacity"))
-        .filter(|value| *value > 0)
-        .unwrap_or(MANUFACT_INPUT_CAPACITY)
+pub fn manufact_input_capacity(package: &Package) -> Option<i64> {
+    package.root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)?
+        .i64("ManufactInputCapacity").filter(|value| *value > 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

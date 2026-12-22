@@ -240,46 +240,6 @@ pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
     has_operator
 }
 
-pub fn historical_daily_point(pkg: &Package, now: i64) -> Option<String> {
-    let editions = editions(pkg);
-    let edition = editions.iter().find(|edition| {
-        matches!(
-            edition.id.as_str(),
-            "act3d5" | "act4d5" | "act6d8" | "act9d4"
-        ) && edition.counts(now)
-    })?;
-    edition
-        .milestones
-        .values()
-        .next()
-        .map(|row| row.point_id.clone())
-}
-
-pub fn add_historical_daily_points(point_id: &str, tiers: &mut [(i64, PeriodRewardDef)]) {
-    if tiers
-        .iter()
-        .any(|(_, def)| def.rewards.iter().any(|reward| reward.id == point_id))
-    {
-        return;
-    }
-    // 2020 年活动表在累计日常点数 6、10、20 发放 40、50、60 个活动点。
-    // 现行组的终档不足 20 时仍在最终档发完，保留每天 150 的活动上限。
-    let mut rewards = [(6, 40), (10, 50), (20, 60)].into_iter().peekable();
-    let len = tiers.len();
-    let mut cumulative = 0i64;
-    for (index, (_, def)) in tiers.iter_mut().enumerate() {
-        cumulative = cumulative.saturating_add(def.cost);
-        while let Some((threshold, count)) = rewards.peek().copied() {
-            if cumulative < threshold && index + 1 < len {
-                break;
-            }
-            rewards.next();
-            def.rewards
-                .push(RewardBundle::new(point_id, count, "ACTIVITY_ITEM"));
-        }
-    }
-}
-
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct Refund {
     pub name: String,

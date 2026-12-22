@@ -24,11 +24,7 @@ const SEAT_TRAINING: i64 = 1;
 const SEAT_COMPLETE: i64 = 2;
 const SEAT_WAITING: i64 = 3;
 
-/// 武道（train_spd_bd&reduceTime）累计上限（官方 gamedata_const：3 点）。
-pub const WISDOM_CAP: i64 = 3;
 const DEFAULT_ROOM_LEVEL: i64 = 3;
-/// 专精基础训练时长兜底（官方专一 8 小时）。
-const DEFAULT_LVL_UP_TIME: i64 = 28800;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecCond {
@@ -122,10 +118,7 @@ pub fn spec_cond(
     let skill = skills.table(skill_index as usize)?;
     let data = skill.list("SpecializeLevelUpData")?;
     let entry = data.table((target_level - 1) as usize)?;
-    let lvl_up_time = entry
-        .i64("LvlUpTime")
-        .filter(|value| *value > 0)
-        .unwrap_or(DEFAULT_LVL_UP_TIME);
+    let lvl_up_time = entry.i64("LvlUpTime").filter(|value| *value > 0)?;
     let phase_need = entry
         .table("UnlockCond")
         .and_then(|cond| cond.i64("Phase"))
@@ -768,16 +761,16 @@ pub fn upgrade_specialization(
     };
     let track_wisdom = training_wisdom_enabled(state);
     if target_level == 1 {
-        if let Some(profession) = wisdom {
+        if let (Some(profession), Some(cap)) = (wisdom, wisdom::cap(package)) {
             let matches = match profession {
                 Some(wanted) => char_profession(package, char_id).is_some_and(|own| own == wanted),
                 None => true,
             };
             let full = if track_wisdom {
                 assistance::pair(state, &slot_id, room) == Some((trainer, char_inst_id))
-                    && wisdom::points(state, trainer) >= wisdom::cap(package)
+                    && wisdom::points(state, trainer) >= cap
             } else {
-                wisdom_points(room) >= WISDOM_CAP
+                wisdom_points(room) >= cap
             };
             if matches && full {
                 finish_training(state, package, char_inst_id, target_skill, target_level)?;
@@ -941,10 +934,10 @@ fn complete_upgrade_specialization_prepared(
     if training_wisdom_enabled(state) {
         out.wisdom_points = wisdom::points(state, trainer);
     } else if trainer > 0 && !is_dispersed(state, trainer) {
-        if let Some(_profession) = wisdom_profession(state, package, trainer) {
+        if let (Some(_), Some(cap)) = (wisdom_profession(state, package, trainer), wisdom::cap(package)) {
             let current = wisdom_points(room);
-            let next = (current + settled_level).min(WISDOM_CAP);
-            set_wisdom(state, slot_id, next, next >= WISDOM_CAP, false, Some(true))?;
+            let next = current.saturating_add(settled_level).min(cap);
+            set_wisdom(state, slot_id, next, next >= cap, false, Some(true))?;
             out.wisdom_points = next;
         }
     }

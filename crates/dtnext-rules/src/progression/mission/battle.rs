@@ -69,7 +69,7 @@ pub(crate) fn on_act3d0_battle(
     net_tickets_spent: i64,
 ) -> RuleResult {
     advance(state, pkg, now, "CompleteStageAct", clears, &|meta| {
-        act3d0_daily::stage_matches(meta, stage_id, now)
+        act3d0_daily::stage_matches(pkg, meta, stage_id, now)
     })?;
     advance(state, pkg, now, "CostETStageItem", net_tickets_spent, &|meta| {
         param_at(meta, 1) == "et_ObsidianPass"

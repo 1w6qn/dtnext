@@ -52,7 +52,7 @@ activation_switch!(
 activation_switch!(TRADE_GOLD_LINE_GLOBAL, trade_gold_line_global_enabled, enable_trade_gold_line_global);
 
 /// 官服制造站 slot_25 的 0.78 含贵金属加成 0.30。
-const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
+const ROOM_SPEEDS: [(&str, &str, &[&str], bool); 5] = [
     (
         "MANUFACTURE",
         "speed",
@@ -64,7 +64,6 @@ const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
             "manu_skill_spd1",
             "manu_token_prod_spd",
         ],
-        0.01,
         true,
     ),
     (
@@ -79,18 +78,16 @@ const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
             "trade_ord_limit_count",
             "trade_ord_limit_diff",
         ],
-        0.01,
         true,
     ),
     (
         "POWER",
         "laborSpeed",
         &["power_rec_spd", "power_rec_rhine", "power_rec_drone"],
-        0.05,
         false,
     ),
-    ("HIRE", "speed", &["hire_spd"], 0.05, false),
-    ("TRAINING", "speed", &["train_spd"], 0.05, false),
+    ("HIRE", "speed", &["hire_spd"], false),
+    ("TRAINING", "speed", &["train_spd"], false),
 ];
 
 fn room_bean(room: &str) -> Option<&'static str> {
@@ -109,7 +106,7 @@ fn basic_speed_buff(package: &Package, room: &str) -> Option<f64> {
     use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
     let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
     let bean = room_bean(room)?;
-    root.table(bean)?.f32("BasicSpeedBuff").map(f64::from)
+    root.table(bean)?.f32("BasicSpeedBuff").filter(|&value| value.is_finite() && value >= 0.0).map(f64::from)
 }
 
 fn count_based(description: &str) -> bool {
@@ -2097,7 +2094,8 @@ pub(crate) fn write_from_active(
         })
         .unwrap_or(0);
     let mut written = 0;
-    for (room, field, families, default_base, per_member) in ROOM_SPEEDS {
+    for (room, field, families, per_member) in ROOM_SPEEDS {
+        let Some(basic) = package.and_then(|pkg| basic_speed_buff(pkg, room)) else { continue };
         let room_slots = some_or!(state.object_keys(&["building", "rooms", room]), continue);
         for slot in room_slots {
             let members: &[i64] = slots
@@ -2275,9 +2273,6 @@ pub(crate) fn write_from_active(
             } else {
                 0.0
             };
-            let basic = package
-                .and_then(|package| basic_speed_buff(package, room))
-                .unwrap_or(default_base);
             // 训练位不提供基础加成；现代训练按实际非涣散协助位计算。
             // 发电站与现代办公室只为非涣散干员提供基础加成。
             let no_active_basic_worker = working_room_chars.is_empty()

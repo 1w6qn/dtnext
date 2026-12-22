@@ -6,7 +6,6 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::building_skills::{ActiveBuff, Operator};
 use crate::room::room_members;
@@ -18,8 +17,7 @@ pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDE
 
 pub use dtnext_rules_core::tables::CLUE_TABLE;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClueConstants {
     pub inventory_limit: i64,
     pub output_basic_bonus: i64,
@@ -27,32 +25,17 @@ pub struct ClueConstants {
     pub recycle_bonus: i64,
     pub expired_days: i64,
     pub factions: Vec<String>,
-    clue_point_limit: Option<i64>,
-    receive_bonuses: Option<BTreeMap<i64, i64>>,
-}
-
-impl Default for ClueConstants {
-    // 无包模式沿用历史 clue_data；挂包后的搜集工作点和接收档位只认该包。
-    fn default() -> Self {
-        static BASELINE: OnceLock<ClueConstants> = OnceLock::new();
-        BASELINE.get_or_init(|| dtnext_json::from_slice(include_bytes!(
-            "../../../data/rule-data/clue-no-package-defaults.json"
-        )).expect("bundled no-package clue defaults")).clone()
-    }
+    clue_point_limit: i64,
+    receive_bonuses: BTreeMap<i64, i64>,
 }
 
 impl ClueConstants {
     pub fn expiry_seconds(&self) -> i64 {
-        self.expired_days.max(1) * 86_400
+        self.expired_days * 86_400
     }
 
-    pub fn receive_bonus(&self, nth: i64) -> RuleResult<i64> {
-        let rows = self.receive_bonuses.as_ref().or_internal("内容包线索接收奖励表缺失或档位无效")?;
-        Ok(rows.get(&nth).copied().unwrap_or_default())
-    }
-
-    fn point_limit(&self) -> RuleResult<i64> {
-        self.clue_point_limit.or_internal("内容包线索搜集所需工作点无效")
+    pub fn receive_bonus(&self, nth: i64) -> i64 {
+        self.receive_bonuses.get(&nth).copied().unwrap_or_default()
     }
 }
 
@@ -70,41 +53,32 @@ fn receive_bonuses(root: Record<'_>) -> Option<BTreeMap<i64, i64>> {
     Some(bonuses)
 }
 
-pub fn load_clue_constants(package: &Package) -> ClueConstants {
-    let root = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS);
-    let mut out = ClueConstants {
-        clue_point_limit: root.and_then(|row| row.i64("CluePointLimit")).filter(|n| *n > 0),
-        receive_bonuses: root.and_then(receive_bonuses),
-        ..ClueConstants::default()
-    };
-    let Some(root) = root else { return out };
-    if let Some(v) = root.i64("InventoryLimit").filter(|v| *v > 0) {
-        out.inventory_limit = v;
+pub fn load_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
+    let root = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
+        .or_internal("内容包缺少线索配置")?;
+    let nonnegative = |field, min| root.i64(field).filter(|&n| n >= min)
+        .ok_or_else(|| RuleError::internal(format!("内容包线索参数缺失或无效：{field}")));
+    let rows = root.list("ClueTypes").filter(|rows| !rows.is_empty())
+        .or_internal("内容包缺少线索阵营")?;
+    let mut factions: Vec<String> = Vec::with_capacity(rows.len());
+    for index in 0..rows.len() {
+        let faction = rows.table(index).and_then(|row| row.nonempty_str("ClueType"))
+            .filter(|name| !factions.iter().any(|prior| prior.as_str() == *name))
+            .or_internal("内容包线索阵营缺失或重复")?;
+        factions.push(faction.to_owned());
     }
-    if let Some(v) = root.i64("OutputBasicBonus").filter(|v| *v >= 0) {
-        out.output_basic_bonus = v;
-    }
-    if let Some(v) = root.i64("TransferBonus").filter(|v| *v >= 0) {
-        out.transfer_bonus = v;
-    }
-    if let Some(v) = root.i64("RecycleBonus").filter(|v| *v >= 0) {
-        out.recycle_bonus = v;
-    }
-    if let Some(v) = root.i64("ExpiredDays").filter(|v| *v > 0) {
-        out.expired_days = v;
-    }
-    if let Some(types) = root.list("ClueTypes") {
-        let mut factions = Vec::with_capacity(types.len());
-        for i in 0..types.len() {
-            if let Some(ty) = types.table(i).and_then(|row| row.str("ClueType")) {
-                factions.push(ty.to_string());
-            }
-        }
-        if !factions.is_empty() {
-            out.factions = factions;
-        }
-    }
-    out
+    let expired_days = nonnegative("ExpiredDays", 1)?;
+    expired_days.checked_mul(86_400).or_internal("线索过期时间溢出")?;
+    Ok(ClueConstants {
+        inventory_limit: nonnegative("InventoryLimit", 1)?,
+        output_basic_bonus: nonnegative("OutputBasicBonus", 0)?,
+        transfer_bonus: nonnegative("TransferBonus", 0)?,
+        recycle_bonus: nonnegative("RecycleBonus", 0)?,
+        expired_days,
+        factions,
+        clue_point_limit: nonnegative("CluePointLimit", 1)?,
+        receive_bonuses: receive_bonuses(root).or_internal("内容包线索接收奖励表缺失或档位无效")?,
+    })
 }
 
 const ROOM_FIELDS: [&str; 11] = [
@@ -201,9 +175,6 @@ fn roll(uid: &str, now: i64, salt: u64) -> f64 {
 
 fn pick_faction(constants: &ClueConstants, uid: &str, now: i64, salt: u64) -> String {
     let factions = &constants.factions;
-    if factions.is_empty() {
-        return "RHINE".to_string();
-    }
     let index = ((roll(uid, now, salt) * factions.len() as f64) as usize)
         .min(factions.len().saturating_sub(1));
     factions[index].clone()
@@ -559,18 +530,11 @@ fn phase_efficiency(level: i64) -> f64 {
     MEETING_PHASE_EFFICIENCY[index]
 }
 
-fn gathering_speed(package: &Package) -> i64 {
-    package
-        .root_record(
-            crate::construction::BUILDING_TABLE,
-            crate::manufacture::BUILDING_DATA_CLASS,
-        )
-        .and_then(|root| root.table("MeetingData"))
-        .and_then(|meeting| meeting.list("Phases"))
-        .and_then(|phases| phases.table(0))
-        .and_then(|phase| phase.i64("GatheringSpeed"))
-        .filter(|value| *value > 0)
-        .unwrap_or(100)
+fn gathering_speed(package: &Package, level: i64) -> Option<i64> {
+    let index = usize::try_from(level.checked_sub(1)?).ok()?;
+    package.root_record(crate::construction::BUILDING_TABLE, crate::manufacture::BUILDING_DATA_CLASS)?
+        .table("MeetingData")?.list("Phases")?.table(index)?
+        .i64("GatheringSpeed").filter(|value| *value > 0)
 }
 
 fn solo_clue_rule<'a>(package: &'a Package, buff: &ActiveBuff) -> Option<(&'a str, i64)> {
@@ -805,7 +769,7 @@ pub(crate) fn next_clue_completion_at(
     }
     let earliest = some_or!(cursor.checked_add(1), return Ok(None));
     let slots = some_or!(state.object_keys(&["building", "rooms", "MEETING"]).filter(|rooms| !rooms.is_empty()), return Ok(None));
-    let threshold = constants.point_limit()?;
+    let threshold = constants.clue_point_limit;
     let mut next = None;
     for slot in slots {
         let room = some_or!(state.get(&["building", "rooms", "MEETING", &slot]), continue);
@@ -919,7 +883,7 @@ pub(crate) fn accrue_meeting_interval(
     let mut outcome = MeetingAccrual::default();
     let package = some_or!(package, return Ok(outcome));
     let slot_keys = some_or!(state.object_keys(&["building", "rooms", "MEETING"]).filter(|rooms| !rooms.is_empty()), return Ok(outcome));
-    let threshold = constants.point_limit()?;
+    let threshold = constants.clue_point_limit;
     let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
     let use_tendency = tendency_enabled(state);
     let earliest_work = ELAPSED_IDLE.enabled_at(state).map(|since| {
@@ -1172,7 +1136,8 @@ fn meeting_speed_at(
         + deficit
         + skill_bonus
         + control_meeting_speed_up(state);
-    let speed = (gathering_speed(package) as f64 * multiplier).round() as i64;
+    let Some(speed) = gathering_speed(package, level) else { return Ok(None); };
+    let speed = (speed as f64 * multiplier).round() as i64;
     Ok(Some(speed))
 }
 fn array_of<'a>(room: &'a Value, key: &str) -> Vec<Value> {
@@ -1572,11 +1537,11 @@ fn receive_clue_to_stock_inner(
         let clue = receive.remove(index);
         own.push(clue);
         let nth = receive_count.saturating_add(1);
-        let bonus = constants.receive_bonus(nth)?;
+        let bonus = constants.receive_bonus(nth);
         credits = credits.saturating_add(bonus);
         if wire_counter {
             receive_count = nth.min(i64::from(i32::MAX));
-        } else if constants.receive_bonuses.as_ref().is_some_and(|rows| rows.range(nth..).next().is_some()) {
+        } else if constants.receive_bonuses.range(nth..).next().is_some() {
             receive_count = nth;
         }
         outcome.received += 1;

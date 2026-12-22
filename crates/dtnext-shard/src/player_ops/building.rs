@@ -14,11 +14,12 @@ player_commands! {
         /// 客户端根据 supplement 判断有多少房间完成了结算。
         SettleManufacture { room_slot_ids: Vec<String>, supplement: i64 } =>
             commit_timed_building_request(persist::OP_SETTLE_MANUFACTURE, |player, resources| {
+                let capacity = resources.manufact_input_capacity.ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站投料容量"))?;
                 let timed = player.accrue_before_building_action(now)?;
                 let formulas = &resources.manufact_formulas;
                 let outcome = rules::settle_manufacture(
                     &mut player.player, player.package.as_deref(), formulas, &room_slot_ids,
-                    supplement, resources.manufact_input_capacity, now,
+                    supplement, capacity, now,
                 )?;
                 if timed {
                     player.refresh_manufacture_action(formulas, &room_slot_ids, now)?;
@@ -32,13 +33,14 @@ player_commands! {
             solution_count: i64,
         } =>
             commit_timed_building_request(persist::OP_CHANGE_MANUFACTURE_SOLUTION, |player, resources| {
+                let capacity = resources.manufact_input_capacity.ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站投料容量"))?;
                 let package = player.package.as_deref();
                 let formulas = &resources.manufact_formulas;
                 let outcome = construction::apply_timed_change(
                     &mut player.player, package, now,
                     |state| rules::change_manufacture_solution(
                         state, package, formulas, &room_slot_id, &target_formula_id,
-                        solution_count, resources.manufact_input_capacity, now,
+                        solution_count, capacity, now,
                     ),
                     |outcome| outcome.accepted,
                 )?;
@@ -54,9 +56,8 @@ player_commands! {
             });
         AccelerateSolution { slot_id: String, cost: Option<i64> } =>
             commit_timed_building_request(persist::OP_ACCELERATE_SOLUTION, |player, resources| {
-                let unit = resources.package.as_deref()
-                    .map(dtnext_rules::manufact_reduce_time_unit)
-                    .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
+                let unit = resources.package.as_deref().and_then(dtnext_rules::manufact_reduce_time_unit)
+                    .ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站无人机加速参数"))?;
                 if rules::labor::assist_unlocked(&mut player.player, player.package.as_deref()) {
                     let timed = player.accrue_before_building_action(now)?;
                     let formulas = &resources.manufact_formulas;
@@ -285,8 +286,10 @@ player_operation! { |uid, now|
             player.change_bgm_response(now, &music_id, package));
     WorkshopSynthesis { formula_id: String, times: i64 } [Ordinary] => workshop_synthesis(&formula_id, times);
     Clue { op: ClueOp } [Ordinary] =>
-        commit_timed_building_request(persist::OP_CLUE, |player, resources|
-            op.apply(player, &resources.clue, now));
+        commit_timed_building_request(persist::OP_CLUE, |player, resources| {
+            let clue = resources.clue.as_ref().ok_or_else(|| crate::ShardError::unavailable("内容包没有提供有效线索规则"))?;
+            op.apply(player, clue, now)
+        });
     GainIntimacy { char_inst_id: i64 } [Ordinary] =>
         commit_building_request(persist::OP_GAIN_INTIMACY, |player, resources| {
             let outcome = claim_favor(player, now,

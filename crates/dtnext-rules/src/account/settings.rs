@@ -258,7 +258,7 @@ mod tests {
         let unlock = table.list("AssistantUnlock").unwrap();
         assert_eq!((0..unlock.len()).map(|i| unlock.i64(i).unwrap()).collect::<Vec<_>>(), [1,1,3,4,5]);
         let pkg = Some(&package);
-        let constants = crate::BuildingConstants::default();
+        let constants = crate::load_building_constants(&package).unwrap();
         let mut old = fixture(None, 1);
         for (slot, id) in [(-1,1), (5,1), (2,1), (0,-1), (0,987), (0,0)] {
             assert!(!set_building_assist_at(&mut old, pkg, &constants, 1_999, slot, id).unwrap().changed);

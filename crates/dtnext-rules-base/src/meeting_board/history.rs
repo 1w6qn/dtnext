@@ -41,12 +41,10 @@ fn load(state: &mut PlayerState) -> RuleResult<History> {
     Ok(ext_read(state, HISTORY)?.unwrap_or_default())
 }
 
-fn limit(pkg: &Package, name: &str) -> usize {
-    pkg.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
-        .and_then(|row| row.table("MessageLeaveBoardConstData"))
-        .and_then(|row| row.i64(name))
-        .filter(|v| (1..=100).contains(v))
-        .unwrap_or(10) as usize
+fn limit(pkg: &Package, name: &str) -> Option<usize> {
+    pkg.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)?
+        .table("MessageLeaveBoardConstData")?.i64(name)
+        .filter(|v| (1..=100).contains(v)).map(|v| v as usize)
 }
 
 impl Week {
@@ -113,7 +111,7 @@ pub fn visit(
     let daily = current.days.entry(day).or_default();
     *daily = daily.saturating_add(1);
     let cfg = load_meeting_board_constants(pkg);
-    if cfg.visitor_bonus > 0 && current.earned(&cfg) < cfg.visitor_bonus_limit {
+    if cfg.as_ref().is_some_and(|cfg| cfg.visitor_bonus > 0 && current.earned(cfg) < cfg.visitor_bonus_limit) {
         let credited = current.credit_visits.entry(day).or_default();
         if !credited.iter().any(|who| who == uid) {
             credited.push(uid.to_string());
@@ -127,7 +125,7 @@ pub fn visit(
                 row.card = card.clone();
             }
         }
-    } else if current.visitors.len() < limit(pkg, "VisitorToWeek") {
+    } else if limit(pkg, "VisitorToWeek").is_some_and(|max| current.visitors.len() < max) {
         current.visitors.push(Visitor {
             uid: uid.to_string(),
             card: card
@@ -146,8 +144,8 @@ pub fn visit(
         leave["lastVisitTs"] = json!(ts);
     }
     let this_week = history.get(&week);
-    if let Some(current) = this_week {
-        set_weekly_credit(&mut leave, current.credit_amounts(&cfg));
+    if let (Some(current), Some(cfg)) = (this_week, cfg.as_ref()) {
+        set_weekly_credit(&mut leave, current.credit_amounts(cfg));
     }
     if newer || this_week.is_some() {
         super::store_leave(state, &slot, &leave)?;
@@ -174,11 +172,11 @@ pub fn emoji(state: &mut PlayerState, now: i64, ts: i64, uid: &str, emoji: &str)
     Ok(())
 }
 
-pub fn emote_time(pkg: &Package) -> i64 {
+pub fn emote_time(pkg: &Package) -> RuleResult<i64> {
     pkg.root_record(super::BUILDING_TABLE, super::BUILDING_ROOT_CLASS)
         .and_then(|root| root.i64("MeetingMessageBoardEmoteTime"))
         .filter(|n| *n > 0)
-        .unwrap_or(10)
+        .or_internal("内容包缺少会客室留言冷却时间")
 }
 
 pub(crate) fn decorate(
@@ -191,13 +189,13 @@ pub(crate) fn decorate(
     if history.is_empty() {
         return Ok(());
     }
-    let cfg = pkg.map(load_meeting_board_constants).unwrap_or_default();
+    let cfg = pkg.and_then(load_meeting_board_constants);
     let week = game_week_key(now);
     let current = history.get(&week);
     let previous = history.get(&week.saturating_sub(1));
     board.weekly_visit = current.map_or(0, |w| w.total);
     board.last_week_visit = previous.map_or(0, |w| w.total);
-    board.current_credit = Some(current.map_or((0, 0), |w| w.credit_amounts(&cfg)));
+    board.current_credit = cfg.as_ref().map(|cfg| current.map_or((0, 0), |w| w.credit_amounts(cfg)));
     if let Some(current) = current {
         let today = game_day_key(now);
         board.today_visit = current.days.get(&today).copied().unwrap_or(0);
@@ -218,17 +216,14 @@ pub(crate) fn decorate(
             .collect();
     }
     if let Some(last) = previous {
-        board.history_credit = last.credit_amounts(&cfg).0;
-        board.last_week = last
-            .visitors
-            .iter()
-            .take(pkg.map_or(10, |p| limit(p, "VisitorPreWeek")))
-            .map(|v| {
+        if let Some(cfg) = cfg.as_ref() { board.history_credit = last.credit_amounts(cfg).0; }
+        if let Some(max) = pkg.and_then(|pkg| limit(pkg, "VisitorPreWeek")) {
+            board.last_week = last.visitors.iter().take(max).map(|v| {
                 let mut card = public_card(&v.card, false);
                 card["lastVisitTs"] = json!(v.last_visit);
                 card
-            })
-            .collect();
+            }).collect();
+        }
     }
     board.last_week_sp_reward = board
         .last_week_sp_reward
@@ -268,7 +263,7 @@ pub(crate) fn claim(
 ) -> RuleResult<i64> {
     let mut history = load(state)?;
     let row = some_or!(history.get_mut(&which_week), return Ok(0));
-    let cfg = pkg.map(load_meeting_board_constants).unwrap_or_default();
+    let Some(cfg) = pkg.and_then(load_meeting_board_constants) else { return Ok(0); };
     let (remaining, _) = row.credit_amounts(&cfg);
     if remaining > 0 {
         row.claimed = row.claimed.saturating_add(remaining);

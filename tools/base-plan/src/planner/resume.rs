@@ -106,14 +106,15 @@ pub(crate) fn prepare(
             "原快照已变，不能套用旧动作，请选「以实际存档续排」"
         );
         let formulas = rules::load_manufact_formulas(package);
-        let constants = rules::accrue::load_building_constants(package);
+        let constants = rules::accrue::load_building_constants(package)
+        .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
         let trading = rules::load_trading_constants(package);
-        let clue = rules::clue::load_clue_constants(package);
+        let clue = rules::clue::load_clue_constants(package)?;
         let tick = BuildingTickResources {
             formulas: &formulas,
-            constants: &constants,
+            constants: Some(&constants),
             trading: &trading,
-            clue: &clue,
+            clue: Some(&clue),
             package: Some(package),
         };
         building::tick_elapsed(&mut state, tick, request.origin, CURRENT_VERSION)?;

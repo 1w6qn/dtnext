@@ -387,7 +387,7 @@ pub fn conditioned_manufacture_opening_base(
         Some(control.hunt.as_ref().map_or(control.speed, |h| control.speed.max(h.control_speed + h.cap)))
     };
     let team = ceiling(state, before)?.max(ceiling(state, chosen)?);
-    let extra = basic_speed_buff(package, "MANUFACTURE").unwrap_or(ROOM_SPEEDS[0].3).max(0.0);
+    let extra = basic_speed_buff(package, "MANUFACTURE")?.max(0.0);
     Some(((1.0 + extra * factory_seats as f64 + team) * 10_000.0 + 0.5).ceil() as i64)
 }
 
@@ -557,8 +557,7 @@ pub fn manufacture_speed_ceiling(
         let hunters = prefix(&mut abyss, places);
         let facilities = prefix(&mut automation, places);
         let base = 1.0
-            + basic_speed_buff(package, "MANUFACTURE")
-                .unwrap_or(ROOM_SPEEDS[0].3)
+            + basic_speed_buff(package, "MANUFACTURE").ok_or("内容包缺少制造站基础效率")?
                 .max(0.0)
                 * seats as f64;
         let hunt = control.hunt.as_ref().map(|h| {
@@ -656,8 +655,7 @@ pub fn manufacture_speed_ceiling(
         let fixed_rooms = slots.iter().filter(|s| s.1 == "MANUFACTURE");
         let ordinary_control = (control.speed * 10000.0).ceil() as i64;
         let hunt_control = (hunt.control_speed * 10000.0).ceil() as i64;
-        let base = ((1.0 + basic_speed_buff(package, "MANUFACTURE")
-            .unwrap_or(ROOM_SPEEDS[0].3).max(0.0) * seats as f64) * 10000.0 + 0.5).ceil() as i64;
+        let base = ((1.0 + basic_speed_buff(package, "MANUFACTURE")?.max(0.0) * seats as f64) * 10000.0 + 0.5).ceil() as i64;
         // Before the one canonical replacement, only a subset of the
         // original crew can run. Initial factories contain no hunters;
         // formulas and global resources already use all-configured maxima.

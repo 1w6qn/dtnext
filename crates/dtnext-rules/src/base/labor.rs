@@ -3,8 +3,6 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 
-const DEFAULT_AP_TO_LABOR_RATIO: i64 = 2;
-const DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL: i64 = 4;
 /// 未解锁时的旧口径：1 源石换 10 架。
 const DIAMOND_TO_LABOR: i64 = 10;
 
@@ -32,13 +30,15 @@ struct LaborConstants {
     unlock_level: i64,
 }
 
-fn load_constants(package: Option<&Package>) -> LaborConstants {
-    let root = package.and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS));
-    let positive = |key, fallback| root.and_then(|row| row.i64(key)).filter(|n| *n > 0).unwrap_or(fallback);
-    LaborConstants {
-        ratio: positive("ApToLaborRatio", DEFAULT_AP_TO_LABOR_RATIO),
-        unlock_level: positive("ApToLaborUnlockLevel", DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL),
-    }
+fn load_constants(package: Option<&Package>) -> RuleResult<LaborConstants> {
+    let root = package.and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+        .or_internal("内容包缺少无人机兑换规则")?;
+    let positive = |key| root.i64(key).filter(|n| *n > 0)
+        .ok_or_else(|| RuleError::internal(format!("内容包无人机兑换参数无效：{key}")));
+    Ok(LaborConstants {
+        ratio: positive("ApToLaborRatio")?,
+        unlock_level: positive("ApToLaborUnlockLevel")?,
+    })
 }
 
 fn control_level(state: &mut PlayerState) -> i64 {
@@ -83,7 +83,7 @@ fn buy_labor_inner(
     cost_ap: Option<i64>,
     now: i64,
 ) -> RuleResult<BuyLaborOutcome> {
-    let constants = load_constants(package);
+    let constants = load_constants(package)?;
     let rejected = |reason, labor_value| Ok(BuyLaborOutcome {
         reject: Some(reason),
         labor_value,

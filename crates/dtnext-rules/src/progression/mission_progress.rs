@@ -594,7 +594,7 @@ fn unlock_ready_missions(
     let buckets = some_or!(state.object_keys(&["mission", "missions"]), return Ok(0));
     let index = mission_index(pkg);
     for bucket in buckets {
-        for (id, meta) in index.unlock_candidates(state, pkg, &bucket) {
+        for (id, meta) in index.unlock_candidates(state, &bucket) {
             // 旧日常别名可能已在本轮激活同一规范键。
             if bucket == "DAILY" && state_of(state, &bucket, &id) != MISSION_STATE_LOCKED {
                 continue;

@@ -53,7 +53,7 @@ impl Model<'_> {
             self.tick.formulas,
             slot,
             cost,
-            rules::manufact_reduce_time_unit(self.package),
+            self.manufact_drone_unit,
             now,
         )?;
         if result.applied {

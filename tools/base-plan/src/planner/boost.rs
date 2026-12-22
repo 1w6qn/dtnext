@@ -83,7 +83,7 @@ impl Model<'_> {
             .get_f64(&["building", "rooms", "MANUFACTURE", slot, "processPoint"])
             .unwrap_or_default();
         let points = units as f64 * formula.cost_point as f64 - progress;
-        let unit = rules::manufact_reduce_time_unit(self.package);
+        let unit = self.manufact_drone_unit;
         ((points / unit as f64).ceil() as i64).max(1)
     }
 

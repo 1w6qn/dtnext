@@ -5,8 +5,6 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
-pub const DEFAULT_PRODUCT_ID: &str = "30012";
-pub const DEFAULT_PRODUCT_COUNT: i64 = 2;
 const MAX_BYPRODUCT_PERCENTAGE: i64 = 100;
 const DECOMPOSE_SEQ_PATH: &[&str] = &["building", "decomposeSeq"];
 
@@ -111,16 +109,12 @@ impl FurnitureIndex {
             .count() as i64
     }
 
-    pub fn product(&self, furniture_id: &str) -> (String, i64) {
-        match self.get(furniture_id) {
-            Some(info) => (
-                info.product_id
-                    .clone()
-                    .unwrap_or_else(|| DEFAULT_PRODUCT_ID.to_string()),
-                info.product_count.unwrap_or(DEFAULT_PRODUCT_COUNT).max(0),
-            ),
-            None => (DEFAULT_PRODUCT_ID.to_string(), DEFAULT_PRODUCT_COUNT),
-        }
+    pub fn product(&self, furniture_id: &str) -> Option<(&str, i64)> {
+        let info = self.get(furniture_id)?;
+        Some((
+            info.product_id.as_deref().filter(|id| !id.is_empty())?,
+            info.product_count.filter(|&count| count > 0)?,
+        ))
     }
 
     pub fn byproduct(&self, furniture_id: &str) -> (i64, &[ByProductItem]) {
@@ -156,8 +150,8 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
         let byproduct_group = value.records("ProcessedByProductGroup")
             .filter_map(|item| Some(ByProductItem {
                 item_id: item.str("ItemId")?.to_owned(),
-                item_count: item.i64("ItemCount").unwrap_or(1).max(1),
-                weight: item.i64("Weight").unwrap_or(1).max(1),
+                item_count: item.i64("ItemCount").filter(|&count| count > 0)?,
+                weight: item.i64("Weight").filter(|&weight| weight > 0)?,
             }))
             .collect();
         index.insert(
@@ -279,16 +273,17 @@ pub fn decompose_furniture(
         out.reject = Some(DecomposeReject::NotEnough);
         return Ok(out);
     }
+    let (product_id, per) = index.product(furni_id)
+        .ok_or_else(|| RuleError::bad_request("内容包未定义该家具的分解产物"))?;
     let remaining = owned - times;
     state.set_i64(&["building", "furniture", furni_id, "count"], remaining)?;
-    let (product_id, per) = index.product(furni_id);
     let total = per.saturating_mul(times);
     if total > 0 {
-        dtnext_rules_core::item::Resource::Inventory(&product_id).credit(state, total)?;
+        dtnext_rules_core::item::Resource::Inventory(product_id).credit(state, total)?;
     }
     out.applied = true;
     out.remaining = remaining;
-    out.product_id = product_id;
+    out.product_id = product_id.to_owned();
     out.product_count = total;
 
     // ProcessedByProductPercentage 是每件独立命中的整数百分比，命中后按权重选一项。

@@ -96,7 +96,7 @@ pub fn conditioned_trade_opening_base(
     let (pool, _) = crate::resource_points::production_pool_with_frozen_crew(package, state, frozen)?;
     let before = crate::mood::trade_control_ceiling(package, state, &pool, Some(old), None)?;
     let after = crate::mood::trade_control_ceiling(package, state, &pool, Some(chosen), None)?;
-    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3).max(0.0);
+    let basic = basic_speed_buff(package, "TRADING")?.max(0.0);
     Some(((1.0 + 3.0 * basic + before.max(after)) * 10000.0 + 0.5).ceil() as i64 + 2)
 }
 
@@ -116,7 +116,7 @@ pub fn trade_opening_base_with_required_center(
     let pool = crate::resource_points::production_pool_ceiling(package, state)?;
     let old = crate::mood::trade_control_ceiling(package, state, &pool, Some(original), None)?;
     let new = crate::mood::trade_control_ceiling(package, state, &pool, Some(allowed), Some(mandatory))?;
-    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3).max(0.0);
+    let basic = basic_speed_buff(package, "TRADING")?.max(0.0);
     Some(((1.0 + 3.0 * basic + old.max(new)) * 10_000.0 + 0.5).ceil() as i64 + 2)
 }
 
@@ -349,7 +349,7 @@ pub(crate) fn long_order_rate_bound(
         )
     }));
     let mut best = vec![(0.0_f64, 0.0_f64); limit as usize + 1];
-    let basic = basic_speed_buff(package, "TRADING").unwrap_or(ROOM_SPEEDS[1].3);
+    let basic = basic_speed_buff(package, "TRADING")?;
     let fresh_base = 1.0 + 3.0 * basic.max(0.0) + control;
     let mut priced = CrewExclusion::default();
     for (i, (ha, a)) in crew.iter().enumerate() {

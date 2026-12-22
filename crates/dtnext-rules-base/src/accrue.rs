@@ -12,9 +12,6 @@ pub(crate) use elapsed::project_labor_speed;
 pub(crate) use hire::hire_stock_full;
 pub use hire::refresh_hire_timeline;
 
-pub const DEFAULT_LABOR_RECOVER_TIME: i64 = 360;
-/// 默认每日信赖量；内容包缺表时使用（官方 720，即每小时 30）。
-pub const DEFAULT_BASIC_FAVOR_PER_DAY: i64 = 720;
 pub const MAX_CHAR_AP: f64 = 8_640_000.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -23,28 +20,12 @@ pub struct BuildingConstants {
     pub basic_favor_per_day: i64,
 }
 
-impl Default for BuildingConstants {
-    fn default() -> Self {
-        Self {
-            labor_recover_time: DEFAULT_LABOR_RECOVER_TIME,
-            basic_favor_per_day: DEFAULT_BASIC_FAVOR_PER_DAY,
-        }
-    }
-}
-
-pub fn load_building_constants(package: &Package) -> BuildingConstants {
-    let defaults = BuildingConstants::default();
-    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return defaults);
-    BuildingConstants {
-        labor_recover_time: root
-            .i64("LaborRecoverTime")
-            .filter(|value| *value > 0)
-            .unwrap_or(defaults.labor_recover_time),
-        basic_favor_per_day: root
-            .i64("BasicFavorPerDay")
-            .filter(|value| *value > 0)
-            .unwrap_or(defaults.basic_favor_per_day),
-    }
+pub fn load_building_constants(package: &Package) -> Option<BuildingConstants> {
+    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    Some(BuildingConstants {
+        labor_recover_time: root.i64("LaborRecoverTime").filter(|value| *value > 0)?,
+        basic_favor_per_day: root.i64("BasicFavorPerDay").filter(|value| *value >= 0)?,
+    })
 }
 
 /// 分别返回更新计时的人数和心情实际恢复的人数。
@@ -374,10 +355,10 @@ pub fn accrue_building_outputs_to(
             advance_building(
                 &mut prepared,
                 Some(package),
-                &load_building_constants(package),
+                load_building_constants(package).as_ref(),
                 &crate::manufacture::load_manufact_formulas(package),
                 &crate::trading::load_trading_constants(package),
-                &crate::clue::load_clue_constants(package),
+                crate::clue::load_clue_constants(package).ok().as_ref(),
                 ts,
             )
             .map_err(|error| crate::RuleError::internal(error.to_string()))?;

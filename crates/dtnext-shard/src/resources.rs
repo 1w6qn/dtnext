@@ -71,14 +71,14 @@ pub(super) struct ShardResources {
     pub(super) training_ground: Arc<dtnext_rules::TrainingGroundTables>,
     /// 内容包缺失时保留原有的空表和常量默认值。
     pub(super) manufact_formulas: HashMap<String, ManufactFormula>,
-    pub(super) manufact_input_capacity: i64,
+    pub(super) manufact_input_capacity: Option<i64>,
     pub(super) workshop_formulas: HashMap<String, WorkshopFormula>,
     pub(super) workshop_bonus: HashMap<String, Vec<String>>,
     pub(super) item_catalog: dtnext_rules::ItemCatalog,
     pub(super) char_names: dtnext_rules::CharNameIndex,
-    pub(super) building_constants: BuildingConstants,
+    pub(super) building_constants: Option<BuildingConstants>,
     pub(super) trading: TradingConstants,
-    pub(super) clue: ClueConstants,
+    pub(super) clue: Option<ClueConstants>,
     pub(super) furniture: Arc<FurnitureIndex>,
     pub(super) max_favor: i64,
 }
@@ -87,9 +87,9 @@ impl ShardResources {
     pub(super) fn building_tick(&self) -> dtnext_rules::building_timeline::BuildingTickResources<'_> {
         dtnext_rules::building_timeline::BuildingTickResources {
             formulas: &self.manufact_formulas,
-            constants: &self.building_constants,
+            constants: self.building_constants.as_ref(),
             trading: &self.trading,
-            clue: &self.clue,
+            clue: self.clue.as_ref(),
             package: self.package.as_deref(),
         }
     }
@@ -306,22 +306,21 @@ impl ShardResources {
             .as_deref()
             .map(dtnext_rules::load_manufact_formulas)
             .unwrap_or_default();
-        let manufact_input_capacity = package
-            .as_deref()
-            .map(dtnext_rules::manufact_input_capacity)
-            .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
-        let building_constants = package
-            .as_deref()
-            .map(dtnext_rules::load_building_constants)
-            .unwrap_or_default();
+        let manufact_input_capacity = package.as_deref().and_then(dtnext_rules::manufact_input_capacity);
+        let building_constants = package.as_deref().and_then(dtnext_rules::load_building_constants);
         let trading = package
             .as_deref()
             .map(dtnext_rules::load_trading_constants)
             .unwrap_or_default();
-        let clue = package
-            .as_deref()
-            .map(dtnext_rules::load_clue_constants)
-            .unwrap_or_default();
+        let clue = package.as_deref().and_then(|package| {
+            match dtnext_rules::load_clue_constants(package) {
+                Ok(constants) => Some(constants),
+                Err(error) => {
+                    tracing::warn!(%error, content_hash = %package.content_hash, "线索功能不可用");
+                    None
+                }
+            }
+        });
         let furniture = Arc::new(
             package
                 .as_deref()

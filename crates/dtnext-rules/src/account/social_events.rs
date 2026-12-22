@@ -64,7 +64,7 @@ pub(crate) fn apply_sender(
                 crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
             }
             state.set_value(&["status", "uid"], json!(uid))?;
-            let constants = crate::clue::load_clue_constants(package);
+            let constants = crate::clue::load_clue_constants(package)?;
             let manual = args["manual"].as_bool().or_bad_request("缺少线索赠送方式")?;
             let id = match args.field_str("clueId")
                 .filter(|s| !s.is_empty())
@@ -138,7 +138,7 @@ pub(crate) fn apply_sender(
             let path = ["meetingBoard","nextEmoji",target];
             let next = ext_get(state,&path).and_then(|v| v.as_i64()).unwrap_or(0);
             if now < next { return Ok(json!({"nextTs":next})); }
-            let next = now.saturating_add(crate::meeting_board::emote_time(package));
+            let next = now.saturating_add(crate::meeting_board::emote_time(package)?);
             let id = format!("board-emoji:{uid}:{target}:{now}");
             queue(state,&id,target,"boardEmoji",now,json!({"uid":uid,"emoji":emoji}))?;
             ext_set(state,&path,json!(next))?;

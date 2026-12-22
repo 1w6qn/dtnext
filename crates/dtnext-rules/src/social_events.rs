@@ -38,7 +38,7 @@ pub fn apply(
             if payload.field_i64("ts")
                 .is_some_and(|end| end > now)
             {
-                let constants = crate::clue::load_clue_constants(package);
+                let constants = crate::clue::load_clue_constants(package)?;
                 state.set_value(&["status", "uid"], json!(uid))?;
                 crate::clue::accept_clue_gift(state, &constants, payload, now)?;
             }
