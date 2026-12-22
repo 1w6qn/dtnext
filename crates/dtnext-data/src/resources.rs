@@ -1,14 +1,133 @@
 //! 不可变资源发布。current.json 只保存 release.json 的 SHA-256，校验后才供启动使用。
-mod storage;
+mod storage {
+    //! Share *bytes* between immutable releases. Keep every descriptor and every
+    //! original path: sharing an object never changes a replay's release id.
+    use super::{read_release_manifest, safe_relative, validate_release_id, Manifest};
+    use anyhow::{ensure, Context, Result};
+    use sha2::{Digest, Sha256};
+    use std::{
+        collections::BTreeMap,
+        fs, io,
+        path::{Path, PathBuf},
+    };
+
+    fn identical(file: &Path, expected: &str, length: u64) -> bool {
+        let check = || -> Result<bool> {
+            ensure!(file.symlink_metadata()?.is_file() && file.canonicalize()? == file);
+            let mut source = fs::File::open(file)?;
+            if source.metadata()?.len() != length {
+                return Ok(false);
+            }
+            let mut hash = Sha256::new();
+            io::copy(&mut source, &mut hash)?;
+            Ok(format!("{:x}", hash.finalize()) == expected)
+        };
+        check().unwrap_or(false)
+    }
+
+    /// May only replace files inside a newly-created, unpublished candidate.
+    /// Caller still verifies the entire staged release after linking and before
+    /// committing it. Unsupported hard links (e.g. FAT) leave the private copy.
+    pub fn share_candidate_files(
+        root: &Path,
+        stage: &Path,
+        manifest: &Manifest,
+    ) -> Result<(usize, u64)> {
+        let canonical = root.canonicalize()?;
+        let releases = canonical.join("releases");
+        let stage = stage.canonicalize()?;
+        let name = stage
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("资源暂存目录无效")?;
+        ensure!(
+            (stage.parent() == Some(&canonical) && name.starts_with(".staging-"))
+                || (stage.parent() == Some(&releases) && name.starts_with(".desktop-import-")),
+            "只能在本次尚未发布的暂存目录中合并资源"
+        );
+
+        let mut pool: BTreeMap<String, PathBuf> = BTreeMap::new();
+        if releases.try_exists()? {
+            ensure!(
+                releases.canonicalize()? == releases,
+                "资源库不能指向其他位置"
+            );
+            for peer in fs::read_dir(&releases)?.flatten() {
+                let dir = peer.path();
+                let id = peer.file_name();
+                let Some(id) = id.to_str().filter(|id| validate_release_id(id).is_ok()) else {
+                    continue;
+                };
+                if !peer.file_type().is_ok_and(|t| t.is_dir())
+                    || !dir
+                        .join("release.json")
+                        .canonicalize()
+                        .is_ok_and(|p| p == dir.join("release.json"))
+                {
+                    continue;
+                }
+                if let Ok(previous) = read_release_manifest(&dir, id) {
+                    for (file, hash) in previous.files {
+                        pool.entry(hash).or_insert_with(|| dir.join(file));
+                    }
+                }
+            }
+        }
+
+        let mut shared = 0;
+        let mut saved = 0;
+        for (relative, expected) in &manifest.files {
+            let path = stage.join(safe_relative(relative)?);
+            let meta = path.symlink_metadata()?;
+            ensure!(
+                meta.is_file() && path.canonicalize()? == path,
+                "资源载荷不是本地普通文件：{relative}"
+            );
+            // 暂存副本即将被替换；无论链接是否成功，发布前都会校验最终留下的文件。
+            if let Some(source) = pool
+                .get(expected)
+                .filter(|source| identical(source, expected, meta.len()))
+            {
+                // The temporary entry is on the same volume. A failed operation
+                // cannot unlink the candidate's only copy or change the old release.
+                let link = stage.join(format!(".reusing-{shared}-{expected}"));
+                if fs::hard_link(source, &link).is_ok() {
+                    if let Err(e) = fs::rename(&link, &path) {
+                        fs::remove_file(&link)?;
+                        if !matches!(
+                            e.kind(),
+                            io::ErrorKind::PermissionDenied | io::ErrorKind::AlreadyExists
+                        ) {
+                            return Err(e.into());
+                        }
+                    } else {
+                        shared += 1;
+                        saved += meta.len();
+                    }
+                }
+            }
+            pool.insert(expected.clone(), path);
+        }
+        Ok((shared, saved))
+    }
+}
 pub use storage::share_candidate_files;
 
 fn gameplay_catalog_bytes(name: &str) -> Result<Vec<u8>> {
     let exe = std::env::current_exe()?;
     // An installed executable belongs to its release root, never the caller's working directory.
     // Development commands and other library tools use their explicit workspace as cwd.
-    let root = exe.ancestors().skip(1).find(|dir| dir.join("build-manifest.json").is_file()
-        || dir.join("Cargo.toml").is_file() && dir.join("crates/dtnext-rules-rlv2/Cargo.toml").is_file())
-        .map(Path::to_owned).map(Ok).unwrap_or_else(std::env::current_dir)?;
+    let root = exe
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("build-manifest.json").is_file()
+                || dir.join("Cargo.toml").is_file()
+                    && dir.join("crates/dtnext-rules-rlv2/Cargo.toml").is_file()
+        })
+        .map(Path::to_owned)
+        .map(Ok)
+        .unwrap_or_else(std::env::current_dir)?;
     let path = root.join("data").join(name);
     fs::read(&path).with_context(|| format!("读取规则 {}", path.display()))
 }
@@ -79,16 +198,24 @@ pub fn safe_relative(value: &str) -> Result<&Path> {
 // Earlier releases may list opaque sidecars. Keep their original hashes verifiable,
 // but never parse them as game data or admit them to a new release.
 pub fn archived_rule_key(key: &str) -> bool {
-    key.strip_prefix("rule-data/").and_then(|file| file.strip_suffix(".json"))
-        .is_some_and(|name| (1..=96).contains(&name.len())
-            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    key.strip_prefix("rule-data/")
+        .and_then(|file| file.strip_suffix(".json"))
+        .is_some_and(|name| {
+            (1..=96).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
 }
 
 pub fn validate_key(key: &str) -> Result<()> {
     safe_relative(key)?;
     match key.split_once('/') {
         Some(("shop" | "gacha" | "crisis" | "crisisV2" | "depot", file))
-            if !file.contains('/') && file.ends_with(".json") => Ok(()),
+            if !file.contains('/') && file.ends_with(".json") =>
+        {
+            Ok(())
+        }
         _ => bail!("unsupported resource config key: {key}"),
     }
 }
@@ -321,7 +448,9 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
             if id.is_empty() {
                 bail!("empty template shop id");
             }
-            if shop.is_null() { continue; }
+            if shop.is_null() {
+                continue;
+            }
             config_object(shop, "template shop")?;
             let groups: Vec<_> = match &shop["shopGroup"] {
                 Value::Object(groups) => groups.values().collect(),
@@ -378,7 +507,9 @@ impl OpenedRelease {
     }
 
     pub fn current_if_present(root: &Path) -> Result<Option<Self>> {
-        current_id_if_present(root)?.map(|id| Self::open(root, &id)).transpose()
+        current_id_if_present(root)?
+            .map(|id| Self::open(root, &id))
+            .transpose()
     }
 
     pub fn open(root: &Path, id: &str) -> Result<Self> {
@@ -434,7 +565,9 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
                         Ok(0) => break,
                         Ok(count) => count,
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(error) => return Err(error).with_context(|| format!("read resource {name}")),
+                        Err(error) => {
+                            return Err(error).with_context(|| format!("read resource {name}"))
+                        }
                     };
                     hash.update(&scratch[..count]);
                 }
@@ -460,7 +593,8 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
                 }
             }
             let local = verify();
-            tasks.into_iter()
+            tasks
+                .into_iter()
                 .filter_map(|task| task.join().expect("resource verifier panicked"))
                 .chain(local)
                 .min_by_key(|(index, _)| *index)
@@ -473,7 +607,11 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
 }
 
 pub fn validate_release_id(id: &str) -> Result<()> {
-    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
         bail!("invalid resource release id");
     }
     Ok(())
@@ -490,7 +628,10 @@ pub fn read_release_manifest(entry: &Path, id: &str) -> Result<Manifest> {
     fs::File::open(&path)
         .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
         .with_context(|| format!("read resource release manifest {}", path.display()))?;
-    anyhow::ensure!(bytes.len() as u64 <= MAX_BYTES, "resource release manifest too large");
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        "resource release manifest too large"
+    );
     parse_release_manifest(&bytes, id)
 }
 
@@ -509,8 +650,12 @@ pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
     }
     if let Some(package) = &manifest.package {
         safe_relative(package)?;
-        if !manifest.files.contains_key(&format!("{package}/manifest.json"))
-            || !manifest.files.contains_key(&format!("{package}/schema.json"))
+        if !manifest
+            .files
+            .contains_key(&format!("{package}/manifest.json"))
+            || !manifest
+                .files
+                .contains_key(&format!("{package}/schema.json"))
         {
             bail!("resource package missing manifest/schema");
         }
@@ -532,21 +677,33 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     verify_release_files(&root, &manifest.files)?;
     // A full archive inspection verifies the other artifacts without installing
     // them as gameplay. Normal startup never opens these auxiliary JSON files.
-    for key in manifest.config_keys.iter().filter(|key| !archived_rule_key(key)) {
+    for key in manifest
+        .config_keys
+        .iter()
+        .filter(|key| !archived_rule_key(key))
+    {
         let bytes = fs::read(root.join(format!("configs/{key}")))?;
         let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
-        validate_config_shape(key, &value).with_context(|| format!("invalid resource config {key}"))?;
+        validate_config_shape(key, &value)
+            .with_context(|| format!("invalid resource config {key}"))?;
     }
     load_release_dir(root, id, manifest, None)
 }
 
 fn load_release_dir(
-    root: PathBuf, id: &str, manifest: Manifest, tables: Option<&[&str]>,
+    root: PathBuf,
+    id: &str,
+    manifest: Manifest,
+    tables: Option<&[&str]>,
 ) -> Result<OpenedRelease> {
     let package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
         let table_files = package_manifest.tables.iter().flat_map(|table| {
-            let indexes = table.indexes.iter().flatten().map(|index| index.file.as_str());
+            let indexes = table
+                .indexes
+                .iter()
+                .flatten()
+                .map(|index| index.file.as_str());
             std::iter::once(table.file.as_str()).chain(indexes)
         });
         for file in std::iter::once(package_manifest.schema_file()).chain(table_files) {
@@ -555,7 +712,8 @@ fn load_release_dir(
                 bail!("unlisted file referenced by resource package: {file}");
             }
         }
-        let mut loaded = crate::Package::from_manifest(root.join(package), package_manifest, tables)?;
+        let mut loaded =
+            crate::Package::from_manifest(root.join(package), package_manifest, tables)?;
         loaded.release = Some(ReleaseIdentity {
             release_id: id.to_owned(),
             res_version: manifest.res_version.clone(),
@@ -566,7 +724,11 @@ fn load_release_dir(
         None
     };
     Ok(OpenedRelease {
-        release: Release { id: id.to_owned(), root, manifest },
+        release: Release {
+            id: id.to_owned(),
+            root,
+            manifest,
+        },
         package,
     })
 }

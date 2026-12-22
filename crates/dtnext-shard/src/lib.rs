@@ -2,67 +2,69 @@
 
 mod activities;
 mod advanced_gacha;
-mod vec_break;
-mod team_quest;
-mod interlock;
-mod fifth_anniv;
-mod mainline_bp;
 mod april_fool;
 mod arcade;
 mod arkhub;
 mod arkodc;
-mod boss_rush;
-mod football;
-mod halfidle;
 mod autochess;
 mod autochess_verify1;
+mod boss_rush;
+mod building;
 mod enemy_duel;
+mod fifth_anniv;
+mod football;
+mod halfidle;
+mod interlock;
+mod mainline_bp;
 mod multiplay;
 mod multiplay_v3;
 mod multiplay_verify2;
-mod building;
-mod persist;
 mod partition_wal;
-mod response_push;
-mod response_gzip;
+mod persist;
 mod player;
+mod response_gzip;
+mod response_push;
 mod social;
-use social::SocialDirectory;
+mod team_quest;
+mod vec_break;
 use player::PlayerWorker;
+use social::SocialDirectory;
 mod commit;
 mod control;
 use control::validate_control_token;
-mod resident;
-mod reply;
 mod combat;
 mod gallery;
 mod mail;
-mod operator_backup;
-mod operator_building;
+mod reply;
+mod resident;
+include!("operator_recovery.rs");
 mod base_plan_snapshot;
+mod operator_building;
 mod operator_squad;
-mod operator_replay;
-mod operator_gold;
-mod operator_save;
-mod operator_progress;
-mod pay;
-mod quest_battle;
-mod player_journey;
+include!("operator_grants.rs");
 mod execution;
+mod operator_save;
+mod pay;
+mod player_journey;
 pub mod player_ops;
+mod quest_battle;
 pub use execution::PlayerOperation;
 mod resources;
 mod rlv2;
-mod sandbox;
 mod router;
 mod rune;
 mod runtime;
+mod sandbox;
 mod save_import;
-mod sync;
 mod stage_fog;
-mod story_collection_legacy;
 mod storage;
+mod story_collection_legacy;
+mod sync;
 mod update;
+pub use arkhub::{
+    arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES,
+    ARKHUB_PIXEL_PUBLISH_LIMIT,
+};
 pub use persist::{
     OP_ACT38SIDE, OP_SHOP_BUY_CASH_GOOD, OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EPGS_GOOD,
     OP_SHOP_BUY_EXTRA_GOOD, OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP,
@@ -70,16 +72,9 @@ pub use persist::{
     OP_SHOP_BUY_HIGH_GOOD, OP_SHOP_BUY_LMTGS_GOOD, OP_SHOP_BUY_LOW_GOOD, OP_SHOP_BUY_REP_GOOD,
     OP_SHOP_BUY_SKIN_GOOD, OP_SHOP_BUY_SOCIAL_GOOD,
 };
-pub use update::{PlayerUpdate, UpdatePolicy};
-pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use resources::{import_startup_configs, load_standalone_content_configs};
+pub use update::{PlayerUpdate, UpdatePolicy};
 mod server_notice;
-pub use router::{
-    ControlError, ControlHandle, ControlRequest, ControlResult, ControlRouter, ShardDispatchError,
-    ShardHandle, ShardRouter,
-};
-pub use save_import::SaveImportError;
-use storage::ShardStore;
 use crate::persist::{
     OP_ACTIVITY_CHECKIN, OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START,
     OP_CHAR_BUILD_ADDON_FINISH, OP_CHAR_BUILD_ADDON_START, OP_CRISIS_BATTLE_FINISH,
@@ -88,10 +83,15 @@ use crate::persist::{
     OP_CRISIS_GET_INFO, OP_CRISIS_UNLOCK_MAP_RANK, OP_CRISIS_UNLOCK_RUNE,
     OP_CRISIS_V2_BATTLE_FINISH, OP_CRISIS_V2_BATTLE_START, OP_CRISIS_V2_BUY_GOOD,
     OP_CRISIS_V2_CONFIRM_MISSIONS, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_GET_INFO,
-    OP_QUEST_SAVE_REPLAY,
-    OP_SET_PUSH_FLAG, OP_SYNC_DATA,
-    OP_TRAINING_GROUND_BATTLE_FINISH, OP_TRAINING_GROUND_BATTLE_START,
+    OP_QUEST_SAVE_REPLAY, OP_SET_PUSH_FLAG, OP_SYNC_DATA, OP_TRAINING_GROUND_BATTLE_FINISH,
+    OP_TRAINING_GROUND_BATTLE_START,
 };
+pub use router::{
+    ControlError, ControlHandle, ControlRequest, ControlResult, ControlRouter, ShardDispatchError,
+    ShardHandle, ShardRouter,
+};
+pub use save_import::SaveImportError;
+use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -127,7 +127,11 @@ pub enum PlayerSeed {
 impl PlayerSeed {
     pub fn load(&self) -> Result<PlayerState> {
         match self {
-            PlayerSeed::Minimal => Ok(dtnext_rules::save_template(dtnext_rules::SaveTemplate::NewPlayer, None, 0)?),
+            PlayerSeed::Minimal => Ok(dtnext_rules::save_template(
+                dtnext_rules::SaveTemplate::NewPlayer,
+                None,
+                0,
+            )?),
             // 分区字节与种子缓冲共享（零拷贝）：每个玩家只解析自己碰到的分区。
             PlayerSeed::Json(bytes) => PlayerState::from_save_shared(Arc::clone(bytes)),
         }
@@ -206,7 +210,10 @@ impl ShardReply {
     }
 
     fn plain(bytes: impl Into<Bytes>) -> Self {
-        Self { bytes: bytes.into(), gzip: false }
+        Self {
+            bytes: bytes.into(),
+            gzip: false,
+        }
     }
 }
 

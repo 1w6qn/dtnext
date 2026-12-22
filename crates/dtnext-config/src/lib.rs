@@ -1,5 +1,21 @@
 pub mod clock;
-mod error;
+mod error {
+    use std::fmt;
+
+    #[derive(Debug, thiserror::Error)]
+    pub enum Error {
+        #[error("config: {0}")]
+        Config(String),
+    }
+
+    impl Error {
+        pub fn config(msg: impl fmt::Display) -> Self {
+            Error::Config(msg.to_string())
+        }
+    }
+
+    pub type Result<T> = std::result::Result<T, Error>;
+}
 pub use error::{Error, Result};
 
 use serde::Deserialize;
@@ -95,7 +111,12 @@ pub struct StorageConfig {
 
 impl Default for StorageConfig {
     fn default() -> Self {
-        Self { shard_database: ShardDatabase::Redb, config_cache_mib: 8, shard_cache_mib: None, require_shard_storage_on_start: false }
+        Self {
+            shard_database: ShardDatabase::Redb,
+            config_cache_mib: 8,
+            shard_cache_mib: None,
+            require_shard_storage_on_start: false,
+        }
     }
 }
 
@@ -108,7 +129,10 @@ pub struct CaptureConfig {
 
 impl Default for CaptureConfig {
     fn default() -> Self {
-        Self { capacity: 200, max_body_bytes: 16 * 1024 }
+        Self {
+            capacity: 200,
+            max_body_bytes: 16 * 1024,
+        }
     }
 }
 
@@ -176,31 +200,58 @@ impl Default for AssetDistributionConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AssetPlatform { Windows, Android, Ios }
+pub enum AssetPlatform {
+    Windows,
+    Android,
+    Ios,
+}
 
 impl AssetPlatform {
     pub fn as_str(self) -> &'static str {
-        match self { Self::Windows => "Windows", Self::Android => "Android", Self::Ios => "IOS" }
+        match self {
+            Self::Windows => "Windows",
+            Self::Android => "Android",
+            Self::Ios => "IOS",
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AssetRegion { Cn, En, Jp, Kr, Tc }
+pub enum AssetRegion {
+    Cn,
+    En,
+    Jp,
+    Kr,
+    Tc,
+}
 
 impl AssetRegion {
     pub fn as_str(self) -> &'static str {
-        match self { Self::Cn => "CN", Self::En => "EN", Self::Jp => "JP", Self::Kr => "KR", Self::Tc => "TC" }
+        match self {
+            Self::Cn => "CN",
+            Self::En => "EN",
+            Self::Jp => "JP",
+            Self::Kr => "KR",
+            Self::Tc => "TC",
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AssetMode { Current, Historical, Patch }
+pub enum AssetMode {
+    Current,
+    Historical,
+    Patch,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AssetConflictPolicy { Auto, Strict }
+pub enum AssetConflictPolicy {
+    Auto,
+    Strict,
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -344,40 +395,78 @@ impl Config {
     pub fn from_toml(text: &str) -> crate::Result<Self> {
         let config: Self = toml::from_str(text).map_err(|e| crate::Error::config(e.to_string()))?;
         if !(1..=1024).contains(&config.storage.config_cache_mib)
-            || config.storage.shard_cache_mib.is_some_and(|v| !(1..=1024).contains(&v))
+            || config
+                .storage
+                .shard_cache_mib
+                .is_some_and(|v| !(1..=1024).contains(&v))
         {
-            return Err(crate::Error::config("[storage] cache sizes must be 1..=1024 MiB"));
+            return Err(crate::Error::config(
+                "[storage] cache sizes must be 1..=1024 MiB",
+            ));
         }
-        if config.storage.shard_database == ShardDatabase::Sqlite && config.log_dir.as_deref().is_none_or(str::is_empty) {
-            return Err(crate::Error::config("[storage].shard_database = sqlite requires log_dir"));
+        if config.storage.shard_database == ShardDatabase::Sqlite
+            && config.log_dir.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(crate::Error::config(
+                "[storage].shard_database = sqlite requires log_dir",
+            ));
         }
-        if config.storage.require_shard_storage_on_start && config.log_dir.as_deref().is_none_or(str::is_empty) {
-            return Err(crate::Error::config("[storage].require_shard_storage_on_start requires log_dir"));
+        if config.storage.require_shard_storage_on_start
+            && config.log_dir.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(crate::Error::config(
+                "[storage].require_shard_storage_on_start requires log_dir",
+            ));
         }
-        if config.capture.capacity > 4096 || config.capture.max_body_bytes > 256 * 1024
-            || config.capture.capacity.saturating_mul(config.capture.max_body_bytes) > 64 * 1024 * 1024
+        if config.capture.capacity > 4096
+            || config.capture.max_body_bytes > 256 * 1024
+            || config
+                .capture
+                .capacity
+                .saturating_mul(config.capture.max_body_bytes)
+                > 64 * 1024 * 1024
         {
             return Err(crate::Error::config("[capture] limits exceeded: 4096 records, 256 KiB/body and 64 MiB retained per direction"));
         }
         if config.system_content.notice_path.as_os_str().is_empty()
             || config.system_content.marquee_path.as_os_str().is_empty()
-            || config.system_content.switch_releases_path.as_os_str().is_empty()
+            || config
+                .system_content
+                .switch_releases_path
+                .as_os_str()
+                .is_empty()
         {
-            return Err(crate::Error::config("[system_content] paths must not be empty"));
+            return Err(crate::Error::config(
+                "[system_content] paths must not be empty",
+            ));
         }
-        if !config.custom_gameplay_inputs && (config.shop_path.is_some() || config.voucher_path.is_some()
-            || config.gacha_detail_path.is_some() || config.crisis_v1_path.is_some() || config.crisis_v2_path.is_some()
-            || config.autochess_season_path.is_some() || config.autochess_regulation_path.is_some()
-            || config.autochess_hidden_boss.is_some() || config.custom_rune_catalog_path.is_some()
-            || config.rune_archive_day.is_some())
+        if !config.custom_gameplay_inputs
+            && (config.shop_path.is_some()
+                || config.voucher_path.is_some()
+                || config.gacha_detail_path.is_some()
+                || config.crisis_v1_path.is_some()
+                || config.crisis_v2_path.is_some()
+                || config.autochess_season_path.is_some()
+                || config.autochess_regulation_path.is_some()
+                || config.autochess_hidden_boss.is_some()
+                || config.custom_rune_catalog_path.is_some()
+                || config.rune_archive_day.is_some())
         {
             return Err(crate::Error::config("原包模式不读取外部玩法配置；使用自创玩法请显式设置 custom_gameplay_inputs=true，或删除外部游戏数据路径"));
         }
         if config.rune_archive_day.is_some() && config.custom_rune_catalog_path.is_none() {
-            return Err(crate::Error::config("rune_archive_day requires an explicit custom_rune_catalog_path"));
+            return Err(crate::Error::config(
+                "rune_archive_day requires an explicit custom_rune_catalog_path",
+            ));
         }
-        if config.custom_content_path.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
-            return Err(crate::Error::config("custom_content_path must not be empty"));
+        if config
+            .custom_content_path
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            return Err(crate::Error::config(
+                "custom_content_path must not be empty",
+            ));
         }
         Ok(config)
     }
@@ -398,7 +487,9 @@ pub struct UserAccountsConfig {
     #[serde(default = "managed_identity_required")]
     pub require_identity: bool,
 }
-fn managed_identity_required() -> bool { true }
+fn managed_identity_required() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -455,6 +546,10 @@ pub struct MultiplayPolicy {
 
 impl MultiplayPolicy {
     pub fn forbidden_for(&self, uid: &str, now: i64) -> i64 {
-        self.forbidden_until.get(uid).copied().filter(|until| *until > now).unwrap_or(0)
+        self.forbidden_until
+            .get(uid)
+            .copied()
+            .filter(|until| *until > now)
+            .unwrap_or(0)
     }
 }

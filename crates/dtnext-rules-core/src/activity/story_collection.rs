@@ -1,14 +1,69 @@
-use crate::prelude::*;
-use dtnext_data::List;
 use super::stage_cleared;
 use super::tables::{detail_list, first_detail};
 use super::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use super::window::ActivityPeriod;
+use crate::prelude::*;
 use crate::reward::RewardBundle;
 use crate::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE};
+use dtnext_data::List;
 
-pub mod legacy;
+pub mod legacy {
+    use crate::prelude::*;
+    use crate::reward::RewardBundle;
+
+    pub const PARTITION: &str = "TYPE_ACT4D0";
+
+    pub fn init(state: &mut PlayerState, id: &str) -> RuleResult {
+        let root = ["activity", PARTITION, id];
+        if !state.get(&root).is_some_and(|entry| entry.is_object()) {
+            state.set_value(
+                &root,
+                json!({ "milestone": { "point": 0, "rewards": {} }, "story": {} }),
+            )?;
+            return Ok(());
+        }
+        let point = ["activity", PARTITION, id, "milestone", "point"];
+        if state.get_i64(&point).is_none() {
+            state.set_i64(&point, 0)?;
+        }
+        for path in [
+            &["activity", PARTITION, id, "milestone", "rewards"][..],
+            &["activity", PARTITION, id, "story"][..],
+        ] {
+            if !state.get(path).is_some_and(|entry| entry.is_object()) {
+                state.set_value(path, json!({}))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn point_total(state: &mut PlayerState, id: &str) -> i64 {
+        state.get_i64_or_zero(&["activity", PARTITION, id, "milestone", "point"])
+    }
+
+    pub fn currency_activity(item_id: &str) -> Option<&'static str> {
+        match item_id {
+            "act4d0_intelligencepoint" => Some("act4d0"),
+            "act6d5_point_firecracker" => Some("act6d5"),
+            "act7d5_point_coupon" => Some("act7d5"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn grant_currency(
+        state: &mut PlayerState,
+        reward: &RewardBundle,
+    ) -> RuleResult<bool> {
+        let id = some_or!(currency_activity(&reward.id), return Ok(false));
+        init(state, id)?;
+        let total = point_total(state, id)
+            .saturating_add(reward.count)
+            .min(i64::from(i32::MAX));
+        state.set_i64(&["activity", PARTITION, id, "milestone", "point"], total)?;
+        Ok(true)
+    }
+}
 
 pub const TYPE: &str = "MINISTORY";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -25,7 +80,9 @@ pub fn modern_basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
 }
 
 pub fn detail_rows(package: &Package) -> impl Iterator<Item = Record<'_>> {
-    detail_list(package, DETAILS).into_iter().flat_map(List::records)
+    detail_list(package, DETAILS)
+        .into_iter()
+        .flat_map(List::records)
 }
 
 pub fn modern_token<'a>(package: &'a Package, id: &str) -> Option<&'a str> {
@@ -55,9 +112,8 @@ fn legacy_stage(package: &Package, id: &str, stage: &str) -> bool {
 }
 
 pub fn stage_belongs(package: &Package, stage: &str) -> bool {
-    stage_activity(stage).is_some_and(|id| {
-        modern_basic(package, id).is_some() || legacy_stage(package, id, stage)
-    })
+    stage_activity(stage)
+        .is_some_and(|id| modern_basic(package, id).is_some() || legacy_stage(package, id, stage))
 }
 
 pub fn stage_gate(package: &Package, stage: &str, now: i64) -> Option<bool> {

@@ -1,17 +1,92 @@
-mod act3d0;
-mod act5d0;
-mod act9d0;
+include!("activity/progress.rs");
+include!("activity/beginners.rs");
 mod act12d6;
-mod act42d0;
-mod act_dp;
 
+pub use act12d6::Act12D6;
 pub use act3d0::Act3D0;
+pub use act42d0::Act42D0;
 pub use act5d0::Act5D0ClaimReward;
 pub use act9d0::Act9D0ReadNews;
-pub use act12d6::Act12D6;
-pub use act42d0::Act42D0;
 
-mod commands;
+mod commands {
+    pub use dtnext_rules::act12d6::Command as Act12D6Command;
+
+    pub enum ActivityMissionClaim {
+        Single(String),
+        List(Vec<String>),
+        Group(String),
+    }
+
+    pub enum Act5D1Action {
+        GetInfo {
+            activity_id: String,
+            keys: Vec<String>,
+        },
+        GetGoodsList {
+            activity_id: String,
+        },
+        BuyRune {
+            activity_id: String,
+            stage_id: String,
+            rune_id: String,
+        },
+        BuyGoods {
+            activity_id: String,
+            good_id: String,
+            count: i64,
+        },
+    }
+
+    pub enum MainlineBpClaim {
+        Milestone(String),
+        All(i64),
+        Infinite(i64),
+    }
+
+    pub enum Act3D0Command {
+        SelectFaction { faction: String },
+        ClaimMilestone { reward_id: String },
+        Draw { pool_id: String, count: i64 },
+    }
+
+    pub enum StoryCollectionLegacyCommand {
+        ClaimReward { reward_id: String },
+        UnlockStory { reward_id: String },
+        FinishStory { story_id: String },
+    }
+
+    pub enum Act42D0Command {
+        Start {
+            stage_id: String,
+            challenge: bool,
+            buffs: Vec<String>,
+            squad: serde_json::Value,
+            assist_friend: serde_json::Value,
+        },
+        Finish {
+            challenge: bool,
+            data: String,
+            battle_data: serde_json::Value,
+        },
+        Claim {
+            milestones: Vec<String>,
+        },
+    }
+
+    pub enum ActDpCommand {
+        Start {
+            stage_id: String,
+            squad: serde_json::Value,
+            assist_friend: serde_json::Value,
+        },
+        Finish {
+            data: String,
+            battle_data: serde_json::Value,
+            one_click_activation: serde_json::Value,
+            trap_status: serde_json::Value,
+        },
+    }
+}
 pub use commands::*;
 
 use crate::*;
@@ -111,7 +186,10 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        apply: impl FnOnce(&mut PlayerState, &Package) -> Result<rules::backflow::GrantOutcome, rules::RuleError>,
+        apply: impl FnOnce(
+            &mut PlayerState,
+            &Package,
+        ) -> Result<rules::backflow::GrantOutcome, rules::RuleError>,
         response_body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
         self.commit_event_request(uid, now, persist::OP_BACKFLOW, |worker, package| {
@@ -130,26 +208,41 @@ impl ShardWorker {
         trap_domain_id: Option<&str>,
         trap_squad: Option<&[String]>,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_TEMPLATE_TRAP_SET_SQUAD, |player, package| {
-            let outcome = rules::template_trap::submit_trap_squad(
-                &mut player.player, package, now, trap_domain_id, trap_squad,
-            )?;
-            let part = player.take_delta_part();
-            let mut response = Vec::new();
-            if outcome.applied {
-                let payload = serde_json::to_vec(&serde_json::json!({
-                    "trapDomainId": trap_domain_id.unwrap_or_default(),
-                    "trapSquad": trap_squad.unwrap_or_default(),
-                }))?;
-                response.extend_from_slice(&payload[..payload.len() - 1]);
-            } else {
-                response.extend_from_slice(b"{\"result\":1");
-            }
-            response.extend_from_slice(b",\"playerDataDelta\":{");
-            response.extend_from_slice(part.as_bytes());
-            response.extend_from_slice(b"}}");
-            operation_info!(worker, ?trap_domain_id, applied = outcome.applied, changed = outcome.changed, "setTrapSquad");
-            Ok(ShardReply::plain(response))
-        })
+        self.commit_user_request_checked(
+            uid,
+            now,
+            persist::OP_TEMPLATE_TRAP_SET_SQUAD,
+            |player, package| {
+                let outcome = rules::template_trap::submit_trap_squad(
+                    &mut player.player,
+                    package,
+                    now,
+                    trap_domain_id,
+                    trap_squad,
+                )?;
+                let part = player.take_delta_part();
+                let mut response = Vec::new();
+                if outcome.applied {
+                    let payload = serde_json::to_vec(&serde_json::json!({
+                        "trapDomainId": trap_domain_id.unwrap_or_default(),
+                        "trapSquad": trap_squad.unwrap_or_default(),
+                    }))?;
+                    response.extend_from_slice(&payload[..payload.len() - 1]);
+                } else {
+                    response.extend_from_slice(b"{\"result\":1");
+                }
+                response.extend_from_slice(b",\"playerDataDelta\":{");
+                response.extend_from_slice(part.as_bytes());
+                response.extend_from_slice(b"}}");
+                operation_info!(
+                    worker,
+                    ?trap_domain_id,
+                    applied = outcome.applied,
+                    changed = outcome.changed,
+                    "setTrapSquad"
+                );
+                Ok(ShardReply::plain(response))
+            },
+        )
     }
 }

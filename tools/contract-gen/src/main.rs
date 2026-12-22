@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use contract_gen::Contracts;
 
 const OUTPUT: &str = "crates/dtnext-contract/src/generated.rs";
+const RESPONSE_CODES: &str = "contracts/response-codes.json";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -29,10 +30,10 @@ struct Args {
     #[arg(long, default_value = "contracts/type-map.json")]
     type_map: PathBuf,
     /// 统一错误响应清单（code -> HTTP status + body）：生成 dtnext_contract::errors。
-    #[arg(long, default_value = "contracts/errors.json")]
+    #[arg(long, default_value = RESPONSE_CODES)]
     errors: PathBuf,
     /// 业务 result 码清单（HTTP 200 + 固定 {"result":N} 响应体）：生成 dtnext_contract::results。
-    #[arg(long, default_value = "contracts/results.json")]
+    #[arg(long, default_value = RESPONSE_CODES)]
     results: PathBuf,
     /// 只校验输出是否与生成结果一致（不一致退出码 1）
     #[arg(long)]
@@ -77,8 +78,8 @@ fn main_inner() -> Result<()> {
         && args.manifest == Path::new("contracts/endpoints.json")
         && args.surface == Path::new("contracts/service-codes.json")
         && args.type_map == Path::new("contracts/type-map.json")
-        && args.errors == Path::new("contracts/errors.json")
-        && args.results == Path::new("contracts/results.json")
+        && args.errors == Path::new(RESPONSE_CODES)
+        && args.results == Path::new(RESPONSE_CODES)
     {
         contracts.entry()
     } else {

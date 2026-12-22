@@ -1,7 +1,5 @@
-mod render;
-mod report;
-mod validate;
-mod query;
+include!("contract/bindings.rs");
+include!("contract/audit.rs");
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,7 +10,21 @@ use serde::{de::DeserializeOwned, Deserialize};
 #[derive(Deserialize)]
 struct Manifest {
     version: u32,
-    files: Vec<PathBuf>,
+    files: Vec<EndpointSource>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EndpointSource {
+    File(PathBuf),
+    Section(EndpointSection),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndpointSection {
+    bundle: PathBuf,
+    section: String,
 }
 
 pub struct Contracts {
@@ -45,11 +57,7 @@ impl Contracts {
             );
         }
         let base = manifest_path.parent().unwrap_or(Path::new("."));
-        let mut endpoints = Vec::new();
-        for file in &manifest.files {
-            let domain: Vec<EndpointDef> = read_json(&base.join(file))?;
-            endpoints.extend(domain);
-        }
+        let endpoints = load_endpoints(base, &manifest.files)?;
         let rows = validate::build_rows(&endpoints)?;
         drop(endpoints);
         let declarations = validate::declarations(&rows)?;
@@ -57,8 +65,7 @@ impl Contracts {
         let surface = validate::build_surface(surface_file.codes, &rows)?;
         let type_map = read_json(type_map_path)?;
         validate::validate_types(&rows, &type_map)?;
-        let errors_file: ErrorsFile = read_json(errors_path)?;
-        let results_file: ResultsFile = read_json(results_path)?;
+        let (errors_file, results_file) = load_response_codes(errors_path, results_path)?;
         Ok(Self {
             manifest_version: manifest.version,
             rows,
@@ -120,6 +127,83 @@ fn handler_variant(name: &str) -> String {
             Some(chars.next()?.to_ascii_uppercase().to_string() + chars.as_str())
         })
         .collect()
+}
+
+fn load_endpoints(base: &Path, sources: &[EndpointSource]) -> Result<Vec<EndpointDef>> {
+    let mut endpoints = Vec::new();
+    let mut bundles = BTreeMap::<&Path, BTreeMap<String, Vec<EndpointDef>>>::new();
+    for source in sources {
+        match source {
+            EndpointSource::File(file) => {
+                endpoints.extend(read_json::<Vec<EndpointDef>>(&base.join(file))?);
+            }
+            EndpointSource::Section(EndpointSection { bundle, section }) => {
+                let sections = match bundles.entry(bundle.as_path()) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(read_json(&base.join(bundle))?)
+                    }
+                };
+                let rows = sections.remove(section).with_context(|| {
+                    format!(
+                        "unknown or duplicated endpoint section {section} in {}",
+                        bundle.display()
+                    )
+                })?;
+                endpoints.extend(rows);
+            }
+        }
+    }
+    for (bundle, sections) in bundles {
+        if let Some(section) = sections.keys().next() {
+            bail!(
+                "unlisted endpoint section {section} in {}",
+                bundle.display()
+            );
+        }
+    }
+    Ok(endpoints)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResponseCodes {
+    errors: ErrorsFile,
+    results: ResultsFile,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ErrorCodesInput {
+    Bundled(ResponseCodes),
+    Separate(ErrorsFile),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BusinessResultsInput {
+    Bundled(ResponseCodes),
+    Separate(ResultsFile),
+}
+
+fn load_response_codes(
+    errors_path: &Path,
+    results_path: &Path,
+) -> Result<(ErrorsFile, ResultsFile)> {
+    if errors_path == results_path {
+        let codes: ResponseCodes = read_json(errors_path)?;
+        return Ok((codes.errors, codes.results));
+    }
+    // Old callers can still provide the original standalone files or override either half.
+    let errors = match read_json(errors_path)? {
+        ErrorCodesInput::Bundled(codes) => codes.errors,
+        ErrorCodesInput::Separate(file) => file,
+    };
+    let results = match read_json(results_path)? {
+        BusinessResultsInput::Bundled(codes) => codes.results,
+        BusinessResultsInput::Separate(file) => file,
+    };
+    Ok((errors, results))
 }
 
 fn read_json<T: DeserializeOwned + 'static>(path: &Path) -> Result<T> {
@@ -433,7 +517,9 @@ impl FieldTy {
             (Self::Json, true) => "required_json",
             (Self::Bool, false) => "bool",
             (Self::Bool, true) => "required_bool",
-            (Self::I64Items | Self::StringItems, _) => unreachable!("item projections have their own reader"),
+            (Self::I64Items | Self::StringItems, _) => {
+                unreachable!("item projections have their own reader")
+            }
         }
     }
 }

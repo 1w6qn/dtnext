@@ -1,5 +1,4 @@
-pub mod campaign;
-pub mod open_server;
+include!("backflow/cohorts.rs");
 
 use crate::prelude::*;
 use crate::tables::SHOP_CLIENT_TABLE;
@@ -7,7 +6,7 @@ use crate::{
     ext::{ext_get_i64, ext_set_i64},
     reset::{game_day_key, latest_game_day_start},
 };
-use open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, lookup};
+use open_server::{lookup, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 
 pub const DAY: i64 = 86_400;
 pub const CURRENT: &[&str] = &["backflow", "currentV2"];
@@ -79,7 +78,11 @@ pub fn upgrade_mission_status_encoding(state: &mut PlayerState) -> RuleResult {
         }
     }
     state.set_value(CURRENT, current)?;
-    ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
+    ext_set_i64(
+        state,
+        MISSION_STATUS_ENCODING,
+        NATIVE_MISSION_STATUS_ENCODING,
+    )?;
     Ok(())
 }
 
@@ -159,13 +162,22 @@ pub fn build_missions(
 /// 新一期回归数据和寻访保底已初始化后，再登记托管期并执行首日刷新。
 pub fn start_period(state: &mut PlayerState, pkg: &Package, now: i64, start: i64) -> RuleResult {
     ext_set_i64(state, OWNED, start)?;
-    ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
+    ext_set_i64(
+        state,
+        MISSION_STATUS_ENCODING,
+        NATIVE_MISSION_STATUS_ENCODING,
+    )?;
     ext_set_i64(state, LOGIN_DAY, game_day_key(now) - 1)?;
     ext_set_i64(state, OPEN_DAY, game_day_key(now))?;
     refresh(state, pkg, now)
 }
 
-fn refresh_open(state: &mut PlayerState, pkg: &Package, now: i64, current: &mut Value) -> RuleResult {
+fn refresh_open(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    current: &mut Value,
+) -> RuleResult {
     let day = game_day_key(now);
     let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
     if previous > day {
@@ -186,8 +198,12 @@ fn refresh_open(state: &mut PlayerState, pkg: &Package, now: i64, current: &mut 
         if let Some(periods) = periods {
             // 全服全开也会在游戏日内切换；只在这里查表，状态同步用存档提示判断。
             let next = if remaining > 0 {
-                periods.iter().flat_map(|&(start, end)| [start, end.saturating_add(1)])
-                    .filter(|&ts| ts > now).min().unwrap_or(0)
+                periods
+                    .iter()
+                    .flat_map(|&(start, end)| [start, end.saturating_add(1)])
+                    .filter(|&ts| ts > now)
+                    .min()
+                    .unwrap_or(0)
             } else {
                 0
             };
@@ -323,13 +339,17 @@ pub fn advance(
     }
     if let Some(groups) = current["mission"][bucket].as_object_mut() {
         for (id, rows) in groups {
-            let defs = some_or!(lookup(data, "MissionDataMap", id).and_then(|row| row.list("MissionList")), continue);
+            let defs = some_or!(
+                lookup(data, "MissionDataMap", id).and_then(|row| row.list("MissionList")),
+                continue
+            );
             let rows = some_or!(rows.as_array_mut(), continue);
             for row in rows {
                 if row["status"].as_i64() != Some(MISSION_ONGOING) {
                     continue;
                 }
-                let Some(spec) = defs.records()
+                let Some(spec) = defs
+                    .records()
                     .find(|def| def.str("MissionId") == row["missionId"].as_str())
                     .and_then(|def| mission_spec(id, def))
                 else {
@@ -372,8 +392,7 @@ fn open_status(state: &mut PlayerState, pkg: &Package, now: i64, field: &str) ->
     if remaining <= 0 || previous > day {
         return Some(false);
     }
-    let periods = (field == "fullOpen")
-        .then(|| open_server::force_open_periods(pkg, None));
+    let periods = (field == "fullOpen").then(|| open_server::force_open_periods(pkg, None));
     Some(open_remaining(pkg, now, previous, periods.as_deref(), remaining).1)
 }
 

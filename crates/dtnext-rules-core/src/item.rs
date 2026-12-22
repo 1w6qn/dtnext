@@ -1,13 +1,14 @@
-use crate::reward::GrantedItem;
-use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::prelude::*;
-use dtnext_state::WalletCurrency;
+use crate::reward::GrantedItem;
 pub use crate::reward::ITEM_TYPE_ENUM;
+use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_state::WalletCurrency;
 
-mod ap;
+include!("item/regeneration.rs");
 pub mod consumable;
-pub mod practice;
-pub use ap::{ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap};
+pub use ap::{
+    ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap,
+};
 
 pub fn buy_ap_unlimited(package: &Package) -> Option<bool> {
     crate::gamedata::feature_flag(package, "BuyApTimeNoLimitFlag")
@@ -108,7 +109,11 @@ impl<'a> Resource<'a> {
     }
 
     pub fn material(id: &'a str, gold: bool) -> Self {
-        if gold { Self::Wallet(WalletCurrency::Gold) } else { Self::Inventory(id) }
+        if gold {
+            Self::Wallet(WalletCurrency::Gold)
+        } else {
+            Self::Inventory(id)
+        }
     }
 
     pub fn totals(
@@ -134,14 +139,19 @@ impl<'a> Resource<'a> {
         match self {
             Self::Wallet(currency) => state.wallet_set(currency, count)?,
             Self::Inventory(id) => state.inventory_set(id, count)?,
-            Self::Consumable(id, inst) => state.set_i64(&["consumable", id, inst, "count"], count)?,
+            Self::Consumable(id, inst) => {
+                state.set_i64(&["consumable", id, inst, "count"], count)?
+            }
         };
         Ok(())
     }
 
     pub fn credit(self, state: &mut PlayerState, count: i64) -> RuleResult<i64> {
         RuleError::reject_if(count < 0, "到账数量不能为负")?;
-        let next = self.balance(state).checked_add(count).or_bad_request("物品数量溢出")?;
+        let next = self
+            .balance(state)
+            .checked_add(count)
+            .or_bad_request("物品数量溢出")?;
         self.set(state, next)?;
         Ok(next)
     }
@@ -212,8 +222,7 @@ pub fn debit_gold(state: &mut PlayerState, package: &Package, now: i64, amount: 
     if amount <= 0 {
         return Ok(());
     }
-    Resource::Wallet(WalletCurrency::Gold)
-        .debit(state, Some((package, now)), "龙门币", amount)
+    Resource::Wallet(WalletCurrency::Gold).debit(state, Some((package, now)), "龙门币", amount)
 }
 
 pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
@@ -257,10 +266,10 @@ pub fn full_potential_target(
         let Ok(inst) = key.parse::<i64>() else {
             continue;
         };
-        let Some(char_id) = state.get(&["troop", "chars", &key]).and_then(|row| {
-            row.field_str("charId")
-                .map(str::to_string)
-        }) else {
+        let Some(char_id) = state
+            .get(&["troop", "chars", &key])
+            .and_then(|row| row.field_str("charId").map(str::to_string))
+        else {
             continue;
         };
         if package
@@ -290,7 +299,8 @@ fn is_inventory_type(item_type: &str) -> bool {
 }
 
 pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<GrantedItem>> {
-    let invalid = || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
+    let invalid =
+        || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
     RuleError::reject_if(uses <= 0, "数量必须为正整数")?;
     let list = pkg
         .record(ITEM_TABLE, "ItemPackInfos", item_id)
@@ -301,9 +311,7 @@ pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<G
     for i in 0..list.len() {
         let bundle = list.table(i).ok_or_else(invalid)?;
         let ty_num = bundle.i64("Type").ok_or_else(invalid)?;
-        let ty = pkg
-            .enum_name(ITEM_TYPE_ENUM, ty_num)
-            .ok_or_else(invalid)?;
+        let ty = pkg.enum_name(ITEM_TYPE_ENUM, ty_num).ok_or_else(invalid)?;
         if status_field(ty).is_none()
             && !is_inventory_type(ty)
             && !is_consumable_type(ty)
@@ -317,7 +325,9 @@ pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<G
         let count = bundle
             .i64("Count")
             .filter(|count| *count > 0)
-            .ok_or_else(invalid)?.checked_mul(uses).or_bad_request("礼包产出数量溢出")?;
+            .ok_or_else(invalid)?
+            .checked_mul(uses)
+            .or_bad_request("礼包产出数量溢出")?;
         out.push(GrantedItem {
             id: id.to_string(),
             count,
@@ -358,6 +368,8 @@ pub fn grant(
             // 此路径不携带到期时间，限时物品由各来源单独发放。
             consumable::grant(state, item_id, qty, -1, consumable::GrantSource::General)
         }
-        _ => Resource::of(item_type, item_id, None).credit(state, qty).map(|_| ()),
+        _ => Resource::of(item_type, item_id, None)
+            .credit(state, qty)
+            .map(|_| ()),
     }
 }

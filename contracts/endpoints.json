@@ -1,23 +1,62 @@
 {
   "version": 3,
   "files": [
-    "endpoints/account.json",
+    {
+      "bundle": "endpoints/identity.json",
+      "section": "account"
+    },
     "endpoints/activity.json",
     "endpoints/activity-side-stories.json",
     "endpoints/building.json",
-    "endpoints/characters.json",
-    "endpoints/collectibles.json",
-    "endpoints/combat.json",
-    "endpoints/crisis.json",
-    "endpoints/economy.json",
-    "endpoints/mission.json",
-    "endpoints/multiplayer.json",
+    {
+      "bundle": "endpoints/identity.json",
+      "section": "characters"
+    },
+    {
+      "bundle": "endpoints/progression.json",
+      "section": "collectibles"
+    },
+    {
+      "bundle": "endpoints/combat_modes.json",
+      "section": "combat"
+    },
+    {
+      "bundle": "endpoints/combat_modes.json",
+      "section": "crisis"
+    },
+    {
+      "bundle": "endpoints/wallet.json",
+      "section": "economy"
+    },
+    {
+      "bundle": "endpoints/progression.json",
+      "section": "mission"
+    },
+    {
+      "bundle": "endpoints/network_play.json",
+      "section": "multiplayer"
+    },
     "endpoints/roguelike.json",
     "endpoints/sandbox.json",
-    "endpoints/shop.json",
-    "endpoints/social.json",
-    "endpoints/story.json",
-    "endpoints/stronghold.json",
-    "endpoints/tower.json"
+    {
+      "bundle": "endpoints/wallet.json",
+      "section": "shop"
+    },
+    {
+      "bundle": "endpoints/identity.json",
+      "section": "social"
+    },
+    {
+      "bundle": "endpoints/progression.json",
+      "section": "story"
+    },
+    {
+      "bundle": "endpoints/network_play.json",
+      "section": "stronghold"
+    },
+    {
+      "bundle": "endpoints/combat_modes.json",
+      "section": "tower"
+    }
   ]
 }

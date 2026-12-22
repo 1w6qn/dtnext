@@ -1,22 +1,128 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-use crate::prelude::*;
 use crate::activity::{stage_cleared, window::ActivityWindow};
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
+use crate::prelude::*;
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
 use crate::str_list;
+use std::collections::HashMap;
+use std::sync::Arc;
 
-pub mod act3d0_daily;
+pub mod act3d0_daily {
+    use super::{
+        daily_mission_group, game_day_key, last_refresh_ts, load_group, meta_of, saved_value,
+        state_of, target_of, write_node, GroupDef, MissionDef, MISSION_STATE_ACTIVE,
+    };
+    use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
+    use crate::prelude::*;
+
+    pub const GROUP: &str = "daily_g_3";
+    const DAILY: &str = "DAILY";
+    const COUNTERS: &[&str] = &["mission", "act3d0Daily"];
+
+    pub fn reset(state: &mut PlayerState) -> RuleResult<usize> {
+        Ok(usize::from(ext_remove(state, COUNTERS)?))
+    }
+
+    fn counter_path(template: &str) -> [&str; 3] {
+        [COUNTERS[0], COUNTERS[1], template]
+    }
+
+    pub fn cumulative(state: &mut PlayerState, meta: &MissionDef) -> Option<i64> {
+        if meta.mission_group != GROUP {
+            return None;
+        }
+        ext_get_i64(state, &counter_path(&meta.template)).map(|value| value.min(target_of(meta)))
+    }
+
+    pub fn advance(
+        state: &mut PlayerState,
+        pkg: &Package,
+        now: i64,
+        template: &str,
+        delta: i64,
+        accept: &dyn Fn(&MissionDef) -> bool,
+    ) -> RuleResult<usize> {
+        let last = last_refresh_ts(state);
+        if delta <= 0 || game_day_key(last) != game_day_key(now) {
+            return Ok(0);
+        }
+        struct AuthoredGroup(Option<GroupDef>);
+        let group = pkg.cached_projection(|| AuthoredGroup(load_group(pkg, GROUP)));
+        let Some(group) = group
+            .0
+            .as_ref()
+            .filter(|group| group.ty == DAILY && group.is_open(now))
+        else {
+            return Ok(0);
+        };
+        if daily_mission_group(pkg, now) != GROUP {
+            return Ok(0);
+        }
+        let mut definitions = Vec::new();
+        for id in &group.mission_ids {
+            let Some(meta) =
+                meta_of(pkg, id).filter(|meta| meta.ty == DAILY && meta.mission_group == GROUP)
+            else {
+                return Ok(0);
+            };
+            if meta.template == template && accept(&meta) {
+                definitions.push(meta);
+            }
+        }
+        definitions.sort_unstable_by_key(target_of);
+        let Some(head) = definitions.first() else {
+            return Ok(0);
+        };
+        if !head.pre_mission_ids.is_empty()
+            || target_of(head) <= 0
+            || state_of(state, DAILY, &head.id) == 0
+            || definitions.windows(2).any(|pair| {
+                pair[1].pre_mission_ids.len() != 1
+                    || pair[1].pre_mission_ids[0] != pair[0].id
+                    || target_of(&pair[0]) >= target_of(&pair[1])
+            })
+        {
+            return Ok(0);
+        }
+        let cap = definitions.last().map_or(0, target_of);
+        let mut current = ext_get_i64(state, &counter_path(template)).unwrap_or(0);
+        let mut active = None;
+        for meta in definitions {
+            let progress = saved_value(state, &meta);
+            current = current.max(progress);
+            if state_of(state, DAILY, &meta.id) == MISSION_STATE_ACTIVE {
+                if active.is_some() {
+                    return Ok(0);
+                }
+                active = Some((meta, progress));
+            }
+        }
+        let (meta, progress) = some_or!(active, return Ok(0));
+        let value = current.saturating_add(delta).min(cap);
+        let counter_changed =
+            value > current && ext_set_i64(state, &counter_path(template), value)?;
+        let target = target_of(&meta);
+        let node_changed = write_node(
+            state,
+            &meta,
+            MISSION_STATE_ACTIVE,
+            target,
+            progress.max(value.min(target)),
+        )?;
+        Ok(usize::from(counter_changed || node_changed))
+    }
+}
 pub mod collection;
 mod definitions;
 mod events;
-mod execution;
-pub mod mission_only;
+include!("mission/tracking.rs");
 
 pub use definitions::*;
 pub use events::*;
-pub use execution::{claim_status, claimable_progress, tracking, ClaimGate, MissionExecutor, MissionStatus, MissionTemplate, ProgressUpdate};
+pub use execution::{
+    claim_status, claimable_progress, tracking, ClaimGate, MissionExecutor, MissionStatus,
+    MissionTemplate, ProgressUpdate,
+};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -36,7 +142,7 @@ pub struct MissionOutcome {
 
 pub const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 pub const MISSION_TABLE: &str = "mission_table";
-pub use crate::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
+pub use crate::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 const ACTIVITY_MISSION_FIELD: &str = "MissionData";
 pub const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const MISSION_TYPE_ENUM: &str = dtnext_data::enums::MISSION_TYPE;
@@ -71,18 +177,21 @@ pub fn counter_or_stage_progress(state: &mut PlayerState, meta: &MissionDef) -> 
     }
     let stages = meta.param.get(1)?;
     match meta.template.as_str() {
-        "CompleteMainStage" => {
-            Some(stage_complete_times(state, stages).min(target_of(meta)))
-        }
+        "CompleteMainStage" => Some(stage_complete_times(state, stages).min(target_of(meta))),
         "CompleteStage" if param_at(meta, 0) == "0" => {
-            let times = stages.split('^')
+            let times = stages
+                .split('^')
                 .filter_map(|id| stage_cleared(state, id).then(|| stage_complete_times(state, id)))
                 .sum::<i64>();
             Some(times.min(target_of(meta)))
         }
         "CompleteAnyStage" => {
             let required = int_or(meta.param.get(2)?, 2).min(3);
-            Some(i64::from(stages.split('^').any(|id| stage_state(state, id) >= required)))
+            Some(i64::from(
+                stages
+                    .split('^')
+                    .any(|id| stage_state(state, id) >= required),
+            ))
         }
         _ => None,
     }
@@ -99,7 +208,8 @@ pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
 
 // 旧日常组没有前置。解锁判定不需要展开整组的成员和奖励。
 pub fn group_dependency<'a>(pkg: &'a Package, group: &str) -> Option<&'a str> {
-    pkg.record(MISSION_TABLE, "MissionGroups", group)?.nonempty_str("PreMissionGroup")
+    pkg.record(MISSION_TABLE, "MissionGroups", group)?
+        .nonempty_str("PreMissionGroup")
 }
 
 pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
@@ -216,7 +326,12 @@ pub fn set_node(
 ) -> RuleResult<bool> {
     let target = MissionTarget::new(meta, target.max(1));
     write_mission_node(
-        state, &meta.ty, &meta.id, node_state, target.display, value.clamp(0, target.required()),
+        state,
+        &meta.ty,
+        &meta.id,
+        node_state,
+        target.display,
+        value.clamp(0, target.required()),
     )
 }
 
@@ -228,7 +343,9 @@ pub fn write_node(
     value: i64,
 ) -> RuleResult<bool> {
     let target = MissionTarget::new(meta, target);
-    let value = target.team_requirement.map_or(value, |cap| value.clamp(0, cap));
+    let value = target
+        .team_requirement
+        .map_or(value, |cap| value.clamp(0, cap));
     write_mission_node(state, &meta.ty, &meta.id, node_state, target.display, value)
 }
 
@@ -246,11 +363,16 @@ pub fn binary_progress(row: &dtnext_state::ObjectRow<'_>, phase: i64) -> Option<
         return None;
     }
     let raw = row.array_json("progress")?;
-    let values = PROGRESS.get_or_init(|| [0, 1].map(|value| {
-        serde_json::to_vec(&mission_node(MISSION_STATE_ACTIVE, 1, value)["progress"])
-            .expect("numeric mission progress")
-    }));
-    values.iter().position(|progress| progress == raw).map(|value| value as i64)
+    let values = PROGRESS.get_or_init(|| {
+        [0, 1].map(|value| {
+            serde_json::to_vec(&mission_node(MISSION_STATE_ACTIVE, 1, value)["progress"])
+                .expect("numeric mission progress")
+        })
+    });
+    values
+        .iter()
+        .position(|progress| progress == raw)
+        .map(|value| value as i64)
 }
 
 pub fn write_mission_node(
@@ -327,8 +449,13 @@ fn periodic_counter_slot(meta: &MissionDef) -> Option<usize> {
     }
     match meta.template.as_str() {
         "NormalGacha" => Some(2),
-        "CompleteStageAnyType" | "EnemyKillInAnyStage" | "BuyShopItem" | "DeliveryOrder"
-        | "GainIntimacy" | "ManufactureItem" | "RecoverCharBaseAp" => Some(1),
+        "CompleteStageAnyType"
+        | "EnemyKillInAnyStage"
+        | "BuyShopItem"
+        | "DeliveryOrder"
+        | "GainIntimacy"
+        | "ManufactureItem"
+        | "RecoverCharBaseAp" => Some(1),
         "StageWithEnemyKill" if meta.param.len() == 2 => Some(1),
         _ => None,
     }
@@ -338,14 +465,23 @@ pub fn periodic_predecessor<'a>(
     meta: &MissionDef,
     definitions: &'a HashMap<String, Arc<MissionDef>>,
 ) -> Option<&'a MissionDef> {
-    let [id] = meta.pre_mission_ids.as_slice() else { return None };
+    let [id] = meta.pre_mission_ids.as_slice() else {
+        return None;
+    };
     let slot = periodic_counter_slot(meta)?;
     let prior = definitions.get(id)?;
-    (prior.ty == meta.ty && prior.mission_group == meta.mission_group
-        && prior.template == meta.template && prior.param.len() == meta.param.len()
-        && prior.param.iter().zip(&meta.param).enumerate().all(|(i, (a, b))| i == slot || a == b)
+    (prior.ty == meta.ty
+        && prior.mission_group == meta.mission_group
+        && prior.template == meta.template
+        && prior.param.len() == meta.param.len()
+        && prior
+            .param
+            .iter()
+            .zip(&meta.param)
+            .enumerate()
+            .all(|(i, (a, b))| i == slot || a == b)
         && target_of(prior) < target_of(meta))
-        .then_some(prior)
+    .then_some(prior)
 }
 
 pub struct MissionIndex {
@@ -371,53 +507,86 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
         for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
             let meta = some_or!(meta_of(pkg, &mission_id), continue);
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
-                groups.entry(meta.mission_group.clone()).or_default().ids.push(mission_id.clone());
+                groups
+                    .entry(meta.mission_group.clone())
+                    .or_default()
+                    .ids
+                    .push(mission_id.clone());
             }
             definitions.insert(mission_id, Arc::new(meta));
         }
         for (group, SubGroup { ids, gated_head }) in &mut groups {
             ids.sort_by(|a, b| suffix_of(a).cmp(&suffix_of(b)).then_with(|| a.cmp(b)));
-            *gated_head = ids.first().and_then(|id| definitions.get(id)).cloned().filter(|head| {
-                !head.unlock_condition.is_empty()
-                    || !head.pre_mission_ids.is_empty()
-                    || group_dependency(pkg, group).is_some()
-            });
+            *gated_head = ids
+                .first()
+                .and_then(|id| definitions.get(id))
+                .cloned()
+                .filter(|head| {
+                    !head.unlock_condition.is_empty()
+                        || !head.pre_mission_ids.is_empty()
+                        || group_dependency(pkg, group).is_some()
+                });
         }
         // 延后领取时，链头仍需记录后续各档所需的累计量。按目标递减传播，不依赖任务 ID 排序。
-        let mut chain: Vec<_> = definitions.values()
+        let mut chain: Vec<_> = definitions
+            .values()
             .filter_map(|meta| periodic_predecessor(meta, &definitions).map(|prior| (meta, prior)))
             .collect();
         chain.sort_by_key(|(meta, _)| std::cmp::Reverse(target_of(meta)));
         let mut periodic_limits = HashMap::<String, i64>::new();
         for (meta, prior) in chain {
-            let limit = periodic_limits.get(&meta.id).copied().unwrap_or_else(|| target_of(meta));
-            periodic_limits.entry(prior.id.clone()).and_modify(|v| *v = (*v).max(limit)).or_insert(limit);
+            let limit = periodic_limits
+                .get(&meta.id)
+                .copied()
+                .unwrap_or_else(|| target_of(meta));
+            periodic_limits
+                .entry(prior.id.clone())
+                .and_modify(|v| *v = (*v).max(limit))
+                .or_insert(limit);
         }
         let mut by_template = HashMap::<MissionTemplate, Vec<Arc<MissionDef>>>::new();
         let mut weekly = Vec::new();
         let mut weekly_by_group = HashMap::<String, Vec<Arc<MissionDef>>>::new();
-        let mut unlockable = HashMap::<String, std::collections::BTreeMap<Arc<str>, Arc<MissionDef>>>::new();
+        let mut unlockable =
+            HashMap::<String, std::collections::BTreeMap<Arc<str>, Arc<MissionDef>>>::new();
         let mut ordered: Vec<_> = definitions.values().collect();
         ordered.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         for meta in ordered {
             if meta.ty == WEEKLY_MISSION_TYPE {
                 weekly.push(Arc::clone(meta));
-                weekly_by_group.entry(meta.mission_group.clone()).or_default().push(Arc::clone(meta));
+                weekly_by_group
+                    .entry(meta.mission_group.clone())
+                    .or_default()
+                    .push(Arc::clone(meta));
             }
             if !meta.pre_mission_ids.is_empty()
                 || !meta.unlock_condition.is_empty()
                 || meta.ty == "SUB"
                 || group_dependency(pkg, &meta.mission_group).is_some()
             {
-                unlockable.entry(meta.ty.clone()).or_default().insert(Arc::from(meta.id.as_str()), Arc::clone(meta));
+                unlockable
+                    .entry(meta.ty.clone())
+                    .or_default()
+                    .insert(Arc::from(meta.id.as_str()), Arc::clone(meta));
             }
             if !uses_independent_counter(meta) {
                 if let Some(template) = MissionTemplate::parse(&meta.template) {
-                    by_template.entry(template).or_default().push(Arc::clone(meta));
+                    by_template
+                        .entry(template)
+                        .or_default()
+                        .push(Arc::clone(meta));
                 }
             }
         }
-        MissionIndex { definitions, groups, by_template, weekly, weekly_by_group, unlockable, periodic_limits }
+        MissionIndex {
+            definitions,
+            groups,
+            by_template,
+            weekly,
+            weekly_by_group,
+            unlockable,
+            periodic_limits,
+        }
     })
 }
 
@@ -427,7 +596,10 @@ impl MissionIndex {
     }
 
     pub fn weekly_in_group(&self, group: &str) -> &[Arc<MissionDef>] {
-        self.weekly_by_group.get(group).map(Vec::as_slice).unwrap_or_default()
+        self.weekly_by_group
+            .get(group)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     pub fn unlock_candidates(
@@ -436,12 +608,20 @@ impl MissionIndex {
         bucket: &str,
     ) -> Vec<(Arc<str>, Arc<MissionDef>)> {
         let path = ["mission", "missions", bucket];
-        let Some(indexed) = self.unlockable.get(bucket) else { return Vec::new() };
+        let Some(indexed) = self.unlockable.get(bucket) else {
+            return Vec::new();
+        };
         if indexed.len() < state.object_len(&path).unwrap_or(0) {
-            return indexed.iter().filter(|(id, _)| {
-                state.object_row(&state_path(bucket, id))
-                    .and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_LOCKED)
-            }).map(|(id, meta)| (Arc::clone(id), Arc::clone(meta))).collect();
+            return indexed
+                .iter()
+                .filter(|(id, _)| {
+                    state
+                        .object_row(&state_path(bucket, id))
+                        .and_then(|row| row.get_i64("state"))
+                        == Some(MISSION_STATE_LOCKED)
+                })
+                .map(|(id, meta)| (Arc::clone(id), Arc::clone(meta)))
+                .collect();
         }
         let mut out = Vec::new();
         if let Some(rows) = state.object_rows(&path) {
@@ -514,7 +694,9 @@ pub fn begin_period_reset(state: &mut PlayerState, now: i64) -> RuleResult<Optio
 
 // 历史任务活动允许起点为零。
 fn mission_window<'a>(
-    pkg: &'a Package, id: &str, family: &str,
+    pkg: &'a Package,
+    id: &str,
+    family: &str,
 ) -> Option<(Record<'a>, i64, i64, i64)> {
     let basic = pkg.record(ACTIVITY_TABLE, "BasicInfo", id)?;
     if pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(family) {
@@ -525,11 +707,14 @@ fn mission_window<'a>(
 }
 
 fn activity_mission_list(pkg: &Package) -> Option<dtnext_data::List<'_>> {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?.list(ACTIVITY_MISSION_FIELD)
+    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
+        .list(ACTIVITY_MISSION_FIELD)
 }
 
 fn activity_mission_rows(pkg: &Package) -> impl Iterator<Item = Record<'_>> {
-    activity_mission_list(pkg).into_iter().flat_map(dtnext_data::List::records)
+    activity_mission_list(pkg)
+        .into_iter()
+        .flat_map(dtnext_data::List::records)
 }
 
 pub fn group_mission_rows<'a>(
@@ -571,16 +756,14 @@ pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     Some(GroupDef::from_record(pkg, &group, ACTIVITY_MISSION_TYPE))
 }
 
-pub fn activity_missions(
-    pkg: &Package,
-    group_id: &str,
-) -> Option<(GroupDef, Vec<MissionDef>)> {
+pub fn activity_missions(pkg: &Package, group_id: &str) -> Option<(GroupDef, Vec<MissionDef>)> {
     let group = activity_group(pkg, group_id)?;
     let missions = activity_mission_list(pkg)?
         .records()
         .filter(|row| row.str("MissionGroup") == Some(group_id))
         .filter(|row| {
-            row.str("Id").is_some_and(|id| group.mission_ids.iter().any(|member| member == id))
+            row.str("Id")
+                .is_some_and(|id| group.mission_ids.iter().any(|member| member == id))
         })
         .filter_map(|row| activity_definition(pkg, &row, true))
         .collect();
@@ -616,7 +799,8 @@ pub fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, e
         return 0;
     }
     // 战报缺少自定义击杀事件时，按同一敌人的有效死亡数回算。
-    enemies.array_items()
+    enemies
+        .array_items()
         .filter_map(|entry| {
             let key = entry.get("Key")?;
             if key["enemyId"].as_str() != Some(unit)

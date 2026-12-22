@@ -1,25 +1,23 @@
 pub mod activity;
-pub mod gallery;
 pub mod backflow;
-pub mod calendar;
+pub mod gallery;
+include!("calendar_reset.rs");
 pub mod character;
 pub mod drop_catalog;
 pub mod equipment;
 pub mod ext;
 pub mod favor;
-pub mod gamedata;
+include!("tables_core.rs");
 pub mod item;
 pub mod medal;
 pub mod mission;
 pub mod prelude;
 pub mod random;
 pub mod report;
-pub mod reset;
 pub mod reward;
 pub mod special_operator;
 pub mod squad;
 pub mod stage;
-pub mod tables;
 
 /// 启动时装配的单个配置分区，键已去掉分区前缀。
 pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;
@@ -106,5 +104,7 @@ impl From<serde_json::Error> for RuleError {
 }
 
 pub fn str_list(record: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
-    dtnext_data::record::strings(record.list(name)).map(str::to_owned).collect()
+    dtnext_data::record::strings(record.list(name))
+        .map(str::to_owned)
+        .collect()
 }

@@ -6,14 +6,10 @@ use dtnext_shard::{PlayerOperation, ShardHandle, ShardReply};
 
 use crate::server::shard_reply;
 
-pub(crate) mod gacha;
-pub(crate) mod inventory;
-pub(crate) mod mail;
-pub(crate) mod recruit;
-pub(crate) mod act38side;
-pub(crate) mod shop;
-mod side_story;
-pub(crate) mod template_shop;
+include!("bindings/acquisition.rs");
+include!("bindings/possessions.rs");
+include!("bindings/event_commands.rs");
+include!("bindings/merchants.rs");
 
 pub(crate) use side_story::{
     act25side, act27side, act29side, act35side, act42side, act44side, act45side, act54side,
@@ -56,6 +52,21 @@ macro_rules! player_commands {
 pub(crate) use player_commands;
 
 macro_rules! scoped_commands {
+    // The request type comes from the wire contract; this table only adapts it to an operation.
+    (contract $domain:ident => $family:ident($req:ident) { $key:ident: $value:expr, $op:ident } {
+        $($name:ident => $command:expr;)+
+    }) => {
+        macro_rules! scoped_route {
+            $(($name, $variant:ident, ($input:ident $fields:tt)) => {
+                $crate::bindings::player_commands! {
+                    $name($req: dtnext_contract::request::$input) =>
+                        $family { $key: $value, $op: $command };
+                }
+            };)+
+            ($other:ident, $variant:ident, $input:tt) => {};
+        }
+        dtnext_contract::for_each_post_handler!($domain, scoped_route);
+    };
     ($family:ident($req:ident) { $key:ident: $value:expr, $op:ident } {
         $($name:ident: $input:ident => $command:expr;)+
     }) => {
@@ -133,7 +144,10 @@ macro_rules! json_commands {
 pub(crate) use json_commands;
 
 impl PlayerContext<'_> {
-    pub(crate) async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
+    pub(crate) async fn execute(
+        self,
+        operation: impl PlayerOperation<Output = ShardReply>,
+    ) -> PlayerResponse {
         let result = self.shard.execute(self.uid, self.now, operation).await;
         shard_reply(result.ok(), self.status)
     }

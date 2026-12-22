@@ -10,58 +10,35 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-use dtnext_contract::handler::Account::OnlineLoginout;
-use dtnext_contract::handler::{Arkhub, Multiplay};
-use dtnext_contract::handler::Payments;
-use dtnext_contract::{PostRoute, Route};
 use dtnext_config::clock::Clock;
+use dtnext_contract::handler::Account::OnlineLoginout;
+use dtnext_contract::handler::Payments;
+use dtnext_contract::handler::{Arkhub, Multiplay};
+use dtnext_contract::{PostRoute, Route};
 use dtnext_shard::{PlayerOperation, ShardResult};
 
 use crate::bindings::PlayerResponse;
 use crate::state::ServerState;
 
 mod activities {
-    pub(super) mod act3d0;
-    pub(super) mod act12d6;
-    pub(super) mod act12side;
-    pub(super) mod act13side;
-    pub(super) mod act17side;
-    pub(super) mod act20side;
-    pub(super) mod act21side;
-    pub(super) mod act24side;
-    pub(super) mod firework_workshop;
-    pub(super) mod act42d0;
-    pub(super) mod act46side;
-    pub(super) mod act_dp;
-    pub(super) mod arcade;
-    pub(super) mod arkodc;
-    pub(super) mod fifth_anniv;
-    pub(super) mod halfidle;
-    pub(super) mod mainline_bp;
-    pub(super) mod missions;
-    pub(super) mod story_collection_legacy;
+    include!("server/activities/record_progress.rs");
+    include!("server/activities/story_commands.rs");
+    include!("server/activities/side_modes.rs");
+    include!("server/activities/special_events.rs");
 }
 
 mod game_modes {
-    pub(super) mod boss_rush;
+    include!("server/game_modes/side_modes.rs");
     pub(super) mod rlv2;
-
-    pub(super) mod sandbox_v2;
-    pub(super) mod sandbox_v3;
 }
 
 mod multiplayer {
-    pub(super) mod autochess;
-    pub(super) mod autochess_verify1;
+    include!("server/multiplayer/stronghold.rs");
     pub(super) mod enemy_duel;
-    pub(super) mod football;
-    pub(super) mod interlock;
+    include!("server/multiplayer/events.rs");
     pub(super) mod invite;
-    pub(super) mod multiplay;
+    include!("server/multiplayer/cooperative.rs");
     mod lobby;
-    pub(super) mod multiplay_v3;
-    pub(super) mod multiplay_verify2;
-    pub(super) mod team_quest;
 
     fn decode_reply<T: serde::de::DeserializeOwned + 'static>(
         result: Option<dtnext_shard::ShardResult>,
@@ -82,9 +59,9 @@ mod multiplayer {
 pub(crate) mod assist;
 mod building;
 mod handlers;
-pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) use handlers::account::is_account_capture_path;
 use handlers::battle_support::start_battle_assist;
+pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) mod external_pay;
 mod social;
 
@@ -122,17 +99,24 @@ pub async fn serve(
                             && client_lua_console
                             && peer.ip().is_loopback()
                             && req.method() == http::Method::HEAD;
-                        let builder = Response::builder().header(http::header::CACHE_CONTROL, "no-store");
+                        let builder =
+                            Response::builder().header(http::header::CACHE_CONTROL, "no-store");
                         let builder = if allowed {
                             builder.status(204).header("X-DTNext-Lua-Console", "1")
                         } else {
                             builder.status(404)
                         };
-                        let body = Full::new(Bytes::new()).map_err(|never| match never {}).boxed_unsync();
-                        return Ok(builder.body(body).expect("client console capability response"));
+                        let body = Full::new(Bytes::new())
+                            .map_err(|never| match never {})
+                            .boxed_unsync();
+                        return Ok(builder
+                            .body(body)
+                            .expect("client console capability response"));
                     }
                     if let Some(plugins) = plugins {
-                        if let Some(response) = crate::plugin_delivery::PluginDelivery::route(plugins, &req).await {
+                        if let Some(response) =
+                            crate::plugin_delivery::PluginDelivery::route(plugins, &req).await
+                        {
                             return Ok(response);
                         }
                     }
@@ -158,10 +142,7 @@ pub async fn serve(
 }
 
 fn is_appstore_payment(post: PostRoute) -> bool {
-    matches!(
-        post,
-        PostRoute::Payments(Payments::AppstoreUnavailable)
-    )
+    matches!(post, PostRoute::Payments(Payments::AppstoreUnavailable))
 }
 
 /// App Store SDK 请求可能携带支付收据及账号 token，整个请求不入抓包环。
@@ -182,16 +163,31 @@ async fn handle(
         || is_appstore_payment_path(req.uri().path())
         || req.uri().path().starts_with("/pay/external/")
         || matches!(req.uri().path(), "/pay/createOrder" | "/pay/createOrderV2")
-        || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
+        || matches!(
+            req.uri().path(),
+            "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel"
+        )
     {
         let mut draft = crate::capture::CaptureDraft::disabled();
         let mut response = handle_inner(req, clock, state, &mut draft).await?;
-        response.headers_mut().insert(hyper::header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("no-store"));
-        response.headers_mut().insert(hyper::header::REFERRER_POLICY, hyper::header::HeaderValue::from_static("no-referrer"));
+        response.headers_mut().insert(
+            hyper::header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static("no-store"),
+        );
+        response.headers_mut().insert(
+            hyper::header::REFERRER_POLICY,
+            hyper::header::HeaderValue::from_static("no-referrer"),
+        );
         return Ok(response);
     }
     if !state.capture.enabled() {
-        return handle_inner(req, clock, state, &mut crate::capture::CaptureDraft::disabled()).await;
+        return handle_inner(
+            req,
+            clock,
+            state,
+            &mut crate::capture::CaptureDraft::disabled(),
+        )
+        .await;
     }
     let started = std::time::Instant::now();
     let header_uid = req
@@ -248,8 +244,14 @@ async fn handle_inner(
     let path = endpoint.path;
     let post = match endpoint.route {
         Some(Route::Get(get)) => {
-            let ctx = GetContext { endpoint, state: &state, now: clock.server_time_seconds() };
-            return Ok(handlers::dispatch_get(get, ctx, req.uri().query().unwrap_or_default()).await);
+            let ctx = GetContext {
+                endpoint,
+                state: &state,
+                now: clock.server_time_seconds(),
+            };
+            return Ok(
+                handlers::dispatch_get(get, ctx, req.uri().query().unwrap_or_default()).await,
+            );
         }
         Some(Route::Post(post)) => post,
         None => return Ok(not_found(method, path)),
@@ -274,33 +276,52 @@ async fn handle_inner(
         .headers()
         .get(hyper::header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.as_bytes().windows(4).any(|part| part.eq_ignore_ascii_case(b"gzip")));
+        .is_some_and(|v| {
+            v.as_bytes()
+                .windows(4)
+                .any(|part| part.eq_ignore_ascii_case(b"gzip"))
+        });
     let review_pixel_art = post == PostRoute::Arkhub(Arkhub::ReviewPixelArt);
     let arkhub = path.starts_with("/activity/arkhub/") || review_pixel_art;
     let gallery = path.starts_with("/gallery/");
     let has_media_body = arkhub || gallery;
     let content_type = if has_media_body {
-        req.headers().get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+        req.headers()
+            .get(hyper::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
     } else {
         String::new()
     };
-    let authority = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<http::uri::Authority>().ok()).filter(|v| !v.as_str().contains('@'));
+    let authority = req
+        .headers()
+        .get(hyper::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<http::uri::Authority>().ok())
+        .filter(|v| !v.as_str().contains('@'));
     let host = authority.as_ref().map_or("", |authority| authority.host());
     let origin = if has_media_body {
-        authority.as_ref()
-            .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default()
+        authority
+            .as_ref()
+            .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http")))
+            .unwrap_or_default()
     } else {
         String::new()
     };
     let external = path.starts_with("/pay/external/");
-    let payment_request = external || matches!(post, PostRoute::Payments(Payments::CreateOrder | Payments::CreateOrderV2));
+    let payment_request = external
+        || matches!(
+            post,
+            PostRoute::Payments(Payments::CreateOrder | Payments::CreateOrderV2)
+        );
     let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = post == PostRoute::Multiplay(Multiplay::UploadClientLog);
     let sdk_sensitive = handlers::account::is_account_handler(post);
     let (incoming, loginout_secret, external_headers) = {
         let (mut parts, incoming) = req.into_parts();
-        let secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode == crate::AuthMode::Managed)
+        let secret = (post == PostRoute::Account(OnlineLoginout)
+            && state.auth_mode == crate::AuthMode::Managed)
             .then(|| parts.headers.remove("secret"))
             .flatten();
         (incoming, secret, payment_request.then_some(parts.headers))
@@ -328,7 +349,11 @@ async fn handle_inner(
         return Ok(response);
     };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if payment_request || sdk_sensitive || post == PostRoute::Arkhub(Arkhub::SavePixelArt) || multiplay_log {
+    if payment_request
+        || sdk_sensitive
+        || post == PostRoute::Arkhub(Arkhub::SavePixelArt)
+        || multiplay_log
+    {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -336,19 +361,24 @@ async fn handle_inner(
 
     draft.set_uid(&uid);
 
-    Ok(handlers::dispatch(post, PostContext {
-        endpoint,
-        clock,
-        state,
-        uid,
-        accept_gzip,
-        content_type,
-        origin,
-        host,
-        external_headers,
-        pixel_reviewer,
-        loginout_secret,
-    }, body).await)
+    Ok(handlers::dispatch(
+        post,
+        PostContext {
+            endpoint,
+            clock,
+            state,
+            uid,
+            accept_gzip,
+            content_type,
+            origin,
+            host,
+            external_headers,
+            pixel_reviewer,
+            loginout_secret,
+        },
+        body,
+    )
+    .await)
 }
 
 fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_contract::Endpoint> {
@@ -375,7 +405,12 @@ pub(crate) async fn send_to_shard<C: PlayerOperation>(
     now: i64,
     operation: C,
 ) -> Option<ShardResult<C::Output>> {
-    state.router.handle_for(uid).execute(uid, now, operation).await.ok()
+    state
+        .router
+        .handle_for(uid)
+        .execute(uid, now, operation)
+        .await
+        .ok()
 }
 
 fn error_response(def: dtnext_contract::errors::ErrorDef) -> PlayerResponse {

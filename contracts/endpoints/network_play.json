@@ -1,0 +1,6014 @@
+{
+  "multiplayer": [
+    {
+      "service": "activity/arkhub/enterHall",
+      "path": "/activity/arkhub/enterHall",
+      "method": "POST",
+      "request": "ActArkhubEnterHallRequest",
+      "response": "ActArkhubEnterHallResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "create_hall",
+            "wire": [
+              "createHall"
+            ],
+            "ty": "bool",
+            "required": false
+          }
+        ]
+      },
+      "handler": "arkhub::enter_hall",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "endpoint",
+            "kind": "json"
+          },
+          {
+            "name": "port",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/arkhub/getFriendUidList",
+      "path": "/activity/arkhub/getFriendUidList",
+      "method": "POST",
+      "request": "ActArkhubGetFriendUidListRequest",
+      "response": "ActArkhubGetFriendUidListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "arkhub::get_friend_uid_list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "friend_uid_list",
+            "kind": "json",
+            "wire": "friendUidList"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/arkhub/getPixelArt",
+      "path": "/activity/arkhub/getPixelArt",
+      "method": "POST",
+      "request": "ActArkhubGetPixelArtRequest",
+      "response": "ActArkhubGetPixelArtResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "pixel_art_ids",
+            "wire": [
+              "pixelArtIds"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "arkhub::get_pixel_art",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "pixel_arts",
+            "kind": "json",
+            "wire": "pixelArts"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/arkhub/pixel",
+      "path": "/activity/arkhub/pixel",
+      "method": "GET",
+      "request": null,
+      "response": "ArkhubPixelImage",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "server",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "arkhub::download",
+      "query": {
+        "ordered": true,
+        "values": { "encoding": "raw" },
+        "fields": [
+          { "name": "id", "type": "nonzero-u64" },
+          { "name": "key", "type": "string", "hex_digits": 32 }
+        ]
+      },
+      "auth": false,
+      "note": "Private binary download URL returned by ArkHub getPixelArt."
+    },
+    {
+      "service": "activity/arkhub/report",
+      "path": "/activity/arkhub/report",
+      "method": "POST",
+      "request": "ActivityReportPlayerRequest",
+      "response": "ActivityReportPlayerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "reasons",
+            "wire": [
+              "reasons"
+            ],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "handler": "arkhub::report",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest. Request type inferred from the client report panel and shared DTO."
+    },
+    {
+      "service": "activity/arkhub/savePixelArt",
+      "path": "/activity/arkhub/savePixelArt",
+      "method": "POST",
+      "request": "ActArkhubSavePixelArtRequest",
+      "response": "ActArkhubSavePixelArtResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "brief",
+            "wire": [
+              "brief"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "arkhub::save_pixel_art",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "pixel_art_id",
+            "kind": "i64",
+            "wire": "pixelArtId"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest. Multipart uses JSON part json and 1728-byte RGB part pixelData. Business failures carry statusCode.",
+      "input": "raw"
+    },
+    {
+      "service": "activity/arkhub/setSecretary",
+      "path": "/activity/arkhub/setSecretary",
+      "method": "POST",
+      "request": "ActArkhubSetSecretaryRequest",
+      "response": "ActArkhubSetSecretaryResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "secretary",
+            "wire": [
+              "secretary"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "secretary_skin_id",
+            "wire": [
+              "secretarySkinId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "secretary_skin_sp",
+            "wire": [
+              "secretarySkinSp"
+            ],
+            "ty": "bool",
+            "required": false
+          }
+        ]
+      },
+      "handler": "arkhub::set_secretary",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/arkhub/setSquad",
+      "path": "/activity/arkhub/setSquad",
+      "method": "POST",
+      "request": "ActArkhubSetSquadRequest",
+      "response": "ActArkhubSetSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": false
+          },
+          {
+            "name": "slots",
+            "wire": [
+              "slots"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "arkhub::set_squad",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/arkhub/syncInfo",
+      "path": "/activity/arkhub/syncInfo",
+      "method": "POST",
+      "request": "ActArkhubSyncInfoRequest",
+      "response": "ActArkhubSyncInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "arkhub::sync_info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "arkhub_info",
+            "kind": "json",
+            "wire": "arkhubInfo"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/multiplayer/battleFinish",
+      "path": "/activity/multiplayer/battleFinish",
+      "method": "POST",
+      "request": "Act17D1BattleFinishRequest",
+      "response": "Act17D1BattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::battle_finish",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1BattleFinishRequest/Act17D1BattleFinishResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "is_friend",
+            "wire": "isFriend",
+            "kind": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/battleStart",
+      "path": "/activity/multiplayer/battleStart",
+      "method": "POST",
+      "request": "Act17D1BattleStartRequest",
+      "response": "Act17D1BattleStartResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::battle_start",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1BattleStartRequest/Act17D1BattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/copySquad",
+      "path": "/activity/multiplayer/copySquad",
+      "method": "POST",
+      "request": "Act17D1CopySquadRequest",
+      "response": "Act17D1CopySquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::copy_squad",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1CopySquadRequest/Act17D1CopySquadResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_group_id",
+            "wire": [
+              "stageGroupId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/createTeam",
+      "path": "/activity/multiplayer/createTeam",
+      "method": "POST",
+      "request": "Act17D1CreateTeamRequest",
+      "response": "Act17D1CreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::create_team",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1CreateTeamRequest/Act17D1CreateTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "pos",
+            "wire": [
+              "pos"
+            ],
+            "ty": "i64",
+            "required": true
+          },
+          {
+            "name": "is_public",
+            "wire": [
+              "isPublic"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/getForbiddenStatus",
+      "path": "/activity/multiplayer/getForbiddenStatus",
+      "method": "POST",
+      "request": "Act17D1GetForbiddenStatusRequest",
+      "response": "Act17D1GetForbiddenStatusResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::get_forbidden_status",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1GetForbiddenStatusRequest/Act17D1GetForbiddenStatusResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "frozen",
+            "kind": "i64"
+          },
+          {
+            "name": "forbidden",
+            "kind": "i64"
+          },
+          {
+            "name": "multiplayer_close",
+            "wire": "multiplayerClose",
+            "kind": "bool"
+          },
+          {
+            "name": "multiplayer_match_close",
+            "wire": "multiplayerMatchClose",
+            "kind": "bool"
+          },
+          {
+            "name": "multiplayer_upload_log_close",
+            "wire": "multiplayerUploadLogClose",
+            "kind": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/getFriendTeamList",
+      "path": "/activity/multiplayer/getFriendTeamList",
+      "method": "POST",
+      "request": "Act17D1GetFriendTeamListRequest",
+      "response": "Act17D1GetFriendTeamListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::get_friend_team_list",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1GetFriendTeamListRequest/Act17D1GetFriendTeamListResponse. FriendTeamItem contains nickName, nickNumber, uid, level, and multiplayerTeam (TeamBrief).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "list",
+            "kind": "json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/joinTeam",
+      "path": "/activity/multiplayer/joinTeam",
+      "method": "POST",
+      "request": "Act17D1JoinTeamRequest",
+      "response": "Act17D1JoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::join_team",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1JoinTeamRequest/Act17D1JoinTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "team_id",
+            "wire": [
+              "teamId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/multiUploadClientLog",
+      "path": "/activity/multiplayer/multiUploadClientLog",
+      "method": "POST",
+      "request": "UploadLogRequest",
+      "response": "UploadLogResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::upload_client_log",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Multiplayer.Servers.TeamSvrApi and UploadLogRequest/UploadLogResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/queryMatch",
+      "path": "/activity/multiplayer/queryMatch",
+      "method": "POST",
+      "request": "QueryMatchRequest",
+      "response": "QueryMatchResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::query_match",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and QueryMatchRequest/QueryMatchResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "need_leave",
+            "wire": [
+              "needLeave"
+            ],
+            "ty": "i64",
+            "required": false
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/setSquadName",
+      "path": "/activity/multiplayer/setSquadName",
+      "method": "POST",
+      "request": "Act17D1RenameSquadRequest",
+      "response": "Act17D1RenameSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::set_squad_name",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1RenameSquadRequest/Act17D1RenameSquadResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_group_id",
+            "wire": [
+              "stageGroupId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": true
+          },
+          {
+            "name": "name",
+            "wire": [
+              "name"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/squadFormation",
+      "path": "/activity/multiplayer/squadFormation",
+      "method": "POST",
+      "request": "Act17D1EditSquadRequest",
+      "response": "Act17D1EditSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::squad_formation",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and Act17D1EditSquadRequest/Act17D1EditSquadResponse. slots contains RequestMultiplayerSquadSlot objects with charInstId, skillIndex, and currentTmpl.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_group_id",
+            "wire": [
+              "stageGroupId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": true
+          },
+          {
+            "name": "slots",
+            "wire": [
+              "slots"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayer/startMatch",
+      "path": "/activity/multiplayer/startMatch",
+      "method": "POST",
+      "request": "StartMatchRequest",
+      "response": "StartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay::start_match",
+      "auth": true,
+      "note": "EN client 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service and StartMatchRequest/StartMatchResponse. matchPairList contains MultiMatchPair objects with stage and position.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "match_pair_list",
+            "wire": [
+              "matchPairList"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "debug",
+            "kind": "optional-json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/battleFinish",
+      "path": "/activity/multiplayerV2/battleFinish",
+      "method": "POST",
+      "request": "Act2VMultiBattleFinishRequest",
+      "response": "Act2VMultiBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::battle_finish",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.BATTLE_FINISH. Act2VMultiBattleFinishRequest/Act2VMultiBattleFinishResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/battleStart",
+      "path": "/activity/multiplayerV2/battleStart",
+      "method": "POST",
+      "request": "Act2VMultiBattleStartRequest",
+      "response": "Act2VMultiBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::battle_start",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.BATTLE_START. Act2VMultiBattleStartRequest/Act2VMultiBattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/createTeam",
+      "path": "/activity/multiplayerV2/createTeam",
+      "method": "POST",
+      "request": "Act2VMultiCreateTeamRequest",
+      "response": "Act2VMultiCreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::create_team",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.CREATE_TEAM. Act2VMultiCreateTeamRequest/Act2VMultiCreateTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/getInfo",
+      "path": "/activity/multiplayerV2/getInfo",
+      "method": "POST",
+      "request": "Act2VMultiQueryGetInfoRequest",
+      "response": "Act2VMultiQueryGetInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::get_info",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GET_INFO. Act2VMultiQueryGetInfoRequest/Act2VMultiQueryGetInfoResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/guideBattleFinish",
+      "path": "/activity/multiplayerV2/guideBattleFinish",
+      "method": "POST",
+      "request": "Act2VMultiGuideBattleFinishRequest",
+      "response": "Act2VMultiGuideBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::guide_battle_finish",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GUIDE_BATTLE_FINISH. Act2VMultiGuideBattleFinishRequest/Act2VMultiGuideBattleFinishResponse. CommonFinishBattleRequest contributes data and battleData.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "give_up",
+            "wire": [
+              "giveUp"
+            ],
+            "ty": "bool",
+            "required": false
+          },
+          {
+            "name": "normal",
+            "wire": [
+              "normal"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "football",
+            "wire": [
+              "football"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "defence",
+            "wire": [
+              "defence"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/guideBattleStart",
+      "path": "/activity/multiplayerV2/guideBattleStart",
+      "method": "POST",
+      "request": "Act2VMultiGuideBattleStartRequest",
+      "response": "Act2VMultiGuideBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::guide_battle_start",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GUIDE_BATTLE_START. Act2VMultiGuideBattleStartRequest/Act2VMultiGuideBattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/joinTeam",
+      "path": "/activity/multiplayerV2/joinTeam",
+      "method": "POST",
+      "request": "Act2VMultiJoinTeamRequest",
+      "response": "Act2VMultiJoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::join_team",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.JOIN_TEAM. Act2VMultiJoinTeamRequest/Act2VMultiJoinTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "team_id",
+            "wire": [
+              "teamId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/queryMatch",
+      "path": "/activity/multiplayerV2/queryMatch",
+      "method": "POST",
+      "request": "Act2VMultiQueryMatchRequest",
+      "response": "Act2VMultiQueryMatchResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::query_match",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.QUERY_MATCH. Act2VMultiQueryMatchRequest/Act2VMultiQueryMatchResponse. QueryMatchResponse derives directly from Object. needLeave uses integer 0 or 1.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "need_leave",
+            "wire": [
+              "needLeave"
+            ],
+            "ty": "i64",
+            "required": false,
+            "check": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/report",
+      "path": "/activity/multiplayerV2/report",
+      "method": "POST",
+      "request": "Act2VMultiReportRequest",
+      "response": "Act2VMultiReportResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::report",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.REPORT. Act2VMultiReportRequest/Act2VMultiReportResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "reasons",
+            "wire": [
+              "reasons"
+            ],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/setSquads",
+      "path": "/activity/multiplayerV2/setSquads",
+      "method": "POST",
+      "request": "Act2VMultiSetSquadsRequest",
+      "response": "Act2VMultiSetSquadsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::set_squads",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.SET_SQUADS. Act2VMultiSetSquadsRequest/Act2VMultiSetSquadsResponse. The two fields have the same array type as SquadFormationRequest.slots.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "prefer_slots",
+            "wire": [
+              "preferSlots"
+            ],
+            "ty": "json",
+            "required": true
+          },
+          {
+            "name": "backup_slots",
+            "wire": [
+              "backupSlots"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV2/startMatch",
+      "path": "/activity/multiplayerV2/startMatch",
+      "method": "POST",
+      "request": "Act2VMultiStartMatchRequest",
+      "response": "Act2VMultiStartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_verify2::start_match",
+      "auth": true,
+      "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.START_MATCH. Act2VMultiStartMatchRequest/Act2VMultiStartMatchResponse. Match option has modeList: List<string> and beMentor: int.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "option",
+            "wire": [
+              "option"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/battleFinish",
+      "path": "/activity/multiplayerV3/battleFinish",
+      "method": "POST",
+      "request": "ActMultiV3BattleFinishRequest",
+      "response": "ActMultiV3BattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::battle_finish",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_FINISH and ActMultiV3BattleFinishRequest/ActMultiV3BattleFinishResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/battleStart",
+      "path": "/activity/multiplayerV3/battleStart",
+      "method": "POST",
+      "request": "ActMultiV3BattleStartRequest",
+      "response": "ActMultiV3BattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::battle_start",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_START and ActMultiV3BattleStartRequest/ActMultiV3BattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/changePhoto",
+      "path": "/activity/multiplayerV3/changePhoto",
+      "method": "POST",
+      "request": "ActMultiV3ChangePhotoRequest",
+      "response": "ActMultiV3ChangePhotoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::change_photo",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_PHOTO and ActMultiV3ChangePhotoRequest/ActMultiV3ChangePhotoResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "week_reward_id",
+            "wire": [
+              "weekRewardId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "template_id",
+            "wire": [
+              "templateId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "photo_inst_id",
+            "wire": [
+              "photoInstId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/changeTitle",
+      "path": "/activity/multiplayerV3/changeTitle",
+      "method": "POST",
+      "request": "ActMultiV3ChangeTitleRequest",
+      "response": "ActMultiV3ChangeTitleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::change_title",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_TITLE and ActMultiV3ChangeTitleRequest/ActMultiV3ChangeTitleResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "select",
+            "wire": [
+              "select"
+            ],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/commitAlbum",
+      "path": "/activity/multiplayerV3/commitAlbum",
+      "method": "POST",
+      "request": "ActMultiV3CommitAlbumRequest",
+      "response": "ActMultiV3CommitAlbumResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::commit_album",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.COMMIT_ALBUM and ActMultiV3CommitAlbumRequest/ActMultiV3CommitAlbumResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "week_reward_id",
+            "wire": [
+              "weekRewardId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/createTeam",
+      "path": "/activity/multiplayerV3/createTeam",
+      "method": "POST",
+      "request": "ActMultiV3CreateTeamRequest",
+      "response": "ActMultiV3CreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::create_team",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CREATE_TEAM and ActMultiV3CreateTeamRequest/ActMultiV3CreateTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/getInfo",
+      "path": "/activity/multiplayerV3/getInfo",
+      "method": "POST",
+      "request": "ActMultiV3QueryGetInfoRequest",
+      "response": "ActMultiV3QueryGetInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::get_info",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GET_INFO and ActMultiV3QueryGetInfoRequest/ActMultiV3QueryGetInfoResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/guideBattleFinish",
+      "path": "/activity/multiplayerV3/guideBattleFinish",
+      "method": "POST",
+      "request": "ActMultiV3GuideBattleFinishRequest",
+      "response": "ActMultiV3GuideBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::guide_battle_finish",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_FINISH and ActMultiV3GuideBattleFinishRequest/ActMultiV3GuideBattleFinishResponse. CommonFinishBattleRequest contributes data and battleData. Mode-specific status objects are optional.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "give_up",
+            "wire": [
+              "giveUp"
+            ],
+            "ty": "bool",
+            "required": false
+          },
+          {
+            "name": "normal",
+            "wire": [
+              "normal"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "football",
+            "wire": [
+              "football"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "defence",
+            "wire": [
+              "defence"
+            ],
+            "ty": "json",
+            "required": false
+          },
+          {
+            "name": "raft",
+            "wire": [
+              "raft"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/guideBattleStart",
+      "path": "/activity/multiplayerV3/guideBattleStart",
+      "method": "POST",
+      "request": "ActMultiV3GuideBattleStartRequest",
+      "response": "ActMultiV3GuideBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::guide_battle_start",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_START and ActMultiV3GuideBattleStartRequest/ActMultiV3GuideBattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/joinTeam",
+      "path": "/activity/multiplayerV3/joinTeam",
+      "method": "POST",
+      "request": "ActMultiV3JoinTeamRequest",
+      "response": "ActMultiV3JoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::join_team",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.JOIN_TEAM and ActMultiV3JoinTeamRequest/ActMultiV3JoinTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "team_id",
+            "wire": [
+              "teamId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/queryMatch",
+      "path": "/activity/multiplayerV3/queryMatch",
+      "method": "POST",
+      "request": "ActMultiV3QueryMatchRequest",
+      "response": "ActMultiV3QueryMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::query_match",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.QUERY_MATCH and ActMultiV3QueryMatchRequest/ActMultiV3QueryMatchResponse. needLeave is integer 0/1. The client keeps polling on result=0 with team=null.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "need_leave",
+            "wire": [
+              "needLeave"
+            ],
+            "ty": "i64",
+            "required": false
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "json"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/report",
+      "path": "/activity/multiplayerV3/report",
+      "method": "POST",
+      "request": "ActMultiV3ReportPartnerRequest",
+      "response": "ActMultiV3ReportPartnerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::report",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.REPORT_PARTNER and ActMultiV3ReportPartnerRequest/ActMultiV3ReportPartnerResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "reasons",
+            "wire": [
+              "reasons"
+            ],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/setBuff",
+      "path": "/activity/multiplayerV3/setBuff",
+      "method": "POST",
+      "request": "ActMultiV3SetSquadEffectRequest",
+      "response": "ActMultiV3SetSquadEffectResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::set_buff",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD_EFFECT and ActMultiV3SetSquadEffectRequest/ActMultiV3SetSquadEffectResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "mode_type",
+            "wire": [
+              "modeType"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "buff_id",
+            "wire": [
+              "buffId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/setSquads",
+      "path": "/activity/multiplayerV3/setSquads",
+      "method": "POST",
+      "request": "ActMultiV3SetSquadRequest",
+      "response": "ActMultiV3SetSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::set_squads",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD and ActMultiV3SetSquadRequest/ActMultiV3SetSquadResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "mode_type",
+            "wire": [
+              "modeType"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "prefer",
+            "wire": [
+              "prefer"
+            ],
+            "ty": "json",
+            "required": true
+          },
+          {
+            "name": "backup",
+            "wire": [
+              "backup"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/settleLike",
+      "path": "/activity/multiplayerV3/settleLike",
+      "method": "POST",
+      "request": "ActMultiV3LikePartnerRequest",
+      "response": "ActMultiV3LikePartnerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::settle_like",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SETTLE_LIKE and ActMultiV3LikePartnerRequest/ActMultiV3LikePartnerResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/startMatch",
+      "path": "/activity/multiplayerV3/startMatch",
+      "method": "POST",
+      "request": "ActMultiV3StartMatchRequest",
+      "response": "ActMultiV3StartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::start_match",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.START_MATCH and ActMultiV3StartMatchRequest/ActMultiV3StartMatchResponse. Option contains modeList:List<string>, mentorType:int and reverse:int.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "option",
+            "wire": [
+              "option"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/unlockBuff",
+      "path": "/activity/multiplayerV3/unlockBuff",
+      "method": "POST",
+      "request": "ActMultiV3UnlockSquadEffectRequest",
+      "response": "ActMultiV3UnlockSquadEffectResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay_v3::unlock_buff",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.UNLOCK_SQUAD_EFFECT and ActMultiV3UnlockSquadEffectRequest/ActMultiV3UnlockSquadEffectResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "buff_id",
+            "wire": [
+              "buffId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    }
+  ],
+  "stronghold": [
+    {
+      "service": "activity/autoChess/battleFinish",
+      "path": "/activity/autoChess/battleFinish",
+      "method": "POST",
+      "request": "Act1VAutoChessBattleFinishRequest",
+      "response": "Act1VAutoChessBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::battle_finish",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.FINISH_BATTLE. Request type 7467. Request inherits CommonFinishBattleRequest (type 16019). Response inherits CommonFinishBattleResponse (type 16027).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_battle_finish",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/battleStart",
+      "path": "/activity/autoChess/battleStart",
+      "method": "POST",
+      "request": "Act1VAutoChessBattleStartRequest",
+      "response": "Act1VAutoChessBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::battle_start",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.START_BATTLE. Request type 7464. Response inherits CommonStartBattleResponse (type 16412).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_battle_start",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/buy",
+      "path": "/activity/autoChess/buy",
+      "method": "POST",
+      "request": "AutoChessBuyRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::buy",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.BUY. Request type 12813.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "store_slot_type",
+            "wire": [
+              "storeSlotType"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "game_info",
+            "wire": [
+              "gameInfo"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_buy",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/chooseBand",
+      "path": "/activity/autoChess/chooseBand",
+      "method": "POST",
+      "request": "Act1VAutoChessChooseBandRequest",
+      "response": "Act1VAutoChessChooseBandResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::choose_band",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.CHOOSE_BAND. Request type 7462.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "band_id",
+            "wire": [
+              "bandId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_choose_band",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/chooseTalent",
+      "path": "/activity/autoChess/chooseTalent",
+      "method": "POST",
+      "request": "AutoChessChooseTalentRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::choose_talent",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.CHOOSE_TALENT. Request type 12812.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "effect_id",
+            "wire": [
+              "effectId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_choose_talent",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/freezeStore",
+      "path": "/activity/autoChess/freezeStore",
+      "method": "POST",
+      "request": "AutoChessFreezeStoreRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::freeze_store",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.FORZE_STORE. Request type 12815.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "opt",
+            "wire": [
+              "opt"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_freeze_store",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/getFriendCharAssistList",
+      "path": "/activity/autoChess/getFriendCharAssistList",
+      "method": "POST",
+      "request": "Act1VAutoChessGetFriendAssistListRequest",
+      "response": "Act1VAutoChessGetFriendAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::get_friend_char_assist_list",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.GET_FRIEND_ASSIST. Request type 7454.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_get_friend_char_assist_list",
+        "fields": [
+          {
+            "name": "assist_list",
+            "wire": "assistList",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/refreshStore",
+      "path": "/activity/autoChess/refreshStore",
+      "method": "POST",
+      "request": "AutoChessRefreshStoreRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::refresh_store",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.REFRESH_STORE. Request type 12816.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_refresh_store",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/removeChessPoolChar",
+      "path": "/activity/autoChess/removeChessPoolChar",
+      "method": "POST",
+      "request": "Act1VAutoChessRemoveChessPoolCharRequest",
+      "response": "Act1VAutoChessRemoveChessPoolCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::remove_chess_pool_char",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.REMOVE_CHESS_POOL_CHAR. Request type 7483.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "chess_id",
+            "wire": [
+              "chessId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_remove_chess_pool_char",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/roundBattleFinish",
+      "path": "/activity/autoChess/roundBattleFinish",
+      "method": "POST",
+      "request": "AutoChessRoundBattleFinishRequest",
+      "response": "AutoChessRoundBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::round_battle_finish",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.ROUND_BATTLE_FINISH. Request type 12821. AutoChessRoundBattleFinishResponse (type 12822) inherits AutoChessInGameCommonResponse (type 12811).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_round_battle_finish",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "round_complete_state",
+            "wire": "roundCompleteState",
+            "kind": "i64"
+          },
+          {
+            "name": "our_side",
+            "wire": "ourSide",
+            "kind": "json"
+          },
+          {
+            "name": "enemy_side",
+            "wire": "enemySide",
+            "kind": "json"
+          },
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/roundBattleStart",
+      "path": "/activity/autoChess/roundBattleStart",
+      "method": "POST",
+      "request": "AutoChessRoundBattleStartRequest",
+      "response": "AutoChessRoundBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::round_battle_start",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.ROUND_BATTLE_START. Request type 12820. Response wire fields come from AutoChessRoundBattleStartRespData (type 12844) and PlayerDeltaResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "dispatch_char_chess",
+            "wire": [
+              "dispatchCharChess"
+            ],
+            "ty": "i64-list",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "game_info",
+            "wire": [
+              "gameInfo"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_round_battle_start",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/sale",
+      "path": "/activity/autoChess/sale",
+      "method": "POST",
+      "request": "AutoChessSaleRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::sale",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.SALE. Request type 12814.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_sale",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/setChessPoolAssist",
+      "path": "/activity/autoChess/setChessPoolAssist",
+      "method": "POST",
+      "request": "Act1VAutoChessSetFriendAssistRequest",
+      "response": "Act1VAutoChessSetFriendAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::set_chess_pool_assist",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_ASSIST. Request type 7456.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "assist_chess_id",
+            "wire": [
+              "assistChessId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "assist_uid",
+            "wire": [
+              "assistUid"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_set_chess_pool_assist",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/setChessPoolDeploy",
+      "path": "/activity/autoChess/setChessPoolDeploy",
+      "method": "POST",
+      "request": "Act1VAutoChessSetChessPoolDeployRequest",
+      "response": "Act1VAutoChessSetChessPoolDeployResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::set_chess_pool_deploy",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_POOL_DEPLOY. Request type 7478.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "chess_pool",
+            "wire": [
+              "chessPool"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_set_chess_pool_deploy",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/setChessPoolDiyChar",
+      "path": "/activity/autoChess/setChessPoolDiyChar",
+      "method": "POST",
+      "request": "Act1VAutoChessSetChessPoolDiyCharRequest",
+      "response": "Act1VAutoChessSetChessPoolDiyCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::set_chess_pool_diy_char",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_POOL_DIY_CHAR. Request type 7481.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "diy_chess_pool",
+            "wire": [
+              "diyChessPool"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_set_chess_pool_diy_char",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/settleGame",
+      "path": "/activity/autoChess/settleGame",
+      "method": "POST",
+      "request": "Act1VAutoChessSettleGameRequest",
+      "response": "Act1VAutoChessSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::settle_game",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SETTLE_GAME. Request type 7471. The client spells the request flag quiteBattle.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "quite_battle",
+            "wire": [
+              "quiteBattle"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_settle_game",
+        "fields": [
+          {
+            "name": "complete_state",
+            "wire": "completeState",
+            "kind": "i64"
+          },
+          {
+            "name": "mode_id",
+            "wire": "modeId",
+            "kind": "json"
+          },
+          {
+            "name": "start_at",
+            "wire": "startAt",
+            "kind": "i64"
+          },
+          {
+            "name": "finish_at",
+            "wire": "finishAt",
+            "kind": "i64"
+          },
+          {
+            "name": "rounds",
+            "kind": "i64"
+          },
+          {
+            "name": "our_side",
+            "wire": "ourSide",
+            "kind": "json"
+          },
+          {
+            "name": "enemy_side",
+            "wire": "enemySide",
+            "kind": "json"
+          },
+          {
+            "name": "unlock_band",
+            "wire": "unlockBand",
+            "kind": "json"
+          },
+          {
+            "name": "on_stage_chars",
+            "wire": "onStageChars",
+            "kind": "json"
+          },
+          {
+            "name": "on_stage_equips",
+            "wire": "onStageEquips",
+            "kind": "json"
+          },
+          {
+            "name": "normal",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/startGame",
+      "path": "/activity/autoChess/startGame",
+      "method": "POST",
+      "request": "Act1VAutoChessStartGameRequest",
+      "response": "Act1VAutoChessStartGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::start_game",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.START_GAME. Request type 7460.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "mode_id",
+            "wire": [
+              "modeId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_start_game",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/syncChessPool",
+      "path": "/activity/autoChess/syncChessPool",
+      "method": "POST",
+      "request": "Act1VAutoChessSyncChessPoolRequest",
+      "response": "Act1VAutoChessSyncChessPoolResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::sync_chess_pool",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SYNC_CHESS_POOL. Request type 7458.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_sync_chess_pool",
+        "fields": [
+          {
+            "name": "changed",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/updateStore",
+      "path": "/activity/autoChess/updateStore",
+      "method": "POST",
+      "request": "AutoChessUpdateStoreRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::update_store",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.UPDATE_STORE. Request type 12817.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_update_store",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/useSpell",
+      "path": "/activity/autoChess/useSpell",
+      "method": "POST",
+      "request": "AutoChessUseSpellRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::use_spell",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.USE_SPELL. Request type 12819.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "char_chess_insts",
+            "wire": [
+              "charChessInsts"
+            ],
+            "ty": "i64-list",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "game_info",
+            "wire": [
+              "gameInfo"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_use_spell",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/wearEquipment",
+      "path": "/activity/autoChess/wearEquipment",
+      "method": "POST",
+      "request": "AutoChessWearEquipmentRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "autochess_verify1::wear_equipment",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.WEAR_EQUIPMENT. Request type 12818.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "char_inst",
+            "wire": [
+              "charInst"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "equip_inst",
+            "wire": [
+              "equipInst"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "unload_inst",
+            "wire": [
+              "unloadInst"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "change_equip",
+            "wire": [
+              "changeEquip"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_verify1_wear_equipment",
+        "fields": [
+          {
+            "name": "message",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autochessSeason/createTeam",
+      "path": "/activity/autochessSeason/createTeam",
+      "method": "POST",
+      "request": "AutoChessCreateTeamRequest",
+      "response": "AutoChessCreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::create_team",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/createTeam.",
+      "input": "AutoChessCreateTeamRequest"
+    },
+    {
+      "service": "activity/autochessSeason/finishGuideBattle",
+      "path": "/activity/autochessSeason/finishGuideBattle",
+      "method": "POST",
+      "request": "AutoChessTrainingBattleFinishRequest",
+      "response": "AutoChessTrainingBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::finish_guide_battle",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/finishGuideBattle.",
+      "input": "AutoChessTrainingBattleFinishRequest"
+    },
+    {
+      "service": "activity/autochessSeason/getFriendCharAssistList",
+      "path": "/activity/autochessSeason/getFriendCharAssistList",
+      "method": "POST",
+      "request": "AutoChessGetFriendAssistListRequest",
+      "response": "AutoChessGetFriendAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::get_friend_char_assist_list",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/getFriendCharAssistList.",
+      "input": "AutoChessGetFriendAssistListRequest"
+    },
+    {
+      "service": "activity/autochessSeason/joinTeam",
+      "path": "/activity/autochessSeason/joinTeam",
+      "method": "POST",
+      "request": "AutoChessJoinTeamRequest",
+      "response": "AutoChessJoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "auth": true,
+      "handler": "autochess::join_team",
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/joinTeam.",
+      "input": "AutoChessJoinTeamRequest"
+    },
+    {
+      "service": "activity/autochessSeason/multiBattleFinish",
+      "path": "/activity/autochessSeason/multiBattleFinish",
+      "method": "POST",
+      "request": "AutoChessMultiBattleFinishRequest",
+      "response": "AutoChessMultiBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::multi_battle_finish",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/multiBattleFinish.",
+      "input": "AutoChessMultiBattleFinishRequest"
+    },
+    {
+      "service": "activity/autochessSeason/multiBattleStart",
+      "path": "/activity/autochessSeason/multiBattleStart",
+      "method": "POST",
+      "request": "AutoChessMultiBattleStartRequest",
+      "response": "AutoChessMultiBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::multi_battle_start",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/multiBattleStart.",
+      "input": "AutoChessMultiBattleStartRequest"
+    },
+    {
+      "service": "activity/autochessSeason/queryMatch",
+      "path": "/activity/autochessSeason/queryMatch",
+      "method": "POST",
+      "request": "AutoChessQueryMatchRequest",
+      "response": "AutoChessQueryMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/queryMatch.",
+      "handler": "autochess::query_match",
+      "input": "AutoChessQueryMatchRequest"
+    },
+    {
+      "service": "activity/autochessSeason/quitSingleGame",
+      "path": "/activity/autochessSeason/quitSingleGame",
+      "method": "POST",
+      "request": "AutoChessQuitSingleGameRequest",
+      "response": "AutoChessQuitSingleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::quit_single_game",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares the route. DTO lines 627224-627242 use sceneId and the seasonal battleInfo layout.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "encoder": "auto_chess_quit_single_game",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_info",
+            "wire": "battleInfo",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/autochessSeason/removeChessPoolChar",
+      "path": "/activity/autochessSeason/removeChessPoolChar",
+      "method": "POST",
+      "request": "AutoChessRemoveChessPoolCharRequest",
+      "response": "AutoChessRemoveChessPoolCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::remove_chess_pool_char",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/removeChessPoolChar.",
+      "input": "AutoChessRemoveChessPoolCharRequest"
+    },
+    {
+      "service": "activity/autochessSeason/report",
+      "path": "/activity/autochessSeason/report",
+      "method": "POST",
+      "request": "ActivityReportPlayerRequest",
+      "response": "ActivityReportPlayerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares the route. The settlement report dialog uses the shared ActivityReportPlayer DTO.",
+      "handler": "autochess::season_report",
+      "response_layout": {
+        "encoder": "auto_chess_season_report",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "input": "ActivityReportPlayerRequest"
+    },
+    {
+      "service": "activity/autochessSeason/setChessPoolAssist",
+      "path": "/activity/autochessSeason/setChessPoolAssist",
+      "method": "POST",
+      "request": "AutoChessSetFriendAssistRequest",
+      "response": "AutoChessSetFriendAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::set_chess_pool_assist",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/setChessPoolAssist.",
+      "input": "AutoChessSetFriendAssistRequest"
+    },
+    {
+      "service": "activity/autochessSeason/setChessPoolDeploy",
+      "path": "/activity/autochessSeason/setChessPoolDeploy",
+      "method": "POST",
+      "request": "AutoChessSetChessPoolDeployRequest",
+      "response": "AutoChessSetChessPoolDeployResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::set_chess_pool_deploy",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/setChessPoolDeploy.",
+      "input": "AutoChessSetChessPoolDeployRequest"
+    },
+    {
+      "service": "activity/autochessSeason/setChessPoolDiyChar",
+      "path": "/activity/autochessSeason/setChessPoolDiyChar",
+      "method": "POST",
+      "request": "AutoChessSetChessPoolDiyCharRequest",
+      "response": "AutoChessSetChessPoolDiyCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::set_chess_pool_diy_char",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/setChessPoolDiyChar.",
+      "input": "AutoChessSetChessPoolDiyCharRequest"
+    },
+    {
+      "service": "activity/autochessSeason/settleGame",
+      "path": "/activity/autochessSeason/settleGame",
+      "method": "POST",
+      "request": "AutoChessSettleGameRequest",
+      "response": "AutoChessSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::settle_game",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/settleGame.",
+      "input": "AutoChessSettleGameRequest"
+    },
+    {
+      "service": "activity/autochessSeason/settleLike",
+      "path": "/activity/autochessSeason/settleLike",
+      "method": "POST",
+      "request": "AutoChessSettleLikeRequest",
+      "response": "AutoChessSettleLikeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "auth": true,
+      "handler": "autochess::settle_like",
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/settleLike.",
+      "input": "AutoChessSettleLikeRequest"
+    },
+    {
+      "service": "activity/autochessSeason/startGuideBattle",
+      "path": "/activity/autochessSeason/startGuideBattle",
+      "method": "POST",
+      "request": "AutoChessTrainingBattleStartRequest",
+      "response": "AutoChessTrainingBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::start_guide_battle",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/startGuideBattle.",
+      "input": "AutoChessTrainingBattleStartRequest"
+    },
+    {
+      "service": "activity/autochessSeason/startMatch",
+      "path": "/activity/autochessSeason/startMatch",
+      "method": "POST",
+      "request": "AutoChessStartMatchRequest",
+      "response": "AutoChessStartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "auth": true,
+      "note": "PC 2.7.71 AutoChessServiceCode.cs declares this route. Uses the request and response layout shared with /autoChessPerm/startMatch.",
+      "handler": "autochess::start_match",
+      "input": "AutoChessStartMatchRequest"
+    },
+    {
+      "service": "activity/autochessSeason/syncInfo",
+      "path": "/activity/autochessSeason/syncInfo",
+      "method": "POST",
+      "request": "ActAutoChessSyncInfoRequest",
+      "response": "ActAutoChessSyncInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::season_sync_info",
+      "auth": true,
+      "note": "PC 2.7.71 ActAutoChessService.cs declares the route. DTO lines 732681-732712: battleInfo contains sceneId, address, token, modeId, endTime and curRound.",
+      "response_layout": {
+        "encoder": "auto_chess_season_sync_info",
+        "fields": [
+          {
+            "name": "changed",
+            "kind": "json"
+          },
+          {
+            "name": "battle_info",
+            "wire": "battleInfo",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "input": "ActAutoChessSyncInfoRequest"
+    },
+    {
+      "service": "autoChessPerm/buyGood",
+      "path": "/autoChessPerm/buyGood",
+      "method": "POST",
+      "request": "TemplateBuyGoodRequest",
+      "response": "TemplateBuyGoodResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "good_id",
+            "wire": [
+              "goodId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "autochess::buy_good",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_buy_good",
+        "fields": [
+          {
+            "name": "item_list",
+            "wire": "itemList",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Shared TemplateBuyGood DTO:287441-287468. Route association uses the configurable TemplateShop service UI and is inferred; response declares itemList:List<RewardItemModel>, with no result field."
+    },
+    {
+      "service": "autoChessPerm/chooseSkin",
+      "path": "/autoChessPerm/chooseSkin",
+      "method": "POST",
+      "request": "AutoChessChooseSkinRequest",
+      "response": "AutoChessChooseSkinResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "skin_id",
+            "wire": [
+              "skinId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::choose_skin",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_choose_skin",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/chooseSkinVoice",
+      "path": "/autoChessPerm/chooseSkinVoice",
+      "method": "POST",
+      "request": "AutoChessChooseSkinVoiceRequest",
+      "response": "AutoChessChooseSkinVoiceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "skin_id",
+            "wire": [
+              "skinId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "voice_lan",
+            "wire": [
+              "voiceLan"
+            ],
+            "ty": "string-or-integer",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::choose_skin_voice",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_choose_skin_voice",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "VoiceLangType has Newtonsoft StringEnumConverter in PC 2.8.01. Current clients send a named voiceLan; older local numeric clients remain supported."
+    },
+    {
+      "service": "autoChessPerm/createTeam",
+      "path": "/autoChessPerm/createTeam",
+      "method": "POST",
+      "request": "AutoChessCreateTeamRequest",
+      "response": "AutoChessCreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "mode_id",
+            "wire": [
+              "modeId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "match_opt",
+            "wire": [
+              "matchOpt"
+            ],
+            "ty": "i64",
+            "required": true
+          },
+          {
+            "name": "match_flag",
+            "wire": [
+              "matchFlag"
+            ],
+            "ty": "bool",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::create_team",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_create_team",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "result uses AutoChessServiceCommonResultType (0 OK,1 TOO_FAST,2 BAN,3 SERVER_OVERLOAD,4 TEAM_NOT_EXIST,5 TEAM_IS_FULL,6 NO_SCENE_INFO). team is AutoChessTeamInfo {teamId,serverAddress,serverToken}, all strings."
+    },
+    {
+      "service": "autoChessPerm/finishGuideBattle",
+      "path": "/autoChessPerm/finishGuideBattle",
+      "method": "POST",
+      "request": "AutoChessTrainingBattleFinishRequest",
+      "response": "AutoChessTrainingBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "handler": "autochess::finish_guide_battle",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_finish_guide_battle",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "AutoChessTrainingBattleFinishRequest inherits CommonFinishBattleRequest:28388-28396 (data:string,battleData:BattleDataInRequest). battleData declares isCheat:string,completeTime:long,stats:Dictionary<string,string>. Response inherits CommonFinishBattleResponse:28452-28468."
+    },
+    {
+      "service": "autoChessPerm/getFriendCharAssistList",
+      "path": "/autoChessPerm/getFriendCharAssistList",
+      "method": "POST",
+      "request": "AutoChessGetFriendAssistListRequest",
+      "response": "AutoChessGetFriendAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::get_friend_char_assist_list",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_get_friend_char_assist_list",
+        "fields": [
+          {
+            "name": "assist_list",
+            "wire": "assistList",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461090-461123. Assist list entries use SquadAssistData with SharedCharData and inherited FriendCommonData."
+    },
+    {
+      "service": "autoChessPerm/getGoodList",
+      "path": "/autoChessPerm/getGoodList",
+      "method": "POST",
+      "request": "TemplateGetGoodListRequest",
+      "response": "TemplateGetGoodListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "autochess::get_good_list",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_get_good_list",
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "next_sync_time",
+            "wire": "nextSyncTime",
+            "kind": "i64"
+          }
+        ]
+      },
+      "note": "Shared TemplateGetGoodList DTO:287424-287440. AutoChessPermShopProvider:468938 implements ITemplateShopCurShopProvider; TemplateShopPage.Params injects serviceCodes. Association to this route is inferred. The declared response has no PlayerDeltaResponse base; captured bodies are unavailable."
+    },
+    {
+      "service": "autoChessPerm/getSceneInfo",
+      "path": "/autoChessPerm/getSceneInfo",
+      "method": "POST",
+      "request": "ActAutoChessGetSceneInfoRequest",
+      "response": "ActAutoChessGetSceneInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "game_id",
+            "wire": [
+              "gameId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::get_scene_info",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_get_scene_info",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "scene_id",
+            "wire": "sceneId",
+            "kind": "json"
+          },
+          {
+            "name": "address",
+            "kind": "json"
+          },
+          {
+            "name": "token",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:546648-546667. result uses AutoChessServiceCommonResultType."
+    },
+    {
+      "service": "autoChessPerm/joinTeam",
+      "path": "/autoChessPerm/joinTeam",
+      "method": "POST",
+      "request": "AutoChessJoinTeamRequest",
+      "response": "AutoChessJoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "team_id",
+            "wire": [
+              "teamId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "handler": "autochess::join_team",
+      "response_layout": {
+        "encoder": "auto_chess_join_team",
+        "fields": [
+          {
+            "name": "result",
+            "wire": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "wire": "team",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/multiBattleFinish",
+      "path": "/autoChessPerm/multiBattleFinish",
+      "method": "POST",
+      "request": "AutoChessMultiBattleFinishRequest",
+      "response": "AutoChessMultiBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "handler": "autochess::multi_battle_finish",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_multi_battle_finish",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461228-461243. Request inherits CommonFinishBattleRequest:28388-28396. Response inherits CommonFinishBattleResponse:28452-28468."
+    },
+    {
+      "service": "autoChessPerm/multiBattleStart",
+      "path": "/autoChessPerm/multiBattleStart",
+      "method": "POST",
+      "request": "AutoChessMultiBattleStartRequest",
+      "response": "AutoChessMultiBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::multi_battle_start",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_multi_battle_start",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461184-461199. Response inherits CommonStartBattleResponse:32388-32396."
+    },
+    {
+      "service": "autoChessPerm/queryMatch",
+      "path": "/autoChessPerm/queryMatch",
+      "method": "POST",
+      "request": "AutoChessQueryMatchRequest",
+      "response": "AutoChessQueryMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "need_leave",
+            "wire": [
+              "needLeave"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "result uses QueryMatchResultType (0 OK,1 CANCEL,2 TIME_OUT), distinct from AutoChessServiceCommonResultType. team declares teamId:string,serverAddress:string,serverToken:string.",
+      "handler": "autochess::query_match",
+      "response_layout": {
+        "encoder": "auto_chess_query_match",
+        "fields": [
+          {
+            "name": "result",
+            "wire": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "wire": "team",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/quitGame",
+      "path": "/autoChessPerm/quitGame",
+      "method": "POST",
+      "request": "AutoChessQuitGameRequest",
+      "response": "AutoChessQuitGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "game_id",
+            "wire": [
+              "gameId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::quit_game",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_quit_game",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_info",
+            "wire": "battleInfo",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461403-461420. battleInfo is the same ActAutoChessSyncInfoBattleInfo used by syncInfo."
+    },
+    {
+      "service": "autoChessPerm/recvAccumulativePrize",
+      "path": "/autoChessPerm/recvAccumulativePrize",
+      "method": "POST",
+      "request": "TemplateRecvAccumulativePrizeRequest",
+      "response": "TemplateBuyGoodResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::recv_accumulative_prize",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_recv_accumulative_prize",
+        "fields": [
+          {
+            "name": "item_list",
+            "wire": "itemList",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Request DTO:287451-287458 declares only shopId:string. No dedicated prize response DTO exists in this reference. Reuse of TemplateBuyGoodResponse and route association are inferred from the TemplateShop prize flow and require call-site or body evidence before enabling."
+    },
+    {
+      "service": "autoChessPerm/removeChessPoolChar",
+      "path": "/autoChessPerm/removeChessPoolChar",
+      "method": "POST",
+      "request": "AutoChessRemoveChessPoolCharRequest",
+      "response": "AutoChessRemoveChessPoolCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "chess_id",
+            "wire": [
+              "chessId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::remove_chess_pool_char",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_remove_chess_pool_char",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/report",
+      "path": "/autoChessPerm/report",
+      "method": "POST",
+      "request": "ActivityReportPlayerRequest",
+      "response": "ActivityReportPlayerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "autochess::season_report",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "reasons",
+            "wire": [
+              "reasons"
+            ],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "PC 2.7.92 metadata declares /autoChessPerm/report and the shared ActivityReportPlayer DTOs. The response uses the same player delta layout as /activity/autochessSeason/report."
+    },
+    {
+      "service": "autoChessPerm/setChessPoolAssist",
+      "path": "/autoChessPerm/setChessPoolAssist",
+      "method": "POST",
+      "request": "AutoChessSetFriendAssistRequest",
+      "response": "AutoChessSetFriendAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "assist_chess_id",
+            "wire": [
+              "assistChessId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "assist_uid",
+            "wire": [
+              "assistUid"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::set_chess_pool_assist",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_set_chess_pool_assist",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461090-461123. Assist list entries use SquadAssistData with SharedCharData and inherited FriendCommonData."
+    },
+    {
+      "service": "autoChessPerm/setChessPoolDeploy",
+      "path": "/autoChessPerm/setChessPoolDeploy",
+      "method": "POST",
+      "request": "AutoChessSetChessPoolDeployRequest",
+      "response": "AutoChessSetChessPoolDeployResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "chess_pool",
+            "wire": [
+              "chessPool"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::set_chess_pool_deploy",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_set_chess_pool_deploy",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461025-461054. chessPool is Dictionary<string,Deploy>; Deploy declares skillIndex:int and currentEquip:string. Nested validation belongs to the rule handler."
+    },
+    {
+      "service": "autoChessPerm/setChessPoolDiyChar",
+      "path": "/autoChessPerm/setChessPoolDiyChar",
+      "method": "POST",
+      "request": "AutoChessSetChessPoolDiyCharRequest",
+      "response": "AutoChessSetChessPoolDiyCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "diy_chess_pool",
+            "wire": [
+              "diyChessPool"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::set_chess_pool_diy_char",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_set_chess_pool_diy_char",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461055-461083. diyChessPool is Dictionary<string,DiyCharDeploy>; values declare skillIndex:int,currentEquip:string,diyChar:string,origChessId:string."
+    },
+    {
+      "service": "autoChessPerm/settleGame",
+      "path": "/autoChessPerm/settleGame",
+      "method": "POST",
+      "request": "AutoChessSettleGameRequest",
+      "response": "AutoChessSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "quit_battle",
+            "wire": [
+              "quitBattle"
+            ],
+            "ty": "bool",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::settle_game",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_settle_game",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "game_settle_data",
+            "wire": "gameSettleData",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461276-461398. gameSettleData is AutoChessSeasonSettleGameInfo."
+    },
+    {
+      "service": "autoChessPerm/settleLike",
+      "path": "/autoChessPerm/settleLike",
+      "method": "POST",
+      "request": "AutoChessSettleLikeRequest",
+      "response": "AutoChessSettleLikeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "handler": "autochess::settle_like",
+      "response_layout": {
+        "encoder": "auto_chess_settle_like",
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/startGuideBattle",
+      "path": "/autoChessPerm/startGuideBattle",
+      "method": "POST",
+      "request": "AutoChessTrainingBattleStartRequest",
+      "response": "AutoChessTrainingBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::start_guide_battle",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_start_guide_battle",
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 uses TRAINING_BATTLE_START and AutoChessTrainingBattleStartRequest/Response for the guide endpoint. CommonStartBattleResponse:32388-32396 declares result:int,battleId:string."
+    },
+    {
+      "service": "autoChessPerm/startMatch",
+      "path": "/autoChessPerm/startMatch",
+      "method": "POST",
+      "request": "AutoChessStartMatchRequest",
+      "response": "AutoChessStartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "option",
+            "wire": [
+              "option"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "option is AutoChessStartMatchRequest.Option {mode:string,matchType:int}. result uses AutoChessServiceCommonResultType.",
+      "handler": "autochess::start_match",
+      "response_layout": {
+        "encoder": "auto_chess_start_match",
+        "fields": [
+          {
+            "name": "result",
+            "wire": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/syncInfo",
+      "path": "/autoChessPerm/syncInfo",
+      "method": "POST",
+      "request": "ActAutoChessSyncInfoRequest",
+      "response": "ActAutoChessSyncInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "autochess::sync_info",
+      "auth": true,
+      "response_layout": {
+        "encoder": "auto_chess_sync_info",
+        "fields": [
+          {
+            "name": "changed",
+            "kind": "json"
+          },
+          {
+            "name": "diy_changed",
+            "wire": "diyChanged",
+            "kind": "json"
+          },
+          {
+            "name": "battle_info",
+            "wire": "battleInfo",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Paths follow PC 2.7.92 metadata literals #1957-1980. DTO fields follow DoctorateTs/reference/com.hypergryph.arknights_2.7.91.cs:546630-546675. POST is captured for eight paths and inferred from service use for the rest. Required request fields are server validation choices. PlayerDeltaResponse:26227-26234 declares playerDataDelta and pushMessage."
+    }
+  ]
+}

@@ -3,19 +3,14 @@
 use super::*;
 use crate::bindings::{PlayerContext, PlayerResponse};
 
-pub(super) mod account;
+include!("handlers/identity.rs");
 pub(super) mod battle_support;
-mod challenge_modes;
-mod checkin;
+include!("handlers/challenges.rs");
 mod combat;
-mod crisis;
 mod event_routes;
-mod operators;
+include!("handlers/advancement.rs");
 mod payments;
-mod profile;
-mod progression;
 mod sdk;
-mod tower;
 
 pub(crate) struct GetContext<'a> {
     pub(crate) endpoint: &'static dtnext_contract::Endpoint,
@@ -50,16 +45,16 @@ impl PostContext<'_> {
 
 mod bindings {
     pub(super) use super::{
-        account, challenge_modes, checkin, combat, crisis, event_routes, operators, payments, profile,
-        progression, sdk, tower,
+        account, challenge_modes, checkin, combat, crisis, event_routes, operators, payments,
+        profile, progression, sdk, tower,
     };
     pub(super) use crate::bindings::{
         act25side, act27side, act29side, act35side, act38side, act42side, act44side, act45side,
         act54side, gacha, inventory, mail, recruit, shop, template_shop,
     };
     pub(super) use crate::server::activities::{
-        act_dp, act3d0, act12d6, act12side, act13side, act17side, act20side, act21side, act24side,
-        act42d0, act46side, arcade, arkodc, fifth_anniv, firework_workshop, halfidle, mainline_bp,
+        act12d6, act12side, act13side, act17side, act20side, act21side, act24side, act3d0, act42d0,
+        act46side, act_dp, arcade, arkodc, fifth_anniv, firework_workshop, halfidle, mainline_bp,
         missions as activity_missions, story_collection_legacy,
     };
     pub(super) use crate::server::game_modes::{boss_rush, rlv2, sandbox_v2, sandbox_v3};
