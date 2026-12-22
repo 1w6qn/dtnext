@@ -1269,6 +1269,12 @@ fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> R
     Ok(())
 }
 
+fn incomplete_pool_detail(pool_id: &str) -> RuleError {
+    RuleError::bad_request(format!(
+        "卡池 {pool_id} 缺少已核实的本期干员名单或概率，暂不能寻访。未扣除资源。"
+    ))
+}
+
 struct DrawPool<'a> {
     tables: &'a GachaTables,
     pool: &'a PoolInfo,
@@ -1287,7 +1293,7 @@ fn validate_draw<'a>(
     now: i64,
 ) -> RuleResult<DrawPool<'a>> {
     validate_pool_window(state, pool, now)?;
-    let detail = tables.detail(&pool.pool_id).or_bad_request("该卡池详情尚未配置，无法寻访")?;
+    let detail = tables.detail(&pool.pool_id).ok_or_else(|| incomplete_pool_detail(&pool.pool_id))?;
     let up = selected_up(tables, state, pool);
     RuleError::reject_if(selection_container(&pool.rule_type).is_some() && up.is_none(), "请先完成当前卡池的干员选择")?;
     Ok(DrawPool {
@@ -1463,9 +1469,9 @@ pub fn draw(
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let count = if matches!(draw, Draw::Ten(_)) { 10 } else { 1 };
+    let draw_pool = validate_draw(package, tables, state, pool, now)?;
     let mut cursor = prepare_pity_v3(state, tables, pool_id, now)?;
     assert_newbee_quota(state, pool, count as i64)?;
-    let draw_pool = validate_draw(package, tables, state, pool, now)?;
     refresh_limit_free(state, tables, pool_id, now)?;
     pay_draw(state, package, tables, pool, now, use_tkt, draw)?;
     // 初始化目标保障时需要读取抽前的共享保底。
@@ -1588,7 +1594,7 @@ pub fn pool_detail(
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let detail = tables
         .detail(pool_id)
-        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
+        .ok_or_else(|| incomplete_pool_detail(pool_id))?;
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     let mut out = detail.clone();
     ensure_pool_rule_detail(pool, &mut out);
@@ -1688,11 +1694,11 @@ pub fn choose_pool_up(
 ) -> RuleResult<bool> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = some_or!(tables.pool(pool_id), return Ok(false));
-    if validate_pool_window(state, pool, now).is_err()
-        || tables.detail(pool_id).is_none()
-    {
+    if validate_pool_window(state, pool, now).is_err() {
         return Ok(false);
     }
+    let container = some_or!(selection_container(&pool.rule_type), return Ok(false));
+    tables.detail(pool_id).ok_or_else(|| incomplete_pool_detail(pool_id))?;
     let ranks = some_or!(tables.selections.get(pool_id), return Ok(false));
     if !selection_matches(ranks, choose_char) || selected_up(tables, state, pool).is_some() {
         return Ok(false);
@@ -1703,7 +1709,6 @@ pub fn choose_pool_up(
     {
         return Ok(false);
     }
-    let container = some_or!(selection_container(&pool.rule_type), return Ok(false));
     state.set_value(
         &["gacha", container, pool_id, "upChar"],
         choose_char,

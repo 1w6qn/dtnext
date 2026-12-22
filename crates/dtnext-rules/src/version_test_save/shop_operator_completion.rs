@@ -237,28 +237,16 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires a real CN 2.8.01 release and its shop config"]
+    #[ignore = "requires a verified CN 2.8.01 release with credit-shop-rules"]
     fn mature_template_settles_e79_credit_and_operator_exchanges() -> RuleResult {
         let release =
             std::path::PathBuf::from(std::env::var_os("DTNEXT_REGRESSION_RELEASE").unwrap());
-        let package_dir = std::fs::read_dir(release.join("pkg"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        let package = Package::open(package_dir)?
-            .with_rule_data_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rule-data"))?;
-        let mut configs = crate::ConfigBlobs::new();
-        for entry in std::fs::read_dir(release.join("configs").join("shop")).unwrap() {
-            let entry = entry.unwrap();
-            if entry.path().extension().is_some_and(|ext| ext == "json") {
-                configs.insert(
-                    entry.file_name().to_string_lossy().into_owned(),
-                    std::fs::read(entry.path()).unwrap(),
-                );
-            }
-        }
+        let release_id = release.file_name().unwrap().to_string_lossy().into_owned();
+        let opened = dtnext_data::resources::OpenedRelease::verify_dir(release, &release_id)?;
+        let package = opened.package.expect("expected a content package");
+        let configs = opened.release.configs.into_iter()
+            .filter_map(|(key, bytes)| key.strip_prefix("shop/").map(|name| (name.to_owned(), bytes)))
+            .collect();
         let shop = ShopTables::from_source(&configs)?;
         let now = 1_797_664_200;
         let mut state = super::super::save_template_with_shop(

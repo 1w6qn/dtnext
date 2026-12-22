@@ -280,6 +280,15 @@ enum GachaKind {
     Material,
 }
 
+impl GachaKind {
+    fn item_type(self) -> &'static str {
+        match self {
+            Self::Character => "VOUCHER_CGACHA",
+            Self::Material => "VOUCHER_MGACHA",
+        }
+    }
+}
+
 fn voucher_detail<'a>(info: &'a Value, id: &str) -> Option<&'a Value> {
     (info.get("voucherId")?.as_str()? == id && !info.get("pool")?.as_array()?.is_empty())
         .then_some(info)
@@ -291,11 +300,11 @@ fn random_info<'a>(
     id: &str,
     kind: GachaKind,
 ) -> Option<&'a Value> {
-    let (family, field) = match kind {
-        GachaKind::Character => ("VOUCHER_CGACHA", "charGacha"),
-        GachaKind::Material => ("VOUCHER_MGACHA", "materialGacha"),
+    let field = match kind {
+        GachaKind::Character => "charGacha",
+        GachaKind::Material => "materialGacha",
     };
-    (item_type_name(package, id).as_deref() == Some(family)).then_some(())?;
+    (item_type_name(package, id).as_deref() == Some(kind.item_type())).then_some(())?;
     voucher_detail(table?.raw.get(id)?.get(field)?, id)
 }
 
@@ -312,7 +321,11 @@ pub fn material_info_json_with_table(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    let mut info = random_info(package?, table, id, GachaKind::Material)?.clone();
+    let package = package?;
+    let Some(info) = random_info(package, table, id, GachaKind::Material) else {
+        return material_vouchers::captured_preview(package, id);
+    };
+    let mut info = info.clone();
     for row in info.get_mut("pool")?.as_array_mut()? {
         if let Some(row) = row.as_object_mut() {
             row.remove("weight");
@@ -465,19 +478,33 @@ struct WeightedPool {
     total: u64,
 }
 
-/// 没有权重的真实抓包可展示详情，但不能据此推导随机概率。
-fn weighted_pool(
+fn redemption_pool(
     package: &Package,
     table: Option<&VoucherTable>,
     id: &str,
     kind: GachaKind,
     now: i64,
-) -> Option<WeightedPool> {
-    let info = random_info(package, table, id, kind)?;
-    let char_pool = kind == GachaKind::Character;
+) -> RuleResult<Option<WeightedPool>> {
+    const MISSING_RULES: &str = "当前发行缺少此凭证已核实的完整抽取规则，暂不能使用。未扣除凭证。";
+    let Some(info) = random_info(package, table, id, kind) else {
+        return if item_type_name(package, id).as_deref() == Some(kind.item_type()) {
+            Err(RuleError::bad_request(MISSING_RULES))
+        } else {
+            Ok(None)
+        };
+    };
     let start = info.field_i64("startTime").unwrap_or(-1);
     let end = info.field_i64("endTime").unwrap_or(-1);
-    if info.get("pickNum")?.as_i64()? != 1 || !in_time(start, end, now) {
+    if !in_time(start, end, now) {
+        return Ok(None);
+    }
+    weighted_pool(package, info, kind).map(Some).or_bad_request(MISSING_RULES)
+}
+
+/// 只从可兑换配置读正权重。发布内的独立预览数据不会参与兑换。
+fn weighted_pool(package: &Package, info: &Value, kind: GachaKind) -> Option<WeightedPool> {
+    let char_pool = kind == GachaKind::Character;
+    if info.get("pickNum")?.as_i64()? != 1 {
         return None;
     }
     if char_pool {
@@ -555,7 +582,7 @@ pub fn use_material_voucher(
     count: i64,
     mut seed: u64,
 ) -> RuleResult<Option<GrantOutcome>> {
-    let pool = some_or!(weighted_pool(package, table, id, GachaKind::Material, now), return Ok(None));
+    let pool = some_or!(redemption_pool(package, table, id, GachaKind::Material, now)?, return Ok(None));
     redeem_voucher(state, id, inst, now, count, |next| {
         let picks = (0..count).map(|_| pool.draw(&mut seed));
         grant_voucher_rewards(next, package, now, picks)
@@ -571,7 +598,7 @@ pub fn use_char_voucher(
     inst: Option<&str>,
     mut seed: u64,
 ) -> RuleResult<Option<CharGetOutcome>> {
-    let pool = some_or!(weighted_pool(package, table, id, GachaKind::Character, now), return Ok(None));
+    let pool = some_or!(redemption_pool(package, table, id, GachaKind::Character, now)?, return Ok(None));
     redeem_voucher(state, id, inst, now, 1, |next| {
         grant_char(next, package, now, &pool.draw(&mut seed).id, "NORMAL")
     })
