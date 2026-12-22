@@ -66,6 +66,7 @@ pub(in crate::rlv2) enum Effect {
     ScoutGold,
     PassageMaxHp,
     ExpandedViewpoint,
+    CarryThreshold,
 }
 
 // The selectors are not gameplay effects. Once selected, every effect below is a
@@ -119,6 +120,7 @@ impl Effect {
             ShopSlots => (At::Shop, "add_shop_slots", "count"),
             ScoutGold => (At::ExpeditionReturn, "range_reward", "min"),
             ExpandedViewpoint => (At::Map, "expand_viewpoint", "value"),
+            CarryThreshold => (At::Map, "carry_threshold_rarity", "value"),
             PassageMaxHp => (At::EnterFloor, "zone_into_reward", "count"),
             MerchantRollPrice => (At::ShopDice, "shop_discount", "up"),
             PerfectShield | PerfectHeal => (At::AfterBattle, "gain_on_perfect", "count"),
@@ -321,6 +323,14 @@ fn parse(text: &str) -> Option<(Effect, When, i64)> {
 // difficulty was reached: its permanent predecessor must also have been learned.
 fn linked_record(pkg: &Package, theme: &str, text: &str) -> Option<(Effect, When, RelicBuff)> {
     use Effect::*;
+    if let Some((stars, value)) = text.split_once("负荷干员提升的临界值+") {
+        let tiers = stars.split('、')
+            .map(|s| number(s.strip_suffix('星')?).filter(|n| (1..=6).contains(n)))
+            .collect::<Option<Vec<_>>>()?;
+        let mut buff = CarryThreshold.record(pkg, theme, number(value)?)?;
+        buff.entries.push(("rarity".into(), None, Some(tiers.into_iter().map(|n| (n - 1).to_string()).collect::<Vec<_>>().join(","))));
+        return Some((CarryThreshold, When::Always, buff));
+    }
     if let Some(range) = text
         .strip_prefix("“先行一步”节点派遣的队员可带来")
         .and_then(|s| s.strip_suffix("源石锭"))
@@ -707,4 +717,23 @@ pub(in crate::rlv2) fn run(
         effect,
         None,
     )
+}
+
+pub(in crate::rlv2) fn carry_raises(pkg: &Package, unlocked: Option<&Value>, game: &Value) -> [i64; 6] {
+    let mut raises = [0i64; 6];
+    if game["theme"] != "rogue_4" || game["mode"] != "NORMAL" { return raises; }
+    let Some(grade) = game["modeGrade"].as_i64() else { return raises; };
+    let effect = Effect::CarryThreshold;
+    let buffs = selected(pkg, "rogue_4", unlocked, effect, None, Some(grade));
+    let spec = effect.contract();
+    for buff in buffs.iter(spec.phase.name(), spec.key) {
+        if let Some((tiers, value)) = buff.label_value("rarity").zip(buff.num(spec.param)) {
+            for tier in tiers.split(',').filter_map(|n| n.parse::<usize>().ok()) {
+                if let Some(raise) = raises.get_mut(tier) {
+                    *raise = raise.saturating_add(spec.decode(value));
+                }
+            }
+        }
+    }
+    raises
 }

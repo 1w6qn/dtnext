@@ -4,7 +4,8 @@ use dtnext_rules_core::prelude::*;
 use super::{ChoiceRules, SceneStyle};
 
 type NativeMenu = fn(&Record<'_>, &str) -> Option<Vec<String>>;
-const NATIVE_MENUS: [NativeMenu; 5] = [
+const NATIVE_MENUS: [NativeMenu; 6] = [
+    super::grid::authored_task_menu,
     engine::rogue_4_story::scene_options,
     engine::rogue_2_story::scene_options,
     engine::rogue_2_events::scene_options,
@@ -36,7 +37,7 @@ impl ChoiceRules {
             .or_else(|| engine::portal::sky_choice_condition(current, player, row))
             .or_else(|| engine::rogue_3_story::choice_condition(current, id))
             .or_else(|| engine::rogue_3_exchange::is_exchange(id).then(|| engine::rogue_3_exchange::allowed(current, detail, id)))
-            .or_else(|| engine::rogue_3_exchange::choice_condition(current, id))
+            .or_else(|| engine::rogue_3_exchange::choice_condition(detail, current, id))
             .or_else(|| engine::rogue_5_mechanics::choice_condition(current, player, id))
             .or_else(|| {
                 if engine::rogue_6_story::handles(id) || matches!(

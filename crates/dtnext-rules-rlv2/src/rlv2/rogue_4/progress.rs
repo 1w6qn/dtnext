@@ -223,6 +223,7 @@ pub(in crate::rlv2) fn initialise_outer(
         }
     }
     sync_unlocks(&mut outer, pkg, detail, now);
+    super::super::growth_bands::for_package(pkg).sync_outer(THEME, detail, &mut outer, now);
     if outer != before {
         state.set_value(OUTER, outer)?;
     }

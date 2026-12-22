@@ -364,18 +364,63 @@ fn result(coin: &Coins, family: &str, id: u16, outcome: &mut Outcome) -> u16 {
             };
             let tier = family.as_bytes()[5] as u16 - b'0' as u16;
             outcome.follow(family, if pass { 3 } else { 4 }, &[]);
-            match tier {
-                0 if pass => outcome.relics = 1,
-                0 => outcome.coins = 1,
-                1 => outcome.item(GOLD, if pass { 12 } else { 8 }),
-                2 => outcome.item("rogue_5_hpmax", if pass { 5 } else { 3 }),
-                3 => outcome.item("rogue_5_hp", if pass { 7 } else { 5 }),
-                4 => outcome.item("rogue_5_shield", if pass { 6 } else { 4 }),
-                _ => outcome.tickets = if pass { 2 } else { 1 },
-            }
+            // The selected native result describes this branch's immediate
+            // award. The choice table does not carry the quantity.
             good(pass, 72 + 4 * tier + 2 * (id - 3))
         }
     }
+}
+
+/// Apply the original result copy only for the direct-award families. Other
+/// results may refer to an item actually claimed by a following scene choice;
+/// those rows are checked but never granted a second time here.
+fn check_native_result(
+    pkg: &Package, module: &Record<'_>, event: &str, family: &str, choice: u16,
+    outcome: &mut Outcome,
+) -> RuleResult {
+    let row = module.dict_record("CopperDivineData", event)
+        .or_bad_request("原包缺少此次投钱检定结果")?;
+    let kind = row.i64("DivineType").and_then(|number| {
+        pkg.enum_name("enum__Torappu_RoguelikeCopperDivineType", number)
+    });
+    let result = row.i64("ResultType").and_then(|number| {
+        pkg.enum_name("enum__Torappu_RoguelikeCopperDivineResultType", number)
+    });
+    let group = row.nonempty_str("GroupId").and_then(|key| key.strip_prefix("rogue_5_coppergame_"))
+        .and_then(|number| number.parse::<u16>().ok()).filter(|&number| number > 0);
+    RuleError::reject_if(row.str("EventId") != Some(event) || kind != Some("EVENT")
+        || !matches!(result, Some("GOOD" | "BAD" | "NORMAL")) || group.is_none(),
+        "原包投钱检定的结果身份或类别不一致")?;
+
+    if let Some(tier) = family.strip_prefix("trash").and_then(|name| name.parse::<u16>().ok()) {
+        let expected_group = 34 + 2 * tier + (choice - 3);
+        RuleError::reject_if(group != Some(expected_group) || !matches!(result, Some("GOOD" | "BAD")),
+            "原包投钱检定的即时奖励组不一致")?;
+        let text = row.nonempty_str("ShowDesc").or_bad_request("原包缺少投钱即时奖励说明")?;
+        match text {
+            "可以招募随机2个职业的干员" => outcome.tickets = 2,
+            "可以招募一名随机职业的干员" => outcome.tickets = 1,
+            _ => {
+                let effect = text.strip_prefix("获得了").or_bad_request("原包投钱即时奖励无法确认")?;
+                let (count, suffix) = effect.split_at(effect.find(|c: char| !c.is_ascii_digit())
+                    .or_bad_request("原包投钱即时奖励缺少资源")?);
+                let count = count.parse::<i64>().ok().filter(|&count| count > 0)
+                    .or_bad_request("原包投钱即时奖励数量无效")?;
+                match suffix {
+                    "个随机收藏品" => outcome.relics = usize::try_from(count)
+                        .map_err(|_| RuleError::bad_request("收藏品数量超出范围"))?,
+                    "个随机通宝" => outcome.coins = usize::try_from(count)
+                        .map_err(|_| RuleError::bad_request("通宝数量超出范围"))?,
+                    "源石锭" => outcome.item(GOLD, count),
+                    "目标生命值上限" => outcome.item("rogue_5_hpmax", count),
+                    "目标生命值" => outcome.item("rogue_5_hp", count),
+                    "护盾" => outcome.item("rogue_5_shield", count),
+                    _ => return Err(RuleError::bad_request("原包投钱即时奖励资源无法确认")),
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn coin_counts<'a>(
@@ -503,7 +548,7 @@ pub(in crate::rlv2) fn begin(
     };
     let number = result(&counts, family, id, &mut outcome);
     let divine_event_id = format!("rogue_5_copperEve_{number}");
-    RuleError::internal_if(module.dict_record("CopperDivineData", &divine_event_id).is_none(), "投钱检定的结果配置缺失")?;
+    check_native_result(pkg, &module, &divine_event_id, family, id, &mut outcome)?;
     if family == "chest" && id == 4 && counts.flower > 0 {
         let hinted: BTreeSet<_> = [1, 2, 11]
             .into_iter()
@@ -784,7 +829,10 @@ pub(in crate::rlv2) fn followup(
                     "pool_reroll_copper_high"
                 }
                 "choice_ro5_spband_35" | "choice_ro5_spband1_29" => {
+                    let before = player["property"]["hp"]["current"].i64_or_zero();
                     grant(state, pkg, detail, current, player, "rogue_5_hp", -5, now)?;
+                    let paid = before.saturating_sub(player["property"]["hp"]["current"].i64_or_zero());
+                    rogue_5_combat::record_hp_cost(pkg, current, paid);
                     "pool_reroll_copper_low"
                 }
                 _ => "",
@@ -823,17 +871,21 @@ pub(in crate::rlv2) fn followup(
             grant(state, pkg, detail, current, player, GOLD, -cost, now)?;
         }
         "choice_ro5_ticket_1" | "choice_ro5_spband_10" | "choice_ro5_spband1_9" => {
+            let max = detail.table("GameConst").and_then(|row| row.i64("RecruitStashMaxNum"))
+                .filter(|&max| max > 0).or_bad_request("原包缺少留存招募券上限")?;
             let inventory = &mut current["inventory"];
             let limit = inventory["stashRecruitLimit"].i64_or_zero();
-            inventory["stashRecruitLimit"] = json!(limit.saturating_add(1).min(15));
+            inventory["stashRecruitLimit"] = json!(limit.saturating_add(1).min(max));
             grant_ticket(state, pkg, detail, current, player, now, event, 1)?;
         }
         "choice_ro5_ticket_4"
         | "choice_ro5_spband_13"
         | "choice_ro5_spband1_12"
         | "choice_ro5_ticket_6" => {
+            let max = detail.table("GameConst").and_then(|row| row.i64("RecruitStashMaxNum"))
+                .filter(|&max| max > 0).or_bad_request("原包缺少留存招募券上限")?;
             let inventory = &mut current["inventory"];
-            let cap = inventory["stashRecruitLimit"].i64_or_zero().clamp(0, 15) as usize;
+            let cap = inventory["stashRecruitLimit"].i64_or_zero().clamp(0, max) as usize;
             let stash = inventory["stashRecruit"].as_array_mut().or_internal("界园暂存招募券状态缺失")?;
             let count = if choice == "choice_ro5_ticket_6" {
                 let count = stash.len();

@@ -100,7 +100,7 @@ pub(in crate::rlv2) fn on_gain(
     {
         current["inventory"]["relic"][&slot]["layer"] = json!(init as i64);
     }
-    super::super::training_effects::apply_band(state, pkg, THEME, id, &mut current["troop"])?;
+    super::super::training_effects::apply_granted_recruits(state, pkg, THEME, id, &mut current["troop"])?;
     let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-gain|{slot}|{base}")));
     let mut pushes = Vec::new();
     for buff in buffs {
@@ -136,7 +136,7 @@ pub(in crate::rlv2) fn on_gain(
         }
     }
     rogue_4_mechanics::refresh_fragment_weights(pkg, current);
-    rogue_4_mechanics::update_troop_weights(pkg, current);
+    rogue_4_mechanics::update_troop_weights(state, pkg, current);
     project_layers(pkg, detail, current, player);
     super::super::rogue_4_refresh::refresh_projection(state, pkg, current);
     Ok(pushes)
@@ -357,15 +357,21 @@ pub(in crate::rlv2) fn hidden_rewards(
     grant_effects(state, pkg, detail, current, player, buffs, now, &mut rng)
 }
 
+/// Use this same eligibility for reward calculation and one-time consumption.
+pub(in crate::rlv2) fn applicable_inspiration<'a>(
+    pkg: &'a Package, id: &str, node_type: i64,
+) -> Option<Record<'a>> {
+    let row = super::super::difficulty_effects::module_row(pkg, THEME, "Fragment", "FragmentBuffData", id)?;
+    (row.nonempty_str("ItemId") == Some(id) && node_type > 0 && row.i64_or_zero("MaskType") & node_type != 0)
+        .then_some(row)
+}
+
 /// Inspiration is a one-battle source kept in the fragment module, not an inventory relic.
 pub(in crate::rlv2) fn inspiration_reward_percent(
     pkg: &Package, current: &Value, node_type: i64, currency: &str,
 ) -> Option<i64> {
     let id = current["module"]["fragment"]["currInspiration"].field_str("id")?;
-    let row = super::super::difficulty_effects::module_row(pkg, THEME, "Fragment", "FragmentBuffData", id)?;
-    if row.nonempty_str("ItemId") != Some(id) || node_type == 0 || row.i64_or_zero("MaskType") & node_type == 0 {
-        return None;
-    }
+    let row = applicable_inspiration(pkg, id, node_type)?;
     let label = match currency {
         "rogue_4_exp" => "下次战斗获得的指挥经验",
         GOLD => "下次战斗掉落的源石锭",
@@ -678,7 +684,7 @@ pub(in crate::rlv2) fn battle_drops(
 ) -> Vec<Value> {
     let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-battle-drop|{battle_id}")));
     let bonuses = resource_bonuses(pkg, current, GOLD);
-    let inspiration = inspiration_reward_percent(pkg, current, node_type, GOLD);
+    let inspiration = outcome.played_out().then(|| inspiration_reward_percent(pkg, current, node_type, GOLD)).flatten();
     let multiplier = bonuses.into_iter().chain(inspiration).fold(1.0, |total, percent| {
         total * (1.0 + percent as f64 / 100.0)
     });

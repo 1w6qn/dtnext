@@ -148,6 +148,9 @@ fn choice_deterministic_items(
             }
         }
     }
+    if let Some(ticket) = rewards::authored_compound_recruit(detail, choice)? {
+        add_choice_reward(&mut rewards, ticket.to_owned(), 1);
+    }
     if !choice.item_id.is_empty() && item_exists(detail, &choice.item_id) {
         if !rewards.iter().any(|(id, _)| id == &choice.item_id) {
             add_choice_reward(
@@ -298,6 +301,7 @@ impl<'a> DescribedCost<'a> {
 #[derive(Default)]
 struct ChoiceCostReceipt {
     paid_gold_or_hope: bool,
+    paid_hp: i64,
     collapse_growth_already_rewarded: bool,
 }
 
@@ -332,9 +336,11 @@ fn apply_choice_cost(
     }
     RuleError::reject_if(choice.description.contains("绝望"), "该选项需要尚未接入的收藏品效果")?;
     let amount = loss.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<i64>().unwrap_or(0);
-    if choice.description.contains("提升") && choice.description.contains("坍缩值") {
+    if let Some(increase) = scene::described_collapse_increase(&choice.description)
+        .filter(|_| theme == Topic::Rogue3.id() && resource == "坍缩值")
+    {
         let before = current["module"]["chaos"]["value"].i64_or_zero();
-        routes::raise_collapse(state, pkg, current, player, amount);
+        routes::raise_collapse(state, pkg, current, player, increase);
         receipt.collapse_growth_already_rewarded = current["module"]["chaos"]["value"].i64_or_zero() > before;
         return Ok(());
     }
@@ -406,7 +412,9 @@ fn apply_choice_cost(
                 quote.add(SpendKind::HpMax { clamp: false }, amount)
                     .map_err(|_| RuleError::bad_request("目标生命上限不足"))?;
             }
+            let before = player["property"]["hp"]["current"].i64_or_zero();
             quote.pay_parts(player, current).map_err(|_| RuleError::bad_request("目标生命上限不足"))?;
+            receipt.paid_hp = before.saturating_sub(player["property"]["hp"]["current"].i64_or_zero()).max(0);
             run_counter_add(state, &["hpSpent"], amount);
             return Ok(());
         }
@@ -452,6 +460,7 @@ fn apply_choice_cost(
         let keep_one = theme == "rogue_1" || choice.description.contains("至少保留");
         RuleError::reject_if(current_hp.saturating_sub(cost) < i64::from(keep_one), "目标生命不足")?;
         pay_choice_resource(player, current, SpendKind::Hp { keep_one }, cost, "目标生命不足")?;
+        receipt.paid_hp = current_hp.saturating_sub(player["property"]["hp"]["current"].i64_or_zero()).max(0);
         if theme == "rogue_5" {
             run_counter_add(state, &["hpSpent"], cost);
         }
@@ -475,7 +484,7 @@ fn apply_choice_cost(
         let hooks = selection::for_theme(theme).dice;
         let before = current["module"]["dice"]["count"].i64_or_zero();
         pay_choice_resource(player, current, SpendKind::Reroll, amount.max(1), "模块资源不足")?;
-        if hooks.track_archive() && current["game"]["mode"] == "NORMAL" {
+        if hooks.track_archive() && super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
             let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
             super::monthly::note_item_use(state, "DICE_POINT", paid);
         }
@@ -1076,8 +1085,10 @@ fn apply_choice_plan(
     } else {
         false
     };
+    let grid_quest = theme == Topic::Rogue6.id() && event_type == "SCENE"
+        && matches!(choice, "choice_ro6_task1_3" | "choice_ro6_task1_4" | "choice_ro6_task2_3" | "choice_ro6_task2_4");
     if !rules.show_choice(state, pkg, &detail, &current, choice, now, true)
-        || !scene::scene_choice_available_id_native(pkg, &current, &player, &detail, choice)
+        || (!grid_quest && !scene::scene_choice_available_id_native(pkg, &current, &player, &detail, choice))
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
@@ -1111,6 +1122,33 @@ fn apply_choice_plan(
     } else {
         None
     };
+    // This is an accepted scene, not a preview/coin sub-menu. Record against the
+    // original cursor before a continuation can advance it. Later errors roll this
+    // private receipt back with the rest of the selection.
+    if event_type == "SCENE" {
+        if let Some(scene_id) = scene["id"].as_str() {
+            super::ending_details::note_scene_choice(state, pkg, &current, scene_id, choice)?;
+        }
+    }
+    if grid_quest {
+        let mut current = current;
+        let mut player = player;
+        let mut pushes = super::portal::grid_quest_choice(pkg, &mut current, &player, choice)?
+            .or_bad_request("原包没有该剧情的前往或标记规则")?;
+        let mut pending = PendingQueue::from_player(&player);
+        let consumed = pending.consume_kind(&event_index, "SCENE");
+        RuleError::internal_if(consumed.is_none(), "黑流树海剧情事件缺失")?;
+        player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
+        pending.install(&mut player);
+        if let Some(grid) = rules.grid {
+            // After the last AP has already been spent on entering this tile,
+            // removing the scene can unlock the ordinary chase/return tail.
+            grid.after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
+        }
+        state.save_part("player", player)?;
+        state.save_present(&current, &["map", "inventory", "module"])?;
+        return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: pushes });
+    }
     if let Some(grid) = rules.grid.filter(|grid| grid.resolves_story(choice)) {
         let mut current = current;
         let mut player = player;
@@ -1215,7 +1253,7 @@ fn apply_choice_plan(
     let mut current = current;
     let mut player = player;
     let mission_before = if theme == "rogue_2" {
-        routes::accept_commission(&mut player, scene, choice)?;
+        routes::accept_commission(&detail, &mut player, scene, choice)?;
         routes::commission_resource(&player, &current)
     } else { None };
     let inventory_before = current.get("inventory").cloned();
@@ -1246,6 +1284,8 @@ fn apply_choice_plan(
     let mut push_messages = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
     let mut additional_rewards = projected.into_rewards();
+    let royal_choice = theme == Topic::Rogue2.id() && rolls::royal_choice(choice);
+    let royal_preview = if royal_choice { std::mem::take(&mut additional_rewards) } else { Vec::new() };
     if theme == Topic::Rogue4.id() && rewards::grants_story_reward(choice) {
         additional_rewards.clear();
     }
@@ -1254,7 +1294,7 @@ fn apply_choice_plan(
     } else {
         0
     };
-    let carnival = (rogue_1_node == 128 && routes::theater_act(&current) == 26)
+    let carnival = (rogue_1_node == 128 && routes::carnival_active(state, &current))
         .then(|| player["property"].clone());
     let divine_applied = theme == "rogue_5" && coin::resolve_trial(
         state, pkg, &detail, &mut current, &mut player, choice, now, &event_index, &mut push_messages,
@@ -1314,14 +1354,19 @@ fn apply_choice_plan(
             }
         }
         if let Some(before) = carnival {
-            routes::theater_refund(&mut player, &before, now, &event_index);
+            routes::carnival_record_payment(state, &current, &before, &player["property"])?;
+        }
+        let redeemed = theme == Topic::Rogue1.id()
+            && routes::carnival_redeem(state, pkg, &detail, &current, &mut player, choice)?;
+        if theme == Topic::Rogue5.id() && cost_receipt.paid_hp > 0 {
+            routes::record_copper_hp_cost(pkg, &mut current, cost_receipt.paid_hp);
         }
         let trade_failed = trade_failed(choice, &data.description, now, &event_index)?;
-        if trade_failed {
+        if trade_failed || redeemed {
             additional_rewards.clear();
         }
         let previewed_rewards = !additional_rewards.is_empty();
-        let mut deterministic_items = if divine_applied || trade_failed {
+        let mut deterministic_items = if divine_applied || trade_failed || redeemed || royal_choice {
             Vec::new()
         } else if let Some(rewards) = rewards::encounter_fixed_rewards(choice)
             .or_else(|| rewards::exchange_reward(state, &detail, &current, choice, now))
@@ -1408,7 +1453,7 @@ fn apply_choice_plan(
                 }
             }
         }
-        if theme == "rogue_1" {
+        if theme == "rogue_1" && !redeemed {
             rewards::theater_rewards(
                 &detail, &mut current, rogue_1_node, &mut deterministic_items, &mut additional_rewards, now, &event_index,
             );
@@ -1446,6 +1491,7 @@ fn apply_choice_plan(
     let mut events: Vec<Value> = Vec::new();
     let mut relic_exchange = None;
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
+    RuleError::reject_if(royal_choice && choice_dice_group.is_none(), "原包缺少诸王不再的骰子规则")?;
     let mut exchange = rules.exchange.plan(flow::ExchangeRequest {
         state, pkg, detail: &detail, current: &current, player: &player, event: &event, row: &data,
     })?;
@@ -1802,7 +1848,18 @@ fn apply_choice_plan(
                     Vec::new(), pool_config.as_ref(),
                 );
                 let knight_dice = choice == "choice_ro2_bossa1_2";
-                let next_scene = if knight_dice {
+                let royal_scene = if royal_choice {
+                    Some(rolls::royal_roll(
+                        state, pkg, &detail, &current, choice, &format!("e_{seq}"),
+                        &mut dice["dice"]["result"], &royal_preview, &data.next_scene,
+                        now, pool_config.as_ref(),
+                    )?)
+                } else {
+                    None
+                };
+                let next_scene = if let Some(scene) = royal_scene.as_deref() {
+                    scene
+                } else if knight_dice {
                     if dice["dice"]["result"]["diceEventId"].as_str()
                         == Some("rogue_2_diceEve_23")
                     {
@@ -1966,15 +2023,17 @@ fn apply_choice_plan(
     if map_changed {
         state.save_present(&current, &["map"])?;
     }
-    if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
-        refresh_cursor_fog(state, pkg, &mut refreshed)?;
-        state.save_present(&refreshed, &["map"])?;
-    }
     state.save_changed(&current, "inventory", &inventory_before)?;
     if current.get("module") != module_before.as_ref() {
         rules.finish.before_module_save(state, pkg, &current, now)?;
         scrap::removal_delta(state, &current)?;
         state.save_present(&current, &["module"])?;
+    }
+    // Read back the assembled candidate, so fog sees this option's paid vision,
+    // committed cursor and map. These updates are one RunTxn, not a later visit.
+    if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
+        refresh_cursor_fog(state, pkg, &mut refreshed)?;
+        state.save_present(&refreshed, &["map"])?;
     }
     state.save_changed(&current, "buff", &buff_before)?;
     if let Some(before) = late_troop_before {

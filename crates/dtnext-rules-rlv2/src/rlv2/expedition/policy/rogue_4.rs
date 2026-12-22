@@ -135,6 +135,6 @@ pub(super) fn confirm(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i6
         troop.remove("expeditionDetails");
     }
     state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails"])?;
-    mechanics::update_troop_weights(pkg, &mut current);
+    mechanics::update_troop_weights(state, pkg, &mut current);
     mechanics::write_current(state, current)
 }

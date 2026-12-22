@@ -48,9 +48,9 @@ pub(in crate::rlv2) fn note_item_use(state: &mut PlayerState, kind: &str, amount
     }
 }
 
-fn is_active_normal(pkg: &Package, current: &Value, now: i64) -> bool {
+fn is_active_objective(pkg: &Package, current: &Value, now: i64) -> bool {
     let game = &current["game"];
-    if game["mode"] != "NORMAL" { return false; }
+    if !super::mode_tracks_objectives(pkg, game) { return false; }
     let (Some(theme), Some(start)) = (game["theme"].as_str(), game["start"].as_i64()) else { return false; };
     let Some(detail) = pkg.rogue_detail(theme) else { return false; };
     let Some(window) = update_id(pkg, &detail, theme, now) else { return false; };
@@ -59,7 +59,7 @@ fn is_active_normal(pkg: &Package, current: &Value, now: i64) -> bool {
 
 fn mark_variant_floor(state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64, now: i64) -> RuleResult {
     let Some(theme @ ("rogue_1" | "rogue_2")) = current["game"]["theme"].as_str() else { return Ok(()); };
-    if zone <= 0 || !is_active_normal(pkg, current, now) { return Ok(()); }
+    if zone <= 0 || !is_active_objective(pkg, current, now) { return Ok(()); }
     let zone_id = zone.to_string();
     let Some(detail) = pkg.rogue_detail(theme) else { return Ok(()); };
     let variant_present = current["map"]["zones"][&zone_id]["variation"].array_items()
@@ -108,10 +108,31 @@ fn note_chat(
     let Some(zone_id) = current["map"]["zones"][zone.to_string()]["id"].as_str() else { return Ok(()); };
     let Some(detail) = pkg.rogue_detail(theme) else { return Ok(()); };
     if super::monthly_character(pkg, &detail, theme, team, start).is_none() { return Ok(()); }
-    let Some(chat) = month_squad(&detail, team).and_then(|row| row.nonempty_str("ChatId")) else { return Ok(()); };
+    let Some(month) = month_squad(&detail, team) else { return Ok(()); };
+    let Some(chat) = month.nonempty_str("ChatId") else { return Ok(()); };
     let Some(book) = chat_row(&detail, chat) else { return Ok(()); };
     if !book.records("ChatItemList").any(|r| r.str("ChatZoneId") == Some(zone_id)) { return Ok(()); }
-    crate::ext::ext_set_i64(state, &["rlv2", "run", "monthlyChat", chat, zone_id], 1).map(|_| ())
+    if !crate::ext::ext_set_i64(state, &["rlv2", "run", "monthlyChat", chat, zone_id], 1)? { return Ok(()); }
+
+    // Both the live accepted trigger and old-run settlement use the same
+    // projection, so neither can advance dialogue by merely generating a floor.
+    let path = ["rlv2", "outer", theme, "collect"];
+    let previous = state.get(&path).unwrap_or_default();
+    let mut collect = json!({"collect":previous});
+    project_chat(state, pkg, theme, &detail, &month, current, &mut collect);
+    for field in ["chat", "chatV2"] {
+        if collect["collect"][field][chat] != previous[field][chat] {
+            state.set_value(&["rlv2", "outer", theme, "collect", field, chat], &collect["collect"][field][chat])?;
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn entered_first_zone(
+    state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64, now: i64,
+) -> RuleResult {
+    crate::rlv2::ending_details::note_region(state, pkg, current, None, zone)?;
+    note_chat(state, pkg, current, zone, ChatPhase::Transiting, now)
 }
 
 pub(in crate::rlv2) fn transit_completed(
@@ -119,6 +140,7 @@ pub(in crate::rlv2) fn transit_completed(
     destination_zone: i64, now: i64,
 ) -> RuleResult {
     if source_zone == destination_zone { return Ok(()); }
+    crate::rlv2::ending_details::note_region(state, pkg, current, Some(source_zone), destination_zone)?;
     mark_variant_floor(state, pkg, current, source_zone, now)?;
     note_chat(state, pkg, current, destination_zone, ChatPhase::Transiting, now)
 }
@@ -161,18 +183,23 @@ pub(in crate::rlv2) fn project_chat(
             observed.insert(id);
         }
     }
-    let mut floors = 0;
+    let mut progress = 0;
     let use_zone_list = theme == "rogue_4" || outer["collect"]["chatV2"].is_object();
     let mut zones = outer["collect"]["chatV2"][chat].as_array().cloned().unwrap_or_default();
-    for row in book.records("ChatItemList") {
+    let mut authored: Vec<_> = book.records("ChatItemList").collect();
+    authored.sort_by_key(|row| row.i64_or_zero("Floor"));
+    for (index, row) in authored.into_iter().enumerate() {
         let Some(id) = row.nonempty_str("ChatZoneId") else { continue; };
         if marked[id].i64_or_zero() != 1 && !observed.contains(id) { continue; }
-        floors = floors.max(row.i64_or_zero("Floor"));
+        // The established R5 scalar counts authored dialogue segments, not
+        // floor numbers. R2/R3 use the native Floor value; keep old values monotone.
+        let marker = if theme == "rogue_5" { index as i64 + 1 } else { row.i64_or_zero("Floor") };
+        progress = progress.max(marker);
         if use_zone_list && !zones.iter().any(|zone| zone.as_str() == Some(id)) { zones.push(json!(id)); }
     }
-    if floors > 0 {
+    if progress > 0 {
         let prev = outer["collect"]["chat"][chat].i64_or_zero();
-        outer["collect"]["chat"][chat] = json!(prev.max(floors));
+        outer["collect"]["chat"][chat] = json!(prev.max(progress));
     }
     if use_zone_list && !zones.is_empty() { outer["collect"]["chatV2"][chat] = json!(zones); }
 }
@@ -196,7 +223,7 @@ fn chaos_family<'p>(data: &Record<'p>, id: &'p str) -> Option<(&'p str, i64)> {
 pub(in crate::rlv2) fn record_chaos_change(
     state: &mut PlayerState, pkg: &Package, current: &Value, now: i64,
 ) -> RuleResult {
-    if current["game"]["theme"] != "rogue_3" || !is_active_normal(pkg, current, now) { return Ok(()); }
+    if current["game"]["theme"] != "rogue_3" || !is_active_objective(pkg, current, now) { return Ok(()); }
     let Some(data) = pkg.rogue_module("rogue_3").and_then(|m| m.table("Chaos")) else { return Ok(()); };
     let Some(rows) = current["module"]["chaos"]["chaosList"].as_array() else { return Ok(()); };
     let Some(present) = rows.iter().map(|entry| {

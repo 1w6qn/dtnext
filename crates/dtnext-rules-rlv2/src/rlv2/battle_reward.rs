@@ -100,12 +100,16 @@ pub(super) fn append_recruit_ticket_rewards(
                 items.push(json!({"sub":sub,"id":ticket,"count":1}));
             }
         }
-        for item in items {
-            if let Some(ticket_id) = item["id"].as_str() {
-                item["id"] = json!(recruit_ticket_variant(
-                    pkg, &current, theme, ticket_id, "battle",
-                ));
-            }
+        let mut displayed = std::collections::BTreeSet::new();
+        items.retain_mut(|item| {
+            let Some(ticket_id) = item.field_str("id") else { return true; };
+            let id = recruit_ticket_variant(pkg, &current, theme, ticket_id, "battle");
+            if !displayed.insert(id.clone()) { return false; }
+            item["id"] = json!(id);
+            true
+        });
+        for (sub, item) in items.iter_mut().enumerate() {
+            item["sub"] = json!(sub);
         }
     }
     let mut extra_options = 0usize;
@@ -145,35 +149,46 @@ pub(super) fn append_recruit_ticket_rewards(
         else {
             return Ok(());
         };
-        let existing: Vec<_> = items
-            .iter()
-            .filter_map(|item| item["id"].as_str())
-            .map(str::to_owned)
-            .collect();
-        let candidates: Vec<_> = pool
-            .iter()
-            .filter(|id| !existing.iter().any(|item| item == *id))
-            .cloned()
-            .collect();
-        let additions = pick_pool_n(
-            seed(
-                now,
-                theme,
-                &format!("battle-recruit|{battle_id}|extra-options"),
-            ),
-            &candidates,
-            extra_options,
-            pool_config.as_ref(),
-            PoolKind::RecruitTicket,
-        );
-        for id in additions {
-            let id = recruit_ticket_variant(pkg, &current, theme, &id, "battle");
-            if items
-                .iter()
-                .any(|item| item["id"].as_str() == Some(id.as_str()))
-            {
-                continue;
+        let rng_seed = seed(now, theme, &format!("battle-recruit|{battle_id}|extra-options"));
+        let existed: std::collections::BTreeSet<_> = items.iter().filter_map(|item| item.field_str("id")).collect();
+        let mut by_id = std::collections::BTreeMap::<String, usize>::new();
+        let mut candidates = Vec::<(String, usize)>::new();
+        let mut weighted = false;
+        for raw in &pool {
+            let id = recruit_ticket_variant(pkg, &current, theme, raw, "battle");
+            if existed.contains(id.as_str()) { continue; }
+            let hint = pool_config.as_ref().and_then(|config| config.weight(PoolKind::RecruitTicket, raw));
+            weighted |= hint.is_some();
+            let weight = usize::from(hint.unwrap_or(1));
+            if weight == 0 { continue; }
+            if let Some(&index) = by_id.get(&id) {
+                weighted = true;
+                candidates[index].1 = candidates[index].1.saturating_add(weight);
+            } else {
+                by_id.insert(id.clone(), candidates.len());
+                candidates.push((id, weight));
             }
+        }
+        let additions = if !weighted {
+            let ids: Vec<_> = candidates.into_iter().map(|(id, _)| id).collect();
+            pick_pool_n(rng_seed, &ids, extra_options, None, PoolKind::RecruitTicket)
+        } else {
+            let mut rng = SeededRng::new(rng_seed);
+            let mut remaining: Vec<_> = (0..candidates.len()).collect();
+            let mut picked = Vec::new();
+            for _ in 0..extra_options.min(remaining.len()) {
+                let total = remaining.iter().map(|&index| candidates[index].1).sum();
+                let mut draw = rng_below(&mut rng, total);
+                let position = remaining.iter().position(|&index| {
+                    let weight = candidates[index].1;
+                    if draw < weight { true } else { draw -= weight; false }
+                }).expect("positive recruit option weights");
+                picked.push(remaining.remove(position));
+            }
+            picked.sort_unstable();
+            picked.into_iter().map(|index| candidates[index].0.clone()).collect()
+        };
+        for id in additions {
             let sub = items.len();
             items.push(json!({"sub":sub,"id":id,"count":1}));
         }
@@ -200,6 +215,26 @@ pub(super) fn append_recruit_ticket_rewards(
             "items": [{"sub":0,"id":ticket,"count":1}],
             "done": 0,
         }));
+    }
+    Ok(())
+}
+
+/// An authored independent ticket drop (not an extra option on the normal
+/// ticket group). Its own source is part of the seed and cannot reapply radio.
+pub(super) fn append_independent_recruit_ticket_drop(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+    theme: &str, now: i64, battle_id: &str, source: &str, rewards: &mut Vec<Value>,
+) -> RuleResult {
+    let hooks = BattleRules::for_theme(theme).claim;
+    if !hooks.awards_recruit_tickets() { return Ok(()); }
+    let mut pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
+    hooks.filter_tickets(state, &mut pool)?;
+    let config = active_pool_config(state, theme)?;
+    if let Some(ticket) = pick_pool_n(seed(now, theme, &format!("battle-recruit|{battle_id}|{source}")),
+        &pool, 1, config.as_ref(), PoolKind::RecruitTicket).pop()
+    {
+        let id = recruit_ticket_variant(pkg, current, theme, &ticket, "battle");
+        rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"sub":0,"count":1}]}));
     }
     Ok(())
 }

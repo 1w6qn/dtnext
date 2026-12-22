@@ -7,6 +7,95 @@ const EXCHANGE: &[&str] = &["rlv2", "run", "caerulaExchange"];
 const DISPATCH: &[&str] = &["rlv2", "run", "caerulaDispatch"];
 const EXCHANGE_CHOICE: &str = "choice_ro2_sacrifice_1";
 const DISPATCH_CHOICE: &str = "choice_ro2_expedition_1";
+const KING_REWARD: &[&str] = &["rlv2", "run", "royalReward"];
+
+pub(in crate::rlv2) fn royal_choice(choice: &str) -> bool {
+    matches!(choice, "choice_ro2_king_1" | "choice_ro2_king_3")
+}
+
+fn royal_relic(pkg: &Package, id: &str) -> bool {
+    relic_buffs(pkg, THEME, id).into_iter().flatten().any(|buff| {
+        buff.key == "global_buff_normal"
+            && buff.text("key").as_deref() == Some("rogue_2_relic_mark[king_suit]")
+    })
+}
+
+pub(in crate::rlv2) fn royal_roll(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+    choice: &str, event: &str, result: &mut Value, preview: &[Value],
+    advertised_next: &str, now: i64, config: Option<&RunPoolConfig>,
+) -> RuleResult<String> {
+    let dice = pkg.rogue_module(THEME).and_then(|module| module.table("Dice"))
+        .or_bad_request("原包缺少诸王不再的骰子资料")?;
+    let group = dice.records("DiceChoices")
+        .find(|row| row.str("Key") == Some(choice)).and_then(|row| row.str("Value"))
+        .or_bad_request("原包缺少诸王不再的骰组")?;
+    RuleError::reject_if(result["diceRuleGroupId"].as_str() != Some(group), "诸王不再的骰组不符")?;
+    let outcome = dice.dict_record("DiceEvents", result["diceEventId"].as_str().unwrap_or_default())
+        .filter(|row| row.str("DiceGroupId") == Some(group) && row.str("DiceEndingScene") == Some("诸王不再"))
+        .or_bad_request("原包缺少诸王不再的骰点结果")?;
+    match pkg.enum_name("enum__Torappu_DiceResultClass", outcome.i64_or_zero("DiceResultClass")) {
+        Some("BAD") => {
+            // The failure copy explicitly describes leaving empty-handed. It must
+            // not inherit the reward or successful scene from NextSceneId.
+            let mut scenes = detail.records("ChoiceScenes").filter_map(|entry| {
+                let row = entry.table("Value")?;
+                (row.str("Title") == Some("诸王不再")
+                    && row.str("Description")?.contains("空手而归")).then(|| entry.str("Key"))?
+            });
+            let scene = scenes.next().or_bad_request("原包缺少诸王不再的失败场景")?;
+            RuleError::reject_if(scenes.next().is_some(), "原包诸王不再的失败场景不唯一")?;
+            Ok(scene.to_owned())
+        }
+        Some("GOOD") => {
+            let scene = detail.dict_record("ChoiceScenes", advertised_next)
+                .filter(|row| row.str("Title") == Some("诸王不再"))
+                .or_bad_request("原包缺少诸王不再的成功场景")?;
+            let next = scene.str("Id").filter(|id| *id == advertised_next)
+                .or_bad_request("诸王不再的成功场景编号不符")?;
+            let mut royal = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
+            royal.retain(|id| royal_relic(pkg, id));
+            if let Some(config) = config.filter(|_| pkg.allows_custom_rlv2_rules()) {
+                royal.retain(|id| config.weight(PoolKind::ItemRelic, id) != Some(0));
+            }
+            let persisted = match preview {
+                [item] if item["count"].as_i64() == Some(1) => item["id"].as_str()
+                    .filter(|id| royal.iter().any(|entry| entry == id)).map(str::to_owned),
+                _ => None,
+            };
+            let reward = persisted.or_else(|| match royal.as_slice() {
+                [unique] => Some(unique.clone()),
+                _ => config.filter(|config| pkg.allows_custom_rlv2_rules() && !royal.is_empty()
+                    && royal.iter().all(|id| config.weight(PoolKind::ItemRelic, id).is_some()))
+                    .and_then(|config| pick_pool_n(
+                        seed(now, THEME, &format!("king|{event}")), &royal, 1, Some(config), PoolKind::ItemRelic,
+                    ).pop()),
+            });
+            if let Some(id) = reward {
+                result["reward"] = json!([{"id":id,"count":1}]);
+            } else {
+                // The package supplies category membership, not allocation
+                // weights. Preserve the successful outcome without fabricating
+                // the item. The receipt becomes earned only on DICE confirmation.
+                ext_set(state, &[KING_REWARD, &[event]].concat(),
+                    json!({"status":"projected","choice":choice,"candidates":royal}))?;
+            }
+            Ok(next.to_owned())
+        }
+        _ => Err(RuleError::bad_request("原包诸王不再的骰点类别不明确")),
+    }
+}
+
+pub(in crate::rlv2) fn confirm_royal_roll(state: &mut PlayerState, event: &str) -> RuleResult {
+    let path = &[KING_REWARD, &[event]].concat();
+    if let Some(mut receipt) = ext_get(state, path) {
+        if receipt["status"] == "projected" {
+            receipt["status"] = json!("unresolved");
+            ext_set(state, path, receipt)?;
+        }
+    }
+    Ok(())
+}
 
 pub(in crate::rlv2) fn encounter_relic(choice: &str, now: i64, event: &str) -> Option<&'static str> {
     if choice != "choice_ro2_1_1" {
@@ -43,12 +132,21 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
     if let Some(options) = super::super::catalog::menu(scene) {
         return Some(options);
     }
+    if scene == "scene_ro2_king_enter"
+        && detail.dict_record("ChoiceScenes", scene)?.str("Title") == Some("诸王不再")
+        && detail.dict_record("Choices", "choice_ro2_king_1")?.str("Description") == Some("可能获得一件国王收藏品")
+    {
+        // The authored search route is proven by its DiceChoices linkage.
+        // Do not expose the separate ordinary random-reward menu without its pool.
+        return Some(vec!["choice_ro2_king_1".into(), "choice_leave".into()]);
+    }
     let leave = matches!((family, step),
         ("1" | "4" | "5", "1" | "2" | "3")
             | ("6", "6" | "7")
             | ("blood1" | "liar1" | "expedition", "1" | "2")
             | ("san1", "1" | "3")
             | ("exchange", "10")
+            | ("king", "2" | "3")
             | ("sacrifice", "4" | "5"));
     leave.then(|| vec!["choice_leave".into()])
 }

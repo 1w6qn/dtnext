@@ -29,7 +29,9 @@ pub(in crate::rlv2) fn level_rewards(
             let Some(id) = buff.text("id") else { continue };
             let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
             let count = buff.num("count").unwrap_or(1.) as i64;
-            RunRewards::new(pkg, THEME, &detail, now).give(state, player, current, &id, count)?;
+            RunRewards::new(pkg, THEME, &detail, now)
+                .from_level_up()
+                .give(state, player, current, &id, count)?;
         }
     }
     Ok(())
@@ -243,6 +245,56 @@ fn change_layers(
         }
     }
     changed
+}
+
+/// A committed payment is one trigger regardless of the number of hit points.
+pub(in crate::rlv2) fn record_hp_cost(pkg: &Package, current: &mut Value, paid: i64) -> bool {
+    paid > 0 && super::super::battle::layers::advance(pkg, current, THEME, "layer_item_cost", |_, buff| {
+        (buff.label_value("id") == Some("rogue_5_hp")).then_some(1)
+    })
+}
+
+pub(in crate::rlv2) fn advance_winning_layers(
+    pkg: &Package, current: &mut Value, battle_id: &str, now: i64,
+) -> bool {
+    super::super::battle::layers::advance(pkg, current, THEME, "layer_after_battle_data", |slot, buff| {
+        if buff.num("is_success") != Some(1.0) || buff.label_value("suffix").is_some() {
+            return None;
+        }
+        let probability = buff.num("prob").unwrap_or(1.0);
+        let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-victory-layer|{battle_id}|{slot}")));
+        ((0.0..=1.0).contains(&probability) && rng_chance(&mut rng, probability))
+            .then(|| buff.num("scale").unwrap_or(1.0) as i64)
+    })
+}
+
+pub(in crate::rlv2) fn finish_band_node(pkg: &Package, current: &mut Value, player: &mut Value, battle: bool) {
+    use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
+    let zone = player["cursor"]["zone"].i64_or_zero();
+    let location = if super::super::portal::is_sky_zone(current, zone) { "node_sky" } else { "node" };
+    let node = if battle { "BAT" } else { "NOBAT" };
+    let effects = View::for_run(pkg, current).bands(Phase::Map, false);
+    let cost = effects.amount(EffectQuery::new("node_finish_cost", "count", Stack::Sum)
+        .with_label("id", "rogue_5_hp").with_label(location, node))
+        .filter(|n| n.is_finite() && *n > 0.0 && n.fract() == 0.0).unwrap_or_default() as i64;
+    let before = player["property"]["hp"]["current"].i64_or_zero();
+    let paid = cost.min(before.saturating_sub(1).max(0));
+    if paid > 0 {
+        add_hp(player, "current", -paid);
+        record_hp_cost(pkg, current, paid);
+    }
+}
+
+pub(in crate::rlv2) fn failure_protection(
+    pkg: &Package, current: &Value, stage: &str, kind: i64, zone_end: bool,
+) -> Option<(String, i64)> {
+    let stage = pkg.rogue_detail(THEME)?.dict_record("Stages", stage)?;
+    if zone_end || kind & 4 != 0 || stage.i64_or_zero("IsBoss") != 0 { return None; }
+    content::active_relic_buffs(pkg, current, THEME).find_map(|(slot, buffs)| {
+        let hp = buffs.iter().find(|buff| buff.key == "battle_fail_protect")?.num("hp")?;
+        (hp.is_finite() && hp >= 1.0 && hp.fract() == 0.0)
+            .then(|| (slot.as_str().to_owned(), hp as i64))
+    })
 }
 
 pub(in crate::rlv2) fn update_copper_owned(pkg: &Package, current: &mut Value) -> bool {
@@ -627,9 +679,11 @@ pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
             continue;
         }
         let player = &mut current["player"];
+        let mut paid_hp = 0;
         if let Some(before) = player.pointer("/property/hp/current").and_then(Value::as_i64).filter(|n| *n > 1) {
             let hp = buff.num("hp").unwrap_or_default() as i64;
-            add_hp(player, "current", before.saturating_add(hp).max(1) - before);
+            paid_hp = before.saturating_sub(before.saturating_add(hp).max(1));
+            add_hp(player, "current", -paid_hp);
         }
         // 失去的是当前希望，不降低希望上限，也不透支之后的招募。
         if let Some(hope) = player.pointer_mut("/property/population").and_then(Value::as_object_mut) {
@@ -640,6 +694,7 @@ pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
                 hope.insert("cost".into(), json!(spent.saturating_add(loss)));
             }
         }
+        record_hp_cost(pkg, current, paid_hp);
     }
 }
 

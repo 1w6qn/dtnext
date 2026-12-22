@@ -24,7 +24,9 @@ pub(in crate::rlv2::runtime::opening) const ROGUE_4: BandRules = BandRules {
     ..DEFAULT
 };
 pub(in crate::rlv2::runtime::opening) const ROGUE_5: BandRules = BandRules {
+    hp_cover: HpCover::Current,
     reward: Some(reward_stash_capacity),
+    publish: Some(publish_rogue_5_band),
     ..DEFAULT
 };
 pub(in crate::rlv2::runtime::opening) const ROGUE_6: BandRules = BandRules {
@@ -165,5 +167,50 @@ fn publish_relic_effects(
     )?;
     current["player"] = grant.player;
     rogue_4_mechanics::write_current(state, current)?;
+    Ok(pushes)
+}
+
+/// Coins and the number drawn come from the selected band's same opening
+/// rows when the first money box is created. Other authored items are awarded
+/// in this transaction, before the recruit or first-floor event can be used.
+fn publish_rogue_5_band(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    mut grant: BandGrant,
+    band: &str,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    const THEME: &str = "rogue_5";
+    let detail = pkg.rogue_detail(THEME).or_internal("缺少界园主题数据")?;
+    let mut current = common::require_current(state)?;
+    current["inventory"] = grant.inventory;
+    current["module"] = grant.module;
+    current["troop"] = grant.troop;
+    current["player"] = grant.player.clone();
+    let mut pushes = Vec::new();
+    let active = View::new(THEME).with_package(pkg).with_band(band).selected(Phase::Opening);
+    let rewards = RunRewards::new(pkg, THEME, &detail, now);
+    for effect in active.opening() {
+        let OpeningEffect::ImmediateReward { id, count } = effect else { continue };
+        if count <= 0 { continue; }
+        match content::roguelike_item_type(pkg, &detail, id).as_deref() {
+            Some("RELIC" | "LEGACY" | "DIVINATION_KIT") => {
+                pushes.extend(rewards.give(state, &mut grant.player, &mut current, id, count)?);
+            }
+            Some("FEATURE") if View::new(THEME).with_package(pkg)
+                .definition(Phase::EnterFloor, id).rows("node_finish_all_reward").next().is_some() =>
+            {
+                // FEATURE is not a counted collectible; its retained buff does
+                // use the relic-slot protocol for sky node completion.
+                if !has_relic(&current, id) {
+                    add_inventory_relic(&mut current, id, now);
+                }
+            }
+            _ => {}
+        }
+    }
+    recruit_effects::freeze_tactical_upgrades(state, pkg, band)?;
+    state.save_part("player", grant.player)?;
+    state.save_present(&current, &["inventory", "module", "troop", "buff"])?;
     Ok(pushes)
 }

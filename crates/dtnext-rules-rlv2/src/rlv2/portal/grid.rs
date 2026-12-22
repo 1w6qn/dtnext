@@ -17,6 +17,8 @@ use crate::rlv2::common::{self, RunState};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod dynamics;
+mod quest;
+pub(in crate::rlv2) use quest::{grid_quest_choice, grid_quest_choice_available};
 pub(in crate::rlv2) use dynamics::{
     initialize_zone_dynamics, is_wandering_resident, settle_resident_victory,
 };
@@ -1269,6 +1271,29 @@ impl GridLanding<'_> {
     }
 }
 
+fn watchtower_ap(pkg: &Package) -> Option<i64> {
+    let detail = pkg.rogue_detail("rogue_6")?;
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", RAIN_VIEW)?;
+    super::super::content::relic_buffs(pkg, "rogue_6", "rogue_6_feature_light")?
+        .into_iter()
+        .find_map(|effect| {
+            if effect.key != "node_finish_reward"
+                || effect.text("node").as_deref() != Some(node)
+                || effect.num("per_node") != Some(1.0)
+            {
+                return None;
+            }
+            let id = effect.text("id")?;
+            if id != "rogue_6_ap"
+                || super::super::content::roguelike_item_type(pkg, &detail, &id).as_deref() != Some("SPECIAL_ZONE_AP")
+            {
+                return None;
+            }
+            let count = effect.num("count")?;
+            (count.is_finite() && count > 0.0 && count.fract() == 0.0).then_some(count as i64)
+        })
+}
+
 fn finish_grid_route(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1371,7 +1396,7 @@ fn finish_grid_route(
         } else {
             node_kind(map_node, grid_node).unwrap_or(EMPTY_GLADE)
         };
-        if kind == RAIN_VIEW && grid_node["state"].as_i64() != Some(2) {
+        if kind == RAIN_VIEW && grid_node["state"].as_i64() != Some(GRID_FINISHED) {
             rain_ap = true;
         }
         let next_state = if is_revisitable(kind)
@@ -1402,8 +1427,8 @@ fn finish_grid_route(
             );
         }
     }
-    if rain_ap {
-        current["module"]["gridZone"]["stepRemain"] = json!(plan.remaining_ap.saturating_add(1));
+    if let Some(ap) = rain_ap.then(|| watchtower_ap(pkg)).flatten() {
+        current["module"]["gridZone"]["stepRemain"] = json!(plan.remaining_ap.saturating_add(ap));
     }
     for id in reveal {
         if let Some(map_node) = map["zones"][map_key]["nodes"].get_mut(&id) {

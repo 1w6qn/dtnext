@@ -73,6 +73,10 @@ pub(super) fn enter_first_main_floor(
     floor.state.save_part("module", &*floor.module)?;
     set_event_seq(floor.state, next_seq)?;
     (rules.first.after_install)(&mut floor)?;
+    if !floor.retained {
+        let entry = common::require_current(floor.state)?;
+        monthly::entered_first_zone(floor.state, pkg, &entry, 1, now)?;
+    }
     Ok(Vec::new())
 }
 
@@ -447,13 +451,27 @@ pub(super) fn vision_value(module: &Value) -> i64 {
 fn vision_distance(pkg: &Package, theme: &str, value: i64) -> Option<i64> {
     let module = pkg.rogue_module(theme)?;
     let vision = module.table("Vision")?;
-    let row = vision.records("VisionDatas")
-        .find(|row| row.i64_or_zero("Key") == value)?
-        .table("Value")?;
-    if row.i64_or_zero("SightNum") != value {
-        return None;
+    let mut top = None;
+    for entry in vision.records("VisionDatas") {
+        let sight = entry.i64_or_zero("Key");
+        let Some(row) = entry.table("Value").filter(|row| row.i64_or_zero("SightNum") == sight) else {
+            continue;
+        };
+        let Some(distance) = row.i64("DividedDis").or_else(|| (sight == 0).then_some(0))
+            .filter(|distance| *distance >= 0)
+        else {
+            continue;
+        };
+        if sight == value {
+            return Some(distance);
+        }
+        if sight >= 0 && top.is_none_or(|(max, _)| sight > max) {
+            top = Some((sight, distance));
+        }
     }
-    row.i64("DividedDis").or_else(|| (value == 0).then_some(0)).filter(|distance| *distance >= 0)
+    // Relics may extend the counter beyond the authored map-visibility tiers.
+    // Only the lookup saturates; real vision and over-cap Buffs remain separate.
+    top.filter(|(max, _)| value > *max).map(|(_, distance)| distance)
 }
 
 fn sight_columns(map: &Value, zone_key: &str, start: i64, span: i64) -> Vec<i64> {
@@ -714,7 +732,7 @@ pub(super) fn spend_route_key(
         .unwrap_or(0);
     RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
     consumable_add(current, &item_id, -count);
-    if current["game"]["mode"] == "NORMAL"
+    if super::monthly::mode_tracks_objectives(pkg, &current["game"])
         && roguelike_item_type(pkg, detail, &item_id).as_deref() == Some("KEY_POINT")
     {
         super::monthly::note_item_use(state, "KEY_POINT", count);

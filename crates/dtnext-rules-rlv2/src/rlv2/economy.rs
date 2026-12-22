@@ -204,6 +204,13 @@ impl TradePlan {
         after_payment:impl FnOnce(&mut PlayerState,&mut Value,&mut Value)->RuleResult<Vec<Value>>,
     ) -> RuleResult<Vec<Value>> {
         self.quote.pay_parts(player,current)?;
+        if rewards.theme == "rogue_5" {
+            // Only direct HP payments count, not a lowered cap, damage or grants.
+            let paid = self.quote.costs.iter()
+                .filter_map(|(kind, count)| matches!(kind, SpendKind::Hp { .. }).then_some(*count))
+                .fold(0i64, i64::saturating_add);
+            super::rogue_5_combat::record_hp_cost(rewards.pkg, current, paid);
+        }
         let mut pushes=after_payment(state,player,current)?;
         for item in &self.grants {
             pushes.extend(rewards.item(state,player,current,item)?);
@@ -213,16 +220,27 @@ impl TradePlan {
 }
 
 #[derive(Clone, Copy)]
+enum GrantOrigin {
+    Standard,
+    LevelUp,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct RunRewards<'a> {
     pkg: &'a crate::Context<'a>,
     theme: &'a str,
     detail: &'a Record<'a>,
     now: i64,
+    origin: GrantOrigin,
 }
 
 impl<'a> RunRewards<'a> {
     pub(super) fn new(pkg: &'a crate::Context<'a>, theme: &'a str, detail: &'a Record<'a>, now: i64) -> Self {
-        Self { pkg, theme, detail, now }
+        Self { pkg, theme, detail, now, origin: GrantOrigin::Standard }
+    }
+
+    pub(super) fn from_level_up(self) -> Self {
+        Self { origin: GrantOrigin::LevelUp, ..self }
     }
 
     pub(super) fn item(
@@ -272,6 +290,10 @@ const BASE_WALLET:WalletRules=WalletRules {
     shop_gold:None,shop_hp:None,record_capacity:None,adjust_award:None,
 };
 fn count_shop_gold(state:&mut PlayerState,_player:&mut Value,count:i64) {run_counter_add(state,&["goldSpent"],count);}
+fn count_band_shop_gold(state: &mut PlayerState, player: &mut Value, count: i64) {
+    count_shop_gold(state, player, count);
+    run_counter_add(state, &["bandProgress", "merchantGold"], count);
+}
 pub(in crate::rlv2) const WALLET_1:WalletRules=WalletRules{
     count_credit:CreditCounter::WhileExploring,count_debit:DebitCounter::WhileExploring,
     shop_gold:Some(count_shop_gold),..BASE_WALLET
@@ -288,10 +310,10 @@ pub(in crate::rlv2) const WALLET_3:WalletRules=WalletRules{
     credit:super::rogue_3_modes::grant_gold,..BASE_WALLET
 };
 pub(in crate::rlv2) const WALLET_4:WalletRules=WalletRules{
-    count_credit:CreditCounter::Collection,count_debit:DebitCounter::All,shop_gold:Some(count_shop_gold),..BASE_WALLET
+    count_credit:CreditCounter::Collection,count_debit:DebitCounter::All,shop_gold:Some(count_band_shop_gold),..BASE_WALLET
 };
 pub(in crate::rlv2) const WALLET_5:WalletRules=WalletRules{
-    count_credit:CreditCounter::All,count_debit:DebitCounter::All,count_bank_receipt:true,shop_gold:Some(count_shop_gold),
+    count_credit:CreditCounter::All,count_debit:DebitCounter::All,count_bank_receipt:true,shop_gold:Some(count_band_shop_gold),
     shop_hp:Some(|state,n|run_counter_add(state,&["hpSpent"],n)),adjust_award:Some(super::rogue_5_copper::gain_count),..BASE_WALLET
 };
 pub(in crate::rlv2) const WALLET_6:WalletRules=WalletRules{
@@ -345,9 +367,12 @@ fn grant_reward_item(
     count: i64,
     actual: Option<&str>,
 ) -> RuleResult<Vec<Value>> {
-    let RunRewards { pkg, theme, detail, now } = grant;
+    let RunRewards { pkg, theme, detail, now, origin } = grant;
     let mut pushes = Vec::new();
-    let count=wallet(theme).adjust_award.map_or(count,|adjust|adjust(pkg,current,id,count));
+    let count = match origin {
+        GrantOrigin::Standard => wallet(theme).adjust_award.map_or(count, |adjust| adjust(pkg, current, id, count)),
+        GrantOrigin::LevelUp => count,
+    };
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {
         super::rogue_2_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
@@ -362,9 +387,16 @@ fn grant_reward_item(
             if theme != "rogue_1" || player["property"]["hp"]["max"].i64_or_zero() > 0 {
                 clamp_hp_current(player);
             }
-            if theme == "rogue_2" && count < 0 {
+            if count < 0 {
                 let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
-                super::rogue_2_archive::lose_hp(state, before.saturating_sub(after));
+                let paid = before.saturating_sub(after);
+                match theme {
+                    "rogue_2" => super::rogue_2_archive::lose_hp(state, paid),
+                    // Coin-triggered signed HP changes take this path. Quote
+                    // payments never enter the reward leg as negative HP.
+                    "rogue_5" => { super::rogue_5_combat::record_hp_cost(pkg, current, paid); }
+                    _ => {}
+                }
             }
         }
         "HPMAX" => {
@@ -457,7 +489,27 @@ fn grant_reward_item(
                     )?);
                 }
             } else {
+                let initial_layer = if theme == "rogue_5" && count > 0 {
+                    content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten()
+                        .find_map(|effect| {
+                            if effect.key != "layer_after_battle_data" || effect.text("src").as_deref() != Some(id) {
+                                return None;
+                            }
+                            let init = effect.num("init")?;
+                            (init.is_finite() && init > 0.0 && init.fract() == 0.0).then_some(init as i64)
+                        })
+                } else { None };
+                let layer_slot = initial_layer.map(|layer| {
+                    (next_slot_index(current["inventory"]["relic"].object_entries().map(|(id, _)| id), "r_", 0), layer)
+                });
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
+                if let Some((slot, layer)) = layer_slot {
+                    if let Some(item) = current["inventory"]["relic"].get_mut(slot)
+                        .filter(|item| item["id"].as_str() == Some(id) && item.get("layer").is_none())
+                    {
+                        item["layer"] = json!(layer);
+                    }
+                }
                 if theme == super::rogue_4_mechanics::THEME && count > 0 {
                     pushes.extend(super::rogue_4_relics::on_gain(
                         state, pkg, detail, current, player, id, now,
@@ -596,7 +648,7 @@ fn grant_reward_item(
                 let quote=locked_chest_quote(detail,theme)?;
                 quote.pay_parts(player,current)?;
                 let count=quote.costs.values().copied().next().expect("chest quote contains one key cost");
-                if theme == "rogue_2" && current["game"]["mode"] == "NORMAL" {
+                if theme == "rogue_2" && super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
                     super::monthly::note_item_use(state, "KEY_POINT", count);
                 }
                 super::rogue_2_modes::progress(pkg,current,player,"ITEM_COST","KEY_POINT",count);

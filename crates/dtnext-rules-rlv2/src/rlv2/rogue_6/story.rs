@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use crate::rlv2::push;
+use crate::rlv2::{event_kind::INCIDENT, push};
 use super::super::*;
 
 #[derive(Debug, Clone, Default)]
@@ -34,8 +34,6 @@ pub(in crate::rlv2) const BLUEPRINT: &str = "rogue_6_relic_final_10";
 const EXPLORER: &[&str] = &["rlv2", "run", "sunsetExplorer"];
 const INFORMANT: &[&str] = &["rlv2", "run", "informantResolved"];
 const RESCUE_SEEN: &[&str] = &["rlv2", "run", "sunsetRescueSeen"];
-const INCIDENT: i64 = 32;
-const NORMAL_BATTLE: i64 = 1;
 const AUTOPSY: &str = "ro6_t_12";
 const ASH_PIT: &str = "ro6_s_1";
 const ISLANDS: &[&str] = &["rlv2", "run", "sunsetNodes"];
@@ -98,11 +96,14 @@ pub(in crate::rlv2) fn show_choice(
         "choice_ro6_wish_6" | "choice_ro6_wish_7" | "choice_ro6_wish_11" => {
             has_relic(current, "rogue_6_relic_legacy_113")
         }
-        "choice_ro6_end1_1" => !current["map"]["zones"]["1004"]["nodes"].object_values()
-            .any(|node| {
-                node["attach"].array_items()
-                    .any(|id| id.as_str() == Some("rogue_6_bubble_03"))
-            }),
+        "choice_ro6_end1_1" => {
+            let fifth = &current["map"]["zones"]["1004"];
+            fifth["id"].as_str().and_then(|id| fate_marker(detail, id)).is_some_and(|marker| {
+                !fifth["nodes"].object_values().any(|node| {
+                    node["attach"].array_items().any(|id| id.as_str() == Some(marker))
+                })
+            })
+        }
         _ => true,
     }
 }
@@ -294,12 +295,52 @@ pub(in crate::rlv2) fn stage_scene(
     None
 }
 
+struct FloorAttachment<'a> {
+    marker: &'a str,
+    zone: &'a str,
+    node: &'a str,
+    count: usize,
+    stage: Option<&'a str>,
+    unlock_relic: Option<&'a str>,
+    not_hold_relic: Option<&'a str>,
+    not_hold_feature: Option<&'a str>,
+}
+
+impl<'a> FloorAttachment<'a> {
+    fn read(row: Record<'a>) -> Option<Self> {
+        if row.str("Key") != Some("zone_into_node_attach_buff") {
+            return None;
+        }
+        let field = |key| row.records("Blackboard").find(|entry| entry.str("Key") == Some(key));
+        let text = |key| field(key)?.nonempty_str("ValueStr");
+        let count = field("limit")?.f32("Value")?;
+        if !count.is_finite() || count.fract() != 0.0 || count < 1.0 || count > i16::MAX as f32 {
+            return None;
+        }
+        Some(Self {
+            marker: text("id")?, zone: text("zone_id")?, node: text("node")?,
+            count: count as usize, stage: text("stage_id"), unlock_relic: text("unlock_relic_id"),
+            not_hold_relic: text("not_hold_relic_id"), not_hold_feature: text("not_hold_feature_id"),
+        })
+    }
+}
+
+pub(in crate::rlv2) fn fate_marker<'a>(detail: &Record<'a>, zone: &str) -> Option<&'a str> {
+    let feature = detail.dict_record("Relics", "rogue_6_end_2_trigger_1")?;
+    let mut rows = feature.records("Buffs").filter_map(FloorAttachment::read)
+        .filter(|row| row.zone == zone && row.node == "STORY_HIDDEN" && row.count == 1);
+    let marker = rows.next()?.marker;
+    detail.dict_record("Items", marker)?;
+    rows.next().is_none().then_some(marker)
+}
+
 pub(in crate::rlv2) fn prepare_clues(
     state: &mut PlayerState,
     pkg: &Package,
+    detail: &Record<'_>,
     current: &Value,
     nodes: &mut Map<String, Value>,
-    floor: i64,
+    zone: &str,
     map_seed: u64,
     pushes: &mut Vec<Value>,
 ) {
@@ -318,42 +359,55 @@ pub(in crate::rlv2) fn prepare_clues(
             .collect();
         candidates.get(rng_below(rng, candidates.len())).cloned()
     };
-    if (2..=4).contains(&floor)
-        && base_routes_unlocked(state, current)
-        && !has_relic(current, super::super::rogue_6_effects::SANDBOX_ALPHA)
-        && crate::ext::ext_get_i64(state, INFORMANT).is_none()
-    {
-        if let Some(id) = choose(&mut rng, nodes, INCIDENT) {
-            let marker = "rogue_6_bubble_02";
-            super::super::rogue_6_mechanics::attach(&mut nodes[&id], marker);
-            pushes.push(push::buoy_appeared(marker));
+    let informant = base_routes_unlocked(state, current)
+        && crate::ext::ext_get_i64(state, INFORMANT).is_none();
+    let expedition = has_expedition_ending_relic(pkg, current);
+    let mut plans = Vec::new();
+    for entry in detail.records("Relics") {
+        let Some(feature) = entry.str("Key") else { continue };
+        let pre_event = feature.starts_with("rogue_6_end_2_preEvent_layer_");
+        if !(pre_event && informant || feature.starts_with("rogue_6_end_3_relic_trigger_") && expedition) {
+            continue;
+        }
+        let Some(authored) = entry.table("Value") else { continue };
+        for effect in authored.records("Buffs").filter_map(FloorAttachment::read) {
+            if effect.zone != zone
+                || detail.dict_record("Items", effect.marker).is_none()
+                || effect.not_hold_relic.is_some_and(|id| has_relic(current, id))
+                || effect.not_hold_feature.is_some_and(|id| has_relic(current, id))
+                || effect.stage.is_some_and(|stage| detail.dict_record("Stages", stage).is_none())
+            {
+                continue;
+            }
+            // The pre-event unlocks this relic; it does not require holding it.
+            // Keep the original normal-clear gate and stop once it was resolved.
+            if pre_event && !effect.unlock_relic.is_some_and(|id| {
+                detail.dict_record("Relics", id).is_some() && !has_relic(current, id)
+            }) {
+                continue;
+            }
+            let order = match (pre_event, effect.node) {
+                (true, "INCIDENT") => 0,
+                (false, "INCIDENT") => 1,
+                (false, "BATTLE_NORMAL") => 2,
+                (false, "SACRIFICE") => 3,
+                _ => continue,
+            };
+            if let Some(kind) = pkg.enum_value("enum__Torappu_RoguelikeEventType", effect.node) {
+                plans.push((order, kind, effect));
+            }
         }
     }
-    if (3..=5).contains(&floor) && has_expedition_ending_relic(pkg, current) {
-        for (kind, relic, marker, stage) in [
-            (INCIDENT, "rogue_6_relic_final_4", "rogue_6_bubble_05", None),
-            (
-                NORMAL_BATTLE,
-                "rogue_6_relic_final_5",
-                "rogue_6_bubble_04",
-                Some(AUTOPSY),
-            ),
-            (
-                EV_SACRIFICE,
-                "rogue_6_relic_final_6",
-                "rogue_6_bubble_06",
-                None,
-            ),
-        ] {
-            if !has_relic(current, relic) {
-                if let Some(id) = choose(&mut rng, nodes, kind) {
-                    let node = &mut nodes[&id];
-                    super::super::rogue_6_mechanics::attach(node, marker);
-                    pushes.push(push::buoy_appeared(marker));
-                    if let Some(stage) = stage {
-                        node["stage"] = json!(stage);
-                    }
-                }
+    // Match the legacy first-roll order, not the serialization order.
+    plans.sort_by_key(|(order, _, _)| *order);
+    for (_, kind, effect) in plans {
+        for _ in 0..effect.count {
+            let Some(id) = choose(&mut rng, nodes, kind) else { break };
+            let node = &mut nodes[&id];
+            super::super::rogue_6_mechanics::attach(node, effect.marker);
+            pushes.push(push::buoy_appeared(effect.marker));
+            if let Some(stage) = effect.stage {
+                node["stage"] = json!(stage);
             }
         }
     }
@@ -521,7 +575,7 @@ pub(in crate::rlv2) fn resolve(
                 current["module"]["gridZone"]["zones"][&zone_id]["nodes"][&node]["state"] =
                     json!(1);
                 if choice == "choice_ro6_end2_2" {
-                    super::super::rogue_6_mechanics::mark_fate(state, current, &mut out.pushes)?;
+                    super::super::rogue_6_mechanics::mark_fate(state, detail, current, &mut out.pushes)?;
                     out.map_changed = true;
                 }
             }
@@ -561,7 +615,7 @@ pub(in crate::rlv2) fn resolve(
                 add_property_i64(player, "gold", -50);
                 run_counter_add(state, &["goldSpent"], 50);
                 out.map_changed |=
-                    super::super::rogue_6_mechanics::mark_fate(state, current, &mut out.pushes)?;
+                    super::super::rogue_6_mechanics::mark_fate(state, detail, current, &mut out.pushes)?;
             }
             "choice_ro6_end1_2" => {
                 return Err(super::reward_pools::missing("node_story_curiosity_and_death"));

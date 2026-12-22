@@ -24,6 +24,11 @@ fn first_mission(f: &mut FirstFloor<'_, '_>) -> RuleResult {
 fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
     if !f.entry.replacing_source {
         rogue_1_battle::cross_zone(f.state, f.player)?;
+        if !f.entry.retained && crate::rlv2::battle::layers::advance(f.pkg, f.current, "rogue_1", "layer_zone_in_up_elite_down", |_, buff| {
+            buff.num("up_layer").map(|n| n as i64)
+        }) {
+            f.state.save_part("inventory", &f.current["inventory"])?;
+        }
         rogue_1_opening::refresh_mission(f.state, f.pkg, f.player);
         if f.current["buff"].get("capsule").is_some_and(|capsule| !capsule.is_null()) {
             f.current["buff"]["capsule"] = Value::Null;
@@ -52,6 +57,12 @@ fn finalize(f: &mut MapDraft<'_>, generated: &mut GeneratedFloor) -> RuleResult 
 }
 
 fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
+    rogue_1_battle::start_carnival(v.state, v.current, v.landing.zone, &v.landing.index, v.landing.kind)?;
+    if let Some(kind) = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind) {
+        crate::rlv2::battle::layers::advance(v.pkg, v.current, "rogue_1", "layer_node_in", |_, buff| {
+            (buff.label_value("node") == Some(kind)).then_some(1)
+        });
+    }
     rogue_1_battle::node_enter(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.landing.kind, v.now, v.index)
 }
 fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {

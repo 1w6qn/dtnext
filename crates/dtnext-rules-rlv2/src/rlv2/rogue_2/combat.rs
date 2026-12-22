@@ -423,8 +423,50 @@ fn reward(rewards: &mut Vec<Value>, id: &str, count: i64) {
     rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"sub":0,"count":count}]}));
 }
 
+pub(in crate::rlv2) enum TreasureAction {
+    Key,
+    Dice { cost: i64, minimum: i64 },
+    Break,
+}
+
+pub(in crate::rlv2) fn treasure_action(
+    detail: &Record<'_>, sub: i64,
+) -> RuleResult<TreasureAction> {
+    let group = detail.records("Treasures")
+        .find(|row| row.str("Key") == Some("rogue_2_treasure"))
+        .or_bad_request("原包缺少漂流秘匣选项")?;
+    let rows = group.list("Value").or_bad_request("原包缺少漂流秘匣选项")?;
+    let mut matches = rows.records().filter(|row| {
+        row.i64_or_zero("SubIndex") == sub && row.str("GroupId") == Some("rogue_2_treasure")
+    });
+    let row = matches.next().or_bad_request("漂流秘匣选项不存在")?;
+    RuleError::reject_if(matches.next().is_some(), "原包漂流秘匣选项不唯一")?;
+    let usage = row.str("Usage").unwrap_or_default();
+    match row.str("TreasureId") {
+        Some("rogue_2_treasure_use_key") => {
+            let amount = usage.strip_prefix("消耗").and_then(|rest| rest.strip_suffix("钥匙"))
+                .and_then(|value| value.parse::<i64>().ok()).filter(|count| *count > 0);
+            RuleError::reject_if(amount.is_none()
+                || amount != detail.table("GameConst").and_then(|row| row.i64("ChestKeyCnt")),
+                "原包漂流秘匣钥匙消耗不一致")?;
+            Ok(TreasureAction::Key)
+        }
+        Some("rogue_2_treasure_use_dice") => {
+            let (cost, minimum) = usage.strip_prefix("消耗").and_then(|text| text.strip_suffix('）'))
+                .and_then(|text| text.split_once("掷骰次数（需要掷骰点数至少为"))
+                .and_then(|(cost, minimum)| Some((cost.parse::<i64>().ok()?, minimum.parse::<i64>().ok()?)))
+                .filter(|(cost, minimum)| *cost > 0 && *minimum > 0)
+                .or_bad_request("原包漂流秘匣的掷骰消耗或门槛缺失")?;
+            Ok(TreasureAction::Dice { cost, minimum })
+        }
+        Some("rogue_2_treasure_leave") => Ok(TreasureAction::Break),
+        _ => Err(RuleError::bad_request("原包漂流秘匣选项语义未确认")),
+    }
+}
+
 pub(in crate::rlv2) fn finish_treasure_roll(
     state: &mut PlayerState,
+    detail: &Record<'_>,
     event: &str,
     result: &Value,
     pending: &mut [Value],
@@ -436,8 +478,18 @@ pub(in crate::rlv2) fn finish_treasure_roll(
         .find(|event| event["type"].as_str() == Some("BATTLE_REWARD"))
         .and_then(|event| event.pointer_mut("/content/battleReward/rewards"))
         .and_then(Value::as_array_mut).or_bad_request("漂流秘匣的战斗奖励已关闭")?;
+    let sub = detail.records("Treasures")
+        .find(|row| row.str("Key") == Some("rogue_2_treasure"))
+        .and_then(|row| row.list("Value"))
+        .and_then(|rows| rows.records().find(|row| row.str("TreasureId") == Some("rogue_2_treasure_use_dice")))
+        .or_bad_request("原包缺少漂流秘匣掷骰选项")?.i64_or_zero("SubIndex");
+    let TreasureAction::Dice { minimum, .. } = treasure_action(detail, sub)? else {
+        return Err(RuleError::bad_request("漂流秘匣掷骰选项不再对应原包"));
+    };
     let (id, count) = match relic.as_str().filter(|id| !id.is_empty()) {
-        Some(id) if result["diceRoll"].i64_or_zero() >= 5 => (id, 1),
+        Some(id) if result["diceRoll"].i64_or_zero() >= minimum => (id, 1),
+        // The original text only says a few coins. Preserve the pre-existing
+        // local payout without treating its exact quantity as native evidence.
         _ => ("rogue_2_gold", 2),
     };
     let index = rewards
@@ -509,14 +561,17 @@ pub(in crate::rlv2) fn rewards(
         "rogue_2_gold",
         gold * if variation(current, zone, 4) { 2 } else { 1 },
     );
-    let mut grant_ticket = |state: &mut PlayerState| {
-        super::super::battle_reward::append_recruit_ticket_rewards(
-            state, pkg, detail, THEME, now, battle_id, &mut rewards,
-        )
-    };
-    grant_ticket(state)?;
-    if variation(current, zone, 5) && rng_chance(&mut rng, 0.3) {
-        grant_ticket(state)?;
+    super::super::battle_reward::append_recruit_ticket_rewards(
+        state, pkg, detail, THEME, now, battle_id, &mut rewards,
+    )?;
+    let provisions = detail.dict_record("VariationData", "rogue_2_variation_5")
+        .and_then(|row| row.nonempty_str("FunctionDesc"))
+        .and_then(|text| difficulty_effects::number_after(text, "本层战斗后有", "%的几率掉落一张招募券"))
+        .filter(|n| (0..=100).contains(n));
+    if variation(current, zone, 5) && provisions.is_some_and(|n| rng_chance(&mut rng, n as f64 / 100.0)) {
+        super::super::battle_reward::append_independent_recruit_ticket_drop(
+            state, pkg, detail, current, THEME, now, battle_id, "provisions", &mut rewards,
+        )?;
     }
     let mut relics = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
     relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
@@ -527,24 +582,21 @@ pub(in crate::rlv2) fn rewards(
             .map(|count| count as i64)
             .sum::<i64>().clamp(0, 10)
     };
-    for _ in 0..extra_rewards("battle_extra_recruit_ticket") {
-        grant_ticket(state)?;
-    }
     if (node & 6 != 0 || rng_chance(&mut rng, 0.30)) && !relics.is_empty() {
         let pick = pick_n(
             seed(now, THEME, &format!("combat-relic|{battle_id}")),
             &relics,
             if node & 6 != 0 { 2 } else { 1 },
         );
-        rewards.push(json!({"index":rewards.len(),"done":0,"items":pick.iter().enumerate().map(|(sub,id)| json!({"id":id,"sub":sub,"count":1})).collect::<Vec<_>>()}));
+        let mut items: Vec<_> = pick.iter().enumerate()
+            .map(|(sub,id)| json!({"id":id,"sub":sub,"count":1})).collect();
         relics.retain(|id| !pick.contains(id));
-    }
-    for id in pick_n(
-        seed(now, THEME, &format!("extra-combat-relic|{battle_id}")),
-        &relics,
-        extra_rewards("battle_extra_relic") as usize,
-    ) {
-        reward(&mut rewards, &id, 1);
+        for id in pick_n(seed(now, THEME, &format!("extra-combat-relic|{battle_id}")),
+            &relics, extra_rewards("battle_extra_relic") as usize)
+        {
+            items.push(json!({"id":id,"sub":items.len(),"count":1}));
+        }
+        rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
     if native_growth::run(state, pkg, THEME, Growth::DriftCache) > 0
         && crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)

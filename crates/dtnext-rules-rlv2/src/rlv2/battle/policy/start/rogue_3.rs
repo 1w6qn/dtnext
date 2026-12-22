@@ -15,7 +15,7 @@ impl StartRules for Rogue3 {
         }
         chaos::node_rewards(p.state, p.pkg, p.detail, p.current, p.kind, p.fight.x, p.fight.now, p.event_index)?;
         p.player["property"] = p.current["player"]["property"].clone();
-        let (runes, chars) = loadout_effects(p.state, p.pkg, p.current, p.map, p.fight);
+        let (runes, chars) = loadout_effects(p.state, p.pkg, p.detail, p.current, p.map, p.fight);
         loadout.runes.extend(runes);
         loadout.temporary_chars = chars;
         Ok(())
@@ -43,7 +43,7 @@ impl StartRules for Rogue3 {
             if id == 3 { battle.insert("chestCnt".into(), json!(chest_count(&boxes))); }
         }
         battle.insert("boxInfo".into(), boxes);
-        let (runes, chars) = loadout_effects(p.state, p.pkg, &current, p.map, p.fight);
+        let (runes, chars) = loadout_effects(p.state, p.pkg, p.detail, &current, p.map, p.fight);
         if !chars.is_empty() { battle.insert("tmpChar".into(), Value::Array(chars)); }
         if let Some(existing) = battle.get_mut("unKeepBuff").and_then(Value::as_array_mut) {
             existing.extend(runes);
@@ -52,9 +52,13 @@ impl StartRules for Rogue3 {
     }
 }
 
-fn loadout_effects(state: &mut PlayerState, pkg: &Package, current: &Value, map: &Value, fight: &Start<'_>) -> (Vec<Value>, Vec<Value>) {
+fn loadout_effects(state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value, map: &Value, fight: &Start<'_>) -> (Vec<Value>, Vec<Value>) {
     let mut runes = chaos::battle_runes(pkg, current, fight.zone);
     runes.extend(progress::battle_runes(state, pkg, current));
+    let deploy = modes::investigation_deploy_bonus(detail, current);
+    if deploy > 0 {
+        runes.push(crate::rlv2::runes::encode("rogue_3", "level_char_limit_add", &[], &[("value", deploy as f64)]));
+    }
     let mut chars = Vec::new();
     if let Some(node) = chaos::battle_node(state, map, &fight.zone.to_string(), fight.node) {
         runes.extend(totem::battle_runes(pkg, current, &node));

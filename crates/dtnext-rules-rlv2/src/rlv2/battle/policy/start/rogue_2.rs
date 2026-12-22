@@ -31,7 +31,7 @@ impl StartRules for Rogue2 {
             modes::progress(p.pkg, p.current, p.player, "NODE_ENTER", name, 1);
         }
         commission::enter(p.player, p.kind, p.key_edge);
-        commission::runes(p.player, &mut loadout.runes);
+        commission::runes(p.pkg, p.player, &mut loadout.runes)?;
         combat::variation_runes(p.current, p.fight.zone, &mut loadout.runes);
         (loadout.dice, loadout.boxes) = combat::start_values(
             p.pkg, p.detail, p.current, p.player, p.fight.stage, p.fight.zone, p.fight.now, p.event_index,
@@ -45,7 +45,7 @@ impl StartRules for Rogue2 {
         }
         let (dice, boxes) = combat::start_values(p.pkg, p.detail, &current, p.player, p.fight.stage, p.fight.zone, p.fight.now, 0)?;
         let mut runes = training_effects::battle_runes(p.state, p.pkg, p.theme, p.fight.zone);
-        commission::runes(p.player, &mut runes);
+        commission::runes(p.pkg, p.player, &mut runes)?;
         combat::variation_runes(&current, p.fight.zone, &mut runes);
         battle.insert("diceRoll".into(), dice);
         battle.insert("boxInfo".into(), boxes);

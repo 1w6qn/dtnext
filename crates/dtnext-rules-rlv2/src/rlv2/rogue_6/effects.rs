@@ -379,11 +379,7 @@ impl FifthFloorFate {
     }
 
     /// `paid_for_marker` 由已成功提交的场景选择决定；标记只揭示，不改变落点。
-    pub(crate) fn marker(
-        &self,
-        both_sandboxes: bool,
-        paid_for_marker: bool,
-    ) -> Option<(&str, &'static str)> {
-        (both_sandboxes || paid_for_marker).then_some((&self.box_node, "rogue_6_bubble_03"))
+    pub(crate) fn marked_box(&self, both_sandboxes: bool, paid_for_marker: bool) -> Option<&str> {
+        (both_sandboxes || paid_for_marker).then_some(self.box_node.as_str())
     }
 }

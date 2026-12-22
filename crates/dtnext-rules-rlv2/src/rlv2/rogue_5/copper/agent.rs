@@ -241,7 +241,7 @@ pub(super) fn reroll_coins(
         coin_lost(state, pkg, &coins, current, item, now)?;
     }
     for &id in &gained {
-        coin_gained(state, pkg, &coins[id], current, now, true)?;
+        coin_gained(state, pkg, &coins[id], current, now, CoinReceipt::Added)?;
     }
     *player = current["player"].take();
     crate::rlv2::rogue_5_combat::update_copper_owned(pkg, current);

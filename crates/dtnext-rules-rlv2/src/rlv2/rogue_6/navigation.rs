@@ -49,7 +49,7 @@ fn enter_grid(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<Vec<Value>> {
     };
     super::rogue_6_difficulty::apply_floor_toll(pkg, current, player);
     let mut pushes = scrap::on_new_floor(state, pkg, current, now)?;
-    super::rogue_6_relics::triggers::finish_cache(state, current, player)?;
+    super::rogue_6_relics::triggers::finish_cache(state, pkg, current, player, now, &mut pushes)?;
     if !recalled {
         super::rogue_6_relic_archive::record_floor_clear(state, pkg, current, zone);
         pushes.extend(super::expedition::on_new_floor(state, pkg, current, player, now)?);
@@ -103,6 +103,15 @@ fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult 
     rogue_6_difficulty::project_exit_choices(v.pkg, v.current, scene);
     v.project_scene_cursor();
     rogue_6_story::filter_options(v.state, v.detail, v.current, scene, v.now);
+    if let Some(choices) = scene["choices"].as_object_mut() {
+        for (id, enabled) in choices {
+            if let Some(allowed) = super::portal::grid_quest_choice_available(
+                v.pkg, v.current, &v.current["player"], id,
+            ) {
+                *enabled = json!(i64::from(allowed));
+            }
+        }
+    }
     Ok(())
 }
 

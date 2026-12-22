@@ -140,6 +140,9 @@ pub(super) fn gain_exploration_relic(
             roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
+            if super::growth_bands::uses_authored_bands(theme) {
+                run_counter_add(state, &["bandProgress", "relics"], 1);
+            }
             super::monthly::note_item_gain(state, theme, id, 1);
             if theme == "rogue_2" {
                 rogue_2_progress::note_collectible(state, id)?;

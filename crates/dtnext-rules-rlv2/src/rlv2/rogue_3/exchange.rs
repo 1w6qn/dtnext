@@ -131,9 +131,37 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
     super::super::catalog::menu(scene).or_else(|| Some(vec!["choice_leave".into()]))
 }
 
-pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
-    let (_, step) = exchange_step(choice, "choice_")?;
+fn gold_chance(detail: &Record<'_>, id: &str) -> Option<(f64, i64)> {
+    let text = detail.dict_record("Choices", id)?.str("Description")?;
+    let (percent, reward) = text.strip_prefix("有<@ro3.lose>")?
+        .split_once("%</>概率获得<@ro3.get>")?;
+    let percent = percent.parse::<u32>().ok().filter(|&p| p <= 100)?;
+    let amount = reward.strip_suffix("</>源石锭")?.parse::<i64>().ok().filter(|&n| n > 0)?;
+    Some((f64::from(percent) / 100.0, amount))
+}
+
+fn hp_pair(detail: &Record<'_>, id: &str) -> Option<(i64, i64)> {
+    let copy = detail.dict_record("Choices", id)?.str("Description")?;
+    let (left, right) = copy.strip_prefix("回复<@ro3.get>")?.strip_suffix("</>目标生命")?
+        .split_once("</>或<@ro3.get>")?;
+    let left = left.parse::<i64>().ok().filter(|&amount| amount > 0)?;
+    let right = right.parse::<i64>().ok().filter(|&amount| amount > 0)?;
+    Some((left, right))
+}
+
+pub(in crate::rlv2) fn choice_condition(
+    detail: &Record<'_>, current: &Value, choice: &str,
+) -> Option<bool> {
+    let (family, step) = exchange_step(choice, "choice_")?;
     let level = current["module"]["chaos"]["level"].i64_or_zero();
+    if family == "ro3_sacrifice1a" {
+        if matches!(step, "3" | "7" | "10") {
+            return Some(level >= 3 && hp_pair(detail, choice).is_some());
+        }
+        if matches!(step, "4" | "8" | "11") {
+            return Some(level >= 3 && gold_chance(detail, choice).is_some());
+        }
+    }
     match step {
         "3" | "4" | "7" | "8" | "10" | "11" => Some(level >= 3),
         "12" => Some((5..=6).contains(&level)),
@@ -165,21 +193,17 @@ pub(in crate::rlv2) fn reward(
     let (family, step) = exchange_step(choice, "choice_")?;
     let mut rng = SeededRng::new(seed(now, THEME, choice));
     if family == "ro3_sacrifice1a" {
-        let amount = match step {
-            "3" => Some(("hp", if rng_chance(&mut rng, 0.5) { 3 } else { 5 })),
-            "7" => Some(("hp", if rng_chance(&mut rng, 0.5) { 4 } else { 8 })),
-            "10" => Some(("hp", if rng_chance(&mut rng, 0.5) { 1 } else { 12 })),
-            "4" => Some(("gold", if rng_chance(&mut rng, 0.7) { 9 } else { 0 })),
-            "8" => Some(("gold", if rng_chance(&mut rng, 0.5) { 16 } else { 0 })),
-            "11" => Some(("gold", if rng_chance(&mut rng, 0.15) { 30 } else { 0 })),
-            _ => None,
-        };
-        if let Some((item, count)) = amount {
-            return Some(if count > 0 {
-                vec![(format!("rogue_3_{item}"), count)]
-            } else {
-                Vec::new()
-            });
+        if matches!(step, "3" | "7" | "10") {
+            let pair = hp_pair(detail, choice)?;
+            // Same legacy local split and RNG; only the two quantities are
+            // evidenced by the original copy.
+            let amount = if rng_chance(&mut rng, 0.5) { pair.0 } else { pair.1 };
+            return Some(vec![("rogue_3_hp".into(), amount)]);
+        }
+        if matches!(step, "4" | "8" | "11") {
+            return Some(gold_chance(detail, choice)
+                .filter(|(chance, _)| rng_chance(&mut rng, *chance))
+                .map_or_else(Vec::new, |(_, count)| vec![("rogue_3_gold".into(), count)]));
         }
     }
     let rarity = match step {

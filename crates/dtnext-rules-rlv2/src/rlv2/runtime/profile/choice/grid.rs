@@ -72,6 +72,23 @@ impl GridChoices {
     }
 }
 
+/// These two authored stories use literal offer and follow-up scene IDs; their
+/// terminal actions are the only native MOVE/VISION pairs in the topic.
+pub(in crate::rlv2) fn authored_task_menu(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    let (title, options): (&str, &[&str]) = match scene {
+        "scene_ro6_task1_enter" => ("和平守卫者", &["choice_ro6_task1_1", "choice_ro6_task1_2"]),
+        "scene_ro6_task1_1" => ("和平守卫者", &["choice_ro6_task1_3", "choice_ro6_task1_4"]),
+        "scene_ro6_task1_2" => ("和平守卫者", &["choice_leave"]),
+        "scene_ro6_task2_enter" => ("独活", &["choice_ro6_task2_1", "choice_ro6_task2_2"]),
+        "scene_ro6_task2_1" => ("独活", &["choice_ro6_task2_3", "choice_ro6_task2_4"]),
+        "scene_ro6_task2_2" => ("独活", &["choice_leave"]),
+        "scene_ro6_hire1_1" | "scene_ro6_hire1_2" | "scene_ro6_hire1_3" => ("临时中介所", &["choice_leave"]),
+        _ => return None,
+    };
+    (detail.dict_record("ChoiceScenes", scene)?.str("Title") == Some(title))
+        .then(|| options.iter().map(|id| (*id).to_owned()).collect())
+}
+
 pub(in crate::rlv2) use exchange::is_relic as is_relic_exchange;
 pub(in crate::rlv2) use difficulty::exit_scrap_disabled;
 pub(in crate::rlv2) use relics::{grant_effect as grant_encounter_effect, instances as relic_instances, SOURCE_KEY};

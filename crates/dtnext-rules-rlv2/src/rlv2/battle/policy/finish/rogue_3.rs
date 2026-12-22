@@ -34,7 +34,7 @@ impl FinishRules for Rogue3 {
         chaos::growth_reward(p.state, p.pkg, &current, p.player, before);
         chaos::record_changes(p.state, p.pkg, &current, b.now)?;
         p.state.save_part("module", &current["module"])?;
-        modes::record_battle(p.state, b.snapshot, report, r.victory, perfect);
+        modes::record_battle(p.state, p.pkg, b.snapshot, report, r.victory, perfect);
         if !r.victory {
             p.discard_shop_loot();
             p.player["property"]["conPerfectBattle"] = json!(0);
@@ -66,7 +66,7 @@ impl FinishRules for Rogue3 {
             }
         }
         if r.victory {
-            r.hp_gain = chaos::victory_effects(p.state, p.pkg, &mut current, p.player, b.snapshot["battleId"].str_or_empty())?;
+            r.hp_gain = chaos::victory_effects(p.state, p.pkg, &mut current, p.player, b.snapshot["battleId"].str_or_empty(), b.kind)?;
             run_counter_add(p.state, &["wonStages", b.stage], 1);
             if perfect { progress::perfect_battle(p.state, p.pkg, &current["game"], p.player); }
         }

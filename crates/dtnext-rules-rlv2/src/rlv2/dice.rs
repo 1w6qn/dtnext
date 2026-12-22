@@ -44,7 +44,7 @@ fn apply_dice_choice(
         "LEAVE" => {
             let module_before = current.get("module").cloned();
             let troop_before = hooks.track_archive().then(|| current["troop"].clone());
-            let mission_before = hooks.before_leave(state, &current, &mut player, &dice, &old_result)?;
+            let mission_before = hooks.before_leave(state, pkg, &current, &mut player, &dice, &old_result)?;
             let inventory_before = current.get("inventory").cloned();
             let buff_before = current.get("buff").cloned();
             let mut troop_changed = false;
@@ -64,8 +64,8 @@ fn apply_dice_choice(
                     if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
                         squad.push(json!(virtue));
                         virtue_rewards.extend(hooks.virtue_rewards(
-                            state, pkg, &detail, &current, virtue, now, &event_index, pool_config.as_ref(),
-                        ));
+                            state, pkg, &detail, virtue, &event_index,
+                        )?);
                     }
                 }
                 buff["squadBuff"] = Value::Array(squad);
@@ -80,7 +80,7 @@ fn apply_dice_choice(
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
             let mut pending = PendingQueue::from_player(&player);
             let _ = pending.consume_kind(&event_index, "DICE");
-            hooks.continue_leave(state, pending.events_mut(), &event_index, &old_result)?;
+            hooks.continue_leave(state, &detail, pending.events_mut(), &event_index, &old_result)?;
             // 商店只在 DICE LEAVE 时按最终骰点换货。
             let refresh_marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"]);
             let refresh_target = refresh_marker
@@ -191,7 +191,7 @@ fn apply_dice_choice(
             let mission_before = hooks.before_reroll(pkg, &current, &mut player);
             let before = current["module"]["dice"]["count"].i64_or_zero();
             quote.pay_parts(&mut player, &mut current)?;
-            if hooks.track_archive() && current["game"]["mode"] == "NORMAL" {
+            if hooks.track_archive() && super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
                 let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
                 super::monthly::note_item_use(state, "DICE_POINT", paid);
             }
@@ -497,7 +497,8 @@ pub(super) fn roll_dice_result(
     let mut result = Map::new();
     result.insert("diceRoll".into(), json!(roll));
     if let Some(rule) = selected {
-        let class = rule.i64("DiceResultClass").unwrap_or(2);
+        // A native enum at 0 (VERYBAD) is omitted by the pack serializer.
+        let class = rule.i64_or_zero("DiceResultClass");
         let show = rule.i64_or_zero("ShowType");
         result.insert("diceEventId".into(), json!(rule.str("DiceEventId").unwrap_or_default()));
         result.insert("diceRuleGroupId".into(), json!(group));

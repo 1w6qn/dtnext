@@ -16,7 +16,13 @@ impl StartRules for Rogue5 {
         copper_runes(p.state, p.pkg, p.current, p.fight, &mut loadout.runes)
     }
     fn moved_ready(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
+        let node = &p.map["zones"][p.fight.zone.to_string()]["nodes"][p.fight.node];
         let battle = &mut p.player["pending"][0]["content"]["battle"];
+        if !p.sky_battle && combat::failure_protection(
+            p.pkg, p.current, p.fight.stage, p.kind, node.field_bool("zone_end") == Some(true),
+        ).is_some() {
+            battle["isFailProtect"] = json!(true);
+        }
         if p.sky_battle {
             sky_battle::prepare(p.state, &p.fight.zone.to_string(), p.fight.node, p.fight.stage, p.fight.now, battle)?;
         } else {
@@ -30,6 +36,12 @@ impl StartRules for Rogue5 {
         let mut runes = training_effects::battle_runes(p.state, p.pkg, p.theme, p.fight.zone);
         if let Some(mut current) = p.state.get(&["rlv2", "current"]) {
             copper_runes(p.state, p.pkg, &mut current, p.fight, &mut runes)?;
+            let node = &p.map["zones"][p.fight.zone.to_string()]["nodes"][p.fight.node];
+            if combat::failure_protection(p.pkg, &current, p.fight.stage, node["type"].i64_or_zero(),
+                node.field_bool("zone_end") == Some(true)).is_some()
+            {
+                battle.insert("isFailProtect".into(), json!(true));
+            }
         }
         battle.insert("unKeepBuff".into(), json!(runes));
         if mechanics::trial(p.fight.stage) || mechanics::duel(p.fight.stage) {

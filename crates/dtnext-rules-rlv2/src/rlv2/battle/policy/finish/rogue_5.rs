@@ -43,6 +43,24 @@ impl FinishRules for Rogue5 {
         }
         if r.victory { p.record_training_victory()?; }
         if b.outcome.played_out() {
+            if let Some(mut current) = p.state.get(&["rlv2", "current"]) {
+                let mut changed = combat::record_hp_cost(p.pkg, &mut current, r.damage.hp);
+                if r.victory {
+                    changed |= combat::advance_winning_layers(p.pkg, &mut current,
+                        b.snapshot["battleId"].str_or_empty(), b.now);
+                } else if !r.protected && !r.verdict.final_battle && !r.verdict.special.reward_on_defeat() {
+                    if let Some((slot, hp)) = combat::failure_protection(p.pkg, &current, b.stage, b.kind, b.zone_end) {
+                        let before = p.player["property"]["hp"]["current"].i64_or_zero();
+                        crate::rlv2::add_hp(p.player, "current", hp);
+                        crate::rlv2::clamp_hp_current(p.player);
+                        r.hp_gain = p.player["property"]["hp"]["current"].i64_or_zero().saturating_sub(before).max(0);
+                        r.protected = true;
+                        current["inventory"]["relic"][&slot]["used"] = json!(true);
+                        changed = true;
+                    }
+                }
+                if changed { p.state.save_part("inventory", &current["inventory"])?; }
+            }
             if let Some(detail) = p.pkg.rogue_detail(b.theme) {
                 mechanics::settle_stele(p.state, p.pkg, &detail,
                     b.outcome.rogue_5().is_some_and(|f| f.body_defeated),
@@ -78,8 +96,14 @@ impl FinishRules for Rogue5 {
         if r.victory {
             if let Some(mut current) = p.state.get(&["rlv2", "current"]) {
                 combat::level_rewards(p.state, p.pkg, &mut current, p.player, before, p.battle.now)?;
+                let before = p.player["property"]["hp"]["current"].i64_or_zero();
                 if r.verdict.special != Encounter::GroupDuel { combat::battle_recovery(p.pkg, &current, p.player, earn); }
+                let after = p.player["property"]["hp"]["current"].i64_or_zero();
+                let mut changed = combat::record_hp_cost(p.pkg, &mut current, before.saturating_sub(after));
                 let (loot, sculpture_damage) = combat::settle_battle_loot(p.state, p.pkg, &current, p.battle.outcome, p.player, earn);
+                let remaining = p.player["property"]["hp"]["current"].i64_or_zero();
+                changed |= combat::record_hp_cost(p.pkg, &mut current, after.saturating_sub(remaining));
+                if changed { p.state.save_part("inventory", &current["inventory"])?; }
                 extra.loot = loot;
                 if sculpture_damage { p.pushes.push(push::empty("rlv2BattleEventSimpleEvilTemple")); }
             }

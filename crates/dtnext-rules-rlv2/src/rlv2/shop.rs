@@ -589,12 +589,26 @@ pub(super) fn build_shop_content(
     };
     let mut specs: Vec<(String, i64)> = Vec::new();
     let tiered=merchant.graded_collection;
-    let preferred = if merchant.copper_extensions && node.is_object() {
-        preferred_shop_professions(pkg, current, detail)
+    let preferred = if (merchant.graded_collection || merchant.copper_extensions) && node.is_object() {
+        let preferred = band_shop_tickets(pkg, current, detail, theme, "pool_recruit_2", merchant.copper_extensions);
+        if preferred.is_empty() && merchant.copper_extensions {
+            // The existing Jieyuan shelf used both names for its one recruit
+            // slot; keep its compatibility path without creating another slot.
+            band_shop_tickets(pkg, current, detail, theme, "pool_shop_upgrade", true)
+        } else {
+            preferred
+        }
     } else {
         Vec::new()
     };
-    let preferred_slot = (!preferred.is_empty() && rng_chance(&mut rng, rules.preferred_ticket_chance))
+    // The observed Jieyuan preference already uses this local custom policy.
+    // For an authored Sarkaz replacement, its sole verified ticket is the slot.
+    let applies = if merchant.copper_extensions {
+        !preferred.is_empty() && rng_chance(&mut rng, rules.preferred_ticket_chance)
+    } else {
+        preferred.len() == 1
+    };
+    let preferred_slot = applies
         .then(|| pool_index(&mut rng, &preferred, pool_config, PoolKind::ItemTicket)).flatten();
     if let Some(index) = preferred_slot {
         specs.push((preferred[index].clone(), rules.ticket_price));
@@ -915,31 +929,42 @@ fn apply_rogue_3_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goo
     }
 }
 
-// 前四组有对应的协议券，岁影回音的其余组合回退到分队减免希望的职业。
-fn preferred_shop_professions(pkg: &Package, current: &Value, detail: &Record<'_>) -> Vec<String> {
+/// Resolve a declared source slot, never infer slots from saved goods or price.
+fn band_shop_tickets(
+    pkg: &Package, current: &Value, detail: &Record<'_>, theme: &str, source_slot: &str,
+    legacy_profession_preference: bool,
+) -> Vec<String> {
     let mut tickets = std::collections::BTreeSet::new();
-    for row in current["inventory"]["relic"].object_values() {
-        let Some(id) = row["id"].as_str().filter(|_| row["used"] != true) else { continue };
-        let Some(buffs) = relic_buffs(pkg, "rogue_5", id) else { continue };
-        let Some(ticket) = buffs.iter().filter(|buff| buff.key == "change_shop_slot_pool")
-            .find_map(|buff| {
+    for (_, buffs) in content::active_relic_buffs(pkg, current, theme) {
+        let mut destinations = buffs.iter()
+            .filter(|buff| buff.key == "change_shop_slot_pool")
+            .filter_map(|buff| {
                 let mapping = buff.text("mapping")?;
-                let (slot, pool) = mapping.split_once(':')?;
-                if !matches!(slot, "pool_recruit_2" | "pool_shop_upgrade") {
-                    return None;
-                }
-                let group = pool.strip_prefix("pool_recruit_double_")?;
-                Some(format!("rogue_5_recruit_ticket_double_{group}"))
-            }) else { continue };
-        if detail.dict_record("RecruitTickets", &ticket).is_some() {
+                let (source, destination) = mapping.split_once(':')?;
+                (source == source_slot).then(|| destination.to_owned())
+            });
+        let Some(destination) = destinations.next() else { continue };
+        if destinations.any(|target| target != destination) { continue; }
+        let Some(group) = destination.strip_prefix("pool_recruit_double_")
+            .filter(|group| !group.is_empty() && group.bytes().all(|c| c.is_ascii_digit()))
+        else { continue };
+        let ticket = format!("{theme}_recruit_ticket_double_{group}");
+        if detail.dict_record("RecruitTickets", &ticket)
+            .and_then(|ticket| ticket.list("ProfessionList")).is_some_and(|jobs| jobs.len() == 2)
+            && roguelike_item_type(pkg, detail, &ticket).as_deref() == Some("RECRUIT_TICKET")
+        {
             tickets.insert(ticket);
-            continue;
-        }
-        for jobs in buffs.iter().filter(|buff| buff.key == "recruit_cost").filter_map(|buff| buff.text("profession")) {
-            for job in jobs.split(',') {
-                let ticket = format!("rogue_5_recruit_ticket_{}", job.trim().to_ascii_lowercase());
-                if detail.dict_record("RecruitTickets", &ticket).is_some() {
-                    tickets.insert(ticket);
+        } else if legacy_profession_preference {
+            // The four missing doubles were previously represented as a local
+            // profession preference in Jieyuan only, not as native double pools.
+            for jobs in buffs.iter().filter(|buff| buff.key == "recruit_cost")
+                .filter_map(|buff| buff.text("profession"))
+            {
+                for job in jobs.split(',') {
+                    let ticket = format!("{theme}_recruit_ticket_{}", job.trim().to_ascii_lowercase());
+                    if detail.dict_record("RecruitTickets", &ticket).is_some() {
+                        tickets.insert(ticket);
+                    }
                 }
             }
         }
@@ -1284,6 +1309,7 @@ fn buy_shop_good(
         }
         Ok(Vec::new())
     })?);
+    super::ending_details::note_purchase(state, pkg, current, &item_id, 1, &price_id, price_count)?;
     if let Some(good)=goods.get_mut(position) { good["count"]=json!(count-1); }
     if !source_grant && !sky_shop && merchant.portal_item==Some(item_id.as_str()) {
         crate::ext::ext_set(state,&["rlv2","run","whistleShop"],json!(event_index))?;
@@ -1333,6 +1359,7 @@ fn hire_shop_good(
     }
     super::training_effects::project_char(state, "rogue_6", id, &mut character);
     current["troop"]["chars"][inst.to_string()] = character;
+    super::ending_details::note_purchase(state, pkg, current, id, 1, &gold, cost)?;
     good["count"] = json!(0);
     run_counter_add(state, &["hiredChars"], 1);
     shop["buyLimit"] = json!(remaining - 1);

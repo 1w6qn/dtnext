@@ -31,18 +31,85 @@ fn active(player: &Value) -> Option<u8> {
         .flatten()
 }
 
-fn objective(number: u8) -> i64 {
-    match number {
-        1 | 2 => 4,
-        3 => 15,
-        4 | 11 => 3,
-        5 => 6,
-        6..=9 | 16 | 17 => 2,
-        10 => 50,
-        13 => 20,
-        14 => 10,
-        _ => 1,
-    }
+#[derive(Clone, Copy)]
+enum BattleModifier {
+    DeployLimit(i64),
+    EnemyScale(f64),
+}
+
+struct Objective {
+    target: i64,
+    minimum_roll: Option<i64>,
+    battle_modifier: Option<BattleModifier>,
+}
+
+fn positive(text: &str) -> Option<i64> {
+    text.parse::<i64>().ok().filter(|&value| value > 0)
+}
+
+fn count_text(text: &str) -> Option<i64> {
+    positive(text).or_else(|| "一二三四五六七八九十".chars()
+        .position(|digit| text.starts_with(digit) && text.len() == digit.len_utf8())
+        .map(|index| (index + 1) as i64))
+}
+
+fn objective(number: u8, description: &str) -> Option<Objective> {
+    let amount = |prefix: &str, suffix: &str| {
+        positive(description.strip_prefix(prefix)?.strip_suffix(suffix)?)
+    };
+    let mut minimum_roll = None;
+    let mut battle_modifier = None;
+    let target = match number {
+        1 | 2 => {
+            let (target, clause) = description.strip_prefix("通过接下来")?.split_once("场战斗，并且")?;
+            battle_modifier = Some(if number == 1 {
+                let delta = clause.strip_prefix("可同时部署人数<@ro2.lose>")?.strip_suffix("</>")?
+                    .parse::<i64>().ok().filter(|&delta| delta < 0)?;
+                BattleModifier::DeployLimit(delta)
+            } else {
+                let percent = clause.strip_prefix("敌人的生命值，攻击力<@ro2.lose>+")?
+                    .strip_suffix("%</>")?.parse::<u32>().ok().filter(|&value| value > 0)?;
+                BattleModifier::EnemyScale(f64::from(percent) / 100.0)
+            });
+            count_text(target)?
+        }
+        3 => amount("累计获得<@ro2.get>", "</>灯火")?,
+        4 => amount("累计消耗<@ro2.lose>", "</>钥匙")?,
+        5 => amount("累计消耗<@ro2.lose>", "</>掷骰次数")?,
+        6..=9 => {
+            let excluded = match number {
+                6 => "重装和近卫",
+                7 => "术师和狙击",
+                8 => "医疗和辅助",
+                _ => "先锋和特种",
+            };
+            amount(&format!("不编入{excluded}干员累计通过<@ro2.lose>"), "</>场战斗")?
+        }
+        10 => amount("累计击败<@ro2.lose>", "</>个敌人")?,
+        11 => amount("累计进阶<@ro2.get>", "</>名干员（不包括通过紧急调遣进阶的干员）")?,
+        12 => {
+            minimum_roll = Some(amount("使用骰子，并掷出一次大于等于<@ro2.get>", "</>的点数")?);
+            1
+        }
+        13 => amount("累计击败<@ro2.lose>", "</>个海怪敌人")?,
+        14 => amount("累计消耗<@ro2.lose>", "</>源石锭")?,
+        15 => amount("进入<@ro2.get>", "</>次作战节点")?,
+        16 => amount("累计进入<@ro2.get>", "</>次不期而遇节点")?,
+        17 => amount("累计招募<@ro2.get>", "</>名新干员")?,
+        18 => amount("进入<@ro2.get>", "</>次安全屋节点")?,
+        19 => {
+            minimum_roll = Some(1);
+            count_text(description.strip_prefix("使用")?.strip_suffix("次骰子")?)?
+        }
+        _ => return None,
+    };
+    Some(Objective { target, minimum_roll, battle_modifier })
+}
+
+fn native_objective(detail: &Record<'_>, id: &str) -> Option<Objective> {
+    let row = detail.dict_record("TaskData", id)?;
+    if row.str("TaskId") != Some(id) { return None; }
+    objective(task_number(id)?, row.str("TaskDesc")?)
 }
 
 pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq: i64) -> Value {
@@ -53,7 +120,11 @@ pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq:
     for (choice, rarity) in [(1, 2), (2, 1), (3, 0)] {
         let mut eligible = tasks(detail)
             .filter(|row| row.i64_or_zero("TaskRarity") == rarity)
-            .filter_map(|row| row.str("TaskId"))
+            .filter_map(|row| {
+                let id = row.str("TaskId")?;
+                objective(task_number(id)?, row.str("TaskDesc")?)?;
+                Some(id)
+            })
             .collect::<Vec<_>>();
         eligible.sort_unstable();
         let key = format!("choice_ro2_task_{choice}");
@@ -70,7 +141,9 @@ pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq:
     json!({"id":SCENE,"choices":choices,"choiceAdditional":additional})
 }
 
-pub(in crate::rlv2) fn accept(player: &mut Value, scene: &Value, choice: &str) -> RuleResult {
+pub(in crate::rlv2) fn accept(
+    detail: &Record<'_>, player: &mut Value, scene: &Value, choice: &str,
+) -> RuleResult {
     if scene["id"].as_str() != Some(SCENE) || choice == "choice_ro2_task_4" {
         return Ok(());
     }
@@ -78,7 +151,8 @@ pub(in crate::rlv2) fn accept(player: &mut Value, scene: &Value, choice: &str) -
     let id = scene["choiceAdditional"][choice]["rewards"][0]["id"]
         .as_str().or_internal("地区委托选项缺少任务")?;
     let number = task_number(id).or_internal("无效地区委托")?;
-    player["nodeMission"] = json!({"id":id,"state":0,"progress":[0,objective(number)],
+    let task = native_objective(detail, id).or_bad_request("原包地区委托目标无法确认")?;
+    player["nodeMission"] = json!({"id":id,"state":0,"progress":[0,task.target],
         "buff":if number == 1 { 6 } else { 0 },"tip":false});
     Ok(())
 }
@@ -131,11 +205,15 @@ pub(in crate::rlv2) fn gold_spent(player: &mut Value, amount: i64) {
     }
 }
 
-pub(in crate::rlv2) fn rolled(player: &mut Value, roll: i64) {
-    match active(player) {
-        Some(12) if roll >= 6 => advance(player, 1),
-        Some(19) if roll > 0 => advance(player, 1),
-        _ => {}
+pub(in crate::rlv2) fn rolled(pkg: &Package, player: &mut Value, roll: i64) {
+    if !matches!(active(player), Some(12 | 19)) {
+        return;
+    }
+    let minimum = pkg.rogue_detail(THEME).and_then(|detail| {
+        native_objective(&detail, player["nodeMission"]["id"].as_str()?)?.minimum_roll
+    });
+    if minimum.is_some_and(|point| roll >= point) {
+        advance(player, 1);
     }
 }
 
@@ -148,12 +226,21 @@ pub(in crate::rlv2) fn recruited(player: &mut Value, upgraded: bool) {
     }
 }
 
-pub(in crate::rlv2) fn runes(player: &Value, runes: &mut Vec<Value>) {
-    match active(player) {
-        Some(1) => runes.push(json!({"key":"level_char_limit_add","blackboard":[{"key":"value","value":-2}]})),
-        Some(2) => runes.push(json!({"key":"enemy_attribute_mul","blackboard":[{"key":"max_hp","value":0.3},{"key":"atk","value":0.3}]})),
-        _ => {}
+pub(in crate::rlv2) fn runes(pkg: &Package, player: &Value, runes: &mut Vec<Value>) -> RuleResult {
+    if !matches!(active(player), Some(1 | 2)) {
+        return Ok(());
     }
+    let modifier = pkg.rogue_detail(THEME).and_then(|detail| {
+        native_objective(&detail, player["nodeMission"]["id"].as_str()?)?.battle_modifier
+    }).or_bad_request("原包地区委托战斗效果无法确认")?;
+    let rune = match modifier {
+        BattleModifier::DeployLimit(delta) =>
+            json!({"key":"level_char_limit_add","blackboard":[{"key":"value","value":delta}]}),
+        BattleModifier::EnemyScale(factor) =>
+            json!({"key":"enemy_attribute_mul","blackboard":[{"key":"max_hp","value":factor},{"key":"atk","value":factor}]}),
+    };
+    runes.push(rune);
+    Ok(())
 }
 
 fn lineup_condition(pkg: &Package, current: &Value, player: &Value, squad: &Value) -> bool {
@@ -255,7 +342,7 @@ pub(in crate::rlv2) fn battle_dice(
     rogue_2_modes::progress(pkg, current, player, "ITEM_COST", "DICE_POINT", spent);
     resources(player, current, before);
     if let Some(highest) = rolls[..spent as usize].iter().filter_map(Value::as_i64).max() {
-        rolled(player, highest);
+        rolled(pkg, player, highest);
     }
 }
 

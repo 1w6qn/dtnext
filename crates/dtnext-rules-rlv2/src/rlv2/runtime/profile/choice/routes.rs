@@ -162,7 +162,10 @@ pub(in crate::rlv2) fn project_badge_followups(state: &mut PlayerState, current:
     }
 }
 
-pub(in crate::rlv2) use engine::rogue_1_battle::{drama_id as theater_act, carnival_refund as theater_refund};
+pub(in crate::rlv2) use engine::rogue_1_battle::{
+    drama_id as theater_act, carnival_active, carnival_record_payment, carnival_redeem,
+};
+pub(in crate::rlv2) use engine::rogue_5_combat::record_hp_cost as record_copper_hp_cost;
 pub(in crate::rlv2) use engine::rogue_1_endings::event_battle as route_battle;
 pub(in crate::rlv2) use engine::rogue_2_archive::{lose_hp as record_archive_hp_loss, printer_roll as printer_followup};
 pub(in crate::rlv2) use engine::rogue_2_commission::{

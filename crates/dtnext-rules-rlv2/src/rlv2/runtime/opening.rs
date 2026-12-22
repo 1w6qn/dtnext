@@ -215,7 +215,7 @@ fn standard_queue(
     events.bands(if preset && recipe.exact_preset_bands {
         band_options(vec_strings(&e.init, "InitialBandRelic"))
     } else {
-        init_relic_items(state, e.pkg, theme, &e.detail, &e.init, e.mode())
+        init_relic_items(state, e.pkg, theme, &e.detail, &e.init, e.mode(), e.now)
     });
     events.gifts(init_gift_items(e.pkg, theme, &legacy));
     if support {
@@ -360,6 +360,7 @@ pub(in crate::rlv2) fn create(
         if let Some(outer) = recipe.outer {
             outer(state, &e)?;
         }
+        growth_bands::sync_theme(state, pkg, theme, &e.detail, now)?;
         state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
         let equivalent = recipe
             .preset_grade

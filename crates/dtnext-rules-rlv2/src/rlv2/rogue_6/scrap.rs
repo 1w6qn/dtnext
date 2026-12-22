@@ -707,7 +707,15 @@ pub(in crate::rlv2) fn appreciate_natural(pkg: &Package, current: &mut Value, am
     Ok(())
 }
 
-pub(in crate::rlv2) fn on_battle(current: &mut Value, perfect: bool) -> RuleResult<Vec<Value>> {
+pub(in crate::rlv2) fn on_battle(pkg: &Package, current: &mut Value, perfect: bool) -> RuleResult<Vec<Value>> {
+    let crystallized = module_definition(pkg)
+        .and_then(|data| data.dict_record("GoodsScrapData", "rogue_6_scrap_G_06"))
+        .and_then(|row| {
+            let desc = row.str("ScrapDesc")?;
+            let amount = desc.strip_prefix("每次完美作战后估价+")?
+                .strip_suffix("，非完美作战后自身损坏")?;
+            positive_valuation(amount)
+        });
     let mut destroyed = Vec::new();
     if let Some(items) = scrap_mut(current)?
         .get_mut("inventory")
@@ -717,8 +725,15 @@ pub(in crate::rlv2) fn on_battle(current: &mut Value, perfect: bool) -> RuleResu
             match item.field_str("id") {
                 Some("rogue_6_scrap_G_02") => add_value(item, 2),
                 Some("rogue_6_scrap_G_17") => add_value(item, 6),
-                Some("rogue_6_scrap_G_06") if perfect => add_value(item, 4),
-                Some("rogue_6_scrap_G_06") => destroyed.push(inst.clone()),
+                Some("rogue_6_scrap_G_06") => {
+                    if let Some(amount) = crystallized {
+                        if perfect {
+                            add_value(item, amount);
+                        } else {
+                            destroyed.push(inst.clone());
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -809,6 +824,11 @@ fn matches_node(filter: i64, kind: i64) -> bool {
     }
 }
 
+fn positive_valuation(text: &str) -> Option<i64> {
+    if !text.bytes().all(|c| c.is_ascii_digit()) { return None; }
+    text.parse::<i64>().ok().filter(|&value| value > 0)
+}
+
 pub(in crate::rlv2) fn movement_effects(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -821,6 +841,12 @@ pub(in crate::rlv2) fn movement_effects(
     vehicle: Option<&str>,
 ) -> RuleResult<Vec<Value>> {
     let data = module_definition(pkg).or_internal("零件定义缺失")?;
+    let life_death = data.dict_record("GoodsScrapData", "rogue_6_scrap_G_14")
+        .and_then(|row| {
+            let desc = row.str("ScrapDesc")?.strip_prefix("初始估价较低，每次移动后，消耗")?;
+            let (cost, gain) = desc.strip_suffix("估价")?.split_once("源石锭，获得")?;
+            Some((positive_valuation(cost)?, positive_valuation(gain)?))
+        });
     let mut pushes = Vec::new();
     let mut rng = SeededRng::new(seed(
         now,
@@ -843,15 +869,12 @@ pub(in crate::rlv2) fn movement_effects(
                 Some("rogue_6_scrap_G_03") => reveals,
                 Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
                 Some("rogue_6_scrap_G_10") if distance > 0 => -2,
-                Some("rogue_6_scrap_G_14")
-                    if distance > 0 && player["property"]["gold"].i64_or_zero()
-                        > 0 =>
-                {
-                    if player["property"]["gold"].i64_or_zero() > 0 {
-                        add_property_i64(player, "gold", -1);
-                        run_counter_add(state, &["goldSpent"], 1);
-                    }
-                    3
+                Some("rogue_6_scrap_G_14") if distance > 0 => {
+                    let Some((cost, gain)) = life_death else { continue };
+                    if player["property"]["gold"].i64_or_zero() < cost { continue; }
+                    add_property_i64(player, "gold", -cost);
+                    run_counter_add(state, &["goldSpent"], cost);
+                    gain
                 }
                 Some("rogue_6_scrap_G_15") if !battling => 2,
                 Some("rogue_6_scrap_G_16") => distance,

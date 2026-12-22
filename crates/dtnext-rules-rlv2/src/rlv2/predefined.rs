@@ -144,14 +144,9 @@ impl Predefined<'_> {
             .max().unwrap_or(0);
         let practitioner = matches!(theme, "rogue_4" | "rogue_5" | "rogue_6");
         let (progress, target) = if practitioner {
-            some_or!(monthly::practitioner_progress(state, pkg, &detail, &row, start, theme, id, outer), return Ok(None))
+            some_or!(monthly::practitioner_progress(state, pkg, &detail, start, theme, id, outer), return Ok(None))
         } else if theme == "rogue_3" {
-            some_or!(monthly::monthly_character(pkg, &detail, theme, id, start), return Ok(None));
-            let target = match id {
-                "month_team_1" => 25,
-                "month_team_7" => 20,
-                _ => 10,
-            };
+            let target = some_or!(monthly::month_objective(pkg, &detail, theme, id, start), return Ok(None)).goal;
             let delta = crate::ext::ext_get_i64(state, &["rlv2", "run", "samiInterviewTask"]).unwrap_or(0);
             let previous = outer["monthTeam"]["mission"][id][0].i64_or_zero().max(0);
             let progress = if outer["monthTeam"]["reward"][id].as_i64() == Some(1) {

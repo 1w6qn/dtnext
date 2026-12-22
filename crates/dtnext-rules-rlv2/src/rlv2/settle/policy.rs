@@ -149,7 +149,9 @@ impl<'a> SettlementPolicy<'a> {
         else if self.normal() { GrowthCurrency::Score }
         else { GrowthCurrency::None }
     }
-    pub(super) fn tracks_monthly_objectives(self) -> bool { self.rules().modes.track_monthly && self.normal() }
+    pub(super) fn tracks_monthly_objectives(self, pkg: &Package, game: &Value) -> bool {
+        self.rules().modes.track_monthly && crate::rlv2::monthly::mode_tracks_objectives(pkg, game)
+    }
     pub(super) fn normal_score_budget(self) -> bool { self.rules().modes.budget_from_content }
     pub(super) fn uses_score_remainder(self) -> bool { self.rules().modes.derive_remainder }
     pub(super) fn save_operator_remainder(self) -> bool { self.rules().modes.save_remainder }

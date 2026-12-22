@@ -182,7 +182,7 @@ fn initial_bag(
             .ok_or_else(|| RuleError::internal(format!("初始通宝配置缺失：{id}")))?;
         current["module"]["copper"]["bag"][format!("c_{index}")] =
             coin_instance(pkg, coin, id, now);
-        coin_gained(state, pkg, coin, current, now, true)?;
+        coin_gained(state, pkg, coin, current, now, CoinReceipt::Initial)?;
     }
     Ok(())
 }
@@ -472,6 +472,7 @@ fn advance_layer(item: &mut Value, buff: &RelicBuff) {
 }
 
 pub(in crate::rlv2) fn finish_node(pkg: &Package, current: &mut Value, player: &mut Value, battle: bool) {
+    super::combat::finish_band_node(pkg, current, player, battle);
     let Some(module) = document(pkg, "Copper") else { return };
     let coins = records(&module, "CopperData");
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
@@ -745,6 +746,7 @@ pub(in crate::rlv2) fn draw_for_transition(
     for exchange in &result.exchange_info {
         if let Some(coin) = exchange["gain"].as_str().and_then(|id| coins.get(id)) {
             record_coin(state, coin)?;
+            record_noninitial_coin(state, pkg, coin);
         }
     }
     draw_event(state, &result)
@@ -1025,6 +1027,7 @@ fn prepare_redraw(
     for exchange in &result.exchange_info {
         if let Some(coin) = exchange["gain"].as_str().and_then(|id| coins.get(id)) {
             record_coin(state, coin)?;
+            record_noninitial_coin(state, pkg, coin);
         }
     }
     let mut player = current["player"].take();
@@ -1037,6 +1040,7 @@ fn prepare_redraw(
         run_counter_add(state, &["goldSpent"], gold_cost);
     }
     crate::ext::ext_set(state, REDRAWS, json!(used + 1))?;
+    run_counter_add(state, &["bandProgress", "redraws"], 1);
     current["module"]["copper"]["redrawCost"] = json!(next_cost);
     current["module"]["copper"]["redrawFreezeCnt"] = json!(frozen.len());
     let event = draw_event(state, &result)?;
@@ -1120,7 +1124,7 @@ pub fn copper_command(
                         }
                     }
                 }
-                coin_gained(&mut candidate, pkg, coin, &mut current, now, true)?;
+                coin_gained(&mut candidate, pkg, coin, &mut current, now, CoinReceipt::Added)?;
                 let change_rewards = held_buffs(pkg, &current)
                     .into_iter()
                     .filter(|buff| buff.key == "copper_change_reward");
@@ -1187,7 +1191,7 @@ pub fn copper_command(
                     run_counter_add(&mut candidate, &["goldSpent"], cost);
                 }
                 for coin in changed {
-                    coin_gained(&mut candidate, pkg, coin, &mut current, now, false)?;
+                    coin_gained(&mut candidate, pkg, coin, &mut current, now, CoinReceipt::Used)?;
                 }
                 // 后续价格逐次提高，应用本次花费及品相效果后再判断可选性。
                 let next_scene = action["nextScene"].as_str().or_internal("筹谋续幕缺失")?;
@@ -1269,17 +1273,33 @@ fn immediate_cost(player: &Value, id: &str, count: i64) -> i64 {
     count.min(available).max(0)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoinReceipt {
+    Initial,
+    Added,
+    Used,
+}
+
+fn record_noninitial_coin(state: &mut PlayerState, pkg: &Package, coin: &Record<'_>) {
+    if coin.i64("LuckyLevel").and_then(|n| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", n)) == Some("LOW") {
+        run_counter_add(state, &["bandProgress", "lowCoins"], 1);
+    }
+}
+
 fn coin_gained(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     coin: &Record<'_>,
     current: &mut Value,
     now: i64,
-    added_to_bag: bool,
+    receipt: CoinReceipt,
 ) -> RuleResult {
     record_coin(state, coin)?;
+    if receipt == CoinReceipt::Added {
+        record_noninitial_coin(state, pkg, coin);
+    }
     let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
-    let gain_buffs = if added_to_bag {
+    let gain_buffs = if receipt != CoinReceipt::Used {
         held_buffs(pkg, current)
     } else {
         Vec::new()

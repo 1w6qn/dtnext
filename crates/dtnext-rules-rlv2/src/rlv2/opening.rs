@@ -212,7 +212,7 @@ pub fn ensure_outer_theme(
             band_ids.push(id.clone());
         }
     }
-    let native_bands = matches!(theme, "rogue_2" | "rogue_3" | "rogue_6")
+    let native_bands = matches!(theme, "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6")
         .then(|| super::growth_bands::for_package(pkg));
     for id in band_ids {
         let level = band_refs.iter().find(|(key, _)| key == &id)
@@ -228,7 +228,7 @@ pub fn ensure_outer_theme(
         }
         let unlocked = match theme {
             "rogue_1" => level == 0 && id == "rogue_1_band_1",
-            "rogue_2" | "rogue_3" | "rogue_6" => level == 0 && native_bands.as_ref().is_some_and(|rules| rules.initial(theme, &id)),
+            "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6" => level == 0 && native_bands.as_ref().is_some_and(|rules| rules.initial(theme, &id)),
             _ => level == 0,
         };
         band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));
@@ -335,7 +335,13 @@ pub(super) fn init_relic_items(
     detail: &Record<'_>,
     init: &Record<'_>,
     mode: &str,
+    now: i64,
 ) -> Value {
+    if mode == "NORMAL" && super::growth_bands::uses_authored_bands(theme) {
+        let outer = state.get(&["rlv2", "outer", theme]).unwrap_or_default();
+        let mastery = training_effects::account_band(state, pkg, theme, "rogue_5_band_3");
+        return band_options(super::growth_bands::for_package(pkg).opening(theme, detail, init, &outer, now, mastery));
+    }
     let ids = vec_strings(init, "InitialBandRelic");
     let band = state
         .get(&["rlv2", "outer", theme, "collect", "band"])
@@ -357,14 +363,7 @@ pub(super) fn init_relic_items(
                 .or_insert(row.band_level);
         }
     }
-    let linked = if theme == "rogue_4" && mode == "NORMAL" {
-        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-        development::links::for_package(pkg).bands(theme, mode, &ids, unlocked.as_ref())
-    } else { Default::default() };
     band_options(ids.into_iter().filter_map(|id| {
-        if let Some(option) = linked.get(&id) {
-            return option.clone().filter(|_| available(&id));
-        }
         match (theme, mode, id.as_str()) {
             ("rogue_5", _, "rogue_5_band_4") => return None,
             ("rogue_5", _, "rogue_5_band_3") => {

@@ -147,7 +147,7 @@ fn apply_vehicle_and_shop(p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, p
             battle::settle_shop_loot(p.player, b.outcome)?;
             battle::close_shop(p.state, &current, &b.zone.to_string(), b.node_index, r.victory)?;
         }
-        p.pushes.extend(scrap::on_battle(&mut current, perfect)?);
+        p.pushes.extend(scrap::on_battle(p.pkg, &mut current, perfect)?);
         scrap::save(p.state, &current)?;
         if let Some(leave) = mercenary::retire(p.state, b.snapshot)? { p.pushes.push(leave); }
         if r.verdict.special == Encounter::PerfectDuel && r.victory {

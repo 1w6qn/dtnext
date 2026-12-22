@@ -81,7 +81,7 @@ pub(in crate::rlv2) fn after_action(
         return Ok(false);
     }
     super::super::portal::complete_domain_node(state, current, player)?;
-    let cache = super::super::rogue_6_relics::triggers::finish_cache(state, current, player)?;
+    let cache = super::super::rogue_6_relics::triggers::finish_cache(state, pkg, current, player, now, pushes)?;
     let revealed = super::super::portal::reveal_walkable_from_cursor(state, current, &player["cursor"]);
     let map_changed = cache || !revealed.is_empty();
     if !revealed.is_empty() {
@@ -275,40 +275,73 @@ fn route(pkg: &Package, current: &Value) -> Rogue6Route {
     }
 }
 
+#[derive(Default)]
+struct WeatherRequest {
+    forced_type: Option<String>,
+    guaranteed: bool,
+    token: Option<(&'static str, i64)>,
+}
+
+impl WeatherRequest {
+    fn roll(&self) -> PractopiaRoll<'_> {
+        if let Some(kind) = self.forced_type.as_deref() {
+            PractopiaRoll::ForcedType(kind)
+        } else if self.guaranteed {
+            PractopiaRoll::Guaranteed
+        } else {
+            PractopiaRoll::Natural
+        }
+    }
+
+    fn commit(&self, state: &mut PlayerState) -> RuleResult {
+        if let Some((id, used)) = self.token {
+            crate::ext::ext_set_i64(state, &["rlv2", "run", "weatherUsed", id], used.saturating_add(1))?;
+        }
+        Ok(())
+    }
+}
+
+fn authored_weather(pkg: &Package, id: &str) -> Option<WeatherRequest> {
+    let effects = relic_buffs(pkg, THEME, id)?;
+    effects.iter().find_map(|buff| match buff.key.as_str() {
+        "zone_into_force_weather" if buff.num("limit") == Some(1.0) => {
+            let forced_type = buff.text("id").filter(|kind| !kind.is_empty())?;
+            Some(WeatherRequest { forced_type: Some(forced_type), ..WeatherRequest::default() })
+        }
+        "weather_prob_up_once" if buff.num("prob") == Some(1.0) => {
+            Some(WeatherRequest { guaranteed: true, ..WeatherRequest::default() })
+        }
+        _ => None,
+    })
+}
+
 fn weather_roll(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
-    from_hunt: bool,
-) -> RuleResult<PractopiaRoll<'static>> {
-    for (id, effect) in [
-        (
-            "rogue_6_next_weather_1",
-            PractopiaRoll::ForcedType("rogue_6_weather_8"),
-        ),
-        (
-            "rogue_6_next_weather_2",
-            PractopiaRoll::ForcedType("rogue_6_weather_10"),
-        ),
-        ("rogue_6_bad_weather_force", PractopiaRoll::Guaranteed),
-    ] {
+    state: &mut PlayerState, pkg: &Package, current: &Value, from_hunt: bool,
+) -> WeatherRequest {
+    for id in ["rogue_6_next_weather_1", "rogue_6_next_weather_2", "rogue_6_bad_weather_force"] {
         let path = ["rlv2", "run", "weatherUsed", id];
         let supplied = current.pointer("/inventory/consumable")
             .and_then(|items| items[id].as_i64()).unwrap_or(0);
         let used = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
         if used < supplied.max(i64::from(has_relic(current, id))) {
-            crate::ext::ext_set_i64(state, &path, used + 1)?;
-            return Ok(effect);
+            if let Some(mut request) = authored_weather(pkg, id) {
+                request.token = Some((id, used));
+                return request;
+            }
         }
     }
-    if from_hunt && crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
-        .bands_at("afterBattle",false).any(|buff| buff.key == "battle_extra_reward"
-            && buff.num("is_zone_end_battle") == Some(1.)
-            && buff.num("count").is_some_and(|n| n > 0.)
-            && buff.text("id").as_deref() == Some("rogue_6_bad_weather_force")) {
-        return Ok(PractopiaRoll::Guaranteed);
+    if from_hunt {
+        for mark in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
+            .bands_at("afterBattle", false).filter(|buff| buff.key == "battle_extra_reward"
+                && buff.num("is_zone_end_battle") == Some(1.)
+                && buff.num("count").is_some_and(|n| n > 0.))
+        {
+            if let Some(request) = mark.text("id").and_then(|id| authored_weather(pkg, &id)) {
+                return request;
+            }
+        }
     }
-    Ok(PractopiaRoll::Natural)
+    WeatherRequest::default()
 }
 
 pub(in crate::rlv2) fn discover_domain(state: &mut PlayerState, section: &str, id: &str) -> RuleResult {
@@ -368,6 +401,9 @@ pub(in crate::rlv2) fn enter_floor(
     }
     let zone = floor + 999;
     let key = zone.to_string();
+    let zone_id = if recalled && floor == 4 { "zone_4_1".to_owned() }
+        else if floor == 6 && route == Rogue6Route::Replicate { "zone_7".to_owned() }
+        else { format!("zone_{floor}") };
     if recalled {
         invalidate_floor(state, current, &layout.map, &key)?;
     }
@@ -380,29 +416,33 @@ pub(in crate::rlv2) fn enter_floor(
     if let Some(id) = layout.island_story.as_deref() {
         crate::ext::ext_set(state, &["rlv2", "portal", "pinnedScenes", &key, id], json!(FateScene::RedButton.id()))?;
     }
-    story::prepare_clues(state, pkg, current, nodes, floor, map_seed, pushes);
+    story::prepare_clues(state, pkg, &detail, current, nodes, &zone_id, map_seed, pushes);
     if let Some((x, y)) = layout.fate_box {
         if let Some(fate) = effects::assign_fifth_floor_fate(nodes, &(100 * x + y).to_string(), layout.island_story.as_deref()) {
-            if let Some((node, buoy)) = fate.marker(
+            if let Some((node, buoy)) = fate.marked_box(
                 has_relic(current, effects::SANDBOX_ALPHA)
                     && has_relic(current, effects::SANDBOX_BETA),
                 false,
-            ) {
+            ).zip(story::fate_marker(&detail, &zone_id)) {
                 attach(&mut nodes[node], buoy);
                 pushes.push(push::buoy_appeared(buoy));
             }
             crate::ext::ext_set(state, effects::FATE_PRIVATE_PATH, json!(fate))?;
         }
     }
-    let roll = weather_roll(state, pkg, current, from_hunt)?;
+    let request = weather_roll(state, pkg, current, from_hunt);
     let weather = effects::generate_practopia(
         pkg,
         nodes,
         floor,
         difficulty.weather_grade(),
         seed(now, THEME, &format!("weather|{map_seed}")),
-        roll,
-    ).unwrap_or_default();
+        request.roll(),
+    );
+    if weather.is_some() {
+        request.commit(state)?;
+    }
+    let weather = weather.unwrap_or_default();
     let previous = current.pointer("/module/weather")
         .and_then(|value| Weather::deserialize(value).ok()).unwrap_or_default();
     for id in previous.covered_nodes().filter(|id| weather.main_at(id).is_none()) {
@@ -435,9 +475,6 @@ pub(in crate::rlv2) fn enter_floor(
             }
         }
     }
-    let zone_id = if recalled && floor == 4 { "zone_4_1".to_owned() }
-        else if floor == 6 && route == Rogue6Route::Replicate { "zone_7".to_owned() }
-        else { format!("zone_{floor}") };
     super::super::rogue_6_relics::triggers::prepare_nodes(pkg, current, &zone_id, nodes, map_seed, pushes);
     if recalled {
         for branch in ["relicCache", "relicShopNodes"] {
@@ -588,11 +625,15 @@ pub(in crate::rlv2) fn fifth_floor_scene(
 
 pub(in crate::rlv2) fn mark_fate(
     state: &mut PlayerState,
+    detail: &Record<'_>,
     current: &mut Value,
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
     let fate = some_or!(fate(state)?, return Ok(false));
-    let (id, buoy) = some_or!(fate.marker(false, true), return Ok(false));
+    let id = some_or!(fate.marked_box(false, true), return Ok(false));
+    let buoy = current["map"]["zones"]["1004"]["id"].as_str()
+        .and_then(|zone| story::fate_marker(detail, zone))
+        .or_bad_request("原包缺少命运所指的真箱标记")?;
     let node = current.pointer_mut(&format!("/map/zones/1004/nodes/{id}")).or_internal("目标命运节点缺失")?;
     if node["attach"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag.as_str() == Some(buoy))) {
         return Ok(false);

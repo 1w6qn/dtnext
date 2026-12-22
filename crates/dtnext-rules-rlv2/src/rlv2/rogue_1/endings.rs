@@ -1,6 +1,8 @@
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
+mod archive;
+
 const THEME: &str = "rogue_1";
 const DOLL: &str = "rogue_1_relic_m16";
 const SCISSORS: &str = "rogue_1_relic_m17";
@@ -187,6 +189,7 @@ pub(crate) fn settle(
     brief: &Value,
     record: &Value,
     success: bool,
+    now: i64,
 ) -> RuleResult {
     let mode = brief["mode"].str_or_empty();
     if !matches!(mode, "NORMAL" | "EASY" | "HARD") {
@@ -235,6 +238,7 @@ pub(crate) fn settle(
             outer["collect"]["relic"][id] = json!({"state":1,"progress":[]});
         }
     }
+    archive::record(state, pkg, &detail, current, outer, brief, success, now)?;
     unlock_bands(state, current, outer, brief, record, success)
 }
 

@@ -5,6 +5,7 @@ use super::map::stage_pool;
 use super::runtime::{RunTxn, pending::PendingQueue};
 
 mod chests;
+pub(super) mod layers;
 pub(super) use chests::{chest_traps, roll_chests, validate_catalog};
 
 pub(super) fn chest_count(boxes: &Value) -> i64 {

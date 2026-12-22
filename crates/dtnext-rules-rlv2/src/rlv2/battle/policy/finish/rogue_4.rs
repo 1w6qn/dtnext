@@ -52,7 +52,8 @@ impl FinishRules for Rogue4 {
     }
     fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
         let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-        let mut bonuses = vec![mechanics::battle_exp_bonus(p.state, p.pkg, &current, p.battle.kind)];
+        let inspiration_node = if p.battle.outcome.played_out() { p.battle.kind } else { 0 };
+        let mut bonuses = vec![mechanics::battle_exp_bonus(p.state, p.pkg, &current, inspiration_node)];
         bonuses.extend(relics::battle_exp_bonus(p.pkg, &current));
         Ok(Experience { base: Some(mechanics::battle_exp(p.battle.stage)), bonuses })
     }
@@ -91,6 +92,17 @@ impl FinishRules for Rogue4 {
             p.player["innerMission"] = challenge::tasks(p.state, p.pkg, &current, cleared)?;
         }
         Ok(true)
+    }
+    fn before_player_save(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution) -> RuleResult {
+        if p.battle.outcome.played_out() {
+            let path = ["rlv2", "current", "module", "fragment", "currInspiration"];
+            if p.state.get(&path).as_ref().and_then(|row| row.field_str("id"))
+                .is_some_and(|id| relics::applicable_inspiration(p.pkg, id, p.battle.kind).is_some())
+            {
+                p.state.set_value(&path, Value::Null)?;
+            }
+        }
+        Ok(())
     }
     fn after_reward_commit(&self, state: &mut PlayerState, pkg: &Package) -> RuleResult { challenge::update(state, pkg) }
 }

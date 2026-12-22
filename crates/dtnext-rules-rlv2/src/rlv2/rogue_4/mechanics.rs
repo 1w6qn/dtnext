@@ -287,7 +287,9 @@ fn tinman_carry_bonus(phase: i64, potential_rank: i64) -> i64 {
     }
 }
 
-pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) {
+pub(in crate::rlv2) fn update_troop_weights(state: &mut PlayerState, pkg: &Package, current: &mut Value) {
+    let learned = crate::ext::ext_get(state, DEVELOPMENTS);
+    let carry_raises = crate::rlv2::development::effects::carry_raises(pkg, learned.as_ref(), &current["game"]);
     let weight_buffs: Vec<_> = buffs(pkg, current)
         .filter(|buff| buff.key == "char_weight_rarity")
         .collect();
@@ -316,7 +318,7 @@ pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) 
                 .filter_map(|buff| buff.entries.get(1).and_then(|entry| entry.1))
                 .map(|amount| amount as i64)
                 .sum::<i64>();
-            weights.insert(index.clone(), json!(weight));
+            weights.insert(index.clone(), json!(weight.saturating_add(carry_raises[tier])));
         }
     }
     let fragment = &mut current["module"]["fragment"];
@@ -370,7 +372,7 @@ pub fn set_troop_carry(
 ) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     check_pack_access(&current)?;
-    update_troop_weights(pkg, &mut current);
+    update_troop_weights(state, pkg, &mut current);
     let slots = table(pkg)
         .and_then(|table| table.table("ModuleConsts"))
         .and_then(|row| row.i64("CharWeightSlot"))
@@ -409,7 +411,7 @@ pub fn set_troop_carry(
 
 pub(in crate::rlv2) fn refresh_troop(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     if let Ok(mut current) = current(state) {
-        update_troop_weights(pkg, &mut current);
+        update_troop_weights(state, pkg, &mut current);
         state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
     }
     Ok(())
@@ -508,7 +510,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         super::super::settle::mark_traded_relic(state, pkg, &current, &id)?;
         current["player"] = player;
         refresh_fragment_weights(pkg, &mut current);
-        update_troop_weights(pkg, &mut current);
+        update_troop_weights(state, pkg, &mut current);
         super::super::rogue_4_refresh::refresh_projection(state, pkg, &mut current);
         pending_event("SCENE", seq, json!({"scene":{
             "id":scene,"choices":{(&option):1},
@@ -874,7 +876,7 @@ pub(in crate::rlv2) fn finish_narrator(
         .as_array_mut().filter(|pending| !pending.is_empty()).or_bad_request("没有待确认的讲述者")?
         .remove(0);
     current["troop"]["chars"]["1"] = character;
-    update_troop_weights(pkg, &mut current);
+    update_troop_weights(state, pkg, &mut current);
     write_current(state, current)?;
     crate::ext::ext_remove(state, &path)?;
     Ok(())
@@ -951,7 +953,6 @@ pub(in crate::rlv2) fn on_node(
 }
 
 pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_level: i64, new_level: i64) {
-    current["module"]["fragment"]["currInspiration"] = Value::Null;
     if let Some(levels) = table(pkg).and_then(|module| module.list("FragmentLevelData")) {
         for row in levels.records() {
             if row

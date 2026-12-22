@@ -517,7 +517,13 @@ fn recruit_char_inner(
         }
         None
     };
-    if let Some(prepare)=rules.prepare_direct.filter(|_|!upgrade) {prepare(state,pkg,&current,&mut result)?;}
+    let direct_from_ticket = result["type"].as_str() == Some("UPGRADE_BONUS")
+        && ticket["id"].as_str().is_some_and(|id| {
+            activation::native_ticket_direct_upgrade(&detail, current["game"]["theme"].str_or_empty(), id)
+        });
+    if let Some(prepare) = rules.prepare_direct.filter(|_| !upgrade && !direct_from_ticket) {
+        prepare(state, pkg, &current, &mut result)?;
+    }
     project_capped_skills(pkg, &mut result);
     result["instId"] = json!(option_id);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =

@@ -2,7 +2,6 @@ use dtnext_rules_core::some_or;
 use super::*;
 
 const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];
-const CACHE: &str = "rogue_6_bubble_07";
 const HYDRA: &str = "rogue_6_start_4";
 const HYDRA_LAYERS: &[&str] = &["rlv2", "run", "hydraLayers"];
 
@@ -93,6 +92,26 @@ pub(in crate::rlv2) fn floor_entry_runes(state: &mut PlayerState, pkg: &Package)
         .collect()
 }
 
+fn treasure_marker(detail: &Record<'_>, marker: &str) -> bool {
+    dtnext_data::record::strings(detail.table("GameConst").and_then(|row| row.list("TreasureBuffs")))
+        .any(|id| id == marker)
+}
+
+fn treasure_reward(pkg: &Package, marker: &str) -> Option<(String, i64)> {
+    let buffs = relic_buffs(pkg, THEME, marker)?;
+    let mut rows = buffs.iter().filter(|row| row.key == "immediate_reward");
+    let row = rows.next()?;
+    let id = row.text("id").filter(|id| !id.is_empty())?;
+    let count = row.num("count").filter(|n| {
+        n.is_finite() && n.fract() == 0.0 && *n > 0.0 && *n <= f64::from(i32::MAX)
+    })? as i64;
+    rows.next().is_none().then_some((id, count))
+}
+
+fn exact_scrap(pkg: &Package, detail: &Record<'_>, reward: &str) -> bool {
+    detail.dict_record("Items", reward).is_some() && scrap::kind(pkg, reward).is_some()
+}
+
 pub(in crate::rlv2) fn prepare_nodes(
     pkg: &Package,
     current: &Value,
@@ -112,8 +131,14 @@ pub(in crate::rlv2) fn prepare_nodes(
             }
         }
     }
+    let Some(detail) = pkg.rogue_detail(THEME) else { return };
     for effect in buffs(pkg, current, "zone_into_node_attach_buff") {
-        if effect.text("id").as_deref() != Some(CACHE) {
+        let Some(marker) = effect.text("id").filter(|marker| treasure_marker(&detail, marker)) else {
+            continue;
+        };
+        // A named pool is not a member table. Do not place a reward node
+        // unless this package gives an item we can actually award.
+        if !treasure_reward(pkg, &marker).is_some_and(|(id, _)| exact_scrap(pkg, &detail, &id)) {
             continue;
         }
         let types = some_or!(effect.text("node"), continue);
@@ -130,8 +155,8 @@ pub(in crate::rlv2) fn prepare_nodes(
             })
             .collect();
         if let Some(node) = pick_n(seed, &candidates, 1).pop() {
-            super::super::super::rogue_6_mechanics::attach(&mut nodes[&node], CACHE);
-            pushes.push(push::buoy_appeared(CACHE));
+            super::super::super::rogue_6_mechanics::attach(&mut nodes[&node], &marker);
+            pushes.push(push::buoy_appeared(&marker));
         }
     }
 }
@@ -275,24 +300,44 @@ pub(in crate::rlv2) fn shop_visit(
 }
 
 pub(in crate::rlv2) fn finish_cache(
-    state: &mut PlayerState, current: &Value, player: &Value,
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, now: i64,
+    pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
+    let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(false) };
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let position = &player["cursor"]["position"];
     let (x, y) = some_or!(position["x"].as_i64().zip(position["y"].as_i64()), return Ok(false));
-    let id = (x * 100 + y).to_string();
-    let path = ["rlv2", "run", "relicCache", &zone, &id];
-    if crate::ext::ext_get_i64(state, &path).is_some() {
+    let id = some_or!(x.checked_mul(100).and_then(|x| x.checked_add(y)), return Ok(false)).to_string();
+    let claimed = ["rlv2", "run", "relicCache", &zone, &id];
+    if crate::ext::ext_get_i64(state, &claimed).is_some() {
         return Ok(false);
     }
     let map_node = &current["map"]["zones"][&zone]["nodes"][&id];
-    if map_node["fts"].is_null()
-        || !map_node["attach"].array_items()
-            .any(|tag| tag.as_str() == Some(CACHE))
-    {
+    let Some(visit) = map_node["fts"].as_i64().filter(|n| *n > 0) else { return Ok(false) };
+    let Some(marker) = map_node["attach"].array_items().filter_map(Value::as_str)
+        .find(|marker| treasure_marker(&detail, marker)).map(str::to_owned)
+    else {
         return Ok(false);
+    };
+    let deferred = ["rlv2", "run", "deferredRelicCache", &zone, &id];
+    let reward = treasure_reward(pkg, &marker);
+    let Some((item, count)) = reward.as_ref().filter(|(id, _)| exact_scrap(pkg, &detail, id)) else {
+        // Old maps may already contain an unresolved marker. Keep it and its
+        // entitlement, but never block walking, action completion or floor exit.
+        if crate::ext::ext_get(state, &deferred).is_none() {
+            crate::ext::ext_set(state, &deferred, json!({
+                "marker":marker,"firstVisited":visit,
+                "reward":reward.map(|(id, count)| json!({"id":id,"count":count})),
+            }))?;
+        }
+        return Ok(false);
+    };
+    for _ in 0..*count {
+        pushes.extend(scrap::gain(state, pkg, current, item, now)?);
     }
-    Err(super::super::reward_pools::missing("pool_scrap_7"))
+    crate::ext::ext_set_i64(state, &claimed, 1)?;
+    crate::ext::ext_remove(state, &deferred)?;
+    Ok(true)
 }
 
 fn layer_reward(

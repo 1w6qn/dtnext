@@ -19,6 +19,21 @@ impl FinishRules for Rogue1 {
         run_counter_add(p.state, &["enemyEscapes"], p.battle.outcome.leaked_enemies);
         Ok(())
     }
+    fn after_verdict(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, _perfect: bool) -> RuleResult {
+        let b = p.battle;
+        if r.victory && b.outcome.played_out()
+            && p.pkg.enum_name("enum__Torappu_RoguelikeEventType", b.kind) == Some("BATTLE_ELITE")
+        {
+            if let Some(mut current) = p.state.get(&["rlv2", "current"]) {
+                if crate::rlv2::battle::layers::advance(p.pkg, &mut current, b.theme, "layer_zone_in_up_elite_down", |_, buff| {
+                    buff.num("down_layer").map(|n| -(n as i64))
+                }) {
+                    p.state.save_part("inventory", &current["inventory"])?;
+                }
+            }
+        }
+        Ok(())
+    }
     fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, perfect: bool) -> RuleResult<Experience> {
         let b = p.battle;
         let mut bonuses = Vec::new();

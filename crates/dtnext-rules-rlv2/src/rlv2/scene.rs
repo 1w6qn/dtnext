@@ -60,6 +60,9 @@ pub(super) fn scene_choice_available_with_pkg(
 ) -> bool {
     let theme = current["game"]["theme"].as_str().unwrap_or_default();
     let rules = selection::for_theme(theme);
+    if let Some(allowed) = pkg.and_then(|pkg| portal::grid_quest_choice_available(pkg, current, player, &choice.id)) {
+        return allowed;
+    }
     if let Some(allowed) = pkg.and_then(|pkg| routes::vision_choice_allows(pkg, theme, current, &choice.id)) {
         return allowed
             && rules.existing_condition(current, player, detail, choice).unwrap_or(true)
@@ -117,6 +120,13 @@ pub(super) fn available_hope(player: &Value) -> i64 {
     super::economy::available_hope(player)
 }
 
+pub(super) fn described_collapse_increase(description: &str) -> Option<i64> {
+    // In the native copy this is an effect, not a balance requirement.
+    let amount = description.split_once("提升<@ro3.lose>")?.1
+        .split_once("</>坍缩值")?.0.parse().ok()?;
+    (amount > 0).then_some(amount)
+}
+
 pub(super) fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -> bool {
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("lose>") {
@@ -135,6 +145,13 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
             if amount.is_none() || amount != current["module"]["vision"]["value"].as_i64() {
                 return false;
             }
+            offset = context_end;
+            continue;
+        }
+        if current["game"]["theme"] == "rogue_3" && context == "坍缩值"
+            && description[..start].ends_with("提升<@ro3.lose>")
+            && amount.is_some_and(|value| value > 0)
+        {
             offset = context_end;
             continue;
         }

@@ -10,7 +10,7 @@ pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
 
 impl SettlementHooks for Rogue1 {
     fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
-        endings::settle(p.state, p.pkg, p.current, p.outer, p.brief, p.record, p.success)?;
+        endings::settle(p.state, p.pkg, p.current, p.outer, p.brief, p.record, p.success, p.now)?;
         opening::sync_modes(p.pkg, p.outer, p.now);
         Ok(())
     }

@@ -80,6 +80,7 @@ pub use grid::{
     repair_duel_node, reveal_walkable_from_cursor,
 };
 pub(super) use grid::{
+    grid_quest_choice, grid_quest_choice_available,
     complete_domain_node, enter as enter_grid, finish_duel_node, initialize_zone_dynamics,
     is_portal as in_grid_portal, is_wandering_resident, leave_if_exhausted as grid_leave_if_exhausted,
     portal_family_available, require_new_portal_layout, resolve_scene_node, resolve_target as grid_entry_target,

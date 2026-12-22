@@ -2,13 +2,29 @@ use dtnext_rules_core::prelude::*;
 use super::*;
 
 mod authored;
-pub(in crate::rlv2) use authored::{dungeon_entered, note_item_gain, note_item_use, record_chaos_change, transit_completed};
+mod objective;
+pub(in crate::rlv2) use objective::month_objective;
+pub(in crate::rlv2) use authored::{dungeon_entered, entered_first_zone, note_item_gain, note_item_use, record_chaos_change, transit_completed};
 
 const THEME: &str = "rogue_6";
 const ROGUE_4: &str = "rogue_4";
 
 fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
     pkg.rogue_detail(theme)
+}
+
+/// Month objectives and collection unlocks have independent per-mode flags.
+pub(in crate::rlv2) fn mode_tracks_objectives(pkg: &Package, game: &Value) -> bool {
+    let (Some(theme), Some(mode), Some(grade)) = (
+        game["theme"].as_str(), game["mode"].as_str(), game["modeGrade"].as_i64(),
+    ) else { return false; };
+    let Some(mode) = super::runtime::profile::Mode::parse(mode) else { return false; };
+    let native_mode = super::mode_id(mode.id());
+    pkg.rogue_detail(theme).is_some_and(|detail| detail.records("Difficulties").any(|row| {
+        row.i64("ModeDifficulty") == Some(native_mode)
+            && row.i64_or_zero("Grade") == grade
+            && row.bool("DoMonthTask") == Some(true)
+    }))
 }
 
 fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
@@ -341,35 +357,13 @@ pub(in crate::rlv2) fn build_character(
     super::starting_character::build(pkg, theme, member, 1, "MONTHLY", true)
 }
 
-fn practitioner_task<'a>(char_id: &'a str, tmpl_id: Option<&'a str>) -> (&'static str, &'a str) {
-    // MonthSquad 只提供任务文案；技能型委托绑定技能 ID，不能按任意技能触发判定。
-    match char_id {
-        "char_4234_pedro" => ("skillTriggers", "skchr_pedro_2"),
-        "char_4229_aphris" => ("skillTriggers", "skchr_aphris_3"),
-        "char_4105_almond" => ("skillTriggers", "skchr_almond_2"),
-        "char_4121_zuole" => ("skillTriggers", "skchr_zuole_3"),
-        "char_2023_ling" => ("summonDeployments", "char_2023_ling"),
-        "char_2024_chyue" => ("skillTriggers", "skchr_chyue_3"),
-        "char_2026_yu" => ("skillTriggers", "skchr_yu_3"),
-        "char_4134_cetsyr" => ("skillTriggers", "skchr_cetsyr_2"),
-        "char_4078_bdhkgt" => ("skillTriggers", "skchr_bdhkgt_2"),
-        "char_4133_logos" => ("skillTriggers", "skchr_logos_3"),
-        _ => ("charDeployments", tmpl_id.unwrap_or(char_id)),
-    }
-}
-
 pub(super) fn practitioner_progress(
-    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, row: &Record<'_>,
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>,
     start: i64, theme: &str, id: &str, outer: &mut Value,
 ) -> Option<(i64, i64)> {
-    let char_id = monthly_character(pkg, detail, theme, id, start)?;
-    let tmpl_id = row.list("TeamChars").and_then(|chars| chars.table(0)).and_then(|character| character.str("TeamTmplId"));
-    let (kind, target_id) = practitioner_task(char_id, tmpl_id);
-    let target = if matches!(char_id, "char_2023_ling" | "char_2024_chyue") { 20 } else { 10 };
-    let mut delta = crate::ext::ext_get_i64(state, &["rlv2", "run", kind, target_id]).unwrap_or(0);
-    if theme == ROGUE_4 && kind == "charDeployments" && tmpl_id.is_some() {
-        delta = delta.max(crate::ext::ext_get_i64(state, &["rlv2", "run", kind, char_id]).unwrap_or(0));
-    }
+    let task = month_objective(pkg, detail, theme, id, start)?;
+    let target = task.goal;
+    let delta = task.run_progress(state);
     if !outer["monthTeam"].is_object() {
         outer["monthTeam"] = json!({"reward":{},"mission":{}});
     }

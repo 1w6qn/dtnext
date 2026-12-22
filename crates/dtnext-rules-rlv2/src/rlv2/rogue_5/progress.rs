@@ -133,25 +133,6 @@ pub(in crate::rlv2) fn monthly_tickets(
     }).collect()
 }
 
-pub(in crate::rlv2) fn record_month_floor(
-    state: &mut PlayerState, pkg: &Package, current: &Value, floor: i64,
-) -> RuleResult {
-    if current["game"]["mode"].as_str() != Some("MONTH_TEAM") {
-        return Ok(());
-    }
-    let id = current["game"]["predefined"].str_or_empty();
-    let Some(chat) = pkg.rogue_detail(THEME)
-        .and_then(|detail| detail.dict_record("MonthSquad", id))
-        .and_then(|row| row.str("ChatId"))
-    else { return Ok(()) };
-    let segments = [1, 3, 5].into_iter().filter(|&threshold| floor >= threshold).count() as i64;
-    let path = ["rlv2", "outer", THEME, "collect", "chat", chat];
-    if state.get_i64_or_zero(&path) < segments {
-        state.set_value(&path, json!(segments))?;
-    }
-    Ok(())
-}
-
 fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
     dtnext_data::record::key_values(challenge.list("ChallengeTasks"))
 }
@@ -239,14 +220,19 @@ pub(crate) fn settle_normal(
         common::record_band(outer, &root, ending, grade, grade);
     }
     common::record_history(outer, &detail, THEME, brief, success, now);
-    for kind in ["copper", "relic"] {
+    let wrath_archive = detail.table("ArchiveComp").and_then(|archive| archive.table("Wrath"));
+    for kind in ["copper", "relic", "wrath"] {
         if let Some(Value::Object(entries)) =
             crate::ext::ext_get(state, &["rlv2", "run", "archive", kind])
         {
             for (id, attained) in entries {
-                if attained.as_i64().is_some_and(|count| count > 0) {
-                    outer["collect"][kind][id] = json!({"state":2,"progress":null});
+                if attained.as_i64().is_none_or(|count| count <= 0) { continue; }
+                if kind == "wrath" {
+                    let Some(row) = wrath_archive.as_ref().and_then(|archive| archive.dict_record("Wraths", &id))
+                        .filter(|row| row.str("WrathId") == Some(id.as_str())) else { continue; };
+                    if !common::enrollment_open(&detail, row.str("EnrollId"), now) { continue; }
                 }
+                outer["collect"][kind][id] = json!({"state":2,"progress":null});
             }
         }
     }
@@ -286,6 +272,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     }
     let before = outer.clone();
     sync_modes(&mut outer, &detail, now);
+    super::super::growth_bands::for_package(pkg).sync_outer(THEME, &detail, &mut outer, now);
     if outer != before {
         state.set_value(OUTER, outer)?;
     }

@@ -86,10 +86,12 @@ impl ClaimRules for Rogue2 {
         let tracked_before = commission::resource(p.player, p.current);
         let action = if item["id"].as_str() != Some("rogue_2_treasure") { ClaimAction::Grant }
             else {
-                let (action, quote) = match p.sub {
-                    0 => (ClaimAction::Grant, Some(locked_chest_quote(p.detail, p.theme)?)),
-                    1 => (ClaimAction::Roll, Some(ResourceQuote::single(SpendKind::Reroll, 1)?)),
-                    _ => (ClaimAction::Decline, None),
+                let (action, quote) = match combat::treasure_action(p.detail, p.sub)? {
+                    combat::TreasureAction::Key =>
+                        (ClaimAction::Grant, Some(locked_chest_quote(p.detail, p.theme)?)),
+                    combat::TreasureAction::Dice { cost, .. } =>
+                        (ClaimAction::Roll, Some(ResourceQuote::single(SpendKind::Reroll, cost)?)),
+                    combat::TreasureAction::Break => (ClaimAction::Decline, None),
                 };
                 if let Some(quote) = quote {
                     item["_actual_id"].as_str().filter(|id| !id.is_empty()).or_bad_request("当前漂流秘匣没有已生成的奖励")?;
@@ -104,11 +106,14 @@ impl ClaimRules for Rogue2 {
     }
     fn granted(&self, p: &mut ClaimPhase<'_, '_>, item: &Value, plan: ClaimPlan) -> RuleResult {
         if plan.action == ClaimAction::Roll {
-            if p.current["game"]["mode"] == "NORMAL" {
-                crate::rlv2::monthly::note_item_use(p.state, "DICE_POINT", 1);
+            let combat::TreasureAction::Dice { cost, .. } = combat::treasure_action(p.detail, p.sub)? else {
+                return Err(RuleError::bad_request("漂流秘匣未选择掷骰"));
+            };
+            if crate::rlv2::monthly::mode_tracks_objectives(p.pkg, &p.current["game"]) {
+                crate::rlv2::monthly::note_item_use(p.state, "DICE_POINT", cost);
             }
-            modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", 1);
-            combat::on_spend_dice(p.pkg, p.current, 1);
+            modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", cost);
+            combat::on_spend_dice(p.pkg, p.current, cost);
             let seq = next_event_index(p.state)?;
             let content = dice_event_content(p.pkg, p.theme, p.now, seq, p.current, p.detail,
                 "rogue_2_dicegroup_9", false, 0, Vec::new(), p.pool);

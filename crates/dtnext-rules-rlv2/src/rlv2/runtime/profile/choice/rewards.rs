@@ -56,6 +56,34 @@ pub(in crate::rlv2) fn project_item(pkg: &Package, theme: &str, current: &Value,
     }
 }
 
+/// These compound choices describe one recruitment in addition to the resource
+/// in DisplayData. The original ticket catalogue confirms the exact subtype.
+pub(in crate::rlv2) fn authored_compound_recruit(
+    detail: &Record<'_>, row: &crate::rlv2::scene::ChoiceRow,
+) -> RuleResult<Option<&'static str>> {
+    let (phrase, ticket, usage) = match row.id.as_str() {
+        "choice_ro3_rec2_3" | "choice_ro3_month7_3" =>
+            ("招募任意一名干员", "rogue_3_recruit_ticket_all", "招募一个任意干员"),
+        "choice_ro3_month7_4" =>
+            ("部分干员直接就是已进阶的状态", "rogue_3_recruit_ticket_all_discount", "部分干员招募时直接就是已进阶的状态"),
+        "choice_ro6_hire1_1" =>
+            ("招募1名直升的5星及以下先锋或近卫干员", "rogue_6_recruit_ticket_5star_double_1_vip", "5星及以下的先锋或近卫干员"),
+        "choice_ro6_hire1_4" =>
+            ("招募1名直升的5星及以下重装或辅助干员", "rogue_6_recruit_ticket_5star_double_2_vip", "5星及以下的重装或辅助干员"),
+        "choice_ro6_hire1_5" =>
+            ("招募1名直升的5星及以下医疗或狙击干员", "rogue_6_recruit_ticket_5star_double_3_vip", "5星及以下的医疗或狙击干员"),
+        "choice_ro6_hire1_6" =>
+            ("招募1名直升的5星及以下术师或特种干员", "rogue_6_recruit_ticket_5star_double_4_vip", "5星及以下的术师或特种干员"),
+        _ => return Ok(None),
+    };
+    RuleError::reject_if(!row.description.contains(phrase)
+        || detail.dict_record("RecruitTickets", ticket).is_none()
+        || !detail.dict_record("Items", ticket).and_then(|item| item.str("Usage"))
+            .is_some_and(|text| text.contains(usage)),
+        "原包无法确认这一选项的招募奖励")?;
+    Ok(Some(ticket))
+}
+
 pub(in crate::rlv2) use engine::rogue_2_events::encounter_relic;
 pub(in crate::rlv2) use engine::rogue_2_commission::reward_items as add_commission_rewards;
 pub(in crate::rlv2) use engine::rogue_1_battle::scene_rewards as theater_rewards;

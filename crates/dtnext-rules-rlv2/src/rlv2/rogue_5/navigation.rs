@@ -9,7 +9,8 @@ pub(super) const RULES: ExplorationRules = ExplorationRules {
         duel_is_battle: false, reroll: Some(|state, pkg, _, index, _| rogue_5_copper::reroll_node(state, pkg, index)),
         vertical, ..MovementRules::BASE
     },
-    node: NodeRules { enter, shop: shop_override, scene: scene_id, filter_scene, after_save, ..NodeRules::BASE },
+    node: NodeRules { enter, shop: shop_override, scene: scene_id, filter_scene, after_save,
+        save_changed_inventory: true, ..NodeRules::BASE },
     portal: PortalRules {
         blocked_return: "请先完成岁兽残识当前节点", after_special,
         branch: Some(BranchRules {
@@ -24,7 +25,6 @@ fn after_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
     let detail = f.pkg.rogue_detail("rogue_5").or_internal("界园内容包缺失")?;
     let mut current = common::require_current(f.state)?;
     run_counter_add(f.state, &["enteredZones", "zone_1"], 1);
-    rogue_5_progress::record_month_floor(f.state, f.pkg, &current, 1)?;
     let event = rogue_5_copper::enter_floor(f.state, f.pkg, &mut current, f.now, 1)?;
     let mut pending = PendingQueue::default();
     pending.extend([event]);
@@ -44,7 +44,6 @@ fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Opti
     rogue_5_mechanics::on_new_floor(f.state, f.pkg, f.current, f.player, next_zone, f.now)?;
     run_counter_add(f.state, &["passedZones"], 1);
     run_counter_add(f.state, &["enteredZones", &format!("zone_{next_zone}")], 1);
-    rogue_5_progress::record_month_floor(f.state, f.pkg, f.current, next_zone)?;
     Ok(())
 }
 fn continuation(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<FloorContinuation> {

@@ -369,6 +369,11 @@ pub fn unlock_buff(
             state.set_value(path, outer)?;
         }
     }
+    if super::growth_bands::uses_authored_bands(theme) {
+        if let Some(detail) = pkg.rogue_detail(theme) {
+            super::growth_bands::sync_theme(state, pkg, theme, &detail, now)?;
+        }
+    }
     if matches!(theme, THEME | "rogue_3") {
         let rules = super::growth_bands::for_package(pkg);
         for band in rules.owned(theme, Some(&unlocked)) {

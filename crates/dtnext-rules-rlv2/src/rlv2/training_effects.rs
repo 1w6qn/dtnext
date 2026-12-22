@@ -308,6 +308,21 @@ pub(super) fn apply_band(
     troop: &mut Value,
 ) -> RuleResult {
     let effects = View::new(theme).with_package(pkg).with_band(band).selected(Phase::Opening);
+    recruit_from_effects(state, pkg, theme, troop, effects)
+}
+
+/// Called by a committed relic grant, not by the band selector. The actual
+/// definition may be an ordinary RELIC rather than an opening BAND.
+pub(super) fn apply_granted_recruits(
+    state: &mut PlayerState, pkg: &Package, theme: &str, id: &str, troop: &mut Value,
+) -> RuleResult {
+    let effects = View::new(theme).with_package(pkg).definition(Phase::Opening, id);
+    recruit_from_effects(state, pkg, theme, troop, effects)
+}
+
+fn recruit_from_effects(
+    state: &mut PlayerState, pkg: &Package, theme: &str, troop: &mut Value, effects: super::buffs::ActiveEffects,
+) -> RuleResult {
     for effect in effects.opening() {
         let OpeningEffect::ImmediateRecruit { chars } = effect else { continue };
         for id in chars.split(',').filter(|id| !id.is_empty()) {

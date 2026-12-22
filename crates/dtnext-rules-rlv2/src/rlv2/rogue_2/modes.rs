@@ -152,7 +152,7 @@ pub(in crate::rlv2) fn opening_virtues(
     detail: &Record<'_>,
     current: &mut Value,
     now: i64,
-    pool: Option<&RunPoolConfig>,
+    _pool: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
     match investigation(current) {
         Some(6) => current["buff"]["squadBuff"] = json!(["rogue_2_virtue_12"]),
@@ -174,7 +174,7 @@ pub(in crate::rlv2) fn opening_virtues(
     }
     let mut pushes = Vec::new();
     let mut player = current["player"].take();
-    for reward in virtue_relics(state, pkg, detail, current, generosity, now, "initial", pool) {
+    for reward in virtue_relics(state, pkg, detail, generosity, "initial")? {
         // 官服 268/270：开局启示发出的 4 件计入进度，确认模式固定藏品时不再计数。
         progress(pkg, current, &mut player, "ITEM_GET", "RELIC", 1);
         pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, current, &reward)?);
@@ -187,34 +187,35 @@ pub(in crate::rlv2) fn virtue_relics(
     state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
-    current: &Value,
     virtue: &str,
-    now: i64,
     event: &str,
-    config: Option<&RunPoolConfig>,
-) -> Vec<Value> {
+) -> RuleResult<Vec<Value>> {
     let Some(buffs) = detail.dict_record("SquadBuffData", virtue).and_then(|row| row.list("Buffs"))
     else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let count = buffs.records()
-        .filter(|buff| buff.str("Key") == Some("immediate_reward"))
-        .count();
-    if count == 0 {
-        return Vec::new();
+    let mut rewards = Vec::new();
+    for (ordinal, buff) in buffs.records().enumerate() {
+        if buff.str("Key") != Some("immediate_reward") {
+            continue;
+        }
+        let field = |key: &str| buff.records("Blackboard").find(|row| row.str("Key") == Some(key));
+        let Some(id) = field("id").and_then(|row| row.nonempty_str("ValueStr")) else { continue };
+        let Some(count) = field("count").and_then(|row| row.f32("Value")).filter(|n| {
+            n.is_finite() && n.fract() == 0.0 && *n > 0.0 && f64::from(*n) <= f64::from(i32::MAX)
+        }) else { continue };
+        let count = count as i64;
+        if super::super::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("RELIC") {
+            rewards.push(json!({"id":id,"count":count}));
+        } else {
+            // Authored pool names and counts do not authorize a roll against
+            // the general collection. Keep the unresolved rows, not a grant.
+            let ordinal = ordinal.to_string();
+            crate::ext::ext_set(state, &["rlv2","run","deferredVirtueRewards",event,virtue,&ordinal],
+                json!({"id":id,"count":count}))?;
+        }
     }
-    let mut relics = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
-    relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
-    pick_pool_n(
-        seed(now, THEME, &format!("virtue-relics|{event}|{virtue}")),
-        &relics,
-        count,
-        config,
-        PoolKind::ItemRelic,
-    )
-    .into_iter()
-    .map(|id| json!({"id":id,"count":1}))
-    .collect()
+    Ok(rewards)
 }
 
 pub(in crate::rlv2) fn monthly_tickets(
@@ -338,30 +339,6 @@ pub(in crate::rlv2) fn finish_investigation(
     if actual >= required {
         progress(pkg, current, player, "ENDING_PROFESSION_PASS", ending, 1);
     }
-}
-
-pub(in crate::rlv2) fn record_month_floor(
-    state: &mut PlayerState,
-    current: &Value,
-    pkg: &Package,
-    floor: i64,
-) -> RuleResult {
-    if current["game"]["theme"].as_str() != Some(THEME)
-        || current["game"]["mode"].as_str() != Some(MONTH_TEAM)
-        || !(1..=7).contains(&floor)
-    {
-        return Ok(());
-    }
-    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(()));
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
-    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(()));
-    if let Some(chat) = row.nonempty_str("ChatId") {
-        let path = ["rlv2", "outer", THEME, "collect", "chat", chat];
-        if floor > state.get_i64(&path).unwrap_or(0) {
-            state.set_i64(&path, floor)?;
-        }
-    }
-    Ok(())
 }
 
 pub(in crate::rlv2) fn awards_samples(pkg: &Package, row: &Record<'_>, now: i64) -> bool {

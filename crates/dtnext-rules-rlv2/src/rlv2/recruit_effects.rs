@@ -247,7 +247,8 @@ pub(super) fn candidate_effects(
         if !relic_id.starts_with(theme) {
             continue;
         }
-        for buff in definitions.definition(Phase::Recruit, relic_id).into_buffs() {
+        let effective = super::content::effective_relic_id(pkg, current, relic_id);
+        for buff in definitions.definition(Phase::Recruit, effective).into_buffs() {
             let discount = hope_discount(&buff);
             if !target.accepts(&buff)
                 && !(discount && alternative_professions.iter().any(|form| {

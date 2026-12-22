@@ -136,6 +136,14 @@ fn game_settle_inner(
         state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
         normal: policy.normal(), success: success == 1, grade: mode_grade, now,
     })?;
+    if super::growth_bands::uses_authored_bands(&theme) {
+        if let Some(detail) = pkg.rogue_detail(&theme) {
+            let bands = super::growth_bands::for_package(pkg);
+            let ended = success == 1 && brief["ending"].as_str().is_some_and(|id| detail.dict_record("Endings", id).is_some());
+            bands.record_run(state, pkg, &theme, &detail, &current, &mut outer, ended, now);
+            bands.sync_outer(&theme, &detail, &mut outer, now);
+        }
+    }
     let bp_from = outer_get_i64(&outer, "bp", "point");
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
@@ -169,7 +177,7 @@ fn game_settle_inner(
     let mut final_points = bp_to;
     let mut mission_samples = 0;
     let cap = bp_cap.unwrap_or(i64::MAX);
-    if policy.tracks_monthly_objectives() {
+    if policy.tracks_monthly_objectives(pkg, &current["game"]) {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
         mission_samples = super::monthly::settle_missions(
             state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(bp_to).max(0),
@@ -798,7 +806,8 @@ pub fn build_summary(
     let cnt_battle_elite = run_counter(state, &["rlv2", "run", "battles", "elite"]);
     let cnt_battle_boss = run_counter(state, &["rlv2", "run", "battles", "boss"]);
     let cnt_kill_enemy = run_counter(state, &["rlv2", "run", "killEnemy"]);
-    let cnt_shop_buy = run_counter(state, &["rlv2", "run", "shopBuy"]);
+    let cnt_shop_buy = run_counter(state, &["rlv2", "run", "shopBuy"])
+        .max(crate::rlv2::ending_details::purchase_count(state)?);
     let cnt_upgrade_char = run_counter(state, &["rlv2", "run", "upgradeChar"]);
     let cnt_protect_box = run_counter(state, &["rlv2", "run", "protectBox"]);
 

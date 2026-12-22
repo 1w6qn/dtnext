@@ -13,7 +13,7 @@ impl SettlementHooks for Rogue2 {
     fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
         if p.success {
             let detail = p.pkg.rogue_detail("rogue_2").or_internal("水月与深蓝之树主题缺失")?;
-            story::record_clear(p.state, &detail, p.outer, p.brief, p.now)?;
+            story::record_clear(p.state, p.pkg, &detail, p.outer, p.brief, p.now)?;
         }
         Ok(())
     }

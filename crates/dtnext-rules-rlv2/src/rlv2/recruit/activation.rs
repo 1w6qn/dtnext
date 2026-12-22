@@ -17,6 +17,17 @@ fn candle_hope_discount(detail: &Record<'_>, current: &Value) -> i64 {
         .map_or(2, |(_, discount)| discount)
 }
 
+pub(super) fn native_ticket_direct_upgrade(detail: &Record<'_>, theme: &str, id: &str) -> bool {
+    if theme != "rogue_6" { return false; }
+    let Some(group) = id.strip_prefix("rogue_6_recruit_ticket_5star_double_")
+        .and_then(|suffix| suffix.strip_suffix("_candle").unwrap_or(suffix).strip_suffix("_vip"))
+    else { return false };
+    if !matches!(group, "1" | "2" | "3" | "4") { return false; }
+    detail.dict_record("RecruitTickets", id).is_some()
+        && detail.dict_record("Items", id).and_then(|item| item.str("Usage"))
+            .is_some_and(|usage| usage.ends_with("，所有干员招募时直接就是直升的状态"))
+}
+
 pub fn active_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -96,9 +107,9 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     let effects = band_recruit_effect(state, pkg, current);
     let mut owned = std::collections::BTreeMap::new();
 
-    let candle_discount = if !rules.allow_stash_assist && ticket["from"].as_str() == Some("stash")
-        && crate::rlv2::training::candle_buff_for_ticket(pkg, &theme, ticket_id).is_some()
-    {
+    // Native candle tickets also come directly from encounters. The special
+    // free candle-only action already returned above and does not quote hope.
+    let candle_discount = if crate::rlv2::training::candle_buff_for_ticket(pkg, &theme, ticket_id).is_some() {
         candle_hope_discount(&detail, current)
     } else {
         0
@@ -117,7 +128,9 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     } else {
         None
     };
-    let direct_temporary = temporary && ticket_id.strip_suffix("_candle").unwrap_or(ticket_id).ends_with("_up");
+    let ticket_direct = !upgrade_only && native_ticket_direct_upgrade(&detail, &theme, ticket_id);
+    let direct_temporary = ticket_direct
+        || (temporary && ticket_id.strip_suffix("_candle").unwrap_or(ticket_id).ends_with("_up"));
     let mut temporary_chars = Vec::new();
     if !upgrade_only {
         if let Some(rarity) = guaranteed {
@@ -328,10 +341,14 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
             let tactical_upgrade = source["evolvePhase"].as_i64() == Some(2)
                 && result["upgradeLimited"].as_bool() == Some(true)
                 && tactical_upgrades.contains(char_id);
-            if recruit_effects.direct_upgrade || tactical_upgrade {
+            let direct_from_ticket = ticket_direct && source["evolvePhase"].as_i64() == Some(2);
+            if recruit_effects.direct_upgrade || tactical_upgrade || direct_from_ticket {
                 project_direct_upgrade(&source, &mut result);
             }
-            if recruit_effects.limited_direct_upgrade && !tactical_upgrade {
+            if direct_from_ticket {
+                result["type"] = json!("UPGRADE_BONUS");
+            }
+            if recruit_effects.limited_direct_upgrade && !(tactical_upgrade || direct_from_ticket) {
                 limited_direct_options.push(index.to_string());
             }
             if rules.prepare_direct.is_some() {
@@ -383,8 +400,10 @@ pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
     let list: Vec<Value> = rows
         .into_iter()
         .map(|(_, mut value)| {
-            if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
-                effects.project_direct_recruit(pkg, source, &mut value);
+            if value["type"].as_str() != Some("UPGRADE_BONUS") {
+                if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
+                    effects.project_direct_recruit(pkg, source, &mut value);
+                }
             }
             mark_candle_ticket(&mut value, pkg, &theme, ticket_id);
             project_capped_skills(pkg, &mut value);

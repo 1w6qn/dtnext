@@ -157,6 +157,7 @@ pub(crate) mod development;
 mod dice;
 mod encounter;
 mod endbook;
+mod ending_details;
 pub use endbook::repair_ending_progress;
 mod template_access;
 pub use template_access::seed_template_mode_access;

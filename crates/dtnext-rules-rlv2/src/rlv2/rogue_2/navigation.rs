@@ -3,7 +3,7 @@ use crate::rlv2::{choice::dice_event_content, dice::{challenge_group, free_rerol
 
 pub(super) const RULES: ExplorationRules = ExplorationRules {
     first: FirstFloorRules {
-        prepare: prepare_first, on_cursor: first_progress, after_player: first_month, ..FirstFloorRules::BASE
+        prepare: prepare_first, on_cursor: first_progress, ..FirstFloorRules::BASE
     },
     later: NextFloorRules {
         prepare_columns, after_columns, continuation, count_passed_on_leaving: true, ..NextFloorRules::BASE
@@ -25,12 +25,6 @@ fn first_progress(f: &mut FirstFloor<'_, '_>) -> RuleResult {
     rogue_2_modes::progress(f.pkg, f.current, f.player, "ZONE_ENTER", "", 1);
     Ok(())
 }
-fn first_month(f: &mut FirstFloor<'_, '_>) -> RuleResult {
-    if matches!(f.current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM")) {
-        rogue_2_modes::record_month_floor(f.state, f.current, f.pkg, 1)?;
-    }
-    Ok(())
-}
 fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Option<&mut Value>) -> RuleResult {
     rogue_2_archive::floor(f.state, f.pkg, f.current, f.player, f.source_zone)?;
     rogue_2_combat::cross_floor(f.state, f.current, f.player, f.source_zone)?;
@@ -41,7 +35,6 @@ fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Opti
 }
 fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
     rogue_2_modes::progress(f.pkg, f.current, f.player, "ZONE_ENTER", "", f.entry.next_zone);
-    rogue_2_modes::record_month_floor(f.state, f.current, f.pkg, f.entry.next_zone)?;
     Ok(())
 }
 fn continuation(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<FloorContinuation> {

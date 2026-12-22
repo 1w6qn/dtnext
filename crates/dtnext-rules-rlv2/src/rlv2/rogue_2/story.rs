@@ -113,7 +113,8 @@ pub(in crate::rlv2) fn choice_cost(
             let key = "rogue_2_key";
             let before = current["inventory"]["consumable"][key].i64_or_zero().max(0);
             consumable_add(current, key, -1);
-            if current["game"]["theme"] == THEME && current["game"]["mode"] == "NORMAL" {
+            if current["game"]["theme"] == THEME
+                && super::super::monthly::mode_tracks_objectives(pkg, &current["game"]) {
                 let paid = before.saturating_sub(current["inventory"]["consumable"][key].i64_or_zero().max(0));
                 super::super::monthly::note_item_use(state, "KEY_POINT", paid);
             }
@@ -428,6 +429,7 @@ pub(in crate::rlv2) fn record_endbook_battle(
 
 pub(crate) fn record_clear(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     outer: &mut Value,
     brief: &Value,
@@ -454,7 +456,9 @@ pub(crate) fn record_clear(
     else {
         return Ok(());
     };
-    if let Some(cg) = book.nonempty_str("CgId") {
+    if let Some(cg) = book.nonempty_str("CgId")
+        .filter(|id| endbook::released(pkg, detail, "PIC", id, None, now))
+    {
         let row = &mut outer["collect"]["pic"][cg];
         *row = json!(row.as_i64().unwrap_or(0).max(1));
     }
@@ -465,11 +469,7 @@ pub(crate) fn record_clear(
         .is_some_and(|value| value.as_str() == Some(ending));
     for item in book.records("ClientEndbookItemDatas") {
         let id = some_or!(item.str("EndBookId"), continue);
-        let enroll = detail.table("ArchiveUnlockCond")
-            .and_then(|config| config.dict_record("Enroll", id))
-            .and_then(|entry| entry.str("EnrollId"))
-            .or_else(|| item.str("EnrollId"));
-        if !common::enrollment_open(detail, enroll, now)
+        if !endbook::released(pkg, detail, "ENDBOOK", id, item.str("EnrollId"), now)
             || outer["collect"]["endBook"][id]["state"].i64_or_zero() >= 1
         {
             continue;

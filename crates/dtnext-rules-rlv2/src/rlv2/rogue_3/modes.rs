@@ -373,16 +373,28 @@ pub(in crate::rlv2) fn retreat(
     Ok(true)
 }
 
+fn investigation_levels<'a>(detail: &Record<'a>, current: &Value) -> Option<dtnext_data::List<'a>> {
+    let investigation = investigation(current)?;
+    detail.table("DetailConst")?.dict_record("PredefinedLevelTable",
+        &format!("CHALLENGE_0_rogue_3_challenge_{investigation:02}"),
+    )?.list("Levels")
+}
+
+/// Deployment slots are applied from the current level on battle entry,
+/// never added to persistent squad capacity or accumulated again on a retry.
+pub(in crate::rlv2) fn investigation_deploy_bonus(detail: &Record<'_>, current: &Value) -> i64 {
+    let current_level = current["player"]["property"]["level"].i64_or_zero();
+    investigation_levels(detail, current).into_iter().flat_map(|levels| levels.records())
+        .filter(|row| row.i64("Key").is_some_and(|level| level > 0 && level <= current_level))
+        .filter_map(|row| row.table("Value")?.i64("BattleCharLimitUp"))
+        .fold(0, i64::saturating_add)
+}
+
 pub(in crate::rlv2) fn level_table(
     detail: &Record<'_>,
     current: &Value,
 ) -> Option<Vec<super::super::battle::LevelRow>> {
-    let investigation = investigation(current)?;
-    let constants = detail.table("DetailConst")?;
-    let levels = constants.dict_record("PredefinedLevelTable",
-        &format!("CHALLENGE_0_rogue_3_challenge_{investigation:02}"),
-    )?
-    .list("Levels")?;
+    let levels = investigation_levels(detail, current)?;
     Some(
         (0..levels.len())
             .filter_map(|index| {
@@ -459,6 +471,7 @@ pub(in crate::rlv2) fn level_rewards(
 
 pub(in crate::rlv2) fn record_battle(
     state: &mut PlayerState,
+    pkg: &Package,
     _snapshot: &Value,
     outcome: &BattleOutcome,
     won: bool,
@@ -474,24 +487,12 @@ pub(in crate::rlv2) fn record_battle(
     }
     match game["mode"].as_str() {
         Some(INTERVIEW) => {
-            let deployments = |id: &str| outcome.deployments.get(id).copied().unwrap_or(0);
-            let triggers = |id: &str| outcome.skill_triggers.get(id).copied().unwrap_or(0);
-            let count = match game["predefined"].as_str() {
-                Some("month_team_1") => [
-                    "token_10005_mgllan_drone1",
-                    "token_10005_mgllan_drone2",
-                    "token_10005_mgllan_drone3",
-                ].into_iter().map(deployments).fold(0_i64, i64::saturating_add),
-                Some("month_team_2") => deployments("char_2012_typhon"),
-                Some("month_team_3") => triggers("skchr_sntlla_2"),
-                Some("month_team_4") => triggers("skchr_threye_2"),
-                Some("month_team_5") => deployments("char_350_surtr"),
-                Some("month_team_6") => deployments("token_10030_mlyss_wtrman"),
-                Some("month_team_7") => deployments("token_10002_kalts_mon3tr"),
-                Some("month_team_8") => deployments("char_291_aglina"),
-                _ => 0,
-            };
-            run_counter_add(state, &["samiInterviewTask"], count);
+            let task = pkg.rogue_detail(THEME).and_then(|detail| monthly::month_objective(
+                pkg, &detail, THEME, game["predefined"].as_str()?, game["start"].as_i64()?,
+            ));
+            if let Some(task) = task {
+                run_counter_add(state, &["samiInterviewTask"], task.for_battle(outcome));
+            }
         }
         Some(INVESTIGATION) => {
             run_counter_add(state, &["samiKills"], outcome.kill_cnt.max(0));

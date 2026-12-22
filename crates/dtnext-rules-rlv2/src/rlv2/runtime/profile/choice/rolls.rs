@@ -1,4 +1,4 @@
-use crate::rlv2::{self as engine, pools::RunPoolConfig};
+use crate::rlv2 as engine;
 use dtnext_rules_core::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -11,7 +11,7 @@ impl DiceHooks {
     pub(in crate::rlv2) fn track_archive(self) -> bool { self == Self::Archive }
 
     pub(in crate::rlv2) fn before_leave(
-        self, state: &mut PlayerState, current: &Value, player: &mut Value, dice: &Value, result: &Value,
+        self, state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value, dice: &Value, result: &Value,
     ) -> RuleResult<Option<i64>> {
         if !self.track_archive() {
             return Ok(None);
@@ -20,19 +20,18 @@ impl DiceHooks {
         if dice["_isSancheck"].as_bool() != Some(true) {
             let highest = dice["_history"].array_items().chain(std::iter::once(result))
                 .filter_map(|entry| entry["diceRoll"].as_i64()).max().unwrap_or(0);
-            engine::rogue_2_commission::rolled(player, highest);
+            engine::rogue_2_commission::rolled(pkg, player, highest);
         }
         Ok(engine::rogue_2_commission::resource(player, current))
     }
 
     pub(in crate::rlv2) fn virtue_rewards(
-        self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
-        virtue: &str, now: i64, index: &str, pool: Option<&RunPoolConfig>,
-    ) -> Vec<Value> {
+        self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, virtue: &str, index: &str,
+    ) -> RuleResult<Vec<Value>> {
         if self.track_archive() {
-            engine::rogue_2_modes::virtue_relics(state, pkg, detail, current, virtue, now, index, pool)
+            engine::rogue_2_modes::virtue_relics(state, pkg, detail, virtue, index)
         } else {
-            Vec::new()
+            Ok(Vec::new())
         }
     }
 
@@ -47,10 +46,11 @@ impl DiceHooks {
     }
 
     pub(in crate::rlv2) fn continue_leave(
-        self, state: &mut PlayerState, pending: &mut [Value], index: &str, result: &Value,
+        self, state: &mut PlayerState, detail: &Record<'_>, pending: &mut [Value], index: &str, result: &Value,
     ) -> RuleResult {
         if self.track_archive() {
-            engine::rogue_2_combat::finish_treasure_roll(state, index, result, pending)?;
+            engine::rogue_2_combat::finish_treasure_roll(state, detail, index, result, pending)?;
+            engine::rogue_2_events::confirm_royal_roll(state, index)?;
             crate::ext::ext_remove(state, &["rlv2", "run", "wish", index])?;
         }
         Ok(())
@@ -106,3 +106,4 @@ pub(in crate::rlv2) fn enhanced_dice(current: &Value) -> bool {
 }
 
 pub(in crate::rlv2) use engine::rogue_2_combat::wish_rewards;
+pub(in crate::rlv2) use engine::rogue_2_events::{royal_choice, royal_roll};

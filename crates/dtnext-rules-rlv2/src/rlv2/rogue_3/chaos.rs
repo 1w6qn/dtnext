@@ -499,6 +499,20 @@ pub(in crate::rlv2) fn battle_node(
     })
 }
 
+fn portal_ranged_damage_distance(pkg: &Package, current: &Value, zone: i64) -> Option<f32> {
+    let region = current["map"]["zones"][zone.to_string()]["id"].as_str()?;
+    let detail = pkg.rogue_detail(THEME)?;
+    let text = detail.dict_record("Zones", region)?.nonempty_str("BuffDescription")?;
+    let tail = text.split_once("对距离")?.1;
+    let distance = if let Some(color) = tail.strip_prefix("<color=") {
+        let (amount, rest) = color.split_once('>')?.1.split_once("</color>")?;
+        rest.starts_with("或以上的敌人").then_some(amount.strip_suffix('格')?)?
+    } else {
+        tail.split_once("格或以上的敌人")?.0
+    };
+    distance.parse::<f32>().ok().filter(|n| n.is_finite() && *n > 0.0)
+}
+
 pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Value> {
     let difficulty = difficulty_effects::current(pkg, current);
     let normal = current["game"]["mode"].as_str() == Some("NORMAL");
@@ -631,22 +645,24 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
         Some("variation_2") => {
             runes.attr("char_attribute_mul", &[("atk", -0.4)]);
             // CheckDistance 的半径包含边界。取相邻的较小 f32，使恰好两格走增伤分支。
-            let mut rune = runes::encode(
-                THEME, "global_buff_normal", &[("key", "damage_scale[type]")],
-                &[
-                    ("range_radius", f64::from(2.0_f32.next_down())),
-                    ("damage_resistance", -1.0),
-                    ("physical", 1.0),
-                    ("magical", 1.0),
-                    ("pure", 1.0),
-                    ("element", 1.0),
-                ],
-            );
-            rune["blackboard"]
-                .as_array_mut()
-                .expect("战斗符文黑板应为数组")
-                .push(json!({"key":"selector.side","value":0,"valueStr":"enemy"}));
-            runes.entries.push(rune);
+            if let Some(distance) = portal_ranged_damage_distance(pkg, current, zone) {
+                let mut rune = runes::encode(
+                    THEME, "global_buff_normal", &[("key", "damage_scale[type]")],
+                    &[
+                        ("range_radius", f64::from(distance.next_down())),
+                        ("damage_resistance", -1.0),
+                        ("physical", 1.0),
+                        ("magical", 1.0),
+                        ("pure", 1.0),
+                        ("element", 1.0),
+                    ],
+                );
+                rune["blackboard"]
+                    .as_array_mut()
+                    .expect("战斗符文黑板应为数组")
+                    .push(json!({"key":"selector.side","value":0,"valueStr":"enemy"}));
+                runes.entries.push(rune);
+            }
         }
         Some("variation_3") => {
             runes.attr("level_char_limit_add", &[("value", -4.0)]);
@@ -758,6 +774,7 @@ pub(in crate::rlv2) fn victory_effects(
     current: &mut Value,
     player: &mut Value,
     battle_id: &str,
+    node_type: i64,
 ) -> RuleResult<i64> {
     let mut rng = rng_for(current, &format!("victory|{battle_id}"));
     let before = player["property"]["hp"]["current"].i64_or_zero();
@@ -791,6 +808,13 @@ pub(in crate::rlv2) fn victory_effects(
                 }
                 _ => {}
             }
+        }
+    }
+    if let Some(node) = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
+        if super::super::battle::layers::advance(pkg, current, THEME, "layer_after_battle_node", |_, buff| {
+            (buff.label_value("node") == Some(node)).then_some(1)
+        }) {
+            state.save_part("inventory", &current["inventory"])?;
         }
     }
     Ok(player["property"]["hp"]["current"].as_i64().unwrap_or(before) - before)
