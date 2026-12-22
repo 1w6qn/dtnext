@@ -1,6 +1,9 @@
 //! 桌面升级只替换发行清单中的程序文件。配置、资源和玩家数据始终留在原目录。
 use super::{Args, atomic, os, os::no_links};
-use crate::backend::{self, hex64, read_json, read_limit};
+use crate::{
+    backend::{self, hex64, read_json, read_limit},
+    tool_catalog::{DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,6 +25,9 @@ fn gui_path() -> &'static str {
 const SUMS: &str = "SHA256SUMS.txt";
 const MANIFEST: &str = "build-manifest.json";
 const MIB: u64 = 1024 * 1024;
+const LEGACY_SERVICE_CONFIG: &str = "config/dtnext.toml";
+const LEGACY_CONFIG_FILES: [&str; 2] = [LEGACY_SERVICE_CONFIG, "config/resources.toml"];
+const ADDITIONAL_NOTICES: [&str; 2] = ["NOTICE", "tools/apk-build/LICENSE"];
 
 #[derive(Serialize, Deserialize)]
 struct Slot {
@@ -110,6 +116,32 @@ fn identity(info: &Value, platform: &str) -> Result<()> {
     Ok(())
 }
 
+fn current_inventory(info: &Value) -> bool {
+    info[DESKTOP_INVENTORY_FIELD].as_u64() == Some(DESKTOP_INVENTORY_VERSION)
+}
+
+fn manifest_files(
+    platform: &str,
+    info: &Value,
+    installed: Option<&BTreeMap<&str, &str>>,
+) -> Result<BTreeSet<String>> {
+    let mut required = names(platform)?;
+    if !current_inventory(info) {
+        // Only already-installed programs and rollback slots can use an unversioned inventory.
+        // Before and after the license transition it enumerated both local config paths.
+        let installed = installed
+            .filter(|_| info.get(DESKTOP_INVENTORY_FIELD).is_none())
+            .context("不支持的桌面文件清单版本，请使用新版完整安装包")?;
+        required.extend(LEGACY_CONFIG_FILES.map(str::to_owned));
+        if ADDITIONAL_NOTICES.iter().all(|name| !installed.contains_key(name)) {
+            for name in ADDITIONAL_NOTICES {
+                required.remove(name);
+            }
+        }
+    }
+    Ok(required)
+}
+
 fn bundle(root: &Path, platform: &str, expected: Option<&str>, fresh: bool) -> Result<Bundle> {
     let bytes = read_limit(&path(root, SUMS)?, 8 * MIB)?;
     let inventory = format!("{:x}", Sha256::digest(&bytes));
@@ -119,25 +151,29 @@ fn bundle(root: &Path, platform: &str, expected: Option<&str>, fresh: bool) -> R
     );
     let info = read_json(&path(root, MANIFEST)?, MIB)?;
     identity(&info, platform)?;
-    let mut required = names(platform)?;
-    required.remove(SUMS);
-    let mut files = BTreeMap::new();
+    let mut checksums = BTreeMap::new();
     for line in std::str::from_utf8(&bytes)?.lines() {
         let (hash, name) = line.split_once("  ").context("校验单格式错误")?;
         ensure!(
-            hex64(hash) && required.remove(name),
+            hex64(hash) && checksums.insert(name, hash).is_none(),
             "重复或无效的包文件：{name}"
         );
-        if fresh || !name.starts_with("config/") {
-            ensure!(
-                digest(File::open(path(root, name)?).with_context(|| format!("缺少文件 {name}"))?)?
-                    == hash,
-                "文件校验失败：{name}"
-            );
+    }
+    let mut required = manifest_files(platform, &info, (!fresh).then_some(&checksums))?;
+    required.remove(SUMS);
+    let mut files = BTreeMap::new();
+    for (name, hash) in checksums {
+        ensure!(required.remove(name), "无效的包文件：{name}");
+        if LEGACY_CONFIG_FILES.contains(&name) {
+            // The old publisher listed these, but installed settings are local and never backed up.
+            continue;
         }
-        if !name.starts_with("config/") {
-            files.insert(name.to_owned(), hash.to_owned());
-        }
+        ensure!(
+            digest(File::open(path(root, name)?).with_context(|| format!("缺少文件 {name}"))?)?
+                == hash,
+            "文件校验失败：{name}"
+        );
+        files.insert(name.to_owned(), hash.to_owned());
     }
     ensure!(required.is_empty(), "包内校验单不完整");
     files.insert(SUMS.into(), inventory.clone());
@@ -246,6 +282,7 @@ fn archive(
             ensure!(bytes.len() as u64 <= MIB, "清单过大");
             manifest = serde_json::from_slice(&bytes)?;
             identity(&manifest, platform)?;
+            ensure!(current_inventory(&manifest), "需要新版桌面文件清单");
             if let Some(root) = dest {
                 atomic(&path(root, &name)?, &bytes)?;
             }
@@ -289,6 +326,39 @@ fn install(from: &Path, to: &Path, b: &Bundle) -> Result<()> {
         Some(&b.inventory),
         false,
     )?;
+    Ok(())
+}
+
+fn require_compatible_settings(root: &Path, info: &Value) -> Result<()> {
+    if !current_inventory(info) {
+        ensure!(
+            path(root, LEGACY_SERVICE_CONFIG)?.is_file(),
+            "旧版桌面需要原有服务配置，未切换版本：{LEGACY_SERVICE_CONFIG}"
+        );
+    }
+    Ok(())
+}
+
+fn check_notice_replacement(root: &Path, current: &Bundle, next: &Bundle) -> Result<()> {
+    for name in ADDITIONAL_NOTICES {
+        if next.files.contains_key(name) && !current.files.contains_key(name) {
+            ensure!(!path(root, name)?.try_exists()?, "请先另存本地文件：{name}");
+        }
+    }
+    Ok(())
+}
+
+fn retire_notices(root: &Path, previous: &Bundle, next: &Bundle) -> Result<()> {
+    for name in ADDITIONAL_NOTICES {
+        if let Some(hash) = previous.files.get(name)
+            && !next.files.contains_key(name)
+        {
+            let file = path(root, name)?;
+            if file.is_file() && &digest(File::open(&file)?)? == hash {
+                fs::remove_file(file)?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -375,6 +445,16 @@ fn apply(root: &Path, vault: &Path, launcher: u32) -> Result<()> {
         let backup = slot(vault, plan.backup.id)?;
         let old = bundle(&backup, &plan.platform, Some(&plan.backup.inventory), false)?;
         install(&backup, root, &old)?;
+        if ADDITIONAL_NOTICES.iter().any(|name| !old.files.contains_key(*name))
+            && let Ok(next) = bundle(
+                &slot(vault, plan.next.id)?,
+                &plan.platform,
+                Some(&plan.next.inventory),
+                false,
+            )
+        {
+            retire_notices(root, &next, &old)?;
+        }
         remove(&pending)?;
         remove(&journal)
     };
@@ -389,11 +469,14 @@ fn apply(root: &Path, vault: &Path, launcher: u32) -> Result<()> {
         let backup = slot(vault, plan.backup.id)?;
         let current = bundle(root, &plan.platform, Some(&plan.backup.inventory), false)?;
         let candidate = bundle(&next, &plan.platform, Some(&plan.next.inventory), false)?;
+        require_compatible_settings(root, &candidate.info)?;
+        check_notice_replacement(root, &current, &candidate)?;
         fs::create_dir(&backup)?;
         install(root, &backup, &current)?;
         // 完整备份核验通过后才允许触碰安装目录。恢复过程也可以中断后重试。
         save(&journal, &plan)?;
         install(&next, root, &candidate)?;
+        retire_notices(root, &current, &candidate)?;
         start(root)
     };
     match switch() {
@@ -498,6 +581,7 @@ fn prepare(args: &Args, vault: &Path, action: &str) -> Result<Value> {
             expected.is_none_or(|s| s == b.inventory),
             "旧版已变化，请重新核对"
         );
+        require_compatible_settings(root, &b.info)?;
         (previous, b.info, b.inventory)
     } else {
         ensure!(matches!(action, "preview" | "queue"), "无效的升级操作");

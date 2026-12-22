@@ -7,9 +7,10 @@ pub const LAUNCHER: &str = "DoctorateNext.exe";
 
 pub const PROJECT_LICENSE_FILES: &[&str] = &["LICENSE", "NOTICE", "tools/apk-build/LICENSE"];
 
+pub const DESKTOP_INVENTORY_FIELD: &str = "runtimeInventory";
+pub const DESKTOP_INVENTORY_VERSION: u64 = 2;
+
 const DESKTOP_RUNTIME_FILES: &[&str] = &[
-    "config/dtnext.toml",
-    "config/resources.toml",
     "data/rlv2.json",
     "data/drop.json",
     "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",

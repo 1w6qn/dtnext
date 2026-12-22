@@ -274,7 +274,8 @@ fn run(args: &[String]) -> Result<()> {
     if id == "server"
         && !forwarded
             .iter()
-            .any(|s| *s == "--config" || s.starts_with("--config="))
+            .any(|s| *s == "--config" || s.starts_with("--config=") || s.starts_with("-c"))
+        && Path::new("config/dtnext.toml").try_exists()?
     {
         program.args(["--config", "config/dtnext.toml"]);
     }

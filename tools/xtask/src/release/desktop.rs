@@ -1,5 +1,8 @@
 use super::{archive, components, git, provenance};
-use crate::{tool_catalog::desktop_static_files, version_stamp::digest};
+use crate::{
+    tool_catalog::{DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, desktop_static_files},
+    version_stamp::digest,
+};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -35,6 +38,10 @@ fn runtime(stage: &Path, commit: &str) -> Result<()> {
 }
 
 pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<&str>) -> Result<()> {
+    ensure!(
+        manifest[DESKTOP_INVENTORY_FIELD].as_u64() == Some(DESKTOP_INVENTORY_VERSION),
+        "无效的桌面文件清单版本"
+    );
     let base = if manifest["platform"] == "windows-x64-management" {
         "windows-x64-service"
     } else {
@@ -79,6 +86,7 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
     let mut manifest = json!({
         "schema":1,"release":label,"commit":commit,"dirty":false,"platform":bundle,
         "builtAt":Utc::now().to_rfc3339(),"sources":{},"components":[],
+        (DESKTOP_INVENTORY_FIELD): DESKTOP_INVENTORY_VERSION,
     });
     archive::write(&mut manifest, |stage, manifest| {
         for platform in [core, "windows-x64-gpui"] {

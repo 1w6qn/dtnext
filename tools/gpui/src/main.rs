@@ -57,8 +57,6 @@ fn find_repo() -> Result<PathBuf> {
                 matches!(info["platform"].as_str(), Some("windows-x64-desktop" | "windows-x64-management")),
                 "这不是可用的 Windows 桌面包，请重新完整解压"
             );
-            ensure!(dir.join("config/dtnext.toml").is_file(),
-                "桌面包不完整，未找到服务配置，请完整解压后重试");
             ensure!(dir.join("data/rlv2.json").is_file(),
                 "桌面包不完整，未找到集成战略数据，请完整解压后重试");
             ensure!(dir.join("data/drop.json").is_file(),
