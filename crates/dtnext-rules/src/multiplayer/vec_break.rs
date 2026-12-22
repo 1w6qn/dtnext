@@ -104,6 +104,11 @@ fn entry_open(state: &mut PlayerState, package: &Package, season: &Season<'_>, n
         })
 }
 
+/// 只报告首期原生玩法是否完整，不判定资源或客户端是否可用。
+pub fn original_history_catalog_ready(package: &Package, id: &str) -> Option<bool> {
+    (id == ORIGINAL_ACTIVITY).then(|| find_season(package, id).is_some())
+}
+
 // 即使内容包缺初代专表，首期领奖仍由专用入口报告赛季未开放。
 pub fn claim_version(package: &Package, id: &str) -> Option<Version> {
     if id == ORIGINAL_ACTIVITY {

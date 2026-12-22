@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use dtnext_config::Config;
+use dtnext_config::{AssetPlatform, Config};
 use dtnext_data::{Kind, Package, Record};
 use dtnext_store::{ConfigStore, ConfigWrite};
 use std::sync::Arc;
@@ -106,7 +106,18 @@ impl<'a> History<'a> {
         at: Option<i64>,
         day: Option<u32>,
         rewards: bool,
+        platform: Option<AssetPlatform>,
     ) -> Result<Self> {
+        if let Some(ready) = dtnext_rules::vec_break::original_history_catalog_ready(package, id) {
+            ensure!(
+                ready,
+                "矢量突破首期需要同期移动端内容包的完整原生玩法表；当前包的活动日程不足以开启首期"
+            );
+            ensure!(
+                platform != Some(AssetPlatform::Windows),
+                "矢量突破首期没有同版官方 Windows 客户端；请选用同期移动端客户端及资源"
+            );
+        }
         let row = package
             .record(TABLE, ROWS, id)
             .with_context(|| format!("当前内容包没有活动 {id}；请选择包含该期的内容包"))?;

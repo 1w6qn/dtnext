@@ -379,6 +379,7 @@ async fn run_server() -> anyhow::Result<()> {
     let history = args.history_activity.as_ref().zip(history_package.as_deref())
         .map(|(activity, package)| activity_history::History::open(
             package, activity, today, args.history_at, args.history_day, args.history_rewards,
+            args.history_assets,
         )).transpose()?;
     let history_root = args.history_root.as_path();
     let history_slot = args.history_slot.as_str();
