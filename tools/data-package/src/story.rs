@@ -95,6 +95,7 @@ struct Story<'a> {
     title: String,
     sha256: String,
     category: &'static str,
+    category_source: &'static str,
     bundle: &'a str,
     bytes: usize,
 }
@@ -248,10 +249,13 @@ fn valid_id(id: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b'#' | b'.'))
 }
 
-fn category(id: &str) -> &'static str {
+fn category(id: &str, entry: Option<&catalogue::Entry>) -> (&'static str, &'static str) {
+    if let Some(category) = entry.and_then(|entry| entry.category) {
+        return (category, "storyReview");
+    }
     let id = id.to_ascii_lowercase();
     let short = id.strip_prefix("level_").unwrap_or(&id);
-    if short.starts_with("main_") || short.starts_with("sub_") {
+    let label = if short.starts_with("main_") || short.starts_with("sub_") {
         "主线"
     } else if short.starts_with("act") {
         "活动"
@@ -263,7 +267,8 @@ fn category(id: &str) -> &'static str {
         "玩法"
     } else {
         "其他"
-    }
+    };
+    (label, "filenameHeuristic")
 }
 
 fn story_text(asset: dtnext_unityfs::TextAsset) -> Option<(String, String)> {
@@ -485,14 +490,8 @@ pub(crate) fn run(command: Command) -> Result<()> {
                                 continue;
                             }
                             let Some((id, text)) = story_text(asset) else { continue };
-                            let hash = sha256(text.as_bytes());
-                            stories.entry((id.clone(), hash.clone())).or_insert_with(|| Story {
-                                title: header_title(&text).unwrap_or(&id).to_owned(),
-                                category: category(&id),
-                                id,
-                                bundle: name,
-                                bytes: text.len(),
-                                sha256: hash,
+                            stories.entry((id, sha256(text.as_bytes()))).or_insert_with(|| {
+                                (name, text.len(), header_title(&text).map(str::to_owned))
                             });
                         }
                     }
@@ -500,25 +499,23 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 }
             }
             inventory.verify_manifest()?;
-            let titles = review.titles();
+            let entries = review.entries();
             let mut counts = BTreeMap::new();
-            for story in stories.values() {
-                *counts.entry(story.id.to_ascii_lowercase()).or_insert(0) += 1;
+            for (id, _) in stories.keys() {
+                *counts.entry(id.to_ascii_lowercase()).or_insert(0) += 1;
             }
-            let mut stories: Vec<_> = stories.into_values().collect();
-            for story in &mut stories {
-                let key = story.id.to_ascii_lowercase();
-                if counts[&key] > 1 {
-                    story.title.push_str(&format!(" · {}", &story.sha256[..8]));
-                } else if let Some(Some(title)) = titles.get(&key) {
-                    story.title.clone_from(title);
+            let stories: Vec<_> = stories.into_iter().filter_map(|((id, hash), (bundle, bytes, header))| {
+                let key = id.to_ascii_lowercase();
+                let duplicates = counts[&key] > 1;
+                let entry = if duplicates { None } else { entries.get(&key).and_then(Option::as_ref) };
+                let mut title = entry.and_then(|row| row.title.clone()).or(header).unwrap_or_else(|| id.clone());
+                if duplicates {
+                    title.push_str(&format!(" · {}", &hash[..8]));
                 }
-            }
-            stories.retain(|story| {
-                story.id.to_ascii_lowercase().contains(&query)
-                    || story.title.to_ascii_lowercase().contains(&query)
-                    || story.category.contains(&query)
-            });
+                let (category, category_source) = category(&id, entry);
+                (key.contains(&query) || title.to_ascii_lowercase().contains(&query) || category.contains(&query))
+                    .then_some(Story { id, title, sha256: hash, category, category_source, bundle, bytes })
+            }).collect();
             print_json(
                 &json!({"versionId":inventory.version_id,"stories":stories,"sourceId":inventory.source_id(),"missingBundles":inventory.missing_bundles,"unreadableBundles":unreadable_bundles}),
             )
@@ -545,12 +542,13 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     "剧情资源包未安装或已更新，请重新读取目录"
                 );
             }
-            let need_titles = source_id.is_none() && !plain && !rift_revisits;
+            let lookup_review = !plain && !rift_revisits && (source_id.is_none() || bundle.is_none());
             let mut matches = BTreeMap::new();
+            let mut named_versions = BTreeSet::new();
             let mut review = catalogue::Review::default();
             for (name, current) in inventory.ordered() {
                 let selected = bundle.as_ref().is_none_or(|wanted| wanted == name);
-                if !selected && !need_titles {
+                if !selected && !lookup_review {
                     continue;
                 }
                 let assets = match inventory.assets(current) {
@@ -559,18 +557,17 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     Err(error) => return Err(error),
                 };
                 for mut asset in assets {
-                    if (need_titles && review.observe(&mut asset))
-                        || !selected
+                    if (lookup_review && review.observe(&mut asset))
                         || !asset.name.eq_ignore_ascii_case(id)
                     {
                         continue;
                     }
                     let Some((name, source)) = story_text(asset) else { continue };
                     let hash = sha256(source.as_bytes());
-                    if expected
-                        .as_ref()
-                        .is_none_or(|wanted| wanted.eq_ignore_ascii_case(&hash))
-                    {
+                    if lookup_review {
+                        named_versions.insert((name.clone(), hash.clone()));
+                    }
+                    if selected && expected.as_ref().is_none_or(|wanted| wanted.eq_ignore_ascii_case(&hash)) {
                         matches.entry((name, hash)).or_insert(source);
                     }
                 }
@@ -608,15 +605,17 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 }
                 Ok(())
             } else {
-                let titles = review.titles();
-                let title = titles
-                    .get(&name.to_ascii_lowercase())
-                    .and_then(Option::as_deref)
-                    .or_else(|| header_title(source))
-                    .unwrap_or(&name);
+                let entries = review.entries();
+                let entry = if named_versions.len() == 1 {
+                    entries.get(&name.to_ascii_lowercase()).and_then(Option::as_ref)
+                } else {
+                    None
+                };
+                let (category, category_source) = category(&name, entry);
+                let title = entry.and_then(|row| row.title.as_deref()).or_else(|| header_title(source)).unwrap_or(&name);
                 let current_source = source_id.unwrap_or_else(|| inventory.source_id());
                 print_json(
-                    &json!({"id":name,"title":title,"sha256":hash,"sourceId":current_source,"category":category(&name),"text":view,"raw":raw,"versionId":inventory.version_id}),
+                    &json!({"id":name,"title":title,"sha256":hash,"sourceId":current_source,"category":category,"categorySource":category_source,"text":view,"raw":raw,"versionId":inventory.version_id}),
                 )
             }
         }
