@@ -46,6 +46,34 @@ pub(super) fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
         .collect()
 }
 
+fn garden_rest_omen_choice(choice: &ChoiceRow) -> bool {
+    let Some((floor, step)) = choice.id.strip_prefix("choice_ro5_rest").and_then(|id| id.split_once('_')) else {
+        return false;
+    };
+    matches!(floor, "1" | "2" | "3" | "4")
+        && matches!((step, choice.ty, choice.func_icon.as_str()),
+            ("8", super::choice::CHOICE_USE_STASHED_TICKET, "stashed_recruit") | ("9", 4, "sp_zone_ap"))
+        && choice.next_scene.strip_prefix("scene_") == choice.id.strip_prefix("choice_")
+        && choice.description.contains("进入岁兽残识")
+}
+
+fn garden_rest_band(pkg: &Package, current: &Value) -> bool {
+    super::buffs::View::for_run(pkg, current).bands_at("scene", false).any(|buff| {
+        buff.key == "set_choice_dynamic_param"
+            && buff.label_value("key") == Some("ro5_rest_band")
+            && buff.num("value") == Some(1.0)
+    })
+}
+
+pub(super) fn garden_hp_copper_exchange(choice: &ChoiceRow) -> bool {
+    let Some((family, step)) = choice.id.strip_prefix("choice_ro5_").and_then(|id| id.split_once('_')) else {
+        return false;
+    };
+    matches!(family, "swpp" | "swpp1") && matches!(step, "1" | "6" | "13" | "16" | "19" | "122")
+        && choice.ty == 6 && choice.func_icon == "sacrifice_copper"
+        && choice.description.contains("</>目标生命值，交换<@ro5.get>1枚</>通宝")
+}
+
 pub(super) fn scene_choice_available(
     current: &Value,
     player: &Value,
@@ -59,6 +87,18 @@ pub(super) fn scene_choice_available_with_pkg(
     pkg: Option<&Package>, current: &Value, player: &Value, detail: &Record<'_>, choice: &ChoiceRow,
 ) -> bool {
     let theme = current["game"]["theme"].as_str().unwrap_or_default();
+    if theme == "rogue_5" {
+        if garden_hp_copper_exchange(choice) {
+            // The base/花团锦簇 fees are authored, but without native exchange
+            // candidates and a continuation this is not a payable transaction.
+            return false;
+        }
+        if garden_rest_omen_choice(choice) {
+            return pkg.is_some_and(|pkg| garden_rest_band(pkg, current))
+                && (choice.ty != super::choice::CHOICE_USE_STASHED_TICKET
+                    || recruit::stashed_ticket_count(current) > 0);
+        }
+    }
     let rules = selection::for_theme(theme);
     if let Some(allowed) = pkg.and_then(|pkg| portal::grid_quest_choice_available(pkg, current, player, &choice.id)) {
         return allowed;

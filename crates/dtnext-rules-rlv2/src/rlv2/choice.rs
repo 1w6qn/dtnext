@@ -301,6 +301,7 @@ impl<'a> DescribedCost<'a> {
 #[derive(Default)]
 struct ChoiceCostReceipt {
     paid_gold_or_hope: bool,
+    paid_gold: i64,
     paid_hp: i64,
     collapse_growth_already_rewarded: bool,
 }
@@ -434,7 +435,9 @@ fn apply_choice_cost(
             amount
         };
         pay_choice_resource(player, current, SpendKind::Gold, cost, "gold 不足")?;
-        receipt.paid_gold_or_hope |= cost > 0;
+        let paid = gold.saturating_sub(player["property"]["gold"].i64_or_zero()).max(0);
+        receipt.paid_gold = receipt.paid_gold.saturating_add(paid);
+        receipt.paid_gold_or_hope |= paid > 0;
         if theme == "rogue_2" {
             routes::commission_gold_spent(player, cost);
         }
@@ -1085,6 +1088,10 @@ fn apply_choice_plan(
     } else {
         false
     };
+    RuleError::reject_if(
+        theme == Topic::Rogue5.id() && scene::garden_hp_copper_exchange(&data),
+        "筹谋缺少原包通宝交换候选及续幕，未扣除目标生命值",
+    )?;
     let grid_quest = theme == Topic::Rogue6.id() && event_type == "SCENE"
         && matches!(choice, "choice_ro6_task1_3" | "choice_ro6_task1_4" | "choice_ro6_task2_3" | "choice_ro6_task2_4");
     if !rules.show_choice(state, pkg, &detail, &current, choice, now, true)
@@ -1303,6 +1310,15 @@ fn apply_choice_plan(
         additional_rewards.clear();
     }
     if is_wish {
+        if theme == Topic::Rogue2.id() {
+            // The native menu's branches each promise the one item already
+            // shown. A missing preview does not authorize a replacement pool.
+            let has_item = matches!(additional_rewards.as_slice(), [item]
+                if item["count"].as_i64() == Some(1) && item["id"].as_str()
+                    .and_then(|id| content::roguelike_item_type(pkg, &detail, id))
+                    .as_deref() == Some("RELIC"));
+            RuleError::reject_if(!has_item, "得偿所愿选项缺少已展示的收藏品")?;
+        }
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
         if let Some(relic) = routes::story_relic_cost(choice) {
@@ -1355,6 +1371,13 @@ fn apply_choice_plan(
         }
         if let Some(before) = carnival {
             routes::carnival_record_payment(state, &current, &before, &player["property"])?;
+        }
+        if theme == Topic::Rogue1.id() && event_type == "SCENE" && cost_receipt.paid_gold > 0 {
+            if let Some(scene_id) = scene["id"].as_str() {
+                super::ending_details::note_paid_choice(
+                    state, pkg, &current, scene_id, choice, cost_receipt.paid_gold,
+                )?;
+            }
         }
         let redeemed = theme == Topic::Rogue1.id()
             && routes::carnival_redeem(state, pkg, &detail, &current, &mut player, choice)?;
@@ -1560,6 +1583,7 @@ fn apply_choice_plan(
         }
         CHOICE_TELEPORT if is_portal => {
             if let Some((_, zone_index)) = portal_target.as_ref() {
+                let new_map = portal_generated.is_some();
                 if let Some((generated, truth)) = portal_generated {
                     let mut map = current
                         .get("map")
@@ -1568,8 +1592,12 @@ fn apply_choice_plan(
                     merge_generated_zones(&mut map, &generated);
                     current["map"] = map;
                     crate::ext::ext_set(state, &["rlv2", "truth", &zone_index.to_string()], truth)?;
-                    routes::enter_omen_portal(state, &current, &mut player, &zone_index.to_string());
                     map_changed = true;
+                }
+                if player["cursor"]["zone"].as_i64() != Some(*zone_index) {
+                    push_messages.extend(routes::enter_omen_portal(
+                        state, pkg, &detail, &mut current, &mut player, &zone_index.to_string(), new_map, now,
+                    )?);
                 }
                 player["cursor"] = json!({ "zone": zone_index, "position": null });
             } else if let Some(target) = hidden_target.as_deref() {

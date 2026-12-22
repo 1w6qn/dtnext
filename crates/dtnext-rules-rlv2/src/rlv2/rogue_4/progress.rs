@@ -271,6 +271,7 @@ pub(crate) fn settle(
             *slot = json!(slot.i64_or_zero().max(1));
         }
         crate::rlv2::endbook::project_clear(pkg, &detail, outer, current, ending, now);
+        crate::rlv2::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
         if mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);
             common::record_band(outer, root, ending, grade, 0);

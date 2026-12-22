@@ -7,6 +7,27 @@ const CAMP_STAGES: &[&str] = &["ro6_t_10", "ro6_t_11"];
 
 type Bandits = BTreeMap<String, String>;
 
+fn savage_buoy(pkg: &Package) -> Option<&str> {
+    let grid = pkg.rogue_module(THEME)?.table("GridZone")?;
+    let id = grid.table("ModuleConsts")?.nonempty_str("SavageBubble")?;
+    let buoy = grid.dict_record("BuoyItemDatas", id)?;
+    (buoy.nonempty_str("ItemId") == Some(id) && buoy.bool("IsVisible") == Some(true)).then_some(id)
+}
+
+fn project_savage_buoy(node: &mut Value, marker: &str) -> bool {
+    if node["attach"].array_items().any(|id| id.as_str() == Some(marker)) {
+        return false;
+    }
+    crate::rlv2::rogue_6_mechanics::attach(node, marker);
+    true
+}
+
+fn without_buoy(tags: &Value, marker: &str) -> Option<Vec<Value>> {
+    let before = tags.as_array()?;
+    let remaining: Vec<_> = before.iter().filter(|id| id.as_str() != Some(marker)).cloned().collect();
+    (remaining.len() != before.len()).then_some(remaining)
+}
+
 pub(super) fn view_radius(state: &mut PlayerState, pkg: &Package, current: &Value, visiting: bool) -> RuleResult<usize> {
     // The package states that this growth node expands sight; its radii are
     // explicit local rules. Initial visibility and entering a viewpoint differ.
@@ -224,6 +245,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     }
     reveal_initial_viewpoints(nodes, grid, radius);
     let stages = stage_pool(detail, BANDIT_STAGES);
+    let marker = savage_buoy(pkg);
     let mut occupied = Bandits::new();
     if !camps.is_empty() && !stages.is_empty() {
         let start = format!("{}", start.0 * 100 + start.1);
@@ -241,6 +263,9 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
             let stage = stages[random_index(&mut rng, stages.len())];
             grid[&id]["content"]["savage"] = json!({"stageId": stage});
             nodes[&id]["visibility"] = json!(0);
+            if let Some(marker) = marker {
+                project_savage_buoy(&mut nodes[&id], marker);
+            }
             occupied.insert(id, stage.to_string());
         }
     }
@@ -259,6 +284,7 @@ fn remove_savage_delta(state: &mut PlayerState, module_key: &str, id: &str) -> R
 
 pub(super) fn step_bandits(
     state: &mut PlayerState,
+    pkg: &Package,
     map: &mut Value,
     module: &mut Value,
     zone_key: &str,
@@ -280,6 +306,7 @@ pub(super) fn step_bandits(
         &format!("grid|wander|{zone_key}|{player_id}"),
     ));
     let mut occupied = before.clone();
+    let marker = savage_buoy(pkg);
     for (from, stage) in &before {
         // 不动玩家正在交战的覆盖；其他居民仍可移动。避免同一次响应内删后又加同一投影。
         if from == player_id {
@@ -314,11 +341,31 @@ pub(super) fn step_bandits(
             content.remove("savage");
         }
         remove_savage_delta(state, &module_key, from)?;
+        if let Some(remaining) = marker.and_then(|marker| without_buoy(&nodes[from]["attach"], marker)) {
+            if remaining.is_empty() {
+                nodes[from].as_object_mut().expect("validated grid node").remove("attach");
+                state.remove_value_with_delta(&[
+                    "rlv2","current","map","zones",zone_key,"nodes",from,"attach",
+                ])?;
+            } else {
+                nodes[from]["attach"] = Value::Array(remaining);
+            }
+        }
         nodes[&to]["visibility"] = json!(0);
         grid[&to]["content"]["savage"] = json!({"stageId": stage});
         occupied.remove(from);
         occupied.insert(to.clone(), stage.clone());
         changed.extend([from.clone(), to]);
+    }
+    if let Some(marker) = marker {
+        for (id, stage) in &occupied {
+            if grid.get(id).and_then(|cell| cell.pointer("/content/savage/stageId"))
+                .and_then(Value::as_str) == Some(stage.as_str())
+                && nodes.get_mut(id).is_some_and(|node| project_savage_buoy(node, marker))
+            {
+                changed.insert(id.clone());
+            }
+        }
     }
     crate::ext::ext_set(state, &bandit_path(zone_key), json!(occupied))?;
     Ok(())
@@ -326,6 +373,7 @@ pub(super) fn step_bandits(
 
 pub(in crate::rlv2) fn settle_resident_victory(
     state: &mut PlayerState,
+    pkg: &Package,
     zone: i64,
     node_id: &str,
 ) -> RuleResult<Vec<Value>> {
@@ -358,6 +406,16 @@ pub(in crate::rlv2) fn settle_resident_victory(
             "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "stage",
         ])?;
         remove_savage_delta(state, &module_key, id)?;
+        if let Some(marker) = savage_buoy(pkg) {
+            let path = ["rlv2","current","map","zones",&zone_key,"nodes",id,"attach"];
+            if let Some(remaining) = state.get(&path).as_ref().and_then(|tags| without_buoy(tags, marker)) {
+                if remaining.is_empty() {
+                    state.remove_value_with_delta(&path)?;
+                } else {
+                    state.set_value(&path, Value::Array(remaining))?;
+                }
+            }
+        }
     }
     crate::ext::ext_set(state, &bandit_path(&zone_key), json!(occupied))?;
     Ok(vec![

@@ -53,6 +53,26 @@ pub(super) fn resolve_event<T>(
     super::runtime::RunTxn::resolve(state, pkg, apply)
 }
 
+/// The e79 handbook supplies race labels but omits its EnemyTags vector.
+/// Use the original combat definition's defined tag value. The accepted
+/// report identifies the enemy, not its level, so disagreeing authored
+/// values must not be attributed to the wrong variant.
+pub(super) fn native_enemy_races<'p>(pkg: &'p Package, id: &str) -> Option<std::collections::BTreeSet<&'p str>> {
+    let levels = pkg.record_list("enemy_database", "Enemies", id)?;
+    let mut known = None;
+    for row in levels.records() {
+        let Some(tags) = row.table("EnemyData").and_then(|data| data.table("EnemyTags"))
+            .filter(|tag| tag.bool("MDefined") == Some(true))
+        else { continue; };
+        let set: std::collections::BTreeSet<_> = tags.list("MValue").into_iter()
+            .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index)))
+            .collect();
+        if known.as_ref().is_some_and(|before| *before != set) { return None; }
+        known = Some(set);
+    }
+    known
+}
+
 pub(super) fn member_form_id(member: &Value) -> Option<&str> {
     member["currentTmpl"]
         .as_str()
@@ -148,13 +168,17 @@ pub(super) fn record_history(
     let Some(constants) = detail.table("DetailConst") else { return };
     let count = constants.i64("HistoricalRecordsCount");
     let start = constants.i64("HistoricalRecordsStartTime");
+    let mode = brief["mode"].as_str().unwrap_or("NORMAL");
+    if constants.i64("HistoricalRecordsMode").is_some_and(|expected| expected != mode_id(mode)) {
+        return;
+    }
     let limit = match (count, start) {
         (Some(n), Some(ts)) if ts > 0 && now >= ts => usize::try_from(n).ok(),
         _ => None,
     };
     let Some(limit) = limit.filter(|&n| n > 0) else { return };
     let mut row = json!({
-        "seed":brief["seed"], "bandId":brief["band"].str_or_empty(), "mode":"NORMAL",
+        "seed":brief["seed"], "bandId":brief["band"].str_or_empty(), "mode":mode,
         "modeGrade":brief["modeGrade"].i64_or_zero(), "ending":brief["ending"].str_or_empty(),
     });
     match theme {

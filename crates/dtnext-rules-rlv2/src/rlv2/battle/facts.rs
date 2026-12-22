@@ -18,6 +18,7 @@ pub struct BattleFacts {
     pub enemy_kills: BTreeMap<String, i64>,
     pub radian_kill_event: i64,
     pub hp_left: Option<i64>,
+    pub(in crate::rlv2) total_heal_milli: Option<i64>,
     pub(in crate::rlv2) duel: DuelFacts,
 }
 
@@ -106,6 +107,9 @@ impl BattleFacts {
             enemy_kills: counts(stats, "enemyStats", "enemyId", Some("HP_ZERO")),
             radian_kill_event: training::stage_event_count(report),
             hp_left: stats["leftHp"].as_i64().filter(|hp| *hp >= 0),
+            total_heal_milli: stats["totalHeal"].as_f64()
+                .filter(|heal| heal.is_finite() && *heal >= 0.0)
+                .map(|heal| (heal * 1_000.0).round() as i64),
             duel: DuelFacts::from_stats(stats),
         }
     }

@@ -104,6 +104,37 @@ pub(in crate::rlv2) fn project_clear(
     }
 }
 
+/// These positive conditions identify a unit in the original handbook and
+/// require its actual REACH_EXIT in the battle that completed this ending.
+pub(super) fn project_battle_conditions(
+    state: &mut dtnext_rules_core::prelude::PlayerState, pkg: &Package, detail: &Record<'_>,
+    outer: &mut Value, ending: &str, now: i64,
+) {
+    let Some(book) = book(detail, ending) else { return; };
+    let battles = super::ending_details::observed_battles(state);
+    for row in book.records("ClientEndbookItemDatas") {
+        let (Some(id), Some(condition)) = (row.nonempty_str("EndBookId"), row.nonempty_str("UnlockDesc")) else { continue; };
+        if !released(pkg, detail, "ENDBOOK", id, row.str("EnrollId"), now)
+            || outer["collect"]["endBook"][id]["state"].as_i64().unwrap_or(0) >= 1
+        { continue; }
+        let Some(targets) = condition.strip_prefix("使<").and_then(|text| text.strip_suffix(">进入目标点并通过结局")) else { continue; };
+        let wanted: Vec<_> = targets.split(">或<").collect();
+        if wanted.is_empty() || wanted.iter().any(|name| name.is_empty() || name.contains(['<', '>'])) { continue; }
+        let witnessed = battles.iter().any(|battle| {
+            battle.victory && battle.ending.as_deref() == Some(ending)
+                && battle.enemy_exits.iter().any(|(enemy, &count)| {
+                    count > 0 && pkg.record("enemy_handbook_table", "EnemyData", enemy)
+                        .and_then(|row| row.nonempty_str("Name")).is_some_and(|name| {
+                            wanted.iter().any(|target| {
+                                name == *target || name.split_once('，').is_some_and(|(base, _)| base == *target)
+                            })
+                        })
+                })
+        });
+        if witnessed { outer["collect"]["endBook"][id] = json!({"state": 1, "progress": null}); }
+    }
+}
+
 pub fn repair_ending_progress(pkg: &Package, theme: &str, outer: &mut Value) {
     let sort_order = match theme {
         "rogue_2" => 2,

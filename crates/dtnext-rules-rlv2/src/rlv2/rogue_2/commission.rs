@@ -294,9 +294,8 @@ pub(in crate::rlv2) fn battle(
             .enemy_kills
             .iter()
             .filter(|(id, _)| {
-                pkg.record("enemy_handbook_table", "EnemyData", id)
-                    .and_then(|row| row.list("EnemyTags"))
-                    .is_some_and(|tags| (0..tags.len()).any(|i| tags.str(i) == Some("seamonster")))
+                super::super::common::native_enemy_races(pkg, id)
+                    .is_some_and(|tags| tags.contains("seamonster"))
             })
             .map(|(_, count)| *count)
             .sum(),

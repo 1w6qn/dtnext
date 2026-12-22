@@ -428,15 +428,38 @@ pub(in crate::rlv2) fn portal_variation(current: &Value, zone: &str) -> Option<&
     .find(|id| values.iter().any(|value| value.as_str() == Some(id)))
 }
 
-pub(in crate::rlv2) fn enter_portal(state: &mut PlayerState, current: &Value, player: &mut Value, zone: &str) {
-    match portal_variation(current, zone) {
-        Some("variation_shop") => rogue_3_modes::grant_gold(state, player, 15),
-        Some("variation_6") => {
-            add_hp(player, "max", 3);
-            add_hp(player, "current", 3);
+pub(in crate::rlv2) fn enter_portal(
+    state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>,
+    current: &mut Value, player: &mut Value, zone: &str, new_map: bool, now: i64,
+) -> RuleResult<Vec<Value>> {
+    if new_map {
+        match portal_variation(current, zone) {
+            Some("variation_shop") => rogue_3_modes::grant_gold(state, player, 15),
+            Some("variation_6") => {
+                add_hp(player, "max", 3);
+                add_hp(player, "current", 3);
+            }
+            _ => {}
         }
-        _ => {}
     }
+    // Only a successful entry to an authored Sami hidden zone triggers this effect.
+    let zone_id = current["map"]["zones"][zone]["id"].as_str().unwrap_or_default();
+    if !dtnext_data::record::strings(detail.table("GameConst").and_then(|row| row.list("PortalZones")))
+        .any(|id| id == zone_id)
+    {
+        return Ok(Vec::new());
+    }
+    let mut pushes = Vec::new();
+    for (_, buff) in super::super::content::slot_effects(pkg, current, THEME, &["secret_into_reward"]) {
+        let Some(id) = buff.label_value("id") else { continue };
+        let Some(count) = buff.num("count").filter(|count| {
+            count.is_finite() && count.fract() == 0.0 && *count > 0.0 && *count <= f64::from(i32::MAX)
+        }) else { continue };
+        if super::super::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("CHAOS_PURIFY") {
+            pushes.extend(RunRewards::new(pkg, THEME, detail, now).give(state, player, current, id, count as i64)?);
+        }
+    }
+    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn relic_cost(choice: &str) -> Option<&'static str> {

@@ -1454,6 +1454,7 @@ fn finish_grid_route(
     if plan.route.iter().any(|id| id != &plan.origin) {
         dynamics::step_bandits(
             state,
+            pkg,
             &mut map,
             &mut current["module"],
             map_key,

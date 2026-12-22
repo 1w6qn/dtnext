@@ -465,7 +465,8 @@ pub(in crate::rlv2) fn project_options(
     let module = some_or!(document(pkg, "Copper"), return);
     let bag = some_or!(current["module"]["copper"]["bag"].as_object(), return);
     let coins = records(&module, "CopperData");
-    let Ok(count) = coin_counts(pkg, &coins, bag, bag.keys()) else {
+    let drawable_indexes = bag.iter().filter_map(|(index, item)| drawable(detail, item).then_some(index));
+    let Ok(count) = coin_counts(pkg, &coins, bag, drawable_indexes) else {
         return;
     };
     for (choice, count) in [(flower, count.flower), (hazard, count.hazard)] {
@@ -533,11 +534,12 @@ pub(in crate::rlv2) fn begin(
     let seq = next_event_index(state)?;
     let random_seed = seed(now, THEME, &format!("divine|{choice}|{seq}"));
     let indexes: Vec<_> = bag.iter()
-        .filter(|(_, coin)| drawable(coin))
+        .filter(|(_, coin)| drawable(detail, coin))
         .map(|(index, _)| index.clone())
         .collect();
+    RuleError::reject_if(indexes.is_empty(), "钱盒里没有可以投出的通宝")?;
     if family == "chest" {
-        let held = coin_counts(pkg, &coins, bag, bag.keys())?;
+        let held = coin_counts(pkg, &coins, bag, &indexes)?;
         RuleError::reject_if((id == 4 && held.flower == 0) || (id == 5 && held.hazard == 0), "钱盒里没有检定要求的币制")?;
     }
     let copper = pick_n(random_seed, &indexes, draw_count(&module, current)?);

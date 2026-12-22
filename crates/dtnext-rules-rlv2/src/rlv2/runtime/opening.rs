@@ -6,6 +6,7 @@ use super::{
 use crate::rlv2::*;
 use dtnext_rules_core::prelude::*;
 
+mod activity;
 mod band;
 mod recipes;
 
@@ -325,6 +326,7 @@ pub(in crate::rlv2) fn create(
             .transpose()?;
         let mode = Mode::parse(&args.mode)
             .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
+        activity::require_playable(pkg, &detail, args.activity_id.as_deref(), mode, now)?;
         let init = find_init_row(
             &detail,
             mode.id(),
@@ -371,9 +373,6 @@ pub(in crate::rlv2) fn create(
             "predefined": args.predefined_id.as_deref().filter(|id| !id.is_empty()),
             "theme": theme, "start": now, "modeGrade": args.mode_grade, "equivalentGrade": equivalent,
         });
-        if let Some(activity) = args.activity_id.as_deref().filter(|a| !a.is_empty()) {
-            game["activity"] = json!(activity);
-        }
         exploration::clear_run_context(state)?;
         let pending = match recipe.queue {
             Queue::Standard(policy) => {

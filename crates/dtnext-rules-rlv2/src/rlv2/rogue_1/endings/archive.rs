@@ -6,12 +6,16 @@ use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod observations;
+pub(in crate::rlv2) use observations::{note_floor, note_landing, note_roster};
+
 const THEME: &str = "rogue_1";
 const TOTALS: &[&str] = &["rlv2", "progress", THEME, "authoredRelicFacts"];
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Totals {
+    observations: observations::Totals,
     victories: i64,
     scene_visits: BTreeMap<String, i64>,
     passed: BTreeSet<String>,
@@ -43,6 +47,18 @@ fn threshold(
     pkg: &Package, detail: &Record<'_>, outer: &Value, facts: &Totals, fresh_clear: bool, text: &str,
 ) -> Option<(i64, i64)> {
     let one = |yes| Some((i64::from(yes), 1));
+    if let Some(goal) = between(text, "在“前瞻性投资系统”中的投资储备余额最高达到过", "").and_then(count) {
+        // The original BankRewards names the items and threshold; this uses
+        // a previously accepted bank balance, not deposits counted as income.
+        let authored = detail.records("BankRewards").any(|row| {
+            row.i64("UnlockGoldCnt") == Some(goal) && row.i64("RewardType")
+                .and_then(|kind| pkg.enum_name("enum__Torappu_RoguelikeTopicBankRewardType", kind)) == Some("UNLOCK_ITEM")
+        });
+        if authored {
+            let old_record = outer["bank"]["record"].i64_or_zero();
+            return Some((old_record, goal));
+        }
+    }
     if text == "完成游戏结局" {
         return one(fresh_clear || authored_clear(outer, detail, None));
     }
@@ -91,12 +107,7 @@ pub(super) fn record(
     state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
     outer: &mut Value, brief: &Value, success: bool, now: i64,
 ) -> RuleResult {
-    let mode = current["game"]["mode"].str_or_empty();
-    let grade = current["game"]["modeGrade"].i64_or_zero();
-    if !detail.records("Difficulties").any(|row| {
-        row.i64("ModeDifficulty") == Some(crate::rlv2::mode_id(mode))
-            && row.i64_or_zero("Grade") == grade && row.bool("CanUnlockItem") == Some(true)
-    }) { return Ok(()); }
+    if !observations::enabled(detail, &current["game"]) { return Ok(()); }
 
     let steps = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
     let mut facts = crate::ext::ext_read::<Totals>(state, TOTALS)?.unwrap_or_default();
@@ -124,6 +135,7 @@ pub(super) fn record(
         let roster = current["troop"]["chars"].as_object().map_or(0, |chars| chars.len() as i64);
         facts.clear_roster = facts.clear_roster.max(roster);
     }
+    observations::accumulate(state, pkg, detail, current, &mut facts.observations, fresh_clear)?;
     crate::ext::ext_write(state, TOTALS, &facts)?;
 
     let Some(archive) = detail.table("ArchiveComp").and_then(|row| row.table("Relic")) else { return Ok(()); };
@@ -133,7 +145,9 @@ pub(super) fn record(
             || !common::enrollment_open(detail, entry.str("EnrollId"), now)
         { continue; }
         let Some(rule) = items.get(id).and_then(|row| row.nonempty_str("UnlockCondDesc")) else { continue; };
-        let Some((value, target)) = threshold(pkg, detail, outer, &facts, fresh_clear, rule) else { continue; };
+        let Some((value, target)) = threshold(pkg, detail, outer, &facts, fresh_clear, rule)
+            .or_else(|| facts.observations.threshold(detail, fresh_clear, rule))
+        else { continue; };
         let slot = &mut outer["collect"]["relic"][id];
         if value >= target {
             *slot = json!({"state":1,"progress":[]});

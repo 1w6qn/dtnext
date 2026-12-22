@@ -455,7 +455,10 @@ fn build_reward_event(
     p.player["property"] = property;
     let mut extras = hooks.reward_effects(p, r, &detail, &mut earn, before_level, perfect)?;
     if hooks.record_trace() {
-        record_step_battle(p.state, p.player, b.snapshot, r.victory, perfect, r.damage.hp, earn["exp"].as_i64())?;
+        record_step_battle(
+            p.state, p.player, b.snapshot, r.victory, perfect, r.damage.hp, earn["exp"].as_i64(),
+            b.outcome, None,
+        )?;
     }
     extras.currency = hooks.reward_currency(p, r);
     let reward = rewards::RewardRequest {
@@ -479,7 +482,10 @@ fn build_terminal_event(
     }
     hooks.before_summary(p, r)?;
     if hooks.record_trace() {
-        record_step_battle(p.state, p.player, p.battle.snapshot, r.victory, perfect, r.damage.hp, None)?;
+        record_step_battle(
+            p.state, p.player, p.battle.snapshot, r.victory, perfect, r.damage.hp, None,
+            p.battle.outcome, if r.victory { r.verdict.ending.as_deref() } else { None },
+        )?;
     }
     if hooks.summary_mission(p, r)? && !p.player["innerMission"].is_null() {
         p.state.set_value(&["rlv2", "current", "player", "innerMission"], &p.player["innerMission"])?;
@@ -498,6 +504,8 @@ fn record_step_battle(
     perfect: bool,
     hp_loss: i64,
     exp: Option<i64>,
+    outcome: &BattleOutcome,
+    ending: Option<&str>,
 ) -> RuleResult {
     // 同一坐标可能被多次访问，战斗与之后的招募按全局轨迹序号关联。
     let Some(index) = player["trace"].as_array().and_then(|trace| trace.iter().rposition(|entry| {
@@ -520,6 +528,7 @@ fn record_step_battle(
         }
         battle["leastHP"] = player["property"]["hp"]["current"].clone();
     }
+    super::ending_details::note_battle(state, index, &battle, outcome, ending)?;
     crate::ext::ext_set(state, &["rlv2", "run", "steps", &index.to_string(), "battle"], battle)?;
     Ok(())
 }

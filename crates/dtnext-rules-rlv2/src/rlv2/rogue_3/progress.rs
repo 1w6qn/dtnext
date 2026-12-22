@@ -293,6 +293,9 @@ pub(crate) fn settle(
             .map(|mode| outer["record"]["endingCnt"][mode][ending].i64_or_zero())
             .fold(0_i64, i64::saturating_add);
         crate::rlv2::endbook::project_witnessed_clear(pkg, &detail, outer, ending, count, now);
+        if matches!(mode, "NORMAL" | "MONTH_TEAM") {
+            crate::rlv2::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
+        }
     }
     if mode != "NORMAL" {
         return Ok(());

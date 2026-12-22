@@ -439,6 +439,7 @@ fn recruit_assist_char_inner(
     state.save_part("player", player)?;
     state.save_part("inventory", &current["inventory"])?;
     state.save_part("troop", &current["troop"])?;
+    crate::rlv2::rogue_1::endings::note_archive_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
     if let Some(refresh)=rules.troop_refresh{refresh(state,pkg)?;}
     scrap::on_recruit(state)?;
     crate::rlv2::training::recruit(state, &current, &result, candle)?;

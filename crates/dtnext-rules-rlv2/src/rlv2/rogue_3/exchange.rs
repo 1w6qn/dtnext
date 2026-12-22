@@ -154,16 +154,23 @@ pub(in crate::rlv2) fn choice_condition(
 ) -> Option<bool> {
     let (family, step) = exchange_step(choice, "choice_")?;
     let level = current["module"]["chaos"]["level"].i64_or_zero();
-    if family == "ro3_sacrifice1a" {
-        if matches!(step, "3" | "7" | "10") {
-            return Some(level >= 3 && hp_pair(detail, choice).is_some());
-        }
-        if matches!(step, "4" | "8" | "11") {
-            return Some(level >= 3 && gold_chance(detail, choice).is_some());
-        }
+    if matches!(step, "3" | "4" | "7" | "8" | "10" | "11") {
+        let required = detail.dict_record("Choices", choice)
+            .and_then(|row| row.nonempty_str("LockedCoverDesc"))
+            .and_then(|text| text.strip_prefix("（需要<@ro3.lose>")?.strip_suffix("</>坍缩等级）"))
+            .and_then(|text| text.parse::<i64>().ok()).filter(|&value| value >= 0);
+        let authored_reward = if family == "ro3_sacrifice1a" {
+            if matches!(step, "3" | "7" | "10") {
+                hp_pair(detail, choice).is_some()
+            } else {
+                gold_chance(detail, choice).is_some()
+            }
+        } else {
+            true
+        };
+        return Some(authored_reward && required.is_some_and(|required| level >= required));
     }
     match step {
-        "3" | "4" | "7" | "8" | "10" | "11" => Some(level >= 3),
         "12" => Some((5..=6).contains(&level)),
         "13" => Some(level >= 7),
         "14" => Some(

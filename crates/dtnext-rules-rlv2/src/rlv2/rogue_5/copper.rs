@@ -457,10 +457,12 @@ fn draw_count(module: &Record<'_>, current: &Value) -> RuleResult<usize> {
         .max(0) as usize)
 }
 
-fn drawable(item: &Value) -> bool {
-    !item["id"].as_str().is_some_and(|id| {
-        id.starts_with("rogue_5_copper_E_28_") || id.starts_with("rogue_5_copper_E_23_")
-    })
+fn drawable(detail: &Record<'_>, item: &Value) -> bool {
+    let Some(id) = item["id"].as_str() else { return false };
+    // The exclusion belongs to the native coin copy, including exchange
+    // aliases and gilded editions, not to a spelling of the original ID.
+    !detail.dict_record("Items", id).and_then(|row| row.nonempty_str("Usage"))
+        .is_some_and(|usage| usage.contains("不会被投出"))
 }
 
 fn advance_layer(item: &mut Value, buff: &RelicBuff) {
@@ -525,6 +527,7 @@ fn draw(
     random_seed: u64,
 ) -> RuleResult<CopperDraw> {
     let count = draw_count(module, current)?;
+    let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let extra_prob = held_buffs(pkg, current).into_iter()
         .filter(|buff| buff.key == "copper_pop_out_prob_base")
         .filter_map(|buff| buff.num("prob")).sum::<f64>();
@@ -565,7 +568,7 @@ fn draw(
     }
     let slots = bag
         .iter()
-        .filter(|(index, item)| !frozen.contains(index.as_str()) && drawable(item))
+        .filter(|(index, item)| !frozen.contains(index.as_str()) && drawable(&detail, item))
         .map(|(index, _)| index.clone())
         .collect::<Vec<_>>();
     let draw_count = count.saturating_sub(frozen.len());

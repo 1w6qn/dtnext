@@ -36,16 +36,17 @@ pub(in crate::rlv2) fn royal_roll(
         .or_bad_request("原包缺少诸王不再的骰点结果")?;
     match pkg.enum_name("enum__Torappu_DiceResultClass", outcome.i64_or_zero("DiceResultClass")) {
         Some("BAD") => {
-            // The failure copy explicitly describes leaving empty-handed. It must
-            // not inherit the reward or successful scene from NextSceneId.
-            let mut scenes = detail.records("ChoiceScenes").filter_map(|entry| {
-                let row = entry.table("Value")?;
-                (row.str("Title") == Some("诸王不再")
-                    && row.str("Description")?.contains("空手而归")).then(|| entry.str("Key"))?
-            });
-            let scene = scenes.next().or_bad_request("原包缺少诸王不再的失败场景")?;
-            RuleError::reject_if(scenes.next().is_some(), "原包诸王不再的失败场景不唯一")?;
-            Ok(scene.to_owned())
+            // An unsuccessful roll returns to the search, not the final
+            // walk-away. The authored leave choice alone links to that ending.
+            let scene = detail.dict_record("ChoiceScenes", "scene_ro2_king_1")
+                .filter(|row| row.str("Title") == Some("诸王不再")
+                    && row.nonempty_str("Description").is_some_and(|copy| {
+                        copy.starts_with("你并没有看到特别值得获取的财宝")
+                    }))
+                .or_bad_request("原包缺少诸王不再的继续搜索场景")?;
+            Ok(scene.nonempty_str("Id")
+                .filter(|id| *id == "scene_ro2_king_1")
+                .or_bad_request("诸王不再的继续搜索场景编号不符")?.to_owned())
         }
         Some("GOOD") => {
             let scene = detail.dict_record("ChoiceScenes", advertised_next)
@@ -140,13 +141,25 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
         // Do not expose the separate ordinary random-reward menu without its pool.
         return Some(vec!["choice_ro2_king_1".into(), "choice_leave".into()]);
     }
+    if scene == "scene_ro2_king_1"
+        && detail.dict_record("ChoiceScenes", scene)?.str("Title") == Some("诸王不再")
+        && detail.dict_record("Choices", "choice_ro2_king_3")
+            .is_some_and(|row| row.str("Title") == Some("继续寻找诸王的财宝")
+                && row.str("NextSceneId") == Some("scene_ro2_king_2"))
+        && detail.dict_record("Choices", "choice_ro2_king_4")
+            .is_some_and(|row| row.str("Description") == Some("就此离开")
+                && row.str("NextSceneId") == Some("scene_ro2_king_3"))
+    {
+        return Some(vec!["choice_ro2_king_3".into(), "choice_ro2_king_4".into()]);
+    }
     let leave = matches!((family, step),
         ("1" | "4" | "5", "1" | "2" | "3")
             | ("6", "6" | "7")
             | ("blood1" | "liar1" | "expedition", "1" | "2")
             | ("san1", "1" | "3")
             | ("exchange", "10")
-            | ("king", "2" | "3")
+            | ("king", "2" | "3" | "4")
+            | ("wish", "1")
             | ("sacrifice", "4" | "5"));
     leave.then(|| vec!["choice_leave".into()])
 }

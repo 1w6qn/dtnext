@@ -614,6 +614,9 @@ fn recruit_char_inner(
     state.save_part("player", player)?;
     state.save_part("inventory", inventory)?;
     state.save_part("troop", troop)?;
+    if !custom_only && !upgrade {
+        super::rogue_1::endings::note_archive_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
+    }
     if let Some(refresh)=rules.troop_refresh {refresh(state,pkg)?;}
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !custom_only && !upgrade {

@@ -23,6 +23,11 @@ fn first_mission(f: &mut FirstFloor<'_, '_>) -> RuleResult {
 
 fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
     if !f.entry.replacing_source {
+        if !f.entry.recalled && f.source_zone != f.entry.next_zone {
+            // f.player is the accepted, in-flight player. The separate
+            // current snapshot can predate the just-consumed reward/choice.
+            rogue_1_endings::note_archive_floor(f.state, f.pkg, f.current, f.player, f.source_zone)?;
+        }
         rogue_1_battle::cross_zone(f.state, f.player)?;
         if !f.entry.retained && crate::rlv2::battle::layers::advance(f.pkg, f.current, "rogue_1", "layer_zone_in_up_elite_down", |_, buff| {
             buff.num("up_layer").map(|n| n as i64)
@@ -70,6 +75,7 @@ fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
     Ok(scene.map(str::to_owned))
 }
 fn before_save_player(v: &mut NodeVisit<'_, '_, '_>, player: &mut Value) -> RuleResult {
+    rogue_1_endings::note_archive_landing(v.state, v.pkg, v.current, v.landing.kind)?;
     monthly::visit_node(v.state, v.pkg, v.landing.kind);
     rogue_1_opening::refresh_mission(v.state, v.pkg, player);
     Ok(())

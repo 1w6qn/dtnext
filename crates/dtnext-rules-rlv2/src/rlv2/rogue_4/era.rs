@@ -301,6 +301,24 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
     if difficulty.enabled("deploy") {
         runes.attr("level_char_limit_add",&[("value",difficulty.count("deploy") as f64)]);
     }
+    // The native modifier filters DARK elemental damage at application;
+    // attaching it to allies changes incoming Necrosis, not all damage.
+    if difficulty.enabled("necrosis.received") {
+        runes.targeted(
+            "damage_scale[ep_dark]",
+            &[("ep_damage_scale", 1.0 + difficulty.fraction("necrosis.received"))],
+            &[("selector.side", "ally")],
+        );
+    }
+    // The native template adds/removes PHYSICAL_AND_MAGICAL resistance as
+    // each owner enters/leaves [g]rogue_4_apoptosis; no static tile snapshot.
+    if difficulty.enabled("era.enemy.resist") {
+        runes.targeted(
+            "rogue_4_difficulty_buff_11",
+            &[("damage_resistance", difficulty.fraction("era.enemy.resist"))],
+            &[("selector.side", "enemy")],
+        );
+    }
     let Some(row) = active_rule(pkg,current) else { return runes.entries; };
     let text = row.str("FunctionDesc").unwrap_or_default();
     let percent = |before| number_after(text,before,"%").map(|n|n as f64/100.0);

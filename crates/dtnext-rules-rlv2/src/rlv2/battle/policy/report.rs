@@ -37,10 +37,10 @@ impl ReportRules for Rogue1 {
     }
 }
 impl ReportRules for Rogue2 {
-    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, _common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
+    fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, common: &BattleFacts, _sky: SkyReport<'_>) -> ThemeFacts {
         ThemeFacts::Rogue2(Rogue2Facts {
             knight_lost: sea_story::knight_lost(pkg, report),
-            healing: report["battleData"]["stats"]["totalHeal"].as_f64().map_or(0, |heal| (heal.max(0.0) * 1000.0).round() as i64),
+            healing: common.total_heal_milli.unwrap_or_default(),
             drifter_escapes: sea_archive::drifter_escapes(report),
             endbook: sea_story::endbook_battle_facts(report),
             relic_kills: logged_counter(report, sea::BATTLE_KILL_COUNTER),

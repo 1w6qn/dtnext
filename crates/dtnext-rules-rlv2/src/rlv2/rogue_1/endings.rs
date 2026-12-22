@@ -2,6 +2,10 @@ use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 mod archive;
+pub(in crate::rlv2) use archive::{
+    note_floor as note_archive_floor, note_landing as note_archive_landing,
+    note_roster as note_archive_roster,
+};
 
 const THEME: &str = "rogue_1";
 const DOLL: &str = "rogue_1_relic_m16";
@@ -232,7 +236,6 @@ pub(crate) fn settle(
     for (id, unlocked) in [
         (DOLL, clear(outer, ENDINGS[0])),
         (SCARF, clear(outer, ENDINGS[1])),
-        (DANCE, ENDINGS.iter().any(|ending| clear(outer, ending))),
     ] {
         if unlocked && outer["collect"]["relic"][id]["state"].i64_or_zero() == 0 {
             outer["collect"]["relic"][id] = json!({"state":1,"progress":[]});

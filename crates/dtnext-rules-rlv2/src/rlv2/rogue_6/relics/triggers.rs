@@ -176,6 +176,37 @@ pub(in crate::rlv2) fn enter_floor(
 ) -> RuleResult<Vec<Value>> {
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
     let mut pushes = Vec::new();
+
+    // FEATURE rewards already enter inventory.consumable through RunRewards.
+    // Consume only held, package-authored AP receipts, on materializing a grid.
+    let ap_item = "rogue_6_ap";
+    if current["module"]["gridZone"]["stepRemain"].is_i64()
+        && roguelike_item_type(pkg, &detail, ap_item).as_deref() == Some("SPECIAL_ZONE_AP")
+    {
+        let due: Vec<_> = current["inventory"]["consumable"]
+            .object_entries()
+            .filter_map(|(id, stored)| {
+                let units = stored.as_i64().filter(|n| *n > 0)?;
+                if roguelike_item_type(pkg, &detail, id).as_deref() != Some("FEATURE") {
+                    return None;
+                }
+                let buffs = relic_buffs(pkg, THEME, id)?;
+                let mut effects = buffs.iter().filter(|buff| buff.key == "zone_into_reward_once"
+                    && buff.text("id").as_deref() == Some(ap_item));
+                let amount = effects.next()?.num("count").filter(|n| {
+                    n.is_finite() && n.fract() == 0.0 && *n > 0.0 && *n <= f64::from(i32::MAX)
+                })? as i64;
+                effects.next().is_none().then(|| (id.clone(), units, amount.saturating_mul(units)))
+            })
+            .collect();
+        for (id, units, amount) in due {
+            pushes.extend(grant_effect(
+                state, pkg, &detail, current, player, ap_item, amount, now, "floor-entry-ap",
+            )?);
+            crate::rlv2::consumable_add(current, &id, -units);
+        }
+    }
+
     for (slot, id, effect) in active_entries(pkg, current, "zone_into_reward") {
         let reward = effect.text("id").unwrap_or_default();
         if effect.text("zone").as_deref() != Some(zone_id)

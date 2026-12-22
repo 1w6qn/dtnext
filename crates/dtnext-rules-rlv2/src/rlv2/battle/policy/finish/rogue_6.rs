@@ -73,7 +73,7 @@ impl FinishRules for Rogue6 {
         }
         if r.victory && !b.hunt {
             let wandering = portal::is_wandering_resident(p.state, b.zone, b.node_index);
-            p.pushes.extend(portal::settle_resident_victory(p.state, b.zone, b.node_index)?);
+            p.pushes.extend(portal::settle_resident_victory(p.state, p.pkg, b.zone, b.node_index)?);
             if !wandering {
                 p.pushes.extend(mechanics::clear_weather(p.state, p.pkg, p.player, b.zone, b.node_index, b.now)?);
             }

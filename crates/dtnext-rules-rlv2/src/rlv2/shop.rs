@@ -590,11 +590,12 @@ pub(super) fn build_shop_content(
     let mut specs: Vec<(String, i64)> = Vec::new();
     let tiered=merchant.graded_collection;
     let preferred = if (merchant.graded_collection || merchant.copper_extensions) && node.is_object() {
-        let preferred = band_shop_tickets(pkg, current, detail, theme, "pool_recruit_2", merchant.copper_extensions);
+        let preferred = band_shop_tickets(pkg, current, detail, theme, "pool_recruit_2",
+            merchant.temporary_ticket, merchant.copper_extensions);
         if preferred.is_empty() && merchant.copper_extensions {
             // The existing Jieyuan shelf used both names for its one recruit
             // slot; keep its compatibility path without creating another slot.
-            band_shop_tickets(pkg, current, detail, theme, "pool_shop_upgrade", true)
+            band_shop_tickets(pkg, current, detail, theme, "pool_shop_upgrade", None, true)
         } else {
             preferred
         }
@@ -932,10 +933,10 @@ fn apply_rogue_3_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goo
 /// Resolve a declared source slot, never infer slots from saved goods or price.
 fn band_shop_tickets(
     pkg: &Package, current: &Value, detail: &Record<'_>, theme: &str, source_slot: &str,
-    legacy_profession_preference: bool,
+    priced_temporary_ticket: Option<&str>, legacy_profession_preference: bool,
 ) -> Vec<String> {
     let mut tickets = std::collections::BTreeSet::new();
-    for (_, buffs) in content::active_relic_buffs(pkg, current, theme) {
+    for (slot, buffs) in content::active_relic_buffs(pkg, current, theme) {
         let mut destinations = buffs.iter()
             .filter(|buff| buff.key == "change_shop_slot_pool")
             .filter_map(|buff| {
@@ -945,6 +946,26 @@ fn band_shop_tickets(
             });
         let Some(destination) = destinations.next() else { continue };
         if destinations.any(|target| target != destination) { continue; }
+        if destination == "pool_recruit_temp_01" {
+            // Membership is shown by this same band's declared startup ticket
+            // and its purchase text. Only a theme already quoting it may post it.
+            if let Some(id) = priced_temporary_ticket.filter(|id| {
+                let supported = detail.dict_record("RecruitTickets", id).is_some()
+                    && roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+                    && buffs.iter().any(|buff| buff.key == "initial_recruit_reward"
+                        && buff.text("id").as_deref() == Some(*id) && buff.num("count") == Some(1.0));
+                if !supported { return false; }
+                let Some(name) = detail.dict_record("Items", id)
+                    .and_then(|item| item.nonempty_str("Name")) else { return false };
+                current["inventory"]["relic"][slot].field_str("id")
+                    .and_then(|band| detail.dict_record("Items", band))
+                    .and_then(|item| item.str("Usage"))
+                    .is_some_and(|usage| usage.contains(&format!("可以购买到{name}")))
+            }) {
+                tickets.insert(id.to_owned());
+            }
+            continue;
+        }
         let Some(group) = destination.strip_prefix("pool_recruit_double_")
             .filter(|group| !group.is_empty() && group.bytes().all(|c| c.is_ascii_digit()))
         else { continue };
