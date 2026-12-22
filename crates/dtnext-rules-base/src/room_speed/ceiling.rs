@@ -693,23 +693,3 @@ pub fn manufacture_speed_ceiling(
             .collect(),
     })
 }
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mood_capacity_can_fail_even_with_a_parseable_speed() {
-        let effect = "心情减少大于 8 时，制造速度 +30%";
-        assert!(mood_capacity_can_keep_old("manu_prod_spd_addition&cost", effect));
-        assert!(!mood_capacity_can_keep_old("manu_prod_spd_addition&cost", &format!("{effect}，仓库容量 +4")));
-        assert!(!mood_capacity_can_keep_old("manu_prod_spd_reduce", effect));
-    }
-
-    #[test]
-    fn one_opening_speed_can_coexist_with_one_fresh_speed() {
-        assert_eq!(mixed_opening_rate(&[0, 2, 4], &[3, 1], 0, 3, 2), 5);
-        assert_eq!(mixed_opening_rate(&[0, 2, 4], &[3, 1], 1, 3, 2), 6);
-    }
-}

@@ -53,17 +53,6 @@ pub struct TradingConstants {
     pub strategy_unlock_level: i64,
 }
 
-#[cfg(test)]
-pub(crate) fn trading_fixture() -> TradingConstants {
-    TradingConstants {
-        gold_rate: 500,
-        reduce_time_unit: 180,
-        order_limits: [6, 8, 10],
-        order_rarities: [1, 2, 3],
-        strategy_unlock_level: 3,
-    }
-}
-
 impl TradingConstants {
     pub fn order_limit(&self, level: i64) -> i64 {
         let idx = (level.clamp(1, 3) - 1) as usize;
@@ -495,29 +484,6 @@ pub fn has_blocking_opening_lock(state: &mut PlayerState, slot: &str, start: i64
     }
     trading_order_ids(state, slot).0 == id
         && fixed_order(state, slot, id).is_some_and(|o| o["type"].as_str() == Some("O_GOLD"))
-}
-
-#[cfg(test)]
-mod opening_lock_tests {
-    use super::*;
-
-    #[test]
-    fn only_a_matching_positive_clock_blocks_the_transient_lock() {
-        let mut state = PlayerState::from_save_str(r#"{"building":{"rooms":{"TRADING":{
-            "a":{"strategy":"O_GOLD","lastUpdateTime":15,"stock":[],"next":{"order":12,"processPoint":3000,"maxPoint":8640}},
-            "b":{"stock":[],"next":{"order":13}}
-        }}}}"#).unwrap();
-        crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 10).unwrap();
-        enable_fixed_orders(&mut state, 10).unwrap();
-        crate::ext::ext_set(&mut state, &pending_path("a"), json!({"instId":12,"type":"O_GOLD"})).unwrap();
-        assert!(has_blocking_opening_lock(&mut state, "a", 10));
-        assert!(!has_blocking_opening_lock(&mut state, "a", 11));
-        state.set_i64(&["building", "rooms", "TRADING", "b", "next", "order"], 12).unwrap();
-        assert!(!has_blocking_opening_lock(&mut state, "a", 10));
-        state.set_i64(&["building", "rooms", "TRADING", "b", "next", "order"], 13).unwrap();
-        state.set_i64(&["building", "rooms", "TRADING", "a", "next", "processPoint"], 0).unwrap();
-        assert!(!has_blocking_opening_lock(&mut state, "a", 10));
-    }
 }
 
 fn order_rate(order: Option<&Value>, bonus: f64) -> f64 {

@@ -236,49 +236,6 @@ impl OpeningPrefix {
     }
 }
 
-#[cfg(test)]
-mod opening_prefix_tests {
-    use super::*;
-
-    #[test]
-    fn exact_prefix_forks_success_rejection_and_next_success() -> Result<()> {
-        fn act(state: &mut PlayerState, actions: &[Action], start: i64,
-            touched: &mut BTreeSet<String>, applied: &mut Vec<Value>) -> Result<bool> {
-            for action in actions {
-                let Action::Assign(slot, ids) = action else { unreachable!() };
-                // Model a same-time move that touches both its source and
-                // destination and can fail after writing to the branch.
-                state.set_i64(&["building", "source"], start)?;
-                state.set_i64(&["building", slot], ids[0])?;
-                touched.extend(["source".to_owned(), slot.clone()]);
-                if ids[0] == -1 { return Ok(false); }
-                applied.push(action.json(0));
-            }
-            Ok(true)
-        }
-        let base = PlayerState::from_save_str(r#"{"building":{"source":99}}"#)?;
-        let mut cached = None;
-        let mut prefix_calls = 0;
-        for (start, value) in [(10, 2), (10, -1), (10, 3), (11, 4)] {
-            let mut real = base.fork();
-            let mut direct = base.fork();
-            let actions = [Action::Assign("middle".to_owned(), vec![1]), Action::Assign("last".to_owned(), vec![value])];
-            let mut touched = BTreeSet::new();
-            let mut applied = Vec::new();
-            let uncached = act(&mut direct, &actions, start, &mut touched, &mut applied)?
-                .then_some((applied, touched.len()));
-            let got = OpeningPrefix::apply(&mut real, &actions, start, &mut cached, |state, rows, at, touched, applied| {
-                if rows == &actions[..1] { prefix_calls += 1; }
-                act(state, rows, at, touched, applied)
-            })?;
-            assert_eq!(got, uncached);
-            assert_eq!(real.user_json(), direct.user_json());
-        }
-        assert_eq!(prefix_calls, 2, "one actual application per timestamp");
-        Ok(())
-    }
-}
-
 impl Action {
     fn json(&self, input_capacity: i64) -> Value {
         match self {

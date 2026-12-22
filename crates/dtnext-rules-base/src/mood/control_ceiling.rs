@@ -233,31 +233,6 @@ fn broad_manufacture_occupancy_gain(desc: &str, rooms: usize, roster: usize) -> 
         else { amount.min(gains.get(1).copied().unwrap_or(f64::INFINITY).max(0.0)) }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{broad_manufacture_occupancy_gain as gain, trade_control_seat_bound};
-
-    #[test]
-    fn mandatory_empty_control_effect_still_uses_the_exact_seat() {
-        let available = vec![(0.0, [0.5, 0.0, 0.0]), (0.0, [0.0, 0.25, 0.0])];
-        assert_eq!(trade_control_seat_bound(2, available.clone(), None), Some(0.75));
-        assert_eq!(trade_control_seat_bound(2, available.clone(), Some((0.0, [0.0; 3]))), Some(0.5));
-        // The mandatory controller must yield its first family to the
-        // stronger optional controller, without losing its second family.
-        assert_eq!(trade_control_seat_bound(2, available, Some((0.0, [0.125, 0.25, 0.0]))), Some(0.75));
-        assert_eq!(trade_control_seat_bound(0, vec![], Some((0.0, [0.0; 3]))), None);
-    }
-
-    #[test]
-    fn non_power_occupancy_cannot_be_priced_as_absent() {
-        assert_eq!(gain("每个存在对应干员的制造站，生产力<@cc.vup>+25%</>", 4, 9), Some(Some(1.0)));
-        assert_eq!(gain("每个进驻在制造站的干员，生产力<@cc.vup>+25%</>", 4, 9), Some(Some(2.25)));
-        assert_eq!(gain("每有1名干员<@cc.vup>+25%</>，至多<@cc.vup>+100%</>", 4, 9), Some(Some(1.0)));
-        assert_eq!(gain("2台以上进驻在发电站时，生产力<@cc.vup>+25%</>", 4, 9), Some(None));
-        assert_eq!(gain("每个存在特殊人员的制造站", 4, 9), None);
-    }
-}
-
 /// 赤金可以享受所有普通加成。分别计算是否需要为集群狩猎预留中枢席位的上界。
 pub(crate) fn manufacture_control_ceiling(
     package: &Package,

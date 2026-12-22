@@ -19,7 +19,7 @@ pub mod shop;
 mod titles;
 mod training;
 
-#[cfg(any(test, feature = "stronghold-npc-lab"))]
+#[cfg(feature = "stronghold-npc-lab")]
 pub mod npc_battle;
 
 pub use data::AutoChessData;

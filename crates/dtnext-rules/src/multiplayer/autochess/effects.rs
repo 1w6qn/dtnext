@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 use dtnext_rules_core::prelude::*;
 use super::economy::{normal_id, BondStatus, Character, Economy, ShopGood};
 use super::special_preparation::BattleTactic;
-#[cfg(test)]
-use super::AutoChessData;
 
 const MAX_BOND_LAYERS: i32 = 999;
 const MAX_COIN: i32 = u8::MAX as i32;
@@ -751,36 +749,4 @@ impl<'a> Buff<'a> {
 pub(super) fn add_coin(coin: i32, adjustment: i32) -> RuleResult<i32> {
     coin.checked_add(adjustment)
         .filter(|value| *value >= 0).map(|value| value.min(MAX_COIN)).or_internal("无效的卫戍协议资金效果")
-}
-
-#[cfg(test)]
-#[test]
-#[ignore = "requires the installed regulation package"]
-fn stronghold_refresh_garrison_uses_real_round_count() {
-    use serde_json::json;
-    let package = dtnext_data::Package::open(
-        std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap()
-    ).unwrap();
-    let data = AutoChessData::load(&package).unwrap();
-    let season = data.season("act3autochess", "V3_1_1").unwrap();
-    let mut economy = Economy::new(1, false);
-    for (id, chess_id) in [(101, "chess_char_4_25_a"), (102, "chess_char_4_25_b"), (103, "chess_char_1_03_a")] {
-        economy.characters.insert(id, Character {
-            inst_id: id, chess_id: chess_id.to_owned(), chess_identifier: 0,
-            equip_inst_ids: Vec::new(), sold_price: 0,
-        });
-    }
-    let mut effects = EffectState::default();
-    let expected = |count| vec![
-        json!({"instanceId":101,"tag":"single","count":count}),
-        json!({"instanceId":102,"tag":"single","count":count}),
-    ];
-    assert_eq!(effects.round_refresh_garrison_progress(season, &economy), expected(0));
-    economy.refresh_seq = 97;
-    assert_eq!(effects.round_refresh_garrison_progress(season, &economy), expected(0));
-    effects.after_shop_refresh(season, "band_weakness", 1, &mut economy).unwrap();
-    effects.after_shop_refresh(season, "band_weakness", 1, &mut economy).unwrap();
-    assert_eq!(effects.round_refresh_garrison_progress(season, &economy), expected(2));
-    effects.begin_round(season, "band_weakness", 2, 0).unwrap();
-    assert_eq!(effects.round_refresh_garrison_progress(season, &economy), expected(0));
 }

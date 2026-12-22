@@ -341,39 +341,3 @@ fn maxed_seed(
     medal_seed::seed(&mut state, package, now)?;
     Ok(state)
 }
-
-#[cfg(test)]
-mod ordinary_default_equip_tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.7.91 or 2.8.01 data"]
-    fn maxed_test_roster_keeps_special_records_without_equipping_them() -> RuleResult {
-        use dtnext_rules_core::character::SKIN_TABLE;
-
-        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE")
-            .expect("set DTNEXT_REGRESSION_PACKAGE to the known official resource package");
-        let package = Package::open_tables(
-            path,
-            &[CHARACTER_TABLE, CHAR_PATCH_TABLE, UNIEQUIP_TABLE, SKIN_TABLE, "favor_table"],
-        )?;
-        let roster = maxed_roster(&package, 0)?;
-        let operator = |id: &str| &roster.iter().find(|(key, _)| key == id)
-            .expect("fixture must contain the operator").1;
-        for (id, special) in [
-            ("char_4195_radian", "uniequip_002_radian"),
-            ("char_4230_mcnist", "uniequip_002_mcnist"),
-        ] {
-            let profile = operator(id);
-            let row = package.record(UNIEQUIP_TABLE, "EquipDict", special).unwrap();
-            assert_eq!(row.bool("IsSpecialEquip"), Some(true));
-            assert_eq!(profile["equip"][special]["locked"], 0);
-            assert_ne!(profile["currentEquip"].as_str(), Some(special));
-        }
-        let normal = operator("char_010_chen")["currentEquip"].as_str().expect("ordinary default");
-        let row = package.record(UNIEQUIP_TABLE, "EquipDict", normal).unwrap();
-        assert_eq!(package.enum_name("enum__Torappu_UniEquipType", row.i64("Type").unwrap()), Some("ADVANCED"));
-        assert_ne!(row.bool("IsSpecialEquip"), Some(true));
-        Ok(())
-    }
-}

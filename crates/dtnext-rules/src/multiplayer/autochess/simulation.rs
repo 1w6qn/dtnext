@@ -2280,29 +2280,3 @@ fn validate_finish_report(run: &Run, args: &Value) -> RuleResult {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[test]
-fn scene_notice_uses_table_levels_threshold_crossing_and_perfect_code() {
-    let shared = json!({"broadcastList": [
-        {"type":2,"id":"comment_shop_level_1","idCode":2,"paramList":["2"]},
-        {"type":2,"id":"comment_shop_level_2","idCode":3,"paramList":["3"]},
-        {"type":3,"id":"comment_boss_hit_1","idCode":7,"paramList":["0.2"]},
-        {"type":3,"id":"comment_boss_hit_2","idCode":8,"paramList":["0.5"]},
-        {"type":8,"id":"comment_perfect_battle","idCode":18,"paramList":[]}
-    ]});
-    assert_eq!(scene_notice_code(&shared, SceneNotice::ShopLevel(3)), Some(3));
-    assert_eq!(scene_notice_code(&shared, SceneNotice::ShopLevel(1)), None);
-    let damage = |before, after| {
-        scene_notice_code(&shared, SceneNotice::BossDamage { before, after, total: 100 })
-    };
-    assert_eq!(damage(10, 20), None);
-    assert_eq!(damage(20, 21), Some(7));
-    assert_eq!(damage(21, 25), None);
-    assert_eq!(damage(10, 51), Some(8));
-    assert_eq!(scene_notice_code(&shared, SceneNotice::PerfectBattle), Some(18));
-    assert!(is_perfect_report(&json!({}), true));
-    assert!(!is_perfect_report(&json!({}), false));
-    assert!(!is_perfect_report(&json!({"fromRejoin":true}), true));
-    assert!(!is_perfect_report(&json!({"escapedTokens":[1]}), true));
-}

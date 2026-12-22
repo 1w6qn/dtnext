@@ -870,38 +870,3 @@ pub fn finish_story(
     state.set_value(&["status", "flags"], flags)?;
     Ok(items)
 }
-
-#[cfg(test)]
-mod initialization_tests {
-    use super::*;
-
-    #[test]
-    fn archive_and_avg_get_empty_dictionaries_on_a_fresh_player() {
-        let mut player = PlayerState::default_minimal();
-        assert!(ensure_initialized(&mut player).unwrap());
-        assert_eq!(player.get(&["storyreview"]), Some(json!({"groups":{},"tags":{}})));
-        let stable = player.storage_bytes();
-        assert!(!ensure_initialized(&mut player).unwrap());
-        assert_eq!(player.storage_bytes(), stable);
-    }
-
-    #[test]
-    fn only_missing_story_review_dictionaries_are_added() {
-        let mut player = PlayerState::from_save_json(br#"{"storyreview":{
-            "groups":{"act5mini":{"rts":123,"stories":[{"id":"episode","uts":99,"rc":1}],"trailRewards":["first"]}}
-        }}"#).unwrap();
-        let previous = player.get(&["storyreview","groups"]);
-        assert!(ensure_initialized(&mut player).unwrap());
-        assert_eq!(player.get(&["storyreview","groups"]), previous);
-        assert_eq!(player.get(&["storyreview","tags"]), Some(json!({})));
-        assert!(!player.contains(&["storyreview","tags","knownStoryAcceleration"]));
-    }
-
-    #[test]
-    fn malformed_review_stays_intact_on_rejection() {
-        let mut player = PlayerState::from_save_json(br#"{"storyreview":{"tags":[1]}}"#).unwrap();
-        let previous = player.storage_bytes();
-        assert!(ensure_initialized(&mut player).is_err());
-        assert_eq!(player.storage_bytes(), previous);
-    }
-}

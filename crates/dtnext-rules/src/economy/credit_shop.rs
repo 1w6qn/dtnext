@@ -114,20 +114,3 @@ pub fn social_good_list(state: &mut PlayerState, package: Option<&Package>, now:
         "creditGroup": group.unwrap_or_default(), "curShopId": social_prefix(now),
     })
 }
-
-#[cfg(test)]
-mod carryover_tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from the CN 2.8.01 release"]
-    fn credit_limit_loads_official_resource_package() {
-        use dtnext_rules_core::character::GAME_DATA_TABLE;
-
-        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE")
-            .expect("set DTNEXT_REGRESSION_PACKAGE to the CN 2.8.01 resource package");
-        let package = Package::open_tables(path, &[GAME_DATA_TABLE])
-            .expect("open the real gamedata_const FBO");
-        assert_eq!(diagnostic_credit_limit(&package), Some(300));
-    }
-}

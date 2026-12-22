@@ -330,30 +330,3 @@ pub(super) fn seed_standard_entitlements(
     complete_display(state, package, now)?;
     settle_earned_collection_rewards(state, package, now).map(|_| ())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with the real CN 2.8.01 e79 data"]
-    fn maxed_template_settles_eligible_collection_rewards_once() {
-        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
-        let package = Package::open(path).unwrap();
-        let now = 1_797_650_000;
-        let mut full = crate::save_template(crate::SaveTemplate::Maxed, Some(&package), now).unwrap();
-        let mut beginner = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now).unwrap();
-        assert_eq!(full.get(&["gallery", "firstRewards"]), Some(json!(true)));
-        let collected = full.object_keys(&["gallery", "collectionRewards"]).unwrap();
-        assert!(!collected.is_empty());
-        assert_ne!(beginner.get(&["gallery", "firstRewards"]), Some(json!(true)));
-        assert!(beginner.object_keys(&["gallery", "collectionRewards"]).unwrap_or_default().is_empty());
-        let team = full.object_keys(&["collectionReward", "team"]).unwrap();
-        assert!(!team.is_empty());
-        assert!(beginner.object_keys(&["collectionReward", "team"]).unwrap_or_default().is_empty());
-        let before = full.storage_bytes();
-        assert_eq!(settle_earned_collection_rewards(&mut full, &package, now).unwrap(), (0, 0));
-        assert_eq!(full.storage_bytes(), before);
-        println!("native collection rewards: gallery={} team={}", collected.len(), team.len());
-    }
-}

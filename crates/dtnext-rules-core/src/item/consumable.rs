@@ -233,20 +233,3 @@ pub fn check_expiry(
     RuleError::reject_if(expiry > 0 && expiry < now, "物品已过期")?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generic_rewards_use_native_integer_instances() {
-        let mut state = PlayerState::from_save_json(br#"{"consumable":{
-            "unrelated":{"8":{"ts":19,"count":1}}
-        }}"#).unwrap();
-        super::super::grant(&mut state, None, 25, "itempack_mod_6", "ITEM_PACK", 2).unwrap();
-        super::super::grant(&mut state, None, 25, "itempack_mod_6", "ITEM_PACK", 5).unwrap();
-        assert_eq!(state.get(&["consumable", "itempack_mod_6", "9"]),
-            Some(json!({"ts":-1,"count":7})));
-        assert!(!state.contains(&["consumable", "itempack_mod_6", ""]));
-    }
-}

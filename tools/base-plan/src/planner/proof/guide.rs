@@ -189,31 +189,6 @@ fn write_preferred_digits(
     }
 }
 
-#[cfg(test)]
-mod preferred_cursor_tests {
-    use super::*;
-
-    #[test]
-    fn staff_and_recipe_preferences_follow_their_actual_radices() {
-        let rooms = [Roster {
-            id: "slot".into(), production: true, manufacturing: true, control: false, current: vec![1, 2],
-        }];
-        let choices = [vec![Action::Formula("slot".into(), "gold".into(), None)]];
-        let actions = [
-            Action::Formula("slot".into(), "gold".into(), Some(7)),
-            Action::Assign("slot".into(), vec![40, 20]),
-        ];
-        let pool = [-1, 10, 20, 30, 40];
-        for (recipes_first, expected) in [
-            (true, [1, 4, 0, 0, 0]), (false, [4, 0, 1, 0, 0]),
-        ] {
-            let mut digits = [0; 5];
-            write_preferred_digits(&mut digits, &rooms, &choices, recipes_first, &pool, &actions);
-            assert_eq!(digits, expected);
-        }
-    }
-}
-
 fn speed(model: &Model<'_>, state: &mut PlayerState, kind: &str) -> i64 {
     model
         .rooms

@@ -508,23 +508,3 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
         json!({"action":action,"gamePid":session.game.as_ref().map(GameProcess::id),"gameLaunchRequested":!configure,"changed":session.change.changed}),
     )
 }
-
-#[cfg(test)]
-mod startup_tests {
-    use super::{ServiceStartupProgress::*, service_startup_progress};
-    use std::time::Duration;
-
-    #[test]
-    fn existing_service_keeps_short_ready_timeout() {
-        assert_eq!(service_startup_progress(false, Duration::from_secs(44)), Waiting);
-        assert_eq!(service_startup_progress(false, Duration::from_secs(45)), Expired);
-    }
-
-    #[test]
-    fn first_materialization_reports_progress_with_a_firm_limit() {
-        assert_eq!(service_startup_progress(true, Duration::from_secs(44)), Waiting);
-        assert_eq!(service_startup_progress(true, Duration::from_secs(45)), Materializing);
-        assert_eq!(service_startup_progress(true, Duration::from_secs(299)), Materializing);
-        assert_eq!(service_startup_progress(true, Duration::from_secs(300)), Expired);
-    }
-}

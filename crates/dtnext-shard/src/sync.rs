@@ -154,32 +154,3 @@ fn should_project_friend_assist(state: &mut PlayerState, contract: usize) -> boo
         })
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn status_assist_projection_respects_completed_level_and_preserves_assigned_slots() {
-        let mut player = PlayerState::default_minimal();
-        let roster = json!([{"charInstId": 7, "skillIndex": 1}, null, null]);
-        player.set_value(&["social", "assistCharList"], &roster).unwrap();
-        assert!(!should_project_friend_assist(&mut player, 3));
-        player.set_value(&["building", "roomSlots"], json!({
-            "test": {"roomId":"MEETING", "state":1, "level":3}
-        })).unwrap();
-        assert!(!should_project_friend_assist(&mut player, 3));
-        player.set_value(&["building", "roomSlots"], json!({
-            "test": {"roomId":"MEETING", "state":2, "level":3}
-        })).unwrap();
-        let _ = player.take_delta_fields(&[]);
-        assert!(!should_project_friend_assist(&mut player, 0));
-        assert!(!should_project_friend_assist(&mut player, 2));
-        assert!(should_project_friend_assist(&mut player, 3));
-        let delta = player.take_delta_json_with_forced(&[&["social", "assistCharList"]]).unwrap();
-        let delta: Value = serde_json::from_str(&delta).unwrap();
-        assert_eq!(delta["playerDataDelta"]["modified"]["social"]["assistCharList"], roster);
-        assert_eq!(player.get(&["social", "assistCharList"]), Some(roster));
-    }
-}

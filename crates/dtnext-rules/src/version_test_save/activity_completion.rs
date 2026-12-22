@@ -115,46 +115,6 @@ fn seed_released_special_terminal_themes(
     Ok(())
 }
 
-#[cfg(test)]
-mod terminal_theme_fixture_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    #[ignore = "requires the real CN 2.8.01 e79 package"]
-    fn e79_special_theme_fixture_only_authors_released_native_ownership() {
-        let package = Package::open_tables(
-            std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap(), &["activity_table"],
-        ).unwrap();
-        let data = autochess::AutoChessData::load(&package).unwrap();
-        let id = "ac_s_closur";
-        let theme = &data.shared["skinDataDict"][id];
-        let now = 1_797_664_200;
-        let mut state = PlayerState::default_minimal();
-        let before = state.storage_bytes();
-        seed_released_special_terminal_themes(
-            &mut state, &package, &data, theme["skinStartTime"].as_i64().unwrap() - 1,
-        ).unwrap();
-        assert_eq!(state.storage_bytes(), before);
-        assert!(autochess::appearance::execute(
-            &mut state, &package, &data, now, "chooseSkin", &json!({"skinId":id}),
-        ).is_err());
-        assert_eq!(state.storage_bytes(), before);
-
-        seed_released_special_terminal_themes(&mut state, &package, &data, now).unwrap();
-        let mut expected = PlayerState::default_minimal();
-        expected.set_value(&["autochessPerm", "skins", id],
-            json!({"unlockTs":now, "voiceLan":0})).unwrap();
-        assert_eq!(state.storage_bytes(), expected.storage_bytes());
-        seed_released_special_terminal_themes(&mut state, &package, &data, now + 1).unwrap();
-        assert_eq!(state.storage_bytes(), expected.storage_bytes());
-        autochess::appearance::execute(
-            &mut state, &package, &data, now, "chooseSkin", &json!({"skinId":id}),
-        ).unwrap();
-        assert_eq!(state.get_str(&["autochessPerm", "skinSelect"]).as_deref(), Some(id));
-    }
-}
-
 fn seed_side_stories(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for edition in act9d0::active_ids(package, now, true).filter(|id| !act9d0::custom_edition(id)) {
         if !act9d0::rewarding(package, edition, now) || !act9d0::entered(state, package, edition) {

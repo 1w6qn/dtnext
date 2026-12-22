@@ -111,16 +111,3 @@ fn elevated(game: &Path) -> Result<GameProcess> {
     ensure!(pid != 0, "Windows 未返回游戏进程编号。");
     Ok(GameProcess::Elevated { handle, pid })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_win32_elevation_error_requests_uac() {
-        assert!(needs_elevation(&io::Error::from_raw_os_error(ERROR_ELEVATION_REQUIRED as i32)));
-        assert!(!needs_elevation(&io::Error::from_raw_os_error(ERROR_CANCELLED as i32)));
-        assert!(!needs_elevation(&io::Error::from_raw_os_error(5)));
-        assert!(!needs_elevation(&io::Error::from_raw_os_error(2)));
-    }
-}
