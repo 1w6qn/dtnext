@@ -3,7 +3,7 @@ use super::*;
 
 /// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
 pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
-    let theme = common::require_theme(state)?;
+    let theme = common::require_playable_theme(state, pkg)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::finish_event(state, pkg, now);
     }
@@ -405,7 +405,7 @@ pub(super) fn move_to_event(
     now: i64,
     to: &Value,
 ) -> RuleResult {
-    let theme = common::require_theme(state)?;
+    let theme = common::require_playable_theme(state, pkg)?;
     let pool_config = active_pool_config(state, &theme)?;
     let mut current = common::require_current(state)?;
     {

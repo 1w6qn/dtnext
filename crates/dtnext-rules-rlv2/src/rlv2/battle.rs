@@ -148,7 +148,7 @@ pub(super) fn start_battle_at_node(
     now: i64,
     to: &Value,
 ) -> RuleResult<String> {
-    let theme = common::require_theme(state)?;
+    let theme = common::require_playable_theme(state, pkg)?;
     let pool_config = active_pool_config(state, &theme)?;
     let mut player = common::require_player(state)?;
     RuleError::reject_if(player.field_str("state") != Some("WAIT_MOVE"), "当前不处于可移动状态")?;
@@ -447,7 +447,7 @@ fn start_queued_battle_inner(
     stage_id: &str,
     squad: &Value,
 ) -> RuleResult<String> {
-    let theme = common::require_theme(state)?;
+    let theme = common::require_playable_theme(state, pkg)?;
     if theme == "rogue_6" && super::blackstream_mechanics::hunt_waiting(state) {
         let battle_id = super::blackstream_mechanics::start_hunt(state, now, stage_id, None)?;
         super::mercenary::record_squad(state, squad)?;

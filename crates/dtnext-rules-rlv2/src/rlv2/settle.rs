@@ -10,8 +10,8 @@ use super::common::{self, default_ending, mode_id};
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
 const ZONE_SCORES_ROGUE6: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
 
-/// 六份抓包均比 1.2 高一个浮点间隔，来源未确认。
-const BUFF_EFFICIENCY: f64 = 1.2000000000000002;
+/// 界园特殊模式没有样本奖励，保留原客户端结算展示值。
+const JIYUAN_SPECIAL_DISPLAY_EFFICIENCY: f64 = 1.2000000000000002;
 
 fn buff_score_cap(pkg: &Package, theme: &str) -> Option<i64> {
     if !matches!(theme, "rogue_2" | "rogue_3") {
@@ -527,15 +527,17 @@ fn build_score(
     } else if theme == "rogue_2" {
         let percent = crate::rlv2::caerula::progress::sample_efficiency(pkg, outer);
         (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
-    } else if theme == "rogue_5" && mode == "NORMAL" {
-        match crate::rlv2::development::jiyuan_settlement_percent(
-            pkg, outer.pointer("/buff/unlocked"), mode_grade,
-        )? {
-            Some(percent) => (percent as f64 / 100.0, score.saturating_mul(percent) / 100),
-            None => (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64),
+    } else if theme == "rogue_5" {
+        if mode == "NORMAL" {
+            let percent = crate::rlv2::development::jiyuan_settlement_percent(
+                pkg, outer.pointer("/buff/unlocked"), mode_grade,
+            )?;
+            (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
+        } else {
+            (JIYUAN_SPECIAL_DISPLAY_EFFICIENCY, 0)
         }
     } else {
-        (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64)
+        return Err(RuleError::bad_request(format!("集成战略主题缺少结算规则：{theme}")));
     };
     let accumulation_after = advance_buff_score(buff_score_before, score, growth_score_cap);
     Ok(json!({
@@ -961,6 +963,7 @@ pub fn build_summary(
     now: i64,
     success: i64,
 ) -> RuleResult<SettleSummary> {
+    common::require_current_settlement_policy(state, pkg)?;
     let current = state.get(&["rlv2", "current"]).ok_or_else(common::no_run)?;
     let theme = current_theme(&current).ok_or_else(invalid)?;
     let game = current.get("game").cloned().unwrap_or_else(|| json!({}));

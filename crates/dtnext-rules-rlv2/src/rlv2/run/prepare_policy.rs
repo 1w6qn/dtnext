@@ -5,7 +5,8 @@ use serde::Deserialize;
 use super::super::{opening::find_init_row};
 
 const NAME: &str = "rlv2-prepare-abandon";
-const BUNDLED: &[u8] = include_bytes!("../../../../../data/rule-data/rlv2-prepare-abandon.json");
+// 随源码维护资格上限，不作为运行配置，也不能由规则目录放宽。
+const AUDITED: &[u8] = include_bytes!("prepare_abandon_audit.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,18 +53,18 @@ fn select(package: &Package, data: &[u8]) -> Result<Option<BTreeSet<String>>, St
 }
 
 fn load(package: &Package) -> NormalPreparationPolicy {
-    let audited = match select(package, BUNDLED) {
+    let audited = match select(package, AUDITED) {
         Ok(Some(themes)) => themes,
         Ok(None) => return NormalPreparationPolicy::default(),
         Err(error) => {
-            tracing::warn!(%error, "invalid bundled roguelike preparation cancellation policy");
+            tracing::warn!(%error, "invalid roguelike preparation cancellation eligibility");
             return NormalPreparationPolicy::default();
         }
     };
     let allow = package.rule_data(NAME).map_or_else(
-        || Some(audited.clone()),
+        || Some(BTreeSet::new()),
         |bytes| match select(package, bytes) {
-            Ok(None) => Some(audited.clone()),
+            Ok(None) => Some(BTreeSet::new()),
             Ok(Some(themes)) if themes.is_subset(&audited) => Some(themes),
             Ok(Some(_)) => {
                 tracing::warn!("roguelike preparation override extends beyond audited themes");

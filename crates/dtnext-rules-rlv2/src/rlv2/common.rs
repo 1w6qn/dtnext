@@ -47,6 +47,7 @@ pub(super) fn resolve_event<T>(
     apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<T> {
     state.try_update(|candidate| {
+        require_current_settlement_policy(candidate, pkg)?;
         let result = apply(candidate)?;
         refresh_missions(candidate, pkg)?;
         Ok(result)
@@ -212,6 +213,30 @@ pub(super) fn no_run() -> RuleError {
 
 pub(super) fn require_theme(state: &mut PlayerState) -> RuleResult<String> {
     current_theme(state).ok_or_else(no_run)
+}
+
+fn require_theme_settlement_policy(
+    state: &mut PlayerState, pkg: &Package, theme: &str,
+) -> RuleResult {
+    if theme == "rogue_5"
+        && state.get_str(&["rlv2", "current", "game", "mode"]).is_none_or(|mode| mode == "NORMAL")
+    {
+        super::development::require_jiyuan_settlement(pkg)?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_current_settlement_policy(state: &mut PlayerState, pkg: &Package) -> RuleResult {
+    if let Some(theme) = current_theme(state) {
+        require_theme_settlement_policy(state, pkg, &theme)?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_playable_theme(state: &mut PlayerState, pkg: &Package) -> RuleResult<String> {
+    let theme = require_theme(state)?;
+    require_theme_settlement_policy(state, pkg, &theme)?;
+    Ok(theme)
 }
 
 pub(super) fn theme_detail<'a>(pkg: &'a Package, theme: &str) -> RuleResult<Record<'a>> {

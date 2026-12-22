@@ -4,10 +4,18 @@ use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+fn regression_package() -> Result<Package, RuleError> {
+    let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?;
+    match std::env::var_os("DTNEXT_REGRESSION_RULE_DATA") {
+        Some(dir) => Ok(package.with_rule_data_dir(dir)?),
+        None => Ok(package),
+    }
+}
+
 #[test]
 #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with CN 2.8.01 e79 resources"]
 fn focused_template_uses_owned_squads_and_released_modes() -> Result<(), RuleError> {
-    let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?;
+    let package = regression_package()?;
     let now = 1_797_800_000;
     let mut player = PlayerState::default_minimal();
     let unlock = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
@@ -31,7 +39,7 @@ fn focused_template_uses_owned_squads_and_released_modes() -> Result<(), RuleErr
 #[test]
 #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with CN 2.8.01 e79 resources"]
 fn full_template_uses_owned_squads_and_released_modes() -> Result<(), RuleError> {
-    let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?;
+    let package = regression_package()?;
     let now = 1_797_800_000;
     let mut full = dtnext_rules::save_template(dtnext_rules::SaveTemplate::Maxed, Some(&package), now)?;
     let mut beginner = dtnext_rules::save_template(dtnext_rules::SaveTemplate::NewPlayer, Some(&package), now)?;
@@ -65,26 +73,31 @@ fn check_native_modes(package: &Package, full: &mut PlayerState, now: i64) -> Re
             predefined_id: None, activity_id: None,
             blackstream_pool_revision: rlv2::BlackstreamPoolRevision::Legacy,
         };
-        rlv2::create_game(&mut isolated, &context, now, &args, None, None)?;
-        assert_eq!(isolated.get(&["rlv2", "current", "game", "modeGrade"]), Some(json!(max)), "{theme}");
-        let pending = isolated.get(&["rlv2", "current", "player", "pending"]).unwrap();
-        let items = pending.as_array().unwrap().iter()
-            .find(|row| row["type"] == "GAME_INIT_RELIC")
-            .and_then(|row| row.pointer("/content/initRelic/items")).and_then(|rows| rows.as_object())
-            .unwrap_or_else(|| panic!("{theme} highest grade did not offer a squad"));
-        assert!(!items.is_empty(), "{theme} highest grade has no choices");
-        if theme == "rogue_1" {
-            assert!(items.values().any(|row| row["id"] == "rogue_1_band_10"));
-        }
-        if theme == "rogue_4" {
-            assert!(items.values().any(|row| row["id"] == "rogue_4_band_27"));
-            assert!(items.values().all(|row| row["id"] != "rogue_4_band_20"));
-            assert!(items.values().any(|row| row["id"] == "rogue_4_band_24"));
-            assert!(items.values().all(|row| row["id"] != "rogue_4_band_14" && row["id"] != "rogue_4_band_15"));
-        }
-        if theme == "rogue_5" {
-            assert!(items.values().any(|row| row["id"] == "rogue_5_band_27"));
-            assert!(items.values().all(|row| row["id"] != "rogue_5_band_15" && row["id"] != "rogue_5_band_16"));
+        let opening = rlv2::create_game(&mut isolated, &context, now, &args, None, None);
+        if theme == "rogue_5" && package.rule_data("rlv2-jiyuan-settlement").is_none() {
+            assert!(opening.err().is_some_and(|err| err.message().contains("rlv2-jiyuan-settlement")));
+        } else {
+            opening?;
+            assert_eq!(isolated.get(&["rlv2", "current", "game", "modeGrade"]), Some(json!(max)), "{theme}");
+            let pending = isolated.get(&["rlv2", "current", "player", "pending"]).unwrap();
+            let items = pending.as_array().unwrap().iter()
+                .find(|row| row["type"] == "GAME_INIT_RELIC")
+                .and_then(|row| row.pointer("/content/initRelic/items")).and_then(|rows| rows.as_object())
+                .unwrap_or_else(|| panic!("{theme} highest grade did not offer a squad"));
+            assert!(!items.is_empty(), "{theme} highest grade has no choices");
+            if theme == "rogue_1" {
+                assert!(items.values().any(|row| row["id"] == "rogue_1_band_10"));
+            }
+            if theme == "rogue_4" {
+                assert!(items.values().any(|row| row["id"] == "rogue_4_band_27"));
+                assert!(items.values().all(|row| row["id"] != "rogue_4_band_20"));
+                assert!(items.values().any(|row| row["id"] == "rogue_4_band_24"));
+                assert!(items.values().all(|row| row["id"] != "rogue_4_band_14" && row["id"] != "rogue_4_band_15"));
+            }
+            if theme == "rogue_5" {
+                assert!(items.values().any(|row| row["id"] == "rogue_5_band_27"));
+                assert!(items.values().all(|row| row["id"] != "rogue_5_band_15" && row["id"] != "rogue_5_band_16"));
+            }
         }
         for (mode, id) in [
             ("MONTH_TEAM", outer["monthTeam"]["valid"].as_array().and_then(|ids| ids.first()).and_then(|id| id.as_str())),

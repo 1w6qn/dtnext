@@ -48,9 +48,9 @@ struct PrivateRoomPolicy {
 }
 
 fn private_room_cooldown_seconds(package: &Package) -> RuleResult<i64> {
-    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/arkhub-private-room.json");
     let policies = package.cached_projection(|| {
-        let raw = package.rule_data("arkhub-private-room").unwrap_or(AUDITED);
+        let raw = package.rule_data("arkhub-private-room")
+            .or_bad_request("当前内容包未配置方舟互助会私人房间创建冷却")?;
         dtnext_json::from_slice::<BTreeMap<String, PrivateRoomPolicy>>(raw)
             .map_err(|err| RuleError::internal(format!("invalid ArkHub private-room rule data: {err}")))
     });

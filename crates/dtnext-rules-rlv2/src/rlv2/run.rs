@@ -77,6 +77,9 @@ fn create_game_inner(
         super::sarkaz_progress::check_entry(state, pkg, &detail, args, mode, now)?;
         super::sarkaz_mechanics::narrator(pkg, &detail, args.predefined_id.as_deref(), mode, now)?
     } else if theme == "rogue_5" {
+        if mode == "NORMAL" {
+            super::development::require_jiyuan_settlement(pkg)?;
+        }
         super::jiyuan_progress::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
         if theme == "rogue_3" {
@@ -368,7 +371,7 @@ pub fn choose_initial_relic(
     now: i64,
     select: &str,
 ) -> RuleResult<Vec<Value>> {
-    let theme = common::require_theme(state)?;
+    let theme = common::require_playable_theme(state, pkg)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::choose_band(state, pkg, now, select);
     }

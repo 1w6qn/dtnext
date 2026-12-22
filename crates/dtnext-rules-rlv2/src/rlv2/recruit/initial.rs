@@ -367,7 +367,7 @@ fn choose_initial_recruit_set_inner(
     now: i64,
     select: &str,
 ) -> RuleResult<bool> {
-    let theme = common::require_theme(state)?;
+    let theme = common::require_playable_theme(state, pkg)?;
     let pool_config = active_pool_config(state, &theme)?;
     let game_mode = state
         .get(&["rlv2", "current", "game", "mode"])
