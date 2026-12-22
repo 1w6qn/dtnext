@@ -73,7 +73,7 @@ fn entries(platform: &str) -> Result<BTreeMap<String, String>> {
 
 fn names(platform: &str) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::from([MANIFEST.to_owned(), SUMS.to_owned()]);
-    names.extend(crate::tool_catalog::DESKTOP_STATIC_FILES.iter().copied().map(str::to_owned));
+    names.extend(crate::tool_catalog::desktop_static_files().map(str::to_owned));
     for file in entries(platform)?.into_values() {
         names.insert(format!("{file}.version.json"));
         names.insert(file);
