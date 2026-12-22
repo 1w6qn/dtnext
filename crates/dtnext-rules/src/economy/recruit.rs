@@ -36,6 +36,7 @@ struct RecruitChar {
 struct RecruitData {
     chars: Vec<RecruitChar>,
     by_rarity: Vec<Vec<usize>>,
+    max_minutes: i64,
     rarity_table: BTreeMap<i64, (i64, i64)>,
     special_table: BTreeMap<i64, Vec<i64>>,
     candidate_tags: Vec<i64>,
@@ -104,6 +105,9 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     let mut rarity_table = BTreeMap::new();
     let mut special_table = BTreeMap::new();
     let root = package.root_record(GACHA_TABLE, GACHA_CLASS).or_bad_request("内容包缺少公开招募配置")?;
+    let max_minutes = root.table("RecruitPool").and_then(|pool| pool.table("RecruitConstants"))
+        .and_then(|constants| constants.i64("MaxRecruitTime")).filter(|n| *n > 0)
+        .or_bad_request("内容包缺少公开招募最长时限")?;
     for tag in root.records(GACHA_TAGS) {
         let id = some_or!(tag.i64("TagId"), continue);
         // 男性和女性干员标签不参与公开招募。
@@ -119,12 +123,14 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
         rarity_table.insert(minutes, (value.i64_or_zero("RarityStart"), value.i64_or_zero("RarityEnd")));
     }
     for entry in root.records(GACHA_SPECIAL_TABLE) {
-        let tag = some_or!(entry.i64("Key"), continue);
-        let list = some_or!(entry.list("Value"), continue);
-        let rarities: Vec<_> = (0..list.len()).filter_map(|index| list.i64(index)).collect();
-        if !rarities.is_empty() {
-            special_table.insert(tag, rarities);
-        }
+        let tag = entry.i64("Key").filter(|tag| tag_ids.contains(tag))
+            .or_bad_request("公开招募特殊标签不在内容包标签表中")?;
+        let list = entry.list("Value").or_bad_request("公开招募特殊标签缺少稀有度列表")?;
+        let rarities: Vec<_> = (0..list.len()).map(|index| list.i64(index)
+            .filter(|value| (0..=5).contains(value)).or_bad_request("公开招募特殊标签稀有度无效"))
+            .collect::<RuleResult<_>>()?;
+        RuleError::reject_if(rarities.is_empty() || special_table.insert(tag, rarities).is_some(),
+            "公开招募特殊标签映射为空或重复")?;
     }
     let recruitable = root.str(GACHA_DETAIL).map(parse_recruitable).unwrap_or_default();
     let mut chars = Vec::new();
@@ -163,10 +169,10 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
                 add_tag(*tag);
             }
         }
-        match rarity {
-            5 => add_tag(11),
-            4 => add_tag(14),
-            _ => {}
+        for (tag, rarities) in &special_table {
+            if rarities.contains(&rarity) {
+                add_tag(*tag);
+            }
         }
         match record.i64("Position") {
             Some(1) => add_tag(9),
@@ -194,6 +200,7 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     }
     Ok(RecruitData {
         chars,
+        max_minutes,
         by_rarity,
         rarity_table,
         special_table,
@@ -297,10 +304,10 @@ fn rarity_range(data: &RecruitData, minutes: i64, selected: &[i64]) -> RuleResul
                 .copied()
         })
         .max();
-    if minutes == 540 {
+    if minutes == data.max_minutes {
         return match special_rarity {
             Some(rarity) => Ok((rarity, rarity)),
-            None => Ok((range.0, range.1.min(4))),
+            None => Ok(range),
         };
     }
     Ok((
@@ -317,8 +324,8 @@ fn generate_valid_tags(
     tag_list: &[i64],
 ) -> RuleResult<(String, Vec<i64>)> {
     let minutes = duration / 60;
-    // 不到九小时保留原有特殊标签掉落行为；普通标签不再预先随机舍弃。
-    let selected: Vec<i64> = if minutes == 540
+    // 仅满时长保留特殊标签；普通标签不预先随机舍弃。
+    let selected: Vec<i64> = if minutes == data.max_minutes
         || !tag_list.iter().any(|tag| data.special_table.contains_key(tag))
     {
         tag_list.to_vec()

@@ -115,7 +115,7 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
             let social_store = &state.social;
             let (is_friend, can_request) = social_store.read(|social| (
                 social.has_friend(uid, other),
-                social.check_send_request(uid, other, now, social_store.request_limit()).is_ok(),
+                social.check_send_request(uid, other, now, social_store.friend_rules()).is_ok(),
             ));
             candidate["businessCard"]["aliasName"] = json!("");
             candidate["businessCard"]["isFriend"] = json!(is_friend);

@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
-use dtnext_rules::social::{SocialReject, SocialState};
+use dtnext_rules::social::{FriendRules, SocialReject, SocialState};
 use dtnext_store::AuxStore;
 
 use super::{CommittedEdit, FriendEdit};
@@ -107,7 +107,7 @@ impl Relations {
         edit: FriendEdit,
         now: i64,
         limits: Option<(usize, usize)>,
-        request_limit: usize,
+        rules: FriendRules,
     ) -> io::Result<Result<CommittedEdit, SocialReject>> {
         self.write(move |db| {
             let state = db.snapshot();
@@ -117,7 +117,7 @@ impl Relations {
                     .filter_map(|id| state.graph.players.get(id).map(|p| (id.to_owned(), p.clone())))
                     .collect(),
             };
-            let outcome = match edit.apply(&mut candidate, &uid, now, limits, request_limit) {
+            let outcome = match edit.apply(&mut candidate, &uid, now, limits, rules) {
                 Ok(outcome) => outcome,
                 Err(reject) => return Ok(Err(reject)),
             };

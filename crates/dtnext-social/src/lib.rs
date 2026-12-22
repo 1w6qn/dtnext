@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::{io, path::Path, sync::Arc};
 
 use bytes::Bytes;
-use dtnext_rules::social::{SocialState, MAX_STAR_FRIENDS};
+use dtnext_rules::social::{FriendRules, SocialState};
 use dtnext_shard::player_ops::social::{FriendRequestFlag, SocialFriendAccess, SocialFriendLimit};
 use dtnext_shard::player_ops::sync::{AccountSync, SyncIfReady};
 use dtnext_shard::{PlayerOperation, ShardDispatchError, ShardError, ShardResult, ShardRouter};
@@ -48,11 +48,11 @@ impl FriendEdit {
         uid: &str,
         now: i64,
         limits: Option<(usize, usize)>,
-        request_limit: usize,
+        rules: FriendRules,
     ) -> Result<EditOutcome, SocialReject> {
         let mut outcome = EditOutcome::default();
         match self {
-            Self::Send(target) => graph.send_request(uid, &target, now, request_limit)?,
+            Self::Send(target) => graph.send_request(uid, &target, now, rules)?,
             Self::Accept(target) => {
                 graph.process_request(uid, &target, 1, now, limits)?;
             }
@@ -67,7 +67,7 @@ impl FriendEdit {
                     return Err(SocialReject::NotFriends);
                 }
             }
-            Self::Stars(ids) => outcome.stars = graph.set_star(uid, &ids, MAX_STAR_FRIENDS),
+            Self::Stars(ids) => outcome.stars = graph.set_star(uid, &ids, rules.max_star_friends.ok_or(SocialReject::MissingRule)?),
         }
         Ok(outcome)
     }
@@ -96,26 +96,26 @@ struct CommittedEdit {
 pub struct SocialStore {
     relations: Arc<store::Relations>,
     router: Arc<ShardRouter>,
-    request_limit: usize,
+    rules: FriendRules,
     delivery_hash: RandomState,
     delivery_locks: Arc<[Mutex<()>]>,
 }
 
 impl SocialStore {
-    pub fn open(path: impl AsRef<Path>, router: Arc<ShardRouter>, request_limit: usize) -> io::Result<Self> {
+    pub fn open(path: impl AsRef<Path>, router: Arc<ShardRouter>, rules: FriendRules) -> io::Result<Self> {
         // 按接收者分散等待，避免一个慢请求阻塞整个玩家分片的红点投递。
         let delivery_locks = (0..1024).map(|_| Mutex::new(())).collect();
         Ok(Self {
             relations: Arc::new(store::Relations::open(path.as_ref())?),
             router,
-            request_limit,
+            rules,
             delivery_hash: RandomState::new(),
             delivery_locks,
         })
     }
 
-    pub fn request_limit(&self) -> usize {
-        self.request_limit
+    pub fn friend_rules(&self) -> FriendRules {
+        self.rules
     }
 
     pub fn read<R>(&self, f: impl FnOnce(&SocialState) -> R) -> R {
@@ -153,7 +153,7 @@ impl SocialStore {
         };
         let committed = self
             .relations
-            .edit(uid.to_owned(), edit, now, limits, self.request_limit)
+            .edit(uid.to_owned(), edit, now, limits, self.rules)
             .await
             .map_err(|error| {
                 tracing::error!(uid, %error, "persist friend edit failed");

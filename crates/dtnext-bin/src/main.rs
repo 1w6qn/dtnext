@@ -703,8 +703,8 @@ async fn run_server() -> anyhow::Result<()> {
         .social_path
         .clone()
         .unwrap_or_else(|| "data/social.redb".to_string());
-    let request_limit = dtnext_rules::social::friend_add_uid_limit(manage_package.as_deref());
-    let social = dtnext_social::SocialStore::open(&social_path, router.clone(), request_limit)
+    let friend_rules = dtnext_rules::social::friend_rules(manage_package.as_deref());
+    let social = dtnext_social::SocialStore::open(&social_path, router.clone(), friend_rules)
         .with_context(|| format!("open social state: {social_path}"))?;
     tracing::info!(path = %social_path, "social state ready");
     let capture = dtnext_net::capture::Capture::new(
