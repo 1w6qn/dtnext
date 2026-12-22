@@ -201,9 +201,14 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
             templates.insert(id.clone(), base.clone());
         }
 
+        // 存档从零记录已提升的次数；没有潜能的干员有空的升级表，不是缺省满五次。
+        let potential = def.i64("MaxPotentialLevel")
+            .or_else(|| i64::try_from(def.list("PotentialRanks")?.len()).ok())
+            .filter(|&rank| rank >= 0)
+            .ok_or_else(|| RuleError::internal(format!("测试账号缺少有效潜能配置：{id}")))?;
         let mut operator = json!({
             "charId":id,"favorPoint":favor,
-            "potentialRank":def.i64("MaxPotentialLevel").unwrap_or(5).clamp(0,5),
+            "potentialRank":potential,
             "mainSkillLvl":skill_level,"level":grade.1,"exp":0,"evolvePhase":grade.0,
             "gainTime":now,"skin":skin,"voiceLan":"CN_MANDARIN",
             "defaultSkillIndex":base["defaultSkillIndex"].take(),"skills":base["skills"].take(),
