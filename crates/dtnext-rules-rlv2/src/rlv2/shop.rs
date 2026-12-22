@@ -2025,6 +2025,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     let module_before = current.get("module").cloned();
 
     if method == "dice" {
+        if !merchant.dice_refresh { return Ok(false); }
         // The dice table describes how the shelf is changed, not what can
         // replace it. Reject before consuming a roll that cannot be confirmed.
         local_shelf(pkg)?;
@@ -2036,8 +2037,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         let paid = before.saturating_sub(current["module"]["dice"]["count"].i64_or_zero());
         super::monthly::note_item_use(state, pkg, &current["game"], "DICE_POINT", paid)?;
         let seq = next_event_index(state)?;
+        let dice_index = format!("e_{seq}");
         let dice_event = json!({
-            "index": format!("e_{seq}"),
+            "index": &dice_index,
             "type": "DICE",
             "content": dice_event_content(
                 pkg,
@@ -2065,7 +2067,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         crate::ext::ext_set(
             state,
             &["rlv2", "shopRefresh"],
-            json!({ "event": event_index_text, "generation": 1 }),
+            json!({ "event": event_index_text, "diceEvent": dice_index, "generation": 1 }),
         )?;
         state.save_part("player", player)?;
         state.save_changed(&current, "module", &module_before)?;

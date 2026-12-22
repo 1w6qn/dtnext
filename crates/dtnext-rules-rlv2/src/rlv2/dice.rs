@@ -15,6 +15,39 @@ pub fn dice_choice(
     RunTxn::apply(state, |candidate| apply_dice_choice(candidate, pkg, now, choice))
 }
 
+fn merchant_refresh_target(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    pending: &PendingQueue,
+    dice_index: &str,
+    dice: &Value,
+) -> Option<(String, i64)> {
+    if theme != Topic::Rogue2.id()
+        || dice["_isSancheck"].as_bool() != Some(false)
+        || dice["rerollCount"].as_i64() != Some(0)
+        || dice_index.strip_prefix("e_").and_then(|seq| seq.parse::<i64>().ok()).is_none()
+    {
+        return None;
+    }
+    let marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"])?;
+    let target = marker.field_str("event")?;
+    let shop_seq = target.strip_prefix("e_")?.parse::<i64>().ok()?;
+    let is_shop = |event: &Value| {
+        event.field_str("index") == Some(target)
+            && matches!(event.field_str("type"), Some("SHOP" | "BATTLE_SHOP"))
+            && shop_content(event).is_some_and(|shop| shop.is_object())
+    };
+    // New marks name the exact paid dice. Legacy marks stored only the
+    // shop: its paid dice was prepended directly before that very event.
+    let paired = match marker.field_str("diceEvent") {
+        Some(id) => id == dice_index && pending.as_slice().iter().skip(1).any(is_shop),
+        None => pending.as_slice().get(1).is_some_and(is_shop),
+    };
+    (paired && super::shop::saved_merchant_result(pkg, &dice["result"]))
+        .then(|| (target.to_owned(), shop_seq))
+}
+
 fn apply_dice_choice(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -42,6 +75,7 @@ fn apply_dice_choice(
     let old_result = dice.get("result").cloned().or_bad_request("骰子结果缺失")?;
     match choice {
         "LEAVE" => {
+            let refresh_target = merchant_refresh_target(state, pkg, &theme, &pending, &event_index, &dice);
             let module_before = current.get("module").cloned();
             let troop_before = hooks.track_archive().then(|| current["troop"].clone());
             let mission_before = hooks.before_leave(state, pkg, &current, &mut player, &dice, &old_result)?;
@@ -81,33 +115,10 @@ fn apply_dice_choice(
             let mut pending = PendingQueue::from_player(&player);
             let _ = pending.consume_kind(&event_index, "DICE");
             hooks.continue_leave(state, &detail, pending.events_mut(), &event_index, &old_result)?;
-            // 商店只在 DICE LEAVE 时按最终骰点换货。
-            let refresh_marker = crate::ext::ext_get(state, &["rlv2", "shopRefresh"]);
-            let refresh_target = refresh_marker
-                .as_ref()
-                .and_then(|marker| marker.get("event"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            if !refresh_target.is_empty() {
-                let shop_event_index = refresh_target
-                    .strip_prefix("e_")
-                    .and_then(|value| value.parse::<i64>().ok());
-                let keep_saved_shelf = theme == Topic::Rogue2.id()
-                    && !pkg.allows_custom_rlv2_rules()
-                    && dice["_isSancheck"].as_bool() == Some(false)
-                    && dice["rerollCount"].as_i64() == Some(0)
-                    && super::shop::saved_merchant_result(pkg, &old_result)
-                    && pending.as_slice().first().is_some_and(|event| {
-                        event.field_str("index") == Some(refresh_target.as_str())
-                            && shop_content(event).is_some()
-                    });
-                if keep_saved_shelf && shop_event_index.is_some() {
-                    // Older rolls were already paid. Preserve the materialized
-                    // shelf and let the player leave the dice result; no refund
-                    // or replacement comes from the original result rows.
-                    crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
-                } else if let Some(shop_event_index) = shop_event_index {
+            if let Some((refresh_target, shop_event_index)) = refresh_target {
+                // A paid roll from an old save can be dismissed even when the
+                // selected package has no authorized replacement stock.
+                if pkg.allows_custom_rlv2_rules() {
                     let result = super::shop::merchant_roll(pkg, old_result["diceRoll"].i64_or_zero())?;
                     if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
@@ -120,25 +131,21 @@ fn apply_dice_choice(
                         super::shop::ShopRound::Dice(result),
                         pool_config.as_ref(),
                     )? {
-                        if theme == "rogue_2" {
-                            super::shop::offer_rogue_2_refresh_relic(pkg, &detail, &current, &mut rebuilt,
-                                result, now, &refresh_target, pool_config.as_ref());
-                        }
+                        super::shop::offer_rogue_2_refresh_relic(
+                            pkg, &detail, &current, &mut rebuilt, result, now, &refresh_target, pool_config.as_ref(),
+                        );
                         if let Some(shop_event) = pending.event_mut(&refresh_target) {
                             if let Some(shop) = shop_content(shop_event) {
-                                if theme == "rogue_2" {
-                                    super::shop::apply_rogue_2_roll(
-                                        state, pkg, &current, &shop, &mut rebuilt,
-                                        result, now, &refresh_target,
-                                    );
-                                }
+                                super::shop::apply_rogue_2_roll(
+                                    state, pkg, &current, &shop, &mut rebuilt, result, now, &refresh_target,
+                                );
                                 rebuilt["bank"] = shop["bank"].clone();
                                 replace_shop_content(shop_event, rebuilt);
                             }
                         }
                     }
-                    crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
                 }
+                crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
             }
             let next_state = if pending.is_empty() {
                 troop_changed |= hooks.on_empty_queue(state, pkg, &mut current, &player, &dice);
