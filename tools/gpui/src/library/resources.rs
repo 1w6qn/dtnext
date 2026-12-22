@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -21,6 +21,7 @@ const REGISTRY: Catalog = Catalog {
 #[serde(default)]
 struct Registry {
     root: Option<PathBuf>,
+    schemas: Option<PathBuf>,
     libraries: BTreeMap<PathBuf, Preferences>,
 }
 
@@ -52,6 +53,14 @@ impl Registry {
 pub(super) fn scan(repo: &Path, library: &mut Library) -> Result<()> {
     let registry: Registry = REGISTRY.read(repo)?;
     library.root = registry.root(repo)?;
+    library.schemas = registry
+        .schemas
+        .clone()
+        .filter(|dir| backend::safe_path(dir) && dir.join("gacha_table.json").is_file())
+        .or_else(|| {
+            let dir = repo.join("data/schemas");
+            dir.join("gacha_table.json").is_file().then_some(dir)
+        });
     let folder = library.root.join("releases");
     if !folder.try_exists()? {
         return Ok(());
@@ -175,21 +184,7 @@ pub fn verify(repo: &Path, id: &str) -> Result<()> {
     verify_dir(&root.join("releases").join(id), id)
 }
 
-pub fn import(repo: &Path, path: &Path) -> Result<()> {
-    let source = backend::local(path.to_str().context("资源目录名称无效")?)?;
-    let id = source
-        .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| backend::hex64(s))
-        .context("请选择以 64 位 SHA-256 命名、包含 release.json 的完整发布目录")?;
-    let descriptor = source.join("release.json");
-    ensure!(
-        descriptor.canonicalize()? == descriptor,
-        "资源清单指向其他位置"
-    );
-    let bytes = backend::read_limit(&descriptor, 2 * 1024 * 1024)?;
-    let manifest = resources::parse_release_manifest(&bytes, id)?;
-    ensure!(manifest.files.len() <= 20_000, "发布文件过多");
+fn prepare_root(repo: &Path) -> Result<PathBuf> {
     let root = REGISTRY.read::<Registry>(repo)?.root(repo)?;
     if root == repo.join("data/resources") && !root.try_exists()? {
         backend::subdirs(repo, &["data", "resources"])?;
@@ -206,6 +201,88 @@ pub fn import(repo: &Path, path: &Path) -> Result<()> {
     );
     let folder = backend::subdirs(&root, &["releases"])?;
     ensure!(folder == root.join("releases"), "资源目录指向其他位置");
+    Ok(root)
+}
+
+pub fn acquire(repo: &Path, game: &str, client: &str, version: &str, schemas: &Path) -> Result<()> {
+    #[derive(Serialize)]
+    struct Config<'a> {
+        client_version: &'a str,
+        schemas: &'a Path,
+    }
+    let program = backend::tool_binary(repo, "data-package")?;
+    let schemas = backend::local(schemas.to_str().context("表结构路径无效")?)?;
+    ensure!(
+        schemas.join("gacha_table.json").is_file(),
+        "请选择包含 gacha_table.json 的表结构目录"
+    );
+    let root = prepare_root(repo)?;
+    let scratch = backend::subdirs(repo, &["tmp"])?;
+    let mut config = tempfile::Builder::new()
+        .suffix(".toml")
+        .tempfile_in(&scratch)?;
+    config.write_all(
+        toml::to_string(&Config {
+            client_version: client,
+            schemas: &schemas,
+        })?
+        .as_bytes(),
+    )?;
+    let output = backend::command(&program, repo)
+        .args(["prepare", "--config"])
+        .arg(config.path())
+        .arg("--library-root")
+        .arg(&root)
+        .args([
+            "--game-dir",
+            game,
+            "--installed-client-version",
+            client,
+            "--expect-res-version",
+            version,
+        ])
+        .output()
+        .context("无法启动资源打包工具 data-package")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr
+            .lines()
+            .rev()
+            .find(|line| !line.is_empty() && !line.starts_with("DTNEXT-PHASE "))
+            .unwrap_or("请核对游戏文件和表结构版本");
+        anyhow::bail!("获取资源包失败 · {reason}");
+    }
+    let report: serde_json::Value =
+        dtnext_json::from_slice(&output.stdout).context("无法读取打包结果")?;
+    let id = report["candidate"]["release"]
+        .as_str()
+        .context("打包结果缺少发布 ID")?;
+    resources::validate_release_id(id)?;
+    let release = describe(&root.join("releases").join(id), id)?;
+    ensure!(
+        release.client == client && release.version == version,
+        "打包结果与客户端版本不符，请重新检测"
+    );
+    register(repo, root, id, Some(schemas))
+}
+
+pub fn import(repo: &Path, path: &Path) -> Result<()> {
+    let source = backend::local(path.to_str().context("资源目录名称无效")?)?;
+    let id = source
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| backend::hex64(s))
+        .context("请选择以 64 位 SHA-256 命名、包含 release.json 的完整发布目录")?;
+    let descriptor = source.join("release.json");
+    ensure!(
+        descriptor.canonicalize()? == descriptor,
+        "资源清单指向其他位置"
+    );
+    let bytes = backend::read_limit(&descriptor, 2 * 1024 * 1024)?;
+    let manifest = resources::parse_release_manifest(&bytes, id)?;
+    ensure!(manifest.files.len() <= 20_000, "发布文件过多");
+    let root = prepare_root(repo)?;
+    let folder = root.join("releases");
     let target = folder.join(id);
     if target.try_exists()? {
         verify_dir(&target, id)?;
@@ -240,8 +317,15 @@ pub fn import(repo: &Path, path: &Path) -> Result<()> {
         verify_dir(stage.path(), id)?;
         fs::rename(stage.path(), target)?;
     }
+    register(repo, root, id, None)
+}
+
+fn register(repo: &Path, root: PathBuf, id: &str, schemas: Option<PathBuf>) -> Result<()> {
     REGISTRY.update(repo, |registry: &mut Registry| {
         ensure!(registry.root(repo)? == root, "资源库位置已变化，请重新选择");
+        if schemas.is_some() {
+            registry.schemas = schemas;
+        }
         registry.root = Some(root.clone());
         let prefs = registry.libraries.entry(root).or_default();
         prefs.deleted.remove(id);

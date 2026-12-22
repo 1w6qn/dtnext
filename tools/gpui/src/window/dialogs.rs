@@ -8,6 +8,7 @@ pub(super) enum Dialog {
     StartPage,
     Slot(Option<String>, Entity<InputState>, bool),
     Colors([Entity<InputState>; 4]),
+    Acquire(Option<PathBuf>),
     Release(library::Release),
     Plugins(Value),
     PluginSummary,
@@ -307,6 +308,7 @@ impl Desktop {
                 }
                 self.appearance(Appearance::Custom(custom), c);
             }
+            Some(Dialog::Acquire(Some(schemas))) => self.acquire(schemas.clone(), w, c),
             Some(Dialog::Release(r)) => self.verify(r.id.clone(), w, c),
             Some(Dialog::ClientInfo | Dialog::PluginSummary) => {
                 let plugins = matches!(self.dialog, Some(Dialog::PluginSummary));
@@ -520,6 +522,96 @@ impl Desktop {
                 }
                 submit = Some("应用主题");
                 "自定义主题"
+            }
+            Dialog::Acquire(schemas) => {
+                let info = &self.client;
+                let source = |title: &'static str, path: String, kind| {
+                    click(
+                        title,
+                        row()
+                            .justify_between()
+                            .gap(px(10.))
+                            .p(px(12.))
+                            .rounded(px(9.))
+                            .bg(p.surface)
+                            .child(
+                                col()
+                                    .min_w_0()
+                                    .gap(px(4.))
+                                    .child(bold(title, 16., p.text))
+                                    .child(label(path, 14., p.muted).truncate()),
+                            )
+                            .child(icon("folder", 21., p.accent)),
+                        cx,
+                        move |a, w, c| a.pick(kind, w, c),
+                    )
+                };
+                body = body.child(source(
+                    "游戏安装目录",
+                    info["path"]
+                        .as_str()
+                        .unwrap_or("选择本机国服 PC 客户端")
+                        .to_owned(),
+                    Pick::Client,
+                ));
+                if let (Some(client), Some(version)) =
+                    (info["version"].as_str(), info["resourceVersion"].as_str())
+                {
+                    body = body
+                        .child(label(
+                            format!("Windows {client}  ·  {version}"),
+                            14.,
+                            p.accent,
+                        ))
+                        .child(source(
+                            "客户端表结构",
+                            schemas
+                                .as_deref()
+                                .map(path_text)
+                                .unwrap_or_else(|| "选择包含 gacha_table.json 的目录".into()),
+                            Pick::Schemas,
+                        ));
+                    if schemas.is_some() {
+                        body = body.child(
+                            "从本机游戏文件离线生成资源包，校验通过后自动选用。游戏目录保持不变。",
+                        );
+                        submit = Some("获取并使用");
+                    } else {
+                        body = body.child("首次获取需要与客户端版本匹配的表结构。也可以将表结构放入 data/schemas。");
+                    }
+                } else if info["resourceToolsMissing"] == true
+                    && self.repo.join("Cargo.toml").is_file()
+                {
+                    body = body
+                        .child("缺少 data-package，需要先构建本地服务和工具。")
+                        .child(click(
+                            "build-tools",
+                            secondary("box", "构建本地工具", p),
+                            cx,
+                            |a, w, c| {
+                                a.run(
+                                    "正在离线构建本地服务和工具…",
+                                    |repo| {
+                                        job(repo, "maintenance", &["-Kind", "tools"])?;
+                                        tasks::inspect(repo)
+                                    },
+                                    |app, info, _, _| app.client = info,
+                                    w,
+                                    c,
+                                )
+                            },
+                        ));
+                } else {
+                    body = body.child(
+                        info["versionMessage"]
+                            .as_str()
+                            .or_else(|| info["resourceVersionMessage"].as_str())
+                            .or_else(|| info["message"].as_str())
+                            .unwrap_or("请先选择游戏安装目录。")
+                            .to_owned(),
+                    );
+                }
+                "从本机客户端获取资源包"
             }
             Dialog::Release(r) => {
                 let dir = self.library.root.join("releases").join(&r.id);

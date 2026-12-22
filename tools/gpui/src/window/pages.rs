@@ -67,7 +67,7 @@ impl Desktop {
                 .as_str()
                 .unwrap_or("未检测到")
         } else {
-            self.release().map_or("导入资源包", |r| &r.version)
+            self.release().map_or("获取资源包", |r| &r.version)
         };
         let addr = if self.official {
             "官方服务器".to_owned()
@@ -207,7 +207,7 @@ impl Desktop {
                 "当前资源",
                 white(),
                 "尚未选择资源",
-                "导入包含 release.json 的完整发布目录",
+                "从本机客户端获取，或导入已有的资源包",
                 compact,
             ));
         }
@@ -268,19 +268,31 @@ impl Desktop {
                 if self.history {
                     "暂无其他本地版本"
                 } else {
-                    "本地资源库为空，请使用右上角的「导入资源包」。"
+                    "本地资源库为空。点击「获取资源包」即可从游戏安装目录生成。"
                 },
                 p,
             ));
         }
         col()
             .flex_shrink_0()
-            .child(heading("资源版本", p).child(click(
-                "import",
-                primary("download", "导入资源包", p),
-                cx,
-                |a, w, c| a.pick(Pick::Resources, w, c),
-            )))
+            .child(
+                heading("资源版本", p).child(
+                    row()
+                        .gap(px(10.))
+                        .child(click(
+                            "import",
+                            secondary("folder", "导入目录", p),
+                            cx,
+                            |a, w, c| a.pick(Pick::Resources, w, c),
+                        ))
+                        .child(click(
+                            "acquire",
+                            primary("download", "获取资源包", p),
+                            cx,
+                            Self::open_acquire,
+                        )),
+                ),
+            )
             .child(hero)
             .child(
                 tabs(
@@ -307,7 +319,7 @@ impl Desktop {
                         if dir.is_dir() {
                             c.open_with_system(Path::new(&path_text(dir)));
                         } else {
-                            a.notice("首次导入资源后会自动创建资源目录", false, c);
+                            a.notice("首次获取或导入资源后会自动创建资源目录", false, c);
                         }
                     },
                 )),

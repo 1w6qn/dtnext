@@ -4,6 +4,7 @@ use super::*;
 pub(super) enum Pick {
     Client,
     Resources,
+    Schemas,
     Update,
 }
 
@@ -175,6 +176,48 @@ impl Desktop {
         );
     }
 
+    pub(super) fn open_acquire(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.run(
+            "正在检测本机资源版本…",
+            inspect,
+            |app, info, _, _| {
+                app.client = info;
+                app.dialog = Some(Dialog::Acquire(app.library.schemas.clone()));
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn acquire(&mut self, schemas: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        let (Some(client), Some(version)) = (
+            self.client["version"].as_str(),
+            self.client["resourceVersion"].as_str(),
+        ) else {
+            return self.notice("请先检测客户端和资源版本", true, cx);
+        };
+        let game = self.game_path().to_owned();
+        let client = client.to_owned();
+        let version = version.to_owned();
+        self.run(
+            "正在从本机客户端生成并校验资源包…",
+            move |repo| {
+                library::acquire(repo, &game, &client, &version, &schemas)?;
+                library::load(repo)
+            },
+            |app, library, _, cx| {
+                app.library = library;
+                app.history = false;
+                if matches!(app.dialog, Some(Dialog::Acquire(_))) {
+                    app.dialog = None;
+                }
+                app.notice("已获取并选用本机资源包", false, cx);
+            },
+            w,
+            cx,
+        );
+    }
+
     pub(super) fn pick(&mut self, kind: Pick, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -182,6 +225,7 @@ impl Desktop {
         let files = matches!(kind, Pick::Update);
         let prompt = match kind {
             Pick::Resources => "选择包含 release.json 的发布目录",
+            Pick::Schemas => "选择包含 gacha_table.json 的表结构目录",
             Pick::Client => "选择游戏安装目录",
             Pick::Update => "选择桌面更新包 ZIP",
         };
@@ -203,6 +247,16 @@ impl Desktop {
                 };
                 let text = path_text(&path);
                 match kind {
+                    Pick::Schemas => {
+                        if !backend::safe_path(&path) || !path.join("gacha_table.json").is_file() {
+                            return app.notice(
+                                "请选择包含 gacha_table.json 的本机表结构目录",
+                                true,
+                                cx,
+                            );
+                        }
+                        app.dialog = Some(Dialog::Acquire(Some(path)));
+                    }
                     Pick::Resources => {
                         app.edit_library(move |repo| library::import(repo, &path), w, cx)
                     }
@@ -268,7 +322,7 @@ impl Desktop {
             }
             if self.library.selected_release.is_none() {
                 self.go(Page::Resources, cx);
-                return self.notice("请先导入并选择资源版本", true, cx);
+                return self.notice("请先获取资源包或选择已有版本", true, cx);
             }
             if launch
                 && self.library.releases.iter().any(|r| {

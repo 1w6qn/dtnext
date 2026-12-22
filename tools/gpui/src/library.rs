@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::backend;
-pub(crate) use resources::{import, select_release, verify};
+pub(crate) use resources::{acquire, import, select_release, verify};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Slot {
@@ -37,6 +37,7 @@ pub(crate) struct Library {
     pub releases: Vec<Release>,
     pub selected_release: Option<String>,
     pub root: PathBuf,
+    pub schemas: Option<PathBuf>,
 }
 
 pub fn load(repo: &Path) -> Result<Library> {
