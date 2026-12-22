@@ -1,5 +1,5 @@
 use super::{archive, components, git, provenance};
-use crate::{tool_catalog::DESKTOP_STATIC_FILES, version_stamp::digest};
+use crate::{tool_catalog::desktop_static_files, version_stamp::digest};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ fn copy_entry(zip: &mut ZipArchive<File>, stage: &Path, path: &str) -> Result<()
 
 fn runtime(stage: &Path, commit: &str) -> Result<()> {
     // 固定到同一提交，避免把开发机的本地配置、存档或缓存打进包里。
-    for file in DESKTOP_STATIC_FILES {
+    for file in desktop_static_files() {
         let bytes = git(&["cat-file", "blob", &format!("{commit}:{file}")])?;
         ensure!(!bytes.is_empty(), "缺少桌面运行文件 {file}");
         let dest = stage.join(file);
@@ -46,10 +46,7 @@ pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<&str>) -> Result
         .as_array()
         .context("缺少桌面组件清单")?;
     ensure!(rows.len() == expected.len(), "桌面组件数量不符");
-    let mut paths = DESKTOP_STATIC_FILES
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
+    let mut paths = desktop_static_files().map(str::to_owned).collect::<Vec<_>>();
     paths.extend(["build-manifest.json", "SHA256SUMS.txt"].map(String::from));
     for component in expected {
         ensure!(

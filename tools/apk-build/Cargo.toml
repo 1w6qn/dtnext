@@ -2,7 +2,7 @@
 name = "apk-build"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "GPL-3.0-or-later"
 description = "Repack an official Arknights APK into a self-signed client that trusts a local CA and loads an injected module"
 
 [lib]

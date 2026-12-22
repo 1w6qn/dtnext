@@ -303,7 +303,11 @@ pub(super) fn build(
             stamps.push(stage_component(stage, manifest, rule, &source, version)?);
         }
         manifest["components"] = Value::Array(stamps);
-        fs::copy("LICENSE", stage.join("LICENSE"))?;
+        for file in crate::tool_catalog::PROJECT_LICENSE_FILES {
+            let dest = stage.join(file);
+            fs::create_dir_all(dest.parent().context("无效许可证路径")?)?;
+            fs::copy(repo.join(file), dest)?;
+        }
         if platform != "windows-x64-gpui" {
             fs::create_dir_all(stage.join("data"))?;
             for name in ["data/rlv2.json", "data/drop.json"] {

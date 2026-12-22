@@ -2,7 +2,7 @@
 name = "dtnext-plan-stream"
 edition = "2024"
 version = "0.1.0"
-license = "GPL-3.0-or-later"
+license.workspace = true
 rust-version = "1.85"
 publish = false
 description = "Anytime planning with verified incumbents and bounded, latest-only state updates"

@@ -4,7 +4,7 @@ use dtnext_store::ConfigStore;
 use serde::Deserialize;
 
 pub(super) const KEY: &str = "system/server-notice.json";
-const PROJECT_NOTICE: &str = "DoctorateNext 为非营利社区项目，由项目维护者免费提供。购买前请核验来源，勿信冒充官方的收费服务。项目代码采用 GPL-3.0-or-later；第三方资源不在本项目授权范围内。";
+const PROJECT_NOTICE: &str = "DoctorateNext 为非营利社区项目，由项目维护者免费提供。购买前请核验来源，勿信冒充官方的收费服务。项目自有代码采用 AGPL-3.0-or-later；第三方代码、资源和数据仍适用各自原许可。";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -3,7 +3,7 @@ name = "dtnext-planner"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-license = "GPL-3.0-or-later"
+license.workspace = true
 publish = false
 description = "Offline event-driven stage planner, replay verifier and rolling budget service"
 

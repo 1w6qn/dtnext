@@ -5,8 +5,9 @@ use anyhow::{Result, ensure};
 // 启动器只随发行包构建，不注册为开发工具。
 pub const LAUNCHER: &str = "DoctorateNext.exe";
 
-pub const DESKTOP_STATIC_FILES: &[&str] = &[
-    "LICENSE",
+pub const PROJECT_LICENSE_FILES: &[&str] = &["LICENSE", "NOTICE", "tools/apk-build/LICENSE"];
+
+const DESKTOP_RUNTIME_FILES: &[&str] = &[
     "config/dtnext.toml",
     "config/resources.toml",
     "data/rlv2.json",
@@ -14,6 +15,10 @@ pub const DESKTOP_STATIC_FILES: &[&str] = &[
     "tools/gpui/vendor/proc-macro-error2/LICENSE-APACHE",
     "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
 ];
+
+pub fn desktop_static_files() -> impl Iterator<Item = &'static str> {
+    PROJECT_LICENSE_FILES.iter().chain(DESKTOP_RUNTIME_FILES).copied()
+}
 
 pub struct Tool {
     pub id: &'static str,
