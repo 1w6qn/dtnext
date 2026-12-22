@@ -178,7 +178,7 @@ fn active_buffs(node: &Value) -> Vec<String> {
         .collect()
 }
 
-fn available_buff<'a>(season: &Season<'a>, node: &Value, buff: &str) -> Option<&'a str> {
+fn available_buff<'a>(season: &'a Season<'_>, node: &Value, buff: &str) -> Option<&'a str> {
     if !season.buff_known(buff) {
         return None;
     }
