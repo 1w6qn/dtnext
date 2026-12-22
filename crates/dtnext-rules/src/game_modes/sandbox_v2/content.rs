@@ -31,8 +31,7 @@ impl RacingBoxRule {
     }
 
     fn load(package: &Package) -> Result<BTreeMap<String, Self>> {
-        let bytes = package.rule_data("sandbox-racing")
-            .unwrap_or(include_bytes!("../../../../../data/rule-data/sandbox-racing.json"));
+        let Some(bytes) = package.rule_data("sandbox-racing") else { return Ok(BTreeMap::new()) };
         let rules: BTreeMap<String, Self> =
             dtnext_json::from_slice(bytes).context("解码源石虫箱补充规则")?;
         for (topic, rule) in &rules {
@@ -68,7 +67,10 @@ impl Content {
         let Some(table) = package.table(TABLE) else {
             return Ok(None);
         };
-        let racing = RacingBoxRule::load(package)?;
+        let racing = RacingBoxRule::load(package).unwrap_or_else(|error| {
+            tracing::warn!(%error, "源石虫箱补充配置无效，未启用新解锁与扩容");
+            BTreeMap::new()
+        });
         if let Some(bytes) = table.json() {
             let mut root: Value = dtnext_json::from_slice(bytes)?;
             return Ok(Some(Self {

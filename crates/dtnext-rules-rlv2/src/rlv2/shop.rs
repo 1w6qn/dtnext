@@ -5,7 +5,6 @@ use super::*;
 pub(super) const RL06_SCRAP_SHOP: i64 = 2_097_152;
 const RL06_REFRESH_LIMIT: i64 = 4;
 const RL06_REFRESH_STEP: i64 = 4;
-const RL06_FALLBACK_RELIC: &str = "rogue_6_relic_legacy_1";
 const EMPLOY_LIMIT: i64 = 3;
 
 pub(super) fn build_employ_shop(
@@ -669,10 +668,10 @@ fn rl06_shop_buff_unlocked(state: &mut PlayerState, buff: &str) -> bool {
     buff_unlocked(unlocked.as_ref(), buff)
 }
 
-fn rl06_relic_available(current: &Value, id: &str) -> bool {
+fn rl06_relic_available(detail: &Record<'_>, current: &Value, id: &str) -> bool {
     let base = relics::base_id(id);
-    if base == RL06_FALLBACK_RELIC {
-        return relics::fallback(current).is_some();
+    if base == relics::EXHAUSTED_POOL_RELIC {
+        return relics::exhausted_pool_relic(detail, current).is_some();
     }
     !relics::instances(current)
         .any(|(_, item)| item["id"].as_str().map(relics::base_id) == Some(base))
@@ -721,7 +720,7 @@ fn append_rl06_relic_goods(
     for _ in 0..(3 + extra) {
         let Some(index) = pool_index(rng, &pool, config, PoolKind::ItemRelic) else {
             if pool.is_empty() {
-                if let Some(id) = relics::fallback(current) {
+                if let Some(id) = relics::exhausted_pool_relic(detail, current) {
                     append_rl06_relic_good(detail, goods, gold, &id);
                 }
             }
@@ -1189,7 +1188,7 @@ fn buy_shop_good(
     }
     let kind = roguelike_item_type(pkg, detail, &item_id).unwrap_or_else(|| "NONE".into());
     let price_count = if theme == "rogue_6" {
-        if matches!(kind.as_str(), "RELIC" | "LEGACY") && !rl06_relic_available(current, &item_id) {
+        if matches!(kind.as_str(), "RELIC" | "LEGACY") && !rl06_relic_available(detail, current, &item_id) {
             return Ok(false);
         }
         if price_id != shop_gold_id(detail, theme) {

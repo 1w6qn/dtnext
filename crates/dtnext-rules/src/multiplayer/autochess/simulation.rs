@@ -503,7 +503,6 @@ impl SoloEnemySchedules {
         let Some(level) = season::regulation_solo_level(package, &run.mode_id, mode) else {
             return Ok(None);
         };
-        RuleError::reject_if(run.content_hash != package.content_hash, "卫戍协议单人强化所需内容包不可用")?;
         let difficulty = mode["difficultyDesc"].as_str();
         let requires_effects = match difficulty {
             Some("0") if level == 1 => false,

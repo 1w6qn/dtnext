@@ -714,7 +714,7 @@ fn roll_choice_rewards(
     let mut pool = if let Some(source) = source {
         let mut pool = blackstream_relics::pool(state, detail, current, source);
         if pool.is_empty() {
-            pool.extend(blackstream_relics::fallback(current));
+            pool.extend(blackstream_relics::exhausted_pool_relic(detail, current));
         }
         pool
     } else if theme == "rogue_2" {

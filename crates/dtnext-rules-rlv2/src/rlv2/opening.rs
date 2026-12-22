@@ -111,17 +111,29 @@ pub(super) fn find_init_row<'a>(
     })
 }
 
-pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Value {
+pub(super) fn init_property(detail: &Record<'_>, init: &Record<'_>, previous: Option<&Value>) -> RuleResult<Value> {
     let hp = init.i64_or_zero("InitialHp");
     let max_hp = init.i64("InitialMaxHp").unwrap_or(hp);
     let gold = init.i64_or_zero("InitialGold");
-    // InitialPopulation 在 MONTH_TEAM/CHALLENGE 行可为 null；回退到普通难度默认 6（推断）。
-    let population = init.i64("InitialPopulation").unwrap_or(6);
-    let capacity = init.i64("InitialSquadCapacity").unwrap_or(6);
+    let initial_limit = |field| {
+        let limit = match init.i64(field) {
+            Some(value) => Some(value),
+            None => {
+                let mut ordinary = detail.records("Init").filter(|row| row.i64("ModeId") == Some(mode_id("NORMAL")));
+                ordinary.next().and_then(|row| row.i64(field))
+                    .filter(|&value| ordinary.all(|row| row.i64(field) == Some(value)))
+            }
+        };
+        limit.filter(|value| *value > 0).ok_or_else(|| {
+            RuleError::bad_request(format!("当前内容包无法确定集成战略开局限制：{field}"))
+        })
+    };
+    let population = initial_limit("InitialPopulation")?;
+    let capacity = initial_limit("InitialSquadCapacity")?;
     let shield = init.i64_or_zero("InitialShield");
     let level = previous.and_then(|p| p.field_i64("level")).unwrap_or(1);
     let exp = previous.and_then(|p| p.field_i64("exp")).unwrap_or(0);
-    json!({
+    Ok(json!({
         "exp": exp,
         "level": level,
         "maxLevel": 10,
@@ -131,7 +143,7 @@ pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Valu
         "capacity": capacity,
         "population": { "cost": 0, "max": population },
         "conPerfectBattle": 0,
-    })
+    }))
 }
 
 pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {

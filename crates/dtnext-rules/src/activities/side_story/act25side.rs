@@ -1,12 +1,14 @@
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
-use dtnext_rules_core::prelude::*;
-use serde::{Deserialize, Serialize};
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
 use crate::reset::latest_game_day_start;
+use dtnext_data::record::{key_values, strings};
+use dtnext_rules_core::activity::{tables::{detail_entries, verified_basic}, window::validated_times};
+use dtnext_rules_core::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub mod content;
 mod economy;
@@ -22,8 +24,6 @@ const FINISHED: i64 = 1;
 const CLAIMED: i64 = 2;
 const PENDING: [&str; 3] = ["battle", "pendingBattle", "loneTrailInvestigation"];
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Investigation {
     end: i64,
     daily: i64,
@@ -37,14 +37,12 @@ struct Investigation {
     areas: BTreeMap<String, Area>,
 }
 
-#[derive(Deserialize)]
 struct Area {
     stage: String,
     reward: Reward,
     missions: Vec<Mission>,
 }
 
-#[derive(Deserialize)]
 struct Mission {
     id: String,
     stage: String,
@@ -54,7 +52,6 @@ struct Mission {
     buffs: Vec<String>,
 }
 
-#[derive(Deserialize)]
 struct Reward(String, i64, String);
 
 impl Reward {
@@ -63,10 +60,103 @@ impl Reward {
     }
 }
 
-static DATA: LazyLock<BTreeMap<String, Investigation>> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("../../../../../data/act25side/investigation.json"))
-        .expect("孤星专项调查数据无效")
-});
+struct InvestigationTables(BTreeMap<String, Investigation>);
+
+fn tables(package: &Package) -> Arc<InvestigationTables> {
+    package.cached_projection(|| {
+        let mut seen = BTreeSet::new();
+        let mut editions = BTreeMap::new();
+        for (id, row) in detail_entries(package, "TypeAct25SideData") {
+            if !seen.insert(id) {
+                editions.remove(id);
+            } else if let Some(investigation) = investigation(package, id, row) {
+                editions.insert(id.to_owned(), investigation);
+            }
+        }
+        InvestigationTables(editions)
+    })
+}
+
+fn investigation(package: &Package, id: &str, row: Record<'_>) -> Option<Investigation> {
+    let (_, end, _) = validated_times(verified_basic(package, id, KIND)?)?;
+    let constants = row.table("ConstData")?;
+    let positive = |name| constants.i64(name).filter(|n| *n > 0);
+    let read_reward = |item: Record<'_>| {
+        let id = item.nonempty_str("Id")?;
+        let count = item.i64("Count").filter(|n| *n > 0)?;
+        let ty = package.enum_name(dtnext_rules_core::reward::ITEM_TYPE_ENUM, item.i64("Type")?)?;
+        Some(Reward(id.to_owned(), count, ty.to_owned()))
+    };
+    let mut farm = BTreeMap::new();
+    for entry in row.list("FarmList")?.records() {
+        let rate = entry.i64_or_zero("Transform");
+        let duration = entry.i64_or_zero("UnitTime");
+        if (rate == -1 && duration != 0) || (rate != -1 && (rate < 0 || duration <= 0))
+            || farm.insert(rate, duration).is_some()
+        {
+            return None;
+        }
+    }
+    if !farm.contains_key(&0) || !farm.contains_key(&-1) {
+        return None;
+    }
+    let buffs: Vec<String> = key_values(Some(row.list("BattlePerformanceData")?))
+        .map(|(id, _)| id.to_owned()).collect();
+    let mut by_area = BTreeMap::<_, Vec<_>>::new();
+    for (id, mission) in key_values(Some(row.list("AreaMissionData")?)) {
+        let area = mission.nonempty_str("AreaId")?;
+        let order = mission.i64("SortId").filter(|n| *n > 0)?;
+        let previous = mission.nonempty_str("PreposedMissionId");
+        let zone = mission.bool("IsZone").unwrap_or(false);
+        let stage = mission.str("StageId").unwrap_or("");
+        if !zone && stage.is_empty() {
+            return None;
+        }
+        let rewards = mission.list("Rewards")?.records().map(read_reward).collect::<Option<_>>()?;
+        let tech = strings(mission.list("ArchiveItems"))
+            .filter(|id| buffs.iter().any(|buff| buff.as_str() == *id)).map(str::to_owned).collect();
+        by_area.entry(area).or_default().push((order, previous, Mission {
+            id: id.to_owned(),
+            stage: stage.to_owned(),
+            zone,
+            rate: mission.i64("Transform").filter(|rate| *rate >= 0)?,
+            rewards,
+            buffs: tech,
+        }));
+    }
+    let mut areas = BTreeMap::new();
+    for (id, area) in key_values(Some(row.list("AreaInfoData")?)) {
+        let mut missions = by_area.remove(id)?;
+        missions.sort_unstable_by_key(|(order, _, _)| *order);
+        if missions.first()?.1.is_some()
+            || missions.windows(2).any(|pair| pair[0].0 == pair[1].0 || pair[1].1 != Some(pair[0].2.id.as_str()))
+            || area.nonempty_str("FinalId")? != missions.last()?.2.id
+        {
+            return None;
+        }
+        let reward = read_reward(area.table("Reward")?)?;
+        areas.insert(id.to_owned(), Area {
+            stage: area.nonempty_str("PreposedStage")?.to_owned(),
+            reward,
+            missions: missions.into_iter().map(|(_, _, mission)| mission).collect(),
+        });
+    }
+    if areas.is_empty() || !by_area.is_empty() {
+        return None;
+    }
+    Some(Investigation {
+        end,
+        daily: positive("GetDailyCount")?,
+        token_limit: positive("CostLimit")?,
+        total_limit: positive("CostCountLimit")?,
+        cost: positive("CostCount")?,
+        reward_limit: usize::try_from(positive("RewardLimit")?).ok()?,
+        harvest: read_reward(constants.table("HarvestReward")?)?,
+        farm,
+        buffs,
+        areas,
+    })
+}
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -249,7 +339,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     content::seed_stage_entries(state, package, now)?;
     crate::activities::missions::refresh_lone_trail(state, package, now)?;
     let edition = some_or!(content::edition_at(package, now, true), return Ok(()));
-    let data = &DATA[edition];
+    let tables = tables(package);
+    let data = some_or!(tables.0.get(edition), return Ok(()));
     let (progress, private, _) = sync(state, edition, data, now)?;
     save(state, edition, data, progress, private)
 }
@@ -264,7 +355,8 @@ pub fn execute(
     if content::edition_at(package, now, true) != Some(edition) || !cleared(state, ENTRY) {
         return Err(RuleError::bad_request("专项调查尚未开放"));
     }
-    let data = &DATA[edition];
+    let tables = tables(package);
+    let data = tables.0.get(edition).or_bad_request("当前内容包缺少孤星专项调查表")?;
     let (mut progress, mut private, _) = sync(state, edition, data, now)?;
     let mut response = Response::default();
     let claimed = matches!(command, Command::FinishInvestigation(_));
@@ -409,7 +501,8 @@ pub(crate) fn on_stage_clear(
     }
     content::seed_stage_entries(state, package, now)?;
     let edition = some_or!(content::edition_at(package, now, true), return Ok(Vec::new()));
-    let data = &DATA[edition];
+    let tables = tables(package);
+    let data = some_or!(tables.0.get(edition), return Ok(Vec::new()));
     let (progress, private, push) = sync(state, edition, data, now)?;
     save(state, edition, data, progress, private)?;
     Ok(push)
@@ -429,7 +522,8 @@ pub(crate) fn settle_battle(
     if rank < 2 || content::edition_at(package, now, true) != Some(active.edition.as_str()) {
         return Ok(());
     }
-    let data = &DATA[&active.edition];
+    let tables = tables(package);
+    let data = some_or!(tables.0.get(&active.edition), return Ok(()));
     let (mut progress, mut private, _) = sync(state, &active.edition, data, now)?;
     for (id, mission_id) in active.missions {
         let Some(mission) = data.areas.get(&id).and_then(|area| {
@@ -469,8 +563,9 @@ pub(crate) fn settle_battle(
     save(state, &active.edition, data, progress, private)
 }
 
-pub(crate) fn completed_areas(state: &mut PlayerState, edition: &str) -> i64 {
-    let data = some_or!(DATA.get(edition), return 0);
+pub(crate) fn completed_areas(state: &mut PlayerState, package: &Package, edition: &str) -> i64 {
+    let tables = tables(package);
+    let data = some_or!(tables.0.get(edition), return 0);
     let progress = some_or!(state.get(&saved_path(edition)), return 0);
     data.areas
         .iter()

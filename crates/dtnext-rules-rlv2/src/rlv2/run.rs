@@ -154,7 +154,7 @@ fn create_game_inner(
     let mut initial_events = pending.len() as i64;
     let mut player = json!({
         "state": "INIT",
-        "property": init_property(&init, previous.as_ref()),
+        "property": init_property(&detail, &init, previous.as_ref())?,
         "cursor": { "zone": 0, "position": null },
         "trace": [],
         "pending": pending,

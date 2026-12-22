@@ -1272,7 +1272,7 @@ pub(in crate::rlv2) fn battle_rewards(
     let mut relics = super::super::blackstream_relics::random_pool(state, detail, &current);
     for _ in 0..extra {
         let id = (!relics.is_empty()).then(|| { let i = rng_below(&mut rng, relics.len()); relics.swap_remove(i) })
-            .or_else(|| super::super::blackstream_relics::fallback(&current));
+            .or_else(|| super::super::blackstream_relics::exhausted_pool_relic(detail, &current));
         if let Some(id) = id {
             let index = rewards.len();
             rewards.push(json!({"index":index,"done":0,"items":[{"id":id,"count":1,"sub":0}]}));

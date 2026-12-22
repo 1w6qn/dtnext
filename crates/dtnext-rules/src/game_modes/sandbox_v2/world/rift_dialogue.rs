@@ -61,14 +61,11 @@ impl Rules {
     }
 
     pub(super) fn load(ctx: &Context<'_>) -> Arc<Self> {
-        const AUDITED: &[u8] =
-            include_bytes!("../../../../../../data/rule-data/sandbox-rift-revisits.json");
         ctx.package.cached_projection(|| {
-            match Self::decode(
-                ctx.package
-                    .rule_data("sandbox-rift-revisits")
-                    .unwrap_or(AUDITED),
-            ) {
+            let Some(bytes) = ctx.package.rule_data("sandbox-rift-revisits") else {
+                return Self(BTreeMap::new());
+            };
+            match Self::decode(bytes) {
                 Ok(rules) => rules,
                 Err(error) => {
                     tracing::warn!(%error, "disabled Sandbox fixed-rift revisit menu");

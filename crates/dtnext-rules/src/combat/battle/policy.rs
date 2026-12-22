@@ -39,22 +39,20 @@ fn decode(bytes: &[u8]) -> RuleResult<Timeline> {
     Ok(timeline)
 }
 
-fn effective_data(package: &Package) -> (&'static str, &[u8]) {
-    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/battle-policy.json");
-    match package.rule_data("battle-policy") {
-        Some(bytes) => ("external", bytes),
-        None => ("builtin", AUDITED),
-    }
-}
-
 fn timeline(package: &Package) -> Arc<RuleResult<Timeline>> {
-    package.cached_projection(|| decode(effective_data(package).1))
+    package.cached_projection(|| {
+        let bytes = package.rule_data("battle-policy")
+            .or_bad_request("当前内容包未配置作战理智与信赖规则（battle-policy）")?;
+        decode(bytes)
+    })
 }
 
 pub fn battle_policy_diagnostics(package: &Package) -> Value {
-    let (source, bytes) = effective_data(package);
+    let Some(bytes) = package.rule_data("battle-policy") else {
+        return json!({"source":"missing","sha256":null,"valid":false});
+    };
     json!({
-        "source": source,
+        "source": "external",
         "sha256": dtnext_data::resources::sha256(bytes),
         "valid": timeline(package).as_ref().is_ok(),
     })

@@ -197,10 +197,8 @@ function renderResources(resources) {
   setText("resourceContent", resources?.contentHash ?? "未加载");
   setText("resourceRelease", resources?.packageRelease?.releaseId ?? (resources ? "独立内容包" : "—"));
   const policy = resources?.ruleData?.battlePolicy;
-  const source = policy?.source === "external" ? "外置" : policy?.source === "builtin" ? "内置" : "未知";
-  setText("resourceBattlePolicy", policy
-    ? source + (policy.valid ? " · " : "（无效） · ") + policy.sha256
-    : "—");
+  setText("resourceBattlePolicy", !policy ? "—" : policy.source === "missing" ? "未配置"
+    : (policy.valid ? "外置 · " : "外置（无效） · ") + policy.sha256);
   const resource = resources?.ruleData?.newcomerResources;
   setText("resourceNewcomerRules", resource ? resource.unlockStage + " · " + resource.days + " 天" : "未知或未配置");
   const continuous = resources?.ruleData?.continuousBattle;

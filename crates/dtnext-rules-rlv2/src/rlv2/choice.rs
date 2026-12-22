@@ -219,7 +219,7 @@ fn choice_deterministic_items(
     });
     let pool = if let Some(source) = source {
         let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
-        if candidates.is_empty() { candidates.extend(super::blackstream_relics::fallback(current)); }
+        if candidates.is_empty() { candidates.extend(super::blackstream_relics::exhausted_pool_relic(detail, current)); }
         candidates
     } else if theme == "rogue_2" { super::caerula_archive::pool(state, detail, current, kind)
     } else if theme == super::sami_story::THEME && kind == "relic" {

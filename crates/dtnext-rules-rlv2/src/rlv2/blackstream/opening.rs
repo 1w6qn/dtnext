@@ -388,7 +388,7 @@ pub(in crate::rlv2) fn choose_support(
                     .pop()
             };
             selected
-                .or_else(|| blackstream_relics::fallback(&current))
+                .or_else(|| blackstream_relics::exhausted_pool_relic(detail, &current))
                 .map(|id| (id, 1))
         }
         _ => detail.dict_record("Choices", choice).and_then(|row| {

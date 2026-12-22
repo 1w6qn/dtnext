@@ -1,3 +1,4 @@
+use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
 use super::reward_pools;
 use super::super::*;
@@ -9,7 +10,7 @@ pub(in crate::rlv2) mod triggers;
 pub(in crate::rlv2) mod surprise;
 
 const THEME: &str = "rogue_6";
-const FALLBACK: &str = "rogue_6_relic_legacy_1";
+pub(in crate::rlv2) const EXHAUSTED_POOL_RELIC: &str = "rogue_6_relic_legacy_1";
 pub(in crate::rlv2) const HUNT_MARK: &str = "rogue_6_relic_cargo_12";
 pub(in crate::rlv2) const SOURCE_KEY: &str = "rogue_6_relic_cargo_13";
 pub(in crate::rlv2) const HUNT_MARK_EVENT: &[&str] = &["rlv2", "run", "huntMarkBattle"];
@@ -62,7 +63,7 @@ pub(in crate::rlv2) fn random_pool(
         .filter_map(|i| catalog.table(i)?.str("Key"))
         .filter(|id| {
             !owned.contains(base_id(id))
-                && *id != FALLBACK
+                && *id != EXHAUSTED_POOL_RELIC
                 && !id.starts_with("rogue_6_relic_final_")
                 && !id.starts_with("rogue_6_start_")
                 && !matches!(
@@ -201,12 +202,38 @@ pub(in crate::rlv2) fn pool(
         .collect()
 }
 
-pub(in crate::rlv2) fn fallback(current: &Value) -> Option<String> {
+pub(in crate::rlv2) fn exhausted_pool_relic(detail: &Record<'_>, current: &Value) -> Option<String> {
+    let catalog = archive(detail)?.list("Relic")?;
+    // 区分收藏品被抽完与归档、道具或效果表缺行。
+    let items: BTreeMap<_, _> = key_values(Some(detail.list("Items")?)).collect();
+    let definitions: BTreeMap<_, _> = key_values(Some(detail.list("Relics")?)).collect();
+    if items.get(EXHAUSTED_POOL_RELIC)?.i64("Type") != Some(9) {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    let mut drawables = false;
+    for index in 0..catalog.len() {
+        let id = catalog.table(index)?.nonempty_str("Key")?;
+        let item = items.get(id)?;
+        let effect = definitions.get(id)?;
+        let kind = item.i64("Type")?;
+        if !ids.insert(id)
+            || item.str("Id") != Some(id)
+            || effect.str("Id") != Some(id)
+            || effect.list("Buffs").is_none_or(|buffs| buffs.is_empty())
+        {
+            return None;
+        }
+        drawables |= id != EXHAUSTED_POOL_RELIC && kind == 9;
+    }
+    if !drawables || !ids.contains(EXHAUSTED_POOL_RELIC) {
+        return None;
+    }
     (instances(current)
-        .filter(|(_, item)| item["id"].as_str() == Some(FALLBACK))
+        .filter(|(_, item)| item["id"].as_str() == Some(EXHAUSTED_POOL_RELIC))
         .count()
         < 100)
-        .then(|| FALLBACK.to_owned())
+        .then(|| EXHAUSTED_POOL_RELIC.to_owned())
 }
 
 pub(in crate::rlv2) fn add_char_buff(operator: &mut Value, id: &str) -> bool {
@@ -232,7 +259,7 @@ pub(in crate::rlv2) fn gain(
     let copies = instances(current)
         .filter(|(_, row)| row["id"].as_str().map(base_id) == Some(base_id(id)))
         .count();
-    if id.is_empty() || copies >= if id == FALLBACK { 100 } else { 1 } {
+    if id.is_empty() || copies >= if id == EXHAUSTED_POOL_RELIC { 100 } else { 1 } {
         return Ok(Vec::new());
     }
     if relic_buffs(pkg, THEME, id).is_none() {
@@ -440,7 +467,7 @@ pub(in crate::rlv2) fn grant_effect(
                 "pool_treasure" | "pool_small_gift" | "drop_extra_pool" | "pool_boss" => {
                     self::draw(state, detail, current, id, now, &draw, 1)
                         .pop()
-                        .or_else(|| fallback(current))
+                        .or_else(|| exhausted_pool_relic(detail, current))
                 }
                 _ => scrap::draw_scrap_pool(state, pkg, id, now, &draw),
             };

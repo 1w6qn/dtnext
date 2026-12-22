@@ -165,7 +165,7 @@ fn configure_wish(state: &mut PlayerState, detail: &Record<'_>, current: &Value,
     for (i, suffix) in options.iter().enumerate() {
         let choice = format!("choice_ro6_wish_{suffix}");
         if scene["choices"][&choice].as_i64() != Some(1) { continue; }
-        let item = picked.get(i).cloned().or_else(|| super::super::blackstream_relics::fallback(current));
+        let item = picked.get(i).cloned().or_else(|| super::super::blackstream_relics::exhausted_pool_relic(detail, current));
         if let Some(id) = item {
             scene["choiceAdditional"][choice] = json!({"rewards":[{"id":id,"type":"ITEM","count":1}]});
         }
@@ -652,7 +652,7 @@ fn reward_relic(
 ) -> RuleResult {
     let pool = if premium { "pool_treasure" } else { "node_story_curiosity_and_death" };
     if let Some(id) = super::super::blackstream_relics::draw(state, detail, current, pool, now, salt, 1)
-        .pop().or_else(|| super::super::blackstream_relics::fallback(current))
+        .pop().or_else(|| super::super::blackstream_relics::exhausted_pool_relic(detail, current))
     {
         pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, &id, now)?);
         let id = super::super::blackstream_difficulty::relic_variant(pkg, current, &id).unwrap_or(&id);

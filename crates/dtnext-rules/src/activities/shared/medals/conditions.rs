@@ -206,7 +206,7 @@ impl Editions<'_> {
             "Act25SideFinInvestigation" => {
                 let edition = self.lone_trail?;
                 let target = param_num(param, 0, 0);
-                (target > 0).then(|| (crate::act25side::completed_areas(state, edition), target))
+                (target > 0).then(|| (crate::act25side::completed_areas(state, pkg, edition), target))
             }
             "ActivityLikeOperaComment" => {
                 let target = param_num(param, 0, 0);
