@@ -1,0 +1,421 @@
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) enum Pick {
+    Client,
+    Resources,
+    Update,
+}
+
+pub(super) fn inspect(repo: &Path) -> Result<Value> {
+    let path = repo.join("run/native-gpui/game-directory.json");
+    let dir = if path.try_exists()? {
+        backend::read_json(&path, 16384)?["path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        String::new()
+    };
+    job(repo, "client-inspect", &["-GameDir", &dir])
+}
+
+pub(super) fn save(repo: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let dir = backend::subdirs(repo, &["run", "native-gpui"])?;
+    ensure!(dir == repo.join("run/native-gpui"), "桌面配置目录被重定向");
+    native::atomic(&dir.join(name), &serde_json::to_vec_pretty(value)?)
+}
+
+impl Desktop {
+    pub(super) fn notice(
+        &mut self,
+        message: impl Into<String>,
+        error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let message = message.into();
+        self.record("启动器", message.clone(), error);
+        self.feedback = Some((message, error));
+        self.notice_seq += 1;
+        let seq = self.notice_seq;
+        cx.spawn(async move |this, cx| {
+            Timer::after(Duration::from_secs(if error { 8 } else { 3 })).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.notice_seq == seq {
+                    app.feedback = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn run<T: Send + 'static>(
+        &mut self,
+        title: &'static str,
+        work: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(title);
+        self.feedback = None;
+        cx.notify();
+        let repo = self.repo.clone();
+        let task = cx.background_executor().spawn(async move { work(&repo) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.busy = None;
+                match result {
+                    Ok(value) => done(app, value, window, cx),
+                    Err(err) => app.notice(format!("{err:#}"), true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run(
+            "正在检测本地环境…",
+            |repo| Ok((library::load(repo), service::discover(repo), inspect(repo))),
+            |app, (lib, services, client), _, cx| {
+                match lib {
+                    Ok(lib) => app.library = lib,
+                    Err(e) => app.notice(format!("读取资源和存档失败 · {e:#}"), true, cx),
+                }
+                match services {
+                    Ok(v) => app.set_services(v),
+                    Err(e) => app.notice(format!("发现服务失败 · {e:#}"), true, cx),
+                }
+                match client {
+                    Ok(v) => {
+                        app.record(
+                            "客户端",
+                            v["message"].as_str().unwrap_or("已检测到客户端").into(),
+                            false,
+                        );
+                        app.client = v;
+                    }
+                    Err(e) => app.notice(format!("客户端检测失败 · {e:#}"), true, cx),
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn set_services(&mut self, list: Vec<Service>) {
+        let pid = self.service.as_ref().map(|s| s.pid);
+        self.service = list
+            .iter()
+            .find(|s| Some(s.pid) == pid)
+            .or_else(|| {
+                list.iter()
+                    .find(|s| Some(&s.slot) == self.library.selected_slot.as_ref())
+            })
+            .or_else(|| list.first())
+            .cloned();
+        self.services = list;
+        if pid != self.service.as_ref().map(|s| s.pid) {
+            self.backups.clear();
+            self.show_backups = false;
+        }
+    }
+
+    pub(super) fn refresh_service(&mut self, cx: &mut Context<Self>) {
+        let repo = self.repo.clone();
+        let current = self.service.as_ref().map(|s| s.pid);
+        let task = cx
+            .background_executor()
+            .spawn(async move { service::discover(&repo) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                if app.busy.is_none() && app.service.as_ref().map(|s| s.pid) == current {
+                    match result {
+                        Ok(v) => app.set_services(v),
+                        Err(e) => app.notice(format!("服务检测失败 · {e:#}"), true, cx),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn edit_library(
+        &mut self,
+        update: impl FnOnce(&Path) -> Result<()> + Send + 'static,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run(
+            "正在更新本地库…",
+            move |repo| {
+                update(repo)?;
+                library::load(repo)
+            },
+            |app, lib, _, cx| {
+                app.library = lib;
+                app.show_backups = false;
+                app.history = false;
+                app.backups.clear();
+                app.dialog = None;
+                app.notice("已更新本地库", false, cx);
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn pick(&mut self, kind: Pick, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let files = matches!(kind, Pick::Update);
+        let prompt = match kind {
+            Pick::Resources => "选择包含 release.json 的发布目录",
+            Pick::Client => "选择游戏安装目录",
+            Pick::Update => "选择桌面更新包 ZIP",
+        };
+        let request = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories: !files,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let Ok(result) = request.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |app, w, cx| {
+                let path = match result {
+                    Ok(Some(mut paths)) if !paths.is_empty() => paths.remove(0),
+                    Err(e) => return app.notice(e.to_string(), true, cx),
+                    _ => return,
+                };
+                let text = path_text(&path);
+                match kind {
+                    Pick::Resources => {
+                        app.edit_library(move |repo| library::import(repo, &path), w, cx)
+                    }
+                    Pick::Client => app.run(
+                        "正在核对客户端…",
+                        move |repo| {
+                            let info = job(repo, "client-inspect", &["-GameDir", &text])?;
+                            ensure!(info["found"] == true, "{}", info["message"]);
+                            save(
+                                repo,
+                                "game-directory.json",
+                                &serde_json::json!({"path":info["path"]}),
+                            )?;
+                            Ok(info)
+                        },
+                        |app, info, _, cx| {
+                            app.client = info;
+                            app.notice("已保存安装目录", false, cx);
+                        },
+                        w,
+                        cx,
+                    ),
+                    Pick::Update => app.run(
+                        "正在校验更新包…",
+                        move |repo| {
+                            let info = job(
+                                repo,
+                                "desktop-update",
+                                &["-Action", "preview", "-Archive", &text],
+                            )?;
+                            Ok((text, info))
+                        },
+                        |app, (path, info), _, _| app.dialog = Some(Dialog::Update(path, info)),
+                        w,
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn switch_service(&mut self, service: Option<Service>) {
+        self.service = service;
+        self.backups.clear();
+        self.show_backups = false;
+        self.dialog = None;
+    }
+
+    pub(super) fn start(&mut self, launch: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let official = launch && self.official;
+        if launch && self.client["found"] != true {
+            self.go(Page::Client, cx);
+            return self.notice("请先选择游戏安装目录", true, cx);
+        }
+        if !official {
+            if self.library.selected_slot.is_none() {
+                self.go(Page::Saves, cx);
+                return self.slot_dialog(None, w, cx);
+            }
+            if self.library.selected_release.is_none() {
+                self.go(Page::Resources, cx);
+                return self.notice("请先导入并选择资源版本", true, cx);
+            }
+            if launch
+                && self.library.releases.iter().any(|r| {
+                    Some(&r.id) == self.library.selected_release.as_ref()
+                        && self.client["version"] != r.client
+                })
+            {
+                self.go(Page::Resources, cx);
+                return self.notice("请选择与当前客户端版本匹配的资源", true, cx);
+            }
+            if launch
+                && (self.client["bridgeStatus"] != "registered"
+                    || self.client["bridgeVersionMismatch"] == true)
+            {
+                self.go(Page::Client, cx);
+                return self.notice("请先安装或更新匹配的客户端桥", true, cx);
+            }
+        }
+        let dir = self.game_path().to_owned();
+        let lib = self.library.clone();
+        let service = self.service.clone();
+        self.run(
+            if launch {
+                "正在启动游戏…"
+            } else {
+                "正在启动服务…"
+            },
+            move |repo| {
+                if official {
+                    job(
+                        repo,
+                        "client-action",
+                        &["-Action", "official", "-GameDir", &dir],
+                    )?;
+                    return Ok(None);
+                }
+                let instance = if let Some(s) = service {
+                    ensure!(
+                        Some(&s.slot) == lib.selected_slot.as_ref()
+                            && Some(&s.release) == lib.selected_release.as_ref(),
+                        "运行中的服务使用其他存档或资源，请先停止该服务，或切换到匹配的配置"
+                    );
+                    s
+                } else {
+                    service::start(repo, &lib, 8080, 8081)?
+                };
+                let result = if launch {
+                    instance.launch(repo, &lib, &dir)
+                } else {
+                    Ok(())
+                };
+                Ok(Some((instance, result)))
+            },
+            move |app, instance, w, cx| {
+                if let Some((instance, result)) = instance {
+                    app.switch_service(Some(instance));
+                    app.refresh_service(cx);
+                    if let Err(e) = result {
+                        return app.notice(format!("服务已启动，游戏未启动 · {e:#}"), true, cx);
+                    }
+                }
+                app.notice(
+                    if launch {
+                        "已启动游戏"
+                    } else {
+                        "本地服务已启动"
+                    },
+                    false,
+                    cx,
+                );
+                if launch && app.prefs.minimize {
+                    w.minimize_window();
+                }
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn backups(&mut self, create: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self
+            .service
+            .clone()
+            .filter(|s| s.managed() && Some(&s.slot) == self.library.selected_slot.as_ref())
+        else {
+            self.show_backups = true;
+            self.backups.clear();
+            return self.notice("请先启动当前存档的本地服务", true, cx);
+        };
+        self.run(
+            if create {
+                "正在创建备份…"
+            } else {
+                "正在读取备份…"
+            },
+            move |repo| {
+                if create {
+                    s.backup(repo)?;
+                }
+                s.backups(repo)
+            },
+            move |app, items, _, cx| {
+                app.backups = items;
+                app.show_backups = true;
+                if create {
+                    app.notice("已创建备份", false, cx);
+                }
+            },
+            w,
+            cx,
+        );
+    }
+    pub(super) fn plugins(
+        &mut self,
+        toggle: Option<(String, bool, String)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.game_path().to_owned();
+        self.run(
+            "正在读取插件配置…",
+            move |repo| {
+                let backup = path_text(&repo.join("run/native-gpui/plugin-backups"));
+                let mut args = vec!["-GameDir", &dir];
+                if let Some((id, on, revision)) = &toggle {
+                    args.extend([
+                        "-PluginId",
+                        id,
+                        "-Key",
+                        "enabled",
+                        "-ValueJson",
+                        if *on { "true" } else { "false" },
+                        "-Revision",
+                        revision,
+                        "-BackupDir",
+                        &backup,
+                    ]);
+                }
+                let info = job(repo, "client-plugins", &args)?;
+                Ok((info, inspect(repo)?))
+            },
+            |app, (info, client), _, _| {
+                app.client = client;
+                app.dialog = Some(Dialog::Plugins(info));
+            },
+            w,
+            cx,
+        );
+    }
+}

@@ -1,64 +1,364 @@
-use std::sync::{Arc, Mutex};
+mod art;
+mod controls;
+mod dialogs;
+mod logs;
+mod pages;
+mod tasks;
 
-use anyhow::Result;
-use gpui::{
-    App, AppContext, Application, Bounds, Context, IntoElement, Render, Styled, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, px, size,
+use anyhow::{Context as _, Result, ensure};
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Root, TitleBar,
+    input::{Input, InputState},
 };
-use gpui_component::{Root, Theme};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use crate::appearance::Appearance;
+use crate::{
+    appearance::{self, Appearance, CustomColors, Palette},
+    backend, job,
+    library::{self, Library},
+    native, path_text,
+    service::{self, Backup, Service},
+};
+use controls::*;
+use dialogs::Dialog;
 
-struct Desktop;
-
-impl Render for Desktop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(Theme::global(cx).background)
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Page {
+    #[default]
+    Home,
+    Resources,
+    Saves,
+    Client,
+    Server,
+    Logs,
+    Settings,
 }
 
-pub(crate) fn open(theme: Appearance) -> Result<()> {
-    let failure = Arc::new(Mutex::new(None));
-    let startup = Arc::clone(&failure);
-    Application::new().run(move |cx: &mut App| {
-        gpui_component::init(cx);
-        theme.apply(cx);
-        let preferred = size(px(1096.), px(736.));
-        let initial = cx.primary_display().map_or(preferred, |display| {
-            let screen = display.bounds().size;
-            size(preferred.width.min(screen.width * 0.88), preferred.height.min(screen.height * 0.83))
-        });
-        let bounds = Bounds::centered(None, initial, cx);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
+const PAGES: [(Page, &str, &str); 7] = [
+    (Page::Home, "home", "启动台"),
+    (Page::Resources, "layers", "资源版本"),
+    (Page::Saves, "archive", "存档管理"),
+    (Page::Client, "monitor", "客户端"),
+    (Page::Server, "server", "服务端"),
+    (Page::Logs, "terminal", "运行日志"),
+    (Page::Settings, "settings", "设置"),
+];
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    start: Page,
+    minimize: bool,
+    custom: CustomColors,
+}
+
+struct Desktop {
+    repo: PathBuf,
+    art: art::Artwork,
+    page: Page,
+    prefs: Preferences,
+    theme: Appearance,
+    library: Library,
+    client: Value,
+    service: Option<Service>,
+    services: Vec<Service>,
+    backups: Vec<Backup>,
+    logs: logs::Logs,
+    official: bool,
+    history: bool,
+    show_backups: bool,
+    dialog: Option<Dialog>,
+    busy: Option<&'static str>,
+    feedback: Option<(String, bool)>,
+    notice_seq: u64,
+}
+
+impl Desktop {
+    fn new(
+        repo: PathBuf,
+        theme: Appearance,
+        mut prefs: Preferences,
+        art: art::Artwork,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        if let Appearance::Custom(colors) = theme {
+            prefs.custom = colors;
+        }
+        let mut desktop = Self {
+            repo,
+            art,
+            page: prefs.start,
+            theme,
+            prefs,
+            library: Library::default(),
+            client: Value::Null,
+            service: None,
+            services: vec![],
+            backups: vec![],
+            logs: logs::Logs::new(window, cx),
+            official: false,
+            history: false,
+            show_backups: false,
+            dialog: None,
+            busy: None,
+            feedback: None,
+            notice_seq: 0,
+        };
+        desktop.record("启动器", "启动器已就绪".into(), false);
+        desktop.refresh(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let mut ticks = 0;
+            loop {
+                Timer::after(Duration::from_secs(1)).await;
+                if this
+                    .update_in(cx, |app, window, cx| {
+                        if app.page == Page::Logs {
+                            app.refresh_logs(cx);
+                        }
+                        ticks += 1;
+                        if ticks >= 8
+                            && window.is_window_active()
+                            && app.busy.is_none()
+                            && matches!(app.page, Page::Home | Page::Server)
+                        {
+                            ticks = 0;
+                            app.refresh_service(cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();
-        let window = cx.open_window(
-            WindowOptions {
-                window_min_size: Some(size(px(560.).min(initial.width), px(400.).min(initial.height))),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("DoctorateNext".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |window, cx| {
-                #[cfg(windows)]
-                crate::window_motion::install(window);
-                let desktop = cx.new(|_| Desktop);
-                cx.new(|cx| Root::new(desktop, window, cx))
-            },
-        );
-        match window {
-            Ok(_) => cx.activate(true),
-            Err(error) => {
-                *startup.lock().unwrap() = Some(error);
-                cx.quit();
-            }
+        desktop
+    }
+
+    fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.page = page;
+        if page == Page::Logs {
+            self.refresh_logs(cx);
         }
-    });
+        cx.notify();
+    }
+
+    fn sidebar(&self, narrow: bool, cx: &Context<Self>) -> Div {
+        let p = self.theme.palette();
+        let mut bar = col()
+            .w(px(if narrow { 62. } else { 192. }))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(p.border.opacity(0.23))
+            .px(px(8.))
+            .py(px(18.))
+            .gap(px(3.));
+        for (page, key, title) in PAGES {
+            if page == Page::Logs {
+                bar = bar.child(div().flex_1());
+            }
+            let active = self.page == page;
+            let fg = if active { p.accent } else { p.text };
+            let item = row()
+                .h(px(44.))
+                .w_full()
+                .rounded(px(9.))
+                .gap(px(15.))
+                .when(active, |d| d.bg(p.selected))
+                .when(narrow, |d| d.justify_center())
+                .when(!narrow, |d| d.px(px(15.)))
+                .child(icon(key, 23., fg))
+                .when(!narrow, |d| {
+                    d.child(bold(title, 16., if active { p.text } else { fg }))
+                });
+            let link = click(key, item, cx, move |app, _, cx| app.go(page, cx));
+            bar = bar.child(link.when(narrow, |link| {
+                link.tooltip(move |w, c| gpui_component::tooltip::Tooltip::new(title).build(w, c))
+            }));
+        }
+        bar
+    }
+}
+
+impl Render for Desktop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.theme.palette();
+        let width = f32::from(window.viewport_size().width);
+        let narrow = width < 900.;
+        let compact = width < 740.;
+        let page = match self.page {
+            Page::Home => self.home(window, compact, cx),
+            Page::Resources => self.resources(compact, cx),
+            Page::Saves => self.saves(compact, cx),
+            Page::Client => self.client_page(compact, cx),
+            Page::Server => self.server_page(compact, cx),
+            Page::Logs => self.logs_page(window, cx),
+            Page::Settings => self.settings(compact, cx),
+        };
+        let gutter = if compact {
+            10.
+        } else if self.page == Page::Logs {
+            16.
+        } else {
+            ((width - 192. - 1160.) / 2.).max(16.)
+        };
+        let main = col()
+            .px(px(gutter))
+            .pb(px(22.))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(page)
+            .id(("page", self.page as usize))
+            .when(self.page != Page::Logs, |d| d.overflow_y_scroll());
+        let mut root = col()
+            .relative()
+            .size_full()
+            .bg(p.background)
+            .text_color(p.text)
+            .font_family("Microsoft YaHei UI")
+            .text_size(px(15.))
+            .line_height(relative(1.4))
+            .on_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && app.dialog.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .child(
+                TitleBar::new()
+                    .bg(p.background)
+                    .border_color(p.border.opacity(0.25))
+                    .child(
+                        row()
+                            .gap(px(13.))
+                            .pl(px(6.))
+                            .child(icon("brand", 23., p.primary))
+                            .child(
+                                bold("DoctorateNext", 17., p.text)
+                                    .font_family("Segoe UI")
+                                    .font_weight(FontWeight::BOLD),
+                            ),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .min_h_0()
+                    .flex_1()
+                    .child(self.sidebar(narrow, cx))
+                    .child(main),
+            );
+        if let Some(dialog) = &self.dialog {
+            root = root.child(self.modal(dialog, cx));
+        }
+        let status = self
+            .busy
+            .map(|s| (s.to_owned(), false))
+            .or_else(|| self.feedback.clone());
+        if let Some((msg, error)) = status {
+            let fg = if error { p.danger } else { p.accent };
+            root = root.child(
+                row()
+                    .absolute()
+                    .bottom(px(18.))
+                    .left(px(if narrow { 76. } else { 207. }))
+                    .right(px(16.))
+                    .justify_center()
+                    .child(click(
+                        "notice",
+                        row()
+                            .max_w_full()
+                            .px(px(16.))
+                            .py(px(10.))
+                            .gap(px(12.))
+                            .shadow_lg()
+                            .rounded(px(12.))
+                            .bg(p.panel)
+                            .border_1()
+                            .border_color(fg.opacity(0.55))
+                            .child(div().min_w_0().text_color(fg).child(msg))
+                            .when(self.busy.is_none(), |d| d.child(icon("x", 16., p.muted))),
+                        cx,
+                        |app, _, cx| {
+                            app.feedback = None;
+                            cx.notify();
+                        },
+                    )),
+            );
+        }
+        root
+    }
+}
+
+pub(crate) fn open(repo: PathBuf) -> Result<()> {
+    let theme = appearance::load(&repo).context("请检查 run/native-gpui/appearance.json")?;
+    let path = repo.join("run/native-gpui/desktop.json");
+    let prefs = if path.try_exists()? {
+        serde_json::from_value(backend::read_json(&path, 4096)?).context("桌面偏好设置无效")?
+    } else {
+        Preferences::default()
+    };
+    let art = art::Artwork::load()?;
+    let failure = Arc::new(Mutex::new(None));
+    let startup = Arc::clone(&failure);
+    Application::new()
+        .with_assets(art::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            theme.apply(cx);
+            let preferred = size(px(1096.), px(736.));
+            let initial = cx.primary_display().map_or(preferred, |display| {
+                let screen = display.bounds().size;
+                size(
+                    preferred.width.min(screen.width * 0.88),
+                    preferred.height.min(screen.height * 0.83),
+                )
+            });
+            let bounds = Bounds::centered(None, initial, cx);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let window = cx.open_window(
+                WindowOptions {
+                    window_min_size: Some(size(
+                        px(560.).min(initial.width),
+                        px(400.).min(initial.height),
+                    )),
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("DoctorateNext".into()),
+                        ..TitleBar::title_bar_options()
+                    }),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    #[cfg(windows)]
+                    crate::window_motion::install(window);
+                    let desktop = cx.new(|cx| Desktop::new(repo, theme, prefs, art, window, cx));
+                    cx.new(|cx| Root::new(desktop, window, cx))
+                },
+            );
+            match window {
+                Ok(_) => cx.activate(true),
+                Err(error) => {
+                    *startup.lock().unwrap() = Some(error);
+                    cx.quit();
+                }
+            }
+        });
     failure.lock().unwrap().take().map_or(Ok(()), Err)
 }

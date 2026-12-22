@@ -1,0 +1,389 @@
+use std::{
+    fs::{self, File},
+    io::Write,
+    net::{Ipv4Addr, TcpListener},
+    path::{Path, PathBuf},
+    process::Stdio,
+    thread::sleep,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{backend, job, library::Library, native::os, path_text};
+
+#[derive(Clone, Debug)]
+pub struct Service {
+    pub pid: u32,
+    pub game: u16,
+    pub manage: u16,
+    pub slot: String,
+    pub release: String,
+    pub log: PathBuf,
+    work: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Backup {
+    pub id: String,
+    pub label: String,
+    #[serde(rename = "createdAt")]
+    pub created: i64,
+}
+
+pub fn discover(repo: &Path) -> Result<Vec<Service>> {
+    if os::processes("dtnext").is_empty() {
+        return Ok(Vec::new());
+    }
+    #[derive(Deserialize)]
+    struct Listener {
+        pid: u32,
+        game: u16,
+        manage: u16,
+        slot: Option<String>,
+        release: Option<String>,
+        run: Option<String>,
+    }
+
+    let listeners: Vec<Listener> = serde_json::from_value(job(repo, "server-discover", &[])?)?;
+    let mut services = Vec::new();
+    for listener in listeners {
+        let mut service = Service {
+            pid: listener.pid,
+            game: listener.game,
+            manage: listener.manage,
+            slot: listener.slot.unwrap_or_default(),
+            release: listener.release.unwrap_or_default(),
+            log: PathBuf::new(),
+            work: None,
+        };
+        if let Some(run) = listener.run {
+            let dir = repo.join("run/native-gpui/reports").join(run);
+            let work = repo
+                .join("run/native-gpui/service/shared")
+                .join(&service.slot);
+            service.log = dir.join("service.log");
+            let lease = work.join("launcher.lock");
+            if os::plain(&work)
+                && (!lease.try_exists()? || File::open(lease).is_ok())
+                && service.receipt().is_ok()
+            {
+                service.work = Some(work);
+            }
+        }
+        services.push(service);
+    }
+    services.sort_by_key(|s| (!s.managed(), s.game));
+    Ok(services)
+}
+
+pub fn start(repo: &Path, library: &Library, game: u16, manage: u16) -> Result<Service> {
+    let slot = library.selected_slot.as_deref().context("请先选择存档")?;
+    let release = library
+        .selected_release
+        .as_deref()
+        .context("请先选择资源版本")?;
+    start_instance(repo, library, slot, release, game, manage, None)
+}
+
+fn start_instance(
+    repo: &Path,
+    library: &Library,
+    id: &str,
+    release_id: &str,
+    game: u16,
+    manage: u16,
+    replace: Option<&Service>,
+) -> Result<Service> {
+    let slot = library
+        .slots
+        .iter()
+        .find(|s| s.id == id)
+        .context("存档不在当前列表中")?;
+    let release = library
+        .releases
+        .iter()
+        .find(|r| r.id == release_id)
+        .context("资源版本不在当前资源库中")?;
+    if let Some(package) = crate::library::trial_package(repo, id)? {
+        ensure!(release.package == package, "恢复副本只能使用原内容包启动");
+    }
+    ensure!(
+        game >= 1024 && manage >= 1024 && game != manage,
+        "请使用两个不同的 1024–65535 端口"
+    );
+    let exe = backend::tool_binary(repo, "server")?;
+    ensure!(exe.is_file(), "请先构建服务端 {}", path_text(&exe));
+    let work = backend::subdirs(repo, &["run", "native-gpui", "service", "shared", id])?;
+    ensure!(
+        work == repo.join("run/native-gpui/service/shared").join(id),
+        "存档目录被重定向"
+    );
+    let mut server = backend::command(&exe, &work);
+    let quote = |path: &Path| serde_json::to_string(&path_text(path));
+    let accounts = work.join("accounts");
+    let account_db = accounts.join("players/shard-0/state.redb");
+    let account_config = if slot.template == "maxed" && account_db.try_exists()? {
+        ensure!(
+            account_db.is_file() && os::plain(&account_db),
+            "测试账号存档路径异常"
+        );
+        format!(
+            "version_test_account_dir = {}\nversion_test_account_shared = true",
+            quote(&accounts)?
+        )
+    } else {
+        if id.starts_with("slot-") {
+            server
+                .arg("--launcher-template")
+                .arg(if slot.template == "maxed" {
+                    "maxed"
+                } else {
+                    "new-player"
+                });
+        } else {
+            ensure!(
+                work.join("state/logs/shard-0/state.redb").is_file(),
+                "找不到原存档数据库"
+            );
+        }
+        String::new()
+    };
+    let reports = backend::subdirs(repo, &["run", "native-gpui", "reports"])?;
+    ensure!(
+        reports == repo.join("run/native-gpui/reports"),
+        "启动记录目录被重定向"
+    );
+    if let Some(service) = replace {
+        service.stop()?;
+    }
+    for port in [game, manage] {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .with_context(|| format!("本机端口 {port} 不可用"))?;
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let run = reports.join(format!("service-{stamp}-{}", std::process::id()));
+    fs::create_dir(&run)?;
+    let config = run.join("server.toml");
+    let log = run.join("service.log");
+    let root = quote(&library.root)?;
+    fs::write(
+        &config,
+        format!(
+            r#"listen = "127.0.0.1:{game}"
+auth_mode = "single"
+server_uid = "1"
+shards = 1
+log_dir = "state/logs"
+config_path = "state/config.redb"
+social_path = "state/social.redb"
+{account_config}
+[storage]
+require_shard_storage_on_start = true
+[resource_update]
+root = {root}
+on_start = false
+[asset_distribution]
+platform = "windows"
+region = "cn"
+mode = "current"
+[manage]
+listen = "127.0.0.1:{manage}"
+readonly = false
+token_file = "state/admin-token"
+"#
+        ),
+    )?;
+    let output = File::create(&log)?;
+    let mut child = server
+        .arg("--config")
+        .arg(config)
+        .args(["--resource-release", release_id, "--launcher-slot", id])
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .spawn()
+        .context("启动本机服务失败")?;
+    let service = Service {
+        pid: child.id(),
+        game,
+        manage,
+        slot: id.to_owned(),
+        release: release_id.to_owned(),
+        log,
+        work: Some(work),
+    };
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            bail!(
+                "服务启动失败（{status}），请查看 {}",
+                path_text(&service.log)
+            );
+        }
+        if os::listening(game, service.pid) && os::listening(manage, service.pid) {
+            service.receipt()?;
+            return Ok(service);
+        }
+        if started.elapsed() >= Duration::from_secs(300) {
+            // 只有两个端口均就绪的实例才能在重开窗口后被发现。
+            service
+                .stop()
+                .context("启动超时，未能确认停服，请查看服务日志")?;
+            bail!(
+                "启动超时，服务已正常停止，请查看 {}",
+                path_text(&service.log)
+            );
+        }
+        sleep(Duration::from_millis(250));
+    }
+}
+
+impl Service {
+    pub fn managed(&self) -> bool {
+        self.work.is_some()
+    }
+
+    fn receipt(&self) -> Result<Vec<u8>> {
+        let run = self.log.parent().context("没有桌面托管记录")?;
+        let marker = run.join("host.json");
+        ensure!(os::plain(&marker), "托管凭据位置已变化");
+        let bytes = backend::read_limit(&marker, 2048)?;
+        let record: Value = dtnext_json::from_slice(&bytes)?;
+        ensure!(
+            record["schema"] == 1
+                && record["pid"] == self.pid
+                && record["slot"] == self.slot
+                && record["release"] == self.release
+                && record["run"].as_str() == run.file_name().and_then(|s| s.to_str())
+                && !run.join("stop.request").try_exists()?
+                && !run.join("stopped.json").try_exists()?,
+            "实例已变化或正在停服，请刷新"
+        );
+        Ok(bytes)
+    }
+
+    pub fn stop(&self) -> Result<()> {
+        let work = self.work.as_ref().context("仅能停止本机桌面托管的服务")?;
+        let receipt = self.receipt()?;
+        let run = self.log.parent().context("没有托管目录")?;
+        // 服务端逐字节核对身份，写完分片快照后才出具同一份回执。
+        let mut request = tempfile::NamedTempFile::new_in(run)?;
+        request.write_all(&receipt)?;
+        request.as_file().sync_all()?;
+        request
+            .persist_noclobber(run.join("stop.request"))
+            .map_err(|err| err.error)?;
+        let started = Instant::now();
+        loop {
+            if File::open(work.join("host.lock")).is_ok() {
+                ensure!(
+                    backend::read_limit(&run.join("stopped.json"), 2048)
+                        .is_ok_and(|data| data == receipt),
+                    "未收到正常停服回执，请检查服务日志"
+                );
+                return Ok(());
+            }
+            ensure!(
+                started.elapsed() < Duration::from_secs(60),
+                "停服请求已发送，等待保存回执超时"
+            );
+            sleep(Duration::from_millis(200));
+        }
+    }
+
+    pub fn restart(&self, repo: &Path, library: &Library) -> Result<Service> {
+        start_instance(
+            repo,
+            library,
+            &self.slot,
+            &self.release,
+            self.game,
+            self.manage,
+            Some(self),
+        )
+    }
+
+    pub fn launch(&self, repo: &Path, library: &Library, game_dir: &str) -> Result<()> {
+        let release = library
+            .releases
+            .iter()
+            .find(|r| r.id == self.release)
+            .context("当前实例的资源版本不在资源库中")?;
+        self.request(
+            repo,
+            "client-action",
+            &[
+                "-Action",
+                "private",
+                "-GameDir",
+                game_dir,
+                "-Port",
+                &self.game.to_string(),
+                "-ClientVersion",
+                &release.client,
+                "-ResourceVersion",
+                &release.version,
+                "-ServiceLog",
+                &path_text(&self.log),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn request(&self, repo: &Path, operation: &str, options: &[&str]) -> Result<Value> {
+        let work = self.work.as_ref().context("请选择本机托管服务")?;
+        self.receipt()?;
+        let pid = self.pid.to_string();
+        let port = self.manage.to_string();
+        let dir = path_text(work);
+        let mut args = vec![
+            "-ServiceId",
+            &pid,
+            "-ManagePort",
+            &port,
+            "-ServiceWork",
+            &dir,
+        ];
+        args.extend_from_slice(options);
+        job(repo, operation, &args)
+    }
+
+    fn backup_list(&self, repo: &Path) -> Result<Value> {
+        self.request(repo, "manage-query", &["-Kind", "backups", "-Key", "1"])
+    }
+
+    pub fn backups(&self, repo: &Path) -> Result<Vec<Backup>> {
+        let mut list = self.backup_list(repo)?;
+        Ok(serde_json::from_value(list["entries"].take())?)
+    }
+
+    pub fn backup(&self, repo: &Path) -> Result<()> {
+        let list = self.backup_list(repo)?;
+        let id = list["nextId"].as_str().context("缺少备份编号")?;
+        let hash = list["currentPackageHash"]
+            .as_str()
+            .context("缺少内容包指纹")?;
+        let response = self.request(
+            repo,
+            "save-action",
+            &[
+                "-Kind",
+                "backup-create",
+                "-Key",
+                "1",
+                "-BackupId",
+                id,
+                "-PackageHash",
+                hash,
+            ],
+        )?;
+        ensure!(
+            response["backup"]["id"] == id,
+            "备份回执异常，请刷新列表确认"
+        );
+        Ok(())
+    }
+}

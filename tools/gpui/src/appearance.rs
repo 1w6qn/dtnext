@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use gpui::{App, Hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Appearance {
     #[default]
@@ -14,7 +14,7 @@ pub(crate) enum Appearance {
     Custom(CustomColors),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct CustomColors {
     pub background: u32,
     pub panel: u32,
@@ -169,8 +169,8 @@ impl Appearance {
             danger,
         ] = match self {
             Self::DeepSea => [
-                0x14131b, 0x201f29, 0x302e3c, 0xeeeaf8, 0xc4bfd5, 0x403463, 0xd5c3ff, 0xcbafff,
-                0x321563, 0x928ba4, 0x86dfc3, 0xffd490, 0xffb4ab,
+                0x0f0d1b, 0x1c192b, 0x302a43, 0xf7f6ff, 0xc4bfd5, 0x493569, 0xdbc1ff, 0xcfb0ff,
+                0x200e38, 0x928ba4, 0x86efc3, 0xffd490, 0xffa59f,
             ],
             Self::Daylight => [
                 0xf7f5fc, 0xffffff, 0xebe8f4, 0x201c2c, 0x534e64, 0xe7ddff, 0x50309c, 0x6040bb,

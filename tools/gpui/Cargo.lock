@@ -1459,6 +1459,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dtnext-json",
+ "memmap2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "dtnext-gpui"
 version = "0.1.0"
 dependencies = [
@@ -1466,11 +1478,13 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dtnext-client-bridge",
+ "dtnext-data",
  "dtnext-json",
  "dtnext-log",
  "embed-resource",
  "gpui",
  "gpui-component",
+ "image",
  "raw-window-handle",
  "regex",
  "reqwest",

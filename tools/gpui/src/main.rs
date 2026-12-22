@@ -2,7 +2,9 @@
 
 mod appearance;
 mod backend;
+mod library;
 mod native;
+mod service;
 #[path = "../../xtask/src/shared/catalog.rs"]
 pub mod tool_catalog;
 #[path = "../../xtask/src/shared/toolchain.rs"]
@@ -21,15 +23,26 @@ fn main() -> Result<()> {
     let result = match std::env::args_os().nth(1) {
         Some(arg) if arg == native::JOB => std::process::exit(native::entry()),
         Some(_) => Err(anyhow::anyhow!("桌面窗口不接受启动参数")),
-        None => find_repo()
-            .and_then(|root| appearance::load(&root).context("请检查 run/native-gpui/appearance.json"))
-            .and_then(window::open),
+        None => find_repo().and_then(window::open),
     };
     #[cfg(windows)]
     if let Err(error) = &result {
         show_startup_dialog("DoctorateNext · 启动失败", &format!("{error:#}"), 0x10);
     }
     result
+}
+
+fn job(repo: &Path, op: &str, args: &[&str]) -> Result<serde_json::Value> {
+    let output = backend::command(&std::env::current_exe()?, repo)
+        .args([native::JOB, op])
+        .args(args)
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = stderr.lines().rev().find_map(|line| line.strip_prefix("DTNEXT-ERROR "));
+        anyhow::bail!("{}", message.unwrap_or("桌面任务未正常完成"));
+    }
+    dtnext_json::from_slice(&output.stdout).context("桌面任务未返回有效结果")
 }
 
 fn path_text(path: &Path) -> String {

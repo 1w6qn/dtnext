@@ -3,7 +3,7 @@ mod client;
 mod history;
 mod launch;
 mod manage;
-mod os;
+pub(crate) mod os;
 mod update;
 pub(crate) mod versions;
 
@@ -127,7 +127,7 @@ fn installed_resource(repo: &Path, game: &Path) -> Result<String> {
         .to_owned())
 }
 
-fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("目标缺少上级目录")?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(bytes)?;
