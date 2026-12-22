@@ -6,7 +6,7 @@ pub(super) mod sky_battle;
 use dtnext_rules_core::prelude::*;
 use super::*;
 
-pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, require_caerula_layout, leave as leave_hidden};
+pub(super) use hidden::{destination as hidden_destination, enter_rogue_2, enter_hidden, require_rogue_2_layout, leave as leave_hidden};
 pub(super) use sky::{
     battle_rewards as sky_battle_rewards, change_ap as change_sky_ap,
     choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,
@@ -87,7 +87,7 @@ pub fn grid_move_and_battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> RuleResult<Vec<Value>> {
-    let hunt = super::blackstream_mechanics::hunt_waiting(state);
+    let hunt = super::rogue_6_mechanics::hunt_waiting(state);
     let queued = state.get(&["rlv2", "current", "player", "pending"])
         .and_then(|pending| pending.pointer("/0/content/battle/state").and_then(Value::as_i64))
         == Some(0);
@@ -99,9 +99,9 @@ pub fn grid_move_and_battle_start(
         RuleError::reject_if(!same_node, "待战斗事件不能移动至其它节点")?;
         return state.try_update(|candidate| {
             if hunt {
-                super::blackstream_mechanics::start_hunt(candidate, now, stage_id, Some(battle_id))?;
+                super::rogue_6_mechanics::start_hunt(candidate, now, stage_id, Some(battle_id))?;
                 super::mercenary::record_squad(candidate, squad)?;
-                super::blackstream_battle::prepare(candidate, pkg, squad)?;
+                super::rogue_6_battle::prepare(candidate, pkg, squad)?;
             } else {
                 super::battle::start_queued_battle(candidate, pkg, now, stage_id, squad)?;
                 let mut battle = crate::ext::ext_get(candidate, &["rlv2", "battle"])

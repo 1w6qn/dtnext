@@ -1,6 +1,6 @@
 use dtnext_contract::request;
 use dtnext_rules::rlv2::CopperCommand;
-use dtnext_shard::player_ops::rlv2::{NodeMissionAction, Rlv2Command, Rlv2SarkazCommand};
+use dtnext_shard::player_ops::rlv2::{NodeMissionAction, Rlv2Command, Rlv2Rogue4Command};
 
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, assist, bad_request};
@@ -44,22 +44,22 @@ crate::bindings::player_commands! {
         Rlv2Command::NodeMission(NodeMissionAction::GiveUp);
     node_mission_close_tip(_: request::RoguelikeReadMissionTipRequest) =>
         Rlv2Command::NodeMission(NodeMissionAction::CloseTip);
-    lose_fragment(req: request::RL04LoseFragmentRequest) => Rlv2Command::Sarkaz(Rlv2SarkazCommand::LoseFragment {
+    lose_fragment(req: request::RL04LoseFragmentRequest) => Rlv2Command::Rogue4(Rlv2Rogue4Command::LoseFragment {
         fragment_index: req.fragment_index,
     });
-    use_inspiration(req: request::RL04UseInspirationRequest) => Rlv2Command::Sarkaz(Rlv2SarkazCommand::UseInspiration {
+    use_inspiration(req: request::RL04UseInspirationRequest) => Rlv2Command::Rogue4(Rlv2Rogue4Command::UseInspiration {
         fragment_index: req.fragment_index,
     });
-    set_troop_carry(req: request::RL04SetFragmentCharRequest) => Rlv2Command::Sarkaz(Rlv2SarkazCommand::SetTroopCarry {
+    set_troop_carry(req: request::RL04SetFragmentCharRequest) => Rlv2Command::Rogue4(Rlv2Rogue4Command::SetTroopCarry {
         troop_carry: req.troop_carry,
     });
-    alchemy(req: request::RL04StartAlchemyRequest) => Rlv2Command::Sarkaz(Rlv2SarkazCommand::Alchemy {
+    alchemy(req: request::RL04StartAlchemyRequest) => Rlv2Command::Rogue4(Rlv2Rogue4Command::Alchemy {
         leave: req.leave,
         fragment_index: req.fragment_index.unwrap_or_default(),
     });
     alchemy_reward(req: request::RL04ClaimAlchemyRewardRequest) =>
-        Rlv2Command::Sarkaz(Rlv2SarkazCommand::AlchemyReward { index: req.index });
-    upgrade_node(req: request::RoguelikeUpgradeNodeRequest) => Rlv2Command::Sarkaz(Rlv2SarkazCommand::UpgradeNode {
+        Rlv2Command::Rogue4(Rlv2Rogue4Command::AlchemyReward { index: req.index });
+    upgrade_node(req: request::RoguelikeUpgradeNodeRequest) => Rlv2Command::Rogue4(Rlv2Rogue4Command::UpgradeNode {
         node_type: req.node_type,
     });
     expedition_choice(req: request::RoguelikeExpeditionRequest) => Rlv2Command::ExpeditionChoice {

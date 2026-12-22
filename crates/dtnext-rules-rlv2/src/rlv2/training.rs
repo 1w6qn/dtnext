@@ -13,7 +13,7 @@ fn operator(theme: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn jiyuan_ending(pkg: &Package, stage: &str) -> Option<String> {
+pub(super) fn rogue_5_ending(pkg: &Package, stage: &str) -> Option<String> {
     let detail = pkg.rogue_detail("rogue_5")?;
     let stages = detail.list("Stages")?;
     let boss = (0..stages.len()).find_map(|i| {
@@ -135,7 +135,7 @@ pub(super) fn nonbattle_node(
             "INCIDENT"
         }
         (Some("rogue_6"), EV_PORTAL) => "PORTAL",
-        (Some("rogue_6"), super::shop::RL06_SCRAP_SHOP) => "SCRAP_SHOP",
+        (Some("rogue_6"), super::shop::ROGUE_6_SCRAP_SHOP) => "SCRAP_SHOP",
         (Some("rogue_6"), super::mercenary::NODE) => "EMPLOY",
         _ => return Ok(()),
     };

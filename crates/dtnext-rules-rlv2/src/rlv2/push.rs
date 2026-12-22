@@ -96,7 +96,7 @@ impl PushSnapshot {
                 let payload = &event["payload"];
                 let Some(relic) = payload["relicId"].as_str() else { continue };
                 let assigned = strings(&payload["instIds"]);
-                for marker in blackstream_relics::assignment_markers(package, relic) {
+                for marker in rogue_6_relics::assignment_markers(package, relic) {
                     if let Some(chars) = gained.get_mut(marker.as_str()) {
                         chars.retain(|id| !assigned.contains(*id));
                     }
@@ -148,7 +148,7 @@ impl PushSnapshot {
             {
                 push.push(empty("rlv2LeaveSkyZone"));
             }
-            jiyuan_copper::transition_pushes(package, &before, &after, &mut push);
+            rogue_5_copper::transition_pushes(package, &before, &after, &mut push);
         }
         Ok(push)
     }

@@ -2,8 +2,8 @@ use dtnext_rules_core::prelude::*;
 use super::*;
 
 const THEME: &str = "rogue_6";
-const JIYUAN: &str = "rogue_5";
-const RL04: &str = "rogue_4";
+const ROGUE_5: &str = "rogue_5";
+const ROGUE_4: &str = "rogue_4";
 
 fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
     pkg.rogue_detail(theme)
@@ -109,7 +109,7 @@ pub(super) fn initialise_theme_missions(
     let path = ["rlv2", "outer", theme, "mission"];
     let mission = state.get(&path).unwrap_or(Value::Null);
     let updated = current_period(pkg, &detail, now, theme, &mission)?;
-    if let Some(updated) = updated.or_else(|| (theme != RL04).then(|| json!({"updateId":"","refresh":0,"list":[]}))) {
+    if let Some(updated) = updated.or_else(|| (theme != ROGUE_4).then(|| json!({"updateId":"","refresh":0,"list":[]}))) {
         if updated != mission {
             state.set_value(&path, updated)?;
         }
@@ -124,7 +124,7 @@ pub fn refresh_month_mission(
     theme: &str,
     index: i64,
 ) -> RuleResult<bool> {
-    if !matches!(theme, THEME | JIYUAN | RL04) || current_theme(state).is_some() {
+    if !matches!(theme, THEME | ROGUE_5 | ROGUE_4) || current_theme(state).is_some() {
         return Ok(false);
     }
     if !super::common::topic_open(state, pkg, theme, now) {
@@ -171,7 +171,7 @@ pub fn refresh_month_mission(
 
 fn mission_complete(task: &Value, theme: &str) -> bool {
     let status = task["state"].i64_or_zero();
-    status == 2 || (theme == RL04 && status == 1
+    status == 2 || (theme == ROGUE_4 && status == 1
         && task["value"].as_i64().zip(task["target"].as_i64()).is_some_and(|(value, target)| value >= target))
 }
 
@@ -192,7 +192,7 @@ fn task_progress(
             .sum()
     };
     let template = row.str("Template")?;
-    if theme == RL04 {
+    if theme == ROGUE_4 {
         let count = |key| record[key].i64_or_zero();
         match template {
             "PassNodeType" => return Some(parameter.split(',')
@@ -204,9 +204,9 @@ fn task_progress(
     }
     let counter = match template {
         "KillCerternEnemy" | "KillBoss" => return Some(keyed(state, "enemyKills")),
-        "UseAlchemy" => return Some(super::sarkaz_progress::run_count(state, "alchemy")),
-        "TempUpgrade" => return Some(super::sarkaz_progress::run_count(state, "tempUpgrade")),
-        "OpenRoad" => return Some(super::sarkaz_progress::run_count(state, "openRoad")),
+        "UseAlchemy" => return Some(super::rogue_4_progress::run_count(state, "alchemy")),
+        "TempUpgrade" => return Some(super::rogue_4_progress::run_count(state, "tempUpgrade")),
+        "OpenRoad" => return Some(super::rogue_4_progress::run_count(state, "openRoad")),
         "PassBattleStage" => return Some(keyed(state, "wonStages")),
         "PassNodeSkyType" => return Some(keyed(state, "visitedSkyNodeTypes")),
         "PassNodeType" => return Some(keyed(state, "visitedNodeTypes")),
@@ -250,7 +250,7 @@ pub(crate) fn settle_missions(
 ) -> RuleResult<i64> {
     let detail = some_or!(detail(pkg, theme), return Ok(0));
     let Some(mut mission) = current_period(pkg, &detail, now, theme, &outer["mission"])? else {
-        if theme != RL04 {
+        if theme != ROGUE_4 {
             outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
         }
         return Ok(0);
@@ -273,7 +273,7 @@ pub(crate) fn settle_missions(
                 .min(target);
             task["value"] = json!(value);
             if value >= target {
-                task["state"] = json!(if theme == RL04 { 1 } else { 2 });
+                task["state"] = json!(if theme == ROGUE_4 { 1 } else { 2 });
                 earned = earned.saturating_add(row.i64_or_zero("TokenRewardNum"));
             }
         }
@@ -298,7 +298,7 @@ pub(super) fn practitioner<'a>(
 pub(super) fn narrator<'a>(
     pkg: &'a Package, detail: &Record<'a>, id: &str, now: i64,
 ) -> Option<&'a str> {
-    monthly_character(pkg, detail, RL04, id, now)
+    monthly_character(pkg, detail, ROGUE_4, id, now)
 }
 
 pub(super) fn monthly_character<'a>(
@@ -344,7 +344,7 @@ pub(super) fn practitioner_progress(
     let (kind, target_id) = practitioner_task(char_id, tmpl_id);
     let target = if matches!(char_id, "char_2023_ling" | "char_2024_chyue") { 20 } else { 10 };
     let mut delta = crate::ext::ext_get_i64(state, &["rlv2", "run", kind, target_id]).unwrap_or(0);
-    if theme == RL04 && kind == "charDeployments" && tmpl_id.is_some() {
+    if theme == ROGUE_4 && kind == "charDeployments" && tmpl_id.is_some() {
         delta = delta.max(crate::ext::ext_get_i64(state, &["rlv2", "run", kind, char_id]).unwrap_or(0));
     }
     if !outer["monthTeam"].is_object() {
@@ -353,7 +353,7 @@ pub(super) fn practitioner_progress(
     let team = &mut outer["monthTeam"];
     let previous = team["mission"][id][0].i64_or_zero();
     let progress = previous.saturating_add(delta).min(target);
-    Some((if theme == RL04 { progress.max(previous) } else { progress }, target))
+    Some((if theme == ROGUE_4 { progress.max(previous) } else { progress }, target))
 }
 
 pub(super) fn visit_node(state: &mut PlayerState, pkg: &Package, kind: i64) {

@@ -117,7 +117,7 @@ impl Catalog {
         RuleError::internal_if(!fields(&routing["eventBattles"],ids) ||
             !routing["customFamilyChoiceCap"].as_u64().is_some_and(|n|n>0 && usize::try_from(n).is_ok()),
             "data/rlv2.json 的事件作战绑定或自定义菜单上限无效")?;
-        let surprise = &self.tables["blackstreamSurprise"];
+        let surprise = &self.tables["rogue_6.surprise"];
         RuleError::internal_if(
             !surprise["oneIn"]
                 .as_u64()
@@ -125,7 +125,7 @@ impl Catalog {
                 || !fields(&surprise["branches"], ids),
             "data/rlv2.json 的小八界概率或分支无效",
         )?;
-        let opening = &self.tables["phantomOpening"];
+        let opening = &self.tables["rogue_1.opening"];
         RuleError::internal_if(
             !opening["positiveRarities"]
                 .as_array()
@@ -143,7 +143,7 @@ impl Catalog {
                 }),
             "data/rlv2.json 的古堡开局或事件配置无效",
         )?;
-        let shop = &self.tables["jiyuan.shopRefresh"];
+        let shop = &self.tables["rogue_5.shopRefresh"];
         RuleError::internal_if(
             !shop["fees"].as_array().is_some_and(|fees| {
                 !fees.is_empty() && fees.iter().all(|v| v.as_i64().is_some_and(|n| n >= 0))
@@ -175,24 +175,24 @@ fn parsed() -> RuleResult<&'static Catalog> {
 pub fn load() -> RuleResult<&'static Catalog> {
     let catalog = parsed()?;
     for key in [
-        "blackstreamMap",
+        "rogue_6.map",
         "columnMaps",
-        "samiInvestigationMap",
-        "blackstreamSurprise",
+        "rogue_3.investigationMap",
+        "rogue_6.surprise",
         "localDifficultyRunes",
-        "localDifficultyWeatherByPhase",
-        "localDifficultyEra",
+        "rogue_6.localDifficultyWeatherByPhase",
+        "rogue_4.localDifficultyEra",
         "openingSupport",
-        "sarkazObservedPools",
+        "rogue_4.observedPools",
         "merchantShelf",
-        "blackstreamHiring",
+        "rogue_6.hiring",
         "bankTerms",
-        "jiyuan.shopRefresh",
-        "localDifficultyCopper",
-        "phantomOpening",
+        "rogue_5.shopRefresh",
+        "rogue_5.localDifficultyCopper",
+        "rogue_1.opening",
         "themeMenus",
         "sceneSelection",
-        "jiyuan.agentMenus",
+        "rogue_5.agentMenus",
     ] {
         if !catalog.tables.contains_key(key) {
             return Err(RuleError::internal(format!("data/rlv2.json 缺少 {key}")));
@@ -201,7 +201,7 @@ pub fn load() -> RuleResult<&'static Catalog> {
     catalog.validate_misc()?;
     super::map::validate_catalog()?;
     super::difficulty_effects::validate_catalog()?;
-    super::jiyuan_copper::agent::validate_catalog()?;
+    super::rogue_5_copper::agent::validate_catalog()?;
     super::shop::validate_catalog()?;
     catalog.custom_inputs()?;
     Ok(catalog)

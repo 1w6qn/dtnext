@@ -487,7 +487,7 @@ pub(in crate::rlv2) fn choice_condition(
         let required = choice.description.split_once("<@ro5.get>")?.1
             .split_once("</>")?.0.parse::<usize>().ok()?;
         return Some(current["troop"]["chars"].as_object().is_some_and(|chars| {
-            chars.values().filter(|ch| jiyuan_mechanics::candled(ch)).count() >= required
+            chars.values().filter(|ch| rogue_5_mechanics::candled(ch)).count() >= required
         }));
     }
     if !choice.id.starts_with("choice_ro5_lokk") || !choice.description.starts_with("当前") {
@@ -585,7 +585,7 @@ pub(in crate::rlv2) fn reveal_current_shops(
 ) -> RuleResult {
     let Some(key) = player["cursor"]["zone"].as_i64() else { return Ok(()) };
     let Some(zone) = current.pointer_mut(&zone_path(key)) else { return Ok(()) };
-    let id = jiyuan_mechanics::SHUTTLE;
+    let id = rogue_5_mechanics::SHUTTLE;
     let mut rng = SeededRng::new(seed(now, "rogue_5", id));
     let before = revealed(zone);
     for buff in relic_buffs(pkg, "rogue_5", id).into_iter().flatten() {
@@ -657,7 +657,7 @@ pub(in crate::rlv2) fn enter(
     RuleError::reject_if(current["game"]["theme"].as_str() != Some("rogue_5"), "岁兽残识仅适用于岁的界园志异")?;
     RuleError::reject_if(current["game"]["mode"].as_str() == Some("NORMAL"),
         "当前原包未提供天途访问结算层数，无法开启新的常规天途访问；可继续原地图")?;
-    let (zone_id, layout) = if choice == jiyuan_mechanics::WHISTLE {
+    let (zone_id, layout) = if choice == rogue_5_mechanics::WHISTLE {
         let destination = relic_buffs(pkg, "rogue_5", choice).into_iter().flatten()
             .find(|buff| buff.key == "portal_teleport")
             .and_then(|buff| buff.text("zone_id"));
@@ -936,7 +936,7 @@ pub(in crate::rlv2) fn battle_rewards(
         json!({"index":index,"done":0,"items":[{"id":id,"count":amount,"sub":0}]})
     };
     let mut rewards = vec![reward(0, "rogue_5_divinationkit", 2)];
-    if let Some(relic) = jiyuan_mechanics::pick_relics(state, detail, current, false, random, 1)?.first() {
+    if let Some(relic) = rogue_5_mechanics::pick_relics(state, detail, current, false, random, 1)?.first() {
         rewards.push(reward(1, relic, 1));
     }
     Ok(rewards)

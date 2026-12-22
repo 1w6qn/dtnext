@@ -126,7 +126,7 @@ pub(crate) fn settle_sandbox_v2_medals(
     Ok(())
 }
 
-pub(crate) fn settle_rl04_medals(
+pub(crate) fn settle_rogue_4_medals(
     state: &mut PlayerState, pkg: &Package, now: i64, record: &Value,
 ) -> RuleResult {
     let count = |key: &str| record[key].i64_or_zero();
@@ -134,11 +134,11 @@ pub(crate) fn settle_rl04_medals(
     let fixed_chars = record["troopChars"].array_items()
         .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
     let counters = [
-        ("PermUpgrade", rlv2::sarkaz_run_count(state, "permUpgrade")),
-        ("UseAlchemy", rlv2::sarkaz_run_count(state, "alchemy")),
+        ("PermUpgrade", rlv2::rogue_4_run_count(state, "permUpgrade")),
+        ("UseAlchemy", rlv2::rogue_4_run_count(state, "alchemy")),
         ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
-        ("Rlv2PassZone", rlv2::sarkaz_run_count(state, "passedZone3")),
-        ("Rlv2FinishBattleWithSpecChar", rlv2::sarkaz_run_count(state, "tinmanWins")),
+        ("Rlv2PassZone", rlv2::rogue_4_run_count(state, "passedZone3")),
+        ("Rlv2FinishBattleWithSpecChar", rlv2::rogue_4_run_count(state, "tinmanWins")),
         ("Rlv2PassNode", passed_nodes),
     ];
     for (template, delta) in counters {
@@ -185,12 +185,12 @@ pub(crate) fn settle_rlv2_action_medals(
     Ok(())
 }
 
-pub(crate) fn settle_rl02_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+pub(crate) fn settle_rogue_2_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::Rl02Progress)?;
     Ok(())
 }
 
-pub(crate) fn settle_rl06_ending_medals(
+pub(crate) fn settle_rogue_6_ending_medals(
     state: &mut PlayerState, pkg: &Package, now: i64,
 ) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::Rl06Ending)?;

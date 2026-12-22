@@ -12,19 +12,28 @@ pub(super) type Floor = (usize, usize, Vec<i64>);
 pub(super) struct ColumnMaps {
     scope: String,
     pub base_weights: BTreeMap<String, [Weights; 2]>,
-    pub jiyuan_node_pools: BTreeMap<String, Weights>,
+    #[serde(rename = "rogue_5.nodePools")]
+    pub rogue_5_node_pools: BTreeMap<String, Weights>,
     pub shop_battles: ShopBattles,
     pub ending_routes: BTreeMap<String, BTreeMap<String, Vec<EndingRoute>>>,
-    pub sarkaz_hidden: Vec<Vec<Vec<i64>>>,
-    pub sami_portal_heights: BTreeMap<String, Vec<usize>>,
-    pub castle_floor_columns: Vec<(usize, i64)>,
+    #[serde(rename = "rogue_4.hidden")]
+    pub rogue_4_hidden: Vec<Vec<Vec<i64>>>,
+    #[serde(rename = "rogue_3.portalHeights")]
+    pub rogue_3_portal_heights: BTreeMap<String, Vec<usize>>,
+    #[serde(rename = "rogue_1.floorColumns")]
+    pub rogue_1_floor_columns: Vec<(usize, i64)>,
     pub draw_floors: BTreeMap<String, BTreeMap<String, Floor>>,
-    pub sarkaz_draw_kinds: Vec<i64>,
-    pub sarkaz_layouts: BTreeMap<String, Vec<Option<Vec<i64>>>>,
-    pub sarkaz_layout_alias: BTreeMap<String, String>,
-    pub sarkaz_draw_height: usize,
+    #[serde(rename = "rogue_4.drawKinds")]
+    pub rogue_4_draw_kinds: Vec<i64>,
+    #[serde(rename = "rogue_4.layouts")]
+    pub rogue_4_layouts: BTreeMap<String, Vec<Option<Vec<i64>>>>,
+    #[serde(rename = "rogue_4.layoutAlias")]
+    pub rogue_4_layout_alias: BTreeMap<String, String>,
+    #[serde(rename = "rogue_4.drawHeight")]
+    pub rogue_4_draw_height: usize,
     pub edge_percent: EdgePercent,
-    pub sami_opening: SamiOpening,
+    #[serde(rename = "rogue_3.opening")]
+    pub rogue_3_opening: Rogue3Opening,
 }
 
 #[derive(Deserialize)]
@@ -43,12 +52,14 @@ pub(super) struct ShopBattles {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct EdgePercent {
     pub default_forward: u8,
-    pub caerula_vertical: u8,
-    pub sarkaz_vertical: u8,
+    #[serde(rename = "rogue_2.vertical")]
+    pub rogue_2_vertical: u8,
+    #[serde(rename = "rogue_4.vertical")]
+    pub rogue_4_vertical: u8,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct SamiOpening {
+pub(super) struct Rogue3Opening {
     pub first_tall_percent: u8,
     pub second_tall_percent: u8,
 }
@@ -78,42 +89,42 @@ impl ColumnMaps {
                 .all(|&k| self.base_weights.contains_key(k))
             && ["ENTRANCE", "INTERIOR", "SIDE_EVENT", "BATTLE", "NON_BATTLE"]
                 .iter()
-                .all(|&k| self.jiyuan_node_pools.contains_key(k))
+                .all(|&k| self.rogue_5_node_pools.contains_key(k))
             && self
                 .base_weights
                 .values()
                 .flatten()
-                .chain(self.jiyuan_node_pools.values())
+                .chain(self.rogue_5_node_pools.values())
                 .all(|w| !w.is_empty() && w.iter().all(|&(k, n)| k > 0 && (1..=10000).contains(&n)))
             && [
                 self.edge_percent.default_forward,
-                self.edge_percent.caerula_vertical,
-                self.edge_percent.sarkaz_vertical,
-                self.sami_opening.first_tall_percent,
-                self.sami_opening.second_tall_percent,
+                self.edge_percent.rogue_2_vertical,
+                self.edge_percent.rogue_4_vertical,
+                self.rogue_3_opening.first_tall_percent,
+                self.rogue_3_opening.second_tall_percent,
             ]
             .iter()
             .all(|&p| p <= 100)
-            && self.sarkaz_draw_height > 0
-            && !self.sarkaz_draw_kinds.is_empty()
-            && self.sarkaz_layouts.contains_key("other")
+            && self.rogue_4_draw_height > 0
+            && !self.rogue_4_draw_kinds.is_empty()
+            && self.rogue_4_layouts.contains_key("other")
             && self
-                .sarkaz_layout_alias
+                .rogue_4_layout_alias
                 .values()
-                .all(|k| self.sarkaz_layouts.contains_key(k))
-            && self.sarkaz_layouts.values().all(|l| {
+                .all(|k| self.rogue_4_layouts.contains_key(k))
+            && self.rogue_4_layouts.values().all(|l| {
                 !l.is_empty() && l.iter().all(|c| c.as_ref().is_none_or(|v| !v.is_empty()))
             })
             && self
-                .sarkaz_hidden
+                .rogue_4_hidden
                 .iter()
                 .all(|l| !l.is_empty() && l.iter().all(|v| !v.is_empty()))
             && self
-                .sami_portal_heights
+                .rogue_3_portal_heights
                 .values()
                 .all(|h| !h.is_empty() && h.iter().all(|n| (1..=50).contains(n)))
             && self
-                .castle_floor_columns
+                .rogue_1_floor_columns
                 .iter()
                 .all(|&(c, k)| (2..=50).contains(&c) && k > 0)
             && ["rogue_2", "rogue_3"].iter().all(|&t| {

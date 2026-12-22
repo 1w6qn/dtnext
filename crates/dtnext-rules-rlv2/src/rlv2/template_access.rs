@@ -9,16 +9,16 @@ fn native_entry(
 ) -> bool {
     let mode = args.mode.as_str();
     match args.theme.as_str() {
-        "rogue_1" => phantom_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        "rogue_2" => caerula_modes::check_entry(
+        "rogue_1" => rogue_1_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
+        "rogue_2" => rogue_2_modes::check_entry(
             state, pkg, detail, mode, args.predefined_id.as_deref(), args.mode_grade, now,
-        ).is_ok() && caerula_progress::check_entry(state, pkg, detail, mode, args.mode_grade, now).is_ok(),
-        "rogue_3" => sami_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        "rogue_4" => sarkaz_progress::check_entry(state, pkg, detail, args, mode, now).is_ok()
-            && sarkaz_mechanics::narrator(pkg, detail, args.predefined_id.as_deref(), mode, now)
+        ).is_ok() && rogue_2_progress::check_entry(state, pkg, detail, mode, args.mode_grade, now).is_ok(),
+        "rogue_3" => rogue_3_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
+        "rogue_4" => rogue_4_progress::check_entry(state, pkg, detail, args, mode, now).is_ok()
+            && rogue_4_mechanics::narrator(pkg, detail, args.predefined_id.as_deref(), mode, now)
                 .is_ok(),
-        "rogue_5" => jiyuan_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
-        "rogue_6" => blackstream_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
+        "rogue_5" => rogue_5_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
+        "rogue_6" => rogue_6_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
         _ => false,
     }
 }
@@ -74,7 +74,7 @@ fn seed_mode_grade(
         let args = CreateGameArgs {
             theme: theme.into(), mode: mode.into(), mode_grade: grade,
             predefined_id: predefined.map(str::to_owned), activity_id: None,
-            blackstream_pool_revision: BlackstreamPoolRevision::Legacy,
+            rogue_6_pool_revision: Rogue6PoolRevision::Legacy,
         };
         let mut checked = state.fork();
         // A saved entry entitlement is part of the native schema.

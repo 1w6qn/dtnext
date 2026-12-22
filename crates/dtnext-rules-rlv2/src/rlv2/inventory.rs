@@ -2,7 +2,7 @@ use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use super::content::roguelike_item_type;
 use super::{
-    caerula_archive, caerula_combat, caerula_progress, collection, run_counter_add,
+    rogue_2_archive, rogue_2_combat, rogue_2_progress, collection, run_counter_add,
 };
 
 pub(super) fn has_relic(current: &Value, id: &str) -> bool {
@@ -117,18 +117,18 @@ pub(super) fn gain_exploration_relic(
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
         if theme == "rogue_3" {
-            super::sami_chaos::sync_vision_cap(current, pkg);
+            super::rogue_3_chaos::sync_vision_cap(current, pkg);
         }
-        if theme == "rogue_2" && matches!(id, caerula_combat::SURVIVOR_CONTRACT | caerula_combat::BATTLE_KILL_RELIC) {
-            caerula_combat::update_battle_layers(pkg, current, None);
+        if theme == "rogue_2" && matches!(id, rogue_2_combat::SURVIVOR_CONTRACT | rogue_2_combat::BATTLE_KILL_RELIC) {
+            rogue_2_combat::update_battle_layers(pkg, current, None);
         }
         if pkg.rogue_detail(theme).is_some_and(|detail| {
             roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
             if theme == "rogue_2" {
-                caerula_progress::note_collectible(state, id)?;
-                caerula_archive::gain_relic(state);
+                rogue_2_progress::note_collectible(state, id)?;
+                rogue_2_archive::gain_relic(state);
             }
         }
         count_exploration_item(state, theme, 1);

@@ -43,7 +43,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz_mechanics::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::rogue_4_mechanics::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -66,42 +66,42 @@ fn create_game_inner(
         )));
     };
     if theme == "rogue_1" {
-        super::phantom_opening::check_entry(state, pkg, &detail, args, mode, now)?;
+        super::rogue_1_opening::check_entry(state, pkg, &detail, args, mode, now)?;
     }
     let mut practitioner = if theme == "rogue_6" {
-        super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
+        super::rogue_6_opening::check_entry(state, pkg, &detail, args, mode, now)?
     } else if theme == "rogue_2" {
-        super::caerula_modes::check_entry(state, pkg, &detail, mode, args.predefined_id.as_deref(), args.mode_grade, now)?
-    } else if theme == super::sarkaz_mechanics::THEME {
-        super::sarkaz_progress::check_entry(state, pkg, &detail, args, mode, now)?;
-        super::sarkaz_mechanics::narrator(pkg, &detail, args.predefined_id.as_deref(), mode, now)?
+        super::rogue_2_modes::check_entry(state, pkg, &detail, mode, args.predefined_id.as_deref(), args.mode_grade, now)?
+    } else if theme == super::rogue_4_mechanics::THEME {
+        super::rogue_4_progress::check_entry(state, pkg, &detail, args, mode, now)?;
+        super::rogue_4_mechanics::narrator(pkg, &detail, args.predefined_id.as_deref(), mode, now)?
     } else if theme == "rogue_5" {
         if mode == "NORMAL" {
-            super::development::require_jiyuan_settlement(pkg)?;
+            super::development::require_rogue_5_settlement(pkg)?;
         }
-        super::jiyuan_progress::check_entry(state, pkg, &detail, args, mode, now)?
+        super::rogue_5_progress::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
         if theme == "rogue_3" {
-            super::sami_progress::check_entry(state, pkg, &detail, args, mode, now)?;
+            super::rogue_3_progress::check_entry(state, pkg, &detail, args, mode, now)?;
         }
         None
     };
-    let previous = (!matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz_mechanics::THEME | "rogue_6"))
+    let previous = (!matches!(theme, "rogue_1" | "rogue_2" | super::rogue_4_mechanics::THEME | "rogue_6"))
         .then(|| state.get(&["rlv2", "current", "player", "property"]))
         .flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
-    if theme == super::sarkaz_mechanics::THEME {
-        super::sarkaz_progress::initialise_outer(state, pkg, &detail, now)?;
+    if theme == super::rogue_4_mechanics::THEME {
+        super::rogue_4_progress::initialise_outer(state, pkg, &detail, now)?;
     }
     if theme == "rogue_2" {
-        super::caerula_progress::check_entry(state, pkg, &detail, mode, args.mode_grade, now)?;
+        super::rogue_2_progress::check_entry(state, pkg, &detail, mode, args.mode_grade, now)?;
     }
     if theme == "rogue_3" {
-        super::sami_progress::sync(state, pkg, now)?;
+        super::rogue_3_progress::sync(state, pkg, now)?;
     }
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
-        super::blackstream_progress::sync(state, pkg, now)?;
+        super::rogue_6_progress::sync(state, pkg, now)?;
     }
     if theme == "rogue_5" && mode == "NORMAL" {
         super::monthly::initialise_theme_missions(state, pkg, theme, now)?;
@@ -137,9 +137,9 @@ fn create_game_inner(
     clear_run_context(state)?;
     let mut game = Value::Object(game);
     let pending = if theme == "rogue_6" {
-        super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner.take())?
+        super::rogue_6_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner.take())?
     } else if theme == "rogue_1" {
-        super::phantom_opening::prepare(state, pkg, &detail, &init, &mut game, now, pool_config)?
+        super::rogue_1_opening::prepare(state, pkg, &detail, &init, &mut game, now, pool_config)?
     } else {
         let (pending, outer) = legacy_opening_pending(
             state, pkg, theme, mode, &detail, &init, now, pool_config, practitioner.as_ref(),
@@ -172,12 +172,12 @@ fn create_game_inner(
         crate::ext::ext_set(state, &["rlv2", "run", "growth", theme], nodes)?;
     }
     if theme == "rogue_1" && mode == "CHALLENGE" {
-        if let Some(mission) = super::phantom_opening::opening_mission(&detail, args.predefined_id.as_deref().unwrap_or_default()) {
+        if let Some(mission) = super::rogue_1_opening::opening_mission(&detail, args.predefined_id.as_deref().unwrap_or_default()) {
             player["innerMission"] = mission;
         }
     }
     if theme == "rogue_2" {
-        if let Some(mission) = super::caerula_modes::opening_mission(&detail, mode, args.predefined_id.as_deref().unwrap_or_default()) {
+        if let Some(mission) = super::rogue_2_modes::opening_mission(&detail, mode, args.predefined_id.as_deref().unwrap_or_default()) {
             player["innerMission"] = mission;
         }
     }
@@ -191,15 +191,15 @@ fn create_game_inner(
                 player["property"]["hp"]["max"] = player["property"]["hp"]["current"].clone();
             }
             if matches!(mode, "NORMAL" | "EASY") {
-                super::development::apply_phantom_initial(pkg, unlocked.as_ref(), &mut player);
+                super::development::apply_rogue_1_initial(pkg, unlocked.as_ref(), &mut player);
             }
         }
     }
     if theme == "rogue_5" {
-        super::development::apply_jiyuan_initial(pkg, unlocked.as_ref(), &game, &mut player);
+        super::development::apply_rogue_5_initial(pkg, unlocked.as_ref(), &game, &mut player);
     }
     if theme == "rogue_3" {
-        super::sami_progress::prepare(state, pkg, &game, &mut player)?;
+        super::rogue_3_progress::prepare(state, pkg, &game, &mut player)?;
     }
     let mut current = json!({
         "player": player,
@@ -230,9 +230,9 @@ fn create_game_inner(
             unlocked.as_ref(),
         ),
     });
-    if theme == super::sarkaz_mechanics::THEME {
-        super::sarkaz_mechanics::initialise(state, pkg, &mut current, unlocked.as_ref(), now)?;
-        super::sarkaz_challenge::initialise(&mut current);
+    if theme == super::rogue_4_mechanics::THEME {
+        super::rogue_4_mechanics::initialise(state, pkg, &mut current, unlocked.as_ref(), now)?;
+        super::rogue_4_challenge::initialise(&mut current);
     }
     super::settle::start_exchange_score(state, pkg, &current)?;
     if matches!(theme, "rogue_5" | "rogue_6") {
@@ -245,13 +245,13 @@ fn create_game_inner(
         )?);
     }
     if theme == "rogue_5" {
-        let kits = super::development::jiyuan_value(pkg, unlocked.as_ref(), "display_divinationkit");
+        let kits = super::development::rogue_5_value(pkg, unlocked.as_ref(), "display_divinationkit");
         consumable_add(&mut current, "rogue_5_divinationkit", kits);
     }
     super::training_effects::snapshot(state, pkg, theme)?;
     if theme == "rogue_6" {
-        let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now)?;
-        crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
+        let relics = super::rogue_6_relic_archive::unlock_snapshot(state, pkg, now)?;
+        crate::ext::ext_set(state, super::rogue_6_relics::UNLOCKS, json!(relics))?;
         crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.clone().unwrap_or_else(|| json!({})))?;
         scrap::initialise(
             state,
@@ -264,21 +264,21 @@ fn create_game_inner(
         )?;
     }
     let mut pushes = if theme == "rogue_2" {
-        let mut pushes = super::caerula_progress::opening(state, pkg, &mut current, &init, unlocked.as_ref(), now)?;
-        pushes.extend(super::caerula_modes::opening_virtues(state, pkg, &detail, &mut current, now, pool_config)?);
+        let mut pushes = super::rogue_2_progress::opening(state, pkg, &mut current, &init, unlocked.as_ref(), now)?;
+        pushes.extend(super::rogue_2_modes::opening_virtues(state, pkg, &detail, &mut current, now, pool_config)?);
         pushes
     } else {
         Vec::new()
     };
     if theme == "rogue_3" {
-        super::sami_modes::prepare_run(state, pkg, &detail, &init, &mut current, now)?;
+        super::rogue_3_modes::prepare_run(state, pkg, &detail, &init, &mut current, now)?;
         initial_events = current["player"]["pending"].as_array().map_or(0, |events| events.len() as i64);
     }
     state.set_value(&["rlv2", "current"], current)?;
     if theme == "rogue_5" {
-        super::jiyuan_progress::update_challenge(state, pkg)?;
+        super::rogue_5_progress::update_challenge(state, pkg)?;
     }
-    super::sarkaz_challenge::update(state, pkg)?;
+    super::rogue_4_challenge::update(state, pkg)?;
     if let Some(snapshot) = map_snapshot {
         crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
     }
@@ -310,9 +310,9 @@ fn legacy_opening_pending(
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
     let predefined = init.str("PredefinedId").unwrap_or_default();
-    let special = matches!(theme, "rogue_2" | super::sarkaz_mechanics::THEME | "rogue_5") && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
+    let special = matches!(theme, "rogue_2" | super::rogue_4_mechanics::THEME | "rogue_5") && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
     let support = !special && if theme == "rogue_2" {
-        super::caerula_progress::support_available(state, &record)
+        super::rogue_2_progress::support_available(state, &record)
     } else {
         has_reached_zone3(&record)
     };
@@ -327,9 +327,9 @@ fn legacy_opening_pending(
     let gift_items = init_gift_items(pkg, theme, &legacy);
     let explore_tool_items = challenge_explore_tool_items(detail, mode);
     let mode_relics = match theme {
-        "rogue_2" if special => super::caerula_modes::opening_relics(mode, predefined),
-        super::sarkaz_mechanics::THEME if special => super::sarkaz_progress::opening_relics(mode, predefined),
-        "rogue_5" if special => super::jiyuan_progress::opening_relics(mode, predefined),
+        "rogue_2" if special => super::rogue_2_modes::opening_relics(mode, predefined),
+        super::rogue_4_mechanics::THEME if special => super::rogue_4_progress::opening_relics(mode, predefined),
+        "rogue_5" if special => super::rogue_5_progress::opening_relics(mode, predefined),
         _ => &[],
     };
     let mut events = OpeningEvents::default();
@@ -390,7 +390,7 @@ fn choose_initial_relic_inner(
 ) -> RuleResult<Vec<Value>> {
     let theme = common::require_playable_theme(state, pkg)?;
     if theme == "rogue_6" {
-        return super::blackstream_opening::choose_band(state, pkg, now, select);
+        return super::rogue_6_opening::choose_band(state, pkg, now, select);
     }
     let pool_config = active_pool_config(state, &theme)?;
     let mut player = common::require_player(state)?;
@@ -433,7 +433,7 @@ fn choose_initial_relic_inner(
     }
 
     let mut troop = state.run_part("troop").unwrap_or_else(|| json!({"chars":{}}));
-    if theme != super::sarkaz_mechanics::THEME {
+    if theme != super::rogue_4_mechanics::THEME {
         super::training_effects::apply_band(state, pkg, &theme, &granted_id, &mut troop)?;
     }
 
@@ -479,7 +479,7 @@ fn choose_initial_relic_inner(
                     if theme == "rogue_3" && buff.text("id").as_deref() == Some("rogue_3_hp") => {
                     property["hp"]["current"] = json!(buff.num("count").unwrap_or(1.0) as i64);
                 }
-                "immediate_reward" if theme != super::sarkaz_mechanics::THEME => {
+                "immediate_reward" if theme != super::rogue_4_mechanics::THEME => {
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
                     };
@@ -492,7 +492,7 @@ fn choose_initial_relic_inner(
                     } else if id.ends_with("_vision") {
                         // 抗干扰指数（分队开局 vision=3，官方 1045/1651 抓包）。
                         let max = if theme == "rogue_3" {
-                            Some(super::sami_chaos::effective_vision_max(pkg, &inventory))
+                            Some(super::rogue_3_chaos::effective_vision_max(pkg, &inventory))
                         } else {
                             vision_max(pkg, &theme)
                         };
@@ -503,13 +503,13 @@ fn choose_initial_relic_inner(
                             let before = property["hp"][key].i64_or_zero();
                             property["hp"][key] = json!(before.saturating_add(amount as i64));
                         }
-                    } else if theme == "rogue_2" && id == super::caerula_combat::SURVIVOR_CONTRACT {
+                    } else if theme == "rogue_2" && id == super::rogue_2_combat::SURVIVOR_CONTRACT {
                         if let Some(current) = state.get(&["rlv2", "current"]) {
-                            super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", "RELIC", amount as i64);
+                            super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_GET", "RELIC", amount as i64);
                         }
                         let mut current = json!({"inventory":inventory});
                         add_inventory_relic(&mut current, &id, now);
-                        super::caerula_combat::update_battle_layers(pkg, &mut current, None);
+                        super::rogue_2_combat::update_battle_layers(pkg, &mut current, None);
                         inventory = current["inventory"].take();
                     } else {
                         apply_resource_gain(&mut property, &id, amount as i64);
@@ -529,12 +529,12 @@ fn choose_initial_relic_inner(
                 .any(|line| line.split('，').any(|clause| clause == "初始获得额外密文板")));
         let extra = if extra_required {
             super::buffs::View::new(&theme).with_package(pkg).with_current(&current).with_band(&granted_id)
-                .amount("opening", "sami.extraOpeningTotems").filter(|n| *n > 0.0 && n.fract() == 0.0)
+                .amount("opening", "rogue_3.extraOpeningTotems").filter(|n| *n > 0.0 && n.fract() == 0.0)
                 .or_bad_request("该调查需要额外初始密文板，当前规则未提供数量")? as i64
         } else { 0 };
         for slot in 0..totem_draws.saturating_add(extra) {
-            if let Some(id) = super::sami_chaos::random_totem(&current, pkg, &format!("open-band-{slot}")) {
-                super::battle_reward::gain_sami_totem(state, pkg, &mut current, &id, now)?;
+            if let Some(id) = super::rogue_3_chaos::random_totem(&current, pkg, &format!("open-band-{slot}")) {
+                super::battle_reward::gain_rogue_3_totem(state, pkg, &mut current, &id, now)?;
             }
         }
         player = current["player"].take();
@@ -551,20 +551,20 @@ fn choose_initial_relic_inner(
             .collect();
         obj.insert("pending".into(), Value::Array(rest));
     }
-    if theme == super::sarkaz_mechanics::THEME {
+    if theme == super::rogue_4_mechanics::THEME {
         let detail = pkg.rogue_detail(&theme).or_internal("缺少萨卡兹主题数据")?;
-        let mut current = super::sarkaz_mechanics::current(state)?;
+        let mut current = super::rogue_4_mechanics::current(state)?;
         current["inventory"] = inventory;
         current["module"] = module;
         current["troop"] = troop;
-        let pushes = super::sarkaz_relics::on_gain(
+        let pushes = super::rogue_4_relics::on_gain(
             state, pkg, &detail, &mut current, &mut player, &granted_id, now,
         )?;
         current["player"] = player;
-        super::sarkaz_mechanics::write_current(state, current)?;
+        super::rogue_4_mechanics::write_current(state, current)?;
         return Ok(pushes);
     }
-    super::recruit_effects::freeze_caerula_tactical_upgrades(state, pkg, &granted_id)?;
+    super::recruit_effects::freeze_rogue_2_tactical_upgrades(state, pkg, &granted_id)?;
     state.save_part("player", player)?;
     state.save_part("inventory", inventory)?;
     state.save_part("module", module)?;
@@ -609,7 +609,7 @@ pub fn choose_initial_explore_tool(
     }
     current["player"] = player.clone();
     if current["game"]["theme"] == "rogue_3" && current["game"]["mode"] == "CHALLENGE" {
-        super::sami_modes::gain_tool(state, &mut current, &item_id, count, now)?;
+        super::rogue_3_modes::gain_tool(state, &mut current, &item_id, count, now)?;
     } else {
         add_explore_tool(&mut current, &item_id, count, now);
     }
@@ -635,7 +635,7 @@ pub fn give_up_game(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleRes
         state.get_str(&["rlv2", "current", "player", "state"]).as_deref() == Some("INIT");
     if in_preparation && matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6") {
         if theme == "rogue_6" {
-            super::blackstream_opening::abort(state)?;
+            super::rogue_6_opening::abort(state)?;
         } else {
             crate::rlv2::settle::clear_current(state)?;
         }

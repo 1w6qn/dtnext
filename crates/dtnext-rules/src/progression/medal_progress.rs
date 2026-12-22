@@ -52,8 +52,8 @@ pub use scope::{
 };
 pub(crate) use scope::{
     record_recruit_medals, record_shop_spend_medals, settle_activity_medals, settle_medal_group,
-    settle_recal_rune_stage_medals, settle_rl02_medals, settle_rl04_medals,
-    settle_rl06_ending_medals, settle_rlv2_action_medals, settle_sandbox_v2_medals,
+    settle_recal_rune_stage_medals, settle_rogue_2_medals, settle_rogue_4_medals,
+    settle_rogue_6_ending_medals, settle_rlv2_action_medals, settle_sandbox_v2_medals,
     settle_ungrouped_medals,
 };
 use scope::MedalScope;

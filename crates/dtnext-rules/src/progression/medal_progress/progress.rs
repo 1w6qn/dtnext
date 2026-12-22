@@ -98,7 +98,7 @@ pub(super) fn evaluate_progress(
                         Some(Derived::Progress { progress, .. }) => row.stage_sum.max(progress),
                         _ => row.stage_sum,
                     },
-                    "rogue_2" => row.stage_sum.max(rlv2::caerula_progress_value(state, "passedNodes")),
+                    "rogue_2" => row.stage_sum.max(rlv2::rogue_2_progress_value(state, "passedNodes")),
                     _ => row.stage_sum,
                 },
             };
@@ -121,12 +121,12 @@ pub(super) fn evaluate_progress(
                 "Rlv2Recruit" => ("recruits", param_num(param, 1, 0)),
                 _ => ("highmoreWins", param_num(param, 3, 0)),
             };
-            (target > 0).then(|| (rlv2::caerula_progress_value(state, key), target))
+            (target > 0).then(|| (rlv2::rogue_2_progress_value(state, key), target))
         }
         "Rlv2UnlockBand" if param.first().is_some_and(|theme| theme == "rogue_2") => {
             let band = state.get(&["rlv2", "outer", "rogue_2", "collect", "band"])?;
             let count = band.as_object()?.iter().filter(|(id, row)| {
-                rlv2::caerula_band_unlocked(id)
+                rlv2::rogue_2_band_unlocked(id)
                     && row["state"].as_i64() == Some(1)
             }).count();
             Some((count as i64, param_num(param, 1, 0)))

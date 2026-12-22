@@ -7,7 +7,7 @@ use dtnext_rules_core::random::SeededRng;
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
 use super::random::{pick_pool_n, pool_index};
 use super::{
-    development, jiyuan_copper, mode_id, sami_chaos, seed,
+    development, rogue_5_copper, mode_id, rogue_3_chaos, seed,
     training_effects,
 };
 
@@ -509,7 +509,7 @@ pub(super) fn module_state(
             + unlocked_dice_points(pkg, theme, unlocked);
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
-    if let Some(threshold) = module.table("Chaos").and_then(|_|sami_chaos::initial_threshold(pkg, mode, mode_grade, predefined)) {
+    if let Some(threshold) = module.table("Chaos").and_then(|_|rogue_3_chaos::initial_threshold(pkg, mode, mode_grade, predefined)) {
         out.insert(
             "chaos".into(),
             json!({
@@ -558,7 +558,7 @@ pub(super) fn module_state(
         out.insert("nodeUpgrade".into(), json!({ "nodeTypeInfoMap": {} }));
     }
     if module.table("Copper").is_some() {
-        out.insert("copper".into(), jiyuan_copper::projection());
+        out.insert("copper".into(), rogue_5_copper::projection());
     }
     if module.table("Wrath").is_some() {
         out.insert("wrath".into(), json!({ "wraths": [], "newWrath": -1 }));

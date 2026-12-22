@@ -21,7 +21,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowAtk",
+        "key": "rogue_6.lowAtk",
         "blackboard": [
           {
             "key": "value",
@@ -45,7 +45,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowHp",
+        "key": "rogue_6.lowHp",
         "blackboard": [
           {
             "key": "value",
@@ -68,7 +68,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowAtk",
+        "key": "rogue_6.lowAtk",
         "blackboard": [
           {
             "key": "value",
@@ -91,7 +91,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowHp",
+        "key": "rogue_6.lowHp",
         "blackboard": [
           {
             "key": "value",
@@ -114,7 +114,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowAtk",
+        "key": "rogue_6.lowAtk",
         "blackboard": [
           {
             "key": "value",
@@ -137,7 +137,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowHp",
+        "key": "rogue_6.lowHp",
         "blackboard": [
           {
             "key": "value",
@@ -160,7 +160,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowAtk",
+        "key": "rogue_6.lowAtk",
         "blackboard": [
           {
             "key": "value",
@@ -183,7 +183,7 @@
         ]
       },
       "buff": {
-        "key": "blackstream.lowHp",
+        "key": "rogue_6.lowHp",
         "blackboard": [
           {
             "key": "value",
@@ -206,7 +206,7 @@
         ]
       },
       "buff": {
-        "key": "jiyuan.lowScale",
+        "key": "rogue_5.lowScale",
         "blackboard": [
           {
             "key": "value",
@@ -229,7 +229,7 @@
         ]
       },
       "buff": {
-        "key": "jiyuan.lowScale",
+        "key": "rogue_5.lowScale",
         "blackboard": [
           {
             "key": "value",
@@ -252,7 +252,7 @@
         ]
       },
       "buff": {
-        "key": "jiyuan.skyAtk",
+        "key": "rogue_5.skyAtk",
         "blackboard": [
           {
             "key": "value",
@@ -275,7 +275,7 @@
         ]
       },
       "buff": {
-        "key": "jiyuan.skyHp",
+        "key": "rogue_5.skyHp",
         "blackboard": [
           {
             "key": "value",
@@ -294,11 +294,11 @@
         "id": "rogue_2_relic_fight_159"
       },
       "buff": {
-        "key": "caerula.geneChance",
+        "key": "rogue_2.geneChance",
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:caerula.geneChance"
+            "valueStr": "drop:rogue_2.geneChance"
           }
         ]
       }
@@ -313,11 +313,11 @@
         "id": "rogue_2_relic_fight_159"
       },
       "buff": {
-        "key": "caerula.geneGroupChance",
+        "key": "rogue_2.geneGroupChance",
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:caerula.geneGroupChance"
+            "valueStr": "drop:rogue_2.geneGroupChance"
           }
         ]
       }
@@ -331,7 +331,7 @@
         "kind": "theme"
       },
       "buff": {
-        "key": "sami.alternateBossChance",
+        "key": "rogue_3.alternateBossChance",
         "blackboard": [
           {
             "key": "value",
@@ -349,7 +349,7 @@
         "kind": "theme"
       },
       "buff": {
-        "key": "caerula.extraDiscountChance",
+        "key": "rogue_2.extraDiscountChance",
         "blackboard": [
           {
             "key": "value",
@@ -367,11 +367,11 @@
         "kind": "theme"
       },
       "buff": {
-        "key": "caerula.driftCacheChance",
+        "key": "rogue_2.driftCacheChance",
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:caerula.driftCacheChance"
+            "valueStr": "drop:rogue_2.driftCacheChance"
           }
         ]
       }
@@ -390,7 +390,7 @@
         "predefined": "rogue_3_challenge_12"
       },
       "buff": {
-        "key": "sami.extraOpeningTotems",
+        "key": "rogue_3.extraOpeningTotems",
         "blackboard": [
           {
             "key": "value",
@@ -408,7 +408,7 @@
         "kind": "theme"
       },
       "buff": {
-        "key": "jiyuan.skyRefreshSurcharge",
+        "key": "rogue_5.skyRefreshSurcharge",
         "blackboard": [
           {
             "key": "value",
@@ -480,7 +480,7 @@
         "blackboard": [
           {
             "key": "value",
-            "valueStr": "drop:sami.baseTotemChoices"
+            "valueStr": "drop:rogue_3.baseTotemChoices"
           }
         ]
       }
@@ -538,7 +538,7 @@
     }
   ],
   "tables": {
-    "blackstreamSurprise": {
+    "rogue_6.surprise": {
       "oneIn": 1000,
       "branches": {
         "choice_ro6_surprise_5": [
@@ -560,7 +560,7 @@
         ]
       }
     },
-    "sarkazObservedPools": {
+    "rogue_4.observedPools": {
       "shop_fragments": [
         [
           "rogue_4_fragment_D_07",
@@ -625,11 +625,11 @@
       "ticket_price": 4,
       "relic_price": 8,
       "premium_price": 12,
-      "sami_extra_relic_price": 16,
-      "sami_vision_price": 12,
-      "sami_totem_price": 8,
+      "rogue_3_extra_relic_price": 16,
+      "rogue_3_vision_price": 12,
+      "rogue_3_totem_price": 8,
       "double_ticket_price": 5,
-      "sarkaz_temp_ticket_price": 8,
+      "rogue_4_temp_ticket_price": 8,
       "rarity_price_step": 4,
       "first_floor_jobs": [
         "pioneer",
@@ -656,41 +656,41 @@
           12
         ]
       ],
-      "sarkaz_slots": [
+      "rogue_4_slots": [
         [
           "tool",
           8
         ]
       ],
-      "sami_target": [
+      "rogue_3_target": [
         6,
         7
       ],
-      "sami_reduced_price_target": 9,
-      "sami_investigation_target": 7,
-      "sarkaz_first_target": 9,
-      "sarkaz_target": 10,
-      "sarkaz_repeat_tiers": [
+      "rogue_3_reduced_price_target": 9,
+      "rogue_3_investigation_target": 7,
+      "rogue_4_first_target": 9,
+      "rogue_4_target": 10,
+      "rogue_4_repeat_tiers": [
         2,
         3,
         4
       ],
-      "sarkaz_recycles": 5,
+      "rogue_4_recycles": 5,
       "preferred_ticket_chance": 0.5,
       "sale_ratio": 0.5,
-      "sami_half_zone": 6,
-      "sarkaz_half_shop": "zone_6_shop",
-      "jiyuan_disc_span": [
+      "rogue_3_half_zone": 6,
+      "rogue_4_half_shop": "zone_6_shop",
+      "rogue_5_disc_span": [
         1,
         8
       ],
-      "jiyuan_candle": "rogue_5_relic_legacy_151",
-      "jiyuan_whistle_price": 16,
-      "jiyuan_shelf_zones": [
+      "rogue_5_candle": "rogue_5_relic_legacy_151",
+      "rogue_5_whistle_price": 16,
+      "rogue_5_shelf_zones": [
         1,
         8
       ],
-      "bank_extra_phantom": [
+      "rogue_1_bank_extra": [
         "bank_reward_1",
         "bank_reward_5"
       ],
@@ -698,7 +698,7 @@
         "bank_reward_3",
         "bank_reward_5"
       ],
-      "caerula_bank_cost_multipliers": [
+      "rogue_2_bank_cost_multipliers": [
         [
           "bank_reward_3",
           1.5
@@ -708,12 +708,12 @@
           2
         ]
       ],
-      "caerula_base_roll_rate": 0.8,
-      "caerula_refresh_relic_chance": 0.25,
-      "sami_invitation_chance": 0.8,
-      "sami_invitation_price": 1
+      "rogue_2_base_roll_rate": 0.8,
+      "rogue_2_refresh_relic_chance": 0.25,
+      "rogue_3_invitation_chance": 0.8,
+      "rogue_3_invitation_price": 1
     },
-    "blackstreamHiring": {
+    "rogue_6.hiring": {
       "base_price": 4,
       "free_range": [
         2,
@@ -725,9 +725,9 @@
       "refresh_step": 4
     },
     "bankTerms": {
-      "phantom_open_chance": 0.3,
-      "phantom_stop_chance": 0.05,
-      "phantom_withdraw_fees": [
+      "rogue_1_open_chance": 0.3,
+      "rogue_1_stop_chance": 0.05,
+      "rogue_1_withdraw_fees": [
         1,
         2,
         4,
@@ -736,16 +736,16 @@
         32
       ],
       "withdraw_fee_cap": 7,
-      "sarkaz_base_limit": 12,
-      "sarkaz_upgraded_limit": 20,
-      "sarkaz_fee_cap": 12,
-      "sarkaz_upgraded_fee_cap": 7,
-      "phantom_reward_items": {
+      "rogue_4_base_limit": 12,
+      "rogue_4_upgraded_limit": 20,
+      "rogue_4_fee_cap": 12,
+      "rogue_4_upgraded_fee_cap": 7,
+      "rogue_1_reward_items": {
         "bank_reward_2": "rogue_1_relic_r13",
         "bank_reward_4": "rogue_1_relic_q28"
       }
     },
-    "localDifficultyWeatherByPhase": {
+    "rogue_6.localDifficultyWeatherByPhase": {
       "early": [
         0,
         10,
@@ -771,7 +771,7 @@
         30
       ]
     },
-    "localDifficultyEra": {
+    "rogue_4.localDifficultyEra": {
       "naturalRate": 0.3,
       "rateByFloor": [
         0,
@@ -1226,7 +1226,7 @@
         }
       }
     ],
-    "localDifficultyCopper": {
+    "rogue_5.localDifficultyCopper": {
       "additionalBlank": 3,
       "redraw": [
         [
@@ -1262,7 +1262,7 @@
         "高": 0.5
       }
     },
-    "blackstreamMap": {
+    "rogue_6.map": {
       "scope": "explicit-custom-layouts",
       "floors": [
         [
@@ -3308,7 +3308,7 @@
           ]
         ]
       },
-      "jiyuanNodePools": {
+      "rogue_5.nodePools": {
         "ENTRANCE": [
           [
             1,
@@ -3409,7 +3409,7 @@
           ]
         }
       },
-      "sarkazHidden": [
+      "rogue_4.hidden": [
         [
           [
             16
@@ -3488,7 +3488,7 @@
           ]
         ]
       ],
-      "samiPortalHeights": {
+      "rogue_3.portalHeights": {
         "1a": [
           2,
           3
@@ -3540,7 +3540,7 @@
           2
         ]
       },
-      "castleFloorColumns": [
+      "rogue_1.floorColumns": [
         [
           4,
           8
@@ -3654,7 +3654,7 @@
           ]
         }
       },
-      "sarkazDrawKinds": [
+      "rogue_4.drawKinds": [
         1,
         2,
         32,
@@ -3666,7 +3666,7 @@
         128,
         8192
       ],
-      "sarkazLayouts": {
+      "rogue_4.layouts": {
         "2": [
           [
             32768
@@ -3758,17 +3758,17 @@
       },
       "edgePercent": {
         "defaultForward": 50,
-        "caerulaVertical": 30,
-        "sarkazVertical": 50
+        "rogue_2.vertical": 30,
+        "rogue_4.vertical": 50
       },
-      "samiOpening": {
+      "rogue_3.opening": {
         "firstTallPercent": 66,
         "secondTallPercent": 50
       },
-      "sarkazLayoutAlias": {
+      "rogue_4.layoutAlias": {
         "7": "6"
       },
-      "sarkazDrawHeight": 2,
+      "rogue_4.drawHeight": 2,
       "endingRoutes": {
         "rogue_1": {
           "5": [
@@ -3856,7 +3856,7 @@
         }
       }
     },
-    "samiInvestigationMap": {
+    "rogue_3.investigationMap": {
       "scope": "explicit-custom-layouts",
       "routes": {
         "4": {
@@ -6953,7 +6953,7 @@
         "choice_ro4_spring_2"
       ]
     },
-    "phantomOpening": {
+    "rogue_1.opening": {
       "positiveRarities": [
         2,
         3
@@ -6987,7 +6987,7 @@
         "scene_writer2_enter": 3
       }
     },
-    "jiyuan.shopRefresh": {
+    "rogue_5.shopRefresh": {
       "fees": [
         1,
         2,
@@ -6995,7 +6995,7 @@
       ],
       "merchantSurcharge": 1
     },
-    "jiyuan.agentMenus": {
+    "rogue_5.agentMenus": {
       "menus": {
         "choice_ro5_toband1_1": {
           "scene": "scene_ro5_spband_enter",

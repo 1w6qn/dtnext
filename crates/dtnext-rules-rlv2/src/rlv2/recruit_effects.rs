@@ -65,17 +65,17 @@ fn hope_discount(buff: &RelicBuff) -> bool {
         && buff.num("delta").is_some_and(|delta| delta < 0.)
 }
 
-fn caerula_tactical_band(pkg: &Package, theme: &str, id: &str) -> bool {
+fn rogue_2_tactical_band(pkg: &Package, theme: &str, id: &str) -> bool {
     theme == "rogue_2" && crate::rlv2::buffs::View::new(theme).with_package(pkg).with_band(id)
         .selected_at("recruit").any(|buff| buff.key == "direct_upgrade")
 }
 
-pub(super) fn freeze_caerula_tactical_upgrades(
+pub(super) fn freeze_rogue_2_tactical_upgrades(
     state: &mut PlayerState,
     pkg: &Package,
     band: &str,
 ) -> RuleResult<BTreeSet<String>> {
-    if !caerula_tactical_band(pkg, "rogue_2", band) {
+    if !rogue_2_tactical_band(pkg, "rogue_2", band) {
         return Ok(BTreeSet::new());
     }
     if let Some(Value::Array(saved)) = ext_get(state, TACTICAL_UPGRADES) {
@@ -133,7 +133,7 @@ pub(super) fn freeze_caerula_tactical_upgrades(
     Ok(upgraded)
 }
 
-pub(super) fn caerula_tactical_upgrades(
+pub(super) fn rogue_2_tactical_upgrades(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
@@ -144,9 +144,9 @@ pub(super) fn caerula_tactical_upgrades(
     let band = current["inventory"]["relic"].object_values()
         .filter(|slot| slot["used"].as_bool() != Some(true))
         .filter_map(|slot| slot["id"].as_str())
-        .find(|id| caerula_tactical_band(pkg, "rogue_2", id));
+        .find(|id| rogue_2_tactical_band(pkg, "rogue_2", id));
     match band {
-        Some(id) => freeze_caerula_tactical_upgrades(state, pkg, id),
+        Some(id) => freeze_rogue_2_tactical_upgrades(state, pkg, id),
         None => Ok(BTreeSet::new()),
     }
 }
@@ -189,7 +189,7 @@ pub(super) fn candidate_effects(
     if theme == "rogue_1"
         && rarity.is_some_and(|rarity| rarity >= 3)
         && current["player"]["cursor"]["zone"].as_i64().is_some_and(|floor| {
-            super::phantom_battle::zone_has(current, &floor.to_string(), "variation_4")
+            super::rogue_1_battle::zone_has(current, &floor.to_string(), "variation_4")
         })
     {
         result.cost_delta = if upgrading { -1 } else { 1 };
@@ -276,7 +276,7 @@ pub(super) fn candidate_effects(
                     }
                 }
                 "direct_upgrade"
-                    if !upgrading && !result.direct_upgrade && !caerula_tactical_band(pkg, theme, relic_id) =>
+                    if !upgrading && !result.direct_upgrade && !rogue_2_tactical_band(pkg, theme, relic_id) =>
                 {
                     if has_candidate_count(buff) && roll_chance(&mut rng, buff) {
                         result.direct_upgrade = true;

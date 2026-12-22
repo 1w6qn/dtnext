@@ -4,10 +4,10 @@ use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::random::{pool_index, pool_pick_indices, rng_below};
 use super::{
-    has_relic, blackstream_relics, blackstream_story, caerula_archive,
-    caerula_commission, caerula_events, caerula_story, choice, development, encounter,
-    jiyuan_copper, jiyuan_mechanics, phantom_endings, portal, recruit, sami_exchange, sami_story,
-    sarkaz_mechanics, sarkaz_story, scrap, seed, training_effects,
+    has_relic, rogue_6_relics, rogue_6_story, rogue_2_archive,
+    rogue_2_commission, rogue_2_events, rogue_2_story, choice, development, encounter,
+    rogue_5_copper, rogue_5_mechanics, rogue_1_endings, portal, recruit, rogue_3_exchange, rogue_3_story,
+    rogue_4_mechanics, rogue_4_story, scrap, seed, training_effects,
 };
 
 pub(super) use super::event_kind::{
@@ -56,35 +56,35 @@ pub(super) fn scene_choice_available(
     if current["game"]["theme"] == "rogue_6" && choice.ty == choice::CHOICE_USE_STASHED_TICKET {
         return recruit::stashed_ticket_count(current) > 0;
     }
-    if let Some(enabled) = jiyuan_copper::relic_exchange::choice_available(detail, current, &choice.id) {
+    if let Some(enabled) = rogue_5_copper::relic_exchange::choice_available(detail, current, &choice.id) {
         return enabled;
     }
     if choice.id == "choice_ro5_double4b_4" {
         // 厉钱数量是投钱后的成功条件，不是参加检定的费用。
         return current["module"]["copper"]["bag"].as_object().is_some_and(|bag| !bag.is_empty());
     }
-    if let Some(enabled) = jiyuan_copper::divine_choice_available(current, player, &choice.id, &choice.description) {
+    if let Some(enabled) = rogue_5_copper::divine_choice_available(current, player, &choice.id, &choice.description) {
         return enabled;
     }
-    if let Some(allowed) = sarkaz_story::choice_condition(current, &choice.id) {
+    if let Some(allowed) = rogue_4_story::choice_condition(current, &choice.id) {
         return allowed;
     }
     if let Some(available) = portal::sky_choice_condition(current, player, choice) {
         return available;
     }
-    if let Some(available) = sami_story::choice_condition(current, &choice.id) {
+    if let Some(available) = rogue_3_story::choice_condition(current, &choice.id) {
         return available;
     }
-    if sami_exchange::is_exchange(&choice.id) {
-        return sami_exchange::allowed(current, detail, &choice.id);
+    if rogue_3_exchange::is_exchange(&choice.id) {
+        return rogue_3_exchange::allowed(current, detail, &choice.id);
     }
-    if let Some(available) = sami_exchange::choice_condition(current, &choice.id) {
+    if let Some(available) = rogue_3_exchange::choice_condition(current, &choice.id) {
         return available;
     }
-    if let Some(available) = jiyuan_mechanics::choice_condition(current, player, &choice.id) {
+    if let Some(available) = rogue_5_mechanics::choice_condition(current, player, &choice.id) {
         return available;
     }
-    if blackstream_story::handles(&choice.id)
+    if rogue_6_story::handles(&choice.id)
         || matches!(
             choice.id.as_str(),
             "choice_ro6_scout_1"
@@ -93,7 +93,7 @@ pub(super) fn scene_choice_available(
                 | "choice_ro6_final1_10"
         )
     {
-        return blackstream_story::allowed(current, &choice.id);
+        return rogue_6_story::allowed(current, &choice.id);
     }
     match choice.id.as_str() {
         "choice_ro6_normal3_2" => return scrap::has_instance(current, "rogue_6_scrap_G_01"),
@@ -102,7 +102,7 @@ pub(super) fn scene_choice_available(
                 >= 3;
         }
         "choice_ro6_normal5_3" => {
-            return has_relic(current, blackstream_relics::SOURCE_KEY);
+            return has_relic(current, rogue_6_relics::SOURCE_KEY);
         }
         _ => {}
     }
@@ -145,10 +145,10 @@ pub(super) fn scene_choice_available(
     if !choice.locked.is_empty() {
         return false;
     }
-    if let Some(available) = caerula_story::choice_available(current, player, &choice.id) {
+    if let Some(available) = rogue_2_story::choice_available(current, player, &choice.id) {
         return available;
     }
-    if let Some(available) = caerula_events::choice_available(detail, current, &choice.id) {
+    if let Some(available) = rogue_2_events::choice_available(detail, current, &choice.id) {
         return available;
     }
     choice_costs_affordable(current, player, &choice.description)
@@ -293,10 +293,10 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                 ty == 9
                     && rarity >= 2
                     && !key.contains("_boss_")
-                    && !(theme == "rogue_1" && phantom_endings::route_item(key))
-                    && !(theme == "rogue_2" && caerula_story::quest_relic(key))
+                    && !(theme == "rogue_1" && rogue_1_endings::route_item(key))
+                    && !(theme == "rogue_2" && rogue_2_story::quest_relic(key))
                     && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
-                    && !(theme == "rogue_5" && matches!(key, jiyuan_mechanics::WHISTLE | jiyuan_mechanics::TOWER | "rogue_5_relic_farmer_2"))
+                    && !(theme == "rogue_5" && matches!(key, rogue_5_mechanics::WHISTLE | rogue_5_mechanics::TOWER | "rogue_5_relic_farmer_2"))
                     && !(matches!(theme, "rogue_4" | "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
@@ -350,7 +350,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         {
             continue;
         }
-        if theme == sarkaz_mechanics::THEME && sarkaz_story::reserved_scene(key) {
+        if theme == rogue_4_mechanics::THEME && rogue_4_story::reserved_scene(key) {
             continue;
         }
         if theme == "rogue_1" {
@@ -360,14 +360,14 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
                 128 => key.starts_with("scene_ent"),
                 _ => !key.starts_with("scene_treasure") && !key.starts_with("scene_ent")
                     && key != "scene_rest_enter" && key != "scene_startbuff_enter"
-                    && !phantom_endings::route_scene(key),
+                    && !rogue_1_endings::route_scene(key),
             };
             if matches_node {
                 all.push(key.to_owned());
             }
             continue;
         }
-        if theme == "rogue_2" && caerula_story::story_scene(key) {
+        if theme == "rogue_2" && rogue_2_story::story_scene(key) {
             continue;
         }
         all.push(key.to_string());
@@ -467,15 +467,15 @@ pub(super) fn build_scene_content(
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Value> {
-    if theme == "rogue_2" && node_type == caerula_commission::NODE {
-        return Ok(caerula_commission::offer(detail, player, now, event_index));
+    if theme == "rogue_2" && node_type == rogue_2_commission::NODE {
+        return Ok(rogue_2_commission::offer(detail, player, now, event_index));
     }
     let mut scenes = scene_pool(detail, theme, node_type);
-    let rest = (theme == sarkaz_mechanics::THEME && node_type == EV_REST)
-        .then(|| super::sarkaz_upgrade::rest_options(current));
+    let rest = (theme == rogue_4_mechanics::THEME && node_type == EV_REST)
+        .then(|| super::rogue_4_upgrade::rest_options(current));
     if let Some((_, _, recruit)) = rest {
         // rest3 的第 11 项是寻找帮手，rest4–6 的第 11 项才是胸牌交易。
-        let badge = sarkaz_story::has_badge(current);
+        let badge = rogue_4_story::has_badge(current);
         scenes.retain(|id| match id.as_str() {
             "scene_ro4_rest1_enter" | "scene_ro4_rest2_enter" => !badge && !recruit,
             "scene_ro4_rest3_enter" => !badge && recruit,
@@ -549,7 +549,7 @@ pub(super) fn build_scene_content(
             .into_iter().filter_map(|i| all_choices.iter().find(|choice| choice.id == ids[i])).collect();
         let harvest = format!("{family_prefix}2");
         if pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &harvest)) != Some(0)
-            && super::jiyuan_copper::active_buffs(pkg, current).iter().any(|buff| {
+            && super::rogue_5_copper::active_buffs(pkg, current).iter().any(|buff| {
                 buff.key == "set_choice_dynamic_param"
                     && buff.text("key").as_deref() == Some("ro5_rest_update_lv")
                     && buff.num("value").is_some_and(|v| v > 0.0)
@@ -616,7 +616,7 @@ pub(super) fn build_scene_content(
     for choice in selected {
         if theme == "rogue_5"
             && (!training_effects::choice_available(state, &choice.id)
-                || !jiyuan_mechanics::show_choice(state, pkg, current, &choice.id))
+                || !rogue_5_mechanics::show_choice(state, pkg, current, &choice.id))
         {
             continue;
         }
@@ -699,7 +699,7 @@ fn roll_choice_rewards(
     if stem.contains("task") || (theme == "rogue_2" && !choice.item_id.is_empty()) {
         return Vec::new();
     }
-    if let Some(id) = caerula_events::encounter_relic(&choice.id, now, &event_index.to_string()) {
+    if let Some(id) = rogue_2_events::encounter_relic(&choice.id, now, &event_index.to_string()) {
         return vec![json!({"id":id,"type":"ITEM","count":1})];
     }
     let kind = match choice.func_icon.as_str() {
@@ -720,15 +720,15 @@ fn roll_choice_rewards(
         // checks the same source before it can consume anything.
         return Vec::new();
     } else if theme == "rogue_2" {
-        caerula_archive::pool(state, pkg, detail, current, kind)
+        rogue_2_archive::pool(state, pkg, detail, current, kind)
     } else if theme == "rogue_5" && kind == "relic" {
-        jiyuan_mechanics::relic_pool(state, detail, current, false)
+        rogue_5_mechanics::relic_pool(state, detail, current, false)
     } else {
         item_pool(detail, theme, kind)
     };
     if pool.is_empty() && kind == "totem" {
         pool = if theme == "rogue_5" {
-            jiyuan_mechanics::relic_pool(state, detail, current, false)
+            rogue_5_mechanics::relic_pool(state, detail, current, false)
         } else {
             item_pool(detail, theme, "relic")
         };

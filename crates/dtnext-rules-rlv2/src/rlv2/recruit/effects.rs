@@ -202,11 +202,11 @@ pub(super) fn finish_ticket_recruit_effects(
     }
     crate::ext::ext_set(state, RECRUIT_EFFECT_STATE, effects)?;
     if limited_direct {
-        let used = crate::ext::ext_get_i64(state, crate::rlv2::blackstream_bands::DIRECT_RECRUITS_USED)
+        let used = crate::ext::ext_get_i64(state, crate::rlv2::rogue_6_bands::DIRECT_RECRUITS_USED)
             .unwrap_or(0);
         crate::ext::ext_set_i64(
             state,
-            crate::rlv2::blackstream_bands::DIRECT_RECRUITS_USED,
+            crate::rlv2::rogue_6_bands::DIRECT_RECRUITS_USED,
             used.saturating_add(1),
         )?;
     }

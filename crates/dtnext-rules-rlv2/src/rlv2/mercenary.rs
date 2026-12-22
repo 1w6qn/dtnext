@@ -26,12 +26,12 @@ pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
 fn hiring_terms_data() -> RuleResult<&'static HiringTerms> {
     static DATA: std::sync::OnceLock<RuleResult<HiringTerms>> = std::sync::OnceLock::new();
     DATA.get_or_init(|| {
-        let data: HiringTerms = serde_json::from_value(crate::rlv2::catalog::table("blackstreamHiring").clone())
-            .map_err(|e| RuleError::internal(format!("data/rlv2.json: blackstreamHiring: {e}")))?;
+        let data: HiringTerms = serde_json::from_value(crate::rlv2::catalog::table("rogue_6.hiring").clone())
+            .map_err(|e| RuleError::internal(format!("data/rlv2.json: rogue_6.hiring: {e}")))?;
         RuleError::internal_if(data.base_price < 0 || data.purchase_limit < 0 || data.refresh_limit <= 0
             || data.refresh_step < 0 || data.refresh_step.checked_mul(data.refresh_limit.saturating_add(1)).is_none()
             || data.free_range[1].checked_sub(data.free_range[0]).and_then(|n| n.checked_add(1)).is_none()
-            || data.free_range[1] > data.size, "data/rlv2.json: blackstreamHiring 的价格或数量无效")?;
+            || data.free_range[1] > data.size, "data/rlv2.json: rogue_6.hiring 的价格或数量无效")?;
         Ok(data)
     }).as_ref().map_err(Clone::clone)
 }

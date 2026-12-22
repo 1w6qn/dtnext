@@ -662,7 +662,7 @@ fn parse_tables(runes: &Value, curses: &Value) -> RuleResult<LocalTables> {
     }
     let curses: Vec<CurseSlot> = serde_json::from_value(curses.clone()).map_err(|e| {
         RuleError::internal(format!(
-            "data/drop.json 的 localDifficultyCursePool 无效：{e}"
+            "data/drop.json 的 rogue_2.localDifficultyCursePool 无效：{e}"
         ))
     })?;
     let mut ids = std::collections::HashSet::new();
@@ -685,7 +685,7 @@ fn local_tables() -> RuleResult<&'static LocalTables> {
         .get_or_init(|| {
             parse_tables(
                 super::catalog::table("localDifficultyRunes"),
-                dtnext_rules_core::drop_catalog::rlv2_table("localDifficultyCursePool")?,
+                dtnext_rules_core::drop_catalog::rlv2_table("rogue_2.localDifficultyCursePool")?,
             )
         })
         .as_ref()

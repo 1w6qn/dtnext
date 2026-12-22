@@ -401,7 +401,7 @@ pub const OP_DEFAULT_ACTIVITY: u16 = 370;
 pub const OP_AUTOCHESS_VERIFY1: u16 = 358;
 pub const OP_TOWER: u16 = 359;
 pub const OP_CAMPAIGN_RETURN_TRAINING: u16 = 360;
-pub const OP_RLV2_SARKAZ: u16 = 362;
+pub const OP_RLV2_ROGUE_4: u16 = 362;
 
 pub const OP_SET_FRIEND_PRIVATE: u16 = 371;
 pub const OP_BIND_BIRTHDAY: u16 = 372;

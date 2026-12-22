@@ -52,18 +52,18 @@ impl Predefined<'_> {
         let tasks = match theme {
             "rogue_4" => {
                 let ending = if won { brief["ending"].as_str() } else { None };
-                let missions = sarkaz_challenge::tasks(state, pkg, current, ending)?;
+                let missions = rogue_4_challenge::tasks(state, pkg, current, ending)?;
                 missions.array_items().map(|mission| {
                     json!({"taskId":mission["id"],"progress":mission["progress"]})
                 }).collect()
             }
-            "rogue_5" => jiyuan_progress::settled_tasks(state, &row),
-            "rogue_3" if !before => sami_modes::challenge_tasks(state, pkg, current, &detail),
+            "rogue_5" => rogue_5_progress::settled_tasks(state, &row),
+            "rogue_3" if !before => rogue_3_modes::challenge_tasks(state, pkg, current, &detail),
             "rogue_3" => Vec::new(),
             _ => {
                 let progress = if theme == "rogue_1" {
                     let (_, value, target) = some_or!(
-                        phantom_opening::challenge_progress(state, &row, &current["player"]), return Ok(None)
+                        rogue_1_opening::challenge_progress(state, &row, &current["player"]), return Ok(None)
                     );
                     json!([value, target])
                 } else {
@@ -92,21 +92,21 @@ impl Predefined<'_> {
                 items = grant(state, pkg, theme, now, &row, "Rewards")?;
                 outer["challenge"]["reward"][id] = json!(1);
             }
-            sarkaz_progress::sync_challenges(outer, &detail, now);
+            rogue_4_progress::sync_challenges(outer, &detail, now);
         } else if complete && !before {
             items = grant(state, pkg, theme, now, &row, "Rewards")?;
             if theme == "rogue_3" {
                 outer["challenge"]["grade"][id] = json!(2);
                 outer["challenge"]["reward"][id] = json!(1);
-                sami_modes::sync_outer(pkg, &detail, outer, true, now);
+                rogue_3_modes::sync_outer(pkg, &detail, outer, true, now);
             } else {
                 outer["challenge"]["reward"][id] = json!(1);
                 outer["challenge"]["grade"][id] = json!(2);
             }
         }
         match theme {
-            "rogue_2" => caerula_modes::sync_outer(pkg, outer, now),
-            "rogue_5" => jiyuan_progress::sync_challenges(&detail, outer),
+            "rogue_2" => rogue_2_modes::sync_outer(pkg, outer, now),
+            "rogue_5" => rogue_5_progress::sync_challenges(&detail, outer),
             _ => {}
         }
         let mut score = 0;
@@ -166,7 +166,7 @@ impl Predefined<'_> {
                 outer["collect"]["chat"][chat] = json!(previous.max(reached));
             }
             if theme == "rogue_2" {
-                caerula_modes::sync_outer(pkg, outer, now);
+                rogue_2_modes::sync_outer(pkg, outer, now);
             }
             (reached, target)
         };
@@ -180,7 +180,7 @@ impl Predefined<'_> {
             let active = match theme {
                 "rogue_1" | "rogue_3" => pkg.rogue_topic(theme).and_then(|topic| topic.i64("FullStoredTime"))
                     .is_some_and(|end| now < end) && row.i64("EndTime").is_some_and(|end| now < end),
-                "rogue_2" => caerula_modes::awards_samples(pkg, &row, now),
+                "rogue_2" => rogue_2_modes::awards_samples(pkg, &row, now),
                 _ => monthly::update_id(pkg, &detail, theme, now).is_some()
                     && row.i64("EndTime").is_some_and(|end| now < end),
             };

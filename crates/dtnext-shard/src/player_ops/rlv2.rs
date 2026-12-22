@@ -274,7 +274,7 @@ player_commands! {
                 log(changed, node_index, "rlv2 rerollNode")
                 => rlv2_reroll_node_body
             });
-        Sarkaz(command: Rlv2SarkazCommand) => rlv2_sarkaz_request(command);
+        Rogue4(command: Rlv2Rogue4Command) => rlv2_rogue_4_request(command);
         ScrapChangeVehicle { inst_id: Option<String> } =>
             commit_rlv2_scrap_request(OP_RLV2_SCRAP_CHANGE_VEHICLE, rogue_action! {
                 |package| pushes = scrap_change_vehicle(package, inst_id.as_deref())
@@ -349,7 +349,7 @@ player_commands! {
     }
 }
 
-pub enum Rlv2SarkazCommand {
+pub enum Rlv2Rogue4Command {
     LoseFragment {
         fragment_index: String,
     },

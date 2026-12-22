@@ -36,9 +36,9 @@ impl RunState for PlayerState {
 }
 
 pub(super) fn refresh_missions(state: &mut PlayerState, pkg: &Package) -> RuleResult {
-    super::sami_modes::refresh_investigation_tasks(state, pkg)?;
-    super::jiyuan_progress::update_challenge(state, pkg)?;
-    super::sarkaz_challenge::update(state, pkg)
+    super::rogue_3_modes::refresh_investigation_tasks(state, pkg)?;
+    super::rogue_5_progress::update_challenge(state, pkg)?;
+    super::rogue_4_challenge::update(state, pkg)
 }
 
 pub(super) fn resolve_event<T>(
@@ -201,7 +201,7 @@ fn require_theme_settlement_policy(
     if theme == "rogue_5"
         && state.get_str(&["rlv2", "current", "game", "mode"]).is_none_or(|mode| mode == "NORMAL")
     {
-        super::development::require_jiyuan_settlement(pkg)?;
+        super::development::require_rogue_5_settlement(pkg)?;
     }
     Ok(())
 }

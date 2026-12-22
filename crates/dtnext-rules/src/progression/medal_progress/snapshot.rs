@@ -95,18 +95,18 @@ pub(super) fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
             entry["record"] = state.get(&["rlv2", "outer", &theme, "record"]).unwrap_or_default();
         }
         if theme == "rogue_4" {
-            if let Some(grade) = rlv2::sarkaz_best_normal_grade(&entry) {
+            if let Some(grade) = rlv2::rogue_4_best_normal_grade(&entry) {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
         if theme == "rogue_2" {
-            if let Some(grade) = rlv2::caerula_best_normal_grade(&entry) {
+            if let Some(grade) = rlv2::rogue_2_best_normal_grade(&entry) {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
         if theme == "rogue_6" {
             for mode in ["NORMAL", "MONTH_TEAM"] {
-                let endings = rlv2::blackstream_ending_clears(state, &entry, mode);
+                let endings = rlv2::rogue_6_ending_clears(state, &entry, mode);
                 if let Some(grade) = endings.values().map(|ending| ending.grade).max() {
                     row.ending_grade.insert(mode.into(), grade);
                 }

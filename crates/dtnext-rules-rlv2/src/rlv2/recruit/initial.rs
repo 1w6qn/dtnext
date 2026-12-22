@@ -13,9 +13,9 @@ const PROFESSIONS: [(&str, &str); 8] = [
 ];
 
 const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
-pub(super) const RL06_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
-const RL06_GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
-const RL06_RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
+pub(super) const ROGUE_6_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
+const ROGUE_6_GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
+const ROGUE_6_RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 
 pub(in crate::rlv2) fn profession_ticket(theme: &str, id: &str) -> bool {
     let suffix = id.strip_prefix(theme).and_then(|s| s.strip_prefix("_recruit_ticket_"));
@@ -92,8 +92,8 @@ fn pick_recruit_tickets(
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
     let _ = pkg;
-    if theme == crate::rlv2::sarkaz_mechanics::THEME {
-        if let Some(tickets) = crate::rlv2::sarkaz_challenge::initial_tickets(select) {
+    if theme == crate::rlv2::rogue_4_mechanics::THEME {
+        if let Some(tickets) = crate::rlv2::rogue_4_challenge::initial_tickets(select) {
             return tickets.into_iter().map(str::to_owned).collect();
         }
     }
@@ -263,7 +263,7 @@ fn initial_recruit_bonus_tickets(
     out
 }
 
-fn blackstream_initial_tickets(
+fn rogue_6_initial_tickets(
     state: &mut PlayerState,
     current: &Value,
     detail: &Record<'_>,
@@ -290,17 +290,17 @@ fn blackstream_initial_tickets(
         }
         return Ok(tickets);
     }
-    let run_seed = crate::rlv2::blackstream_opening::run_seed(state, current);
+    let run_seed = crate::rlv2::rogue_6_opening::run_seed(state, current);
     let mut tickets = Vec::with_capacity(if monthly { 2 } else { 3 });
     if !monthly {
-        if recruit_ticket_info(detail, RL06_RANDOM_TICKET).is_none() {
+        if recruit_ticket_info(detail, ROGUE_6_RANDOM_TICKET).is_none() {
             return Err(missing_ticket());
         }
-        tickets.push(RL06_RANDOM_TICKET.to_owned());
+        tickets.push(ROGUE_6_RANDOM_TICKET.to_owned());
     }
     for (kind, roles) in [
-        ("ground", RL06_GROUND_TICKETS),
-        ("ranged", RL06_RANGED_TICKETS),
+        ("ground", ROGUE_6_GROUND_TICKETS),
+        ("ranged", ROGUE_6_RANGED_TICKETS),
     ] {
         let candidates: Vec<_> = roles
             .map(|role| ticket_id("rogue_6", role))
@@ -325,7 +325,7 @@ fn blackstream_initial_tickets(
     Ok(tickets)
 }
 
-fn show_blackstream_practitioner(
+fn show_rogue_6_practitioner(
     current: &Value,
     detail: &Record<'_>,
     init: &mut Map<String, Value>,
@@ -374,7 +374,7 @@ fn choose_initial_recruit_set_inner(
         .and_then(|v| v.as_str().map(str::to_string)).or_bad_request("当前没有进行中的集成战略对局")?;
     let mut player = common::require_player(state)?;
     let pending = common::pending_slice(&player);
-    let is_blackstream = theme == "rogue_6";
+    let is_rogue_6 = theme == "rogue_6";
     let is_monthly = game_mode == "MONTH_TEAM";
     let first = some_or!(pending.first(), return Ok(false));
     if player["state"].as_str() != Some("INIT")
@@ -384,9 +384,9 @@ fn choose_initial_recruit_set_inner(
     {
         return Ok(false);
     }
-    if is_blackstream
+    if is_rogue_6
         && select == "recruit_group_random"
-        && !crate::rlv2::blackstream_opening::random_group_unlocked(state)
+        && !crate::rlv2::rogue_6_opening::random_group_unlocked(state)
     {
         return Ok(false);
     }
@@ -407,9 +407,9 @@ fn choose_initial_recruit_set_inner(
     let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let mut picked = if theme == "rogue_5" && is_monthly {
-        crate::rlv2::jiyuan_progress::monthly_tickets(&theme, select, now, pool_config.as_ref())
-    } else if is_blackstream {
-        blackstream_initial_tickets(
+        crate::rlv2::rogue_5_progress::monthly_tickets(&theme, select, now, pool_config.as_ref())
+    } else if is_rogue_6 {
+        rogue_6_initial_tickets(
             state,
             &current,
             &detail,
@@ -418,7 +418,7 @@ fn choose_initial_recruit_set_inner(
             pool_config.as_ref(),
         )?
     } else if theme == "rogue_2" && is_monthly {
-        crate::rlv2::caerula_modes::monthly_tickets(&theme, select, now, pool_config.as_ref())
+        crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, now, pool_config.as_ref())
     } else {
         pick_recruit_tickets(
             pkg,
@@ -460,7 +460,7 @@ fn choose_initial_recruit_set_inner(
                 "result": null,
                 "ts": now,
                 "from": "initial",
-                "mustExtra": i64::from((is_blackstream && ticket == RL06_RANDOM_TICKET) || (theme == "rogue_1" && ticket.ends_with("_sp"))),
+                "mustExtra": i64::from((is_rogue_6 && ticket == ROGUE_6_RANDOM_TICKET) || (theme == "rogue_1" && ticket.ends_with("_sp"))),
                 "needAssist": theme != "rogue_1" || order < regular_count,
             }),
         );
@@ -476,8 +476,8 @@ fn choose_initial_recruit_set_inner(
             .and_then(Value::as_object_mut)
         {
             init.insert("tickets".into(), Value::Array(tickets));
-            if (is_blackstream || theme == "rogue_5") && is_monthly {
-                show_blackstream_practitioner(&current, &detail, init);
+            if (is_rogue_6 || theme == "rogue_5") && is_monthly {
+                show_rogue_6_practitioner(&current, &detail, init);
             }
         }
         events.retain(|event| event["type"] != "GAME_INIT_RECRUIT_SET");
@@ -517,7 +517,7 @@ pub(in crate::rlv2) fn require_initial_tickets(pending: &[Value], current: &Valu
     }
 }
 
-pub(super) fn blackstream_initial_ticket_ready(current: &Value, id: &str) -> bool {
+pub(super) fn rogue_6_initial_ticket_ready(current: &Value, id: &str) -> bool {
     if current["player"]["state"].as_str() != Some("INIT") {
         return false;
     }

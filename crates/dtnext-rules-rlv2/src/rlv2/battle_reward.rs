@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::exploration::refresh_cursor_fog;
 use super::*;
 
-pub(super) fn gain_sami_totem(
+pub(super) fn gain_rogue_3_totem(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
@@ -16,9 +16,9 @@ pub(super) fn gain_sami_totem(
         .max().unwrap_or(pieces.len()).saturating_add(1);
     let index = format!("t_{index}");
     let mut piece = json!({"id": id, "index": index, "used": false, "ts": now});
-    super::sami_progress::mark_collected(state, pkg, "totem", id, now)?;
-    if let Some(affix) = super::sami_chaos::totem_affix(current, pkg, &index) {
-        super::sami_progress::mark_collected(state, pkg, "affix", &affix, now)?;
+    super::rogue_3_progress::mark_collected(state, pkg, "totem", id, now)?;
+    if let Some(affix) = super::rogue_3_chaos::totem_affix(current, pkg, &index) {
+        super::rogue_3_progress::mark_collected(state, pkg, "affix", &affix, now)?;
         piece["affix"] = json!(affix);
     }
     pieces.push(piece);
@@ -35,7 +35,7 @@ pub(super) fn recruit_ticket_variant(
     source: &str,
 ) -> String {
     if theme == "rogue_5" {
-        for buff in super::jiyuan_copper::active_buffs(pkg, current) {
+        for buff in super::rogue_5_copper::active_buffs(pkg, current) {
             if buff.key == "change_reward" && buff.text("from").as_deref() == Some(ticket_id)
                 && buff.text("mask").is_none_or(|mask| mask.split(',').any(|part| part.trim() == source))
             {
@@ -76,9 +76,9 @@ pub(super) fn append_recruit_ticket_rewards(
     }
     let current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
     let mut pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
-    if theme == super::sarkaz_mechanics::THEME {
-        let current = super::sarkaz_mechanics::current(state)?;
-        super::sarkaz_challenge::filter_tickets(&current, &mut pool);
+    if theme == super::rogue_4_mechanics::THEME {
+        let current = super::rogue_4_mechanics::current(state)?;
+        super::rogue_4_challenge::filter_tickets(&current, &mut pool);
     }
     if pool.is_empty() {
         return Ok(());
@@ -120,7 +120,7 @@ pub(super) fn append_recruit_ticket_rewards(
         .and_then(|group| group.get_mut("items"))
         .and_then(Value::as_array_mut)
     {
-        let preferred = match super::caerula_modes::investigation(&current) {
+        let preferred = match super::rogue_2_modes::investigation(&current) {
             Some(11) => Some("rogue_2_recruit_ticket_special"),
             Some(12) => Some("rogue_2_recruit_ticket_support"),
             _ => None,
@@ -273,8 +273,8 @@ impl<'a> RunRewards<'a> {
 fn record_capacity(state: &mut PlayerState, theme: &str, player: &Value) -> RuleResult {
     let property = &player["property"];
     match theme {
-        "rogue_2" => super::caerula_archive::record_capacity(state, property),
-        "rogue_6" => super::blackstream_relic_archive::record_max(
+        "rogue_2" => super::rogue_2_archive::record_capacity(state, property),
+        "rogue_6" => super::rogue_6_relic_archive::record_max(
             state, "maxCapacity", property["capacity"].i64_or_zero(),
         ),
         _ => Ok(()),
@@ -293,27 +293,27 @@ fn grant_reward_item(
     let RunRewards { pkg, theme, detail, now } = grant;
     let mut pushes = Vec::new();
     let count = if theme == "rogue_5" {
-        super::jiyuan_copper::gain_count(pkg, current, id, count)
+        super::rogue_5_copper::gain_count(pkg, current, id, count)
     } else {
         count
     };
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {
-        super::caerula_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
-        super::caerula_modes::progress(pkg, current, player, "ITEM_COST", &kind, count.saturating_neg());
+        super::rogue_2_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
+        super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", &kind, count.saturating_neg());
     }
-    let phantom_exploring = theme == "rogue_1" && player["state"] != "INIT";
+    let rogue_1_exploring = theme == "rogue_1" && player["state"] != "INIT";
     match kind.as_str() {
         "GOLD" => {
             if theme == "rogue_3" {
-                super::sami_modes::grant_gold(state, player, count);
+                super::rogue_3_modes::grant_gold(state, player, count);
             } else {
                 add_property_i64(player, "gold", count);
             }
-            if phantom_exploring && count > 0 {
+            if rogue_1_exploring && count > 0 {
                 run_counter_add(state, &["goldGained"], count);
             }
-            if theme == super::sarkaz_mechanics::THEME && count > 0 {
+            if theme == super::rogue_4_mechanics::THEME && count > 0 {
                 run_counter_add(state, &["sarkaz", "goldGained"], count);
             }
             if theme == "rogue_2" && count > 0
@@ -321,7 +321,7 @@ fn grant_reward_item(
             {
                 run_counter_add(state, &["goldEarned"], count);
             }
-            if (matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") || phantom_exploring) && count < 0 {
+            if (matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") || rogue_1_exploring) && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
             }
             if theme == "rogue_5" && count > 0 {
@@ -336,7 +336,7 @@ fn grant_reward_item(
             }
             if theme == "rogue_2" && count < 0 {
                 let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
-                super::caerula_archive::lose_hp(state, before.saturating_sub(after));
+                super::rogue_2_archive::lose_hp(state, before.saturating_sub(after));
             }
         }
         "HPMAX" => {
@@ -346,14 +346,14 @@ fn grant_reward_item(
                 player["property"]["hp"]["max"] = json!(maximum.saturating_add(count).max(1));
                 clamp_hp_current(player);
                 let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
-                super::caerula_archive::lose_hp(state, before.saturating_sub(after));
+                super::rogue_2_archive::lose_hp(state, before.saturating_sub(after));
             } else {
                 add_hp(player, "current", count);
                 add_hp(player, "max", count);
             }
         }
         "POPULATION" => {
-            if (matches!(theme, "rogue_2" | "rogue_6") || phantom_exploring) && count > 0 {
+            if (matches!(theme, "rogue_2" | "rogue_6") || rogue_1_exploring) && count > 0 {
                 run_counter_add(state, &["hopeGained"], count);
             }
             let key = if count >= 0 { "max" } else { "cost" };
@@ -379,8 +379,8 @@ fn grant_reward_item(
                 let exp = property["exp"].i64_or_zero();
                 let (level, exp) = super::battle::advance_levels(&rows, before, limit, exp, |row| {
                     if row.population_up != 0 {
-                        super::caerula_modes::progress(pkg, current, player, "ITEM_GET", "POPULATION", row.population_up);
-                        if matches!(theme, "rogue_2" | "rogue_6") || phantom_exploring {
+                        super::rogue_2_modes::progress(pkg, current, player, "ITEM_GET", "POPULATION", row.population_up);
+                        if matches!(theme, "rogue_2" | "rogue_6") || rogue_1_exploring {
                             run_counter_add(state, &["hopeGained"], row.population_up);
                         }
                     }
@@ -393,10 +393,10 @@ fn grant_reward_item(
                 property["exp"] = json!(exp);
                 player["property"] = property;
                 if theme == "rogue_5" {
-                    super::jiyuan_combat::level_rewards(state, pkg, current, player, before, now)?;
+                    super::rogue_5_combat::level_rewards(state, pkg, current, player, before, now)?;
                 }
                 if theme == "rogue_6" {
-                    super::blackstream_relics::triggers::level_rewards(pkg, current, player, before);
+                    super::rogue_6_relics::triggers::level_rewards(pkg, current, player, before);
                 }
                 record_capacity(state, theme, player)?;
             }
@@ -413,24 +413,24 @@ fn grant_reward_item(
             }
             if theme == "rogue_6" {
                 if count > 0 {
-                    pushes.extend(super::blackstream_relics::gain(
+                    pushes.extend(super::rogue_6_relics::gain(
                         state, pkg, detail, current, player, id, now,
                     )?);
                 }
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
-                if theme == super::sarkaz_mechanics::THEME && count > 0 {
-                    pushes.extend(super::sarkaz_relics::on_gain(
+                if theme == super::rogue_4_mechanics::THEME && count > 0 {
+                    pushes.extend(super::rogue_4_relics::on_gain(
                         state, pkg, detail, current, player, id, now,
                     )?);
                 }
                 if theme == "rogue_5" && count > 0 && relic_buffs(pkg, theme, id)
                     .is_some_and(|buffs| buffs.iter().any(|buff| buff.key == "wrath_pacify"))
                 {
-                    super::jiyuan_copper::pacify(state, pkg, current)?;
+                    super::rogue_5_copper::pacify(state, pkg, current)?;
                 }
                 if theme == "rogue_5" && count > 0 {
-                    if id == super::jiyuan_mechanics::SHUTTLE {
+                    if id == super::rogue_5_mechanics::SHUTTLE {
                         super::portal::reveal_current_shops(state, pkg, current, player, now)?;
                     }
                     for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
@@ -442,9 +442,9 @@ fn grant_reward_item(
                             pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
                         }
                     }
-                    super::jiyuan_mechanics::on_story_relic(current, player, id);
+                    super::rogue_5_mechanics::on_story_relic(current, player, id);
                     for (resource, extra, multiplier) in
-                        super::jiyuan_mechanics::random_item_multipliers(pkg, detail, current, player, id, now)
+                        super::rogue_5_mechanics::random_item_multipliers(pkg, detail, current, player, id, now)
                     {
                         pushes.extend(grant.give(state, player, current, &resource, extra)?);
                         pushes.push(super::push::message(
@@ -453,7 +453,7 @@ fn grant_reward_item(
                     }
                 }
                 if theme == "rogue_1" && count > 0 {
-                    if phantom_exploring {
+                    if rogue_1_exploring {
                         run_counter_add(state, &["gainedRelics"], 1);
                     }
                     for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
@@ -485,7 +485,7 @@ fn grant_reward_item(
                             "immediate_virtue" => dice::grant_immediate_virtues(
                                 detail, current, now, id, amount.max(0) as usize,
                             ),
-                            "upgrade_dice" => super::caerula_combat::upgrade_dice(pkg, current),
+                            "upgrade_dice" => super::rogue_2_combat::upgrade_dice(pkg, current),
                             "count_a_to_b" if buff.text("id_a").as_deref() == Some("rogue_2_hp")
                                 && buff.text("id_b").as_deref() == Some("rogue_2_shield") =>
                             {
@@ -497,7 +497,7 @@ fn grant_reward_item(
                             _ => {}
                         }
                     }
-                    pushes.extend(super::caerula_story::relic_ending_preview(current, player, id));
+                    pushes.extend(super::rogue_2_story::relic_ending_preview(current, player, id));
                 }
                 if theme == "rogue_3" && count > 0 {
                     for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
@@ -522,7 +522,7 @@ fn grant_reward_item(
                     }
                 }
             }
-            if count > 0 && theme != super::sarkaz_mechanics::THEME {
+            if count > 0 && theme != super::rogue_4_mechanics::THEME {
                 let mut troop = current
                     .get("troop")
                     .cloned()
@@ -567,7 +567,7 @@ fn grant_reward_item(
                 let have = current["inventory"]["consumable"][&key_id].i64_or_zero();
                 if key_cnt > 0 && have >= key_cnt {
                     current["inventory"]["consumable"][&key_id] = json!(have - key_cnt);
-                    super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", key_cnt);
+                    super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", key_cnt);
                     if theme == "rogue_2" && roguelike_item_type(pkg, detail, relic_id).as_deref() == Some("RELIC") {
                         pushes.extend(grant.give(state, player, current, &relic_id, 1)?);
                     } else {
@@ -577,7 +577,7 @@ fn grant_reward_item(
             }
         }
         "CUSTOM_TICKET" if theme == "rogue_2" && id == "rogue_2_custom_ticket_purify" => {
-            if count > 0 && !super::caerula_combat::purify_candidates(current).is_empty() {
+            if count > 0 && !super::rogue_2_combat::purify_candidates(current).is_empty() {
                 gain_recruit_ticket(state, pkg, player, current, id, now)?;
             }
         }
@@ -590,33 +590,33 @@ fn grant_reward_item(
         }
         "VISION" if theme == "rogue_3" => {
             current["player"] = player.clone();
-            super::sami_chaos::change_vision(current, pkg, count);
-            super::sami_modes::record_vision(state, current)?;
+            super::rogue_3_chaos::change_vision(current, pkg, count);
+            super::rogue_3_modes::record_vision(state, current)?;
             *player = current["player"].clone();
         }
         "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" if theme == "rogue_3" => {
             let before = current["module"]["chaos"]["value"].i64_or_zero();
             match kind.as_str() {
-                "CHAOS" => super::sami_chaos::change(current, pkg, count),
-                "CHAOS_PURIFY" => super::sami_chaos::change(current, pkg, count.saturating_neg()),
-                _ => super::sami_chaos::change_level(current, pkg, count),
+                "CHAOS" => super::rogue_3_chaos::change(current, pkg, count),
+                "CHAOS_PURIFY" => super::rogue_3_chaos::change(current, pkg, count.saturating_neg()),
+                _ => super::rogue_3_chaos::change_level(current, pkg, count),
             }
-            super::sami_chaos::growth_reward(state, pkg, current, player, before);
-            super::sami_chaos::record_changes(state, pkg, current, now)?;
+            super::rogue_3_chaos::growth_reward(state, pkg, current, player, before);
+            super::rogue_3_chaos::record_changes(state, pkg, current, now)?;
         }
         "TOTEM" if theme == "rogue_3" => {
             for _ in 0..count.max(0) {
-                gain_sami_totem(state, pkg, current, id, now)?;
+                gain_rogue_3_totem(state, pkg, current, id, now)?;
             }
         }
-        "FRAGMENT" if theme == super::sarkaz_mechanics::THEME => {
+        "FRAGMENT" if theme == super::rogue_4_mechanics::THEME => {
             for _ in 0..count.max(0) {
-                super::sarkaz_mechanics::add_fragment(state, pkg, current, id, now)?;
+                super::rogue_4_mechanics::add_fragment(state, pkg, current, id, now)?;
             }
         }
         "ACTIVE_TOOL" if theme == "rogue_1" && count > 0 => {
             add_active_tool(current, id, now);
-            super::phantom_battle::record_collection(state, "activeTool", "activeToolsList", id)?;
+            super::rogue_1_battle::record_collection(state, "activeTool", "activeToolsList", id)?;
             run_counter_add(state, &["activeTools"], 1);
         }
         "ACTIVE_TOOL" if matches!(theme, "rogue_3" | "rogue_4" | "rogue_5") && count > 0 => {
@@ -638,24 +638,24 @@ fn grant_reward_item(
                 }
             }
         }
-        "MAX_WEIGHT" if theme == super::sarkaz_mechanics::THEME => {
-            super::sarkaz_mechanics::limit_bonus(current, count);
+        "MAX_WEIGHT" if theme == super::rogue_4_mechanics::THEME => {
+            super::rogue_4_mechanics::limit_bonus(current, count);
         }
-        "ABSTRACT_DISASTER" if theme == super::sarkaz_mechanics::THEME => {
-            pushes.extend(super::sarkaz_era::clear(state, pkg, current)?);
+        "ABSTRACT_DISASTER" if theme == super::rogue_4_mechanics::THEME => {
+            pushes.extend(super::rogue_4_era::clear(state, pkg, current)?);
         }
         "ACTIVE_TOOL" if theme == "rogue_2" && count > 0 => {
             add_active_tool(current, id, now);
-            super::caerula_progress::note_collectible(state, id)?;
+            super::rogue_2_progress::note_collectible(state, id)?;
         }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_active_tool(current, id, now);
-            super::blackstream_relic_archive::mark_attained(state, pkg, current, id, now)?;
+            super::rogue_6_relic_archive::mark_attained(state, pkg, current, id, now)?;
             count_exploration_item(state, theme, 1);
             run_counter_add(state, &["activeTools"], 1);
         }
         "EXPLORE_TOOL" if theme == "rogue_3" && count > 0 => {
-            super::sami_modes::gain_tool(state, current, id, count, now)?;
+            super::rogue_3_modes::gain_tool(state, current, id, count, now)?;
         }
         "EXPLORE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_explore_tool(current, id, count, now);
@@ -663,11 +663,11 @@ fn grant_reward_item(
         }
         "COPPER" if theme == "rogue_5" && count > 0 => {
             for _ in 0..count {
-                super::jiyuan_copper::offer_coin(state, pkg, current, player, id, now)?;
+                super::rogue_5_copper::offer_coin(state, pkg, current, player, id, now)?;
             }
         }
         "WRATH" if theme == "rogue_5" && count > 0 => {
-            super::jiyuan_copper::gain_wrath(state, pkg, current, id)?;
+            super::rogue_5_copper::gain_wrath(state, pkg, current, id)?;
         }
         "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
         | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT" | "EXPLORE_TOOL"
@@ -685,9 +685,9 @@ fn grant_reward_item(
                 dice.insert("count".into(), json!((cur + count).max(0)));
             }
         }
-        "SAN_POINT" if theme == "rogue_2" => super::caerula_combat::add_light(current, count),
+        "SAN_POINT" if theme == "rogue_2" => super::rogue_2_combat::add_light(current, count),
         "PILL" | "BIGPILL" if theme == "rogue_2" && count > 0 => {
-            super::caerula_combat::evolve(current, kind == "BIGPILL", now);
+            super::rogue_2_combat::evolve(current, kind == "BIGPILL", now);
         }
         "CAPSULE" => {
             if !id.is_empty() {
@@ -695,7 +695,7 @@ fn grant_reward_item(
                     let mut capsule = json!({ "id": id, "ts": now, "active": false });
                     if theme == "rogue_1" && count > 0 {
                         let id = actual.unwrap_or(id);
-                        let number = super::phantom_battle::record_collection(state, "capsule", "capsules", id)?;
+                        let number = super::rogue_1_battle::record_collection(state, "capsule", "capsules", id)?;
                         capsule["id"] = json!(id);
                         capsule["ei"] = json!(number);
                     }
@@ -715,11 +715,11 @@ fn grant_reward_item(
         "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}
         _ => consumable_add(current, id, count),
     }
-    if phantom_exploring {
-        super::phantom_opening::refresh_mission(state, pkg, player);
+    if rogue_1_exploring {
+        super::rogue_1_opening::refresh_mission(state, pkg, player);
     }
     if theme == "rogue_2" && matches!(kind.as_str(), "RELIC" | "CAPSULE") {
-        super::caerula_progress::note_symbols(state, current)?;
+        super::rogue_2_progress::note_symbols(state, current)?;
     }
     Ok(pushes)
 }
@@ -781,7 +781,7 @@ pub fn choose_battle_reward(
         item["_actual_id"] = actual;
         crate::ext::ext_remove(state, &path)?;
     }
-    let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
+    let mission_before = (theme == "rogue_2").then(|| super::rogue_2_commission::resource(&player, &current)).flatten();
     let treasure = theme == "rogue_2" && item["id"].as_str() == Some("rogue_2_treasure");
     if treasure {
         let resources = match sub {
@@ -807,7 +807,7 @@ pub fn choose_battle_reward(
         RunRewards::new(pkg, &theme, &detail, now).item(state, &mut player, &mut current, &item)?
     };
     if theme == "rogue_1" {
-        super::phantom_endings::update_route(&current, &mut player);
+        super::rogue_1_endings::update_route(&current, &mut player);
     }
     if treasure && sub == 1 {
         let left = current
@@ -824,8 +824,8 @@ pub fn choose_battle_reward(
             {
                 dice.insert("count".into(), json!(left - 1));
             }
-            super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
-            super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
+            super::rogue_2_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
+            super::rogue_2_combat::on_spend_dice(pkg, &mut current, 1);
             let seq = next_event_index(state)?;
             let content = dice_event_content(
                 pkg,
@@ -860,7 +860,7 @@ pub fn choose_battle_reward(
         }
     }
     if theme == "rogue_2" {
-        super::caerula_commission::resources(&mut player, &current, mission_before);
+        super::rogue_2_commission::resources(&mut player, &current, mission_before);
     }
     current["player"] = player;
     // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
@@ -924,7 +924,7 @@ fn finish_battle_reward_inner(
 
     if theme == "rogue_6" {
         map_changed |=
-            super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
+            super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     current["player"] = player.clone();
     state.save_part("player", player)?;
@@ -935,13 +935,13 @@ fn finish_battle_reward_inner(
             state.save_part("module", &current["module"])?;
         }
     }
-    if matches!(theme.as_str(), "rogue_5" | super::sarkaz_mechanics::THEME) {
+    if matches!(theme.as_str(), "rogue_5" | super::rogue_4_mechanics::THEME) {
         for (section, before) in [("module", module_before), ("inventory", inventory_before)] {
             if current.get(section) != before.as_ref() {
                 state.save_part(section, &current[section])?;
             }
         }
-        if theme == super::sarkaz_mechanics::THEME && current.get("troop") != troop_before.as_ref() {
+        if theme == super::rogue_4_mechanics::THEME && current.get("troop") != troop_before.as_ref() {
             state.save_part("troop", &current["troop"])?;
         }
     }

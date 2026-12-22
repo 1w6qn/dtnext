@@ -13,52 +13,52 @@ mod push;
 pub mod settle;
 pub use push::{PushSnapshot, newly_unlocked_challenge};
 
-pub(crate) mod blackstream;
-use blackstream::{
-    bands as blackstream_bands,
-    battle as blackstream_battle,
-    difficulty as blackstream_difficulty,
-    effects as blackstream_effects,
-    expedition as blackstream_expedition,
-    mechanics as blackstream_mechanics,
-    opening as blackstream_opening,
-    progress as blackstream_progress,
-    relic_archive as blackstream_relic_archive,
-    relic_exchange as blackstream_relic_exchange,
-    relics as blackstream_relics,
+pub(crate) mod rogue_1;
+use rogue_1::{battle as rogue_1_battle, endings as rogue_1_endings, opening as rogue_1_opening};
+pub(crate) mod rogue_2;
+use rogue_2::{
+    archive as rogue_2_archive,
+    combat as rogue_2_combat,
+    commission as rogue_2_commission,
+    difficulty as rogue_2_difficulty,
+    events as rogue_2_events,
+    modes as rogue_2_modes,
+    progress as rogue_2_progress,
+    story as rogue_2_story,
+};
+pub(crate) mod rogue_3;
+use rogue_3::{chaos as rogue_3_chaos, exchange as rogue_3_exchange, modes as rogue_3_modes, progress as rogue_3_progress, story as rogue_3_story, totem as rogue_3_totem};
+pub(crate) mod rogue_4;
+use rogue_4::{
+    challenge as rogue_4_challenge,
+    era as rogue_4_era,
+    mechanics as rogue_4_mechanics,
+    progress as rogue_4_progress,
+    refresh as rogue_4_refresh,
+    relics as rogue_4_relics,
+    rescue as rogue_4_rescue,
+    story as rogue_4_story,
+    upgrade as rogue_4_upgrade,
+    weights as rogue_4_weights,
+    wish as rogue_4_wish,
+};
+pub(crate) mod rogue_5;
+use rogue_5::{combat as rogue_5_combat, copper as rogue_5_copper, mechanics as rogue_5_mechanics, progress as rogue_5_progress};
+pub(crate) mod rogue_6;
+use rogue_6::{
+    bands as rogue_6_bands,
+    battle as rogue_6_battle,
+    difficulty as rogue_6_difficulty,
+    effects as rogue_6_effects,
+    expedition as rogue_6_expedition,
+    mechanics as rogue_6_mechanics,
+    opening as rogue_6_opening,
+    progress as rogue_6_progress,
+    relic_archive as rogue_6_relic_archive,
+    relic_exchange as rogue_6_relic_exchange,
+    relics as rogue_6_relics,
     scrap,
-    story as blackstream_story,
-};
-pub(crate) mod caerula;
-use caerula::{
-    archive as caerula_archive,
-    combat as caerula_combat,
-    commission as caerula_commission,
-    difficulty as caerula_difficulty,
-    events as caerula_events,
-    modes as caerula_modes,
-    progress as caerula_progress,
-    story as caerula_story,
-};
-pub(crate) mod jiyuan;
-use jiyuan::{combat as jiyuan_combat, copper as jiyuan_copper, mechanics as jiyuan_mechanics, progress as jiyuan_progress};
-pub(crate) mod phantom;
-use phantom::{battle as phantom_battle, endings as phantom_endings, opening as phantom_opening};
-pub(crate) mod sami;
-use sami::{chaos as sami_chaos, exchange as sami_exchange, modes as sami_modes, progress as sami_progress, story as sami_story, totem as sami_totem};
-pub(crate) mod sarkaz;
-use sarkaz::{
-    challenge as sarkaz_challenge,
-    era as sarkaz_era,
-    mechanics as sarkaz_mechanics,
-    progress as sarkaz_progress,
-    refresh as sarkaz_refresh,
-    relics as sarkaz_relics,
-    rescue as sarkaz_rescue,
-    story as sarkaz_story,
-    upgrade as sarkaz_upgrade,
-    weights as sarkaz_weights,
-    wish as sarkaz_wish,
+    story as rogue_6_story,
 };
 
 mod content;
@@ -148,10 +148,10 @@ pub use battle_pass::sample_cap;
 pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 pub(crate) mod collection;
-pub use blackstream_expedition::{confirm_expedition_return, expedition_choice};
+pub use rogue_6_expedition::{confirm_expedition_return, expedition_choice};
 mod choice;
 pub use choice::repair_empty_stashed_ticket_choices;
-pub use caerula_commission::{node_mission, NodeMissionAction};
+pub use rogue_2_commission::{node_mission, NodeMissionAction};
 pub(crate) mod common;
 pub(crate) mod development;
 mod dice;
@@ -161,7 +161,7 @@ pub use endbook::repair_ending_progress;
 mod template_access;
 pub use template_access::seed_template_mode_access;
 mod exploration;
-pub use jiyuan_copper::{copper_command, CopperCommand};
+pub use rogue_5_copper::{copper_command, CopperCommand};
 mod mercenary;
 pub(crate) mod monthly;
 pub use monthly::refresh_month_mission;
@@ -173,9 +173,9 @@ mod recruit_effects;
 pub use recruit_effects::enable_hope_pricing;
 
 mod run;
-pub use sami_totem::{use_totem, UseTotemOutcome};
+pub use rogue_3_totem::{use_totem, UseTotemOutcome};
 mod shop;
-pub use shop::repair_rl06_shop_prices;
+pub use shop::repair_rogue_6_shop_prices;
 mod trader;
 pub(crate) mod training;
 mod training_effects;
@@ -219,8 +219,8 @@ use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
-pub use sarkaz::mechanics::{alchemy, alchemy_reward, lose_fragment, set_troop_carry, use_inspiration};
-pub use sarkaz_upgrade::{seed_template_sarkaz_node_upgrades, upgrade_node};
+pub use rogue_4::mechanics::{alchemy, alchemy_reward, lose_fragment, set_troop_carry, use_inspiration};
+pub use rogue_4_upgrade::{seed_template_rogue_4_node_upgrades, upgrade_node};
 pub use scrap::{
     scrap_change_vehicle, scrap_discard, scrap_identify, scrap_sacrifice_choice,
     ScrapIdentifyOutcome,
@@ -255,7 +255,7 @@ fn authored_reopen_cooldown_active(
 /// 黑流奖励算法在建局时固定，同一局沿用相同版本。
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum BlackstreamPoolRevision {
+pub enum Rogue6PoolRevision {
     Legacy,
     RarityV1,
 }
@@ -266,7 +266,7 @@ pub struct CreateGameArgs {
     pub mode_grade: i64,
     pub predefined_id: Option<String>,
     pub activity_id: Option<String>,
-    pub blackstream_pool_revision: BlackstreamPoolRevision,
+    pub rogue_6_pool_revision: Rogue6PoolRevision,
 }
 
 pub enum GiveUpOutcome {
@@ -277,8 +277,8 @@ pub enum GiveUpOutcome {
 
 pub use training_effects::owned_at_start;
 pub use development::{theme_developments, unlock_difficulty_links};
-pub use blackstream::progress::{CheckedBlackstream, sync_cached as sync_blackstream, ending_clears as blackstream_ending_clears};
-pub use sarkaz::progress::{CheckedSarkaz, sync as sync_sarkaz, run_count as sarkaz_run_count, best_normal_grade as sarkaz_best_normal_grade};
-pub use sami::progress::sync as sync_sami;
-pub use jiyuan::progress::sync as sync_jiyuan;
-pub use caerula::progress::{progress as caerula_progress_value, conditionally_unlocked_band as caerula_band_unlocked, best_normal_grade as caerula_best_normal_grade};
+pub use rogue_6::progress::{CheckedRogue6, sync_cached as sync_rogue_6, ending_clears as rogue_6_ending_clears};
+pub use rogue_4::progress::{CheckedRogue4, sync as sync_rogue_4, run_count as rogue_4_run_count, best_normal_grade as rogue_4_best_normal_grade};
+pub use rogue_3::progress::sync as sync_rogue_3;
+pub use rogue_5::progress::sync as sync_rogue_5;
+pub use rogue_2::progress::{progress as rogue_2_progress_value, conditionally_unlocked_band as rogue_2_band_unlocked, best_normal_grade as rogue_2_best_normal_grade};

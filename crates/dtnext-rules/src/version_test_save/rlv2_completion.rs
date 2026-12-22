@@ -53,7 +53,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         }
     }
     rlv2::seed_template_mode_access(&mut draft, &context, now)?;
-    rlv2::seed_template_sarkaz_node_upgrades(&mut draft, &context, now)?;
+    rlv2::seed_template_rogue_4_node_upgrades(&mut draft, &context, now)?;
     *state = draft;
     Ok(())
 }

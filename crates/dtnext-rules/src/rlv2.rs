@@ -22,11 +22,11 @@ static SERVICES: Services = Services {
     medals: |state, pkg, now, run| {
         medal_progress::settle_rlv2_action_medals(state, pkg, now, run.theme, run.mode, run.record)?;
         match run.theme {
-            "rogue_2" => medal_progress::settle_rl02_medals(state, pkg, now),
+            "rogue_2" => medal_progress::settle_rogue_2_medals(state, pkg, now),
             "rogue_4" if matches!(run.mode, "NORMAL" | "MONTH_TEAM") => {
-                medal_progress::settle_rl04_medals(state, pkg, now, run.record)
+                medal_progress::settle_rogue_4_medals(state, pkg, now, run.record)
             }
-            "rogue_6" if run.success => medal_progress::settle_rl06_ending_medals(state, pkg, now),
+            "rogue_6" if run.success => medal_progress::settle_rogue_6_ending_medals(state, pkg, now),
             _ => Ok(()),
         }
     },

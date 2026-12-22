@@ -54,7 +54,7 @@ pub(in crate::rlv2) fn enter_hidden(
             let target_key = key.parse::<i64>().ok().or_bad_request("已存隐藏区域索引无效")?;
             let cursor = super::super::exploration::saved_floor_cursor(current, player, target_key, false)?
                 .or_bad_request("已存隐藏区域无位置，未重建")?;
-            if !matches!(target, "zone_portal_travel_1" | super::super::sarkaz_rescue::TERMINAL_ZONE) {
+            if !matches!(target, "zone_portal_travel_1" | super::super::rogue_4_rescue::TERMINAL_ZONE) {
                 crate::ext::ext_set(state, &["rlv2", "portal", "hidden", key],
                     json!({"returnZone":source_zone,"returnPosition":source_position}))?;
             }
@@ -98,18 +98,18 @@ pub(in crate::rlv2) fn enter_hidden(
         .filter(|(zone_id, _)| *zone_id == target)
         .map(|(_, number)| *number).or_internal("隐藏区域键映射无效")?;
     let layout_index = match target {
-        super::super::sarkaz_rescue::TERMINAL_ZONE => 5,
+        super::super::rogue_4_rescue::TERMINAL_ZONE => 5,
         "zone_portal_end_1" | "zone_portal_end_2" => 4,
         id if id.starts_with("zone_portal_revival_") => 0,
         _ => (seed(now, "rogue_4", &format!("hidden|{choice}")) % 4) as usize,
     };
-    let source_floor = super::super::sarkaz_challenge::hidden_stage_floor(current, source_floor);
+    let source_floor = super::super::rogue_4_challenge::hidden_stage_floor(current, source_floor);
     let rng_seed = seed(
         now,
         "rogue_4",
         &format!("hidden-layout|{target}|{layout_index}"),
     );
-    let generated = crate::rlv2::map::generate_rogue4_hidden_zone(
+    let generated = crate::rlv2::map::generate_rogue_4_hidden_zone(
         detail,
         target,
         target_key,
@@ -123,9 +123,9 @@ pub(in crate::rlv2) fn enter_hidden(
     let mut pushes = Vec::new();
     let key = target_key.to_string();
     if target == "zone_portal_travel_1" {
-        pushes.extend(super::super::sarkaz_story::enter_travel(state, pkg, current, now, target_key)?);
-    } else if target == super::super::sarkaz_rescue::TERMINAL_ZONE {
-        pushes.extend(super::super::sarkaz_era::enter_king(state, pkg, current, now, target_key)?);
+        pushes.extend(super::super::rogue_4_story::enter_travel(state, pkg, current, now, target_key)?);
+    } else if target == super::super::rogue_4_rescue::TERMINAL_ZONE {
+        pushes.extend(super::super::rogue_4_era::enter_king(state, pkg, current, now, target_key)?);
     } else {
         crate::ext::ext_set(
             state,
@@ -142,8 +142,8 @@ pub(in crate::rlv2) fn enter_hidden(
         }
     }
     player["cursor"] = json!({"zone":target_key,"position":null});
-    super::super::sarkaz_relics::hidden_rewards(state, pkg, detail, current, player, now)?;
-    super::super::sarkaz_refresh::refresh_projection(state, pkg, current);
+    super::super::rogue_4_relics::hidden_rewards(state, pkg, detail, current, player, now)?;
+    super::super::rogue_4_refresh::refresh_projection(state, pkg, current);
     relics.retain(|id| !has_relic(current, id));
     if relics.is_empty() {
         return Ok(pushes);
@@ -170,9 +170,9 @@ pub(in crate::rlv2) fn leave(
 ) -> RuleResult<bool> {
     let map_id = some_or!(current["map"]["zones"][zone.to_string()]["id"].as_str(), return Ok(false));
     let theme = current["game"]["theme"].as_str();
-    let caerula_hideout = map_id == "zone_7" && theme == Some("rogue_2");
-    if (!map_id.starts_with("zone_portal_") && !caerula_hideout)
-        || matches!(map_id, "zone_portal_travel_1" | super::super::sarkaz_rescue::TERMINAL_ZONE)
+    let rogue_2_hideout = map_id == "zone_7" && theme == Some("rogue_2");
+    if (!map_id.starts_with("zone_portal_") && !rogue_2_hideout)
+        || matches!(map_id, "zone_portal_travel_1" | super::super::rogue_4_rescue::TERMINAL_ZONE)
     {
         return Ok(false);
     }
@@ -180,17 +180,17 @@ pub(in crate::rlv2) fn leave(
         .or_bad_request("隐藏区域缺少来源位置")?;
     player["cursor"] =
         json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
-    if caerula_hideout {
+    if rogue_2_hideout {
         run_counter_add(state, &["passedZones"], 1);
-    } else if theme == Some(super::super::sarkaz_mechanics::THEME) {
-        let detail = pkg.rogue_detail(super::super::sarkaz_mechanics::THEME).or_internal("萨卡兹内容包缺失")?;
-        super::super::sarkaz_relics::project_layers(pkg, &detail, current, player);
+    } else if theme == Some(super::super::rogue_4_mechanics::THEME) {
+        let detail = pkg.rogue_detail(super::super::rogue_4_mechanics::THEME).or_internal("萨卡兹内容包缺失")?;
+        super::super::rogue_4_relics::project_layers(pkg, &detail, current, player);
     }
     crate::ext::ext_remove(state, &["rlv2", "portal", "hidden", &zone.to_string()])?;
     Ok(true)
 }
 
-pub(in crate::rlv2) fn require_caerula_layout(
+pub(in crate::rlv2) fn require_rogue_2_layout(
     state: &mut PlayerState, pkg: &Package, current: &Value, player: &Value,
 ) -> RuleResult {
     if let Some(row) = current["map"]["zones"].get("7") {
@@ -204,7 +204,7 @@ pub(in crate::rlv2) fn require_caerula_layout(
     Ok(())
 }
 
-pub(in crate::rlv2) fn enter_caerula(
+pub(in crate::rlv2) fn enter_rogue_2(
     state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
@@ -216,11 +216,11 @@ pub(in crate::rlv2) fn enter_caerula(
         .or_bad_request("当前无法进入绀碧摇篮")?;
     let position = player["cursor"]["position"].as_object().or_bad_request("当前来源位置无效")?;
     let origin = json!({"returnZone": source, "returnPosition": position});
-    require_caerula_layout(state, pkg, current, player)?;
+    require_rogue_2_layout(state, pkg, current, player)?;
     let existing = super::super::exploration::saved_floor_cursor(current, player, 7, false)?;
     if existing.is_none() {
-        let map = crate::rlv2::map::generate_rogue2_hidden_zone(detail, seed).or_internal("绀碧摇篮关卡缺失")?;
-        super::super::caerula_progress::note_zone(state, current, 7)?;
+        let map = crate::rlv2::map::generate_rogue_2_hidden_zone(detail, seed).or_internal("绀碧摇篮关卡缺失")?;
+        super::super::rogue_2_progress::note_zone(state, current, 7)?;
         current["map"]["zones"]["7"] = map["zones"]["7"].clone();
     }
     crate::ext::ext_set(state, &["rlv2", "portal", "hidden", "7"], origin)?;

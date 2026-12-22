@@ -434,7 +434,7 @@ fn plan(
             }
             crate::rlv2::repair_recruit_skills(state, package, current);
             crate::rlv2::repair_empty_stashed_ticket_choices(package, current);
-            crate::rlv2::repair_rl06_shop_prices(package, current);
+            crate::rlv2::repair_rogue_6_shop_prices(package, current);
             if let Some(ext) = crate::rlv2::repair_pending_reward_tickets(state, package, current)? {
                 repaired["dnExt"] = ext;
             }

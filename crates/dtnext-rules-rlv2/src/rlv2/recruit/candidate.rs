@@ -164,10 +164,10 @@ pub(super) fn band_recruit_effect(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-) -> crate::rlv2::blackstream_bands::RecruitEffects {
+) -> crate::rlv2::rogue_6_bands::RecruitEffects {
     let used =
-        crate::ext::ext_get_i64(state, crate::rlv2::blackstream_bands::DIRECT_RECRUITS_USED).unwrap_or(0);
-    crate::rlv2::blackstream_bands::recruit_effect(pkg, current, used)
+        crate::ext::ext_get_i64(state, crate::rlv2::rogue_6_bands::DIRECT_RECRUITS_USED).unwrap_or(0);
+    crate::rlv2::rogue_6_bands::recruit_effect(pkg, current, used)
 }
 
 pub(in crate::rlv2) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<Value> {
@@ -232,7 +232,7 @@ pub(super) fn candidate_effects(
     }
     let excluded_once_slots = unavailable_once_relics(state, ticket_index);
     let limited_direct_used =
-        crate::ext::ext_get_i64(state, crate::rlv2::blackstream_bands::DIRECT_RECRUITS_USED)
+        crate::ext::ext_get_i64(state, crate::rlv2::rogue_6_bands::DIRECT_RECRUITS_USED)
             .unwrap_or(0)
             .saturating_add(reserved_limited_direct_tickets(state, ticket_index));
     crate::rlv2::recruit_effects::candidate_effects(
@@ -424,7 +424,7 @@ pub(in crate::rlv2) fn build_recruit_candidate(
 
 pub(super) fn temporary_chance(pkg: &Package, current: &Value, theme: &str) -> f64 {
     // PRTS《集成战略》r448680 未公布基础概率；690cf020 的 pa 暂按倍率处理。
-    let base = if matches!(crate::rlv2::caerula_modes::investigation(current), Some(9..=12)) {
+    let base = if matches!(crate::rlv2::rogue_2_modes::investigation(current), Some(9..=12)) {
         0.30
     } else {
         0.10

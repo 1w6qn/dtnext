@@ -1,6 +1,6 @@
 use crate::rlv2::content::RogueTables;
 use crate::rlv2::{cursor_node, CursorNode, push};
-use crate::rlv2::blackstream_bands as bands;
+use crate::rlv2::rogue_6_bands as bands;
 use crate::rlv2::common::seed;
 use crate::rlv2::event_kind::{
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID,
@@ -8,8 +8,8 @@ use crate::rlv2::event_kind::{
     TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
 };
 use crate::rlv2::scrap;
-use crate::rlv2::map::rogue6::{
-    position as template_position, rogue6_portal_templates, Rogue6Construction,
+use crate::rlv2::map::rogue_6::{
+    position as template_position, rogue_6_portal_templates, Rogue6Construction,
 };
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 use dtnext_rules_core::prelude::*;
@@ -211,7 +211,7 @@ pub(in crate::rlv2) fn require_new_portal_layout(
 }
 
 fn pick_template(family: usize, rng: &mut SeededRng) -> RuleResult<&'static Rogue6Construction> {
-    let candidates = rogue6_portal_templates(family as u8).collect::<Vec<_>>();
+    let candidates = rogue_6_portal_templates(family as u8).collect::<Vec<_>>();
     candidates.get(random_index(rng, candidates.len())).copied().or_internal("黑潭构造模板缺失")
 }
 
@@ -649,7 +649,7 @@ pub(in crate::rlv2) fn enter(
     cursor.insert("position".into(), json!({ "x": start_x, "y": start_y }));
     reveal_walkable_from_cursor(state, &mut current_candidate, &player_candidate["cursor"]);
 
-    crate::rlv2::blackstream_mechanics::discover_domain(state, "buff", &variation)?;
+    crate::rlv2::rogue_6_mechanics::discover_domain(state, "buff", &variation)?;
     crate::ext::ext_set(state, PORTAL_PATH, portal)?;
     *current = current_candidate;
     *player = player_candidate;
@@ -749,7 +749,7 @@ pub(in crate::rlv2) fn leave(
         "zones",
         module_key,
     ])?;
-    crate::rlv2::blackstream_battle::clear_duel_locks(state, &mut current_candidate)?;
+    crate::rlv2::rogue_6_battle::clear_duel_locks(state, &mut current_candidate)?;
     crate::ext::ext_remove(state, PORTAL_PATH)?;
     for branch in ["gridBandits", "scrapShops", "scrapSoldAtShop", "storeroomShops", "domainCompleted"] {
         crate::ext::ext_remove(state, &["rlv2", "run", branch, &zone_key])?;
@@ -1102,7 +1102,7 @@ fn prepare_route(
         .and_then(|vehicle| vehicle.change_kind)
         .or_else(|| node_kind(map_node, grid_node)).or_bad_request("目标网格节点类型无效")?;
     if vehicle.as_ref().is_some_and(|move_| move_.change_kind.is_some())
-        && crate::rlv2::blackstream_mechanics::active_weather(current, zone).is_eye(last)
+        && crate::rlv2::rogue_6_mechanics::active_weather(current, zone).is_eye(last)
     {
         return Err(RuleError::bad_request("不能改写实托邦的理想源节点"));
     }
@@ -1203,7 +1203,7 @@ fn reveal_walkable(
     module: &Value,
     zone: &str,
     origin: &str,
-    weather: &crate::rlv2::blackstream_effects::Weather,
+    weather: &crate::rlv2::rogue_6_effects::Weather,
 ) -> Vec<String> {
     let area = some_or!(map.get_mut("zones").and_then(|zones| zones.get_mut(zone)), return Vec::new());
     let Some(grid) = area["id"]
@@ -1254,7 +1254,7 @@ pub fn reveal_walkable_from_cursor(
     if current["game"]["theme"] != "rogue_6" || !current["map"].is_object() {
         return Vec::new();
     }
-    let weather = crate::rlv2::blackstream_mechanics::active_weather(current, zone);
+    let weather = crate::rlv2::rogue_6_mechanics::active_weather(current, zone);
     let mut map = current["map"].take();
     let revealed = reveal_walkable(
         state,
@@ -1318,7 +1318,7 @@ fn finish_grid_route(
     let module_key = &plan.module_key;
     let zone = plan.zone;
     let ordinary_zone = (1000..=1005).contains(&zone);
-    let mut weather = crate::rlv2::blackstream_mechanics::active_weather(&current, zone);
+    let mut weather = crate::rlv2::rogue_6_mechanics::active_weather(&current, zone);
     let last = plan.destination_id();
     let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
     let radius = dynamics::view_radius(state, pkg, &current,true)?;
@@ -1356,7 +1356,7 @@ fn finish_grid_route(
                 }
             }),
     )?;
-    crate::rlv2::blackstream_relics::triggers::record_visit_kinds(
+    crate::rlv2::rogue_6_relics::triggers::record_visit_kinds(
         state, pkg, plan.route.iter().chain(plan.tunnel_exit.iter())
             .filter(|id| *id != &plan.origin)
             .filter_map(|id| if id == last {
@@ -1543,7 +1543,7 @@ fn finish_grid_route(
             .map(|vehicle| vehicle.inst_id.as_str()),
     )?;
     if ordinary_zone {
-        crate::rlv2::blackstream_mechanics::weather_move(
+        crate::rlv2::rogue_6_mechanics::weather_move(
             pkg,
             &mut current,
             &mut player,
@@ -1557,17 +1557,17 @@ fn finish_grid_route(
     }
     let closed = crate::rlv2::exploration::shop_closed(state, "rogue_6", plan.kind);
     if !closed {
-        pushes.extend(crate::rlv2::blackstream_relics::triggers::shop_visit(
+        pushes.extend(crate::rlv2::rogue_6_relics::triggers::shop_visit(
             state, pkg, &mut current, &mut player, map_key, last, plan.kind, now,
         )?);
     }
-    crate::rlv2::blackstream_relics::triggers::dynamic_layers(state, pkg, &mut current);
+    crate::rlv2::rogue_6_relics::triggers::dynamic_layers(state, pkg, &mut current);
     if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop").filter(|_| !closed) {
         // 商店先建立终点事件，回收报价则以移动后的库存和估价为准。
         let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
-        super::super::shop::sync_rl06_merchant_shelf(pkg, &detail, &current, shop);
-        super::super::shop::sync_rl06_scrap_recycle(shop, &current, &detail);
-        super::super::shop::project_rl06_shelf(&mut current, map_key, last, shop);
+        super::super::shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, shop);
+        super::super::shop::sync_rogue_6_scrap_recycle(shop, &current, &detail);
+        super::super::shop::project_rogue_6_shelf(&mut current, map_key, last, shop);
     }
     changed.extend(
         plan.hidden_before
@@ -1584,7 +1584,7 @@ fn finish_grid_route(
     }
     pushes.push(push::node_arrive(plan.kind));
     pushes.push(push::node_change(changed));
-    crate::rlv2::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
+    crate::rlv2::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     scrap::removal_delta(state, &current)?;
     state.save_part("map", current["map"].take())?;
     state.save_part("module", current["module"].take())?;
@@ -1651,7 +1651,7 @@ fn execute_route(
 
     let mut candidate = state.fork();
     if matches!(terminal, Terminal::Move) {
-        use crate::rlv2::blackstream_relics::surprise;
+        use crate::rlv2::rogue_6_relics::surprise;
         if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
             current["module"]["scrap"]["inventory"][&vehicle.inst_id]["id"].as_str()
                 == Some("rogue_6_scrap_M_07")
@@ -1710,7 +1710,7 @@ fn execute_route(
     };
     let pushes = finish_grid_route(&mut candidate, pkg, &plan, now, temporary)?;
     if let Terminal::Battle { squad, .. } = terminal {
-        crate::rlv2::blackstream_battle::prepare(&mut candidate, pkg, squad)?;
+        crate::rlv2::rogue_6_battle::prepare(&mut candidate, pkg, squad)?;
         super::super::battle::record_battle_squad(&mut candidate, squad)?;
     }
     *state = candidate;
@@ -1735,7 +1735,7 @@ fn reopen_current_merchant(
     now: i64,
     route: &Value,
 ) -> RuleResult<Option<Vec<Value>>> {
-    use super::super::{blackstream_relics::triggers, monthly, shop, training};
+    use super::super::{rogue_6_relics::triggers, monthly, shop, training};
 
     let Some([target]) = route.as_array().map(Vec::as_slice) else {
         return Ok(None);
@@ -1751,7 +1751,7 @@ fn reopen_current_merchant(
     let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(&current) else {
         return Ok(None);
     };
-    let kind = some_or!(map_node["type"].as_i64().filter(|&kind| shop::is_rl06_merchant(kind)), return Ok(None));
+    let kind = some_or!(map_node["type"].as_i64().filter(|&kind| shop::is_rogue_6_merchant(kind)), return Ok(None));
     if target.as_str() != Some(&node) || dynamics::bandits(state, &zone).contains_key(&node) {
         return Ok(None);
     }
@@ -1780,9 +1780,9 @@ fn reopen_current_merchant(
         &mut candidate, pkg, &mut current, &mut player, &zone, &node, kind, now,
     )?);
     triggers::dynamic_layers(&mut candidate, pkg, &mut current);
-    shop::sync_rl06_merchant_shelf(pkg, &detail, &current, &mut shelf);
-    shop::sync_rl06_scrap_recycle(&mut shelf, &current, &detail);
-    shop::project_rl06_shelf(&mut current, &zone, &node, &shelf);
+    shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, &mut shelf);
+    shop::sync_rogue_6_scrap_recycle(&mut shelf, &current, &detail);
+    shop::project_rogue_6_shelf(&mut current, &zone, &node, &shelf);
     let mut pending = player["pending"].as_array().cloned().unwrap_or_default();
     pending.push(json!({
         "index": format!("e_{event}"),
@@ -1836,7 +1836,7 @@ pub fn empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         super::super::run_counter_add(candidate, &["emptySteps"], 1);
         crate::rlv2::training::spent(candidate, &current, "moveAp", 1)?;
         let mut pushes = Vec::new();
-        if crate::rlv2::blackstream_mechanics::after_action(candidate, pkg, now, &mut current, &mut player, &mut pushes)?
+        if crate::rlv2::rogue_6_mechanics::after_action(candidate, pkg, now, &mut current, &mut player, &mut pushes)?
         {
             candidate.save_part("map", current["map"].take())?;
             candidate.save_part("player", player)?;
@@ -1864,7 +1864,7 @@ pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         "WAIT_MOVE"
     });
     let mut pushes = Vec::new();
-    if crate::rlv2::blackstream_mechanics::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
+    if crate::rlv2::rogue_6_mechanics::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
         candidate.save_part("map", current["map"].take())?;
     }

@@ -343,8 +343,8 @@ pub(super) fn battle_runes(
     theme: &str,
     zone: i64,
 ) -> Vec<Value> {
-    if theme == super::caerula_progress::THEME {
-        return super::caerula_difficulty::battle_runes(state, pkg, zone);
+    if theme == super::rogue_2_progress::THEME {
+        return super::rogue_2_difficulty::battle_runes(state, pkg, zone);
     }
     if operator(theme).is_none() {
         return Vec::new();
@@ -367,8 +367,8 @@ pub(super) fn battle_runes(
         }
     }
     if theme == "rogue_5" {
-        runes.extend(super::development::jiyuan_battle_runes(state, pkg));
-        runes.extend(super::jiyuan_mechanics::ending_runes(state, pkg, &current, zone).into_iter().map(RelicBuff::into_rune));
+        runes.extend(super::development::rogue_5_battle_runes(state, pkg));
+        runes.extend(super::rogue_5_mechanics::ending_runes(state, pkg, &current, zone).into_iter().map(RelicBuff::into_rune));
     }
     if theme != "rogue_5" || !super::mercenary::in_troop(&current, RADIAN, false) {
         return runes;

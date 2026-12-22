@@ -5,8 +5,8 @@ use dtnext_rules_core::medal::MedalRefresh;
 use dtnext_state::{ObjectStamp, PartitionStamp};
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
-use crate::rlv2::CheckedBlackstream;
-use crate::rlv2::CheckedSarkaz;
+use crate::rlv2::CheckedRogue6;
+use crate::rlv2::CheckedRogue4;
 use crate::ext::{ext_get, ext_set};
 use crate::medal_progress::{refresh_sync_medals, SyncMedals};
 use crate::mission;
@@ -26,8 +26,8 @@ pub struct SyncRefresh {
 pub struct SyncCache {
     recal: Option<Arc<PeriodCheck<RecalRuneTables>>>,
     tower: Option<Arc<PeriodCheck<Package>>>,
-    blackstream: Option<Arc<CheckedBlackstream>>,
-    sarkaz: Option<Arc<CheckedSarkaz>>,
+    rogue_6: Option<Arc<CheckedRogue6>>,
+    rogue_4: Option<Arc<CheckedRogue4>>,
     medals: SyncMedals,
     missions: Option<Arc<RosterMissions>>,
     checked: Option<Arc<mission::CheckedMissions>>,
@@ -148,10 +148,10 @@ pub fn refresh_sync(
             skipped: true,
         });
     }
-    crate::rlv2::sync_blackstream(state, pkg, now, &mut cache.blackstream)?;
-    crate::rlv2::sync_jiyuan(state, pkg, now)?;
-    crate::rlv2::sync_sarkaz(state, pkg, now, &mut cache.sarkaz)?;
-    crate::rlv2::sync_sami(state, pkg, now)?;
+    crate::rlv2::sync_rogue_6(state, pkg, now, &mut cache.rogue_6)?;
+    crate::rlv2::sync_rogue_5(state, pkg, now)?;
+    crate::rlv2::sync_rogue_4(state, pkg, now, &mut cache.rogue_4)?;
+    crate::rlv2::sync_rogue_3(state, pkg, now)?;
     cache.refresh_missions(state, pkg, now)?;
     let medals = refresh_sync_medals(state, pkg, now, &mut cache.medals)?;
     // 必须取刷新后的版本号。写入门控自身还会使版本加一。

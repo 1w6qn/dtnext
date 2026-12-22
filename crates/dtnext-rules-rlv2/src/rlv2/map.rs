@@ -10,14 +10,14 @@ use super::pools::{PoolKind, RunPoolConfig};
 mod listed;
 mod bosses;
 pub(super) use bosses::linked_ending;
-mod castle;
+mod rogue_1;
 mod config;
-mod rogue5;
-mod investigation;
-pub(super) use investigation::generate_investigation;
-pub(super) use rogue5::battle_pool as jiyuan_battle_pool;
-pub mod rogue6;
-pub(crate) use castle::{generate_castle_zone, mask_castle_zone, refresh_castle_fog};
+mod rogue_5;
+mod rogue_3_investigation;
+pub(super) use rogue_3_investigation::generate_investigation;
+pub(super) use rogue_5::battle_pool as rogue_5_battle_pool;
+pub mod rogue_6;
+pub(crate) use rogue_1::{generate_rogue_1_zone, mask_rogue_1_zone, refresh_rogue_1_fog};
 use config::FloorConfig;
 pub use config::{MapConfig, RunMapConfig};
 
@@ -25,8 +25,8 @@ pub use config::{MapConfig, RunMapConfig};
 /// is opened or mutated, and validation never opts an original-package run in.
 pub(crate) fn validate_catalog() -> RuleResult {
     listed::validate()?;
-    investigation::validate_catalog()?;
-    rogue6::validate_catalog()
+    rogue_3_investigation::validate_catalog()?;
+    rogue_6::validate_catalog()
 }
 
 fn missing_layout(theme: &str, floor: i64, kind: &str) -> RuleError {
@@ -52,10 +52,10 @@ pub(super) fn custom_floor_config(
     Ok(config)
 }
 
-pub(crate) use rogue5::Rogue5FloorOptions;
-use rogue6::rogue6_types;
-pub use rogue6::{
-    Rogue6Floor, Rogue6FloorOptions, Rogue6Route, generate_rogue6_floor, rogue6_portal_templates,
+pub(crate) use rogue_5::Rogue5FloorOptions;
+use rogue_6::rogue_6_types;
+pub use rogue_6::{
+    Rogue6Floor, Rogue6FloorOptions, Rogue6Route, generate_rogue_6_floor, rogue_6_portal_templates,
 };
 
 struct Rng {
@@ -115,7 +115,7 @@ pub(crate) fn generate_zone(
     zone: i64,
     seed: u64,
     config: Option<&RunMapConfig>,
-    rogue5_options: Rogue5FloorOptions,
+    rogue_5_options: Rogue5FloorOptions,
 ) -> RuleResult<(Value, Option<Value>)> {
     if zone < 1 {
         return Err(RuleError::bad_request(format!("非法层号：{zone}")));
@@ -134,30 +134,30 @@ pub(crate) fn generate_zone(
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
     let seed = if zone == 1 { seed } else { fnv1a(seed, &format!("map|zone|{theme}|{zone}")) };
     let grid = match (theme, zone) {
-        ("rogue_2", 1) => grid_rogue2(&detail, seed, rules),
-        ("rogue_3", 1) => grid_rogue3(&detail, seed, rules),
-        ("rogue_4", 1) => grid_rogue4(&detail, seed, rules),
-        ("rogue_2", _) => grid_rogue2_zone(&detail, zone, seed, rules, 0),
-        ("rogue_3", _) => grid_rogue3_zone(&detail, zone, seed, rules),
-        ("rogue_4", _) => grid_rogue4_zone_inner(&detail, zone, seed, rules, false).or_bad_request("当前原包无法匹配萨卡兹楼层首领")?,
-        ("rogue_5", _) => return Ok((rogue5::generate(&detail, zone, seed, rules, rogue5_options)?, None)),
+        ("rogue_2", 1) => grid_rogue_2(&detail, seed, rules),
+        ("rogue_3", 1) => grid_rogue_3(&detail, seed, rules),
+        ("rogue_4", 1) => grid_rogue_4(&detail, seed, rules),
+        ("rogue_2", _) => grid_rogue_2_zone(&detail, zone, seed, rules, 0),
+        ("rogue_3", _) => grid_rogue_3_zone(&detail, zone, seed, rules),
+        ("rogue_4", _) => grid_rogue_4_zone_inner(&detail, zone, seed, rules, false).or_bad_request("当前原包无法匹配萨卡兹楼层首领")?,
+        ("rogue_5", _) => return Ok((rogue_5::generate(&detail, zone, seed, rules, rogue_5_options)?, None)),
         _ => return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}"))),
     };
     let truth = (theme == "rogue_3").then(|| grid.truth());
     Ok((grid.into_zone(), truth))
 }
 
-pub(crate) fn generate_rogue2_run_zone(detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>, variations: Vec<String>) -> Value {
+pub(crate) fn generate_rogue_2_run_zone(detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>, variations: Vec<String>) -> Value {
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|zone|rogue_2|{zone}"));
     let bonus_columns = if variations.iter().any(|id| id == "rogue_2_variation_1") { 2 } else { 0 };
-    let mut grid = grid_rogue2_zone(detail, zone, seed, rules, bonus_columns);
+    let mut grid = grid_rogue_2_zone(detail, zone, seed, rules, bonus_columns);
     grid.variation = variations;
     grid.into_zone()
 }
 
-pub(crate) fn generate_rogue2_hidden_zone(detail: &Record<'_>, seed: u64) -> Option<Value> {
+pub(crate) fn generate_rogue_2_hidden_zone(detail: &Record<'_>, seed: u64) -> Option<Value> {
     let mut grid = Grid::new(seed, 7, vec![2, 2, 2, 1]);
     for y in 0..2 {
         grid.set_type(0, y, WISH);
@@ -180,7 +180,7 @@ pub(crate) fn generate_rogue2_hidden_zone(detail: &Record<'_>, seed: u64) -> Opt
     Some(grid.into_zone())
 }
 
-pub(crate) fn generate_rogue3_portal_zone(
+pub(crate) fn generate_rogue_3_portal_zone(
     detail: &Record<'_>,
     zone_id: &str,
     zone_index: i64,
@@ -191,7 +191,7 @@ pub(crate) fn generate_rogue3_portal_zone(
     let mut parts = zone_id.strip_prefix("zone_s_")?.split('_');
     let floor = parts.next()?.parse::<i64>().ok().filter(|floor| (2..=6).contains(floor))?;
     let layout = parts.next()?;
-    let heights = listed::try_rules()?.sami_portal_heights.get(layout)?.clone();
+    let heights = listed::try_rules()?.rogue_3_portal_heights.get(layout)?.clone();
     let mut grid = Grid::new(seed, zone_index, heights);
     let last = grid.columns.len() - 1;
     let mut fixed_rng = Rng::new(seed, &format!("portal|types|{zone_index}"));
@@ -240,14 +240,14 @@ pub(crate) fn generate_rogue3_portal_zone(
             }
         }
         _ => {
-            grid.mask_sami();
+            grid.mask_rogue_3();
             grid.build_edges(false, Vertical::None, &FloorConfig::default());
         }
     }
-    Some(project_sami_portal(grid, zone_id))
+    Some(project_rogue_3_portal(grid, zone_id))
 }
 
-fn project_sami_portal(mut grid: Grid, zone_id: &str) -> (Value, Value) {
+fn project_rogue_3_portal(mut grid: Grid, zone_id: &str) -> (Value, Value) {
     if let Some((layout, suffix)) = zone_id.rsplit_once('_') {
         let variation = if layout.ends_with("_2b") {
             "variation_shop".to_owned()
@@ -261,7 +261,7 @@ fn project_sami_portal(mut grid: Grid, zone_id: &str) -> (Value, Value) {
     let truth = grid.truth();
     (grid.into_zone_with_id(zone_id), truth)
 }
-pub(crate) fn generate_rogue4_hidden_zone(
+pub(crate) fn generate_rogue_4_hidden_zone(
     detail: &Record<'_>,
     zone_id: &str,
     zone_index: i64,
@@ -271,11 +271,11 @@ pub(crate) fn generate_rogue4_hidden_zone(
 ) -> Option<Value> {
     detail.dict_record("Zones", zone_id)?;
     if zone_id == "zone_portal_travel_1" {
-        let mut grid = grid_rogue4_zone_inner(detail, 4, seed, &FloorConfig::default(), true)?;
+        let mut grid = grid_rogue_4_zone_inner(detail, 4, seed, &FloorConfig::default(), true)?;
         grid.zone = zone_index;
         return Some(grid.into_zone_with_id(zone_id));
     }
-    let layout = listed::try_rules()?.sarkaz_hidden.get(layout_index)?;
+    let layout = listed::try_rules()?.rogue_4_hidden.get(layout_index)?;
     let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
     let mut grid = Grid::new(seed, zone_index, heights);
     let mut normal = stage_pool(detail, &format!("ro4_n_{source_floor}_"));
@@ -416,9 +416,9 @@ pub(crate) fn apply_stage_pool_config(
             _ => continue,
         };
         let pool = if theme == "rogue_1" && kind == PoolKind::StageBoss {
-            castle::midgame_boss_pool(detail)
+            rogue_1::midgame_boss_pool(detail)
         } else if theme == "rogue_5" && matches!(zone, 6 | 7) {
-            rogue5::battle_pool(detail, zone, prefix_kind)
+            rogue_5::battle_pool(detail, zone, prefix_kind)
         } else {
             stage_pool(detail, &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)))
         };
@@ -558,7 +558,7 @@ impl Grid {
         self.columns[x][y].stage = Some(stage);
     }
 
-    fn mask_sami(&mut self) {
+    fn mask_rogue_3(&mut self) {
         for (x, column) in self.columns.iter_mut().enumerate() {
             for node in column {
                 node.visibility = Some(if x == 0 { 0 } else { hidden_kind_of(node.kind) });
@@ -694,7 +694,7 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
         .map_or(&[], |group| group[usize::from(zone != 1)].as_slice())
 }
 
-fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+fn grid_rogue_2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|y_size|rogue_2|1|2");
     let x2 = if rng.chance(0.5) { 3 } else { 1 };
     let mut grid = Grid::new(seed, 1, vec![1, 2, x2, 2, 1]);
@@ -733,7 +733,7 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid.set_type(4, 0, BATTLE_SHOP);
     assign_shop_stage(&mut grid, detail, "rogue_2", 1, 4, 0);
     grid.set_zone_end(4, 0);
-    grid.build_edges(false, Vertical::ChanceFrom(0, percent(listed::rules().edge_percent.caerula_vertical)), rules);
+    grid.build_edges(false, Vertical::ChanceFrom(0, percent(listed::rules().edge_percent.rogue_2_vertical)), rules);
     if !grid.variation.is_empty() {
         let mut rng = Rng::new(seed, "map|variation_edge|rogue_2|1");
         let ty = rng.below(grid.columns[1].len());
@@ -746,15 +746,15 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid
 }
 
-fn sami_opening_heights(seed: u64) -> Vec<usize> {
+fn rogue_3_opening_heights(seed: u64) -> Vec<usize> {
     // 抓包 6 份样本只有 2/3/2、2/3/3、2/2/3 三种列高组合（节点数 9 或 10），
     // 从不存在 2/2 的中间列：h1 偏向 3，h1=2 时 h2 强制 3。
     let mut rng = Rng::new(seed, "map|y_size|rogue_3|1|1");
-    let h1 = if rng.chance(percent(listed::rules().sami_opening.first_tall_percent)) { 3 } else { 2 };
+    let h1 = if rng.chance(percent(listed::rules().rogue_3_opening.first_tall_percent)) { 3 } else { 2 };
     let mut rng = Rng::new(seed, "map|y_size|rogue_3|1|2");
     let h2 = if h1 == 2 {
         3
-    } else if rng.chance(percent(listed::rules().sami_opening.second_tall_percent)) {
+    } else if rng.chance(percent(listed::rules().rogue_3_opening.second_tall_percent)) {
         3
     } else {
         2
@@ -762,8 +762,8 @@ fn sami_opening_heights(seed: u64) -> Vec<usize> {
     vec![2, h1, h2, 2]
 }
 
-fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = Grid::new(seed, 1, sami_opening_heights(seed));
+fn grid_rogue_3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+    let mut grid = Grid::new(seed, 1, rogue_3_opening_heights(seed));
     let normal = stage_pool(detail, "ro3_n_1_");
     let n = normal.len();
     if n > 0 {
@@ -793,7 +793,7 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
             list_assign_battle_stage(&mut grid, detail, "rogue_3", 1, seed, x, y);
         }
     }
-    grid.mask_sami();
+    grid.mask_rogue_3();
     grid.set_zone_end(3, 0);
     grid.set_zone_end(3, 1);
     grid
@@ -816,7 +816,7 @@ fn hidden_kind_of(ty: i64) -> i64 {
     if ty & 0b111 != 0 { 2 } else { 1 }
 }
 
-fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+fn grid_rogue_4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|rogue4|first-floor");
     let heights = vec![2, 2 + rng.below(2), 2 + rng.below(2), 1];
     let mut grid = Grid::new(seed, 1, heights.clone());
@@ -841,7 +841,7 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid.set_type(3, 0, BATTLE_SHOP);
     assign_shop_stage(&mut grid, detail, "rogue_4", 1, 3, 0);
     grid.set_zone_end(3, 0);
-    grid.build_edges(false, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.sarkaz_vertical)), rules);
+    grid.build_edges(false, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_4_vertical)), rules);
     grid
 }
 
@@ -971,7 +971,7 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
 }
 
 /// 层尾依据抓包。第六层缺少样本，暂按第七层处理。
-fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
+fn grid_rogue_2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
     if zone == 6 {
         let mut grid = Grid::new(seed, 6, vec![1, 1, 1, 1]);
         for (x, node) in [BATTLE_SHOP, REST, BATTLE_NORMAL, BATTLE_BOSS].into_iter().enumerate() {
@@ -991,12 +991,12 @@ fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     let mut grid = Grid::new(seed, zone, heights);
     fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, rules);
     fill_tail(&mut grid, detail, "rogue_2", zone, tail);
-    grid.build_edges(false, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.caerula_vertical)), rules);
+    grid.build_edges(false, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_2_vertical)), rules);
     grid
 }
 
 /// 官服抓包中第二层末有两处得偿所愿，第四层末另有一处诡意行商。
-fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
+fn grid_rogue_3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let (columns, max_branch, tail) = listed::rules().draw_floor("rogue_3", zone);
     let (columns, max_branch) = (*columns, *max_branch);
     let mut heights = if zone == 6 {
@@ -1021,28 +1021,28 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     }
     fill_tail(&mut grid, detail, "rogue_3", zone, tail);
     grid.build_edges(false, Vertical::From(1), rules);
-    grid.mask_sami();
+    grid.mask_rogue_3();
     grid
 }
 
 type R4Column = Option<Vec<i64>>;
 
-fn rogue4_layout(zone: i64) -> &'static [R4Column] {
+fn rogue_4_layout(zone: i64) -> &'static [R4Column] {
     let d = listed::rules();
     let key = zone.to_string();
-    let key = d.sarkaz_layout_alias.get(&key).unwrap_or(&key);
-    d.sarkaz_layouts.get(key).unwrap_or(&d.sarkaz_layouts["other"])
+    let key = d.rogue_4_layout_alias.get(&key).unwrap_or(&key);
+    d.rogue_4_layouts.get(key).unwrap_or(&d.rogue_4_layouts["other"])
 }
 
-fn rogue4_allowed(zone: i64, ty: i64) -> bool {
-    listed::rules().sarkaz_draw_kinds.contains(&ty) && !matches!((zone, ty), (2, DUEL | PORTAL) | (6 | 7, PORTAL))
+fn rogue_4_allowed(zone: i64, ty: i64) -> bool {
+    listed::rules().rogue_4_draw_kinds.contains(&ty) && !matches!((zone, ty), (2, DUEL | PORTAL) | (6 | 7, PORTAL))
 }
 
-fn grid_rogue4_zone_inner(
+fn grid_rogue_4_zone_inner(
     detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, travel: bool,
 ) -> Option<Grid> {
-    let columns = rogue4_layout(zone);
-    let rows = |column: &R4Column| column.as_ref().map_or(listed::rules().sarkaz_draw_height, Vec::len);
+    let columns = rogue_4_layout(zone);
+    let rows = |column: &R4Column| column.as_ref().map_or(listed::rules().rogue_4_draw_height, Vec::len);
     let heights = columns.iter().map(rows).collect();
     let mut grid = Grid::new(seed, zone, heights);
     let mut normal = stage_pool(detail, &format!("ro4_n_{zone}_")).into_iter().cycle();
@@ -1066,8 +1066,8 @@ fn grid_rogue4_zone_inner(
         Rng::new(seed, "map|rogue4|fourth-floor-battle-column").below(3) + 1
     });
     for (x, column) in columns.iter().enumerate() {
-        let pool: Vec<_> = listed::rules().sarkaz_draw_kinds.iter().copied()
-            .filter(|&ty| rogue4_allowed(zone, ty) && !(travel && ty == PORTAL))
+        let pool: Vec<_> = listed::rules().rogue_4_draw_kinds.iter().copied()
+            .filter(|&ty| rogue_4_allowed(zone, ty) && !(travel && ty == PORTAL))
             .filter(|&ty| battle_column.is_none_or(|battle| {
                 matches!(ty, BATTLE_NORMAL | BATTLE_ELITE) == (x == battle)
             }))
@@ -1101,7 +1101,7 @@ fn grid_rogue4_zone_inner(
             }
         }
     }
-    let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.sarkaz_vertical)) };
+    let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_4_vertical)) };
     grid.build_edges(false, vertical, rules);
     let limit = match zone {
         2 => 3,

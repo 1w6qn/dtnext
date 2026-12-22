@@ -1,4 +1,4 @@
-use crate::player_ops::rlv2::Rlv2SarkazCommand;
+use crate::player_ops::rlv2::Rlv2Rogue4Command;
 use dtnext_rules::rlv2::context as rogue_context;
 use dtnext_rules::rlv2::inspection::{Action, Observation};
 use super::*;
@@ -102,7 +102,7 @@ impl ShardWorker {
             mode_grade,
             predefined_id: predefined_id.map(str::to_string),
             activity_id: activity_id.map(str::to_string),
-            blackstream_pool_revision: dtnext_rules::rlv2::BlackstreamPoolRevision::RarityV1,
+            rogue_6_pool_revision: dtnext_rules::rlv2::Rogue6PoolRevision::RarityV1,
         };
         let reply = self.commit_observed_exploration(
             uid,
@@ -244,42 +244,42 @@ impl ShardWorker {
             })
     }
 
-    pub(super) fn rlv2_sarkaz_request(
+    pub(super) fn rlv2_rogue_4_request(
         &mut self,
         uid: &str,
         now: i64,
-        command: Rlv2SarkazCommand,
+        command: Rlv2Rogue4Command,
     ) -> ShardResult {
         use dtnext_rules::rlv2;
 
-        self.commit_rogue_transition(uid, now, OP_RLV2_SARKAZ,
+        self.commit_rogue_transition(uid, now, OP_RLV2_ROGUE_4,
             || ShardError::unavailable("内容包未加载"), |staged, package| {
                 let state = &mut staged.player;
                 let (result, encode): (_, fn(Option<&[u8]>, &[u8]) -> Vec<u8>) = match command {
-                    Rlv2SarkazCommand::LoseFragment { fragment_index } => (
+                    Rlv2Rogue4Command::LoseFragment { fragment_index } => (
                         rlv2::lose_fragment(state, package, now, &fragment_index),
                         response::rlv2_lose_fragment_body,
                     ),
-                    Rlv2SarkazCommand::UseInspiration { fragment_index } => (
+                    Rlv2Rogue4Command::UseInspiration { fragment_index } => (
                         rlv2::use_inspiration(state, package, now, &fragment_index),
                         response::rlv2_use_inspiration_body,
                     ),
-                    Rlv2SarkazCommand::SetTroopCarry { troop_carry } => (
+                    Rlv2Rogue4Command::SetTroopCarry { troop_carry } => (
                         rlv2::set_troop_carry(state, package, now, &troop_carry),
                         response::rlv2_set_troop_carry_body,
                     ),
-                    Rlv2SarkazCommand::Alchemy {
+                    Rlv2Rogue4Command::Alchemy {
                         leave,
                         fragment_index,
                     } => (
                         rlv2::alchemy(state, &rogue_context(package), now, leave, &fragment_index),
                         response::rlv2_alchemy_body,
                     ),
-                    Rlv2SarkazCommand::AlchemyReward { index } => (
+                    Rlv2Rogue4Command::AlchemyReward { index } => (
                         rlv2::alchemy_reward(state, &rogue_context(package), now, index),
                         response::rlv2_alchemy_reward_body,
                     ),
-                    Rlv2SarkazCommand::UpgradeNode { node_type } => (
+                    Rlv2Rogue4Command::UpgradeNode { node_type } => (
                         rlv2::upgrade_node(state, package, now, &node_type),
                         response::rlv2_upgrade_node_body,
                     ),

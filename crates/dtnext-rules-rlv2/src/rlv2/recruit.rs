@@ -13,7 +13,7 @@ mod effects;
 mod initial;
 mod stash;
 
-use initial::{blackstream_initial_ticket_ready, RL06_RANDOM_TICKET};
+use initial::{rogue_6_initial_ticket_ready, ROGUE_6_RANDOM_TICKET};
 pub(super) use initial::{
     battle_recruit_ticket_pool, initial_tickets_processed, require_initial_tickets,
     profession_ticket, profession_tickets,
@@ -287,7 +287,7 @@ pub fn recruit_char(
     let mut candidate = state.fork();
     let outcome = recruit_char_inner(&mut candidate, pkg, now, ticket_index, option_id)?;
     if outcome.changed {
-        super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
+        super::rogue_3_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
         *state = candidate;
     }
     Ok(outcome)
@@ -319,10 +319,10 @@ fn recruit_char_inner(
     if ticket_state != 1 {
         return Ok(RecruitOutcome::empty());
     }
-    let is_blackstream = current["game"]["theme"].as_str() == Some("rogue_6");
-    if (is_blackstream || current["game"]["theme"].as_str() == Some("rogue_1"))
+    let is_rogue_6 = current["game"]["theme"].as_str() == Some("rogue_6");
+    if (is_rogue_6 || current["game"]["theme"].as_str() == Some("rogue_1"))
         && ticket["from"].as_str() == Some("initial")
-        && !blackstream_initial_ticket_ready(&current, ticket_index)
+        && !rogue_6_initial_ticket_ready(&current, ticket_index)
     {
         return Ok(RecruitOutcome::empty());
     }
@@ -335,7 +335,7 @@ fn recruit_char_inner(
         return Ok(RecruitOutcome::empty());
     };
     let candle_only = current["game"]["theme"].as_str() == Some("rogue_5")
-        && ticket["id"].as_str() == Some(super::jiyuan_mechanics::BORROW_TICKET);
+        && ticket["id"].as_str() == Some(super::rogue_5_mechanics::BORROW_TICKET);
     let cure_only = current["game"]["theme"].as_str() == Some("rogue_2")
         && ticket["id"].as_str() == Some("rogue_2_custom_ticket_purify");
     let custom_only = candle_only || cure_only;
@@ -348,7 +348,7 @@ fn recruit_char_inner(
             return Ok(RecruitOutcome::empty());
         };
         result = operator.clone();
-        if !super::caerula_combat::purify(&mut result) {
+        if !super::rogue_2_combat::purify(&mut result) {
             return Ok(RecruitOutcome::empty());
         }
         result["isCure"] = json!(true);
@@ -361,13 +361,13 @@ fn recruit_char_inner(
             .to_owned();
         let Some(ch) = current["troop"]["chars"]
             .get(&inst)
-            .filter(|ch| ch["charId"] == result["charId"] && !super::jiyuan_mechanics::candled(ch))
+            .filter(|ch| ch["charId"] == result["charId"] && !super::rogue_5_mechanics::candled(ch))
         else {
             return Ok(RecruitOutcome::empty());
         };
         result = ch.clone();
-        super::jiyuan_mechanics::set_candle(&mut result);
-        super::jiyuan_mechanics::borrow_candle(state)?;
+        super::rogue_5_mechanics::set_candle(&mut result);
+        super::rogue_5_mechanics::borrow_candle(state)?;
         run_counter_add(state, &["candledChars"], 1);
         Some(inst)
     } else if upgrade {
@@ -402,7 +402,7 @@ fn recruit_char_inner(
             // 招募成功后才能使用；同队职业共用次数，进阶、助战、临时招募不扣。
             if effects.allows_direct_recruit(pkg, &result) {
                 effects.project_direct_recruit(pkg, &source, &mut result);
-                let key = super::blackstream_bands::DIRECT_RECRUITS_USED;
+                let key = super::rogue_6_bands::DIRECT_RECRUITS_USED;
                 let used = crate::ext::ext_get_i64(state, key).unwrap_or(0);
                 crate::ext::ext_set_i64(state, key, used.saturating_add(1))?;
             }
@@ -419,7 +419,7 @@ fn recruit_char_inner(
     let mut pushes = Vec::new();
     if current["game"]["theme"].as_str() == Some("rogue_6") {
         current["inventory"] = inventory;
-        super::blackstream_relics::bind_recruit(
+        super::rogue_6_relics::bind_recruit(
             pkg,
             &mut current,
             ticket["id"].str_or_empty(),
@@ -470,14 +470,14 @@ fn recruit_char_inner(
     current["inventory"] = inventory;
     let module_before = current["module"].clone();
     if !custom_only && !upgrade {
-        super::caerula_modes::recruit(pkg, &current, &mut player, &result);
+        super::rogue_2_modes::recruit(pkg, &current, &mut player, &result);
     }
     if current["game"]["theme"].as_str() == Some("rogue_2") && !cure_only {
-        super::caerula_commission::recruited(&mut player, upgrade);
+        super::rogue_2_commission::recruited(&mut player, upgrade);
         if upgrade {
             run_counter_add(state, &["caerulaUpgrades"], 1);
         }
-        super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
+        super::rogue_2_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
     if !custom_only {
         super::training_effects::after_recruit(
@@ -491,7 +491,7 @@ fn recruit_char_inner(
         )?;
     }
     if current["game"]["theme"] == "rogue_1" {
-        super::phantom_opening::recruit(
+        super::rogue_1_opening::recruit(
             state, pkg, &mut player, &result, cost,
             upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD" | "THIRD_LOW")),
         );
@@ -510,7 +510,7 @@ fn recruit_char_inner(
     state.save_part("player", player)?;
     state.save_part("inventory", inventory)?;
     state.save_part("troop", troop)?;
-    super::sarkaz_mechanics::refresh_troop(state, pkg)?;
+    super::rogue_4_mechanics::refresh_troop(state, pkg)?;
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !custom_only && !upgrade {
         scrap::on_recruit(state)?;
@@ -553,7 +553,7 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> RuleResult<boo
         }
         if matches!(theme, "rogue_1" | "rogue_6")
             && ticket["from"] == "initial"
-            && !blackstream_initial_ticket_ready(current, id)
+            && !rogue_6_initial_ticket_ready(current, id)
         {
             return Ok(false);
         }

@@ -11,7 +11,7 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
         && (!matches!(current["game"]["theme"].as_str(), Some("rogue_1" | "rogue_6"))
             || ticket["index"]
                 .as_str()
-                .is_some_and(|id| blackstream_initial_ticket_ready(current, id)))
+                .is_some_and(|id| rogue_6_initial_ticket_ready(current, id)))
 }
 
 pub fn get_ticket_assist_list(
@@ -131,7 +131,7 @@ pub fn get_ticket_assist_list(
                 let new_pricing = revision >= 2;
                 let best_profession_only = revision >= 3 && char_id == AMIYA;
                 let base = base_hope(&theme, rarity, false)
-                    + if new_pricing { crate::rlv2::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, source) } else { 0 };
+                    + if new_pricing { crate::rlv2::rogue_4_mechanics::tinman_recruit_hope_delta(&theme, source) } else { 0 };
                 let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
                 let effects = candidate_effects(
                     state,
@@ -269,7 +269,7 @@ pub fn recruit_assist_char(
         assist_char_id,
     )?;
     if outcome.changed {
-        crate::rlv2::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
+        crate::rlv2::rogue_3_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
         *state = candidate;
     }
     Ok(outcome)
@@ -380,7 +380,7 @@ fn recruit_assist_char_inner(
     if current["game"]["theme"].as_str() == Some("rogue_6") {
         current["inventory"] = inventory;
         let upgrade = result["isUpgrade"].as_bool() == Some(true);
-        crate::rlv2::blackstream_relics::bind_recruit(
+        crate::rlv2::rogue_6_relics::bind_recruit(
             pkg,
             &mut current,
             ticket["id"].str_or_empty(),
@@ -427,7 +427,7 @@ fn recruit_assist_char_inner(
     current["troop"] = troop;
     let module_before = current["module"].clone();
     if theme == "rogue_1" {
-        crate::rlv2::phantom_opening::recruit(
+        crate::rlv2::rogue_1_opening::recruit(
             state,
             pkg,
             &mut player,
@@ -439,14 +439,14 @@ fn recruit_assist_char_inner(
         );
     }
     if !upgrade {
-        crate::rlv2::caerula_modes::recruit(pkg, &current, &mut player, &result);
+        crate::rlv2::rogue_2_modes::recruit(pkg, &current, &mut player, &result);
     }
     if theme == "rogue_2" {
-        crate::rlv2::caerula_commission::recruited(&mut player, upgrade);
+        crate::rlv2::rogue_2_commission::recruited(&mut player, upgrade);
         if upgrade {
             run_counter_add(state, &["caerulaUpgrades"], 1);
         }
-        crate::rlv2::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
+        crate::rlv2::rogue_2_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
     crate::rlv2::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
     if current["module"] != module_before {
@@ -457,7 +457,7 @@ fn recruit_assist_char_inner(
     state.save_part("player", player)?;
     state.save_part("inventory", &current["inventory"])?;
     state.save_part("troop", &current["troop"])?;
-    crate::rlv2::sarkaz_mechanics::refresh_troop(state, pkg)?;
+    crate::rlv2::rogue_4_mechanics::refresh_troop(state, pkg)?;
     scrap::on_recruit(state)?;
     crate::rlv2::training::recruit(state, &current, &result, candle)?;
     crate::rlv2::collection::recruit(state, pkg, now, assist_char_id)?;

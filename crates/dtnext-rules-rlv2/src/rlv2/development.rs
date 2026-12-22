@@ -22,7 +22,7 @@ pub(super) fn theme_data<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>
         "rogue_1" => "Rl01",
         "rogue_2" => "Rl02",
         "rogue_3" => "Rl03",
-        super::sarkaz_mechanics::THEME => "Rl04",
+        super::rogue_4_mechanics::THEME => "Rl04",
         "rogue_5" => "Rl05",
         THEME => "Rl06",
         _ => return None,
@@ -39,8 +39,8 @@ pub fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>>
     theme_data(pkg, theme)?.list("Developments")
 }
 
-pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
-    development_runes(|key| theme_display_total(pkg, super::sarkaz_mechanics::THEME, unlocked, key))
+pub(super) fn rogue_4_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
+    development_runes(|key| theme_display_total(pkg, super::rogue_4_mechanics::THEME, unlocked, key))
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -125,14 +125,14 @@ pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mu
     }
 }
 
-pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
+pub(crate) fn rogue_5_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
     theme_display_total(pkg, "rogue_5", unlocked, key)
 }
 
-struct JiyuanSettlement;
-fn jiyuan_settlement(pkg: &Package) -> Arc<RuleResult<JiyuanSettlement>> {
+struct Rogue5Settlement;
+fn rogue_5_settlement(pkg: &Package) -> Arc<RuleResult<Rogue5Settlement>> {
     pkg.cached_projection(|| {
-        let checked = || -> Option<JiyuanSettlement> {
+        let checked = || -> Option<Rogue5Settlement> {
             let growth = theme_data(pkg,"rogue_5")?;
             let tiers = growth.list("DevelopmentsDifficultyNodeInfos").filter(|rows|!rows.is_empty())?;
             let mut seen = std::collections::BTreeSet::new();
@@ -142,37 +142,37 @@ fn jiyuan_settlement(pkg: &Package) -> Arc<RuleResult<JiyuanSettlement>> {
                     return None;
                 }
             }
-            (seen.len() == tiers.len()).then_some(JiyuanSettlement)
+            (seen.len() == tiers.len()).then_some(Rogue5Settlement)
         };
         checked().or_bad_request("当前原包缺少可验证的界园样本增幅")
     })
 }
 
-pub(super) fn require_jiyuan_settlement(pkg: &Package) -> RuleResult {
-    jiyuan_settlement(pkg).as_ref().as_ref().map(|_| ()).map_err(Clone::clone)
+pub(super) fn require_rogue_5_settlement(pkg: &Package) -> RuleResult {
+    rogue_5_settlement(pkg).as_ref().as_ref().map(|_| ()).map_err(Clone::clone)
 }
 
-pub(crate) fn jiyuan_settlement_percent(pkg: &Package, unlocked: Option<&Value>, game: &Value) -> RuleResult<i64> {
-    require_jiyuan_settlement(pkg)?;
-    Ok(100 + jiyuan_value(pkg, unlocked, "display_grow_point")
+pub(crate) fn rogue_5_settlement_percent(pkg: &Package, unlocked: Option<&Value>, game: &Value) -> RuleResult<i64> {
+    require_rogue_5_settlement(pkg)?;
+    Ok(100 + rogue_5_value(pkg, unlocked, "display_grow_point")
         + effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::GrowthPoints,None))
 }
 
-pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, game: &Value, player: &mut Value) {
+pub(super) fn apply_rogue_5_initial(pkg: &Package, unlocked: Option<&Value>, game: &Value, player: &mut Value) {
     let shield = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningShield,None);
     let hope = effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::OpeningHope,None);
     super::add_property_i64(player,"shield",shield);
     super::apply_resource_gain(&mut player["property"], "rogue_5_population", hope);
-    super::add_property_i64(player, "gold", jiyuan_value(pkg, unlocked, "display_gold"));
-    super::add_property_i64(player, "capacity", jiyuan_value(pkg, unlocked, "display_squad_capacity"));
-    let hp = jiyuan_value(pkg, unlocked, "display_hp");
+    super::add_property_i64(player, "gold", rogue_5_value(pkg, unlocked, "display_gold"));
+    super::add_property_i64(player, "capacity", rogue_5_value(pkg, unlocked, "display_squad_capacity"));
+    let hp = rogue_5_value(pkg, unlocked, "display_hp");
     super::add_hp(player, "max", hp);
     super::add_hp(player, "current", hp);
 }
 
-pub(super) fn jiyuan_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
+pub(super) fn rogue_5_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = run_nodes(state, "rogue_5");
-    development_runes(|key| jiyuan_value(pkg, unlocked.as_ref(), key))
+    development_runes(|key| rogue_5_value(pkg, unlocked.as_ref(), key))
 }
 
 pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
@@ -180,16 +180,16 @@ pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value>
     development_runes(|key| theme_display_total(pkg, THEME, unlocked.as_ref(), key))
 }
 
-pub(crate) fn phantom_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64 {
-    100 + phantom_total(pkg, unlocked, "display_grow_point")
+pub(crate) fn rogue_1_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64 {
+    100 + rogue_1_total(pkg, unlocked, "display_grow_point")
 }
 
-fn phantom_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
+fn rogue_1_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
     theme_display_total(pkg, "rogue_1", unlocked, key)
 }
 
-pub(super) fn apply_phantom_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
-    let total = |key| phantom_total(pkg, unlocked, key);
+pub(super) fn apply_rogue_1_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
+    let total = |key| rogue_1_total(pkg, unlocked, key);
     super::add_property_i64(player, "gold", total("display_gold"));
     super::add_property_i64(player, "capacity", total("display_squad_capacity"));
     let hp = total("display_hp");
@@ -197,7 +197,7 @@ pub(super) fn apply_phantom_initial(pkg: &Package, unlocked: Option<&Value>, pla
     super::add_hp(player, "current", hp);
 }
 
-fn phantom_run_unlocked(state: &mut PlayerState) -> Option<Value> {
+fn rogue_1_run_unlocked(state: &mut PlayerState) -> Option<Value> {
     let game = state.run_part("game")?;
     if game["theme"] != "rogue_1" || !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
         return None;
@@ -205,14 +205,14 @@ fn phantom_run_unlocked(state: &mut PlayerState) -> Option<Value> {
     run_nodes(state, "rogue_1")
 }
 
-pub(super) fn phantom_display_total(state: &mut PlayerState, pkg: &Package, key: &str) -> i64 {
-    let unlocked = phantom_run_unlocked(state);
-    phantom_total(pkg, unlocked.as_ref(), key)
+pub(super) fn rogue_1_display_total(state: &mut PlayerState, pkg: &Package, key: &str) -> i64 {
+    let unlocked = rogue_1_run_unlocked(state);
+    rogue_1_total(pkg, unlocked.as_ref(), key)
 }
 
-pub(super) fn phantom_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
-    let unlocked = phantom_run_unlocked(state);
-    let total = |key: &str| phantom_total(pkg, unlocked.as_ref(), key);
+pub(super) fn rogue_1_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
+    let unlocked = rogue_1_run_unlocked(state);
+    let total = |key: &str| rogue_1_total(pkg, unlocked.as_ref(), key);
     let mut runes = development_runes(total);
     let temp = total("display_temp_hp");
     if temp > 0 {
@@ -309,7 +309,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> RuleResult<bool> {
-    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz_mechanics::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::rogue_4_mechanics::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let list = theme_developments(pkg, theme).or_internal("集成战略局外成长内容缺失")?;
@@ -343,11 +343,11 @@ pub fn unlock_buff(
     buff["unlocked"] = unlocked.clone();
     state.set_value(&path, buff)?;
     if theme == "rogue_2" {
-        super::caerula_progress::sync_upgraded_bands(state, pkg, &unlocked)?;
+        super::rogue_2_progress::sync_upgraded_bands(state, pkg, &unlocked)?;
         if let Some(detail) = pkg.rogue_detail(theme) {
             let path = &["rlv2", "outer", theme];
             let mut outer = state.get(path).unwrap_or_default();
-            super::caerula_archive::project(state, pkg, &detail, &mut outer, now);
+            super::rogue_2_archive::project(state, pkg, &detail, &mut outer, now);
             state.set_value(path, outer)?;
         }
     }

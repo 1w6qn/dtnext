@@ -186,7 +186,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
         .as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("variation_6")));
     let eligible = undead
         || (1001..=1004).contains(&zone)
-            && crate::rlv2::blackstream_difficulty::DifficultyEffects::for_run(pkg, current)
+            && crate::rlv2::rogue_6_difficulty::DifficultyEffects::for_run(pkg, current)
                 .resident_camps();
     let radius = view_radius(state, pkg, current,false)?;
     let run_start = current["game"]["start"].as_i64()
