@@ -8,6 +8,12 @@ const BATTLE: &[&str] = &["rlv2", "battle"];
 const THEME: &str = "rogue_6";
 const TRADER: &str = "enemy_2153_shcan";
 
+pub(in crate::rlv2) fn base_award(stage: &str) -> RuleResult<(i64, i64)> {
+    // RoguelikeGameStageData has encounter flags and probabilities for other
+    // systems, but no base commander EXP or ingot award for this stage.
+    Err(RuleError::bad_request(format!("当前原包未列出 {stage} 的指挥经验和源石锭基础奖励")))
+}
+
 pub(in crate::rlv2) fn trader_escaped(report: &Value) -> bool {
     report["battleData"]["stats"]["enemyStats"].array_items()
         .any(|row| {
@@ -18,35 +24,22 @@ pub(in crate::rlv2) fn trader_escaped(report: &Value) -> bool {
         })
 }
 
-pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutcome) {
+pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutcome) -> RuleResult {
     if outcome.give_up || outcome.interrupt {
-        return;
+        return Ok(());
     }
     if outcome.blackstream_trader_escaped {
         let gold = player["property"]["gold"].i64_or_zero().clamp(0, 99);
         add_property_i64(player, "gold", -gold);
-    } else if !outcome.enemy_kills.contains_key(TRADER) {
-        return;
+        if let Some(pending) = player["pending"].as_array_mut() {
+            pending.retain(|event| event["type"] != "BATTLE_SHOP");
+        }
+    } else if outcome.enemy_kills.contains_key(TRADER)
+        && player["pending"].array_items().any(|event| event["type"] == "BATTLE_SHOP")
+    {
+        return Err(RuleError::bad_request("本场没有可核对的保险柜与货位对应关系，保留原有货架和待结算状态"));
     }
-    let Some(pending) = player["pending"].as_array_mut() else { return };
-    pending.retain_mut(|event| {
-        if event["type"] != "BATTLE_SHOP" {
-            return true;
-        }
-        if outcome.blackstream_trader_escaped {
-            return false;
-        }
-        // 战报尚未确认保险柜拾取与货位的对应关系。击倒暂开放首件余货，保留原货位编号。
-        let goods = some_or!(event["content"]["battleShop"]["goods"].as_array_mut(), return false);
-        let mut kept = false;
-        for good in goods {
-            if good["count"].i64_or_zero() > 0 {
-                good["count"] = json!(i64::from(!kept));
-                kept = true;
-            }
-        }
-        kept
-    });
+    Ok(())
 }
 
 pub(in crate::rlv2) fn close_shop(
@@ -182,6 +175,11 @@ fn squad_instances(squad: &Value) -> BTreeSet<String> {
 pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &Value) -> RuleResult {
     let mut snapshot = crate::ext::ext_get(state, BATTLE).or_internal("理想域缺少开战状态")?;
     let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
+    let stage = snapshot["stage"].as_str().or_bad_request("当前黑流战斗缺少关卡标识")?;
+    let zone = snapshot["zone"].i64_or_zero();
+    if super::story::stage_ending(stage, zone, &current).is_none() {
+        base_award(stage)?;
+    }
     if let Some(away) = current["troop"]["expedition"].as_array() {
         let selected = squad_instances(squad);
         RuleError::reject_if(away.iter().filter_map(Value::as_str).any(|id| selected.contains(id)), "先行探索中的干员不能出战")?;
@@ -192,7 +190,6 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     if current["inventory"]["relic"] != before {
         state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
     }
-    let zone = snapshot["zone"].i64_or_zero();
     let node = snapshot["node"].str_or_empty();
     let utopia = portal::utopia_variation(&current, zone);
     let weather = super::super::blackstream_mechanics::active_weather(&current, zone);

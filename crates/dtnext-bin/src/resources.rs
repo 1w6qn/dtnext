@@ -194,9 +194,9 @@ pub fn open_history_source(path: impl AsRef<Path>) -> Result<(Package, Option<Re
         let id = dir.file_name().and_then(|name| name.to_str()).context("无效的历史发行目录")?.to_owned();
         let opened = OpenedRelease::verify_dir(dir, &id)?;
         let package = opened.package.context("所选历史发行没有内容包")?;
-        Ok((with_rule_data(package, None)?, Some(opened.release)))
+        Ok((package, Some(opened.release)))
     } else {
-        Ok((with_rule_data(open_package(path)?, None)?, None))
+        Ok((open_package(path)?, None))
     }
 }
 
@@ -208,22 +208,11 @@ pub fn with_custom_content(package: Package, custom_content_path: Option<&Path>)
     }
 }
 
-pub fn with_rule_data(package: Package, rule_data_dir: Option<&Path>) -> Result<Package> {
-    let package = match rule_data_dir {
-        Some(dir) => package.with_rule_data_dir(dir)?,
-        None => package,
-    };
-    dtnext_rules::construction::validate_first_base_rule(&package)
-        .context("validate startup rule data: building-first-unlock")?;
-    Ok(package)
-}
-
 pub fn load_runtime_package(
     cli: Option<&str>,
     configured: Option<&str>,
     opened: &mut Option<OpenedRelease>,
     custom_content_path: Option<&Path>,
-    rule_data_dir: Option<&Path>,
 ) -> Result<Option<Arc<Package>>> {
     let source = PackageSource::select(cli, configured, opened.as_ref().map(|value| &value.release))?;
     let base = match source {
@@ -233,11 +222,10 @@ pub fn load_runtime_package(
         None => {
             anyhow::ensure!(custom_content_path.is_none(),
                 "自定义内容需要基础内容包，请指定 --package、配置 package 或使用含内容包的资源发布");
-            anyhow::ensure!(rule_data_dir.is_none(), "历史玩法数据需要基础内容包");
             return Ok(None);
         }
     };
-    let package = with_rule_data(with_custom_content(base, custom_content_path)?, rule_data_dir)?;
+    let package = with_custom_content(base, custom_content_path)?;
     let (classes, enums) = package.schema_stats();
     tracing::info!(
         tables = package.table_count(),

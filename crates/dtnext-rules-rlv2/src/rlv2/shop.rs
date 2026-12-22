@@ -677,80 +677,15 @@ fn rl06_relic_available(detail: &Record<'_>, current: &Value, id: &str) -> bool 
         .any(|(_, item)| item["id"].as_str().map(relics::base_id) == Some(base))
 }
 
-fn rl06_relic_base_price(detail: &Record<'_>, id: &str) -> i64 {
-    // PRTS 拟造物质编目列出常规稀有度基础价；两种特殊标价取路标档案馆拓展一期快照。
-    match id {
-        "rogue_6_relic_artifact_1" => 4,
-        super::blackstream_effects::SANDBOX_BETA => 1,
-        _ => match relics::rarity(detail, id) {
-            4 => 16,
-            3 => 12,
-            _ => 8,
-        },
-    }
-}
-
-fn append_rl06_relic_goods(
-    state: &mut PlayerState,
-    current: &Value,
-    detail: &Record<'_>,
-    goods: &mut Vec<Value>,
-    gold: &str,
-    zone: &str,
-    rng: &mut SeededRng,
-    config: Option<&RunPoolConfig>,
-) {
-    let zone = zone.parse::<i64>().unwrap_or(0);
-    let code = if (1000..1005).contains(&zone) {
-        format!("node_battle_shop_merchant_f{}", zone - 999)
-    } else if (3000..3900).contains(&zone) {
-        let origin = crate::ext::ext_get_i64(state, &["rlv2","run","gridPortal","returnZone"]).unwrap_or(0);
-        if (1002..1005).contains(&origin) {
-            format!("node_battle_shop_merchant_f{}-treehole", origin - 999)
-        } else { "node_battle_shop_merchant".into() }
-    } else { "node_battle_shop_merchant".into() };
-    let mut pool = relics::pool(state, detail, current, &code);
-    let rewards = (!investment_suspended("rogue_6", current))
-        .then(|| state.get(&["rlv2", "outer", "rogue_6", "bank", "reward"]))
-        .flatten();
-    let extra = ["bank_reward_3", "bank_reward_5"]
-        .into_iter()
-        .filter(|id| rewards.as_ref().is_some_and(|rows| rows.get(*id).is_some()))
-        .count();
-    for _ in 0..(3 + extra) {
-        let Some(index) = pool_index(rng, &pool, config, PoolKind::ItemRelic) else {
-            if pool.is_empty() {
-                if let Some(id) = relics::exhausted_pool_relic(detail, current) {
-                    append_rl06_relic_good(detail, goods, gold, &id);
-                }
-            }
-            break;
-        };
-        let id = pool.swap_remove(index);
-        append_rl06_relic_good(detail, goods, gold, &id);
-    }
-}
-
-fn append_rl06_relic_good(detail: &Record<'_>, goods: &mut Vec<Value>, gold: &str, id: &str) {
-    let base = rl06_relic_base_price(detail, id);
-    goods.push(json!({
-        "index": goods.len().to_string(), "itemId": id, "count": 1,
-        "priceId": gold, "priceCount": base, "origCost": base, "displayPriceChg": false,
-        "_retainDiscount": 1,
-    }));
-}
-
 fn rl06_loot_good(good: &Value) -> bool {
     good["_retainDiscount"].as_f64() == Some(0.0) && good["priceCount"].as_i64() == Some(0)
 }
 
 fn rl06_gold_quote(pkg: &Package, detail: &Record<'_>, current: &Value, good: &Value) -> Option<(i64, i64)> {
     let id = good["itemId"].as_str()?;
-    let base = if id.starts_with("rogue_6_scrap_") {
-        rl06_scrap_buy_price(id)?
-    } else {
-        good["origCost"].as_i64().filter(|cost| *cost >= 0)?
-    };
+    // A previously materialized quote may be consumed as such; SellPrice
+    // describes the scrap's resale value, never the merchant's asking price.
+    let base = good["origCost"].as_i64().filter(|cost| *cost >= 0)?;
     let price = if rl06_loot_good(good) {
         0 // 商店战清零的货架；开打至领奖结束仍由 pending 门禁保护。
     } else {
@@ -766,21 +701,20 @@ pub(super) fn sync_rl06_merchant_shelf(
     shop: &mut Value,
 ) {
     let gold = shop_gold_id(detail, "rogue_6");
-    let goods = some_or!(shop["goods"].as_array_mut(), return);
-    goods.retain_mut(|good| {
+    let Some(goods) = shop["goods"].as_array_mut() else { return };
+    for good in goods {
         if good["count"].i64_or_zero() <= 0 || good["priceId"].as_str() != Some(&gold) {
-            return true;
+            continue;
         }
-        let Some((base, price)) = rl06_gold_quote(pkg, detail, current, good) else {
-            return !good["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_6_scrap_"));
-        };
-        if !rl06_loot_good(good) {
-            good["origCost"] = json!(base);
-            good["priceCount"] = json!(price);
-            good["displayPriceChg"] = json!(base != price);
+        // 缺基础报价不能更新折扣，也不能擅自删除已有货物。
+        if let Some((base, price)) = rl06_gold_quote(pkg, detail, current, good) {
+            if !rl06_loot_good(good) {
+                good["origCost"] = json!(base);
+                good["priceCount"] = json!(price);
+                good["displayPriceChg"] = json!(base != price);
+            }
         }
-        true
-    });
+    }
 }
 
 pub fn repair_rl06_shop_prices(pkg: &Package, current: &mut Value) {
@@ -810,166 +744,12 @@ pub fn repair_rl06_shop_prices(pkg: &Package, current: &mut Value) {
     replace_shop_content(&mut current["player"]["pending"][position], shop);
 }
 
-/// 补齐黑流树海的主题货架。秘境行商只交易零件；普通行商保留常规商品。
-pub(super) fn configure_rl06_shop(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
-    detail: &Record<'_>,
-    shop: &mut Value,
-    zone: &str,
-    node: &str,
-    node_type: i64,
-    now: i64,
-    event_index: i64,
-    refresh_generation: i64,
-    pool_config: Option<&RunPoolConfig>,
-) -> usize {
-    let theme = "rogue_6";
-    let secret = node_type == RL06_SCRAP_SHOP;
-    if !is_rl06_merchant(node_type) {
-        return 0;
+/// 既有货架可沿用，原包的回收价不能代作新货架的进货表和购买价。
+pub(super) fn require_rl06_merchant_stock(node_type: i64) -> RuleResult {
+    if is_rl06_merchant(node_type) {
+        return Err(RuleError::bad_request("当前原包没有行商进货表和购买标价，不能新建或刷新货架；不会覆盖已有货架"));
     }
-    let data = pkg.rogue_module(theme)
-        .and_then(|module| module.table("Scrap"));
-    let gold_id = shop_gold_id(detail, theme);
-    if secret {
-        shop["goods"] = json!([]);
-        shop["bank"]["open"] = json!(false);
-        shop["bank"]["canPut"] = json!(false);
-        shop["bank"]["canWithdraw"] = json!(false);
-        shop["canBattle"] = json!(false);
-        shop["hasBoss"] = json!(false);
-    }
-    if current["game"]["mode"].as_str() == Some("MONTH_TEAM") {
-        shop["bank"]["open"] = json!(false);
-        shop["bank"]["canPut"] = json!(false);
-        shop["bank"]["canWithdraw"] = json!(false);
-    }
-    if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
-        let mut rng = SeededRng::new(seed(
-            now,
-            theme,
-            &format!("scrapShop|{event_index}|{refresh_generation}"),
-        ));
-        if !secret {
-            let mut relic_rng = SeededRng::new(seed(
-                now,
-                theme,
-                &format!("shopRelics|{event_index}|{refresh_generation}"),
-            ));
-            append_rl06_relic_goods(state, current, detail, goods, &gold_id, zone, &mut relic_rng, pool_config);
-            let effects = super::blackstream_bands::recruit_effect(pkg, current, 0);
-            if let Some(ticket) = ["pool_recruit_2", "pool_shop_upgrade_1"].into_iter()
-                .find_map(|slot| effects.shop_slot_pool(slot))
-                .and_then(|pool| super::blackstream_bands::tactical_shop_ticket(detail, pool))
-            {
-                if let Some(slot) = goods.iter_mut().find(|good| good["itemId"].as_str()
-                    .is_some_and(|item| item.starts_with("rogue_6_recruit_ticket_")))
-                {
-                    slot["itemId"] = json!(ticket);
-                }
-            }
-        }
-        if let Some(data) = &data {
-            append_scrap_goods(goods, data, "GoodsScrapData", 2, &gold_id, &mut rng);
-        }
-        let zone: i64 = zone.parse().unwrap_or(0);
-        let beta = super::blackstream_effects::SANDBOX_BETA;
-        if !secret && (1000..=1002).contains(&zone)
-            && super::blackstream_story::base_routes_unlocked(state, current)
-            && rng_below(&mut rng, 4) != 0
-            && !has_relic(current, beta)
-            && !goods.iter().any(|good| good.field_str("itemId") == Some(beta))
-        {
-            append_rl06_relic_good(detail, goods, &gold_id, beta);
-        }
-        if let Some(data) = &data {
-            if secret {
-                append_scrap_goods(goods, data, "MoveScrapData", 1, &gold_id, &mut rng);
-                append_scrap_goods(goods, data, "PassiveScrapData", 1, &gold_id, &mut rng);
-            } else {
-                let unlocked = super::development::run_unlocked(state);
-                if super::development::difficulty_active(pkg, current, unlocked.as_ref(), super::development::OVIPAROUS) {
-                    append_scrap_goods(goods, data, "GoodsScrapData", 2, &gold_id, &mut rng);
-                }
-            }
-        }
-    }
-    sync_rl06_merchant_shelf(pkg, detail, current, shop);
-    // PRTS r450683：秘境行商自带回收，诡意行商需要生命游戏「额叶」。
-    if refresh_generation == 0 {
-        let enabled = rl06_shop_buff_unlocked(state, "rogue_6_outbuff_10");
-        shop["refreshCnt"] = json!(if enabled { RL06_REFRESH_LIMIT } else { 0 });
-        shop["showRefresh"] = json!(enabled);
-        shop["refreshCost"] = json!(rl06_refresh_base(pkg, current));
-    }
-    if rl06_can_recycle(state, node_type) {
-        shop["recycleGoods"] = json!([]);
-        sync_rl06_scrap_recycle(shop, current, detail);
-    } else {
-        shop["recycleCount"] = json!(0);
-    }
-    if refresh_generation == 0 {
-        if let Some((lost, _)) = super::blackstream_mechanics::storeroom_at(current, zone, node) {
-            trim_storeroom_shelf(shop, lost);
-            return lost;
-        }
-    }
-    0
-}
-
-fn trim_storeroom_shelf(shop: &mut Value, lost: usize) {
-    if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
-        goods.truncate(goods.len().saturating_sub(lost));
-    }
-}
-
-/// 2.7.91 的 SellPrice 是基础估价。行商售价与可售范围取自对应版本的引擎配件目录。
-fn rl06_scrap_buy_price(id: &str) -> Option<i64> {
-    match id.strip_prefix("rogue_6_scrap_")? {
-        "M_01" | "M_02" | "M_15" => Some(2),
-        "G_01" | "G_02" | "G_03" | "G_15" | "M_03" | "M_05" | "M_06" | "M_07" | "M_13"
-        | "P_01" | "P_02" | "P_03" | "P_07" | "P_08" => Some(4),
-        "G_05" | "G_13" | "G_14" | "G_19" | "M_04" => Some(6),
-        "G_04" | "G_17" | "M_08" | "M_09" | "P_04" | "P_05" | "P_06" | "P_09" => Some(8),
-        "G_06" | "G_07" | "M_10" | "M_14" => Some(12),
-        "M_16" => Some(16),
-        _ => None,
-    }
-}
-
-fn append_scrap_goods(
-    goods: &mut Vec<Value>,
-    data: &Record<'_>,
-    table: &str,
-    count: usize,
-    gold_id: &str,
-    rng: &mut SeededRng,
-) {
-    let rows = some_or!(data.list(table), return);
-    let mut candidates: Vec<_> = (0..rows.len())
-        .filter_map(|i| {
-            let row = rows.table(i)?;
-            let id = row.str("Key")?;
-            Some((id, rl06_scrap_buy_price(id)?))
-        })
-        .collect();
-    for _ in 0..count.min(candidates.len()) {
-        let index = rng_below(rng, candidates.len());
-        let (item_id, price) = candidates.swap_remove(index);
-        goods.push(json!({
-            "index": goods.len().to_string(),
-            "itemId": item_id,
-            "count": 1,
-            "priceId": gold_id,
-            "priceCount": price,
-            "origCost": price,
-            "displayPriceChg": false,
-            "ban": 0,
-            "_retainDiscount": 1,
-        }));
-    }
+    Ok(())
 }
 
 /// 客户端用 recycleGoods[].index 反查 scrap.inventory；回收报价是实例当前估价，
@@ -1194,7 +974,8 @@ fn buy_shop_good(
         if price_id != shop_gold_id(detail, theme) {
             return Ok(false);
         }
-        let (_, price) = some_or!(rl06_gold_quote(pkg, detail, current, good), return Ok(false));
+        let (_, price) = rl06_gold_quote(pkg, detail, current, good)
+            .or_bad_request("该货位没有已确定的基础报价，当前原包也没有购买标价")?;
         price
     } else if theme == super::sarkaz_mechanics::THEME && price_id == "rogue_4_gold"
         && good["_retainDiscount"].as_f64() != Some(0.0)
@@ -1820,45 +1601,19 @@ pub(super) fn refresh_rl06_shelf(
     now: i64,
     seq: i64,
 ) -> RuleResult<bool> {
-    let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(current) else {
+    let Some(CursorNode { node: map_node, .. }) = cursor_node(current) else {
         return Ok(false);
     };
     let node_type = map_node["type"].i64_or_zero();
     let remaining = some_or!(rl06_refresh_remaining(state, current, shop, node_type), return Ok(false));
+    require_rl06_merchant_stock(node_type)?;
+    if node_type != super::mercenary::NODE { return Ok(false); }
     let generation = RL06_REFRESH_LIMIT - remaining + 1;
     let next_remaining = remaining - 1;
     let next_price = rl06_refresh_cost(pkg, current, node_type, next_remaining);
-    if node_type == super::mercenary::NODE {
-        shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation));
-        shop["refreshCnt"] = json!(next_remaining);
-        shop["refreshCost"] = json!(next_price);
-        return Ok(true);
-    }
-    let pool_config = active_pool_config(state, "rogue_6")?;
-    let mut rebuilt = rebuild_shop_for_event(
-        state, pkg, now, "rogue_6", detail, current, seq, ShopRound::Direct(generation), pool_config.as_ref(),
-    )?.or_internal("无法刷新黑流树海商店")?;
-    configure_rl06_shop(
-        state,
-        pkg,
-        current,
-        detail,
-        &mut rebuilt,
-        &zone,
-        &node,
-        node_type,
-        now,
-        seq,
-        generation,
-        pool_config.as_ref(),
-    );
-    let lost = crate::ext::ext_get_i64(state, &["rlv2", "run", "storeroomShops", &zone, &node])
-        .unwrap_or(0);
-    trim_storeroom_shelf(&mut rebuilt, lost.clamp(0, 3) as usize);
-    shop["goods"] = rebuilt["goods"].take();
+    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation));
     shop["refreshCnt"] = json!(next_remaining);
     shop["refreshCost"] = json!(next_price);
-    run_counter_add(state, &["shopRefresh"], 1);
     Ok(true)
 }
 
@@ -1899,6 +1654,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         };
         let node_type = map_node["type"].i64_or_zero();
         let remaining = some_or!(rl06_refresh_remaining(state, &current, &shop, node_type), return Ok(false));
+        require_rl06_merchant_stock(node_type)?;
         let cost = rl06_refresh_cost(pkg, &current, node_type, remaining);
         let gold = shop_gold_id(&detail, &theme);
         if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &gold, cost)

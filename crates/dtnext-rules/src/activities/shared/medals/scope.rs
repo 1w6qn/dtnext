@@ -1,4 +1,4 @@
-use dtnext_rules_core::medal::{act44side, activity_template_shop};
+use dtnext_rules_core::medal::act44side;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -45,7 +45,7 @@ impl ActivityScope<'_> {
 
     pub(crate) fn includes(
         self,
-        pkg: &Package,
+        _pkg: &Package,
         def: &MedalDef,
         consumption: &activity_consumption::Targets,
     ) -> bool {
@@ -92,25 +92,7 @@ impl ActivityScope<'_> {
             Self::Carving => def.template == crate::act35side::MEDAL_TEMPLATE,
             Self::Act45SideCharacter => def.id == "medal_hidden_45side_01",
             Self::Volcano => def.id.starts_with("medal_activity_27side_"),
-            Self::Shop(shop) => {
-                def.template == "ActivityCoinCost"
-                    && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09")
-                        || (def.id == "medal_activity_12side_05" && crate::act12side::is_shop(shop))
-                        || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
-                        || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
-                        || (shop == "shop_act19side" && def.id == "medal_activity_19side_04")
-                        || consumption.get(def).is_some_and(|policy| policy.has_original_shop(shop))
-                        || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
-                        || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
-                        || (shop == dtnext_rules_core::activity::act25side::ORIGINAL_SHOP && def.id == "medal_activity_25side_03")
-                        || (shop == "shop_act27side" && def.id == "medal_activity_27side_03")
-                        || (shop == "shop_act29side" && def.id == "medal_activity_29side_03")
-                        || def
-                        .params
-                        .first()
-                        .and_then(|activity| activity_template_shop(pkg, activity))
-                        == Some(shop))
-            }
+            Self::Shop(shop) => consumption.get(def).is_some_and(|policy| policy.matches_shop(shop)),
         }
     }
 }

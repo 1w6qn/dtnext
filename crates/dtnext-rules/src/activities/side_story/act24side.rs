@@ -3,6 +3,7 @@
 mod battle;
 mod content;
 mod drops;
+pub(crate) use drops::require_battle_drops;
 mod hunt;
 
 use std::collections::{BTreeMap, BTreeSet};

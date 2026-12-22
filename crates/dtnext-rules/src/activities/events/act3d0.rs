@@ -13,13 +13,6 @@ pub(crate) const RERUN: &str = "act11d7";
 const TYPE: &str = "TYPE_ACT3D0";
 const FIRST_BOX: &str = "gachabox1";
 
-pub(crate) const ORIGINAL_FAVOR: [&str; 4] = [
-    "char_340_shwaz",
-    "char_348_ceylon",
-    "char_326_glacus",
-    "char_298_susuro",
-];
-
 #[derive(Default)]
 pub struct DrawOutcome {
     pub items: Vec<Value>,
@@ -62,12 +55,9 @@ fn init(state: &mut PlayerState, detail: Record<'_>, id: &str) -> RuleResult {
     if !state.get(&root).is_some_and(|v| v.is_object()) {
         state.set_value(&root, json!({}))?;
     }
-    let mut favor: Vec<_> = content::dict(detail, "FavorUpList")
+    let favor: Vec<_> = content::dict(detail, "FavorUpList")
         .map(|(key, _)| key)
         .collect();
-    if favor.is_empty() && id == ORIGINAL {
-        favor.extend(ORIGINAL_FAVOR);
-    }
     for (key, value) in [
         ("faction", json!("")),
         ("ticket", json!(0)),
@@ -251,28 +241,43 @@ pub fn draw(
         .collect();
     RuleError::reject_if(!config.infinite && stock.iter().sum::<i64>() < count, "火蓝之心扭蛋池剩余物品不足")?;
     let percentages = content::percentages(detail, pool_id);
+    if config.infinite {
+        RuleError::reject_if(
+            percentages.is_empty()
+                || config.goods.iter().any(|good| !percentages.contains_key(good.category))
+                || percentages.keys().any(|category| !config.goods.iter().any(|good| good.category == category)),
+            "当前原包缺少该无限扭蛋池的完整分类概率",
+        )?;
+    }
     let categories: Vec<_> = percentages.keys().collect();
     let category_weights: Vec<_> = percentages.values().copied().collect();
     let mut picked = Vec::with_capacity(count as usize);
     for _ in 0..count {
         let category = if config.infinite {
-            select_weighted(&category_weights, &mut seed).map(|index| categories[index].as_str())
+            Some(select_weighted(&category_weights, &mut seed)
+                .map(|index| categories[index].as_str())
+                .or_bad_request("当前原包缺少有效的无限扭蛋池分类概率")?)
         } else {
             None
         };
-        let weights: Vec<_> = config
-            .goods
-            .iter()
-            .zip(&stock)
-            .map(|(good, &left)| {
-                if category.is_some_and(|category| category != good.category) {
-                    0
-                } else {
-                    (left as u64).saturating_mul(good.weight as u64)
-                }
-            })
-            .collect();
-        let index = select_weighted(&weights, &mut seed).or_internal("火蓝之心扭蛋池没有可抽取的物品")?;
+        let mut eligible = config.goods.iter().zip(&stock).enumerate()
+            .filter(|(_, (good, left))| **left > 0 && category.is_none_or(|value| value == good.category));
+        let (first, _) = eligible.next().or_bad_request("火蓝之心扭蛋池没有可抽取的物品")?;
+        let index = if eligible.next().is_none() {
+            first
+        } else {
+            let weights: Vec<_> = config.goods.iter().zip(&stock)
+                .map(|(good, &left)| {
+                    if left <= 0 || category.is_some_and(|value| value != good.category) {
+                        return Ok(0);
+                    }
+                    RuleError::reject_if(good.weight <= 0, "当前原包缺少该扭蛋池的物品权重")?;
+                    (left as u64).checked_mul(good.weight as u64)
+                        .or_internal("火蓝之心扭蛋池权重溢出")
+                })
+                .collect::<RuleResult<_>>()?;
+            select_weighted(&weights, &mut seed).or_internal("火蓝之心扭蛋池权重无效")?
+        };
         picked.push(index);
         if !config.infinite {
             stock[index] -= 1;

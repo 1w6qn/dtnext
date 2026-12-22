@@ -143,7 +143,7 @@ pub(in crate::rlv2) fn filter_options(
             scene["choiceAdditional"]["choice_ro6_sacrifice2_20"] = json!({"rewards":[]});
         }
     }
-    configure_wish(state, detail, current, scene, now);
+    configure_wish(scene);
     if matches!(scene["id"].as_str(), Some("scene_ro6_end4_enter"))
         && !explorer_available(state, current)
     {
@@ -151,7 +151,7 @@ pub(in crate::rlv2) fn filter_options(
     }
 }
 
-fn configure_wish(state: &mut PlayerState, detail: &Record<'_>, current: &Value, scene: &mut Value, now: i64) {
+fn configure_wish(scene: &mut Value) {
     let Some(stage) = scene["id"].as_str() else { return };
     let options: &[&str] = match stage {
         "scene_ro6_wish_enter" => &["1", "2", "6"],
@@ -159,15 +159,14 @@ fn configure_wish(state: &mut PlayerState, detail: &Record<'_>, current: &Value,
         "scene_ro6_wish_3" => &["9", "10", "11"],
         _ => return,
     };
-    let code = if stage == "scene_ro6_wish_enter" { "node_wish_relic" } else { "node_wish_relic_advanced" };
-    let salt = format!("wish|{stage}|{}", current["player"]["cursor"]);
-    let picked = super::super::blackstream_relics::draw(state, detail, current, code, now, &salt, options.len());
-    for (i, suffix) in options.iter().enumerate() {
-        let choice = format!("choice_ro6_wish_{suffix}");
-        if scene["choices"][&choice].as_i64() != Some(1) { continue; }
-        let item = picked.get(i).cloned().or_else(|| super::super::blackstream_relics::exhausted_pool_relic(detail, current));
-        if let Some(id) = item {
-            scene["choiceAdditional"][choice] = json!({"rewards":[{"id":id,"type":"ITEM","count":1}]});
+    // New random rewards cannot be previewed from the package. Keep any
+    // already materialized offer and the ordinary leave choices usable.
+    for suffix in options {
+        let id = format!("choice_ro6_wish_{suffix}");
+        if scene["choices"].get(&id).is_some()
+            && !scene["choiceAdditional"][&id]["rewards"].as_array().is_some_and(|r| !r.is_empty())
+        {
+            scene["choices"][id] = json!(0);
         }
     }
 }
@@ -552,17 +551,7 @@ pub(in crate::rlv2) fn resolve(
                 out.pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, reward, now)?);
             }
             "choice_ro6_end5_1" => {
-                reward_relic(
-                    state,
-                    pkg,
-                    detail,
-                    current,
-                    player,
-                    &mut out.pushes,
-                    now,
-                    choice,
-                    true,
-                )?;
+                return Err(super::reward_pools::missing("pool_treasure"));
             }
             "choice_ro6_revive_3" => {
                 crate::ext::ext_set_i64(state, RESCUE_SEEN, 1)?;
@@ -587,17 +576,7 @@ pub(in crate::rlv2) fn resolve(
                     super::super::blackstream_mechanics::mark_fate(state, current, &mut out.pushes)?;
             }
             "choice_ro6_end1_2" => {
-                reward_relic(
-                    state,
-                    pkg,
-                    detail,
-                    current,
-                    player,
-                    &mut out.pushes,
-                    now,
-                    choice,
-                    false,
-                )?;
+                return Err(super::reward_pools::missing("node_story_curiosity_and_death"));
             }
             "choice_ro6_bomb1_1" => {
                 let id = super::super::blackstream_effects::SANDBOX_ALPHA;
@@ -637,28 +616,6 @@ pub(in crate::rlv2) fn resolve(
         }
     }
     Ok(out)
-}
-
-fn reward_relic(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    detail: &Record<'_>,
-    current: &mut Value,
-    player: &mut Value,
-    pushes: &mut Vec<Value>,
-    now: i64,
-    salt: &str,
-    premium: bool,
-) -> RuleResult {
-    let pool = if premium { "pool_treasure" } else { "node_story_curiosity_and_death" };
-    if let Some(id) = super::super::blackstream_relics::draw(state, detail, current, pool, now, salt, 1)
-        .pop().or_else(|| super::super::blackstream_relics::exhausted_pool_relic(detail, current))
-    {
-        pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, &id, now)?);
-        let id = super::super::blackstream_difficulty::relic_variant(pkg, current, &id).unwrap_or(&id);
-        pushes.push(push::random_relic(id));
-    }
-    Ok(())
 }
 
 pub(in crate::rlv2) fn battle_started(state: &mut PlayerState) -> RuleResult {

@@ -520,14 +520,6 @@ pub(crate) fn medal_edition(package: &Package, now: i64) -> Option<&'static str>
         .find(|id| content::window(package, id).is_some_and(|window| now >= window.start))
 }
 
-pub(crate) fn is_shop(shop: &str) -> bool {
-    matches!(shop, "shop_act12side" | "shop_act12sre")
-}
-
-pub(crate) fn original_edition(id: &str) -> bool {
-    id == ORIGINAL
-}
-
 pub(crate) fn medal_progress(
     state: &mut PlayerState,
     package: &Package,

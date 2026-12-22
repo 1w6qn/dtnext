@@ -77,7 +77,6 @@ pub(in crate::rlv2) fn resolve(
     pkg: &Package,
     current: &Value,
     pending_index: usize,
-    now: i64,
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
@@ -93,59 +92,22 @@ pub(in crate::rlv2) fn resolve(
                 && ctx["node"].as_str() == Some(node.as_str())
                 && ctx["cursor"] == current["player"]["cursor"]
         }).or_bad_request("收藏品交换事件不属于当前节点")?;
-    let source = context["choice"]
-        .as_str()
-        .and_then(choice_number)
+    context["choice"].as_str().and_then(choice_number)
         .filter(|(_, number)| matches!(*number, 1 | 6)).or_bad_request("收藏品交换的来源选项无效")?;
-    let mut consumed = None;
-    let next = if leave {
-        context["origin"].clone()
-    } else {
+    if !leave {
         let instance = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的收藏品")?;
-        let held = current
-            .pointer("/inventory/relic")
-            .and_then(|relics| relics.get(instance))
-            .and_then(|row| row["id"].as_str()).or_bad_request("待交换收藏品实例不存在")?;
+        let held = current.pointer("/inventory/relic").and_then(|r| r.get(instance))
+            .and_then(|r| r["id"].as_str()).or_bad_request("待交换收藏品实例不存在")?;
         let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-        let (pool, rarity) = match common::sacrifice_rarity(&detail, held, 9) {
-            Some(2) => ("node_sacrifice_normal_relic_output", 0),
-            Some(3) => ("node_sacrifice_rare_relic_output", 1),
-            Some(4) => ("node_sacrifice_super_rare_relic_output", 2),
+        let pool = match common::sacrifice_rarity(&detail, held, 9) {
+            Some(2) => "node_sacrifice_normal_relic_output",
+            Some(3) => "node_sacrifice_rare_relic_output",
+            Some(4) => "node_sacrifice_super_rare_relic_output",
             _ => return Err(RuleError::bad_request("该收藏品不可交换")),
         };
-        // 用扣除前的库存抽取，避免把刚交出的藏品（或它的难度变体）原样抽回。
-        let reward = blackstream_relics::draw(
-            state,
-            &detail,
-            current,
-            pool,
-            now,
-            &format!("sacrifice-relic|{event_id}|{instance}"),
-            1,
-        )
-        .into_iter().next().or_bad_request("该收藏品的交换池没有可用奖励")?;
-        let variant = blackstream_difficulty::relic_variant(
-            pkg,
-            current,
-            blackstream_relics::base_id(&reward),
-        )
-        .unwrap_or(&reward);
-        if detail.dict_record("Items", &reward).and_then(|item| item.i64("Type")) != Some(9)
-            || relic_buffs(pkg, THEME, variant).is_none()
-        {
-            return Err(RuleError::internal("收藏品交换奖励缺少定义"));
-        }
-        let (family, round) = source;
-        // 按 2.7.91 内容包的三组结果幕推定 N/R/SR 的编号顺序；未取得官服场景回包。
-        let (scene, accept) = if round == 1 { (2, 2) } else { (6, 7) };
-        let scene_id = format!("scene_{family}_{}", scene + rarity);
-        let accept = format!("choice_{family}_{}", accept + rarity);
-        consumed = Some(instance);
-        common::exchange_result(state, &scene_id, &accept, [reward])?
-    };
-    if let Some(instance) = consumed {
-        state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
+        return Err(super::reward_pools::missing(pool));
     }
+    let next = context["origin"].clone();
     ext_remove(state, EXCHANGE)?;
     if pending.get(pending_index + 1).is_some_and(|scene| {
         scene["type"].as_str() == Some("SCENE") && scene["index"] == context["origin"]["index"]

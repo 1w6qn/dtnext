@@ -25,18 +25,8 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let suffix = some_or!(stage.stage_id.strip_prefix(STAGE_PREFIX), return);
+    if !stage.stage_id.starts_with(STAGE_PREFIX) { return; }
     side_battle::clear_currency(&mut drops.first, &mut drops.normal, content::is_currency);
     let (_, coin) = some_or!(edition_at(package, started_at, false).and_then(shop_currency), return);
-    // 内容包的 DisplayDetailRewards 未记录数量，两期 PRTS 关卡表的首通数相同。
-    let first_count = match suffix {
-        "01" | "02" | "03" => 40,
-        "04" | "05" => 50,
-        "ex01" | "ex02" | "s01" | "s02" | "sp01" => 60,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s03" | "s04" | "sp02" => 80,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s05" | "sp03" => 100,
-        _ => return,
-    };
-    let base = if suffix == "06" { 12 } else { stage.ap_cost };
-    drops.award_currency(coin, first_count, (suffix.len() == 2).then_some(base), rank);
+    drops.authored_currency(package, &stage.stage_id, rank, coin);
 }

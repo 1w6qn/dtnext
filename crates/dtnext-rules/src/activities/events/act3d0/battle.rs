@@ -3,12 +3,10 @@ use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::RETRO_TABLE;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StageDropEntry, StandardBattleStage};
-use super::{ORIGINAL, ORIGINAL_FAVOR, RERUN};
+use super::{ORIGINAL, RERUN};
 
 const PERMANENT: &str = "permanent_sidestory_2_Heart_Of_Surging_Flame";
 const RERUN_STORY: &str = "act11d7_st01";
-const ORIGINAL_F4_OPEN: i64 = 1_567_059_000;
-pub(crate) const ORIGINAL_EX_OPEN: i64 = 1_567_454_400;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum BattleEdition {
@@ -97,16 +95,22 @@ pub(crate) fn available(
         return false;
     }
     match edition {
-        BattleEdition::Original => match stage_id {
-            RERUN_STORY => false,
-            "a003_f04" => now >= ORIGINAL_F4_OPEN,
-            id if id.starts_with("a003_ex") => now >= ORIGINAL_EX_OPEN,
-            _ => true,
-        },
-        BattleEdition::Rerun => package
-            .record(STAGE_TABLE, "StageValidInfo", stage_id)
-            .and_then(|row| row.i64("StartTs"))
-            .is_none_or(|start| now >= start),
+        BattleEdition::Original | BattleEdition::Rerun => {
+            let Some(record) = stage_record(package, stage_id, edition) else { return false };
+            let Some(items) = edition.items() else { return false };
+            if record.i64("EtCost").is_some_and(|cost| cost > 0)
+                && record.str("EtItemId") != Some(items.ticket)
+            {
+                return false;
+            }
+            let timing = package.record(STAGE_TABLE, "StageValidInfo", stage_id);
+            let schedule = timing.and_then(|row| row.i64("StartTs").zip(row.i64("EndTs")));
+            if timing.is_some() || edition == BattleEdition::Original {
+                // 首开必须有属于该时间段的原生关卡，不能播放复刻配置。
+                return schedule.is_some_and(|(start, end)| (start..=end).contains(&now));
+            }
+            true
+        }
         BattleEdition::Permanent => {
             let start = package
                 .record(RETRO_TABLE, "StageValidInfo", stage_id)
@@ -123,57 +127,25 @@ pub(crate) fn configure(
     stage: &mut StandardBattleStage,
     record: &Record<'_>,
     edition: BattleEdition,
-    now: i64,
+    _now: i64,
 ) -> BattleEntry {
-    stage
-        .first_rewards
-        .retain(|reward| !is_currency(&reward.id));
-    stage
-        .drop_entries
-        .retain(|StageDropEntry { item_id, .. }| !is_currency(item_id));
-    if edition == BattleEdition::Original {
-        if let Some(ap) = original_main_ap(&stage.stage_id) {
-            stage.ap_cost = ap;
-            stage.ap_fail_return = ap - 1;
-            stage.exp_gain = ap * 10;
-            stage.gold_gain = ap * 10;
-            stage.pass_favor = ap - 1;
-            stage.complete_favor = ap;
-        }
-        if let Some(suffix) = stage.zone_id.strip_prefix("act11d7_") {
-            stage.zone_id = format!("A003_{suffix}");
-        }
-    }
-    let mut ticket_cost = if edition.activity_id().is_some() && record.str("EtItemId").is_some() {
+    let items = edition.items();
+    let allowed = |id: &str| !is_currency(id)
+        || items.as_ref().is_some_and(|items| [items.ticket, items.obsidian, items.coin].contains(&id));
+    stage.first_rewards.retain(|reward| allowed(&reward.id));
+    stage.drop_entries.retain(|StageDropEntry { item_id, .. }| allowed(item_id));
+
+    let ticket_cost = if items.as_ref().is_some_and(|items| record.str("EtItemId") == Some(items.ticket)) {
         record.i64_or_zero("EtCost").max(0)
     } else {
         0
     };
-    let mut ticket_fail_return = record.i64_or_zero("EtFailReturn")
-        .clamp(0, ticket_cost);
-    if edition == BattleEdition::Original && now < ORIGINAL_F4_OPEN {
-        if let Some(cost) = match stage.stage_id.as_str() {
-            "a003_f01" => Some(4),
-            "a003_f02" => Some(6),
-            "a003_f03" => Some(8),
-            _ => None,
-        } {
-            ticket_cost = cost;
-            ticket_fail_return = cost - 1;
-        }
-    }
+    let ticket_fail_return = record.i64_or_zero("EtFailReturn").clamp(0, ticket_cost);
     BattleEntry {
         edition,
         ticket_cost,
         ticket_fail_return,
     }
-}
-
-fn original_main_ap(stage_id: &str) -> Option<i64> {
-    let index = stage_id.strip_prefix("a003_")?.parse::<usize>().ok()?;
-    [8, 12, 16, 16, 16, 20, 20, 20]
-        .get(index.checked_sub(1)?)
-        .copied()
 }
 
 fn is_currency(id: &str) -> bool {
@@ -215,80 +187,19 @@ pub(crate) fn refund_tickets(
     }))
 }
 
-/// 客户端掉落表只有展示稀有度。两期活动的具体三星数量由当期兑换资料补足。
-pub(crate) fn add_drops(
+pub(crate) fn authored_repeat_drops(
+    package: &Package,
     edition: BattleEdition,
     stage_id: &str,
-    victory_state: i64,
-    started_at: i64,
-    wobble: i64,
-    first: &mut Vec<RewardBundle>,
+    rank: i64,
     special: &mut Vec<RewardBundle>,
 ) {
-    let items = some_or!(edition.items(), return);
-    if victory_state != 3 {
-        return;
-    }
-    let add = |out: &mut Vec<RewardBundle>, id: &str, count, ty| {
-        if count > 0 {
-            out.push(RewardBundle::new(id, count, ty));
-        }
-    };
-    let stage = stage_id.strip_prefix("a003_").unwrap_or_default();
-    let index = |id: &str| id.parse::<usize>().ok()?.checked_sub(1);
-    if let Some(index) = index(stage) {
-        let quantities = if edition == BattleEdition::Original {
-            [
-                (2, 8),
-                (3, 12),
-                (4, 16),
-                (0, 32),
-                (8, 0),
-                (5, 20),
-                (0, 40),
-                (10, 0),
-            ]
-        } else {
-            [
-                (3, 12),
-                (4, 16),
-                (6, 24),
-                (0, 48),
-                (12, 0),
-                (7, 28),
-                (0, 60),
-                (15, 0),
-            ]
-        };
-        if let Some(&(ticket, obsidian)) = quantities.get(index) {
-            add(special, items.ticket, ticket, "ET_STAGE");
-            add(special, items.obsidian, obsidian, "ACTIVITY_ITEM");
-        }
-    } else if let Some(index) = stage.strip_prefix('f').and_then(index) {
-        if let Some(&(initial, adjusted)) = [(20, 18), (20, 35), (20, 60), (30, 80)].get(index) {
-            // 8 月 29 日按比例调整门票和产出。更新前 F1/F2 的均值按倍率回推。
-            let repeat = if edition == BattleEdition::Original && started_at < ORIGINAL_F4_OPEN {
-                [12, 21, 32, 80][index]
-            } else {
-                adjusted
-            };
-            add(first, items.coin, initial, "ACTIVITY_ITEM");
-            add(special, items.coin, repeat + wobble, "ACTIVITY_ITEM");
-        }
-    } else if let Some(stage) = stage.strip_prefix("ex") {
-        let (stage, hard) = stage
-            .strip_suffix("#f#")
-            .map_or((stage, false), |id| (id, true));
-        if let Some(&(ticket, coin)) = index(stage)
-            .and_then(|index| [(8, 20), (8, 30), (12, 30), (12, 30), (15, 40), (15, 0)].get(index))
-        {
-            if hard {
-                add(first, items.coin, coin, "ACTIVITY_ITEM");
-            } else {
-                add(first, items.ticket, ticket, "ET_STAGE");
-            }
-        }
-    }
+    use crate::activities::shared::sidestory::battle::fixed_item;
+    let Some(items) = edition.items() else { return };
+    let Some(info) = stage_record(package, stage_id, edition)
+        .and_then(|record| record.table("StageDropInfo")) else { return };
+    special.extend([items.ticket, items.obsidian, items.coin].into_iter()
+        .filter_map(|id| fixed_item(package, info, rank, id)));
 }
 
 pub(crate) fn favor_boost(
@@ -298,8 +209,8 @@ pub(crate) fn favor_boost(
     char_id: &str,
 ) -> bool {
     match edition {
-        BattleEdition::Original => ORIGINAL_FAVOR.contains(&char_id),
-        BattleEdition::Rerun => super::content::detail(package, RERUN).is_some_and(|detail| {
+        BattleEdition::Original | BattleEdition::Rerun => edition.activity_id()
+            .and_then(|id| super::content::detail(package, id)).is_some_and(|detail| {
             super::content::dict(detail, "FavorUpList").any(|(key, row)| {
                 key == char_id
                     && row

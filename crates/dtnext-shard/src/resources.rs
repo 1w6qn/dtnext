@@ -62,7 +62,7 @@ pub(super) struct ShardResources {
     pub(super) crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     pub(super) server_notice: bytes::Bytes,
     pub(super) system_marquee: Option<dtnext_rules::push_refresh::Marquee>,
-    pub(super) rune_archive: Arc<dtnext_rules::rune::Tables>,
+    pub(super) rune_archive: Option<Arc<dtnext_rules::rune::Tables>>,
     pub(super) gacha: Option<Arc<dtnext_rules::GachaTables>>,
     pub(super) pay: Option<Arc<dtnext_rules::PayTables>>,
     /// 配置库里的种子邮件模板；空表示不生成种子邮件。
@@ -110,6 +110,12 @@ impl ShardResources {
     }
 
     pub(super) fn load(options: &ShardOptions, shards: usize) -> anyhow::Result<Self> {
+        anyhow::ensure!(options.custom_gameplay_inputs || (options.content_configs.is_empty()
+            && options.stage_drop_patterns_path.is_none() && options.rlv2_map_path.is_none()
+            && options.rlv2_pool_path.is_none() && options.autochess_hidden_boss.is_none()
+            && options.autochess_season_path.is_none() && options.autochess_regulation_path.is_none()
+            && options.custom_rune_catalog_path.is_none() && options.rune_archive_day.is_none()),
+            "original-package mode cannot load external gameplay inputs");
         let stage_drop_patterns = options.stage_drop_patterns_path.as_deref()
             .map(|path| -> anyhow::Result<_> {
                 let bytes = std::fs::read(path)?;
@@ -146,14 +152,18 @@ impl ShardResources {
                 None => Ok(None),
             }
         };
-        let switch_releases = config_row(SWITCH_RELEASES_KEY)?.as_deref()
-            .map(parse_switch_releases).transpose().context("解析签到奖励配置")?
-            .unwrap_or_default();
+        let switch_releases = if options.custom_gameplay_inputs {
+            config_row(SWITCH_RELEASES_KEY)?.as_deref().map(parse_switch_releases)
+                .transpose().context("解析自定义签到奖励配置")?.unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let system_marquee = config_row(MARQUEE)?.as_deref()
             .map(dtnext_json::from_slice).transpose().context("解析 system/marquee.json")?;
-        let shop_release_match = options.package.as_deref().and_then(|package| package.release.as_ref())
-            .zip(options.content_config_release.as_deref())
-            .map(|(package, configs)| package.release_id == configs);
+        // Locally supplied gameplay files are never evidence of a matching original shop.
+        let shop_release_match = (options.custom_gameplay_inputs
+            && content.keys().any(|key| key.starts_with("shop/"))
+            && options.package.as_deref().is_some_and(|pkg| pkg.release.is_some())).then_some(false);
         let voucher = content.get(VOUCHER).map(Vec::as_slice)
             .map(dtnext_rules::VoucherTable::from_json).transpose()
             .context("解析凭证表")?.map(Arc::new);
@@ -191,9 +201,11 @@ impl ShardResources {
         } else {
             None
         };
-        let rune_archive = Arc::new(dtnext_rules::rune::Tables::bundled(
-            options.rune_archive_day,
-        )?);
+        let rune_archive = options.custom_rune_catalog_path.as_ref().map(|path| -> anyhow::Result<_> {
+            let bytes = std::fs::read(path)
+                .with_context(|| format!("读取自定义初代合约目录 {}", path.display()))?;
+            Ok(Arc::new(dtnext_rules::rune::Tables::from_custom(&bytes, options.rune_archive_day)?))
+        }).transpose()?;
         let gacha = match options.package.as_deref() {
             Some(package) => {
                 let detail = content.get(GACHA_DETAIL).map(Vec::as_slice)

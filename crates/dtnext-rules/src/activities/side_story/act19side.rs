@@ -1,4 +1,3 @@
-pub(crate) mod drops;
 pub(crate) mod hidden;
 
 use crate::battle::activity::{DropRound, Drops};

@@ -4,8 +4,6 @@ use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::Archive;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use dtnext_rules_core::random::seeded_stage_drop;
 use super::content::{active_id, FAVOR, ORIGINAL, RERUN, TYPE};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_23_Zwillingsturme_im_Herbst";
@@ -48,154 +46,31 @@ crate::activities::shared::sidestory::story_stages! {
     favor: FAVOR,
 }
 
+pub(crate) fn require_battle_drops(package: &Package, stage: &str, started_at: i64, _first: bool) -> RuleResult {
+    if !stage_belongs(stage) { return Ok(()); }
+    let Some(edition) = active_id(package, started_at) else { return Ok(()) };
+    let root = package.record(ACTIVITY_TABLE, "StageRewardsData", edition)
+        .or_internal("原包缺少活动额外奖励目录")?;
+    if root.list("StageRewardsDict").into_iter().flat_map(|list| list.records())
+        .find(|entry| entry.str("Key") == Some(stage)).and_then(|r| r.list("Value"))
+        .is_some_and(|items| !items.is_empty())
+    {
+        // This source contains only DisplayDetailRewards, no awarded fragment
+        // counts or draw weights. Do not substitute community frequencies.
+        return Err(RuleError::internal(format!("原包 StageRewardsDict 只有节符展示，没有数量或权重：{edition}/{stage}")));
+    }
+    Ok(())
+}
+
 pub(crate) fn adjust_stage_drops(
-    DropRound { package, started_at: now, stage, battle_id, rank: victory, .. }: DropRound<'_>,
-    Drops { first, normal, additional, .. }: &mut Drops,
+    DropRound { package, started_at, stage, .. }: DropRound<'_>, drops: &mut Drops,
 ) {
-    let name = some_or!(stage.stage_id.strip_prefix("act29side_"), return);
-    let active = active_id(package, now);
-    for (first_clear, rewards) in [(true, first), (false, normal)] {
-        rewards.retain_mut(|reward| {
+    if !stage_belongs(&stage.stage_id) { return; }
+    let active = active_id(package, started_at);
+    for rewards in [&mut drops.first, &mut drops.normal, &mut drops.additional] {
+        rewards.retain(|reward| {
             let (edition, base) = original_item(&reward.id);
-            let fragment = FRAGMENTS.contains(&base);
-            if !fragment && base != COIN {
-                return true;
-            }
-            let Some(active) = active else { return false };
-            if active != edition {
-                reward.id = if active == ORIGINAL {
-                    base.to_owned()
-                } else {
-                    format!("{base}_rep_1")
-                };
-            }
-            if fragment {
-                reward.count = 3;
-            } else if first_clear {
-                reward.count = match name {
-                    "10" | "s03" | "s04" | "s05" => 100,
-                    "s01" | "s02" => 80,
-                    _ if stage.ap_cost <= 10 => 40,
-                    _ if stage.ap_cost <= 15 => 60,
-                    _ => 80,
-                };
-            } else {
-                reward.count = if victory == COMPLETE_STATE {
-                    stage.ap_cost
-                } else {
-                    0
-                };
-            }
-            reward.count > 0
+            (base != COIN && !FRAGMENTS.contains(&base)) || Some(edition) == active
         });
-    }
-
-    let active = some_or!(active.filter(|_| victory == COMPLETE_STATE), return);
-    roll_materials(stage, name, battle_id, normal);
-    roll_fragments(
-        package,
-        active,
-        name,
-        &stage.stage_id,
-        battle_id,
-        additional,
-    );
-}
-
-fn roll_fragments(
-    package: &Package,
-    edition: &str,
-    name: &str,
-    stage_id: &str,
-    battle_id: &str,
-    additional: &mut Vec<RewardBundle>,
-) {
-    // 国服玩家样本中每局节符总数的均值。复刻前几关样本少，沿用首开均值。
-    let (guaranteed, extra) = match (edition, name) {
-        (_, "01" | "02" | "03") => (1, 36),
-        (_, "04" | "05" | "06") => (2, 50),
-        (RERUN, "08") => (3, 44),
-        (RERUN, "09") => (3, 38),
-        (_, "07" | "08" | "09") => (3, 49),
-        _ => return,
-    };
-    let Some(entries) = package
-        .record(ACTIVITY_TABLE, "StageRewardsData", edition)
-        .and_then(|row| row.list("StageRewardsDict"))
-        .and_then(|rows| {
-            rows.records()
-                .find(|entry| entry.str("Key") == Some(stage_id))
-        })
-        .and_then(|row| row.list("Value"))
-    else {
-        return;
-    };
-    let mut ids: Vec<_> = entries.records()
-        .filter(|entry| entry.i64("DropType") == Some(9))
-        .filter_map(|entry| entry.str("Id"))
-        .filter(|id| {
-            let (item_edition, base) = original_item(id);
-            item_edition == edition && FRAGMENTS.contains(&base)
-        })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    if ids.is_empty() {
-        return;
-    }
-    let count = guaranteed
-        + usize::from(seeded_stage_drop(battle_id, "act29side-fragment", 0) % 100 < extra);
-    let mut quantities = [0; FRAGMENTS.len()];
-    for roll in 1..=count {
-        let index =
-            (seeded_stage_drop(battle_id, "act29side-fragment", roll) % ids.len() as u64) as usize;
-        quantities[index] += 1;
-    }
-    for (id, quantity) in ids.into_iter().zip(quantities) {
-        if quantity > 0 {
-            additional.push(RewardBundle::new(id, quantity, "ACTIVITY_ITEM"));
-        }
-    }
-}
-
-fn roll_materials(
-    stage: &StandardBattleStage,
-    name: &str,
-    battle_id: &str,
-    normal: &mut Vec<RewardBundle>,
-) {
-    // 以首开国服样本的掉落组合和均值拟合三星素材。每项记录 1、2、3 件的权重（百分比）。
-    let rates: &[(&str, [u64; 3])] = match name {
-        "01" | "02" | "03" => &[
-            ("30011", [49, 1, 0]),
-            ("30021", [34, 0, 0]),
-            ("30031", [34, 0, 0]),
-            ("30041", [28, 0, 0]),
-            ("30051", [28, 0, 0]),
-            ("30061", [22, 0, 0]),
-        ],
-        "04" => &[("30012", [0, 92, 8]), ("30042", [56, 0, 0])],
-        "05" => &[("30052", [89, 11, 0]), ("30032", [69, 0, 0])],
-        "06" => &[("30062", [57, 13, 0]), ("30022", [68, 0, 0])],
-        "07" => &[("30043", [52, 13, 0])],
-        "08" => &[("30063", [37, 10, 0])],
-        "09" => &[("30073", [39, 26, 0])],
-        _ => return,
-    };
-    normal.retain(|reward| !rates.iter().any(|(id, _)| *id == reward.id));
-    for (index, &(id, weights)) in rates.iter().enumerate() {
-        let entry = some_or!(stage.drop_entries.iter().find(|entry| entry.item_id == id), continue);
-        let mut roll = seeded_stage_drop(battle_id, "act29side-material", index) % 100;
-        for (quantity, weight) in weights.into_iter().enumerate() {
-            if roll < weight {
-                normal.push(RewardBundle::new(
-                    id,
-                    (quantity + 1) as i64,
-                    &entry.item_type,
-                ));
-                break;
-            }
-            roll -= weight;
-        }
     }
 }

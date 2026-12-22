@@ -1,4 +1,5 @@
-use crate::RewardBundle;
+use dtnext_rules_core::prelude::{Package, Record, RewardBundle};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 
@@ -45,55 +46,81 @@ impl Drops {
         Some((suffix, edition, coin))
     }
 
-    pub(in crate::activities) fn fixed_currency<'a>(
-        &mut self, round: DropRound<'a>, prefix: &str, coin: &str,
-        open: fn(&dtnext_data::Package, &str, i64) -> bool, first: fn(&str) -> Option<i64>,
-    ) -> Option<(&'a str, i64)> {
+    /// Called after the activity-specific edition filter. Never scale AP or
+    /// copy a different edition's item when the selected stage lacks a quantity.
+    pub(in crate::activities) fn authored_currency(&mut self, pkg: &Package, stage: &str, rank: i64, id: &str) {
+        let Some(info) = stage_rewards(pkg, stage) else { return };
+        if let Some(item) = first_item(pkg, info, id) { self.first.push(item); }
+        if let Some(item) = fixed_item(pkg, info, rank, id) { self.normal.push(item); }
+    }
+
+    pub(in crate::activities) fn single_edition_currency(
+        &mut self, round: DropRound<'_>, prefix: &str, coin: &str,
+        open: fn(&Package, &str, i64) -> bool,
+    ) {
         let stage = &round.stage.stage_id;
-        let suffix = stage.strip_prefix(prefix)?;
+        if !stage.starts_with(prefix) { return; }
         clear_currency(&mut self.first, &mut self.normal, |id| id == coin);
-        open(round.package, stage, round.started_at).then_some(())?;
-        Some((suffix, first(suffix)?))
+        if open(round.package, stage, round.started_at) {
+            self.authored_currency(round.package, stage, round.rank, coin);
+        }
     }
 }
 
-pub fn first_clear_8(suffix: &str) -> Option<i64> {
-    Some(match suffix {
-        "01" | "02" | "ex01" | "ex02" => 40,
-        "03" | "04" | "05" | "ex03" | "ex04" | "ex05" | "ex06" => 60,
-        "06" | "07" | "08" | "ex07" | "ex08" => 80,
-        _ => return None,
-    })
+pub(in crate::activities) fn stage_rewards<'a>(pkg: &'a Package, stage: &str) -> Option<Record<'a>> {
+    pkg.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")
 }
 
-pub fn first_clear_10(suffix: &str) -> Option<i64> {
-    Some(match suffix {
-        "01" | "02" | "03" => 30,
-        "04" | "05" | "ex01" | "ex02" => 40,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
-        _ => return None,
-    })
-}
-
-/// 关卡范围和最低评级由活动决定，只有恰好满星才发放全额。
-pub fn ap_currency(coin: &str, ap_cost: i64, rank: i64) -> RewardBundle {
-    let count = if rank == COMPLETE_STATE { ap_cost } else { ap_cost / 2 };
-    RewardBundle::new(coin, count, "ACTIVITY_ITEM")
-}
-
-impl Drops {
-    pub(crate) fn award_currency(
-        &mut self,
-        coin: &str,
-        first_count: i64,
-        normal_base: Option<i64>,
-        rank: i64,
-    ) -> Option<i64> {
-        self.first.push(RewardBundle::new(coin, first_count, "ACTIVITY_ITEM"));
-        let base = normal_base.filter(|_| rank >= 2)?;
-        let count = if rank >= COMPLETE_STATE { base } else { base / 2 };
-        self.normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-        Some(count)
+pub(in crate::activities) fn first_item(pkg: &Package, info: Record<'_>, id: &str) -> Option<RewardBundle> {
+    let mut item: Option<RewardBundle> = None;
+    for field in ["FirstPassRewards", "FirstCompleteRewards"] {
+        let Some(rows) = info.list(field) else { continue };
+        for i in 0..rows.len() {
+            let row = rows.table(i)?;
+            if row.nonempty_str("Id")? != id { continue; }
+            let next = RewardBundle::try_from_record(pkg, row, |key| key == id).ok()?;
+            if let Some(current) = &mut item {
+                if current.item_type != next.item_type { return None; }
+                current.count = current.count.checked_add(next.count)?;
+            } else {
+                item = Some(next);
+            }
+        }
     }
+    item
+}
+
+/// A weighted group can determine an exact quantity without guessing a drop
+/// probability only if every possible outcome gives this item the same amount.
+pub(in crate::activities) fn fixed_item(pkg: &Package, info: Record<'_>, rank: i64, id: &str) -> Option<RewardBundle> {
+    let field = match rank { COMPLETE_STATE => "CompleteRewards", 2 => "PassRewards", _ => return None };
+    let groups = info.list(field)?;
+    let mut item: Option<RewardBundle> = None;
+    for index in 0..groups.len() {
+        let candidates = groups.table(index)?.list("Items")?;
+        if candidates.is_empty() { return None; }
+        let mut quantity = None;
+        let mut matching = None;
+        for i in 0..candidates.len() {
+            let row = candidates.table(i)?;
+            let key = row.nonempty_str("Id")?;
+            if row.i64("Weight")? <= 0 { return None; }
+            let count = if key == id {
+                let bundle = RewardBundle::try_from_record(pkg, row, |key| key == id).ok()?;
+                if matching.as_ref().is_some_and(|old: &RewardBundle| old.item_type != bundle.item_type) { return None; }
+                let count = bundle.count;
+                matching = Some(bundle);
+                count
+            } else { 0 };
+            if quantity.is_some_and(|old| old != count) { return None; }
+            quantity = Some(count);
+        }
+        if let Some(next) = matching {
+            if let Some(old) = &mut item {
+                if old.item_type != next.item_type { return None; }
+                old.count = old.count.checked_add(next.count)?;
+            } else { item = Some(next); }
+        }
+    }
+    item
 }

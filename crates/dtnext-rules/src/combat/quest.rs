@@ -190,31 +190,6 @@ fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Option<
     Some(out)
 }
 
-// DropType 1 为固定首通奖励，8 为首通源石。
-const STORY_FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
-
-// spst_* 特殊关的奖励由 getCowLevelReward 发放，缺少 DisplayDetailRewards 时不得补发源石。
-fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundle> {
-    let record = some_or!(crate::battle::stage_record_at(package, stage_id, now), return Vec::new());
-    let Some(detail) = record
-        .table("StageDropInfo")
-        .and_then(|info| info.list("DisplayDetailRewards"))
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in detail.records() {
-        if !STORY_FIRST_CLEAR_DROP_TYPES.contains(&entry.i64_or_zero("DropType")) {
-            continue;
-        }
-        if let Some(bundle) = bundle_from_record(package, &entry) {
-            if bundle.count > 0 {
-                out.push(bundle);
-            }
-        }
-    }
-    out
-}
 
 fn normalize_bundle(
     package: Option<&Package>,
@@ -326,9 +301,10 @@ pub fn finish_story_stage(
     if stage_id == "act25side_st04" {
         settle_activity_medals(&mut draft, package, now, ActivityScope::LoneTrail)?;
     }
-    let mut first_rewards = story_rewards(package, stage_id, now);
+    let mut first_rewards = stage.first_rewards.clone();
     crate::mainss::first_rewards(package, stage_id, now, &mut first_rewards);
     crate::story_collection::adjust_first_rewards(package, stage_id, &mut first_rewards);
+    first_rewards.retain(|reward| reward.count > 0);
     let rewards = grant_rewards(
         &mut draft,
         Some(package),

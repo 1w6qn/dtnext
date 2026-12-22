@@ -27,7 +27,8 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
             }
         }
         "BuildingWorkshopSynthesisGroupByID" => format!("{template}|{}", required(1)?),
-        "ActivityCoinCost" | "ActivityKilledTotal" => {
+        "ActivityCoinCost" => format!("{template}|{}", required(0)?),
+        "ActivityKilledTotal" => {
             let activity = match required(0)? {
                 crate::activity::act13d5::ORIGINAL => crate::activity::act13d5::RERUN,
                 id => id,
@@ -61,27 +62,6 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
     Some(key)
 }
 
-fn original_shop_key(id: &str) -> Option<&'static str> {
-    match id {
-        "medal_activity_11d0_09" => Some("ActivityCoinCost|act11d0"),
-        "medal_activity_21side_04" => Some("ActivityCoinCost|act21side"),
-        "medal_activity_19side_04" => Some("ActivityCoinCost|act19side"),
-        "medal_activity_29side_03" => Some("ActivityCoinCost|act29side"),
-        _ => None,
-    }
-}
-
-// 活动期次会改写当前勋章参数，两期基线都要冻结，存档目标区分其归属。
-fn shop_editions(id: &str) -> Option<(&'static str, &'static str, i64)> {
-    use crate::activity;
-    match id {
-        act38side::SHOP => Some((activity::act38side::ORIGINAL, activity::act38side::RERUN, act38side::ORIGINAL_SPEND)),
-        act44side::SHOP => Some((activity::act44side::ORIGINAL, activity::act44side::RERUN, act44side::ORIGINAL_SPEND)),
-        act46side::SHOP => Some((activity::act46side::ORIGINAL, activity::act46side::RERUN, act46side::ORIGINAL_SPEND)),
-        _ => None,
-    }
-}
-
 /// 同一计数器键在存档里的最高进度（官方累计值只写进了已达成勋章的 val）。
 fn additive_baselines(
     state: &mut PlayerState,
@@ -94,27 +74,14 @@ fn additive_baselines(
         let Some(val) = state.get(&["medal", "medals", &def.id, "val"]) else { continue };
         let Some(progress) = val[0][0].as_i64().filter(|&v| v > 0) else { continue };
         let target = val[0][1].as_i64();
-        if def.id == "medal_activity_25side_03" && target != Some(param_num(&def.params, 2, 0)) {
-            continue;
-        }
-        let key = if let Some((original, rerun, spend)) = shop_editions(&def.id) {
-            let edition = if target == Some(spend) { original } else { rerun };
-            format!("ActivityCoinCost|{edition}")
+        let key = if def.template == "ActivityCoinCost" {
+            let Some(key) = consumption.get(def).and_then(|policy| policy.baseline_key_for_target(target))
+            else { continue };
+            key
         } else {
-            let original = original_shop_key(&def.id).filter(|_| target == Some(4_000));
-            let configured = consumption.get(def).and_then(|policy| policy.baseline_key_for_target(target));
-            let historical = match def.id.as_str() {
-                "medal_activity_29side_03" => original.or(configured),
-                _ => configured.or(original),
-            };
-            if historical.is_none() && def.template == "ActivityCoinCost"
-                && target != Some(param_num(&def.params, 2, 0))
-            {
-                continue;
-            }
-            historical.unwrap_or(key).to_owned()
+            key
         };
-        let slot = out.entry(key).or_insert(0);
+        let slot = out.entry(key.to_owned()).or_insert(0);
         *slot = progress.max(*slot);
     }
     out
@@ -126,15 +93,12 @@ pub(super) fn baseline_keys(
 ) -> Vec<String> {
     let mut keys = Vec::new();
     for def in defs {
-        keys.extend(def.counter_key.iter().cloned());
-        if let Some(key) = original_shop_key(&def.id) {
-            keys.push(key.to_owned());
-        }
-        if let Some(policy) = consumption.get(def) {
-            keys.push(policy.baseline_key().to_owned());
-        }
-        if let Some((original, rerun, _)) = shop_editions(&def.id) {
-            keys.extend([original, rerun].map(|id| format!("ActivityCoinCost|{id}")));
+        if def.template == "ActivityCoinCost" {
+            if let Some(policy) = consumption.get(def) {
+                keys.extend(policy.baseline_keys().map(str::to_owned));
+            }
+        } else {
+            keys.extend(def.counter_key.iter().cloned());
         }
     }
     keys.sort();

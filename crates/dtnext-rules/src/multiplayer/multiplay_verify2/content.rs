@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{collections::BTreeMap, sync::Arc};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
@@ -165,14 +165,11 @@ impl Content {
     }
 }
 
-pub(super) fn load() -> RuleResult<&'static Content> {
-    static CONTENT: OnceLock<Result<Content, serde_json::Error>> = OnceLock::new();
-    CONTENT
-        .get_or_init(|| {
-            dtnext_json::from_str(include_str!(
-                "../../../../../data/multiplay-verify2/act2vmulti.json"
-            ))
-        })
-        .as_ref()
-        .map_err(|error| RuleError::internal(format!("罗德岛促融共竞内容无效：{error}")))
+pub(super) fn load(package: &Package) -> RuleResult<Arc<Content>> {
+    package.cached_projection(|| -> RuleResult<Arc<Content>> {
+        let row = super::super::autochess_verify1::native_activity(package, ID, "MapTypeDatas")
+            .or_bad_request("当前原包没有罗德岛促融共竞的历史玩法表，请选择该期原包")?;
+        serde_json::from_value::<Content>(row).map(Arc::new)
+            .map_err(|err| RuleError::bad_request(format!("原包促融共竞内容不完整：{err}")))
+    }).as_ref().clone()
 }

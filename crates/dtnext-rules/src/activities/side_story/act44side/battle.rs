@@ -26,27 +26,14 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let suffix = some_or!(stage.stage_id.strip_prefix(PREFIX), return);
+    if !stage.stage_id.starts_with(PREFIX) { return; }
     side_battle::clear_currency(&mut drops.first, &mut drops.normal, |id| {
         id.starts_with("act44side_token_ticket") || id.starts_with("act44side_token_information")
     });
     let edition = some_or!(edition_at(package, started_at, false), return);
     let (_, coin) = some_or!(shop_currency(edition), return);
-    // 掉落展示表仅标记物品类型，数量取两期关卡的公开奖励。
-    let count = match suffix {
-        "01" | "02" | "ex01" | "ex02" => 40,
-        "03" | "04" | "05" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" | "sp01" => 60,
-        "06" | "07" | "08" | "s03" | "sp02" => 80,
-        "ex07" | "ex08" | "s04" | "sp03" => 100,
-        _ => return,
-    };
-    let main = matches!(
-        suffix,
-        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
-    );
-    if let Some(count) = drops.award_currency(coin, count, main.then_some(stage.ap_cost), rank) {
-        if let Some((rumor, item_type)) = content::token(package, edition) {
-            drops.normal.push(RewardBundle::new(rumor, count, item_type));
-        }
+    drops.authored_currency(package, &stage.stage_id, rank, coin);
+    if let Some((rumor, _)) = content::token(package, edition) {
+        drops.authored_currency(package, &stage.stage_id, rank, rumor);
     }
 }

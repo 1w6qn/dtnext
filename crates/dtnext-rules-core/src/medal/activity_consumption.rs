@@ -1,189 +1,197 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
-use serde::Deserialize;
 
-use super::{
-    activity_template_shop, counter_value, param_num, str_list, Derived, MedalDef,
-    MEDAL_CONTAINER, MEDAL_TABLE,
-};
-
-const DATA_KEY: &str = "medal-activity-consumption-editions";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HistoricalTargets {
-    medals: Vec<HistoricalTarget>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HistoricalTarget {
-    id: String,
-    original_target: i64,
-    sources: Vec<String>,
-}
+use crate::activity::{act9d0, window::ActivityPeriod};
+use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
+use super::{counter_value, param_num, str_list, Derived, MedalDef, MEDAL_CONTAINER, MEDAL_TABLE};
 
 #[derive(Default)]
 pub struct Targets {
-    policies: HashMap<String, HistoricalPolicy>,
+    policies: HashMap<String, Policy>,
 }
 
-pub struct HistoricalPolicy {
-    original_activity: String,
-    original_shop: String,
-    original_target: i64,
-    rerun_activity: String,
-    baseline_key: String,
-    shop_counter_key: String,
+struct Edition {
+    id: String,
+    shop: String,
+    target: Option<i64>,
+    baseline: String,
+    counter: String,
 }
 
-impl Targets {
-    fn load(package: &Package) -> anyhow::Result<Self> {
-        let Some(bytes) = package.rule_data(DATA_KEY) else { return Ok(Self::default()) };
-        let data: HistoricalTargets = dtnext_json::from_slice(bytes)?;
-        let mut original = HashMap::with_capacity(data.medals.len());
-        for entry in data.medals {
-            anyhow::ensure!(
-                !entry.id.trim().is_empty() && entry.original_target > 0,
-                "缺少活动消费勋章 ID 或首开门槛无效"
-            );
-            anyhow::ensure!(
-                !entry.sources.is_empty()
-                    && entry.sources.iter().all(|source| source.starts_with("https://")),
-                "活动消费勋章 {} 缺少有效历史资料来源",
-                entry.id
-            );
-            let id = entry.id.clone();
-            anyhow::ensure!(
-                original.insert(id.clone(), entry).is_none(),
-                "重复配置活动消费勋章 {id}"
-            );
-        }
-        let policies = original
-            .into_iter()
-            .filter_map(|(id, entry)| {
-                let medal = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id)?;
-                if medal.str("Template") != Some("ActivityCoinCost") {
-                    return None;
-                }
-                let params = str_list(&medal, "UnlockParam");
-                HistoricalPolicy::resolve(package, &params, entry.original_target)
-                    .map(|policy| (id, policy))
-            })
-            .collect();
-        Ok(Self { policies })
-    }
+pub struct Policy {
+    editions: Vec<Edition>,
+}
 
-    pub fn for_package(package: &Package) -> Arc<Self> {
-        package.cached_projection(|| {
-            Self::load(package).unwrap_or_else(|error| {
-                tracing::error!(config = DATA_KEY, %error, "跳过无效的消费勋章历史配置");
-                Self::default()
-            })
+impl Edition {
+    fn from_row(id: &str, row: Record<'_>, target: Option<i64>) -> Option<Self> {
+        Some(Self {
+            id: id.to_owned(),
+            shop: row.nonempty_str("TemplateShopId")?.to_owned(),
+            target,
+            baseline: format!("ActivityCoinCost|{id}"),
+            counter: format!("ActivityCoinCost|{}", row.nonempty_str("TemplateShopId")?),
         })
     }
 
-    pub fn get(&self, def: &MedalDef) -> Option<&HistoricalPolicy> {
+    fn active(&self, package: &Package, now: i64) -> bool {
+        package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, &self.id)
+            .is_some_and(|row| ActivityPeriod::Claim.contains_with_positive_start(row, now))
+    }
+}
+
+impl Targets {
+    pub fn for_package(package: &Package) -> Arc<Self> {
+        package.cached_projection(|| {
+            let activity_ids = package.keys(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO).unwrap_or_default();
+            let policies = package.keys(MEDAL_TABLE, MEDAL_CONTAINER).unwrap_or_default()
+                .into_iter()
+                .filter_map(|id| {
+                    let medal = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id)?;
+                    if medal.str("Template") != Some("ActivityCoinCost") {
+                        return None;
+                    }
+                    Policy::resolve(package, &activity_ids, medal).map(|policy| (id, policy))
+                })
+                .collect();
+            Self { policies }
+        })
+    }
+
+    pub fn get(&self, def: &MedalDef) -> Option<&Policy> {
         self.policies.get(&def.id)
     }
 }
 
-impl HistoricalPolicy {
-    fn resolve(package: &Package, params: &[String], original_target: i64) -> Option<Self> {
-        let rerun_activity = params.first()?.as_str();
-        let rerun_token = params.get(1)?.as_str();
-        let (original_token, replicate) = rerun_token.rsplit_once("_rep_")?;
-        if replicate.is_empty() || !replicate.bytes().all(|byte| byte.is_ascii_digit()) {
+fn unique_row<'a>(
+    package: &'a Package,
+    ids: &[String],
+    group: &str,
+    token: &str,
+    is_rerun: bool,
+) -> Option<Record<'a>> {
+    let mut matching = ids.iter().filter_map(|id| {
+        let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
+        (row.str("MedalGroupId") == Some(group)
+            && (row.bool("IsReplicate") == Some(true)) == is_rerun
+            && row.str("Id") == Some(id)
+            && act9d0::token(package, id).is_none_or(|authored| authored == token)).then_some(row)
+    });
+    let row = matching.next()?;
+    matching.next().is_none().then_some(row)
+}
+
+fn text_target(text: &str, coin_name: &str) -> Option<i64> {
+    // 只接受明确以同一原包首开代币全名结尾的消费要求；不从其它数字推断。
+    let (scope, amount) = text.split_once("消耗")?;
+    if !scope.contains("活动期间") {
+        return None;
+    }
+    let amount = amount.strip_suffix(coin_name)?.strip_suffix('个')?;
+    if amount.is_empty() || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    amount.parse::<i64>().ok().filter(|&amount| amount > 0)
+}
+
+impl Policy {
+    fn resolve(package: &Package, ids: &[String], medal: Record<'_>) -> Option<Self> {
+        let params = str_list(&medal, "UnlockParam");
+        let authored_id = params.first()?;
+        let authored_coin = params.get(1)?;
+        let target = param_num(&params, 2, 0);
+        if target <= 0 {
             return None;
         }
-        let table = "activity_table";
-        let basics = "BasicInfo";
-        let rerun = package.record(table, basics, rerun_activity)?;
-        if rerun.bool("IsReplicate") != Some(true)
-            || crate::activity::act9d0::token(package, rerun_activity) != Some(rerun_token)
-            || param_num(params, 2, 0) <= 0
+        let authored = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, authored_id)?;
+        if authored.str("Id") != Some(authored_id.as_str()) {
+            return None;
+        }
+        let mut editions = Vec::new();
+        if let Some((coin, _)) = authored_coin.rsplit_once("_rep_")
+            .filter(|(_, edition)| !edition.is_empty() && edition.bytes().all(|byte| byte.is_ascii_digit()))
         {
-            return None;
+            let group = authored.nonempty_str("MedalGroupId");
+            let original_coin = package.record(ITEM_TABLE, ITEMS_CONTAINER, coin);
+            let rerun = if authored.bool("IsReplicate") == Some(true)
+                && act9d0::token(package, authored_id).is_none_or(|token| token == authored_coin)
+            {
+                authored
+            } else {
+                // 活动参数指向首开而代币参数指向复刻。只在同组唯一复刻、
+                // 包内真实存在两个代币且没有反证时解析混合记录。
+                original_coin?;
+                package.record(ITEM_TABLE, ITEMS_CONTAINER, authored_coin)?;
+                unique_row(package, ids, group?, authored_coin, true)?
+            };
+            let rerun_id = rerun.nonempty_str("Id")?;
+            let original = group.and_then(|group| unique_row(package, ids, group, coin, false))
+                .filter(|row| row.i64("RewardEndTime").zip(rerun.i64("StartTime"))
+                    .is_some_and(|(end, start)| end <= start));
+            let original_id = original.and_then(|row| row.nonempty_str("Id"));
+            if authored_id != rerun_id && original_id != Some(authored_id.as_str()) {
+                return None;
+            }
+            editions.push(Edition::from_row(rerun_id, rerun, Some(target))?);
+            if let Some((original, original_id)) = original.zip(original_id) {
+                // 混合原生条目可用结构化复刻代币/门槛，首开仅在活动字段与原文均明确时可用。
+                let original_target = (authored_id == original_id)
+                    .then(|| {
+                        let name = original_coin?.nonempty_str("Name")?;
+                        text_target(medal.str("GetMethod")?, name)
+                    })
+                    .flatten();
+                if let Some(edition) = Edition::from_row(original_id, original, original_target)
+                    .filter(|edition| edition.shop != editions[0].shop)
+                {
+                    editions.push(edition);
+                }
+            }
+        } else {
+            if act9d0::token(package, authored_id).is_some_and(|token| token != authored_coin) {
+                return None;
+            }
+            editions.push(Edition::from_row(authored_id, authored, Some(target))?);
         }
-        let rerun_start = rerun.i64("StartTime")?;
-        let medal_group = rerun.nonempty_str("MedalGroupId")?;
-        // 只接受明确来自同一代币的唯一首开活动；不按命名相似度猜测期次。
-        let mut originals = package
-            .keys(table, basics)?
-            .into_iter()
-            .filter_map(|id| {
-                let row = package.record(table, basics, &id)?;
-                (row.bool("IsReplicate") != Some(true)
-                    && row.i64("RewardEndTime")? < rerun_start
-                    && row.str("MedalGroupId") == Some(medal_group)
-                    && crate::activity::act9d0::token(package, &id) == Some(original_token))
-                .then(|| row.str("Id"))?
-            });
-        let original_activity = originals.next()?;
-        if originals.next().is_some() {
-            return None;
-        }
-        let original_shop = activity_template_shop(package, original_activity)?;
-        if original_shop == activity_template_shop(package, rerun_activity)? {
-            return None;
-        }
-        Some(HistoricalPolicy {
-            original_activity: original_activity.to_owned(),
-            original_shop: original_shop.to_owned(),
-            original_target,
-            rerun_activity: rerun_activity.to_owned(),
-            baseline_key: format!("ActivityCoinCost|{original_activity}"),
-            shop_counter_key: format!("ActivityCoinCost|{original_shop}"),
-        })
+        Some(Self { editions })
     }
 
-    pub fn has_original_shop(&self, shop: &str) -> bool {
-        shop == self.original_shop
+    pub fn matches_shop(&self, shop: &str) -> bool {
+        self.editions.iter().any(|edition| edition.shop == shop)
     }
 
-    pub fn baseline_key(&self) -> &str {
-        &self.baseline_key
+    pub fn baseline_keys(&self) -> impl Iterator<Item = &str> {
+        self.editions.iter().filter(|edition| edition.target.is_some())
+            .map(|edition| edition.baseline.as_str())
     }
 
     pub fn baseline_key_for_target(&self, target: Option<i64>) -> Option<&str> {
-        (target == Some(self.original_target)).then(|| self.baseline_key())
+        let target = target?;
+        let mut matched = self.editions.iter().filter(|edition| edition.target == Some(target));
+        let edition = matched.next()?;
+        matched.next().is_none().then_some(edition.baseline.as_str())
     }
 
     pub fn evaluate(
         &self,
         package: &Package,
         state: &mut PlayerState,
-        original_baseline: i64,
+        baselines: &HashMap<&str, i64>,
         now: i64,
-        rerun: impl FnOnce(&mut PlayerState) -> Option<Derived>,
     ) -> Option<Derived> {
-        if !crate::activity::act9d0::entered(state, package, &self.original_activity) {
+        let mut active = self.editions.iter().filter(|edition| edition.active(package, now));
+        let edition = active.next()?;
+        if active.next().is_some() {
             return None;
         }
-        let original_window = crate::activity::act9d0::rewarding(package, &self.original_activity, now);
-        let rerun_window = crate::activity::act9d0::rewarding(package, &self.rerun_activity, now);
-        if !original_window && !rerun_window {
+        let Some(target) = edition.target else {
+            tracing::debug!(activity = %edition.id, "原包缺少首开消费勋章门槛，跳过该期结算");
             return None;
-        }
-        let original_spend = original_baseline
-            .saturating_add(counter_value(state, &self.shop_counter_key));
-        if original_window {
-            Some(Derived::Progress {
-                progress: original_spend,
-                target: self.original_target,
-            })
-        } else {
-            // 复刻重新评估首开记录，但两期代币分账，不能拼接两个未达标消费额。
-            rerun(state).map(|value| match value {
-                Derived::Progress { progress, target } => Derived::Progress {
-                    progress: original_spend.max(progress),
-                    target,
-                },
-                other => other,
-            })
-        }
+        };
+        let base = baselines.get(edition.baseline.as_str()).copied().unwrap_or(0);
+        let progress = base.saturating_add(counter_value(state, &edition.counter));
+        Some(Derived::Progress { progress, target })
     }
 }

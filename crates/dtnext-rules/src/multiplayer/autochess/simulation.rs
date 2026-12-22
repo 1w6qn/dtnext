@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, OnceLock};
 
 use dtnext_rules_core::character::record_profession;
 use dtnext_rules_core::prelude::*;
@@ -368,10 +367,6 @@ impl Run {
     }
 
     fn view(&self, team: bool, data: &AutoChessData) -> Value {
-        self.view_with_solo_enemy_rounds(team, data, &[])
-    }
-
-    fn view_with_solo_enemy_rounds(&self, team: bool, data: &AutoChessData, enemy_rounds: &[Vec<String>]) -> Value {
         let current = self.rounds.get(&self.round);
         let scene = if team && !self.phase.is_lobby() && self.phase != Phase::Finished {
             self.scene_info()
@@ -454,10 +449,7 @@ impl Run {
             view["bannedBonds"] = json!(draft.selected_bans(mode));
         }
         view["contentHash"] = json!(self.content_hash);
-        let mut global_effects = self.effects.global_battle_effects();
-        if let Some(rounds) = enemy_rounds.get(..usize::from(self.round)) {
-            global_effects.extend(rounds.iter().flatten().map(String::as_str));
-        }
+        let global_effects = self.effects.global_battle_effects();
         if !global_effects.is_empty() || !self.effects.battle_tactics.is_empty() {
             view["globalBattleEffects"] = json!(global_effects);
         }
@@ -467,110 +459,6 @@ impl Run {
             }
         }
         view
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SoloEnemySchedule {
-    activity_id: String,
-    version_id: String,
-    mode_id: String,
-    source: String,
-    round_additions: Vec<Vec<String>>,
-    #[serde(skip)]
-    validated: OnceLock<RuleResult>,
-}
-
-#[derive(Deserialize)]
-struct SoloEnemySchedules(BTreeMap<String, Vec<SoloEnemySchedule>>);
-
-#[derive(Clone, Copy)]
-struct SoloPolicyScope<'a> {
-    content_hash: &'a str,
-    activity_id: &'a str,
-    version_id: &'a str,
-    mode_id: &'a str,
-}
-
-impl<'a> From<&'a Run> for SoloPolicyScope<'a> {
-    fn from(run: &'a Run) -> Self {
-        Self {
-            content_hash: &run.content_hash,
-            activity_id: &run.activity_id,
-            version_id: &run.version_id,
-            mode_id: &run.mode_id,
-        }
-    }
-}
-
-impl SoloEnemySchedules {
-    fn load(package: &Package) -> RuleResult<Option<Arc<Self>>> {
-        package.cached_projection(|| {
-            package.rule_data("stronghold-solo-enemy-effects").map(|bytes| {
-                dtnext_json::from_slice::<Self>(bytes).map(Arc::new)
-                    .map_err(|err| RuleError::internal(format!("卫戍协议单人敌方强化配置无效：{err}")))
-            }).transpose()
-        }).as_ref().clone()
-    }
-
-    fn for_solo_run(package: &Package, season: &Value, run: &Run) -> RuleResult<Option<Arc<Self>>> {
-        if !run.is_regulation() || run.phase == Phase::Finished {
-            return Ok(None);
-        }
-        Self::for_solo_mode(package, season, run.into())
-    }
-
-    fn for_solo_mode(
-        package: &Package, season: &Value, scope: SoloPolicyScope<'_>,
-    ) -> RuleResult<Option<Arc<Self>>> {
-        let mode = &season["modeDataDict"][scope.mode_id];
-        let Some(level) = season::regulation_solo_level(package, scope.mode_id, mode) else {
-            return Ok(None);
-        };
-        let difficulty = mode["difficultyDesc"].as_str();
-        let requires_effects = match difficulty {
-            Some("0") if level == 1 => false,
-            Some(text) if level > 1
-                && text.strip_prefix('+').filter(|delta| !delta.starts_with('0') && delta.bytes().all(|b| b.is_ascii_digit()))
-                    .and_then(|delta| delta.parse::<u8>().ok()) == Some(level - 1) => true,
-            _ => return Err(RuleError::internal("卫戍协议单人强化档位配置无效")),
-        };
-        let schedules = Self::load(package)?;
-        let rounds = schedules.as_deref().map(|rows| rows.for_mode(scope, season)).transpose()?.flatten();
-        RuleError::reject_if(
-            requires_effects && rounds.is_none_or(|rounds| rounds.iter().all(Vec::is_empty)),
-            "当前内容包缺少该档位的逐回合敌方强化配置，无法开始或继续卫戍协议",
-        )?;
-        Ok(schedules)
-    }
-
-    fn for_run(&self, run: &Run, season: &Value) -> RuleResult<Option<&[Vec<String>]>> {
-        self.for_mode(run.into(), season)
-    }
-
-    fn for_mode(&self, scope: SoloPolicyScope<'_>, season: &Value) -> RuleResult<Option<&[Vec<String>]>> {
-        let mut matching = self.0.get(scope.content_hash).into_iter().flatten().filter(|s| {
-            s.activity_id == scope.activity_id && s.version_id == scope.version_id && s.mode_id == scope.mode_id
-        });
-        let Some(schedule) = matching.next() else { return Ok(None) };
-        RuleError::internal_if(matching.next().is_some(), "duplicate Stronghold solo enemy schedule")?;
-        let additions = &schedule.round_additions;
-        schedule.validated.get_or_init(|| {
-            let levels = season["battleDataDict"][scope.mode_id].as_object();
-            RuleError::internal_if(
-                schedule.source.trim().is_empty() || additions.is_empty()
-                    || !levels.is_some_and(|levels| levels.len() == additions.len()
-                        && (1..=additions.len()).all(|round| levels.contains_key(&round.to_string())))
-                    || additions.iter().flatten().any(|id| {
-                        season["effectInfoDataDict"][id]["effectId"].as_str() != Some(id.as_str())
-                            || !season["effectBuffInfoDataDict"][id].as_array().is_some_and(|rows| !rows.is_empty())
-                    }),
-                "invalid Stronghold solo enemy schedule for the selected package and mode",
-            )
-        }).as_ref().map_err(Clone::clone)?;
-        // Deliver the native effect IDs, not recomputed multipliers: each has its own exclusions.
-        Ok(Some(additions))
     }
 }
 
@@ -692,28 +580,6 @@ pub struct RunIdentity {
     pub battle_id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct SoloReloadPolicy {
-    // The package's named version resolves the scope; this is a duration, not an epoch.
-    reload_seconds: std::num::NonZeroU32,
-    source: String,
-}
-
-fn regulation_solo_reload_seconds(package: &Package, version: &str) -> RuleResult<i64> {
-    let policies = package.cached_projection(|| {
-        let bytes = package.rule_data("stronghold-solo-reload")
-            .or_bad_request("当前内容包缺少卫戍协议单人重载间隔配置")?;
-        dtnext_json::from_slice::<BTreeMap<String, SoloReloadPolicy>>(bytes)
-            .map_err(|err| RuleError::internal(format!("invalid Stronghold solo reload rule: {err}")))
-    });
-    let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
-        .get(version)
-        .filter(|policy| !policy.source.trim().is_empty())
-        .or_internal("missing audited Stronghold solo reload rule")?;
-    Ok(i64::from(policy.reload_seconds.get()))
-}
-
 pub fn create_team(
     state: &mut PlayerState,
     package: &Package,
@@ -731,7 +597,6 @@ pub fn create_team(
     let address = text(args, "serverAddress");
     if let Some(mut run) = Run::read(state, activity)?.filter(|run| !run.stale_lobby(data, version)) {
         if run.phase.is_lobby() && run.mode_id == mode {
-            validate_solo_run_rules(package, run.season(data)?, &run)?;
             if run.address != address {
                 run.address = address.to_owned();
                 season::set_team(state, activity, run.team_info())?;
@@ -759,33 +624,25 @@ pub fn create_team(
     }
     let mode_range = int(args, "matchOpt");
     RuleError::reject_if(!(0..=1).contains(&mode_range) || address.is_empty(), "卫戍协议队伍配置无效")?;
-    let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
-    let protect = super::data::is_regulation_version(version)
-        .then(|| season::state_path(activity, &["protectTs"]));
-    if protect.as_ref().is_some_and(|path| state.get_i64(path).unwrap_or(0) > phase_now) {
-        // AutoChessServiceCommonResultType::TOO_FAST; the client displays protectTs.
-        return Ok(json!({"result": 1, "team": empty_team()}));
+    if super::data::is_regulation_version(version) {
+        let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
+        let protect = season::state_path(activity, &["protectTs"]);
+        if state.get_i64(&protect).unwrap_or(0) > phase_now {
+            return Ok(json!({"result": 1, "team": empty_team()}));
+        }
+        // The native activity table has no duration for this server-issued protection deadline.
+        // Fail the new-room action without writing an invented deadline or blocking old rooms.
+        return Err(RuleError::bad_request("当前原始资源包未提供卫戍协议单人重载保护时长，无法新建模拟"));
     }
     let mut run = compose_run(
         state, package, data, uid, now, activity, version, season, config, args, identity, false,
     )?;
-    validate_solo_run_rules(package, season, &run)?;
-    // 仅新房间按当前包计算截止时间，重载须保留原有绝对时间。
-    let protect = protect.map(|path| -> RuleResult<_> {
-        let seconds = regulation_solo_reload_seconds(package, version)?;
-        let deadline = phase_now.checked_add(seconds)
-            .or_internal("Stronghold solo reload deadline overflow")?;
-        Ok((path, deadline))
-    }).transpose()?;
     // 规程单人需在首次下发情报时才开始选择计时，不能把进房等待算进盟约选择。
     if run.opening_bonds.is_some() {
         run.deadline = 0;
     }
     season::set_team(state, activity, run.team_info())?;
     run.save(state)?;
-    if let Some((path, deadline)) = protect {
-        state.set_value(&path, json!(deadline))?;
-    }
     Ok(json!({"result": 0, "team": run.team_info()}))
 }
 
@@ -1211,126 +1068,27 @@ fn enter_preparation(run: &mut Run, special: Option<SpecialPreparation>, now: i6
     run.purchases.clear();
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct SoloCombatPolicy {
-    ordinary_round_seconds: Box<[std::num::NonZeroU32]>,
-    fast_ordinary_rounds: std::num::NonZeroU8,
-    boss_normal_seconds: std::num::NonZeroU32,
-    source: String,
+// The native turn table provides preparation and boss overtime, not the
+// normal combat limit or round-by-round enemy additions for Regulation solo.
+fn require_native_solo_combat_rules(run: &Run) -> RuleResult {
+    RuleError::reject_if(
+        run.is_regulation(),
+        "当前原始资源包缺少卫戍协议单人作战限时或敌方强化配置，无法开始本回合作战",
+    )
 }
 
-// 规程序列 I 的战斗倒计时独立于 turnInfo.normalPhaseTime 的休整预算，战斗仍由客户端执行。
-fn regulation_solo_combat_seconds(
-    package: &Package,
-    season: &Value,
-    version: &str,
-    mode: &str,
-    round: u8,
-    boss: bool,
-) -> RuleResult<Option<i64>> {
-    if !super::data::is_regulation_version(version) {
-        return Ok(None);
-    }
-    let groups = &season["modeGroupDataDict"];
-    let contains_mode = |group: &str| -> RuleResult<bool> {
-        let ids = groups[group]["modeIds"]
-            .as_array()
-            .filter(|ids| {
-                !ids.is_empty()
-                    && ids.iter().all(|id| id.as_str().is_some_and(|id| !id.is_empty()))
-            })
-            .ok_or_else(|| {
-                RuleError::internal(format!("missing or invalid AutoChess mode group {group}"))
-            })?;
-        Ok(ids.iter().any(|id| id.as_str() == Some(mode)))
-    };
-    let fast = contains_mode("GROUP_FAST")?;
-    let graded = contains_mode("GROUP_SINGLE")?;
-    if !fast && !graded {
-        return Ok(None);
-    }
-    RuleError::internal_if(
-        (fast && graded)
-            || !enum_is(package, &season["modeDataDict"][mode]["modeType"],
-                super::data::MODE_TYPE_ENUM, "SINGLE"),
-        "invalid AutoChess solo combat mode membership",
-    )?;
-    combat_limit(package, version, fast, round, boss)
+// A new scene connection reconstructs SceneStatus; for amplified battles the
+// original content only carries effect definitions, not the applied sequence.
+fn require_native_solo_scene_rules(package: &Package, season: &Value, run: &Run) -> RuleResult {
+    let mode = &season["modeDataDict"][&run.mode_id];
+    let requires_schedule = run.is_regulation() && run.phase == Phase::Battle
+        && season::regulation_solo_level(package, &run.mode_id, mode).is_some_and(|level| level > 1);
+    RuleError::reject_if(
+        requires_schedule,
+        "当前原始资源包缺少本回合的敌方强化配置，无法恢复该局作战画面",
+    )
 }
 
-pub(super) fn solo_mode_has_rules(
-    package: &Package,
-    data: &AutoChessData,
-    season: &Value,
-    activity: &str,
-    version: &str,
-    mode: &str,
-) -> bool {
-    let validate = || -> RuleResult {
-        SoloEnemySchedules::for_solo_mode(package, season, SoloPolicyScope {
-            content_hash: &data.content_hash, activity_id: activity, version_id: version, mode_id: mode,
-        })?;
-        regulation_solo_reload_seconds(package, version)?;
-        let rounds = rows(&season["battleDataDict"], mode)?;
-        let count = u8::try_from(rounds.len()).ok().filter(|&count| count > 0)
-            .or_internal("missing AutoChess solo rounds")?;
-        for round in 1..=count {
-            let levels = rounds.get(&round.to_string()).and_then(Value::as_array)
-                .filter(|levels| !levels.is_empty()).or_internal("missing AutoChess solo round")?;
-            for level in levels {
-                regulation_solo_combat_seconds(
-                    package, season, version, mode, round, !text(level, "bossId").is_empty(),
-                )?.or_internal("missing AutoChess solo combat limit")?;
-            }
-        }
-        Ok(())
-    };
-    validate().is_ok()
-}
-
-fn validate_solo_run_rules(package: &Package, season: &Value, run: &Run) -> RuleResult {
-    if !run.is_regulation() || run.phase == Phase::Finished {
-        return Ok(());
-    }
-    SoloEnemySchedules::for_solo_run(package, season, run)?;
-    for (&round, data) in &run.rounds {
-        regulation_solo_combat_seconds(
-            package, season, &run.version_id, &run.mode_id, round, !data.boss_id.is_empty(),
-        )?;
-    }
-    Ok(())
-}
-
-fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: bool) -> RuleResult<Option<i64>> {
-    let policies = package.cached_projection(|| {
-        let bytes = package.rule_data("stronghold-solo-combat")
-            .or_bad_request("当前内容包缺少卫戍协议单人作战时限配置")?;
-        dtnext_json::from_slice::<BTreeMap<String, SoloCombatPolicy>>(bytes)
-            .map_err(|err| RuleError::internal(format!("invalid Stronghold solo combat rule: {err}")))
-    });
-    let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
-        .get(version)
-        .filter(|p| {
-            !p.source.trim().is_empty()
-                && usize::from(p.fast_ordinary_rounds.get()) <= p.ordinary_round_seconds.len()
-                && p.ordinary_round_seconds.len() <= usize::from(u8::MAX)
-        }).or_internal("missing or invalid audited Stronghold solo combat rule")?;
-    if boss {
-        return Ok(Some(i64::from(policy.boss_normal_seconds.get())));
-    }
-    let index = round.checked_sub(1).map(usize::from).or_internal("无效的卫戍协议单人回合")?;
-    let limits = &policy.ordinary_round_seconds;
-    let usable = if fast {
-        &limits[..usize::from(policy.fast_ordinary_rounds.get())]
-    } else {
-        &limits[..]
-    };
-    usable.get(index).map(|seconds| Some(i64::from(seconds.get())))
-        .or_internal("卫戍协议单人作战时限缺少本回合配置")
-}
-
-// PC 从协议截止时间减去扣血段以展示常规作战结束时间，该值不能作为模拟截止时间。
 fn boss_force_end_ts(data: &AutoChessData, mode: &str, round: u8, normal_end: i64) -> Option<i64> {
     let decay_seconds = data.shared["turnInfoDataDict"][mode][round.to_string()]["bossTurnHpReduceTime"]
         .as_i64()
@@ -1338,19 +1096,12 @@ fn boss_force_end_ts(data: &AutoChessData, mode: &str, round: u8, normal_end: i6
     (normal_end > 0).then(|| normal_end.saturating_add(decay_seconds))
 }
 
-fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> RuleResult {
+fn begin_battle(run: &mut Run, season: &Value, now: i64) -> RuleResult {
+    require_native_solo_combat_rules(run)?;
     end_preparation(run, season)?;
     let customer = mystery_customer(season, std::iter::once(run.effects.directive_band(season, &run.band_id)));
     apply_mystery_customer(run, customer)?;
-    if run.is_regulation() {
-        // 暂离后从休整效果结算完毕的状态重开作战。
-        run.solo_battle_start = Some(SoloBattleStart {
-            hp: run.hp,
-            bonds: run.economy.bonds.clone(),
-            bond_peaks: None,
-        });
-    }
-    start_combat(run, package, season, now)
+    start_combat(run, season, now)
 }
 
 impl Round {
@@ -1363,17 +1114,9 @@ impl Round {
     }
 }
 
-fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> RuleResult {
-    let round = run.rounds.get_mut(&run.round).or_internal("missing AutoChess round")?;
-    let combat_seconds = regulation_solo_combat_seconds(
-        package, season, &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
-    )?;
-    if !round.boss_id.is_empty() {
-        if let Some(seconds) = combat_seconds {
-            // The transport and the boss state must start overtime together.
-            round.boss_reduce_seconds = seconds;
-        }
-    }
+fn start_combat(run: &mut Run, season: &Value, now: i64) -> RuleResult {
+    require_native_solo_combat_rules(run)?;
+    let round = run.rounds.get(&run.round).or_internal("missing AutoChess round")?;
     run.boss = if round.boss_id.is_empty() {
         None
     } else {
@@ -1384,11 +1127,7 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
     };
     run.phase = Phase::Battle;
     // 到达常规阶段截止时间仍须等待客户端上报战斗结果。
-    run.deadline = match combat_seconds {
-        Some(seconds) => now.saturating_add(seconds),
-        None if run.boss.is_none() => now.saturating_add(round.preparation_seconds),
-        None => 0,
-    };
+    run.deadline = if run.boss.is_none() { now.saturating_add(round.preparation_seconds) } else { 0 };
     Ok(())
 }
 
@@ -1807,7 +1546,7 @@ fn tick(
         Phase::Strategy => choose_strategy(run, package, data, season, "", now)?,
         Phase::Diy => select_diy(run, season, &json!([]))?,
         Phase::SpecialPreparation => complete_special(run, data, season, None, now)?,
-        Phase::Preparation => begin_battle(run, package, season, now)?,
+        Phase::Preparation => begin_battle(run, season, now)?,
         _ => {}
     }
     Ok(())
@@ -1845,15 +1584,9 @@ pub fn socket_command(
     run.refresh_equipment_stock(EquipmentStock::default());
     RuleError::reject_if(!team && run.phase.is_lobby(), "卫戍协议场景尚未开启")?;
     let season = run.season(data)?;
-    let schedules = if matches!(action, "leave" | "quit") {
-        None
-    } else {
-        if matches!(action, "connect" | "backTeam") {
-            validate_solo_run_rules(package, season, &run)?;
-        }
-        SoloEnemySchedules::for_solo_run(package, season, &run)?
-    };
-    let enemy_rounds = schedules.as_deref().map(|s| s.for_run(&run, season)).transpose()?.flatten().unwrap_or_default();
+    if !team && action == "connect" {
+        require_native_solo_scene_rules(package, season, &run)?;
+    }
     run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
@@ -1866,7 +1599,7 @@ pub fn socket_command(
         tick(&mut run, package, data, season, time)?;
         if previous != run.phase {
             run.save(state)?;
-            let mut view = solo_view(&run, team, package, data, season, enemy_rounds);
+            let mut view = solo_view(&run, team, package, data, season);
             view["phaseExpired"] = json!(true);
             return Ok(view);
         }
@@ -1956,7 +1689,7 @@ pub fn socket_command(
             true
         }
         (false, "preparationReady", Phase::Preparation) if int(args, "readyType") == 1 => {
-            begin_battle(&mut run, package, season, now)?;
+            begin_battle(&mut run, season, now)?;
             true
         }
         (false, "quit", phase) if phase != Phase::Finished => {
@@ -2009,7 +1742,7 @@ pub fn socket_command(
         }
         (false, "pause", Phase::Paused) if run.is_regulation() => false,
         (false, "resume", Phase::Paused) if run.solo_battle_start.is_some() => {
-            start_combat(&mut run, package, season, now)?;
+            start_combat(&mut run, season, now)?;
             true
         }
         (false, "resume", Phase::Paused)
@@ -2090,7 +1823,7 @@ pub fn socket_command(
     if changed || corrected_boss_board {
         run.save(state)?;
     }
-    let mut view = solo_view(&run, team, package, data, season, enemy_rounds);
+    let mut view = solo_view(&run, team, package, data, season);
     attach_golden_char_broadcast(&mut view, data, merge);
     attach_scene_notice(&mut view, data, notice);
     Ok(view)
@@ -2159,9 +1892,9 @@ fn attach_golden_char_broadcast(
 }
 
 fn solo_view(
-    run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value, enemy_rounds: &[Vec<String>],
+    run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value,
 ) -> Value {
-    let mut view = run.view_with_solo_enemy_rounds(team, data, enemy_rounds);
+    let mut view = run.view(team, data);
     if let Some(draft) = &run.opening_bonds {
         if run.phase.is_lobby() {
             view["bannedOptions"] = draft.options(
@@ -2400,7 +2133,7 @@ pub fn http_command(
         }) else {
             return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));
         };
-        validate_solo_run_rules(package, run.season(data)?, &run)?;
+        require_native_solo_scene_rules(package, run.season(data)?, &run)?;
         if expire_reconnect(&mut run, time) {
             run.save(state)?;
             return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));

@@ -8,3 +8,5 @@ pub(crate) mod sidestory;
 pub(crate) use dtnext_rules_core::activity::tables;
 pub mod template_trap;
 pub(super) use dtnext_rules_core::activity::window;
+mod native_settlement;
+pub(crate) use native_settlement::{apply_native_settlement, require_native_settlement};

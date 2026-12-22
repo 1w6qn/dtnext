@@ -2,7 +2,6 @@
 
 mod activity;
 mod content;
-mod drops;
 mod story;
 
 pub(crate) use activity::{
@@ -10,7 +9,6 @@ pub(crate) use activity::{
     stage_open, standard_stage, WALLET,
 };
 pub use activity::{rewarding, stage_belongs};
-pub(crate) use drops::roll_drops;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;

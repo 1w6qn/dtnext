@@ -7,16 +7,7 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::common::{self, default_ending, mode_id};
 
-const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
-const ZONE_SCORES_ROGUE6: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
-
-/// 界园特殊模式没有样本奖励，保留原客户端结算展示值。
-const JIYUAN_SPECIAL_DISPLAY_EFFICIENCY: f64 = 1.2000000000000002;
-
 fn buff_score_cap(pkg: &Package, theme: &str) -> Option<i64> {
-    if !matches!(theme, "rogue_2" | "rogue_3") {
-        return Some(22400); // 其他主题保留原实测上限。
-    }
     let detail = pkg.rogue_detail(theme)?;
     let total = detail.table("DetailConst")?.i64("OuterBuffTokenSum")?;
     let ratio = detail.table("GameConst")?.i64("GpScoreRatio")?;
@@ -146,7 +137,7 @@ fn game_settle_inner(
 
     let growth_score_cap = buff_score_cap(pkg, &theme);
     let mut score = build_score(
-        state, pkg, &theme, &mode, mode_grade, &record, &brief, success, &current, &outer,
+        state, pkg, &theme, &mode, mode_grade, &record, success, &current, &outer,
         growth_score_cap,
     )?;
     let score_i64 = score.field_i64("score").unwrap_or(0);
@@ -217,7 +208,14 @@ fn game_settle_inner(
             buff_score_after = buff_score_after.min(score_cap).max(buff_score_before);
             score["accumulation"] = json!([buff_score_before, buff_score_after]);
         }
-        let available = growth_left.saturating_sub(point_owned_before).max(0);
+        let mut available = growth_left.saturating_sub(point_owned_before).max(0);
+        if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
+            // 原表给的是成长点总量，不是累计积分显示上限。
+            let budget = detail.table("DetailConst").and_then(|c| c.i64("OuterBuffTokenSum"))
+                .filter(|&value| value > 0).or_bad_request("当前原包缺少本主题成长点总量")?;
+            let spent = outer_get_i64(&outer, "buff", "pointCost");
+            available = available.min(budget.saturating_sub(spent).saturating_sub(point_owned_before).max(0));
+        }
         let total = saved.saturating_add(score_i64.max(0));
         let earned = (total / ratio).min(available);
         let point_owned = point_owned_before.saturating_add(earned);
@@ -334,118 +332,29 @@ fn game_settle_inner(
     })
 }
 
-fn jiyuan_passed_with_sky_return(
-    state: &mut PlayerState, pkg: &Package, current: &Value, brief: &Value, success: i64,
-) -> Option<i64> {
-    if current["game"]["mode"].as_str() != Some("NORMAL")
-        || brief["mode"].as_str() != Some("NORMAL")
-        || brief["over"].as_bool() != Some(true)
-        || brief["success"].as_i64() != Some(success)
-        || !matches!(success, 0 | 1)
-    {
-        return None;
+fn native_score_breakdown(
+    state: &mut PlayerState, pkg: &Package, theme: &str, mode: &str,
+    record: &Value, success: i64, current: &Value,
+) -> RuleResult<[[i64; 2]; 7]> {
+    if theme == "rogue_5" && mode != "NORMAL" {
+        return Err(RuleError::bad_request("当前原包未标明界园特殊模式的结算展示倍率；保留本次探索"));
     }
-    let zone = current.pointer("/player/cursor/zone")?.as_i64()?;
-    let key = zone.to_string();
-    let base_id = format!("zone_{zone}");
-    let map = current.pointer("/map/zones")?.as_object()?;
-    let ordinary = map.get(&key)?;
-    let id = ordinary["id"].as_str()?;
-    if zone <= 0
-        || ordinary["index"].as_i64() != Some(zone)
-        || ordinary.get("type").is_some()
-        || (id != base_id.as_str() && id != format!("{base_id}_b").as_str())
-        || brief["endZoneId"].as_str() != Some(base_id.as_str())
-    {
-        return None;
-    }
-
-    // 天途额外层分只计入已核实的返回路径。
-    let sky = current.pointer("/module/sky/zones")?.as_object()?;
-    let private = crate::ext::ext_get(state, &["rlv2", "run", "sky"])?;
-    let private_maps = private.get("maps")?.as_object()?;
-    if private.get("entry").is_some() || sky.is_empty() || sky.len() != private_maps.len()
-        || sky.contains_key(&key)
-    {
-        return None;
-    }
-    let mut sky_ids = Vec::with_capacity(sky.len());
-    for (key, row) in sky {
-        let authored_id = row["id"].as_str()?;
-        let visible = map.get(key)?;
-        let index = key.parse::<i64>().ok()?;
-        let origin = private_maps.get(key)?["origin"].as_i64()?.to_string();
-        if visible["id"].as_str() != Some(authored_id)
-            || visible["type"].as_str() != Some("SP")
-            || visible["index"].as_i64() != Some(index)
-            || row["ap"].as_i64() != Some(0)
-            || !row["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
-            || !visible["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
-        {
-            return None;
-        }
-        sky_ids.push(authored_id);
-    }
-
-    let bonus = super::development::jiyuan_sky_return_bonus(pkg, &sky_ids)?;
-    let entered = crate::ext::ext_get(state, &["rlv2", "run", "enteredZones"])?;
-    let entered = entered.as_object()?;
-    let passed = match crate::ext::ext_get(state, &["rlv2", "run", "passedZones"]) {
-        Some(value) => value.as_i64()?,
-        None if zone == 1 => 0,
-        None => return None,
-    };
-    if entered.len() != usize::try_from(passed).ok()?.checked_add(1)?
-        || !entered.contains_key("zone_1")
-        || !entered.contains_key(&base_id)
-        || entered.values().any(|n| n.as_i64() != Some(1))
-    {
-        return None;
-    }
-    if success == 1 {
-        let node = super::cursor_node(current)?.node;
-        if node["zone_end"].as_bool() != Some(true)
-            || super::jiyuan_mechanics::continues(current, zone)
-            || super::training::jiyuan_ending(pkg, node["stage"].as_str()?)?.as_str()
-                != brief["ending"].as_str()?
-        {
-            return None;
-        }
-    }
-    Some(passed.saturating_add(success).saturating_add(bonus))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_score(
-    state: &mut PlayerState,
-    pkg: &Package,
-    theme: &str,
-    mode: &str,
-    mode_grade: i64,
-    record: &Value,
-    brief: &Value,
-    success: i64,
-    current: &Value,
-    outer: &Value,
-    growth_score_cap: Option<i64>,
-) -> RuleResult<Value> {
     let rl06 = theme == "rogue_6";
     // 换层后到首个节点前，trace 尚未包含已进入的新层。
     let passed = crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
         .unwrap_or(0).saturating_add(i64::from(success == 1));
-    let zone_tier = if theme == "rogue_5" && mode == "NORMAL" {
-        jiyuan_passed_with_sky_return(state, pkg, current, brief, success).unwrap_or(passed)
-    } else if theme == super::sami_story::THEME && mode != "NORMAL" {
+    // The zone catalogue identifies the sky areas, not whether a visit adds a
+    // scored floor. Preserve the run rather than producing an invented settlement.
+    if theme == "rogue_5" && mode == "NORMAL"
+        && current.pointer("/module/sky/zones").and_then(Value::as_object).is_some_and(|zones| !zones.is_empty())
+    {
+        return Err(RuleError::bad_request("当前原包未提供天途访问的结算层数计入规则，已保留本次探索"));
+    }
+    let zones = if theme == super::sami_story::THEME && mode != "NORMAL" {
         record_i64(record, "cntZone") - i64::from(success != 1)
     } else {
         passed
-    }.clamp(0, 7) as usize;
-    let table = if theme == "rogue_6" {
-        ZONE_SCORES_ROGUE6
-    } else {
-        ZONE_SCORES
-    };
-    let zone_score = table[zone_tier];
+    }.max(0);
     let steps = if record.field_i64("cntArrivedNode")
         .is_some()
     {
@@ -487,24 +396,32 @@ fn build_score(
     } else {
         (steps, progress_items(state, current), progress_recruits(state, current))
     };
-    let detail = json!([
-        [if rl06 { zone_tier.min(6) } else { zone_tier } as i64, zone_score],
-        [steps, steps],
-        [normal, normal.saturating_mul(10)],
-        [elite, elite.saturating_mul(20)],
-        [boss, boss.saturating_mul(30)],
-        [items, items.saturating_mul(5)],
-        [recruits, recruits.saturating_mul(2)],
-    ]);
-    let raw = zone_score
-        .saturating_add(steps)
-        .saturating_add(normal.saturating_mul(10))
-        .saturating_add(elite.saturating_mul(20))
-        .saturating_add(boss.saturating_mul(30))
-        .saturating_add(items.saturating_mul(5))
-        .saturating_add(recruits.saturating_mul(2));
-    let factor = score_factor(pkg, theme, mode, mode_grade);
-    let score = (raw as f64 * factor).floor() as i64;
+    // 原包有难度倍率，却没有各项基础得分。未获得的项目贡献为零；
+    // 有实际进度时不能套用旧版本样本的分值，也不能给出零分结算。
+    let counts = [zones, steps, normal, elite, boss, items, recruits];
+    let labels = ["层数", "移动", "普通作战", "紧急作战", "首领", "藏品", "招募"];
+    if let Some((amount, label)) = counts.into_iter().zip(labels).find(|(amount, _)| *amount != 0) {
+        return Err(RuleError::bad_request(format!("当前原包未列出{theme}的{label}基础积分（本次计数 {amount}）；保留本次探索")));
+    }
+    Ok(counts.map(|count| [count, 0]))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_score(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    mode: &str,
+    mode_grade: i64,
+    record: &Value,
+    success: i64,
+    current: &Value,
+    outer: &Value,
+    growth_score_cap: Option<i64>,
+) -> RuleResult<Value> {
+    let detail = native_score_breakdown(state, pkg, theme, mode, record, success, current)?;
+    let factor = score_factor(pkg, theme, mode, mode_grade)?;
+    let score: i64 = detail.iter().map(|entry| entry[1]).sum();
     let bp_from = outer_get_i64(outer, "bp", "point");
     let buff_score_before = outer_get_i64(outer, "buff", "score");
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
@@ -528,14 +445,10 @@ fn build_score(
         let percent = crate::rlv2::caerula::progress::sample_efficiency(pkg, outer);
         (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
     } else if theme == "rogue_5" {
-        if mode == "NORMAL" {
-            let percent = crate::rlv2::development::jiyuan_settlement_percent(
-                pkg, outer.pointer("/buff/unlocked"), mode_grade,
-            )?;
-            (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
-        } else {
-            (JIYUAN_SPECIAL_DISPLAY_EFFICIENCY, 0)
-        }
+        let percent = crate::rlv2::development::jiyuan_settlement_percent(
+            pkg, outer.pointer("/buff/unlocked"), mode_grade,
+        )?;
+        (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
     } else {
         return Err(RuleError::bad_request(format!("集成战略主题缺少结算规则：{theme}")));
     };
@@ -552,29 +465,13 @@ fn build_score(
     }))
 }
 
-/// 命中行缺 ScoreFactor 时按 0 处理（官服 706）。HARD 缺行，暂按 2125 单一样本对应的普通四档处理。
-fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> f64 {
-    if theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE") {
-        return 0.0;
-    }
-    let detail = some_or!(pkg.rogue_detail(theme), return 1.0);
-    let rows = some_or!(detail.list("Difficulties"), return 1.0);
-    let want = mode_id(mode);
-    if let Some(row) = find_difficulty_row(&rows, want, mode_grade) {
-        return match row.f32("ScoreFactor") {
-            Some(value) => factor_f64(value),
-            None => 0.0,
-        };
-    }
-    if mode == "HARD" {
-        if let Some(row) = find_difficulty_row(&rows, mode_id("NORMAL"), 4) {
-            return match row.f32("ScoreFactor") {
-                Some(value) => factor_f64(value),
-                None => 0.0,
-            };
-        }
-    }
-    1.0
+fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> RuleResult<f64> {
+    pkg.rogue_detail(theme).and_then(|detail| {
+        let rows = detail.list("Difficulties")?;
+        let row = find_difficulty_row(&rows, mode_id(mode), mode_grade)?;
+        // 命中真实行以后，FlatBuffer 不存储值为零的标量；不能用其他模式的行代替缺行。
+        Some(factor_f64(row.f32("ScoreFactor").unwrap_or(0.0)))
+    }).ok_or_else(|| RuleError::bad_request(format!("当前原包没有 {theme}/{mode}/{mode_grade} 对应的结算倍率行")))
 }
 
 fn find_difficulty_row<'a>(
@@ -1228,11 +1125,11 @@ pub fn build_summary(
         _ => {}
     }
 
-    Ok(SettleSummary {
-        theme,
-        brief: Value::Object(brief),
-        record: Value::Object(record),
-    })
+    let record = Value::Object(record);
+    let settlement_mode = game["mode"].as_str().or_bad_request("集成战略对局缺少模式")?;
+    native_score_breakdown(state, pkg, &theme, settlement_mode, &record, success, &current)?;
+    score_factor(pkg, &theme, settlement_mode, game["modeGrade"].i64_or_zero())?;
+    Ok(SettleSummary { theme, brief: Value::Object(brief), record })
 }
 
 /// missionBp 只含委托新增收益，常规探索和实践者报酬分别列在 score 与 monthTeam。

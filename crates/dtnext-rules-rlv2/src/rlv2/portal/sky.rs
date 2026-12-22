@@ -710,6 +710,8 @@ pub(in crate::rlv2) fn enter(
     now: i64,
 ) -> RuleResult {
     RuleError::reject_if(current["game"]["theme"].as_str() != Some("rogue_5"), "岁兽残识仅适用于岁的界园志异")?;
+    RuleError::reject_if(current["game"]["mode"].as_str() == Some("NORMAL"),
+        "当前原包未提供天途访问结算层数，无法开启新的常规天途访问；可继续原地图")?;
     let (zone_id, layout) = if choice == jiyuan_mechanics::WHISTLE {
         let destination = relic_buffs(pkg, "rogue_5", choice).into_iter().flatten()
             .find(|buff| buff.key == "portal_teleport")

@@ -163,57 +163,17 @@ pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -
     theme_display_values(pkg, "rogue_5", unlocked, key).sum()
 }
 
-const JIYUAN_SETTLEMENT_RULE: &str = "rlv2-jiyuan-settlement";
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct JiyuanSettlementRule {
-    content_hashes: Vec<String>,
-    base_percent: std::num::NonZeroU8,
-    #[serde(default)]
-    difficulty_bonus_percent: Option<u8>,
-    #[serde(default, rename = "sources")]
-    _sources: Vec<String>,
-    sky_return: JiyuanSkyReturnRule,
-}
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct JiyuanSkyReturnRule {
-    zone_ids: Vec<String>,
-    bonus_floors: std::num::NonZeroU8,
-}
-
 struct JiyuanSettlement {
-    rules: JiyuanSettlementRule,
     difficulty_nodes: Vec<(String, (i64, i64))>,
 }
 
 fn jiyuan_settlement(pkg: &Package) -> Arc<RuleResult<JiyuanSettlement>> {
-    pkg.cached_projection(|| {
-        let bytes = pkg.rule_data(JIYUAN_SETTLEMENT_RULE)
-            .or_bad_request("当前内容包未配置界园常规行动结算规则（rlv2-jiyuan-settlement）")?;
-        decode_jiyuan_settlement(pkg, bytes).map_err(|error| {
-            RuleError::bad_request(format!("当前内容包的界园常规行动结算规则无效：{error}"))
-        })
-    })
+    pkg.cached_projection(|| read_jiyuan_settlement(pkg).map_err(|error| {
+        RuleError::bad_request(format!("当前原包缺少可验证的界园样本增幅：{error}"))
+    }))
 }
 
-fn decode_jiyuan_settlement(pkg: &Package, bytes: &[u8]) -> Result<JiyuanSettlement, String> {
-    let rules = dtnext_json::from_slice::<JiyuanSettlementRule>(bytes)
-        .map_err(|error| error.to_string())?;
-    if !rules.content_hashes.iter().any(|hash| hash == &pkg.content_hash) {
-        return Err("当前内容包未在界园结算配置中声明".into());
-    }
-    let detail = pkg.rogue_detail("rogue_5").ok_or("缺少界园主题数据")?;
-    let mut sky_zones = std::collections::BTreeSet::new();
-    if rules.sky_return.zone_ids.is_empty()
-        || rules.sky_return.zone_ids.iter().any(|id| {
-            !sky_zones.insert(id.as_str())
-                || detail.dict_record("Zones", id).is_none_or(|zone| zone.str("Id") != Some(id.as_str()))
-        })
-    {
-        return Err("界园往返加分区域与当前内容包不匹配".into());
-    }
+fn read_jiyuan_settlement(pkg: &Package) -> Result<JiyuanSettlement, String> {
     let development = theme_data(pkg, "rogue_5").ok_or("缺少古今学识内容")?;
     let development_nodes = development.list("Developments").ok_or("缺少古今学识节点")?;
     let difficulties = development.list("DevelopmentsDifficultyNodeInfos")
@@ -237,7 +197,6 @@ fn decode_jiyuan_settlement(pkg: &Package, bytes: &[u8]) -> Result<JiyuanSettlem
             .ok_or("当前内容包无法确定游人背囊的样本增幅")?;
         if row.str("BuffId") != Some(id)
             || texts.next().is_some()
-            || rules.difficulty_bonus_percent.is_some_and(|asserted| asserted != percent)
             || difficulty_nodes.insert(id.to_owned(), (grade, i64::from(percent))).is_some()
         {
             return Err("游人背囊节点或增幅与当前内容包不匹配".into());
@@ -247,7 +206,6 @@ fn decode_jiyuan_settlement(pkg: &Package, bytes: &[u8]) -> Result<JiyuanSettlem
         return Err("游人背囊难度配置不完整".into());
     }
     Ok(JiyuanSettlement {
-        rules,
         difficulty_nodes: difficulty_nodes.into_iter().collect(),
     })
 }
@@ -265,16 +223,10 @@ pub(crate) fn jiyuan_settlement_percent(
         .filter(|(id, (minimum, _))| grade >= *minimum && buff_unlocked(unlocked, id))
         .map(|(_, (_, percent))| *percent)
         .sum();
-    Ok(i64::from(policy.rules.base_percent.get())
+    // Authored nodes express additive percentages. The unchanged amount is 100 percent.
+    Ok(100_i64
         + jiyuan_value(pkg, unlocked, "display_grow_point")
         + difficulty_bonus)
-}
-
-pub(super) fn jiyuan_sky_return_bonus(pkg: &Package, ids: &[&str]) -> Option<i64> {
-    let rules = jiyuan_settlement(pkg);
-    let rule = &rules.as_ref().as_ref().ok()?.rules.sky_return;
-    (!ids.is_empty() && ids.iter().all(|id| rule.zone_ids.iter().any(|entry| entry.as_str() == *id)))
-        .then(|| i64::from(rule.bonus_floors.get()))
 }
 
 pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {

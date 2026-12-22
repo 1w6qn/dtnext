@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::super::{drop_patterns, roll_stage_drops};
+use super::super::drop_patterns;
 use super::SharedStage;
 use super::{crystal_arrow, obsidian, volcano, Battle, BattleStage, StandardBattleFinishOutcome};
 use crate::act20side::battle as cart;
@@ -7,7 +7,6 @@ use crate::act46side::battle as snow_mountain;
 use crate::activity_checkin::year5;
 use crate::grant::grant_rewards;
 use dtnext_rules_core::item::grant_ap;
-use dtnext_rules_core::random::seeded_stage_drop;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 
 /// 首通候选和主线信赖加成均依赖关卡进度写入前的状态。
@@ -24,7 +23,6 @@ pub(crate) struct DropRound<'a> {
     pub package: &'a Package,
     pub stage: &'a super::StandardBattleStage,
     pub started_at: i64,
-    pub now: i64,
     pub battle_id: &'a str,
     pub rank: i64,
     pub ap_charged: i64,
@@ -150,6 +148,10 @@ impl<'a> Battle<'a> {
             settlement.rewards(victory_state, &mut drops.first, &mut drops.unusual);
         }
         if outcome.first_clear && !drops.first.is_empty() {
+            if drops.first.iter().any(|reward| reward.count <= 0) {
+                outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
+                drops.first.retain(|reward| reward.count > 0);
+            }
             outcome.first_rewards = grant_rewards(state, Some(package), now, &drops.first)?;
         }
         if !drops.normal.is_empty() {
@@ -186,16 +188,11 @@ impl<'a> Battle<'a> {
         let stage = self.stage;
         let victory_state = self.rank;
         let ap_charged = rewards.charged;
-        let round = DropRound { package, stage, started_at, now, battle_id, ap_charged, rank: victory_state };
+        let round = DropRound { package, stage, started_at, battle_id, ap_charged, rank: victory_state };
         let (normal, unusual, additional, furniture) = if outcome.campaign {
             Default::default()
-        } else if let Some((normal, furniture)) =
-            crate::act19side::drops::roll(package, started_at, &stage.stage_id, battle_id, victory_state)
-                .or_else(|| crate::arkodc::roll_drops(package, &stage.stage_id, battle_id, victory_state))
-        {
-            (normal, Vec::new(), Vec::new(), furniture)
         } else {
-            let observed = if victory_state == COMPLETE_STATE {
+            let observed = if victory_state == COMPLETE_STATE && package.custom_content_summary().is_some() {
                 drop_patterns::DropPatterns::roll(
                     drop_patterns,
                     stage,
@@ -207,20 +204,20 @@ impl<'a> Battle<'a> {
                 None
             };
             observed.unwrap_or_else(|| {
-                let crystal_arrow_stage =
-                    victory_state == COMPLETE_STATE && crate::act32side::stage_belongs(&stage.stage_id);
-                roll_stage_drops(stage, battle_id, |item_id, roll| {
-                    if crystal_arrow_stage {
-                        crystal_arrow::material_count(&stage.stage_id, item_id, roll)
-                    } else {
-                        None
-                    }
-                })
+                // DisplayDetailRewards provides item IDs and frequency labels,
+                // not stack counts or the server's roll distribution.
+                if !stage.drop_entries.is_empty() {
+                    outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;
+                }
+                Default::default()
             })
         };
         let mut drops = Drops { first: std::mem::take(&mut rewards.first), normal, unusual, additional, furniture };
+        if !outcome.campaign {
+            crate::activities::shared::apply_native_settlement(round, &mut drops)?;
+        }
         if let Some(drop_info) = rewards.year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
-            let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);
+            let (first, regular) = year5::stages::token_rewards(package, drop_info);
             if first > 0 {
                 drops.first.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
             }
@@ -229,9 +226,6 @@ impl<'a> Battle<'a> {
             }
         }
         if !outcome.campaign {
-            if activities.kind == BattleStage::Act5d0 {
-                crate::act5d0::adjust_drops(round, &mut drops);
-            }
             if victory_state == COMPLETE_STATE {
                 outcome.mainss |= crate::mainss::repeat_rewards(
                     state, package, stage, started_at, ap_charged, &mut drops.unusual,
@@ -284,15 +278,7 @@ impl<'a> Battle<'a> {
             crate::act55side::adjust_drops(round, &mut drops);
         }
         if let Some(entry) = activities.obsidian_entry {
-            obsidian::add_drops(
-                entry.edition,
-                &stage.stage_id,
-                victory_state,
-                started_at,
-                (seeded_stage_drop(battle_id, &stage.stage_id, 0) % 3) as i64 - 1,
-                &mut drops.first,
-                &mut drops.unusual,
-            );
+            obsidian::authored_repeat_drops(package, entry.edition, &stage.stage_id, victory_state, &mut drops.unusual);
         }
         if let Some(deep_sea) = &activities.deep_sea {
             deep_sea.adjust_drops(round, &mut drops);

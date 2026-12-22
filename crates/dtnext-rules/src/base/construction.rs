@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
@@ -226,6 +225,7 @@ pub fn build_room(
     now: i64,
 ) -> RuleResult<BuildRoomOutcome> {
     let slots = slots(state);
+    RuleError::reject_if(slots.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
     let room_count_before = occupied_count(&slots);
     let rejected = |reason| BuildRoomOutcome::new(room_count_before, Some(reason));
     let Some(slot) = slots.field_object(room_slot_id) else {
@@ -340,12 +340,18 @@ pub(crate) fn maxed_dorm_capacity(package: &Package, layout: &str) -> Option<usi
     Some(usize::try_from(limit).map_or(matching, |limit| matching.min(limit)))
 }
 
-fn layout_id(state: &mut PlayerState) -> String {
-    state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into())
+fn layout_id(state: &mut PlayerState, package: &Package) -> Option<String> {
+    if let Some(id) = state.get_str(&["building", "layout"]) {
+        return (!id.is_empty()).then_some(id);
+    }
+    let mut ids = package.keys(BUILDING_TABLE, "Layouts")?.into_iter();
+    let id = ids.next()?;
+    ids.next().is_none().then_some(id)
 }
 
 fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_id: &str, room_id: &str) -> bool {
-    let layout = some_or!(package.record(BUILDING_TABLE, "Layouts", &layout_id(state)), return false);
+    let layout_id = some_or!(layout_id(state, package), return false);
+    let layout = some_or!(package.record(BUILDING_TABLE, "Layouts", &layout_id), return false);
     let slot = layout.records("Slots")
         .filter_map(|entry| entry.table("Value"))
         .find(|slot| slot.str("Id") == Some(slot_id))
@@ -410,7 +416,7 @@ fn clean_room_plan(
     use CleanRoomReject::*;
     let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS).ok_or(MissingLayoutData)?;
     let layout = package
-        .record(BUILDING_TABLE, "Layouts", &layout_id(state))
+        .record(BUILDING_TABLE, "Layouts", &layout_id(state, package).ok_or(MissingLayoutData)?)
         .ok_or(MissingLayoutData)?;
     let slots = layout.list("Slots").ok_or(MissingLayoutData)?;
     let entries = slots.records().filter_map(|entry| entry.table("Value"));
@@ -533,6 +539,7 @@ pub fn clean_room_slot(
 ) -> RuleResult<Option<CleanRoomReject>> {
     let package = some_or!(package, return Ok(Some(CleanRoomReject::MissingLayoutData)));
     let existing = slots(state);
+    RuleError::reject_if(existing.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
     let (cost, provided, passage) = match clean_room_plan(state, package, room_slot_id, &existing) {
         Ok(plan) => plan,
         Err(reject) => return Ok(Some(reject)),
@@ -571,122 +578,10 @@ fn write_cleared_slot(
     Ok(())
 }
 
-const FIRST_BASE_RULE_DATA: &str = "building-first-unlock";
-const FIRST_BASE_RULE_BUNDLED: &[u8] =
-    include_bytes!("../../../../data/rule-data/building-first-unlock.json");
-const FIRST_CONTROL_LEVEL: u8 = 1;
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FirstBaseRule {
-    content_hash: String,
-    stage_id: String,
-    default_layout: String,
-    initial_level: std::num::NonZeroU8,
-    sources: Vec<String>,
-}
-
-fn control_slot_id(package: &Package) -> Option<&str> {
-    package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?.nonempty_str("ControlSlotId")
-}
-
-fn layout_has_unique_control(package: &Package, layout: &str, control: &str) -> bool {
-    let Some(slots) = package.record(BUILDING_TABLE, "Layouts", layout)
-        .filter(|row| row.str("Id") == Some(layout))
-        .and_then(|row| row.list("Slots"))
-    else {
-        return false;
-    };
-    slots.records()
-        .filter(|row| {
-            row.str("Key") == Some(control)
-                && row.table("Value").and_then(|slot| slot.str("Id")) == Some(control)
-        })
-        .take(2).count() == 1
-}
-
-fn first_base_rule(package: &Package) -> std::sync::Arc<RuleResult<Option<FirstBaseRule>>> {
-    package.cached_projection(|| {
-        let bytes = package.rule_data(FIRST_BASE_RULE_DATA).unwrap_or(FIRST_BASE_RULE_BUNDLED);
-        let rule: FirstBaseRule = dtnext_json::from_slice(bytes)
-            .map_err(|error| RuleError::internal(format!("invalid building-first-unlock: {error}")))?;
-        RuleError::internal_if(
-            rule.content_hash.len() != 64
-                || !rule.content_hash.bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                || rule.stage_id.trim().is_empty()
-                || rule.default_layout.trim().is_empty()
-                || rule.initial_level.get() != FIRST_CONTROL_LEVEL
-                || !rule.sources.iter().any(|source| !source.trim().is_empty()),
-            "building-first-unlock requires a canonical package hash, stage, layout, first phase and source",
-        )?;
-        if rule.content_hash != package.content_hash {
-            return Ok(None);
-        }
-        let native_stage = package
-            .record(STAGE_TABLE, STAGES_CONTAINER, &rule.stage_id)
-            .is_some_and(|stage| {
-                stage.pos() != 0
-                    && stage.str("StageId") == Some(rule.stage_id.as_str())
-                    && !stage.bool("IsStoryOnly").unwrap_or_default()
-                    && package.enum_name("enum__Torappu_StageType", stage.i64_or_zero("StageType"))
-                        == Some("MAIN")
-            });
-        let first_phase = room_phase(package, "CONTROL", i64::from(rule.initial_level.get()));
-        RuleError::internal_if(
-            !native_stage || first_phase.is_none()
-                || !control_slot_id(package)
-                    .is_some_and(|slot| layout_has_unique_control(package, &rule.default_layout, slot)),
-            "building-first-unlock does not match the native stage or control-room layout",
-        )?;
-        Ok(Some(rule))
-    })
-}
-
-/// Validate and cache the startup policy before a first clear can consume its trigger.
-pub fn validate_first_base_rule(package: &Package) -> RuleResult {
-    first_base_rule(package).as_ref().as_ref().map(|_| ()).map_err(Clone::clone)
-}
-
-pub(crate) fn initialize_first_base(
-    state: &mut PlayerState, package: &Package, stage_id: &str, now: i64,
-) -> RuleResult {
-    let policy = first_base_rule(package);
-    let rule = some_or!(policy.as_ref().as_ref().map_err(Clone::clone)?, return Ok(()));
-    if rule.stage_id != stage_id
-        || !crate::onboarding_phase::started(state)
-        || state.object_len(&["building", "roomSlots"]) != Some(0)
-        || !state.object_rows(&["building", "rooms"])
-            .is_some_and(|mut rooms| rooms.all(|(_, room)| room.field_count() == Some(0)))
-    {
-        return Ok(());
-    }
-    let control = some_or!(control_slot_id(package), return Ok(()));
-    let configured_layout = state.get(&["building", "layout"]);
-    let layout = match configured_layout.as_ref() {
-        None => rule.default_layout.as_str(),
-        Some(Value::String(layout)) if !layout.trim().is_empty() => layout.as_str(),
-        _ => return Ok(()),
-    };
-    if layout != rule.default_layout && !layout_has_unique_control(package, layout, control) {
-        return Ok(());
-    }
-    let level = i64::from(rule.initial_level.get());
-    write_cleared_slot(state, control, Some("CONTROL"), level)?;
-    if now > 0 && !state.contains(&["building", "status", "labor"]) {
-        // 只建立恢复锚，避免给导入档额外补充无人机。
-        state.set_value(
-            &["building", "status", "labor"],
-            serde_json::json!({"lastUpdateTime": now, "processPoint": 0}),
-        )?;
-    }
-    touch_max_level(state, "CONTROL", level)
-}
-
 pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return Ok(()));
     let control = some_or!(root.str("ControlSlotId"), return Ok(()));
-    let layout = layout_id(state);
+    let layout = layout_id(state, package).or_internal("满配基建缺少唯一原生房间布局")?;
     let Some(slots) = package.record(BUILDING_TABLE, "Layouts", &layout)
         .and_then(|row| row.list("Slots"))
     else {
@@ -764,7 +659,8 @@ fn plan_maxed_base_layout(
         (slot["state"].as_i64() == Some(0) && slot["roomId"].as_str() == Some("NONE"))
             .then_some(id)
     }).collect();
-    let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id(state))
+    let layout_id = layout_id(state, package).or_internal("满配基建缺少唯一原生房间布局")?;
+    let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id)
         .and_then(|layout| layout.list("Slots")).or_internal("满配基建缺少原生房间布局")?;
     let mut footprints = std::collections::BTreeMap::new();
     let mut order = std::collections::BTreeMap::new();

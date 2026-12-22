@@ -117,7 +117,7 @@ pub(super) fn box_config<'a>(
                 id,
                 category: good.str("Type").unwrap_or_default(),
                 count,
-                weight: good.i64("Weight").filter(|&weight| weight > 0).unwrap_or(1),
+                weight: good.i64("Weight").filter(|&weight| weight > 0).unwrap_or(0),
                 reward,
             })
         })
@@ -144,15 +144,6 @@ pub(super) fn percentages(row: Record<'_>, pool: &str) -> BTreeMap<String, u64> 
                 ))
             })
             .collect();
-    }
-    // 2019 年第六池的分类比例由当期 PRTS 记录保留，现代内容包的 InfinitePercent 为空。
-    if pool == "gachabox6" {
-        return [
-            ("典藏".to_owned(), 55),
-            ("珍稀".to_owned(), 15),
-            ("流通".to_owned(), 30),
-        ]
-        .into();
     }
     BTreeMap::new()
 }

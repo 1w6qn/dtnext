@@ -3,7 +3,7 @@ use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use dtnext_rules_core::stage::{COMPLETE_STATE, resolve_stage, stage_conditions_satisfied};
+use dtnext_rules_core::stage::{resolve_stage, stage_conditions_satisfied};
 use super::{
     content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE, MAIN_STAGE,
     SECOND_BATTLE, SHOP_ID,
@@ -114,40 +114,7 @@ pub(crate) fn record_campaign(
     Ok(())
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
-) {
-    let name = some_or!(stage.stage_id.strip_prefix("act53side_"), return);
-    let activity = some_or!(Activity::load(package, ACTIVITY_ID), return);
-    // 关卡表仅标记活动币掉落类别，首通数量来自国服关卡报酬表。
-    let first_count = match name {
-        "01" | "02" | "03" => 30,
-        "04" | "05" | "ex01" | "ex02" => 40,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
-        "08" | "09" | "ex07" | "ex08" | "s03" | "s04" => 80,
-        "mo01" => 100,
-        _ => 0,
-    };
-    first.retain_mut(|reward| {
-        if reward.id != activity.coin_id {
-            return true;
-        }
-        reward.count = first_count;
-        first_count > 0
-    });
-    normal.retain(|reward| reward.id != activity.coin_id);
-    let count = if rank == COMPLETE_STATE {
-        stage.ap_cost
-    } else {
-        stage.ap_cost / 2
-    };
-    if count > 0
-        && stage
-            .drop_entries
-            .iter()
-            .any(|entry| entry.item_id == activity.coin_id && entry.drop_type == 2)
-    {
-        normal.push(RewardBundle::new(activity.coin_id, count, "ACTIVITY_ITEM"));
-    }
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    let Some(activity) = Activity::load(round.package, ACTIVITY_ID) else { return };
+    drops.single_edition_currency(round, "act53side_", &activity.coin_id, stage_open);
 }

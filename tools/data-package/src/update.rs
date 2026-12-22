@@ -36,7 +36,6 @@ struct Config {
     retries: u32,
     /// 可选已存在的包（excel=false 时也可发布该包并为卡池同步提供表）。
     package: Option<PathBuf>,
-    rule_data_dir: Option<PathBuf>,
     official_session: Option<PathBuf>,
     trust: Option<trust::Trust>,
     json: Vec<JsonSource>,
@@ -58,7 +57,6 @@ impl Default for Config {
             timeout_sec: 120,
             retries: 2,
             package: None,
-            rule_data_dir: None,
             official_session: None,
             trust: None,
             json: Vec::new(),
@@ -160,8 +158,8 @@ fn release_summary(release: &resources::Release) -> Value {
         "clientVersion": release.manifest.client_version,
         "resVersion": release.manifest.res_version,
         "contentHash": release.manifest.package.as_deref().and_then(|path| path.strip_prefix("pkg/")),
-        "configCount": release.configs.len(),
-        "ruleData": release.rule_data,
+        "configCount": release.manifest.config_keys.iter().filter(|key| !resources::archived_rule_key(key)).count(),
+        "configRole": "archivedAuxiliaryFiles",
     })
 }
 
@@ -173,18 +171,12 @@ fn load_config(path: &Path) -> Result<Config> {
     if cfg.root.as_os_str().is_empty() || cfg.cache.as_os_str().is_empty() || cfg.root == cfg.cache {
         bail!("resource root and cache must be nonempty, distinct directories");
     }
-    if let Some(dir) = &cfg.rule_data_dir {
-        anyhow::ensure!(cfg.excel && cfg.client_version.as_deref().is_some_and(|v| !v.is_empty())
-            && !dir.as_os_str().is_empty(),
-            "rule_data_dir requires Excel, an explicit client_version and a nonempty directory");
+    for source in &cfg.directory {
+        resources::validate_key(&format!("{}/directory.json", source.prefix))?;
     }
-    anyhow::ensure!(!cfg.directory.iter().any(|source| source.prefix == "rule-data"),
-        "use rule_data_dir to configure a bound rule data directory");
     // 先拒绝静态配置错误，避免在下载和同步结束后才发现本批无法发布。
     let mut keys = BTreeSet::new();
     for source in &cfg.json {
-        anyhow::ensure!(!source.key.starts_with(dtnext_data::rule_data::PREFIX),
-            "use rule_data_dir to configure a bound rule data directory");
         resources::validate_key(&source.key)?;
         if !keys.insert(&source.key) {
             bail!("duplicate JSON source: {}", source.key);
@@ -281,9 +273,9 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
         bail!("自动切换必须配置 [trust] 中的发布公钥与独立签名。请先使用 prepare 核对候选，不会改变 current.json。");
     }
     if matches!(mode, Mode::Prepare { archive: Some(_), .. }) {
-        anyhow::ensure!(cfg.rule_data_dir.is_some() && cfg.directory.is_empty()
+        anyhow::ensure!(cfg.directory.is_empty()
             && cfg.json.is_empty() && cfg.official_session.is_none(),
-            "--from-release requires rule_data_dir and preserves the source release's other JSON; remove directory, json and official_session settings");
+            "--from-release preserves the source release's native resources; remove directory, json and official_session settings");
     }
     if matches!(mode, Mode::Prepare { .. }) {
         if !cfg.excel || cfg.client_version.as_deref().is_none_or(str::is_empty) {

@@ -53,7 +53,7 @@ pub(crate) fn grant_points(
     if !super::reward_open(package, now) || !super::entered(state) {
         return Ok(Some(Vec::new()));
     }
-    let data = content::load()?;
+    let data = &*content::load(package)?;
     let count = add_points(state, data, reward.count)?;
     Ok(Some(if count > 0 {
         vec![GrantedItem {

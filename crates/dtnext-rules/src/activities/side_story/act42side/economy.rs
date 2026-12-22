@@ -4,7 +4,6 @@ use crate::activities::shared::currency::ShopCoin;
 
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
-use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
@@ -48,17 +47,13 @@ impl super::Battle<'_> {
 
     pub(crate) fn adjust_drops(
         &self,
-        DropRound { stage, rank, .. }: DropRound<'_>,
+        DropRound { package, stage, rank, .. }: DropRound<'_>,
         drops: &mut Drops,
     ) {
-        let Some((suffix, _, currency)) = drops.edition_currency(
+        let Some((_, _, currency)) = drops.edition_currency(
             &stage.stage_id, STAGE_PREFIX, CURRENCIES,
             || self.edition,
         ) else { return };
-        // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。
-        let Some(first_clear) = side_battle::first_clear_10(suffix).or_else(|| (suffix == "s05").then_some(100)) else {
-            return;
-        };
-        drops.award_currency(currency, first_clear, (suffix.len() == 2).then_some(stage.ap_cost), rank);
+        drops.authored_currency(package, &stage.stage_id, rank, currency);
     }
 }

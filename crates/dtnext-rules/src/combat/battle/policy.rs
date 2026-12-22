@@ -1,96 +1,72 @@
 use dtnext_rules_core::prelude::*;
-use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
-/// Rule changes are not represented by the legacy per-stage cost/trust fields.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Timeline {
-    free_practice_since: i64,
-    full_failure_refund_since: i64,
-    net_ap_favor_since: i64,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Settlement {
-    pub full_failure_refund: bool,
-    pub net_ap_favor: bool,
-}
-
-pub(super) struct AtStart {
-    pub free_practice: bool,
-    pub settlement: Settlement,
-}
-
-fn decode(bytes: &[u8]) -> RuleResult<Timeline> {
-    let timeline: Timeline = dtnext_json::from_slice(bytes)
-        .map_err(|e| RuleError::internal(format!("invalid battle-policy rule data: {e}")))?;
-    RuleError::internal_if(
-        [
-            timeline.free_practice_since,
-            timeline.full_failure_refund_since,
-            timeline.net_ap_favor_since,
-        ]
-        .into_iter()
-        .any(|ts| ts < 0),
-        "battle-policy dates must be Unix seconds >= 0",
-    )?;
-    Ok(timeline)
-}
-
-fn timeline(package: &Package) -> Arc<RuleResult<Timeline>> {
-    package.cached_projection(|| {
-        let bytes = package.rule_data("battle-policy")
-            .or_bad_request("当前内容包未配置作战理智与信赖规则（battle-policy）")?;
-        decode(bytes)
+fn has_stage_fields(package: &Package, fields: &[&str]) -> bool {
+    package.class("clz_Torappu_StageData").is_some_and(|class| {
+        fields.iter().all(|name| class.field(name).is_some_and(|field| {
+            matches!(field.kind, dtnext_data::Kind::Int(_))
+        }))
     })
+}
+
+pub(super) fn require_practice_cost(package: &Package, stage: &super::StandardBattleStage) -> RuleResult {
+    RuleError::reject_if(!has_stage_fields(package, &["PracticeTicketCost"]),
+        "当前原包缺少关卡演习券费用字段（PracticeTicketCost）")?;
+    RuleError::reject_if(stage.practice_ticket_cost > 0,
+        "当前原包无法确认是否免演习券，未扣券，暂不能开始本关演习")
+}
+
+pub(super) fn require_refund(package: &Package) -> RuleResult {
+    RuleError::reject_if(!has_stage_fields(package, &["ApFailReturn"]),
+        "当前原包缺少关卡失败理智返还字段（ApFailReturn）")
+}
+
+pub(super) fn require_favor(package: &Package, rank: i64) -> RuleResult {
+    let field = if rank == super::COMPLETE_STATE { "CompleteFavor" } else { "PassFavor" };
+    RuleError::reject_if(!has_stage_fields(package, &[field]),
+        "当前原包缺少关卡对应通关评级的信赖字段（PassFavor / CompleteFavor）")
+}
+
+/// These activity branches previously awarded estimates in place of their
+/// original reward groups. Do not charge for runs we cannot settle completely.
+pub(super) fn require_event_drops(
+    package: &Package, stage: &super::StandardBattleStage, started_at: i64, first: bool,
+) -> RuleResult {
+    if stage.ap_cost <= 0 {
+        return Ok(());
+    }
+    crate::act24side::require_battle_drops(package, &stage.stage_id, started_at, first)?;
+    crate::act29side::require_battle_drops(package, &stage.stage_id, started_at, first)?;
+    crate::activities::shared::require_native_settlement(package, &stage.stage_id, started_at, first)
 }
 
 pub fn battle_policy_diagnostics(package: &Package) -> Value {
-    let Some(bytes) = package.rule_data("battle-policy") else {
-        return json!({"source":"missing","sha256":null,"valid":false});
-    };
+    let has_table = package.table("stage_table").is_some();
+    let has = |fields: &[&str]| has_table && has_stage_fields(package, fields);
     json!({
-        "source": "external",
-        "sha256": dtnext_data::resources::sha256(bytes),
-        "valid": timeline(package).as_ref().is_ok(),
+        "source": "stage_table",
+        "valid": has(&["PracticeTicketCost", "ApFailReturn", "PassFavor", "CompleteFavor"]),
+        "practiceTicketCost": has(&["PracticeTicketCost"]),
+        "failureApReturn": has(&["ApFailReturn"]),
+        "rankFavor": has(&["PassFavor", "CompleteFavor"]),
+        "globalFreePractice": "notDerived",
+        "globalFullFailureRefund": "notDerived",
+        "netApFavor": "notDerived",
+        "displayOnlyDrops": "notGrantedWithoutQuantityOrWeight"
     })
 }
 
-pub(super) fn at_start(package: &Package, timestamp: i64) -> RuleResult<AtStart> {
-    let timeline = timeline(package);
-    let timeline = timeline.as_ref().as_ref().map_err(Clone::clone)?;
-    Ok(AtStart {
-        free_practice: timestamp >= timeline.free_practice_since,
-        settlement: Settlement {
-            full_failure_refund: timestamp >= timeline.full_failure_refund_since,
-            net_ap_favor: timestamp >= timeline.net_ap_favor_since,
-        },
-    })
+/// Only old, already-started battles may contain this start receipt.
+pub(super) fn legacy_flag(pending: &Value, key: &str) -> RuleResult<Option<bool>> {
+    let Some(snapshot) = pending.get("historicalRules").filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    snapshot.get(key).and_then(Value::as_bool).map(Some).or_internal("invalid battle policy snapshot")
 }
-
-pub(super) fn for_settlement(
-    package: &Package,
-    pending: &Value,
-    started_at: i64,
-) -> RuleResult<Settlement> {
-    // New battles keep the start policy across restart/configuration changes.
-    // Older pending entries have only the historical start timestamp.
-    let Some(saved) = pending
-        .get("historicalRules")
-        .filter(|saved| !saved.is_null())
-    else {
-        return Ok(at_start(package, started_at)?.settlement);
-    };
-    let (Some(full_failure_refund), Some(net_ap_favor)) = (
-        saved["fullFailureRefund"].as_bool(),
-        saved["netApFavor"].as_bool(),
-    ) else {
-        return Err(RuleError::internal("invalid battle policy snapshot"));
-    };
-    Ok(Settlement {
-        full_failure_refund,
-        net_ap_favor,
-    })
+pub(super) fn agreed_value(snapshot: Option<bool>, authored: i64, alternative: i64, message: &str) -> RuleResult<i64> {
+    match snapshot {
+        Some(true) => Ok(alternative),
+        Some(false) => Ok(authored),
+        None if authored == alternative => Ok(authored),
+        None => Err(RuleError::bad_request(message)),
+    }
 }

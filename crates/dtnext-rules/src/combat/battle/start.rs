@@ -11,7 +11,6 @@ fn apply_start(
     package: &Package,
     writes: &StartWrites<'_>,
     ap_debit: i64,
-    settlement_policy: policy::Settlement,
     stage_entry: Option<DungeonStageEntry<'_>>,
 ) -> RuleResult {
     if let Some(mut entry) = stage_entry {
@@ -51,7 +50,6 @@ fn apply_start(
             "assistFriend": writes.assist_friend,
             "isReplay": if writes.is_replay { 1 } else { 0 },
             "ts": writes.ts,
-            "historicalRules": settlement_policy,
             "replayOrigin": archive::origin(Some(package)),
             "settled": 0,
         }),
@@ -252,7 +250,7 @@ pub(super) struct BattleFee {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn battle_fee(
     entry: &DungeonStageEntry<'_>, package: &Package, now: i64, stage: &StandardBattleStage,
-    effective_policy: &policy::AtStart, use_practice_ticket: bool, is_interlock: bool,
+    use_practice_ticket: bool,
     ap_mode: ApMode,
 ) -> BattleFee {
     let no_cost = entry.get(DungeonStageField::NoCostCount) == 1;
@@ -262,8 +260,7 @@ pub(super) fn battle_fee(
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
     let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
-    let full_refund = effective_policy.settlement.full_failure_refund && !stage.is_campaign() && !is_interlock;
-    let mut ap_fail_return = if full_refund || no_cost {
+    let mut ap_fail_return = if no_cost {
         stage.ap_cost
     } else {
         protection.fail_return
@@ -282,10 +279,10 @@ pub(super) fn battle_fee(
         ap_fail_return = ap_charged;
         0
     } else if ap_mode == ApMode::Sequential {
-        ap_fail_return = if full_refund || is_ap_protect != 0 {
+        ap_fail_return = if is_ap_protect != 0 {
             ap_charged
         } else {
-            ap_fail_return.clamp(0, ap_charged.saturating_sub(1))
+            ap_fail_return.clamp(0, ap_charged)
         };
         ap_charged - ap_fail_return
     } else {
@@ -354,15 +351,20 @@ fn battle_start_checked(
             }
         }
     }
-    if !use_practice_ticket && !options.is_retro && !is_interlock {
+    if !use_practice_ticket && !is_interlock {
         let may_first = dtnext_rules_core::activity::stage_state(state, &stage.stage_id) != COMPLETE_STATE;
-        crate::act9d0::require_battle_coins(package, &stage, now, may_first, None)?;
+        if ap_mode != ApMode::SixStar {
+            policy::require_event_drops(package, &stage, now, may_first)?;
+        }
+        if !options.is_retro {
+            crate::act9d0::require_battle_coins(package, &stage, now, may_first, None)?;
+        }
     }
-    let effective_policy = policy::at_start(package, now)?;
-    let practice_cost = if effective_policy.free_practice {
-        0
+    let practice_cost = if use_practice_ticket {
+        policy::require_practice_cost(package, &stage)?;
+        stage.practice_ticket_cost
     } else {
-        stage.practice_ticket_cost.max(0)
+        0
     };
     if use_practice_ticket && practice_cost > 0 {
         let held = state.get_i64_or_zero(&["status", "practiceTicket"]);
@@ -377,7 +379,22 @@ fn battle_start_checked(
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
     let progress = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
     let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
-        battle_fee(&progress, package, now, &stage, &effective_policy, use_practice_ticket, is_interlock, ap_mode);
+        battle_fee(&progress, package, now, &stage, use_practice_ticket, ap_mode);
+    if ap_charged > 0 && !stage.is_campaign() && ap_mode != ApMode::Multiple {
+        policy::require_refund(package)?;
+        if !is_interlock {
+            policy::agreed_value(None, ap_fail_return.clamp(0, ap_charged), ap_charged,
+                "当前原包无法确认作战失败的理智返还，未扣理智")?;
+        }
+    }
+    if !use_practice_ticket && !stage.is_campaign() && !is_interlock && !is_six_star_run {
+        policy::require_favor(package, 2)?;
+        policy::require_favor(package, COMPLETE_STATE)?;
+        for favor in [stage.pass_favor, stage.complete_favor] {
+            policy::agreed_value(None, favor, ap_charged,
+                "当前原包无法确认本关信赖是否按实际消耗理智结算，未扣理智")?;
+        }
+    }
     if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, Some(package), now) < stage.ap_cost {
         return Ok(StandardBattleStartOutcome::rejected());
     }
@@ -412,7 +429,6 @@ fn battle_start_checked(
             escort_task: entry.escort_task.as_deref(),
         },
         if deferred_ap { 0 } else { ap_debit },
-        effective_policy.settlement,
         (entry.escort_task.is_none() && !is_six_star_run).then_some(progress),
     )?;
     if is_six_star_run {

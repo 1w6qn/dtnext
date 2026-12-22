@@ -47,20 +47,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, _, coin)) = drops.edition_currency(
+    let Some((_, _, coin)) = drops.edition_currency(
         &stage.stage_id, "act21side_", CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
-    // StageDropInfo 只登记掉落档位。两期首通数量一致，见 PRTS 叙拉古人及复刻 r430607。
-    let count = match suffix {
-        "01" | "02" | "03" => 40,
-        "04" | "05" => 50,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s03" | "s04" => 80,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s05" => 100,
-        "ex01" | "ex02" | "s01" | "s02" => 60,
-        _ => return,
-    };
-    drops.award_currency(coin, count, (suffix.len() == 2).then_some(stage.ap_cost), rank);
+    drops.authored_currency(package, &stage.stage_id, rank, coin);
 }
 
 pub(crate) fn favor_gain(

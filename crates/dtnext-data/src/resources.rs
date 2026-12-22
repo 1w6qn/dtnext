@@ -10,8 +10,6 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::rule_data;
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Current {
@@ -41,8 +39,6 @@ pub struct Release {
     pub id: String,
     pub root: PathBuf,
     pub manifest: Manifest,
-    pub configs: BTreeMap<String, Vec<u8>>,
-    pub rule_data: Option<rule_data::Summary>,
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -61,12 +57,19 @@ pub fn safe_relative(value: &str) -> Result<&Path> {
     Ok(path)
 }
 
+// Earlier releases may list opaque sidecars. Keep their original hashes verifiable,
+// but never parse them as game data or admit them to a new release.
+pub fn archived_rule_key(key: &str) -> bool {
+    key.strip_prefix("rule-data/").and_then(|file| file.strip_suffix(".json"))
+        .is_some_and(|name| (1..=96).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+}
+
 pub fn validate_key(key: &str) -> Result<()> {
     safe_relative(key)?;
     match key.split_once('/') {
         Some(("shop" | "gacha" | "crisis" | "crisisV2" | "depot", file))
             if !file.contains('/') && file.ends_with(".json") => Ok(()),
-        Some(("rule-data", file)) if rule_data::file_stem(file).is_some() => Ok(()),
         _ => bail!("unsupported resource config key: {key}"),
     }
 }
@@ -495,7 +498,9 @@ pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
     }
     let mut keys = BTreeSet::new();
     for key in &manifest.config_keys {
-        validate_key(key)?;
+        if !archived_rule_key(key) {
+            validate_key(key)?;
+        }
         if !keys.insert(key) || !manifest.files.contains_key(&format!("configs/{key}")) {
             bail!("missing or duplicate resource config: {key}");
         }
@@ -506,13 +511,20 @@ pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
 fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     let manifest = read_release_manifest(&root, id)?;
     verify_release_files(&root, &manifest.files)?;
+    // A full archive inspection verifies the other artifacts without installing
+    // them as gameplay. Normal startup never opens these auxiliary JSON files.
+    for key in manifest.config_keys.iter().filter(|key| !archived_rule_key(key)) {
+        let bytes = fs::read(root.join(format!("configs/{key}")))?;
+        let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
+        validate_config_shape(key, &value).with_context(|| format!("invalid resource config {key}"))?;
+    }
     load_release_dir(root, id, manifest, None)
 }
 
 fn load_release_dir(
     root: PathBuf, id: &str, manifest: Manifest, tables: Option<&[&str]>,
 ) -> Result<OpenedRelease> {
-    let mut package = if let Some(package) = &manifest.package {
+    let package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
         let table_files = package_manifest.tables.iter().flat_map(|table| {
             let indexes = table.indexes.iter().flatten().map(|index| index.file.as_str());
@@ -534,35 +546,8 @@ fn load_release_dir(
     } else {
         None
     };
-    let mut configs = BTreeMap::new();
-    let mut rule_files = Vec::new();
-    for key in &manifest.config_keys {
-        let relative = format!("configs/{key}");
-        if let Some(file) = key.strip_prefix(rule_data::PREFIX) {
-            rule_files.push((file, relative));
-        } else {
-            let bytes = fs::read(root.join(relative))?;
-            let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
-            validate_config_shape(key, &value).with_context(|| format!("invalid resource config {key}"))?;
-            configs.insert(key.clone(), bytes);
-        }
-    }
-    let mut rule_data = None;
-    if !rule_files.is_empty() {
-        let package = package.as_mut().context("rule data requires a release with a content package")?;
-        let bundle = rule_data::Bundle::from_artifacts(rule_files.into_iter().map(|(file, relative)| {
-            let bytes = rule_data::read_artifact(&root.join(&relative))
-                .with_context(|| format!("read release rule data {relative}"))?;
-            anyhow::ensure!(sha256(&bytes) == manifest.files[&relative],
-                "resource hash mismatch: {relative}");
-            Ok((file.to_owned(), bytes))
-        }))?;
-        bundle.check_release(&package.content_hash, manifest.client_version.as_deref(), manifest.res_version.as_deref())?;
-        package.install_rule_data(bundle);
-        rule_data = package.rule_data_summary();
-    }
     Ok(OpenedRelease {
-        release: Release { id: id.to_owned(), root, manifest, configs, rule_data },
+        release: Release { id: id.to_owned(), root, manifest },
         package,
     })
 }

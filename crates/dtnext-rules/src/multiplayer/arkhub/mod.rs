@@ -1,4 +1,3 @@
-use std::{collections::BTreeMap, num::NonZeroU32};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::tables::{
@@ -39,24 +38,6 @@ const MISSIONS: &[&str] = &["mission", "missions", "ACTIVITY"];
 pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
     let root = package.root_record(TABLE, ROOT)?.table("Activity")?;
     root.dict_record("TypeActArkHubData", ACTIVITY_ID)
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct PrivateRoomPolicy {
-    create_cooldown_seconds: NonZeroU32,
-}
-
-fn private_room_cooldown_seconds(package: &Package) -> RuleResult<i64> {
-    let policies = package.cached_projection(|| {
-        let raw = package.rule_data("arkhub-private-room")
-            .or_bad_request("当前内容包未配置方舟互助会私人房间创建冷却")?;
-        dtnext_json::from_slice::<BTreeMap<String, PrivateRoomPolicy>>(raw)
-            .map_err(|err| RuleError::internal(format!("invalid ArkHub private-room rule data: {err}")))
-    });
-    let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
-        .get(ACTIVITY_ID).or_internal("missing ArkHub private-room policy for this activity")?;
-    Ok(i64::from(policy.create_cooldown_seconds.get()))
 }
 
 fn initialize(state: &mut PlayerState) -> RuleResult {
@@ -114,10 +95,8 @@ pub fn execute(
             if state.get_i64(&field).is_some_and(|until| now < until) {
                 return Ok(json!({"reserved": false}));
             }
-            let package = package.or_internal("ArkHub content package not loaded")?;
-            let cooldown_seconds = private_room_cooldown_seconds(package)?;
-            state.set_i64(&field, now.saturating_add(cooldown_seconds))?;
-            return Ok(json!({"reserved": true}));
+            // InvitationSendCd controls invitations, not the reservation cooldown.
+            return Err(RuleError::bad_request("当前原包未提供个人会场预订冷却，不能新建会场"));
         }
         "profile" => json!({
             "nickname": state.get(&["status", "nickName"]).unwrap_or(json!("")),

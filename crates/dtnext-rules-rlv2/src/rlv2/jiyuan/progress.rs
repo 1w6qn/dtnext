@@ -232,7 +232,7 @@ pub(crate) fn settle_normal(
             .unwrap_or_else(|| band.to_owned());
         common::record_band(outer, &root, ending, grade, grade);
     }
-    common::record_history(pkg, outer, &detail, THEME, brief, success, now);
+    common::record_history(outer, &detail, THEME, brief, success, now);
     for kind in ["copper", "relic"] {
         if let Some(Value::Object(entries)) =
             crate::ext::ext_get(state, &["rlv2", "run", "archive", kind])

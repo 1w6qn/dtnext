@@ -395,34 +395,9 @@ fn template_progress(seed: &Value, package: &Package) -> Value {
 }
 
 pub fn print_maxed_template(path: &Path) -> Result<()> {
-    // Accept a verified release directory to exercise the exact same static
-    // economy tables the desktop host uses. Existing package-only previews
-    // remain usable but cannot settle tasks that need the actual shop tables.
-    let (release, package) = if path.join("release.json").is_file() {
-        let root = path.canonicalize()?;
-        let id = root.file_name().and_then(|id| id.to_str())
-            .context("Invalid preview release identity")?.to_owned();
-        let opened = dtnext_data::resources::OpenedRelease::verify_dir(root, &id)?;
-        (Some(opened.release), opened.package.context("Preview release has no matching content package")?)
-    } else {
-        (None, Package::open(path)?)
-    };
-    let shop_sources = release.as_ref().map(|release| {
-        let mut source = dtnext_rules::ConfigBlobs::new();
-        for (key, bytes) in &release.configs {
-            if let Some(key) = key.strip_prefix("shop/") {
-                source.insert(key.to_owned(), bytes.clone());
-            }
-        }
-        source
-    });
-    let shop = shop_sources.as_ref().map(dtnext_rules::ShopTables::from_source).transpose()?;
-    let activity_shop = shop_sources.as_ref()
-        .map(|src| dtnext_rules::TemplateShopTables::from_source(src, Some(&package))).transpose()?;
+    let (package, _) = crate::resources::open_history_source(path)?;
     let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
-    let mut state = dtnext_rules::save_template_with_shop_tables(
-        dtnext_rules::SaveTemplate::Maxed, Some(&package), shop.as_ref(), activity_shop.as_ref(), now,
-    )?;
+    let mut state = dtnext_rules::save_template(dtnext_rules::SaveTemplate::Maxed, Some(&package), now)?;
     let seed: Value = dtnext_json::from_slice(&state.to_bytes())?;
     let mut overview = project(
         &seed["status"],
@@ -436,8 +411,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
         &seed["status"], Some(&seed["dungeon"]), Some(&seed["dnExt"]), None,
     );
     overview["templateProgress"] = template_progress(&seed, &package);
-    overview["templateProgress"]["verifiedShopConfig"] = json!(shop.is_some());
-    overview["templateProgress"]["ruleData"] = json!(package.rule_data_summary());
+    overview["templateProgress"]["gameplaySource"] = json!("originalPackage");
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["activityShopStatus"] = json!(seed["tshop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);

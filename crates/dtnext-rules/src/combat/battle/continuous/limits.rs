@@ -15,7 +15,6 @@ const MIN_BATCH: i64 = 2;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BatchPolicy {
     Configured { min: i64, max: i64 },
-    Legacy,
     Disabled,
     Invalid,
 }
@@ -24,7 +23,6 @@ impl BatchPolicy {
     pub(crate) fn bounds(self) -> Option<RangeInclusive<i64>> {
         match self {
             Self::Configured { min, max } => Some(min..=max),
-            Self::Legacy => Some(MIN_BATCH..=MAX_ROUNDS),
             Self::Disabled | Self::Invalid => None,
         }
     }
@@ -34,18 +32,17 @@ pub(crate) fn batch_policy(package: &Package) -> BatchPolicy {
     *package.cached_projection(|| {
         let schema = some_or!(package.schema.class(GAME_DATA_CLASS), return BatchPolicy::Invalid);
         let row = some_or!(package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS), return BatchPolicy::Invalid);
-        match (schema.field(OPEN), schema.field(MIN), schema.field(MAX)) {
-            // 三个字段尚未进入 schema 的旧包沿用原有区间；不能用此回退覆盖新版的关闭值。
-            (None, None, None) => return BatchPolicy::Legacy,
-            (Some(open), Some(min), Some(max))
-                if open.kind == Kind::Bool
-                    && matches!(min.kind, Kind::Int(_))
-                    && matches!(max.kind, Kind::Int(_)) => {}
-            _ => return BatchPolicy::Invalid,
+        if !schema.field(OPEN).is_some_and(|field| field.kind == Kind::Bool) {
+            return BatchPolicy::Invalid;
         }
-        // FlatBuffers 将默认 false 的 bool 省略。因此无槽与显式 false 都是关闭。
+        // FlatBuffers bool defaults to false when the authored slot is omitted.
         if row.bool(OPEN) != Some(true) {
             return BatchPolicy::Disabled;
+        }
+        if ![MIN, MAX].into_iter().all(|name| schema.field(name)
+            .is_some_and(|field| matches!(field.kind, Kind::Int(_))))
+        {
+            return BatchPolicy::Invalid;
         }
         let (Some(min), Some(max)) = (row.i64(MIN), row.i64(MAX)) else {
             return BatchPolicy::Invalid;
@@ -131,12 +128,13 @@ mod tests {
     }
 
     #[test]
-    fn batch_policy_distinguishes_disabled_legacy_and_invalid_packages() {
+    fn batch_policy_distinguishes_disabled_and_invalid_packages() {
         let all = [OPEN, MIN, MAX];
         for (names, open, min, max, expected, bounds) in [
             (all.as_slice(), Some(false), 1, 10, BatchPolicy::Disabled, None),
             (all.as_slice(), None, 1, 10, BatchPolicy::Disabled, None),
-            ([].as_slice(), None, 1, 10, BatchPolicy::Legacy, Some(2..=10)),
+            ([].as_slice(), None, 1, 10, BatchPolicy::Invalid, None),
+            ([OPEN].as_slice(), Some(false), 1, 10, BatchPolicy::Disabled, None),
             ([OPEN, MIN].as_slice(), Some(true), 1, 10, BatchPolicy::Invalid, None),
             (all.as_slice(), Some(true), 5, 3, BatchPolicy::Invalid, None),
             (all.as_slice(), Some(true), 3, 12, BatchPolicy::Configured { min: 3, max: 10 }, Some(3..=10)),

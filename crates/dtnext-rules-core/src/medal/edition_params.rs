@@ -7,7 +7,3 @@ pub fn reward_deadline(pkg: &Package, activity: &str) -> Option<String> {
         .i64("RewardEndTime")
         .map(|end| end.to_string())
 }
-
-pub fn coin_cost(activity: &str, coin: &str, target: i64) -> [String; 3] {
-    [activity.to_owned(), coin.to_owned(), target.to_string()]
-}

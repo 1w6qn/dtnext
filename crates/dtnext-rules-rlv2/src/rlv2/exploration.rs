@@ -594,6 +594,9 @@ pub(super) fn move_to_event(
                 "refreshMethod": if theme == "rogue_2" { "dice" } else { "direct" },
             })
         } else {
+            if theme == "rogue_6" {
+                super::shop::require_rl06_merchant_stock(node_type)?;
+            }
             let mut shop = build_shop_content(
                 state,
                 &detail,
@@ -611,29 +614,6 @@ pub(super) fn move_to_event(
             if theme == "rogue_1" {
                 super::trader::open_phantom_bank(state, &current, &detail, &mut shop, now, event_index)?;
                 super::phantom_battle::enter_shop(state, pkg, &mut current, &detail, &mut shop, now, event_index)?;
-            }
-            if theme == "rogue_6" {
-                let lost = super::shop::configure_rl06_shop(
-                    state,
-                    pkg,
-                    &current,
-                    &detail,
-                    &mut shop,
-                    &zone_key,
-                    &node_index,
-                    node_type,
-                    now,
-                    event_index,
-                    0,
-                    pool_config.as_ref(),
-                );
-                if lost != 0 {
-                    crate::ext::ext_set_i64(
-                        state,
-                        &["rlv2", "run", "storeroomShops", &zone_key, &node_index],
-                        lost as i64,
-                    )?;
-                }
             }
             shop
         };

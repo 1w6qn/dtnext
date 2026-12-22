@@ -5,7 +5,7 @@ use super::super::{EV_STORY, has_relic};
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
     RelicBuff, add_property_i64, pick_n, recruit, relic_buffs,
-    rng_below, rng_chance, seed,
+    rng_below, seed,
 };
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
@@ -217,79 +217,6 @@ impl RecruitEffects {
         }
     }
 
-    pub(in crate::rlv2) fn shop_slot_pool(&self, original: &str) -> Option<&str> {
-        self.buffs
-            .iter()
-            .filter(|buff| buff.key == "change_shop_slot_pool")
-            .filter_map(|buff| buff_text(buff, "mapping")?.split_once(':'))
-            .find_map(|(slot, replacement)| (slot == original).then_some(replacement))
-    }
-}
-
-/// 未配服务端命名池时的保守货架候选：只使用该组在包内存在的常规双职业券。
-pub(in crate::rlv2) fn tactical_shop_ticket(detail: &Record<'_>, pool: &str) -> Option<String> {
-    let group = pool.strip_prefix("pool_recruit_double_")?;
-    if !matches!(group, "1" | "2" | "3" | "4") {
-        return None;
-    }
-    let id = format!("rogue_6_recruit_ticket_double_{group}");
-    detail.dict_record("RecruitTickets", &id)?;
-    Some(id)
-}
-
-/// PRTS r450683：常规作战基础指挥经验和源石锭与区域/类型有关，不随击杀数波动。
-pub(in crate::rlv2) fn battle_base_rewards(
-    stage: &str,
-    floor: i64,
-    kind: i64,
-    hunt: bool,
-) -> Option<(i64, i64)> {
-    let special = match stage {
-        "ro6_t_1" => (10, 2),
-        "ro6_t_2" => (12, 2),
-        "ro6_t_3" => (13, 2),
-        "ro6_e_t_3" => (24, 3),
-        "ro6_t_4" => (25, 3),
-        "ro6_e_t_4" => (36, 3),
-        "ro6_t_5" => (25, 4),
-        "ro6_e_t_5" => (36, 8),
-        "ro6_t_6" => (10, 4),
-        "ro6_t_7" => (15, 5),
-        "ro6_t_8" | "ro6_t_8_b" | "ro6_t_8_c" => (15, 3),
-        "ro6_t_9" | "ro6_t_9_b" | "ro6_t_9_c" => (18, 5),
-        "ro6_t_10" => (25, 5),
-        "ro6_t_11" => (30, 5),
-        "ro6_t_13" | "ro6_t_14" | "ro6_t_15" | "ro6_t_16" | "ro6_c_5" | "ro6_c_6" | "ro6_c_7"
-        | "ro6_c_9" => (30, 3),
-        "ro6_duel_1" => (13, 3),
-        "ro6_duel_2" => (18, 3),
-        _ => (0, 0),
-    };
-    if special != (0, 0) {
-        return Some(special);
-    }
-    if hunt || kind == 4 {
-        return match floor {
-            3 => Some((32, 5)),
-            5 => Some((50, 8)),
-            6.. => Some((70, 8)),
-            _ => None,
-        };
-    }
-    match (floor, kind) {
-        (1, 1) => Some((10, 1)),
-        (2, 1) => Some((12, 2)),
-        (3, 1) => Some((13, 2)),
-        (4, 1) => Some((15, 2)),
-        (5, 1) => Some((20, 2)),
-        (6.., 1) => Some((20, 5)),
-        (1, 2) => Some((12, 2)),
-        (2, 2) => Some((18, 2)),
-        (3, 2) => Some((25, 3)),
-        (4, 2) => Some((30, 3)),
-        (5.., 2) => Some((36, 5)),
-        _ => None,
-    }
 }
 
 pub(in crate::rlv2) fn ordinary_battle_rewards(
@@ -609,26 +536,11 @@ pub(in crate::rlv2) fn geology_stacks(state: &mut PlayerState, pkg: &Package, cu
         .map_or(0, |max| geology_node_types(state).len().min(max as usize))
 }
 
-/// 内容包只给出 drop_extra_pool 的计数来源，概率暂用参考值。
-/// 按实际种类数计数，从现有藏品池中排除已持有与剧情藏品。
-pub(in crate::rlv2) fn geology_battle_reward(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
-    now: i64,
-    battle_id: &str,
-    reward_index: usize,
-) -> Option<Value> {
-    let stacks = geology_stacks(state, pkg, current);
-    if stacks == 0 {
-        return None;
+pub(in crate::rlv2) fn require_geology_reward(
+    state: &mut PlayerState, pkg: &Package, current: &Value,
+) -> RuleResult {
+    if geology_stacks(state, pkg, current) > 0 {
+        return Err(super::reward_pools::missing("drop_extra_pool"));
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("band-geology|{battle_id}")));
-    if !rng_chance(&mut rng, (0.20 + 0.02 * stacks as f64).min(0.60)) {
-        return None;
-    }
-    let detail = pkg.rogue_detail(THEME)?;
-    let id = super::super::blackstream_relics::draw(state, &detail, current, "drop_extra_pool",
-        now, &format!("band-geology-drop|{battle_id}"), 1).pop()?;
-    Some(json!({"index":reward_index, "done":0, "items":[{"id":id,"count":1,"sub":0}]}))
+    Ok(())
 }

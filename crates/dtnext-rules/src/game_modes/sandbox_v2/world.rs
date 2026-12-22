@@ -1,7 +1,6 @@
 use super::{battle, economy, flag, list, number, Context};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
-use std::sync::LazyLock;
 
 mod events;
 pub(super) use events::{choose, start_mission};
@@ -16,23 +15,10 @@ const INACTIVE: i64 = 0;
 const ACTIVE: i64 = 1;
 const SETTLE_DATE: i64 = 2;
 const READING_ARCHIVE: i64 = 3;
-const DEFAULT_AP: i64 = 2;
 const ARCHIVE_COOLDOWN: i64 = 30;
-
-// mapData 缺失的初值取自国服建局、首个 NPC 完成和未开局的同步回包。
-static MAIN_LAYOUT: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("world/main_layout.json")).expect("sandbox V2 main layout")
-});
 
 pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
     let squad_count = number(&ctx.data["basicConst"]["totalSquadCnt"]).clamp(0, 32) as usize;
-    let achievements: Map<String, Value> = ctx.data["achievementData"].object_entries()
-        .filter_map(|(id, _)| {
-            MAIN_LAYOUT["achievementTargets"][id]
-                .as_i64()
-                .map(|target| (id.clone(), json!([0, target])))
-        })
-        .collect();
     ctx.save = json!({
         "status": {"ver":3,"state":INACTIVE,"ts":0,"isRift":false,"isGuide":false,"exploreMode":true,"isChallenge":false,"mode":1},
         "base": {"baseLv":0,"portableUnlock":false,"outpostUnlock":false,"trapLimit":{},"upgradeProgress":[],"repairDiscount":0,"bossKill":[]},
@@ -48,7 +34,7 @@ pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
         "archive": {"save":[],"nextLoadTs":0,"loadTimes":0,"loadTs":0,"daily":null},
         "supply": {"unlock":false,"enable":false,"slotCnt":0,"char":[]},
         "shop": {"unlock":false,"day":0,"slots":[]}, "month": {"rushPass":[]},
-        "collect": {"pending":{"achievement":achievements},"complete":{"achievement":[],"quest":[],"music":[]}},
+        "collect": {"pending":{"achievement":{}},"complete":{"achievement":[],"quest":[],"music":[]}},
         "challenge": {"status":0,"unlock":{},"hasSettleDayDoc":false,"cur":null,"best":null,"last":null,"reward":{},"hasEnteredOnce":false},
         "racing": {"unlock":false,"token":0,"bag":{"racer":{},"cap":-1},"bagTmp":{"racer":{},"cap":-1}}
     });
@@ -71,173 +57,16 @@ pub(super) fn empty_dungeon(
     })
 }
 
-pub(super) fn dungeon(
-    ctx: &Context<'_>,
-    map_id: &str,
-    day: i64,
-    ap: i64,
-    max_day: i64,
-) -> Result<Value> {
-    let map_data = &ctx.data["mapData"][map_id];
-    let nodes = map_data["nodes"]
-        .as_object()
-        .context("missing sandbox map nodes")?;
-    let season_days = number(&ctx.data["gameConst"]["firstSeasonDuration"]);
-    let mut result = empty_dungeon(map_id, day, ap, max_day, season_days);
-    if ctx.topic == "sandbox_1" && map_id == "sandbox_1_main_0" {
-        result["map"]["node"] = MAIN_LAYOUT["map"]["node"].clone();
-        result["map"]["zone"] = MAIN_LAYOUT["map"]["zone"].clone();
-        result["stage"] = MAIN_LAYOUT["stage"].clone();
-        result["npc"]["node"] = MAIN_LAYOUT["npc"].clone();
-        return Ok(result);
-    }
-
-    let center = map_data["centerNodeId"]
-        .as_str()
-        .context("sandbox map has no center")?;
-    let zones = map_data["zones"]
-        .as_object()
-        .context("missing sandbox map zones")?;
-    for id in zones.keys() {
-        result["map"]["zone"][id] = json!({"state":true,"weather":0});
-    }
-    let zone = zones.keys().next().context("empty sandbox map zones")?;
-    let mut sorted: Vec<_> = nodes.iter().collect();
-    sorted.sort_by(|a, b| {
-        (a.0 != center)
-            .cmp(&(b.0 != center))
-            .then_with(|| {
-                a.1["minDistance"]
-                    .as_f64()
-                    .unwrap_or_default()
-                    .total_cmp(&b.1["minDistance"].as_f64().unwrap_or_default())
-            })
-            .then_with(|| a.0.cmp(b.0))
-    });
-    let stage_data = ctx.data["stageData"]
-        .as_object()
-        .context("missing sandbox stages")?;
-    let stage_pool: Vec<_> = stage_data
-        .iter()
-        .filter(|(_, row)| number(&row["actionCost"]) > 0)
-        .map(|(id, _)| id)
-        .collect();
-    ensure!(!stage_pool.is_empty(), "empty sandbox stage pool");
-    let center_stage_id = format!(
-        "{}_{}",
-        ctx.topic,
-        if flag(&map_data["mapConfig"]["isRift"]) {
-            "32"
-        } else {
-            "27"
-        }
-    );
-    let center_stage = stage_data
-        .get_key_value(&center_stage_id)
-        .map(|(id, _)| id)
-        .unwrap_or(stage_pool[0]);
-    for (index, (id, row)) in sorted.iter().enumerate() {
-        let distance = row["minDistance"].as_f64().unwrap_or_default();
-        let angle = index as f64 * 2.399_963_229_728_653;
-        let adj: Vec<_> = [index.checked_sub(1), index.checked_add(1)]
-            .into_iter()
-            .flatten()
-            .filter_map(|i| sorted.get(i).map(|(id, _)| id.as_str()))
-            .collect();
-        let stage_id = if index == 0 {
-            center_stage
-        } else {
-            stage_pool[(index - 1) % stage_pool.len()]
-        };
-        result["map"]["node"][id.as_str()] = json!({
-            "zone":zone,"type":if index==0 {15} else {3},"state":match index {0=>2,1=>1,_=>0},
-            "relate":{"pos":[distance*angle.cos(),distance*angle.sin()],"adj":adj,"depth":index},
-            "stageId":stage_id,"weatherLv":0
-        });
-        if index <= 1 {
-            stage_at(&mut result, id)?;
-        }
-    }
-    Ok(result)
-}
-
-pub(super) fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
+pub(super) fn create(ctx: &mut Context<'_>, _guide: bool) -> Result<Value> {
     ensure!(state(ctx) == INACTIVE, "sandbox game is already active");
-    let map_id = if guide {
-        format!("{}_tutorial", ctx.topic)
-    } else {
-        ctx.data["gameConst"]["mainMapId"]
-            .as_str()
-            .context("sandbox main map is missing")?
-            .to_owned()
-    };
-    let mut game = dungeon(ctx, &map_id, 1, DEFAULT_AP, 0)?;
-    let first_event = [
-        "event_bird_1",
-        "event_gold_1",
-        "event_water_1",
-        "event_wheat_1",
-    ];
-    if ctx.topic == "sandbox_1" && !guide {
-        let i = roll(ctx, "first-event", first_event.len() as u64) as usize;
-        events::spawn(
-            &mut game,
-            ctx.data,
-            "nD7CE",
-            first_event[i],
-            json!({"type":0,"id":""}),
-            0,
-        )?;
-        ctx.save["base"] = MAIN_LAYOUT["base"].clone();
-        ctx.save["quest"] = MAIN_LAYOUT["quest"].clone();
-        ctx.mode.initial_completed_lines = Some(&MAIN_LAYOUT["quest"]["complete"]);
-        ctx.save["buff"]["rune"] = MAIN_LAYOUT["buff"].clone();
-        ctx.save["challenge"]["unlock"] = MAIN_LAYOUT["challengeUnlock"].clone();
-        for key in ["drink", "extraDrink"] {
-            ctx.save["cook"][key] = MAIN_LAYOUT["cook"][key].clone();
-        }
-    } else {
-        ctx.save["base"]["baseLv"] = json!(1);
-    }
-    ctx.save["main"] = game;
-    ctx.save["status"]["state"] = json!(ACTIVE);
-    ctx.save["status"]["ts"] = json!(ctx.now);
-    ctx.save["status"]["isGuide"] = json!(guide);
-    ctx.save["riftInfo"]["teamLv"] = json!(1);
-    ctx.save["riftInfo"]["randomRemain"] = json!(1);
-    ctx.save["archive"]["loadTs"] = json!(ctx.now);
-    set_mode_runes(ctx);
-    economy::sync_unlocks(ctx);
-    if !guide {
-        story::initialize(ctx)?;
-        record_days(ctx, 1);
-        let initial_count = ctx.save["main"]["map"]["node"].object_entries()
-            .filter(|(_, node)| number(&node["state"]) > 0)
-            .count() as i64;
-        record_opened_nodes(ctx, initial_count);
-        save_archive(ctx, false)?;
-    }
-    let mut push = vec![
-        json!({"path":"sandboxV2Track","payload":{"topicId":ctx.topic,"trackType":9,"extraInfos":[]}}),
-    ];
-    push.extend(
-        ctx.save["main"]["map"]["zone"].object_entries()
-            .filter(|(_, row)| flag(&row["state"]))
-            .map(|(zone, _)| zone_push(ctx.topic, zone)),
-    );
-    Ok(json!({"pushMessage":push}))
+    anyhow::bail!("原始资源包未提供沙洲地图的节点连线、关卡分配及初始状态，无法新建")
 }
 
 pub(super) fn guide_load(ctx: &mut Context<'_>) -> Result<Value> {
     if state(ctx) == INACTIVE {
         return create(ctx, true);
     }
-    ensure!(
-        flag(&ctx.save["status"]["isGuide"]),
-        "sandbox tutorial is not active"
-    );
-    settle_game(ctx)?;
-    create(ctx, false)
+    anyhow::bail!("原始资源包未提供沙洲主地图布局，无法从教程转入新游戏")
 }
 
 pub(super) fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
@@ -257,28 +86,13 @@ pub(super) fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         matches!(state(ctx), INACTIVE | ACTIVE),
         "sandbox mode cannot be changed in this phase"
     );
+    ensure!(
+        state(ctx) == INACTIVE || mode == number(&ctx.save["status"]["mode"]),
+        "原始资源包未提供沙洲难度切换的完整效果，无法切换已有游戏"
+    );
     ctx.save["status"]["mode"] = json!(mode);
     ctx.save["status"]["exploreMode"] = json!(mode == 2);
-    set_mode_runes(ctx);
     Ok(json!({}))
-}
-
-pub(super) fn set_mode_runes(ctx: &mut Context<'_>) {
-    // basicConst.modeSelectTips：陌域和险途固定使用挑战基准，不覆盖大厅难度。
-    let status = &ctx.save["status"];
-    let guide = flag(&status["isGuide"]);
-    let challenge = flag(&status["isRift"])
-        || flag(&status["isChallenge"])
-        || number(&status["mode"]) == 0;
-    let mode_runes = some_or!(MAIN_LAYOUT["buff"]["global"].as_array(), return);
-    let global = &mut ctx.save["buff"]["rune"]["global"];
-    let mut runes = global.as_array().cloned().unwrap_or_default();
-    runes.retain(|rune| !mode_runes.contains(rune));
-    if !guide && !challenge {
-        runes.extend_from_slice(mode_runes);
-    }
-    ctx.save["cook"]["extraDrink"] = json!(if !guide && challenge { 50 } else { 100 });
-    ctx.save["buff"]["rune"]["global"] = json!(runes);
 }
 
 pub(super) fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
@@ -467,7 +281,6 @@ pub(super) fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
             ctx.save[*key] = value.clone();
         }
     }
-    set_mode_runes(ctx);
     ctx.private["riftReservedDay"] = snapshot["riftReservedDay"].clone();
     ctx.private["world"]["score"] = snapshot["score"].clone();
     ctx.private["world"]["raid"] = snapshot["raid"].clone();
@@ -676,12 +489,7 @@ fn stage_at<'a>(dungeon: &'a mut Value, node_id: &str) -> Result<&'a mut Value> 
         let stage_id = dungeon["map"]["node"][node_id]["stageId"]
             .as_str()
             .context("sandbox node has no stage")?;
-        let defaults = &MAIN_LAYOUT["stageDefaults"][node_id];
-        dungeon["stage"]["node"][node_id] = if defaults["id"].as_str() == Some(stage_id) {
-            defaults.clone()
-        } else {
-            json!({"id":stage_id,"state":0,"view":"","action":[]})
-        };
+        dungeon["stage"]["node"][node_id] = json!({"id":stage_id,"state":0,"view":"","action":[]});
     }
     Ok(&mut dungeon["stage"]["node"][node_id])
 }
@@ -697,10 +505,6 @@ fn ensure_active(ctx: &Context<'_>) -> Result<()> {
         "sandbox battle is in progress"
     );
     Ok(())
-}
-
-fn zone_push(topic: &str, zone: &str) -> Value {
-    json!({"path":"sandboxV2ZoneUnlock","payload":{"topicId":topic,"zoneId":zone}})
 }
 
 fn roll(ctx: &Context<'_>, key: &str, upper: u64) -> u64 {

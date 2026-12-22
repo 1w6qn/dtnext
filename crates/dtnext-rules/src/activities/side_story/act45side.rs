@@ -3,9 +3,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::activities::shared::window::ActivityPeriod;
-use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
-use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub(crate) const ID: &str = "act45side";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -241,14 +239,5 @@ pub fn apply(
 }
 
 pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
-    let Some((suffix, first_count)) = drops.fixed_currency(
-        round, "act45side_", COIN, stage_open, side_battle::first_clear_8,
-    ) else { return };
-    let DropRound { stage, rank, .. } = round;
-    if rank == COMPLETE_STATE {
-        drops.first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
-    }
-    if suffix.len() == 2 && rank >= 2 {
-        drops.normal.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
-    }
+    drops.single_edition_currency(round, "act45side_", COIN, stage_open);
 }

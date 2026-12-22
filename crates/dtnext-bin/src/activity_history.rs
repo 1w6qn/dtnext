@@ -106,7 +106,7 @@ pub(crate) fn list(package: &Package, today: i64, json: bool) -> Result<()> {
         })).collect();
         println!("{}", serde_json::json!({
             "contentHash": package.content_hash, "release": package.release,
-            "ruleData": package.rule_data_summary(), "activities": activities,
+            "activities": activities,
         }));
         return Ok(());
     }

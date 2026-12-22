@@ -80,7 +80,6 @@ impl Battle<'_> {
                     started: started_at,
                     now,
                     stage: &stage.stage_id,
-                    battle_id: self.battle_id,
                     rank: complete_state,
                     first_clear: outcome.first_clear,
                     enemy_stats: &enemy_stats,

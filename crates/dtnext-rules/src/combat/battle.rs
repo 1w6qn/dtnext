@@ -189,70 +189,6 @@ pub struct StartWrites<'a> {
     pub escort_task: Option<&'a str>,
 }
 
-// OccurPercent 只表示频度，以下百分比沿用 DoctoratePy 和 DoctorateTs 的 dropReward，官服数值未确认。
-fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
-    match occ_percent {
-        0 => 100,
-        1 if drop_type == 2 => 75,
-        2 if drop_type == 2 => 40,
-        3 => match drop_type {
-            2 => 15,
-            4 => 20,
-            _ => 0,
-        },
-        4 => match drop_type {
-            2 => 3,
-            3 => 4,
-            4 => 1,
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-fn roll_stage_drops(
-    stage: &StandardBattleStage,
-    battle_id: &str,
-    material_count: impl Fn(&str, u64) -> Option<i64>,
-) -> (
-    Vec<RewardBundle>,
-    Vec<RewardBundle>,
-    Vec<RewardBundle>,
-    Vec<RewardBundle>,
-) {
-    let mut normal = Vec::new();
-    let mut unusual = Vec::new();
-    let mut additional = Vec::new();
-    let mut furniture = Vec::new();
-    for (index, entry) in stage.drop_entries.iter().enumerate() {
-        let roll = seeded_stage_drop(battle_id, &stage.stage_id, index);
-        let count = if entry.drop_type == 2 {
-            material_count(&entry.item_id, roll)
-        } else {
-            None
-        }
-        .unwrap_or_else(|| {
-            let chance = drop_chance(entry.drop_type, entry.occ_percent);
-            i64::from(((roll % 100) as i64) < chance)
-        });
-        if count <= 0 {
-            continue;
-        }
-        let bundle = RewardBundle::new(entry.item_id.clone(), count, entry.item_type.clone());
-        if entry.item_type == "FURN" {
-            furniture.push(bundle);
-            continue;
-        }
-        match entry.drop_type {
-            2 => normal.push(bundle),
-            3 => unusual.push(bundle),
-            4 => additional.push(bundle),
-            _ => {}
-        }
-    }
-    (normal, unusual, additional, furniture)
-}
-
 fn six_star_selected_tags(state: &mut PlayerState, pending: &Value, stage_id: &str) -> Vec<String> {
     if let Some(value) = pending.get("sixStarTags") {
         return value
@@ -527,7 +463,6 @@ fn battle_finish_checked(
         return Ok(StandardBattleFinishOutcome::rejected());
     }
     let started_at = pending["ts"].as_i64().or_internal("开战凭证缺少开战时间")?;
-    let settlement_policy = policy::for_settlement(package, &pending, started_at)?;
     let Some(mut activities) = activity::Activities::from_pending(
         package, &pending, stage_id, started_at, now,
     ) else {
@@ -590,6 +525,23 @@ fn battle_finish_checked(
         complete_state = FAIL_STATE;
     }
     let passed = complete_state >= 2;
+    let full_failure_refund = if !passed && !campaign_entry && !is_practice && !continuous {
+        policy::legacy_flag(&pending, "fullFailureRefund")?
+    } else {
+        Some(false)
+    };
+    let net_ap_favor = if !is_practice && (passed || campaign_entry) {
+        policy::legacy_flag(&pending, "netApFavor")?
+    } else {
+        Some(false)
+    };
+    if !is_practice && !campaign_entry {
+        if passed && net_ap_favor != Some(true) {
+            policy::require_favor(package, complete_state)?;
+        } else if !passed && ap_charged > 0 && full_failure_refund != Some(true) && pending["apFailReturn"].is_null() {
+            policy::require_refund(package)?;
+        }
+    }
     if continuous && passed {
         let deferred = pending["apFailReturn"].as_i64().or_internal("连续代理凭证缺少延后扣除的理智")?;
         RuleError::reject_if(!continuous::debit_ap(state, Some(package), now, deferred)?, "剩余理智不足以结算本场连续代理")?;
@@ -678,11 +630,10 @@ fn battle_finish_checked(
     let mut activity = activities.battle(&stage, &report, &battle_id, complete_state);
     activity.record_encounters(state, &mut outcome)?;
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = activity.failure_refund(
-            settlement_policy.full_failure_refund && !continuous,
-            ap_charged,
-            multiple.is_some() || continuous,
-        );
+        let deferred = multiple.is_some() || continuous;
+        let refund_for = |full| activity.failure_refund(full, ap_charged, deferred).clamp(0, ap_charged);
+        let mut refund = policy::agreed_value(full_failure_refund, refund_for(false), refund_for(true),
+            "当前原包无法确认作战失败的理智返还")?;
         let single = !continuous && multiple.is_none();
         outcome.record_incomplete_stage(state, &stage.stage_id, single)?;
         if outcome.no_cost_cnt.is_some() {
@@ -742,7 +693,6 @@ fn battle_finish_checked(
     };
     let first_pass = state_before < 2 && passed && !campaign_entry && !is_replay;
     if first_pass {
-        crate::construction::initialize_first_base(state, package, &stage.stage_id, now)?;
         crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;
     }
     activity.record_progress(state, &mut outcome, state_before)?;
@@ -777,9 +727,7 @@ fn battle_finish_checked(
     // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
     let ap_spent = total_won_ap.saturating_sub(outcome.ap_fail_return);
     // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。
-    outcome.favor_gain = if settlement_policy.net_ap_favor {
-        ap_spent
-    } else if let Some((_, gain)) = &campaign_gain {
+    let authored_favor = if let Some((_, gain)) = &campaign_gain {
         gain.favor
     } else {
         match complete_state {
@@ -788,6 +736,8 @@ fn battle_finish_checked(
             _ => 0,
         }.saturating_mul(runs)
     };
+    outcome.favor_gain = policy::agreed_value(net_ap_favor, authored_favor, ap_spent,
+        "当前原包无法确认本关信赖是否按实际消耗理智结算")?;
     activity.apply_favor(state, &mut outcome, &rewards)?;
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now)?.0;

@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_state::DungeonStageField;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use super::content::{self, DropKind, RERUN, TYPE};
+use dtnext_rules_core::stage::StandardBattleStage;
+use super::content::{self, RERUN, TYPE};
 use super::{entered, initialize, is_stage, meal_digested, unlocked_activity, COLLAB_SEQUEL, EXT};
 
 #[derive(Debug, Clone, Default)]
@@ -153,7 +153,6 @@ pub(crate) struct Battle<'a> {
     pub started: i64,
     pub now: i64,
     pub stage: &'a str,
-    pub battle_id: &'a str,
     pub rank: i64,
     pub first_clear: bool,
     pub enemy_stats: &'a Value,
@@ -180,25 +179,12 @@ pub(crate) fn finish_battle(
         })
         .map(|(&tool, _)| tool.to_owned())
         .collect();
+    let (regular, first) = match activity.stage_drops.get(battle.stage) {
+        Some(info) => super::drops::plan(package, *info, battle.stage, battle.rank, battle.first_clear)?,
+        None => (Vec::new(), Vec::new()),
+    };
     initialize(state, battle.id, &activity, battle.now)?;
-    let mut regular = Vec::new();
-    let mut first = Vec::new();
     let mut meal = Vec::new();
-    if let Some(entries) = activity.stage_drops.get(battle.stage) {
-        if battle.rank == COMPLETE_STATE {
-            regular = super::drops::regular(package, battle.stage, battle.battle_id, entries);
-        }
-        if battle.first_clear {
-            first.extend(
-                entries
-                    .iter()
-                    .filter(|entry| entry.kind == DropKind::Complete)
-                    .map(|entry| {
-                        RewardBundle::new(entry.id, super::drops::first_count(battle.stage), entry.item_type)
-                    }),
-            );
-        }
-    }
     if !activity.cannot_use_tools.contains(battle.stage) && !meal_digested(state, battle.id) {
         if let Some(option) = state
             .get_str(&["activity", TYPE, battle.id, "meal", "id"])

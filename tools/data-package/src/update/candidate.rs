@@ -28,7 +28,6 @@ pub(super) fn build(
         manifest
     };
     eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
-    stage_rule_data(update, stage, &mut manifest)?;
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
     }
@@ -56,10 +55,9 @@ fn stage_archive(
     let hot: Value = dtnext_json::from_slice(&installed::read_file(&source.root.join(hot_file), MAX_JSON)?)?;
     anyhow::ensure!(hot["versionId"].as_str() == Some(version),
         "source release resource list does not match its declared version");
-    // 仅组装新的候选；原发布的配套配置逐文件保留，旧规则只能由本次显式目录整组替换。
-    manifest.config_keys.retain(|key| !key.starts_with(dtnext_data::rule_data::PREFIX));
-    let rule_files = format!("configs/{}", dtnext_data::rule_data::PREFIX);
-    manifest.files.retain(|path, _| !path.starts_with(&rule_files));
+    // Preserve the source edition and its genuine resources, not obsolete rule sidecars.
+    manifest.config_keys.retain(|key| !resources::archived_rule_key(key));
+    manifest.files.retain(|path, _| !path.starts_with("configs/rule-data/"));
     for name in manifest.files.keys() {
         let dest = stage.join(name);
         fs::create_dir_all(dest.parent().context("invalid staged artifact path")?)?;
@@ -67,24 +65,6 @@ fn stage_archive(
             .with_context(|| format!("copy verified source release file {name}"))?;
     }
     Ok(manifest)
-}
-
-fn stage_rule_data(update: &Update, stage: &Path, manifest: &mut Manifest) -> Result<()> {
-    let Some(source) = &update.config.rule_data_dir else { return Ok(()) };
-    let path = relative(&update.base, source);
-    let bundle = dtnext_data::rule_data::Bundle::open(&path)?;
-    let package = manifest.package.as_ref().context("rule data requires a content package")?;
-    let base = dtnext_data::manifest::PackageManifest::load(&stage.join(package))?;
-    bundle.check_release(
-        &base.content_hash, manifest.client_version.as_deref(), manifest.res_version.as_deref(),
-    ).with_context(|| format!("bind rule data {}", path.display()))?;
-    let target = stage.join("configs").join(dtnext_data::rule_data::PREFIX);
-    fs::create_dir_all(&target)?;
-    for (file, bytes) in bundle.artifacts() {
-        fs::write(target.join(&file), bytes)?;
-        manifest.config_keys.push(format!("{}{file}", dtnext_data::rule_data::PREFIX));
-    }
-    Ok(())
 }
 
 fn excel_inputs(

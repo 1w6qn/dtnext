@@ -12,7 +12,6 @@ use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::grant::{grant_rewards_with_chars, MAX_CHAR_GRANTS_PER_BUNDLE};
 use crate::random::fnv1a_add;
 
-mod char_voucher_rules;
 mod material_vouchers;
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
@@ -37,8 +36,7 @@ pub struct VoucherInfo {
     pub bg_desc: Option<String>,
     pub extra: Value,
     pub items: Vec<VoucherItem>,
-    pub start_ts: i64,
-    pub end_ts: i64,
+    pub valid_time: Option<(i64, i64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,41 +55,22 @@ impl VoucherTable {
         let mut map = HashMap::new();
         for (item_id, entry) in &root {
             let obj = some_or!(entry.as_object(), continue);
-            let voucher_type = obj.field_str("voucherType")
-                .unwrap_or("CHAR_VOUCHER")
-                .to_string();
-            let pick_num = obj.field_i64("pickNum")
-                .unwrap_or(1)
-                .max(1);
+            let Some(voucher_type) = obj.field_str("voucherType").map(str::to_owned) else { continue };
+            let Some(pick_num) = obj.field_i64("pickNum").filter(|&n| n > 0) else { continue };
             let bg_desc = obj.field_str("voucherBgDec")
                 .map(|text| text.to_string());
             let extra = obj
                 .get("extraDataDic")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let mut items = Vec::new();
-            if let Some(list) = obj.field_array("itemList") {
-                for raw in list {
-                    let item = some_or!(raw.as_object(), continue);
-                    let id = some_or!(item.field_str("id"), continue);
-                    items.push(VoucherItem {
-                        id: id.to_string(),
-                        count: item.field_i64("count").unwrap_or(1),
-                        ty: item.field_str("type")
-                            .unwrap_or("CHAR")
-                            .to_string(),
-                    });
-                }
-            }
-            let valid = obj.get("validTimeInfo");
-            let start_ts = valid
-                .and_then(|value| value.get("startTs"))
-                .and_then(Value::as_i64)
-                .unwrap_or(-1);
-            let end_ts = valid
-                .and_then(|value| value.get("endTs"))
-                .and_then(Value::as_i64)
-                .unwrap_or(-1);
+            let Some(items) = obj.field_array("itemList").and_then(|rows| {
+                rows.iter().map(|r| Some(VoucherItem {
+                    id: r["id"].as_str()?.to_owned(),
+                    count: r["count"].as_i64().filter(|&n| n > 0)?,
+                    ty: r["type"].as_str()?.to_owned(),
+                })).collect::<Option<Vec<_>>>()
+            }) else { continue };
+            let valid_time = obj.get("validTimeInfo").and_then(explicit_window);
             map.insert(
                 item_id.to_string(),
                 VoucherInfo {
@@ -100,8 +79,7 @@ impl VoucherTable {
                     bg_desc,
                     extra,
                     items,
-                    start_ts,
-                    end_ts,
+                    valid_time,
                 },
             );
         }
@@ -119,7 +97,7 @@ impl VoucherTable {
             return false;
         }
         let Some(info) = voucher_info(Some(package), Some(self), id) else { return false };
-        raw["itemList"].as_array().is_some_and(|rows| {
+        info.valid_time == Some((-1, -1)) && raw["itemList"].as_array().is_some_and(|rows| {
             rows.len() == info.items.len()
                 && rows.iter().all(|row| row["type"] == "CHAR" && row["count"] == 1)
         }) && info.items.iter().all(|item| item.ty == "CHAR")
@@ -159,6 +137,16 @@ fn real_type(package: &Package, id: &str) -> Option<String> {
     })
 }
 
+pub(super) fn explicit_window(raw: &Value) -> Option<(i64, i64)> {
+    let (s, e) = (raw.field_i64("startTs")?, raw.field_i64("endTs")?);
+    ((s == -1 || s >= 0) && (e == -1 || e > 0) && (s == -1 || e == -1 || s < e)).then_some((s, e))
+}
+
+fn redeemable_at(info: &VoucherInfo, now: i64) -> RuleResult<bool> {
+    let (start, end) = info.valid_time.or_bad_request("原包未列出该凭证确切兑换期限，仅能预览，未扣除凭证。")?;
+    Ok(in_time(start, end, now))
+}
+
 fn in_time(start: i64, end: i64, now: i64) -> bool {
     (start <= 0 || now >= start) && (end <= 0 || now < end)
 }
@@ -183,8 +171,8 @@ fn stock_instance(
         key.clear();
     }
     let owned = state.get_i64(&["consumable", id, &key, "count"])?;
-    let ts = state.get_i64(&["consumable", id, &key, "ts"]).unwrap_or(-1);
-    (owned >= count && (ts <= 0 || ts > now)).then_some(key)
+    let ts = state.get_i64(&["consumable", id, &key, "ts"])?;
+    (owned >= count && (ts == -1 || ts > now)).then_some(key)
 }
 
 fn redeem_voucher<T>(
@@ -227,51 +215,99 @@ pub fn voucher_info(
     pick_info(package, table, id, &ty)
 }
 
+// Some original CN descriptions enumerate all candidates by name. Only accept
+// this closed sentence shape and resolve every name uniquely in this package.
+fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec<VoucherItem>>> {
+    let (names, count) = description.strip_prefix("可从")?.strip_suffix("名干员之中选择其一。")?
+        .rsplit_once('，')?;
+    let choices = || {
+        let count = match count {
+            "一" => 1, "二" | "两" => 2, "三" => 3, "四" => 4, "五" => 5,
+            "六" => 6, "七" => 7, "八" => 8, "九" => 9, "十" => 10,
+            other => other.parse::<usize>().ok()?,
+        };
+        let names: Vec<_> = names.split('、').collect();
+        if names.len() != count || names.iter().any(|name| name.is_empty())
+            || names.iter().copied().collect::<std::collections::HashSet<_>>().len() != count
+        { return None; }
+        struct OperatorsByName(HashMap<String, Option<String>>);
+        let by_name = package.cached_projection(|| {
+            let mut map = HashMap::new();
+            for id in package.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default() {
+                if !id.starts_with("char_") { continue; }
+                let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else { continue };
+                if record.bool("IsNotObtainable") == Some(true) { continue; }
+                let Some(name) = record.nonempty_str("Name") else { continue };
+                map.entry(name.to_owned()).and_modify(|entry| *entry = None).or_insert(Some(id));
+            }
+            OperatorsByName(map)
+        });
+        names.into_iter().map(|name| Some(VoucherItem {
+            id: by_name.0.get(name)?.clone()?, count: 1, ty: "CHAR".into(),
+        })).collect()
+    };
+    Some(choices())
+}
+
 fn pick_info(
     package: &Package,
     table: Option<&VoucherTable>,
     id: &str,
     ty: &str,
 ) -> Option<VoucherInfo> {
-    let pool = material_pool(package, id);
-    if !pool.is_empty() {
+    // Only explicitly bound inputs may supplement a missing window. A choice
+    // list or an instance already in inventory does not prove a redemption period.
+    let supplied = package.release.as_ref().and(table).and_then(|t| t.get(id));
+    let item = package.record(ITEM_TABLE, ITEMS_CONTAINER, id)?;
+    let native = if ty == "VOUCHER_PICK" {
+        let row = package.record(ITEM_TABLE, "CharVoucherItems", id)?;
+        if row.str("Id") != Some(id) { return None; }
+        named_char_choices(package, item.str("Description")?)
+            .map(|choices| choices.map(|items| ("CHAR_VOUCHER", items)))
+    } else {
+        // VoucherRelateList proves membership, not quantity. These two closed
+        // original descriptions explicitly grant one piece or one portion.
+        let usage = item.str("Usage").unwrap_or_default();
+        let unit = usage.ends_with("一块。") || usage.contains("凭此券可领取一份") || usage.contains("凭此券可限时领取一份");
+        let items = material_pool(package, id);
+        (unit && !items.is_empty()).then_some(Some(("MATERIAL_VOUCHER", items)))
+    };
+    if let Some(native) = native {
+        let (kind, items) = native?;
+        let linked = supplied.filter(|info| {
+            info.voucher_type == kind && info.pick_num == 1 && info.items.len() == items.len()
+                && items.iter().all(|item| info.items.contains(item))
+        });
         return Some(VoucherInfo {
-            voucher_type: "MATERIAL_VOUCHER".into(),
-            pick_num: 1,
-            bg_desc: None,
-            extra: json!({}),
-            items: pool,
-            start_ts: -1,
-            end_ts: -1,
+            voucher_type: kind.into(), pick_num: 1,
+            bg_desc: linked.and_then(|info| info.bg_desc.clone()),
+            extra: linked.map(|info| info.extra.clone()).unwrap_or_else(|| json!({})),
+            items, valid_time: linked.and_then(|info| info.valid_time),
         });
     }
-    let table = table?;
-    let raw = table.raw.get(id)?;
-    let mut info = table.get(id)?.clone();
-    if raw.field_i64("pickNum").unwrap_or(1) <= 0 || info.items.is_empty() {
-        return None;
-    }
-    if ty == "VOUCHER_PICK" && package.record(ITEM_TABLE, "CharVoucherItems", id).is_none() {
-        return None;
-    }
+    let info = supplied?.clone();
+    if info.items.is_empty() { return None; }
     let mut seen = std::collections::HashSet::new();
-    for item in &mut info.items {
+    for item in &info.items {
         if item.count <= 0 || !seen.insert(item.id.as_str()) {
             return None;
         }
-        item.ty = real_type(package, &item.id)?;
+        if real_type(package, &item.id)?.as_str() != item.ty { return None; }
     }
     Some(info)
 }
 
 pub fn detail_json(info: &VoucherInfo) -> Value {
-    json!({
+    let mut preview = json!({
         "voucherType": info.voucher_type, "pickNum": info.pick_num,
         "voucherBgDec": info.bg_desc, "extraDataDic": info.extra,
         "itemList": info.items.iter().map(VoucherItem::to_json).collect::<Vec<_>>(),
-        "validTimeInfo": { "startTs": info.start_ts, "endTs": info.end_ts },
         "voucherDescDetail": "",
-    })
+    });
+    if let Some((start, end)) = info.valid_time {
+        preview["validTimeInfo"] = json!({"startTs":start,"endTs":end});
+    }
+    preview
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -300,6 +336,7 @@ fn random_info<'a>(
     id: &str,
     kind: GachaKind,
 ) -> Option<&'a Value> {
+    package.release.as_ref()?;
     let field = match kind {
         GachaKind::Character => "charGacha",
         GachaKind::Material => "materialGacha",
@@ -322,10 +359,9 @@ pub fn material_info_json_with_table(
     id: &str,
 ) -> Option<Value> {
     let package = package?;
-    let Some(info) = random_info(package, table, id, GachaKind::Material) else {
-        return material_vouchers::captured_preview(package, id);
-    };
-    let mut info = info.clone();
+    // VoucherRelateList links candidates, but does not encode the group/order,
+    // quantity or odds of an unrelated random-material preview.
+    let mut info = random_info(package, table, id, GachaKind::Material)?.clone();
     for row in info.get_mut("pool")?.as_array_mut()? {
         if let Some(row) = row.as_object_mut() {
             row.remove("weight");
@@ -453,23 +489,18 @@ pub fn voucher_gacha_with_items(
         return Ok(None);
     }
     let info = some_or!(pick_info(package, table, item_id, "VOUCHER_PICK"), return Ok(None));
-    if info.pick_num != 1 || !in_time(info.start_ts, info.end_ts, now) {
+    if info.pick_num != 1 || !redeemable_at(&info, now)? {
         return Ok(None);
     }
     let pick = some_or!(info.items.iter().find(|item| item.id == char_id && item.ty == "CHAR"), return Ok(None));
     redeem_voucher(state, item_id, inst_id, now, 1, |next| {
         let duplicate = next.contains(&["dexNav", "character", &pick.id]);
-        if pick.count == 1 && duplicate && char_voucher_rules::duplicate_grants_token_only(package, item_id)? {
-            crate::grant::grant_rewards_with_char_granter(
-                next,
-                package,
-                now,
-                &[RewardBundle::new(&pick.id, 1, &pick.ty)],
-                crate::char_grant::grant_verified_voucher_char,
-            )
-        } else {
-            grant_voucher_rewards(next, package, now, std::iter::once(pick))
+        if duplicate {
+            // CharVoucherItems.Id/DisplayType and the original choice sentence
+            // do not state whether a duplicate upgrades potential or gives a token.
+            return Err(RuleError::internal(format!("原包缺少自选凭证重复获得干员的结算规则：{item_id}")));
         }
+        grant_voucher_rewards(next, package, now, std::iter::once(pick))
     })
 }
 
@@ -493,8 +524,7 @@ fn redemption_pool(
             Ok(None)
         };
     };
-    let start = info.field_i64("startTime").unwrap_or(-1);
-    let end = info.field_i64("endTime").unwrap_or(-1);
+    let (start, end) = info.field_i64("startTime").zip(info.field_i64("endTime")).or_bad_request(MISSING_RULES)?;
     if !in_time(start, end, now) {
         return Ok(None);
     }
@@ -643,7 +673,7 @@ pub fn use_option_voucher_with_items(
         return Ok(None);
     }
     let info = some_or!(pick_info(package, table, id, &ty), return Ok(None));
-    if !in_time(info.start_ts, info.end_ts, now) {
+    if !redeemable_at(&info, now)? {
         return Ok(None);
     }
     let Some(required) = info

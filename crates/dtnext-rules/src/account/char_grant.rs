@@ -4,11 +4,9 @@ use dtnext_rules_core::character::{
 };
 use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_rules_core::reward::merge_item;
-use dtnext_state::WalletCurrency;
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
 
-mod festival_certificates;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct CharPotent {
@@ -50,35 +48,6 @@ fn credit_compensation(
     Resource::of(item_type, id, None).credit(state, count)?;
     merge_item(items, GrantedItem { id: id.to_owned(), count, ty: item_type.to_owned() });
     Ok(())
-}
-
-fn push_festival_certificates(
-    state: &mut PlayerState,
-    items: &mut Vec<GrantedItem>,
-    classic: bool,
-    count: i64,
-) -> RuleResult {
-    if count == 0 {
-        return Ok(());
-    }
-    let (id, kind, currency) = if classic {
-        (CLASSIC_TICKET_ID, CLASSIC_TICKET_TYPE, WalletCurrency::ClassicShard)
-    } else {
-        (HGG_VOUCHER_ID, HGG_VOUCHER_TYPE, WalletCurrency::HggShard)
-    };
-    check_festival_reward_total(state.wallet_balance(currency), count)?;
-    credit_compensation(state, items, id, count, kind)
-}
-
-fn check_festival_reward_total(current: i64, addition: i64) -> RuleResult {
-    if current
-        .checked_add(addition)
-        .is_some_and(|sum| i32::try_from(sum).is_ok())
-    {
-        Ok(())
-    } else {
-        Err(RuleError::bad_request("中坚甄选招聘合同的奖励超过客户端数值范围"))
-    }
 }
 
 /// 逐字段建档，避免整对象成为 Raw 叶子后无法按子路径更新。
@@ -189,8 +158,6 @@ pub fn seed_history_roster<'a>(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GrantSource {
     Ordinary,
-    VerifiedVoucher,
-    FestivalContract,
     PublicRecruit,
 }
 
@@ -213,25 +180,6 @@ pub fn grant_char(
     grant_char_inner(state, package, now, char_id, from == "CLASSIC", GrantSource::Ordinary)
 }
 
-pub(crate) fn grant_verified_voucher_char(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    char_id: &str,
-) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(state, package, now, char_id, false, GrantSource::VerifiedVoucher)
-}
-
-pub(crate) fn grant_festival_shop_char(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    char_id: &str,
-    classic: bool,
-) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(state, package, now, char_id, classic, GrantSource::FestivalContract)
-}
-
 fn grant_char_inner(
     state: &mut PlayerState,
     package: &Package,
@@ -240,14 +188,10 @@ fn grant_char_inner(
     classic: bool,
     source: GrantSource,
 ) -> RuleResult<CharGetOutcome> {
-    let festival_contract = source == GrantSource::FestivalContract;
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
     let rarity = record.i64_or_zero("Rarity").max(0);
-    let festival = festival_contract
-        .then(|| festival_certificates::receipt(package, classic, rarity))
-        .transpose()?;
     let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
     let max_potential = (source == GrantSource::Ordinary && !is_new)
@@ -269,14 +213,7 @@ fn grant_char_inner(
         create_char(state, package, now, inst_id, char_id)?;
         crate::progression::account::char_created(state, package, now, char_id)?;
         state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
-        if let Some(receipt) = &festival {
-            push_festival_certificates(
-                state,
-                &mut items,
-                classic,
-                receipt.certificate_count(1),
-            )?;
-        } else if classic {
+        if classic {
             credit_compensation(
                 state,
                 &mut items,
@@ -299,7 +236,7 @@ fn grant_char_inner(
         let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"])
             + 1;
         state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
-        let mut classic_count = if classic || festival_contract || source == GrantSource::PublicRecruit {
+        let mut classic_count = if classic || source == GrantSource::PublicRecruit {
             state.get_i64_or_zero(&["dexNav", "character", char_id, "classicCount"])
         } else {
             0
@@ -311,23 +248,9 @@ fn grant_char_inner(
                 classic_count,
             )?;
         }
-        let potential_field = if festival_contract && classic {
-            "ClassicPotentialItemId"
-        } else {
-            "PotentialItemId"
-        };
-        // 在不同渠道首次取得已拥有干员仍发该渠道的信物；不创建第二个实例。
-        if let Some(potent_item) = record.str(potential_field).filter(|id| !id.is_empty()) {
-            let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_string());
-            let token_count = festival
-                .as_ref()
-                .map_or(1, festival_certificates::Receipt::token_count);
-            if festival_contract && token_count != 0 {
-                check_festival_reward_total(state.inventory_count(potent_item), token_count)?;
-            }
-            credit_compensation(state, &mut items, potent_item, token_count, &ty)?;
-        } else if festival_contract {
-            return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
+        if let Some(potent_item) = record.nonempty_str("PotentialItemId") {
+            let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_owned());
+            credit_compensation(state, &mut items, potent_item, 1, &ty)?;
         }
         if let Some(max_potential) = max_potential {
             let current_rank = char_object(state, inst_id)
@@ -343,19 +266,7 @@ fn grant_char_inner(
                 set_char_value(state, inst_id, "potentialRank", json!(next))?;
             }
         }
-        if let Some(receipt) = &festival {
-            let channel_copies = if classic {
-                classic_count
-            } else {
-                count.saturating_sub(classic_count)
-            };
-            push_festival_certificates(
-                state,
-                &mut items,
-                classic,
-                receipt.certificate_count(channel_copies),
-            )?;
-        } else if classic {
+        if classic {
             let tickets = match rarity {
                 5 => 100,
                 4 => 50,

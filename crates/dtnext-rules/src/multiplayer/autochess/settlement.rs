@@ -330,20 +330,6 @@ pub(super) fn settle(
             if !run.band_id.is_empty() && super::band_allowed(run, &run.band_id, band) {
                 count_band_pass(&mut next, run)?;
             }
-            if let Some(level) = super::super::season::regulation_solo_level(
-                package, &run.mode_id, &season["modeDataDict"][&run.mode_id],
-            ).filter(|_| defeated_final_boss) {
-                let hidden_victory = run.rounds.last_key_value().is_some_and(|(&last, round)| {
-                    run.pass_round == last && run.round == last && !round.boss_id.is_empty()
-                        && run.boss_record.iter().any(|boss| {
-                            boss["isHiddenBoss"] == true && text(boss, "bossId") == round.boss_id
-                        })
-                });
-                super::super::season::record_challenge_bonus(
-                    &mut next, package, &run.activity_id, level, hidden_victory,
-                    run.hp,
-                )?;
-            }
         }
     }
     if let Some(season) = regulation.filter(|_| eligible && data.regulation_open(package, run.end_ts)) {

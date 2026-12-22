@@ -1,20 +1,11 @@
-// PRTS「信用交易所/干员兑换」规定，达标合同次日才上架，未买不换，当天售罄不补。
-
+//! 信用商店的分组和解锁顺序来自当前包；客户端不分发每日随机货架或合同价格。
 use dtnext_rules_core::prelude::*;
 use crate::calendar::civil_from_days;
-use crate::ConfigBlobs;
+use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
 
-pub const FILE_ROWS: &str = "credit-shop-rows.json";
-pub use dtnext_rules_core::tables::{SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS};
-pub const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
-pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER};
-pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
-/// 干员合同入账类型与信物上限（PRTS：每名信用干员可买 6 个信物满潜）。
-pub const CHAR_TYPE: &str = "CHAR";
+const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
 pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
 const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
-const SPENT_KEY: [&str; 2] = ["shop", "socialDayOpeningSpent"];
 
 /// 提供同一内容包声明的结转阈值。尚未确认首次跨日提醒及余额例外，不执行扣减。
 pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
@@ -23,79 +14,6 @@ pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
     package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .i64("CreditLimit")
         .filter(|limit| *limit > 0)
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct CreditEntry {
-    pub id: String,
-    pub count: i64,
-    pub origin_price: i64,
-    pub allow95: bool,
-    pub allow99: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct CreditRows {
-    rows: Vec<Vec<CreditEntry>>,
-}
-
-impl CreditRows {
-    pub fn from_source(src: &ConfigBlobs) -> RuleResult<Self> {
-        let bytes = some_or!(src.get(FILE_ROWS), return Ok(Self::default()));
-        let value: Value = dtnext_json::from_slice(bytes)
-            .map_err(|err| RuleError::internal(format!("解析信用交易所候选池失败: {err}")))?;
-        Ok(Self::from_value(&value))
-    }
-
-    pub fn from_value(value: &Value) -> Self {
-        let mut rows = Vec::new();
-        if let Some(list) = value.field_array("rows") {
-            for row in list {
-                let entries = some_or!(row.as_array(), continue);
-                let mut out = Vec::new();
-                for entry in entries {
-                    let id = some_or!(entry.field_str("id"), continue);
-                    out.push(CreditEntry {
-                        id: id.to_string(),
-                        count: entry.field_i64("count").unwrap_or(1),
-                        origin_price: entry.field_i64("originPrice")
-                            .unwrap_or(0),
-                        allow95: entry.field_bool("allow95")
-                            .unwrap_or(false),
-                        allow99: entry.field_bool("allow99")
-                            .unwrap_or(false),
-                    });
-                }
-                if !out.is_empty() {
-                    rows.push(out);
-                }
-            }
-        }
-        Self { rows }
-    }
-
-}
-
-struct Rng {
-    state: u32,
-}
-
-impl Rng {
-    fn new(seed: &str) -> Self {
-        let mut state = 0u32;
-        for ch in seed.chars() {
-            state = state.wrapping_mul(31).wrapping_add(ch as u32);
-        }
-        Self { state }
-    }
-
-    fn next(&mut self) -> f64 {
-        self.state = self
-            .state
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
-        self.state as f64 / 4_294_967_296.0
-    }
 }
 
 pub fn day_index(now: i64) -> i64 {
@@ -111,79 +29,25 @@ pub fn social_prefix(now: i64) -> String {
 pub fn refresh_daily(state: &mut PlayerState, now: i64) -> RuleResult<bool> {
     let day = day_index(now);
     if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {
-        return snapshot_contract_spend(state);
+        return Ok(false);
     }
     let today = social_prefix(now);
     let saved_shop = state
         .get(&["shop", "SOCIAL", "curShopId"])
         .and_then(|value| value.as_str().map(str::to_string));
     if saved_shop.as_deref() == Some(today.as_str()) {
-        snapshot_contract_spend(state)?;
         crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
         return Ok(true);
     }
     state.set_value(&["shop", "SOCIAL", "info"], json!([]))?;
     state.set_value(&["shop", "SOCIAL", "curShopId"], json!(today))?;
-    let spent = state.get_i64(&["shop", "SOCIAL", "costSocialPoint"]);
-    crate::ext::ext_set(state, &SPENT_KEY, json!(spent))?;
     crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
     Ok(true)
-}
-
-fn snapshot_contract_spend(state: &mut PlayerState) -> RuleResult<bool> {
-    if crate::ext::ext_get(state, &SPENT_KEY).is_some() {
-        return Ok(false);
-    }
-    let spent = state.get_i64(&["shop", "SOCIAL", "costSocialPoint"]);
-    crate::ext::ext_set(state, &SPENT_KEY, json!(spent))
-}
-
-fn item_meta<'a>(package: &'a Package, item_id: &str) -> Option<(&'a str, &'a str)> {
-    let record = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?;
-    let name = record.nonempty_str("Name")?;
-    let ty = package.enum_name(ITEM_TYPE_ENUM, record.i64("ItemType")?)?;
-    (ty != "NONE").then_some((name, ty))
-}
-
-fn char_name(package: Option<&Package>, char_id: &str) -> String {
-    package
-        .and_then(|package| package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id))
-        .and_then(|record| record.str("Name"))
-        .map(str::to_string)
-        .unwrap_or_else(|| char_id.to_string())
-}
-
-/// 客户端 CreditUnlockGroup 提供门槛和顺序，没有报价。报价不随当天消费改变。
-#[derive(serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CreditShopRules {
-    shelf_slots: usize,
-    by_unlock_spend: std::collections::BTreeMap<String, i64>,
-    #[serde(default, rename = "source")]
-    _source: Option<String>,
-}
-
-fn credit_rules(package: &Package) -> std::sync::Arc<Option<CreditShopRules>> {
-    package.cached_projection(|| {
-        let bytes = package.rule_data("credit-shop-rules")?;
-        match dtnext_json::from_slice::<CreditShopRules>(bytes) {
-            Ok(rules) if (1..=64).contains(&rules.shelf_slots)
-                && rules.by_unlock_spend.iter().all(|(threshold, price)| {
-                    threshold.parse::<i64>().is_ok_and(|value| value >= 0 && value.to_string() == threshold.as_str())
-                        && *price > 0
-                }) => Some(rules),
-            _ => {
-                tracing::warn!("invalid credit shop rule configuration");
-                None
-            }
-        }
-    })
 }
 
 struct ContractTier {
     group: String,
     char_id: String,
-    unlock: i64,
 }
 
 fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
@@ -199,11 +63,10 @@ fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
         for i in 0..entries.len() {
             let entry = some_or!(entries.table(i), continue);
             let char_id = some_or!(entry.nonempty_str("CharId"), continue);
-            let unlock = entry.i64_or_zero("UnlockNum");
             rows.push((
                 started,
                 entry.i64("SortId").unwrap_or(i as i64),
-                ContractTier { group: group.clone(), char_id: char_id.to_string(), unlock },
+                ContractTier { group: group.clone(), char_id: char_id.to_string() },
             ));
         }
     }
@@ -223,214 +86,32 @@ fn count_owned(purchases: &Map<String, Value>, char_id: &str) -> i64 {
 }
 
 /// 将今日购买还原为开店时的已购数量；本日已售合同仍在原位。
-fn opening_purchases(state: &mut PlayerState, prefix: &str, purchases: &Map<String, Value>) -> Map<String, Value> {
-    let mut counts = purchases.clone();
-    let contract_prefix = format!("{prefix}_T1_");
-    let Some(Value::Array(info)) = state.get(&["shop", "SOCIAL", "info"]) else {
-        return counts;
-    };
-    for row in info {
-        let id = some_or!(row["id"].as_str().and_then(|id| id.strip_prefix(&contract_prefix)), continue);
-        let bought = row["count"].i64_or_zero().max(0);
-        let opening = count_owned(&counts, id).saturating_sub(bought).max(0);
-        counts.insert(id.to_string(), json!(opening));
-    }
-    counts
-}
-
-fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Value>) -> (i64, Option<&'a ContractTier>, &'a str) {
+fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Value>) -> Option<&'a str> {
     use std::collections::BTreeMap;
 
     let mut owned_by_char: BTreeMap<&str, i64> = BTreeMap::new();
-    let mut achieved = 0;
     let mut next = None;
     for tier in tiers {
         let remaining = owned_by_char.entry(&tier.char_id)
             .or_insert_with(|| count_owned(purchased, &tier.char_id));
         if *remaining > 0 {
             *remaining -= 1;
-            achieved = achieved.max(tier.unlock);
         } else {
             next = next.or(Some(tier));
         }
     }
-    let group = next.or_else(|| tiers.last()).map_or("creditGroup1", |tier| tier.group.as_str());
-    (achieved, next, group)
+    next.or_else(|| tiers.last()).map(|tier| tier.group.as_str())
 }
 
-/// Preview only. Shop purchases remain one per day; spend for the two
-/// upcoming gates can be accumulated across earlier ordinary shelves.
-pub(crate) fn contract_spend_plan(
-    state: &mut PlayerState, package: &Package, now: i64,
-) -> Option<(i64, i64)> {
-    let tiers = contract_tiers(Some(package), now);
-    let mut purchases = char_purchase(state);
-    let config = credit_rules(package);
-    let rules = config.as_ref().as_ref()?;
-    let (_, next, _) = contract_progress(&tiers, &purchases);
-    let next = next?;
-    let first_price = rules.by_unlock_spend.get(&next.unlock.to_string())?;
-    let count = count_owned(&purchases, &next.char_id).saturating_add(1);
-    purchases.insert(next.char_id.clone(), json!(count));
-    let (_, following, _) = contract_progress(&tiers, &purchases);
-    if let Some(following) = following {
-        let reserve = rules.by_unlock_spend.get(&following.unlock.to_string()).copied()?;
-        Some((next.unlock.max(following.unlock), first_price.saturating_add(reserve)))
-    } else {
-        Some((next.unlock, *first_price))
-    }
-}
-
-fn discount(rng: &mut Rng, entry: &CreditEntry) -> f64 {
-    let roll = rng.next();
-    if entry.allow99 && roll < 0.03 {
-        return 0.99;
-    }
-    if entry.allow95 && roll < 0.06 {
-        return 0.95;
-    }
-    if roll < 0.45 {
-        0.5
-    } else {
-        0.75
-    }
-}
-
-fn normal_goods(
-    rows: &CreditRows,
-    package: &Package,
-    prefix: &str,
-    count: usize,
-) -> Vec<Value> {
-    let mut rng = Rng::new(prefix);
-    let mut picked: Vec<(CreditEntry, f64)> = Vec::new();
-    for _ in 0..count {
-        if rows.rows.is_empty() {
-            break;
-        }
-        let row_index = (rng.next() * rows.rows.len() as f64) as usize;
-        let row = &rows.rows[row_index.min(rows.rows.len() - 1)];
-        if row.is_empty() {
-            continue;
-        }
-        let entry_index = (rng.next() * row.len() as f64) as usize;
-        picked.push((row[entry_index.min(row.len() - 1)].clone(), 0.0));
-    }
-    if picked.is_empty() {
-        return Vec::new();
-    }
-    let total = picked.len();
-    let disc_count = total.min(3 + (rng.next() * 5.0) as usize);
-    let mut indices: Vec<usize> = (0..total).collect();
-    for i in (1..total).rev() {
-        let j = (rng.next() * (i + 1) as f64) as usize;
-        indices.swap(i, j.min(i));
-    }
-    let mut discounted = vec![false; total];
-    for index in indices.iter().take(disc_count) {
-        discounted[*index] = true;
-    }
-    let mut special_seen = false;
-    for (index, (entry, value)) in picked.iter_mut().enumerate() {
-        if !discounted[index] {
-            continue;
-        }
-        let mut roll = discount(&mut rng, entry);
-        if roll >= 0.9 {
-            if special_seen {
-                roll = 0.75;
-            } else {
-                special_seen = true;
-            }
-        }
-        *value = roll;
-    }
-    let mut goods: Vec<(Value, f64, usize)> = Vec::new();
-    for (index, (entry, roll)) in picked.iter().enumerate() {
-        let Some((name, ty)) = item_meta(package, &entry.id) else { continue };
-        let price = (entry.origin_price as f64 * (1.0 - roll)).round() as i64;
-        let good = json!({
-            "goodId": format!("{prefix}_T2_goods_{}_{}", index + 1, index + 1),
-            "displayName": name,
-            "originPrice": entry.origin_price,
-            "price": price,
-            "discount": roll,
-            "slotId": index + 1,
-            "availCount": 1,
-            "item": { "id": entry.id, "count": entry.count, "type": ty },
-        });
-        goods.push((good, *roll, index));
-    }
-    goods.sort_by(|a, b| {
-        b.1.partial_cmp(&a.1)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.2.cmp(&b.2))
-    });
-    goods.into_iter().map(|(good, _, _)| good).collect()
-}
-
-pub fn social_good_list(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    rows: &CreditRows,
-    now: i64,
-) -> Value {
-    let prefix = social_prefix(now);
+pub fn social_good_list(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Value {
     let purchases = char_purchase(state);
     let tiers = contract_tiers(package, now);
-    let (derived_cost, _, _) = contract_progress(&tiers, &purchases);
-    let spent = state
-        .get_i64(&["shop", "SOCIAL", "costSocialPoint"])
-        .unwrap_or(derived_cost)
-        .max(0);
-    let opening = opening_purchases(state, &prefix, &purchases);
-    let (derived_opening, next, group) = contract_progress(&tiers, &opening);
-    let opening_spent = match crate::ext::ext_get(state, &SPENT_KEY) {
-        Some(Value::Number(n)) => n.as_i64().unwrap_or(0).max(0),
-        Some(_) => derived_opening,
-        None => spent,
-    };
-    let rules = package.map(credit_rules);
-    let rules = rules.as_deref().and_then(Option::as_ref);
-    let contract = rules.zip(next.filter(|tier| tier.unlock <= opening_spent))
-        .and_then(|(rules, tier)| rules.by_unlock_spend.get(&tier.unlock.to_string()).copied().map(|price| (tier, price)));
-    let normal_count = rules.map_or(0, |rules| rules.shelf_slots.saturating_sub(usize::from(contract.is_some())));
-    let mut good_list = Vec::new();
-    if let Some((tier, price)) = contract {
-        let name = char_name(package, &tier.char_id);
-        let sold = count_owned(&purchases, &tier.char_id) > count_owned(&opening, &tier.char_id);
-        good_list.push(json!({
-            "goodId": format!("{prefix}_T1_{}", tier.char_id),
-            "displayName": name,
-            "originPrice": price,
-            "price": price,
-            "discount": 0.0,
-            "slotId": 1,
-            "availCount": i64::from(!sold),
-            "item": { "id": tier.char_id, "count": 1, "type": CHAR_TYPE },
-            "slotItem": {
-                "price": price,
-                "displayName": name,
-                "item": { "id": tier.char_id, "count": 1, "type": CHAR_TYPE },
-            },
-        }));
-    }
-    let offset = good_list.len();
-    for (index, mut good) in package.map(|package| normal_goods(rows, package, &prefix, normal_count))
-        .into_iter().flatten()
-        .enumerate()
-    {
-        if let Some(map) = good.as_object_mut() {
-            map.insert("slotId".to_string(), json!(offset + index + 1));
-        }
-        good_list.push(good);
-    }
+    let group = contract_progress(&tiers, &purchases);
+    // UnlockNum 是累计花费门槛，不是售价或玩家的真实消费。旧的个人货架不是当天的商品。
+    let spent = state.get_i64_or_zero(&["shop", "SOCIAL", "costSocialPoint"]);
     json!({
-        "goodList": good_list,
-        "charPurchase": Value::Object(purchases.clone()),
-        "costSocialPoint": spent,
-        "creditGroup": group,
-        "curShopId": prefix,
+        "goodList": [], "charPurchase": purchases, "costSocialPoint": spent,
+        "creditGroup": group.unwrap_or_default(), "curShopId": social_prefix(now),
     })
 }
 

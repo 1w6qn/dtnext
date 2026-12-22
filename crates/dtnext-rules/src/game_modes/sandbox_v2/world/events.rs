@@ -1,23 +1,13 @@
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{
     ensure_active, flag, list, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
-    MAIN_LAYOUT,
 };
 pub(super) use crate::sandbox_v2::array_mut;
 use crate::sandbox_v2::battle;
 use crate::sandbox_v2::economy;
 use anyhow::{anyhow, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::LazyLock,
-};
-
-// The current CN content exposes these item ranges in the choice and expedition
-// descriptions. Keep the normalized item IDs and counts independent of locale.
-static EFFECT_ITEMS: LazyLock<Value> = LazyLock::new(|| {
-    dtnext_json::from_str(include_str!("event_items.json")).expect("sandbox V2 choice items")
-});
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn spawn(
     game: &mut Value,
@@ -92,12 +82,13 @@ pub(in super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Val
     );
     let advances = kind == Some("NEXT");
     let action_cost = number(&choice["costAction"]);
-    let item_effect = &EFFECT_ITEMS["choices"][sel.choice];
+    let effects = choice_items(ctx, choice, kind == Some("LEAVE"))
+        .context("原始资源包未明确给出本选项的物资交换规则")?;
     let mut costs = BTreeMap::new();
-    for row in list(&item_effect["cost"]) {
-        let id = text(row, 0)?;
-        let count = item_quantity(ctx, id, number(&row[1]));
-        *costs.entry(id).or_insert(0i64) += count;
+    for row in effects.costs {
+        let count = item_quantity(ctx, &row.id, row.min);
+        let total = costs.entry(row.id).or_insert(0i64);
+        *total = total.checked_add(count).context("sandbox event cost overflow")?;
     }
     if number(&ctx.save[sel.dungeon]["game"]["ap"]) < action_cost {
         return Ok(json!({"success":false,"items":[],"finish":false}));
@@ -107,15 +98,9 @@ pub(in super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Val
             return Ok(json!({"success":false,"items":[],"finish":false}));
         }
     }
-    let mut items = award_ranges(ctx, &item_effect["reward"], sel.choice)?;
-    if let Some((kind, better)) = choice_random_item(sel.choice) {
-        if let Some(id) = random_item(ctx, kind, better, sel.choice) {
-            economy::change_item(ctx, &id, 1)?;
-            items.push(json!({"id":id,"count":1,"type":"SANDBOX_PERM"}));
-        }
-    }
+    let items = award_ranges(ctx, &effects.rewards, sel.choice)?;
     for (id, count) in costs {
-        economy::change_item(ctx, id, -count)?;
+        economy::change_item(ctx, &id, -count)?;
     }
     spend_ap(ctx, sel.dungeon, action_cost)?;
 
@@ -247,6 +232,8 @@ pub(in super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Res
         .as_str()
         .context("sandbox event choice has no expedition")?;
     let expedition = &ctx.data["expeditionData"][id];
+    expedition_items(ctx, expedition)
+        .context("原始资源包未明确给出本次派遣的物资奖励")?;
     let chars = req["charList"]
         .as_array()
         .context("missing expedition operators")?;
@@ -331,7 +318,12 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
             continue;
         }
         if let Some(id) = squad["id"].as_str() {
-            let quantities = award_ranges(ctx, &EFFECT_ITEMS["expeditions"][id]["reward"], id)?;
+            // Do not finish historical orders that can no longer be settled from the loaded package.
+            let Some(items) = expedition_items(ctx, &ctx.data["expeditionData"][id]) else {
+                remaining.push(squad);
+                continue;
+            };
+            let quantities = award_ranges(ctx, &items, id)?;
             for row in quantities {
                 if let Some(item) = row["id"].as_str() {
                     let count = number(&row["count"]);
@@ -347,21 +339,6 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
                             economy::add_achievement(ctx, id, count, 100);
                         }
                     }
-                }
-            }
-            let random = if id.starts_with("mission_food_m1_") {
-                Some(("FOOD", 2))
-            } else if id.starts_with("mission_trap_m1_") {
-                Some(("TACTICAL", 2))
-            } else if id.starts_with("mission_trap_m2_") {
-                Some(("BUILDING", 1))
-            } else {
-                None
-            };
-            if let Some((kind, copies)) = random {
-                if let Some(item) = random_item(ctx, kind, id.ends_with("_2"), id) {
-                    economy::change_item(ctx, &item, copies)?;
-                    *rewards.entry(item).or_default() += copies;
                 }
             }
         }
@@ -443,10 +420,6 @@ pub(super) fn refresh_rift_offers(ctx: &mut Context<'_>) -> Result<()> {
         }
     } else if let Some(market) = rift_dialogue::market(ctx).map(str::to_owned) {
         if rift_dialogue::fixed_cleared(ctx) {
-            let rules = rift_dialogue::Rules::load(ctx);
-            if let Some(npc) = rules.npc(ctx).map(str::to_owned) {
-                spawn_npc(ctx, &market, &npc, 2, "")?;
-            }
             spawn_npc(ctx, &market, "npc_rift_mailbox", 2, "")?;
         }
     }
@@ -489,26 +462,6 @@ pub(super) fn spawn_npc(
 }
 
 fn refresh_events(ctx: &mut Context<'_>, from_day: i64) -> Result<()> {
-    if let Some(nodes) = ctx.save["main"]["event"]["node"].as_object_mut() {
-        for events in nodes.values_mut().filter_map(Value::as_array_mut) {
-            events.retain(|event| number(&event["src"]["type"]) != 0);
-        }
-        nodes.retain(|_, events| !list(events).is_empty());
-    }
-    for row in list(&MAIN_LAYOUT["eventSpawns"]) {
-        let node = text(row, "node")?;
-        let event = text(row, "id")?;
-        if number(&ctx.save["main"]["map"]["node"][node]["state"]) > 0 {
-            spawn(
-                &mut ctx.save["main"],
-                ctx.data,
-                node,
-                event,
-                row["src"].clone(),
-                0,
-            )?;
-        }
-    }
     if from_day >= 3 {
         for (node, event, quest) in [
             ("n0446", "mission_wood_m2", "mine_expedition_1a"),
@@ -541,8 +494,6 @@ pub(in super::super) fn battle_story(
     }
     let mut push = Vec::new();
     let interactions = list(npc_output);
-    let revisit_rules = (!interactions.is_empty() && rift_dialogue::market(ctx) == Some(node_id))
-        .then(|| rift_dialogue::Rules::load(ctx));
     for interaction in interactions {
         let Some(id) = interaction["npcId"]
             .as_str()
@@ -557,15 +508,12 @@ pub(in super::super) fn battle_story(
         else {
             continue;
         };
-        if let Some(rules) = revisit_rules.as_ref().filter(|rules| rules.enabled_for_npc(ctx, id)) {
-            if ctx.ordinary_mode()
-                && flag(&ctx.save["riftInfo"]["isUnlocked"])
-                && rift_dialogue::fixed_cleared(ctx)
-            {
-                if let Some(rift) = rules.select(ctx, id, interaction) {
-                    battle::reserve_rift(ctx, rift)?;
-                }
-            }
+        let requires_avg = ctx.data["npcData"][id]["dialogIds"].object_entries()
+            .filter_map(|(_, binding)| binding.as_str())
+            .filter_map(|binding| ctx.data["dialogData"][binding]["avgId"].as_str())
+            .any(|path| path.rsplit('/').next() == Some("order_rift_fixed"));
+        if requires_avg {
+            // Native tables only reference this AVG; the script itself is absent.
             continue;
         }
         let is_rift_npc = id.starts_with("npc_rift_mscskt_")
@@ -606,6 +554,11 @@ pub(in super::super) fn battle_story(
         if !story::can_finish_dialog(ctx, &source, node_id, interaction) {
             continue;
         }
+        // This prologue branch places two NPCs in an authored layout not shipped in the table.
+        // Keep the existing NPC/quest intact instead of granting a partial transition.
+        if source == "mainline1_1" && ctx.topic == "sandbox_1" {
+            continue;
+        }
         let node = &mut ctx.save["main"]["npc"]["node"][node_id];
         let npc = array_mut(node).remove(index);
         if list(node).is_empty() {
@@ -615,22 +568,7 @@ pub(in super::super) fn battle_story(
         }
         let quest = some_or!(npc["src"]["id"].as_str().filter(|id| !id.is_empty()), continue);
         complete_quest(ctx, quest);
-        if quest == "mainline1_1" && ctx.topic == "sandbox_1" {
-            for (node, npcs) in MAIN_LAYOUT["openingNpc"].object_entries() {
-                ctx.save["main"]["npc"]["node"][node] = npcs.clone();
-            }
-            array_mut(&mut ctx.save["quest"]["pending"])
-                .extend_from_slice(list(&MAIN_LAYOUT["openingQuest"]));
-            spawn(
-                &mut ctx.save["main"],
-                ctx.data,
-                node_id,
-                "questevent_baselvl",
-                json!({"type":1,"id":"beginning_event_2"}),
-                2,
-            )?;
-            push.push(json!({"path":"sandboxV2QuestLineStart","payload":{"topicId":ctx.topic,"questLineId":"mainline1a"}}));
-        } else if matches!(quest, "mainline1_2_a" | "mainline1_2_b") {
+        if matches!(quest, "mainline1_2_a" | "mainline1_2_b") {
             for (instance, location, pending) in [
                 ("npc_trademan_main1_2a", "nD54F", "mainline1_2_a"),
                 ("npc_trademan_main1_2b", "nCA3B", "mainline1_2_b"),
@@ -715,20 +653,114 @@ fn spend_ap(ctx: &mut Context<'_>, dungeon: &str, cost: i64) -> Result<()> {
     Ok(())
 }
 
-fn award_ranges(ctx: &mut Context<'_>, rows: &Value, seed: &str) -> Result<Vec<Value>> {
-    let mut items = Vec::new();
-    for row in list(rows) {
-        let id = text(row, 0)?;
-        let min = number(&row[1]);
-        let max = number(&row[2]);
-        ensure!(min >= 0 && max >= min, "invalid sandbox event item range");
-        let count = min + roll(ctx, &format!("{seed}/{id}"), (max - min + 1) as u64) as i64;
-        if count == 0 {
-            continue;
+#[derive(Debug, PartialEq, Eq)]
+struct ItemRange {
+    id: String,
+    min: i64,
+    max: i64,
+}
+
+#[derive(Default)]
+struct ItemEffects {
+    costs: Vec<ItemRange>,
+    rewards: Vec<ItemRange>,
+}
+
+// Only exact, authored amounts and unambiguous item names are accepted. In
+// particular a label like "高级食物" establishes neither a pool nor its odds.
+fn plain_description(mut text: &str) -> Option<String> {
+    let mut result = String::new();
+    while let Some((prefix, markup)) = text.split_once('<') {
+        result.push_str(prefix);
+        let (tag, tail) = markup.split_once('>')?;
+        if tag != "/color" {
+            let rgb = tag.strip_prefix("color=#")?;
+            if !matches!(rgb.len(), 6 | 8) || !rgb.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
         }
-        let amount = item_quantity(ctx, id, count);
-        economy::change_item(ctx, id, amount)?;
-        items.push(json!({"id":id,"count":amount,"type":"SANDBOX_PERM"}));
+        text = tail;
+    }
+    result.push_str(text);
+    Some(result)
+}
+
+fn take_count(text: &str) -> Option<(i64, &str)> {
+    let len = text.bytes().take_while(u8::is_ascii_digit).count();
+    let value: i64 = text.get(..len)?.parse().ok()?;
+    (value <= i64::from(i32::MAX)).then_some((value, &text[len..]))
+}
+
+fn item_ranges(items: &Value, topic: &str, text: &str, cost: bool) -> Option<Vec<ItemRange>> {
+    text.split(['与', '、', '和']).map(|part| {
+        let (min, tail) = take_count(part.trim())?;
+        let (max, mut name) = match tail.strip_prefix('-') {
+            Some(remaining) => take_count(remaining)?,
+            None => (min, tail),
+        };
+        name = name.trim();
+        if max < min || max == 0 || (cost && min != max) {
+            return None;
+        }
+        let find = |name: &str| -> Option<&str> {
+            let mut matches = items.object_entries().filter(|(id, row)| {
+                row["itemName"].as_str() == Some(name)
+                    && id.strip_prefix(topic).is_some_and(|tail| tail.starts_with('_'))
+            });
+            let (key, _) = matches.next()?;
+            matches.next().is_none().then_some(key.as_str())
+        };
+        let bare_name = name.strip_prefix(['份', '瓶', '个', '件']).unwrap_or(name);
+        let id = match (find(name), find(bare_name)) {
+            (Some(a), Some(b)) if a != b => return None,
+            (Some(id), _) | (_, Some(id)) => id,
+            (None, None) => return None,
+        };
+        Some(ItemRange { id: id.to_owned(), min, max })
+    }).collect()
+}
+
+fn parse_choice_items(items: &Value, topic: &str, desc: &str, leave: bool) -> Option<ItemEffects> {
+    let desc = plain_description(desc)?;
+    let mut effects = ItemEffects::default();
+    let desc = desc.trim().trim_end_matches('。');
+    if desc.is_empty() && leave {
+        return Some(effects);
+    }
+    for part in desc.split('，') {
+        let sentence = part.trim()
+            .strip_prefix("我们会").or_else(|| part.trim().strip_prefix("我们将"))
+            .unwrap_or(part.trim());
+        if let Some(cost) = sentence.strip_prefix("支付").or_else(|| sentence.strip_prefix("消耗")) {
+            effects.costs.extend(item_ranges(items, topic, cost, true)?);
+        } else if let Some(reward) = sentence.strip_prefix("获得") {
+            effects.rewards.extend(item_ranges(items, topic, reward, false)?);
+        } else if !leave || !matches!(sentence, "离开" | "暂时离开") {
+            return None;
+        }
+    }
+    Some(effects)
+}
+
+fn choice_items(ctx: &Context<'_>, row: &Value, leave: bool) -> Option<ItemEffects> {
+    parse_choice_items(ctx.items, ctx.topic, row["desc"].as_str().unwrap_or(""), leave)
+}
+
+fn expedition_items(ctx: &Context<'_>, row: &Value) -> Option<Vec<ItemRange>> {
+    let desc = plain_description(row["desc"].as_str()?)?;
+    let (_, reward) = desc.rsplit_once("，获得")?;
+    item_ranges(ctx.items, ctx.topic, reward.trim().trim_end_matches('。'), false)
+}
+
+fn award_ranges(ctx: &mut Context<'_>, rows: &[ItemRange], seed: &str) -> Result<Vec<Value>> {
+    let mut items = Vec::new();
+    for ItemRange { id, min, max } in rows {
+        let count = min + roll(ctx, &format!("{seed}/{id}"), (max - min + 1) as u64) as i64;
+        if count > 0 {
+            let amount = item_quantity(ctx, id, count);
+            economy::change_item(ctx, id, amount)?;
+            items.push(json!({"id":id,"count":amount,"type":"SANDBOX_PERM"}));
+        }
     }
     Ok(items)
 }
@@ -739,37 +771,6 @@ fn item_quantity(ctx: &Context<'_>, id: &str, count: i64) -> i64 {
     } else {
         count
     }
-}
-
-fn choice_random_item(choice: &str) -> Option<(&'static str, bool)> {
-    match choice {
-        "choice_weapon_1_1" | "choice_weapon_2_2" => Some(("TACTICAL", false)),
-        "choice_weapon_2_1" => Some(("TACTICAL", true)),
-        "choice_restaurant_1_1" => Some(("FOOD", true)),
-        "choice_restaurant_1_2" => Some(("FOOD", false)),
-        "choice_trade_1_1" => Some(("BUILDING", true)),
-        "choice_trade_1_2" => Some(("BUILDING", false)),
-        _ => None,
-    }
-}
-
-fn random_item(ctx: &Context<'_>, kind: &str, better: bool, seed: &str) -> Option<String> {
-    let pool: Vec<_> = ctx
-        .items.object_entries()
-        .filter(|(id, row)| {
-            id.strip_prefix(ctx.topic)
-                .is_some_and(|suffix| suffix.starts_with('_'))
-                && row["itemType"].as_str() == Some(kind)
-                && if better {
-                    (3..=4).contains(&number(&row["itemRarity"]))
-                } else {
-                    (1..=2).contains(&number(&row["itemRarity"]))
-                }
-        })
-        .map(|(id, _)| id)
-        .collect();
-    pool.get(roll(ctx, seed, pool.len() as u64) as usize)
-        .map(|id| (*id).clone())
 }
 
 fn text<'a, I: serde_json::value::Index>(value: &'a Value, key: I) -> Result<&'a str> {

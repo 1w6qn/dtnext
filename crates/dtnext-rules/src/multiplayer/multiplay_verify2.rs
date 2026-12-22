@@ -76,7 +76,7 @@ pub fn execute(
         need_playing(package, now)?;
     }
     refresh(state, package, now)?;
-    let data = content::load()?;
+    let data = &*content::load(package)?;
     match action {
         Action::GetInfo => Ok(json!({})),
         Action::QueryMatch => Ok(json!({"result": i64::from(lobby::banned(state, now))})),
@@ -108,7 +108,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     if !reward_open(package, now) || !entered(state) {
         return Ok(());
     }
-    let data = content::load()?;
+    let data = &*content::load(package)?;
     let defaults = [
         ("squads", json!({"prefer": [], "backup": []})),
         ("dailyMission", json!({"process": 0, "state": 0})),

@@ -22,14 +22,14 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
     {
         return;
     }
-    let Some(rule) = ctx.mode.racing else { return };
     let level = ctx.save["base"]["baseLv"].i64_or_zero();
-    let Some(cap) = rule.rearing_capacity(level) else { return };
-    // 饲养箱与捕获箱的容量不是同一个规则；缺少后者时只沿用局内实有的容量。
-    let Some(capture_cap) = ctx.save["racing"]["bagTmp"]["cap"].as_i64()
-        .filter(|limit| *limit > 0)
-        .or_else(|| rule.capture_box_capacity.map(|limit| i64::from(limit.get())))
-    else { return };
+    // Native previews say which upgrade mentions the boxes, but do not specify capacities.
+    // Only reconcile accounts that already have both persisted capacities.
+    if ["bag", "bagTmp"].iter().any(|bag| {
+        !ctx.save["racing"][bag]["cap"].as_i64().is_some_and(|limit| limit > 0)
+    }) {
+        return;
+    }
     let preview_expanded = ctx.data["baseUpdate"].array_items()
         .filter(|row| row["baseLevel"].as_i64().is_some_and(|required| level >= required))
         .flat_map(|row| row["previewDatas"].array_items())
@@ -44,18 +44,12 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
         return;
     }
     // 不覆盖导入存档中已经确认的正容量、虫实例。
-    for (bag, capacity) in [("bag", cap), ("bagTmp", capture_cap)] {
-        if ctx.save["racing"][bag]["cap"].as_i64().is_none_or(|limit| limit <= 0) {
-            ctx.save["racing"][bag]["cap"] = json!(capacity);
-        }
+    for bag in ["bag", "bagTmp"] {
         if ctx.save["racing"][bag]["racer"].is_null() {
             ctx.save["racing"][bag]["racer"] = json!({});
         }
     }
     ctx.save["racing"]["unlock"] = json!(true);
-    if ctx.data["achievementData"][&rule.unlock_achievement].is_object() {
-        economy::record_achievement(ctx, &rule.unlock_achievement, 1, 1);
-    }
 }
 
 fn racing_zone_is_open(ctx: &Context<'_>) -> bool {

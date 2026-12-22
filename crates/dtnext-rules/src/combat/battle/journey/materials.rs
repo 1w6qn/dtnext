@@ -46,11 +46,10 @@ impl Goal<'_> {
         let index = self.package.cached_projection(|| drop_index(self.package));
         let mut rows = Vec::new();
         for id in index.0.get(item).into_iter().flatten() {
-            // Do not show a locked or time-gated source as farmable. Temporary replacements
-            // must still contain this item as a repeatable drop, not just as a first reward.
+            // Show the native catalogue, not a server drop probability. Exclude
+            // locked and time-gated entries and items removed by event overrides.
             let Some((stage, None)) = battle::resolve_player_stage_at(self.state,self.package,id,self.now) else {continue};
-            if !stage.drop_entries.iter().any(|entry| entry.item_id == item
-                && battle::drop_chance(entry.drop_type, entry.occ_percent) > 0)
+            if !stage.drop_entries.iter().any(|entry| entry.item_id == item && entry.occ_percent != 5)
                 || !battle::stage_conditions_satisfied(self.state,&stage.unlock_conditions)
                 || !crate::open_server::v3::resource_zone_available(self.state,self.package,&stage.zone_id,self.now)
                 || stage.is_campaign() {continue}

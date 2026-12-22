@@ -388,7 +388,7 @@ pub(crate) fn grant_points(
     if reward.id != TOKEN {
         return Ok(None);
     }
-    let catalog = Catalog::get()?;
+    let catalog = &*Catalog::get(package)?;
     if !catalog.rewarding(package, now) || !state.contains(PATH) {
         return Ok(Some(Vec::new()));
     }
@@ -432,7 +432,7 @@ pub(crate) fn confirm_missions(
     now: i64,
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
-    let catalog = Catalog::get()?;
+    let catalog = &*Catalog::get(package)?;
     if !catalog.rewarding(package, now) || !state.contains(PATH) {
         return Ok(MissionOutcome::default());
     }
@@ -462,7 +462,7 @@ pub fn claim_milestones(
     now: i64,
     milestone_id: Option<&str>,
 ) -> RuleResult<MilestoneClaim> {
-    let catalog = Catalog::get()?;
+    let catalog = &*Catalog::get(package)?;
     RuleError::reject_if(!catalog.rewarding(package, now) || !state.contains(PATH), "卫戍协议功勋兑换处未开放")?;
     let point = state.get_i64_or_zero(&MILESTONE_POINT);
     let mut got = state

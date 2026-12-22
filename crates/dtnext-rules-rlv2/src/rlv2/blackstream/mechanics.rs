@@ -80,7 +80,7 @@ pub(in crate::rlv2) fn after_action(
         return Ok(false);
     }
     super::super::portal::complete_domain_node(state, current, player)?;
-    let cache = super::super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now, pushes)?;
+    let cache = super::super::blackstream_relics::triggers::finish_cache(state, current, player)?;
     let revealed = super::super::portal::reveal_walkable_from_cursor(state, current, &player["cursor"]);
     let map_changed = cache || !revealed.is_empty();
     if !revealed.is_empty() {

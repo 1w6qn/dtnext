@@ -107,12 +107,6 @@ pub(crate) fn medal_group(package: &Package, now: i64) -> Option<&'static str> {
         .find(|id| ActivityPeriod::Play.is_open(package, id, now))
 }
 
-pub(crate) fn score_shop_activity(package: &Package, now: i64) -> Option<&'static str> {
-    [REISSUE, ORIGINAL]
-        .into_iter()
-        .find(|id| ActivityPeriod::Claim.is_open(package, id, now))
-}
-
 pub(crate) fn grant_compass(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let group = some_or!(compass_group(&reward.id), return Ok(false));
     let shop = shop_id(group);

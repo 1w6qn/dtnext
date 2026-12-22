@@ -3,7 +3,6 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_CLASS, ITEM_TABLE, SHOP_CLIENT_TABLE};
-use serde::Deserialize;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
@@ -56,84 +55,15 @@ pub(crate) fn charge_consumable(
     })
 }
 
-// 仅这些物品在导入存档中有 ts=-1 的实例。名称、同类物品或缺少 ItemTimeLimit 都不能证明永久有效。
-pub(crate) fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
-    Some(match item_id {
-        "voucher_skin_2" => "VOUCHER_SKIN_V2",
-        "randomMaterial_1"
-        | "randomMaterial_3"
-        | "randomMaterial_4"
-        | "randomMaterial_6"
-        | "randomMaterial_7"
-        | "randomMaterial_8"
-        | "randomMaterial_9"
-        | "randomMaterial_10"
-        | "randomMaterial_5d5"
-        | "randomMaterialRune_1"
-        | "randomMaterialRune_2"
-        | "randomMaterialRune_3"
-        | "randomMaterialRune_4"
-        | "randomMaterialRune_5"
-        | "randomMaterialRune_6"
-        | "randomMaterialRune_8"
-        | "randomMaterialRune_9"
-        | "randomMaterialRune_10"
-        | "randomMaterialRune_11"
-        | "randomMaterialRune_12"
-        | "randomMaterial_rhine2"
-        | "randomMaterial_siesta2"
-        | "randomMaterial_leith2"
-        | "randomMaterial_act38side"
-        | "randomMaterial_act46side" => "VOUCHER_MGACHA",
-        "voucher_recruitR5_pick2"
-        | "voucher_item_4pick1_1803"
-        | "voucher_recruitR5_pick1803"
-        | "voucher_recruitR5_pick2701"
-        | "voucher_recruitR5_pick3801"
-        | "voucher_recruitR5_pick5001"
-        | "voucher_recruitR6_pick5301" => "VOUCHER_PICK",
-        "renamingCard" => "RENAMING_CARD",
-        "voucher_elite_II_4" => "VOUCHER_ELITE_II_4",
-        "voucher_elite_II_5" => "VOUCHER_ELITE_II_5",
-        "voucher_levelmax_5" => "VOUCHER_LEVELMAX_5",
-        "voucher_skill_specialLevelMax_5" => "VOUCHER_SKILL_SPECIALLEVELMAX_5",
-        "voucher_skill_specialLevelMax_6" => "VOUCHER_SKILL_SPECIALLEVELMAX_6",
-        "advanced_material_voucher_perm" => "MATERIAL_ISSUE_VOUCHER",
-        _ => return None,
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FreeGiftExpiry {
-    item_id: String,
-    #[serde(rename = "basis")]
-    _basis: FreeGiftExpiryBasis,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum FreeGiftExpiryBasis {
-    ClaimedAtPlusItemTableDays,
-}
-
 /// 只为当期原生一次性免费改名卡使用物品表期限。库存保存领取后的绝对到期秒。
 pub(super) fn free_gift_days(
     package: &Package,
     good_id: &str,
     item_id: &str,
 ) -> RuleResult<Option<i64>> {
-    if let Some(bytes) = package.rule_data("shop-free-gp-expiry") {
-        let policies = package.cached_projection(|| {
-            dtnext_json::from_slice::<BTreeMap<String, FreeGiftExpiry>>(bytes)
-                .map_err(|err| RuleError::internal(format!("本机免费礼包有效期配置无效：{err}")))
-        });
-        if !policies.as_ref().as_ref().map_err(Clone::clone)?
-            .get(good_id).is_some_and(|rule| rule.item_id == item_id)
-        {
-            return Ok(None);
-        }
-    }
+    // The free, one-time offer must be present in the selected release. The caller
+    // supplies its actual item, verified zero price and item type; no paid offer is enabled.
+    if package.release.is_none() { return Ok(None); }
     let native = package.record(SHOP_CLIENT_TABLE, "ShopGPDataDict", good_id);
     if !native.is_some_and(|row| row.str("GoodId") == Some(good_id)
         && row.str("GiftPackageId").is_some_and(|id| id.starts_with("Once_")))
@@ -167,9 +97,8 @@ fn consumable_expiry(
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     RuleError::internal_if(item_type != Some(reward.item_type.as_str()), "商店消耗品类型与内容包不一致")?;
     let timed_items = package.keys(ITEM_TABLE, "ItemTimeLimit").or_internal("商店物品期限索引未加载")?;
-    let permanent = verified_permanent_type(&reward.id) == Some(reward.item_type.as_str())
-        || (reward.item_type == "VOUCHER_PICK"
-            && voucher.is_some_and(|table| table.permanent_char_pick(package, &reward.id)));
+    let permanent = package.release.is_some() && reward.item_type == "VOUCHER_PICK"
+        && voucher.is_some_and(|table| table.permanent_char_pick(package, &reward.id));
     if permanent && !timed_items.iter().any(|id| id == &reward.id) {
         return Ok(-1);
     }

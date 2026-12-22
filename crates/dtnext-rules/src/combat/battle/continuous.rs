@@ -17,7 +17,6 @@ pub fn batch_policy_diagnostics(package: &Package) -> Value {
     let policy = batch_policy(package);
     let source = match policy {
         BatchPolicy::Configured { .. } | BatchPolicy::Disabled => "content",
-        BatchPolicy::Legacy => "legacyFallback",
         BatchPolicy::Invalid => "invalid",
     };
     let bounds = policy.bounds().map(|range| json!({

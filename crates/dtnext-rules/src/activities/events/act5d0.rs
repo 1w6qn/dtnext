@@ -1,12 +1,8 @@
-use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::reward::replicate_furniture;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
-use dtnext_rules_core::stage::COMPLETE_STATE;
-use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
-use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
 
 pub const ORIGINAL: &str = "act5d0";
@@ -123,42 +119,4 @@ pub fn claim_milestone(
         draft.set_value(&mark, json!({"ts": now, "count": 1}))?;
         Ok(outcome.reward_items)
     })
-}
-
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, battle_id, rank, stage, .. }: DropRound<'_>,
-    Drops { normal: drops, .. }: &mut Drops,
-) {
-    let stage_id = stage.stage_id.as_str();
-    let roll = seeded_stage_drop(battle_id, stage_id, 0);
-    let (gold, frontline, tactical) =
-        match stage_id {
-            "act5d0_01" | "act5d0_03" => (1_000, 0, 0),
-            "act5d0_05" | "act5d0_07" => (2_000, 0, 0),
-            "act5d0_09" => (3_000, 0, 0),
-            "act5d0_02" | "act5d0_04" => (0, 3, 0),
-            "act5d0_06" | "act5d0_08" => (0, 5, 0),
-            // 企鹅物流国服首开与复刻的样本各自保留联合掉落；常驻沿用复刻分布。
-            "act5d0_10" if edition_at(package, started_at, false) == Some(ORIGINAL) => {
-                if roll % 7 < 5 { (0, 2, 3) } else { (0, 1, 2) }
-            }
-            "act5d0_10" => match roll % 8 {
-                0 => (0, 1, 3),
-                1 => (0, 3, 2),
-                2 => (0, 2, 2),
-                _ => (0, 2, 3),
-            },
-            _ => return,
-        };
-    drops.retain(|reward| !matches!(reward.id.as_str(), GOLD_ID | "2002" | "2003"));
-    let divisor = if rank == COMPLETE_STATE { 1 } else { 2 };
-    for (id, count, kind) in [
-        (GOLD_ID, gold, GOLD_TYPE),
-        ("2002", frontline, "CARD_EXP"),
-        ("2003", tactical, "CARD_EXP"),
-    ] {
-        if count >= divisor {
-            drops.push(RewardBundle::new(id, count / divisor, kind));
-        }
-    }
 }

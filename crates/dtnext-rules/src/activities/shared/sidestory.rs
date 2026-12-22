@@ -34,7 +34,6 @@ macro_rules! story_stages {
 
 pub(in crate::activities) use story_stages;
 
-use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use super::battle::BattleStage;
 use dtnext_rules_core::activity::wallet::ActivityWallet;
 use dtnext_rules_core::prelude::*;
@@ -112,27 +111,4 @@ impl SideStory {
         entry.wallet.credit(state, reward.count)?;
         Ok(true)
     }
-}
-
-pub(in crate::activities) fn lucky_furniture(
-    package: &Package,
-    sample: u64,
-    theme_ids: &[&str],
-) -> Option<RewardBundle> {
-    let themes = package
-        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
-        .table("CustomData")?
-        .list("Themes")?;
-    // Retain table order, including repeated furniture entries, for replay stability.
-    let mut pool = Vec::new();
-    for theme in themes.records() {
-        if !theme.str("Key").is_some_and(|id| theme_ids.contains(&id)) {
-            continue;
-        }
-        if let Some(items) = theme.table("Value").and_then(|row| row.list("Furnitures")) {
-            pool.extend((0..items.len()).filter_map(|index| items.str(index)));
-        }
-    }
-    let index = sample.checked_rem(pool.len() as u64)? as usize;
-    Some(RewardBundle::new(pool[index], 1, "FURN"))
 }

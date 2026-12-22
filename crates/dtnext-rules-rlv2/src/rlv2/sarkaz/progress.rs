@@ -306,7 +306,7 @@ pub(crate) fn settle(
                 outer["collect"]["relic"][id] = json!({"state":2,"progress":null});
             }
         }
-        common::record_history(pkg, outer, &detail, THEME, brief, success, now);
+        common::record_history(outer, &detail, THEME, brief, success, now);
     } else {
         settle_narrator_chat(outer, &detail, current);
     }

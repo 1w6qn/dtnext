@@ -296,7 +296,7 @@ pub use reslock::{
     apply_reslock, assert_reslockable, lock_consumable, lock_inventory, unlock_consumable,
     unlock_inventory, ReslockKind,
 };
-pub use credit_shop::{refresh_daily as credit_shop_refresh_daily, CreditRows};
+pub use credit_shop::refresh_daily as credit_shop_refresh_daily;
 pub use shop::{refresh_gp_shop, refresh_ls_shop, ShopListKind, ShopTables};
 pub use shop_buy::{
     decompose_potential_item, purchase_shop_good, refresh_monthly_shop, use_voucher_skin,

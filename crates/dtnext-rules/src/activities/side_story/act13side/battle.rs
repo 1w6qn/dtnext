@@ -1,53 +1,23 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::COMPLETE_STATE;
+use crate::activities::shared::sidestory::battle::clear_currency;
 
 const ORIGINAL_TOKEN: &str = "act13side_token_model";
 const RERUN_TOKEN: &str = "act13side_token_model_rep_1";
 
 pub(crate) fn adjust_stage_drops(
-    DropRound { package, now, stage, rank: stars, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
+    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    drops: &mut Drops,
 ) {
-    let number = some_or!(stage.stage_id.strip_prefix("act13side_"), return);
-    let token = super::playing_id(package, now).map(|id| {
-        if id == "act13side" {
-            ORIGINAL_TOKEN
-        } else {
-            RERUN_TOKEN
-        }
+    if !stage.stage_id.starts_with("act13side_") {
+        return;
+    }
+    clear_currency(&mut drops.first, &mut drops.normal, |id| {
+        matches!(id, ORIGINAL_TOKEN | RERUN_TOKEN)
     });
-    let first_amount = first_clear_tokens(number);
-    let normal_amount = if stars == COMPLETE_STATE {
-        stage.ap_cost
-    } else {
-        0
-    };
-    for (rewards, amount) in [(first, first_amount), (normal, normal_amount)] {
-        rewards.retain_mut(|reward| {
-            if !matches!(reward.id.as_str(), ORIGINAL_TOKEN | RERUN_TOKEN) {
-                return true;
-            }
-            let token = some_or!(token.filter(|_| amount > 0), return false);
-            if reward.id != token {
-                reward.id = token.to_owned();
-            }
-            reward.count = amount;
-            true
-        });
-    }
-}
-
-// 关卡表缺少首通数量，按 PRTS 两期关卡表的相同数值发放。
-fn first_clear_tokens(number: &str) -> i64 {
-    match number {
-        "01" | "02" | "03" | "s01" | "s02" | "s03" => 40,
-        "04" | "05" | "ex01" | "ex02" => 50,
-        "s04" => 60,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s05" => 80,
-        "08" | "09" | "10" | "ex07" | "ex08" => 100,
-        _ => 0,
-    }
+    let Some(edition) = super::playing_id(package, started_at) else { return };
+    let token = if edition == super::ORIGINAL { ORIGINAL_TOKEN } else { RERUN_TOKEN };
+    drops.authored_currency(package, &stage.stage_id, rank, token);
 }
 
 pub(crate) fn record_win(

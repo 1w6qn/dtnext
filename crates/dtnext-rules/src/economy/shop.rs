@@ -60,7 +60,6 @@ pub struct ShopTables {
     cash: Value,
     gp: Value,
     furni: Value,
-    rows: crate::credit_shop::CreditRows,
     schedule: Option<ShopSchedule>,
 }
 
@@ -86,7 +85,6 @@ impl ShopTables {
             cash,
             gp,
             furni: load_source(src, FILE_FURNI)?,
-            rows: crate::credit_shop::CreditRows::from_source(src)?,
             schedule,
         })
     }
@@ -161,7 +159,7 @@ impl ShopTables {
         state: &mut PlayerState,
         now: i64,
     ) -> Value {
-        crate::credit_shop::social_good_list(state, package, &self.rows, now)
+        crate::credit_shop::social_good_list(state, package, now)
     }
 
     pub fn list_body(

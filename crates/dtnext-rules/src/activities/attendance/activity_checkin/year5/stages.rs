@@ -1,11 +1,10 @@
 use dtnext_data::{Package, Record};
 
-use dtnext_rules_core::stage::STAGE_TABLE;
+use dtnext_rules_core::stage::{COMPLETE_STATE, STAGE_TABLE};
+use crate::activities::shared::sidestory::battle::{first_item, fixed_item};
 use super::{active, COIN_ID, ZONE_ID};
 
 const DROP_GROUP: &str = "reDrop_act1mainss";
-const SPECIAL_DROP: i64 = 3;
-const FIRST_COMPLETE_DROP: i64 = 8;
 
 pub(crate) fn temporary_drops<'a>(
     package: &'a Package,
@@ -36,30 +35,14 @@ pub(crate) fn temporary_drops<'a>(
     drops.dict_record("DropInfo", stage_id)
 }
 
-pub(crate) fn token_rewards(drop_info: Record<'_>, ap: i64) -> (i64, i64) {
-    let Some(rows) = drop_info.list("DisplayDetailRewards") else {
-        return (0, 0);
+pub(crate) fn token_rewards(package: &Package, drop_info: Record<'_>) -> (i64, i64) {
+    // 展示栏中的代币没有数量；只使用原包实际标出的奖励。
+    let count = |item: Option<dtnext_rules_core::reward::RewardBundle>| {
+        item.filter(|reward| reward.item_type == "ACTIVITY_ITEM")
+            .map_or(0, |reward| reward.count)
     };
-    let mut first_complete = false;
-    let mut repeatable = false;
-    for row in rows.records() {
-        if row.str("Id") != Some(COIN_ID) {
-            continue;
-        }
-        match row.i64("DropType") {
-            Some(FIRST_COMPLETE_DROP) => first_complete = true,
-            Some(SPECIAL_DROP) => repeatable = true,
-            _ => {}
-        }
-    }
-
-    // 2.7.91 内容包仅标记掉落类型，数值采用 EP14 首开活动表：
-    // https://prts.wiki/w/慈悲灯塔#限时活动掉落一览表
-    let first = match (first_complete, repeatable) {
-        (true, true) => 60,
-        (true, false) => 100,
-        _ => 0,
-    };
-    let regular = if repeatable { ap.max(0) } else { 0 };
-    (first, regular)
+    (
+        count(first_item(package, drop_info, COIN_ID)),
+        count(fixed_item(package, drop_info, COMPLETE_STATE, COIN_ID)),
+    )
 }

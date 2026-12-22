@@ -103,19 +103,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, _, currency)) = drops.edition_currency(
+    let Some((_, _, currency)) = drops.edition_currency(
         &stage.stage_id, STAGE_PREFIX, super::economy::CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
-    // StageDropInfo 只保留掉落类别，首通数量采用两期相同的关卡报酬。
-    let first_clear = match suffix {
-        "01" | "02" | "03" => 30,
-        "04" | "05" | "ex01" | "ex02" | "s01_a" | "s01_b" => 40,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s02_a" | "s02_b" => 60,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s03_a" | "s03_b" | "s04" => 80,
-        _ => return,
-    };
-    drops.award_currency(currency, first_clear, (suffix.len() == 2).then_some(stage.ap_cost), rank);
+    drops.authored_currency(package, &stage.stage_id, rank, currency);
 }
 
 pub(crate) fn favor_bonus(package: &Package, started_at: i64, char_id: &str) -> bool {

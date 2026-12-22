@@ -275,12 +275,7 @@ pub(in crate::rlv2) fn shop_visit(
 }
 
 pub(in crate::rlv2) fn finish_cache(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &mut Value,
-    player: &mut Value,
-    now: i64,
-    pushes: &mut Vec<Value>,
+    state: &mut PlayerState, current: &Value, player: &Value,
 ) -> RuleResult<bool> {
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let position = &player["cursor"]["position"];
@@ -297,20 +292,7 @@ pub(in crate::rlv2) fn finish_cache(
     {
         return Ok(false);
     }
-    let Some(reward) =
-        scrap::draw_scrap_pool(state, pkg, "pool_scrap_7", now, &format!("cache|{zone}|{id}"))
-    else {
-        return Ok(false);
-    };
-    pushes.extend(scrap::gain(state, pkg, current, &reward, now)?);
-    crate::ext::ext_set_i64(state, &path, 1)?;
-    let tags = current["map"]["zones"][&zone]["nodes"][&id]["attach"]
-        .as_array_mut()
-        .expect("validated attachment list");
-    tags.retain(|tag| tag.as_str() != Some(CACHE));
-    pushes.push(push::node_change([id]));
-    scrap::save(state, current)?;
-    Ok(true)
+    Err(super::super::reward_pools::missing("pool_scrap_7"))
 }
 
 fn layer_reward(
@@ -471,7 +453,6 @@ pub(in crate::rlv2) fn artifact_kills(report: &Value) -> i64 {
 }
 
 pub(in crate::rlv2) fn battle_drops(
-    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
@@ -481,12 +462,8 @@ pub(in crate::rlv2) fn battle_drops(
     zone: i64,
     now: i64,
     rewards: &mut Vec<Value>,
-) {
+) -> RuleResult {
     let battle_id = snapshot["battleId"].str_or_empty();
-    let relic_count: usize = buffs(pkg, current, "battle_extra_relic")
-        .iter()
-        .map(|effect| positive(effect, "count") as usize)
-        .sum();
     if !stage.starts_with("ro6_duel_") {
         let extra = buffs(pkg, current, "battle_extra_recruit_ticket")
             .iter()
@@ -516,38 +493,18 @@ pub(in crate::rlv2) fn battle_drops(
         }
     }
     let pool = match stage {
-        "ro6_t_5" => Some(("node_incident_lake_fairy", 1, 1.)),
-        "ro6_e_t_5" => Some(("node_incident_lake_fairy_emergency", 1, 1.)),
-        "ro6_t_8" | "ro6_t_8_b" | "ro6_t_8_c" | "ro6_t_9" | "ro6_t_9_b" | "ro6_t_9_c" => {
-            Some(("node_wandering_resident_relic", 1, 1.))
-        }
-        "ro6_t_10" | "ro6_t_11" => Some(("node_battle_savage", 1, 1.)),
-        _ if stage.starts_with("ro6_duel_") => Some(("node_duel_right", 1, 1.)),
-        _ if zone == 1002 && kind == 4 => Some(("pool_boss", 2, 1.)),
-        _ if kind == 2 => Some(("node_battle_elite", 1, 1.)),
-        _ if kind == 1 => Some(("node_battle_normal", 1, 0.30)),
+        "ro6_t_5" => Some("node_incident_lake_fairy"),
+        "ro6_e_t_5" => Some("node_incident_lake_fairy_emergency"),
+        "ro6_t_8" | "ro6_t_8_b" | "ro6_t_8_c" | "ro6_t_9" | "ro6_t_9_b" | "ro6_t_9_c" => Some("node_wandering_resident_relic"),
+        "ro6_t_10" | "ro6_t_11" => Some("node_battle_savage"),
+        _ if stage.starts_with("ro6_duel_") => Some("node_duel_right"),
+        _ if zone == 1002 && kind == 4 => Some("pool_boss"),
+        _ if kind == 2 => Some("node_battle_elite"),
+        _ if kind == 1 => Some("node_battle_normal"),
         _ => None,
     };
-    let (code, base_count, probability) = some_or!(pool, return);
-    let salt = format!("battle-relic|{battle_id}");
-    if SeededRng::new(seed(now, THEME, &format!("{salt}|chance"))).next_f64() >= probability {
-        return;
-    }
-    let picks = draw(
-        state,
-        detail,
-        current,
-        code,
-        now,
-        &salt,
-        base_count + relic_count,
-    );
-    if !picks.is_empty() {
-        let items: Vec<_> = picks
-            .into_iter()
-            .enumerate()
-            .map(|(sub, id)| json!({"id":id,"count":1,"sub":sub}))
-            .collect();
-        rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
+    match pool {
+        Some(code) => Err(super::super::reward_pools::missing(code)),
+        None => Ok(()),
     }
 }

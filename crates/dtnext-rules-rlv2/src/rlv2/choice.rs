@@ -89,14 +89,14 @@ fn choice_deterministic_items(
     previewed: bool,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
-) -> Vec<(String, i64)> {
+) -> RuleResult<Vec<(String, i64)>> {
     let mut rewards = Vec::<(String, i64)>::new();
     if theme == super::sarkaz_mechanics::THEME {
         if super::sarkaz_story::handles_reward(choice_id) {
-            return rewards;
+            return Ok(rewards);
         }
         if let Some(items) = super::sarkaz_upgrade::rest_reward(choice_id) {
-            return items;
+            return Ok(items);
         }
     }
     let effects = description_get_effects(&choice.description);
@@ -160,7 +160,7 @@ fn choice_deterministic_items(
         && choice.description.contains("随机收藏品");
     rewards.retain(|(_, count)| *count > 0);
     if has_fixed && !extra_relic {
-        return rewards;
+        return Ok(rewards);
     }
 
     let icon = choice.func_icon.as_str();
@@ -182,17 +182,17 @@ fn choice_deterministic_items(
         && choice.description.contains("无终之钥")
         && theme == "rogue_4"
     {
-        return ["rogue_4_relic_final_7", "rogue_4_relic_final_11"]
+        return Ok(["rogue_4_relic_final_7", "rogue_4_relic_final_11"]
             .into_iter()
             .filter(|id| item_exists(detail, id))
             .map(|id| (id.to_string(), 1))
-            .collect();
+            .collect());
     }
 
     if !extra_relic && !suffix.is_empty() && suffix != "unknown" {
         let candidate = format!("{theme}_{suffix}");
         if item_exists(detail, &candidate) {
-            return vec![(candidate, description_get_count(&choice.description))];
+            return Ok(vec![(candidate, description_get_count(&choice.description))]);
         }
     }
     let random_kind = if extra_relic {
@@ -212,15 +212,13 @@ fn choice_deterministic_items(
     } else {
         None
     };
-    let kind = some_or!(random_kind, return Vec::new());
+    let kind = some_or!(random_kind, return Ok(Vec::new()));
     let source = (theme == "rogue_6" && kind == "relic").then(|| {
         if choice_id.starts_with("choice_ro6_startbuff_") { choice_id }
         else { super::blackstream_relics::encounter_pool("", choice_id) }
     });
     let pool = if let Some(source) = source {
-        let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
-        if candidates.is_empty() { candidates.extend(super::blackstream_relics::exhausted_pool_relic(detail, current)); }
-        candidates
+        return Err(super::blackstream::reward_pools::missing(source));
     } else if theme == "rogue_2" { super::caerula_archive::pool(state, detail, current, kind)
     } else if theme == super::sami_story::THEME && kind == "relic" {
         super::sami_chaos::relic_pool(state, detail, current, now)
@@ -228,7 +226,7 @@ fn choice_deterministic_items(
         super::jiyuan_mechanics::relic_pool(state, detail, current, false)
     } else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
-        return rewards;
+        return Ok(rewards);
     }
     let mut rng = SeededRng::new(seed(now, theme, &format!("choice-reward|{choice_id}")));
     let count = if kind == "relic" {
@@ -236,11 +234,7 @@ fn choice_deterministic_items(
     } else {
         description_get_count(&choice.description).max(1) as usize
     };
-    let selected = if let Some(source) = source {
-        super::blackstream_relics::pool_indices(state, &mut rng, &pool, detail, source, count, pool_config)
-    } else {
-        pool_pick_indices(&mut rng, &pool, count, pool_config, item_pool_kind(kind))
-    };
+    let selected = pool_pick_indices(&mut rng, &pool, count, pool_config, item_pool_kind(kind));
     rewards.extend(selected
         .into_iter()
         .filter_map(|index| pool.get(index).cloned())
@@ -255,7 +249,7 @@ fn choice_deterministic_items(
                 .unwrap_or(1);
             (id, count)
         }));
-    rewards
+    Ok(rewards)
 }
 
 fn tagged_loss(description: &str) -> Option<(&str, &str)> {
@@ -1019,7 +1013,7 @@ fn advance_after_exit(
         };
         super::blackstream_difficulty::apply_floor_toll(pkg, current, player);
         let mut pushes = scrap::on_new_floor(state, pkg, current, now)?;
-        super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now, &mut pushes)?;
+        super::blackstream_relics::triggers::finish_cache(state, current, player)?;
         if !recalled {
             super::blackstream_relic_archive::record_floor_clear(state, pkg, current, zone);
             pushes.extend(super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?);
@@ -1609,7 +1603,7 @@ fn select_choice_inner(
         } else {
             choice_deterministic_items(
                 state, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now, pool_config.as_ref(),
-            )
+            )?
         };
         if theme == "rogue_2" {
             super::caerula_commission::reward_items(state, &detail, &current, choice, now, &mut deterministic_items);

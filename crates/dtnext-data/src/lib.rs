@@ -9,7 +9,6 @@ use memmap2::Mmap;
 
 mod custom_content;
 mod projection;
-pub mod rule_data;
 pub mod enums;
 pub mod fbo;
 pub mod index;
@@ -33,7 +32,6 @@ pub struct Package {
     pub tables: HashMap<String, Table>,
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
-    rule_data: rule_data::RuleData,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
 }
@@ -180,54 +178,9 @@ impl Package {
             tables,
             schema,
             custom_content: None,
-            rule_data: Default::default(),
             prefix_stage_ids: RwLock::default(),
             projections: projection::ProjectionCache::default(),
         })
-    }
-
-    pub fn with_rule_data_dir(mut self, dir: impl AsRef<Path>) -> Result<Self> {
-        ensure!(self.release.is_none(), "rule_data_dir cannot override an immutable resource release");
-        ensure!(self.rule_data.is_empty(), "content package already has rule data");
-        let bundle = rule_data::Bundle::open(dir.as_ref())?;
-        bundle.check_standalone(&self.content_hash)?;
-        ensure!(self.table_content_hash() == self.content_hash,
-            "standalone content tables do not match their declared content_hash");
-        self.install_rule_data(bundle);
-        Ok(self)
-    }
-
-    fn table_content_hash(&self) -> String {
-        use sha2::{Digest, Sha256};
-        let mut tables: Vec<_> = self.tables.iter().collect();
-        tables.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        let mut hasher = Sha256::new();
-        for (name, table) in tables {
-            let (encoding, bytes): (_, &[u8]) = match &table.payload {
-                TablePayload::Fbo(bytes) => ("fbo", bytes),
-                TablePayload::Json(bytes) => ("aes-json", bytes),
-            };
-            let line = format!("{name}:{encoding}:{}\n", resources::sha256(bytes));
-            hasher.update(line.as_bytes());
-        }
-        format!("{:x}", hasher.finalize())
-    }
-
-    fn install_rule_data(&mut self, bundle: rule_data::Bundle) {
-        self.rule_data = bundle.into_entries();
-        self.projections = projection::ProjectionCache::default();
-    }
-
-    pub fn rule_data_summary(&self) -> Option<rule_data::Summary> {
-        rule_data::summary(&self.rule_data)
-    }
-
-    pub fn rule_data(&self, name: &str) -> Option<&[u8]> {
-        self.rule_data.get(name).map(Vec::as_slice)
-    }
-
-    pub fn rule_data_overlay_revision(&self) -> Option<(usize, String)> {
-        rule_data::revision(&self.rule_data)
     }
 
     pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {

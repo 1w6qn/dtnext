@@ -3,17 +3,15 @@ use dtnext_manage::{Catalog, CatalogEntry};
 use serde_json::{json, Value};
 
 /// 仅从已加载的包取摘要，不扫描资源目录，也不暴露来源路径或规则正文。
-pub(crate) fn runtime_resources(package: &Package) -> Value {
-    let loaded_overlay = package.rule_data_overlay_revision()
-        .map(|(files, sha256)| json!({ "files": files, "sha256": sha256 }));
+pub(crate) fn runtime_resources(package: &Package, custom_gameplay_inputs: bool) -> Value {
     let custom_content = package.custom_content_summary()
         .map(|(sha256, rows)| json!({ "sha256": sha256, "rows": rows }));
     json!({
         "contentHash": package.content_hash,
         "packageRelease": package.release,
         "customContent": custom_content,
-        "ruleData": {
-            "loadedOverlay": loaded_overlay,
+        "gameplay": {
+            "source": if custom_gameplay_inputs || custom_content.is_some() { "custom" } else { "originalPackage" },
             "battlePolicy": dtnext_rules::battle::battle_policy_diagnostics(package),
             "newcomerResources": dtnext_rules::open_server::v3::diagnostic_resource_config(package)
                 .map(|(stage, days)| json!({ "unlockStage": stage, "days": days })),

@@ -8,7 +8,6 @@ use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::StandardBattleStage;
-use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
@@ -30,7 +29,6 @@ const FAVOR: [&str; 4] = [
 ];
 const LOCKED: i64 = 0;
 const CARD_UNLOCKED: i64 = 1;
-const CARD_GAINED: i64 = 2;
 const GAINABLE: i64 = 1;
 const READY: i64 = 2;
 const COMPLETE: i64 = 3;
@@ -364,7 +362,7 @@ pub(crate) fn battle_clear(
     now: i64,
     started_at: i64,
     stage: &StandardBattleStage,
-    battle_id: &str,
+    _battle_id: &str,
     was_cleared: bool,
 ) -> RuleResult<Update> {
     if stage.stage_id == MAIN_ENTRY {
@@ -384,60 +382,13 @@ pub(crate) fn battle_clear(
     let mut progress = load(previous.as_ref())?;
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
-    if was_cleared {
-        let spread_id = activity
-            .spreads
-            .iter()
-            .filter(|(id, _)| {
-                progress
-                    .spreads
-                    .get(id.as_str())
-                    .is_some_and(|saved| saved.state == GAINABLE)
-            })
-            .min_by_key(|(_, spread)| spread.order)
-            .map(|(id, _)| id.as_str());
-        if let Some(spread) = spread_id.and_then(|id| progress.spreads.get_mut(id)) {
-            let unlocked: Vec<_> = activity
-                .cards
-                .keys()
-                .map(String::as_str)
-                .filter(|id| {
-                    progress
-                        .card_map
-                        .get(*id)
-                        .is_some_and(|value| *value >= CARD_UNLOCKED)
-                })
-                .collect();
-            let mut pool: Vec<_> = unlocked
-                .iter()
-                .copied()
-                .filter(|id| {
-                    !spread
-                        .cards
-                        .iter()
-                        .any(|card| card.field_str("id") == Some(*id))
-                })
-                .collect();
-            // SR-1 只开放两种牌，首阵有三槽，牌种用尽后仍允许填满。
-            if pool.is_empty() {
-                pool = unlocked;
-            }
-            let mut seed = seeded_stage_drop(battle_id, &stage.stage_id, usize::MAX);
-            // 内容包未给掉率，每次符合条件的重复通关取 50%。
-            if !pool.is_empty() && next_u64(&mut seed) & 1 == 0 {
-                let (id, upright) = pick_card(&mut pool, &mut seed);
-                progress.card_map.insert(id.to_owned(), CARD_GAINED);
-                push(
-                    &mut events,
-                    "act54sideNewCardGet",
-                    json!({"actId": ID, "cardId": id}),
-                );
-                spread
-                    .cards
-                    .push(json!({"id": id, "upright": i64::from(upright)}));
-                refresh_spreads(&mut progress, state, &activity, now, &mut events);
-            }
-        }
+    if was_cleared
+        && progress.spreads.values().any(|spread| spread.state == GAINABLE)
+        && progress.card_map.values().any(|&state| state >= CARD_UNLOCKED)
+    {
+        // Cards/Spreads name available cards, but not the probability of a card
+        // drop, its identity or orientation. A qualifying rerun cannot settle it.
+        return Err(RuleError::internal(format!("原包缺少重复通关的塔罗牌掉率、选牌权重和正逆位分布：{}", stage.stage_id)));
     }
     save(state, previous, progress, events)
 }

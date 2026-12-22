@@ -4,8 +4,6 @@ use serde_json::Value;
 use super::{edition_params, stat_number};
 use crate::activity::act44side::{ORIGINAL, RERUN};
 
-pub const SHOP: &str = "medal_activity_44side_03";
-pub const ORIGINAL_SPEND: i64 = 4000;
 
 pub fn is_medal(id: &str) -> bool {
     id.starts_with("medal_activity_44side_")
@@ -21,10 +19,6 @@ pub fn original_params(pkg: &Package, id: &str, params: &mut [String]) {
             if let Some(end) = edition_params::reward_deadline(pkg, ORIGINAL) {
                 *deadline = end;
             }
-        }
-        (SHOP, [activity, item, target, ..]) => {
-            [*activity, *item, *target] =
-                edition_params::coin_cost(ORIGINAL, "act44side_token_ticket", ORIGINAL_SPEND);
         }
         ("medal_activity_44side_04", [missions, ..]) => {
             *missions = missions.replace("44sreActivity_", "44sideActivity_");

@@ -1,11 +1,9 @@
 use crate::prelude::*;
 use super::{edition_params as params_for_edition, stat_number};
-use crate::activity::act38side::{ORIGINAL, RERUN};
+use crate::activity::act38side::ORIGINAL;
 
-pub const SHOP: &str = "medal_activity_38side_03";
 pub const FIREWORK_SHOW: &str = "medal_activity_38side_06";
 pub const BALLOONS: &str = "medal_activity_38side_07";
-pub const ORIGINAL_SPEND: i64 = 4000;
 
 pub fn is_medal(id: &str) -> bool {
     id.starts_with("medal_activity_38side_")
@@ -18,11 +16,6 @@ pub fn edition_params(pkg: &Package, edition: &str, id: &str, params: &mut [Stri
                 *deadline = end;
             }
         }
-        (ORIGINAL, SHOP, [activity, item, target, ..]) => {
-            [*activity, *item, *target] =
-                params_for_edition::coin_cost(ORIGINAL, "act38side_token_ticket", ORIGINAL_SPEND);
-        }
-        (RERUN, SHOP, [activity, ..]) => *activity = RERUN.to_owned(),
         (ORIGINAL, "medal_activity_38side_05", [missions, ..]) => {
             *missions = missions.replace("38sreActivity_", "38sideActivity_");
         }

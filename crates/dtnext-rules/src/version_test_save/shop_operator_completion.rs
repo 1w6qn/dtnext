@@ -1,14 +1,12 @@
 use dtnext_rules_core::prelude::*;
 use crate::{
-    PlayerEdit, RuleError, ShopInputs, ShopListKind, ShopPurchase, ShopTables, credit_shop,
+    PlayerEdit, RuleError, ShopInputs, ShopListKind, ShopPurchase, ShopTables,
     purchase_shop_good,
-    reset::{game_day_key, game_day_start_from_key},
     shop::{bought_count, good_window_open, store_key},
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Completion {
-    credit_contracts: usize,
     certificates: usize,
 }
 
@@ -80,7 +78,7 @@ fn require_char_receipts(outcome: crate::BuyOutcome, operator: &str, count: i64)
     }
 }
 
-// 信用合同每天只能购入一份，解锁所需的普通商品也须实际扣款发货。
+// 仅结算当期原始货架提供的明确报价。不模拟过去的信用货架或给玩家补消费记录。
 pub(super) fn seed(
     state: &mut PlayerState,
     package: &Package,
@@ -89,107 +87,6 @@ pub(super) fn seed(
 ) -> RuleResult<Completion> {
     let mut draft = state.fork();
     let mut out = Completion::default();
-    let today = game_day_key(now);
-    if let Some(registered) = draft
-        .get_i64(&["status", "registerTs"])
-        .filter(|time| (1..=now).contains(time))
-    {
-        let first = if draft
-            .get(&["shop", "SOCIAL", "curShopId"])
-            .and_then(|value| value.as_str().map(str::to_string))
-            .is_some_and(|id| !id.is_empty())
-        {
-            // Existing shop state is never run backwards.
-            today
-        } else {
-            game_day_key(registered).max(today.saturating_sub(62))
-        };
-        for day in first..=today {
-            let time = if day == today {
-                now
-            } else {
-                game_day_start_from_key(day).max(registered)
-            };
-            credit_shop::refresh_daily(&mut draft, time)?;
-            let shelf = shop.social_list(Some(package), &mut draft, time);
-            let goods = shelf["goodList"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            if let Some((id, operator, _)) = goods
-                .iter()
-                .find_map(|good| {
-                    (good["item"]["type"] == "CHAR" && good["availCount"] == 1)
-                        .then(|| {
-                            Some((
-                                good["goodId"].as_str()?,
-                                good["item"]["id"].as_str()?,
-                                good["price"].as_i64().filter(|price| *price > 0)?,
-                            ))
-                        })
-                        .flatten()
-                })
-                .filter(|(_, _, price)| {
-                    *price <= draft.get_i64(&["status", "socialPoint"]).unwrap_or(0)
-                })
-            {
-                require_char_receipts(
-                    purchase(&mut draft, package, shop, time, ShopListKind::Social, id, 1)?,
-                    operator,
-                    1,
-                )?;
-                out.credit_contracts += 1;
-            }
-            let Some((threshold, contract_reserve)) =
-                credit_shop::contract_spend_plan(&mut draft, package, time)
-            else {
-                // Today's sold-out row remains native until the next daily refresh.
-                credit_shop::refresh_daily(&mut draft, now)?;
-                break;
-            };
-            if day == today {
-                break;
-            }
-            for _ in 0..goods.len() {
-                let spent = draft
-                    .get_i64(&["shop", "SOCIAL", "costSocialPoint"])
-                    .unwrap_or(0);
-                let gap = threshold.saturating_sub(spent);
-                if gap <= 0 {
-                    break;
-                }
-                let wallet = draft.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-                let spending_limit = wallet.saturating_sub(contract_reserve);
-                let Some((id, _)) = goods
-                    .iter()
-                    .filter_map(|good| {
-                        if !matches!(
-                            good["item"]["type"].as_str(),
-                            Some("MATERIAL" | "CARD_EXP" | "GOLD")
-                        ) {
-                            return None;
-                        }
-                        let id = good["goodId"].as_str()?;
-                        let price = good["price"].as_i64().filter(|price| {
-                            *price > 0 && *price <= spending_limit
-                        })?;
-                        (bought_count(&mut draft, "SOCIAL", id) == 0).then_some((id, price))
-                    })
-                    .min_by_key(|(id, price)| {
-                        (
-                            *price < gap,
-                            if *price >= gap { *price } else { -*price },
-                            *id,
-                        )
-                    })
-                else {
-                    break;
-                };
-                purchase(&mut draft, package, shop, time, ShopListKind::Social, id, 1)?;
-            }
-        }
-    }
-
     for kind in [ShopListKind::Extra, ShopListKind::High] {
         for row in shop.table(kind)["goodList"].array_items()
         {
@@ -237,75 +134,32 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires a verified CN 2.8.01 release with credit-shop-rules"]
-    fn mature_template_settles_e79_credit_and_operator_exchanges() -> RuleResult {
-        let release =
-            std::path::PathBuf::from(std::env::var_os("DTNEXT_REGRESSION_RELEASE").unwrap());
-        let release_id = release.file_name().unwrap().to_string_lossy().into_owned();
-        let opened = dtnext_data::resources::OpenedRelease::verify_dir(release, &release_id)?;
-        let package = opened.package.expect("expected a content package");
-        let configs = opened.release.configs.into_iter()
-            .filter_map(|(key, bytes)| key.strip_prefix("shop/").map(|name| (name.to_owned(), bytes)))
-            .collect();
-        let shop = ShopTables::from_source(&configs)?;
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from a CN 2.8.01 original package"]
+    fn mature_template_does_not_invent_original_package_shop_history() -> RuleResult {
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("set the original content package");
+        let package = Package::open(path).unwrap();
+        let shop = ShopTables::default();
         let now = 1_797_664_200;
-        let mut state = super::super::save_template_with_shop(
-            super::super::SaveTemplate::Maxed,
-            Some(&package),
-            Some(&shop),
-            now,
-        )?;
-        let mut sold = 0;
-        for row in shop.table(ShopListKind::Extra)["goodList"]
-            .as_array()
-            .unwrap()
-        {
-            if !ordinary_operator_offer(row, now) {
-                continue;
-            }
-            let id = row["goodId"].as_str().unwrap();
-            assert_eq!(
-                bought_count(&mut state, "ES", id),
-                row["availCount"].as_i64().unwrap(),
-                "{id}"
-            );
-            sold += 1;
-        }
-        assert_eq!(sold, 6);
-        let credit = state.get(&["shop", "SOCIAL", "charPurchase"]).unwrap();
-        eprintln!(
-            "contract stock completion: {credit}, next threshold: {:?}, wallet: {:?}",
-            credit_shop::contract_spend_plan(&mut state, &package, now),
-            state.get_i64(&["status", "socialPoint"])
-        );
-        assert!(
-            credit["char_198_blackd"]
-                .as_i64()
-                .is_some_and(|count| count > 0)
-        );
-        assert_eq!(
-            credit_shop::contract_spend_plan(&mut state, &package, now),
-            None
-        );
+        let mut state = PlayerState::default_minimal();
         let snapshot = state.to_bytes();
-        assert_eq!(
-            seed(&mut state, &package, &shop, now)?,
-            Completion::default()
-        );
+        assert_eq!(seed(&mut state, &package, &shop, now)?, Completion::default());
         assert_eq!(state.to_bytes(), snapshot);
-        let mut beginner = super::super::save_template_with_shop(
-            super::super::SaveTemplate::NewPlayer,
-            Some(&package),
-            Some(&shop),
-            now,
-        )?;
-        assert!(
-            beginner
-                .get(&["shop", "SOCIAL", "charPurchase"])
-                .and_then(|value| value.as_object().map(|map| map.is_empty()))
-                .unwrap_or(true)
-        );
-        assert_eq!(bought_count(&mut beginner, "ES", "ES_xShdShopnumber2_1"), 0);
+        let shelf = shop.social_list(Some(&package), &mut state, now);
+        assert!(shelf["goodList"].as_array().is_some_and(Vec::is_empty));
+        assert!(shelf["charPurchase"].as_object().is_some_and(|items| items.is_empty()));
+        assert_eq!(shelf["costSocialPoint"], 0);
+        // Seven native named choices have a preview, not an invented perpetual
+        // redemption. Limited material vouchers explicitly say 限时 in Usage.
+        for (id, kind, size) in [("voucher_item_4pick1", "CHAR_VOUCHER", 4usize),
+                                  ("advanced_material_issue_voucher", "MATERIAL_VOUCHER", 0)] {
+            let info = crate::depot::voucher_info(Some(&package), None, id).unwrap();
+            assert_eq!(info.voucher_type, kind);
+            assert!(if size == 0 { !info.items.is_empty() } else { info.items.len() == size });
+            assert!(crate::depot::detail_json(&info).get("validTimeInfo").is_none());
+        }
+        // This original text does not give the number of single chips.
+        assert!(crate::depot::voucher_info(Some(&package), None, "voucher_5chipPackage").is_none());
+
         Ok(())
     }
 }

@@ -13,7 +13,6 @@ pub use activity::{buy_goods, buy_rune, claim, goods_list, info, refresh};
 pub const ACTIVITY_ID: &str = "act5d1";
 const ARCHIVE: &str = "runeArchive";
 const PENDING: &str = "pending";
-const CATALOG: &str = include_str!("../../../../data/rune/act5d1.json");
 const LAST_BATTLE_DAY: u8 = 14;
 pub const LAST_SHOP_DAY: u8 = 21;
 
@@ -90,17 +89,17 @@ struct Selection {
 }
 
 impl Tables {
-    /// 编译期包含研究目录，不在规则执行时读文件。目录错误使启动失败，不能静默容错计分。
-    pub fn bundled(day: Option<u8>) -> anyhow::Result<Self> {
+    /// 只解析管理员显式提供的自定义目录，不替代所选原包。
+    pub fn from_custom(bytes: &[u8], day: Option<u8>) -> anyhow::Result<Self> {
         if day.is_some_and(|day| !(1..=LAST_SHOP_DAY).contains(&day)) {
             bail!("初代危机合约归档日必须为 1..={LAST_SHOP_DAY}");
         }
-        let catalog: Catalog = dtnext_json::from_str(CATALOG).context("解析初代危机合约归档目录")?;
+        let catalog: Catalog = dtnext_json::from_slice(bytes).context("解析初代危机合约归档目录")?;
         if catalog.schema_version != 2
             || catalog.activity_id != ACTIVITY_ID
-            || catalog.key_kind != "prtsSemantic"
+            || catalog.key_kind != "custom"
         {
-            bail!("初代危机合约归档目录版本、活动或标识类别不符");
+            bail!("初代合约自创目录须使用匹配活动、schemaVersion 2 与 keyKind=custom");
         }
         let mut stages = BTreeMap::new();
         for stage in catalog.stages {

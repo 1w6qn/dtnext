@@ -224,56 +224,7 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<()> {
         ctx.data["riftTeamBuffData"][team].is_array(),
         "请选择陌域战术倾向"
     );
-    let target = field(&reservation, "mainTarget")?;
-    let level = difficulty_level(ctx);
-    let (dungeon, objective) = generation::generate(ctx, &reservation, level)?;
-    let max_day = num(&dungeon["game"]["maxDay"]);
-    let goal = if target.starts_with("defend_base_") {
-        max_day - 1
-    } else {
-        match target {
-            "res_collection" => 60,
-            "dum_hunt" => 2,
-            "partner_battle" => 4,
-            _ => 1,
-        }
-    };
-    let sub = match reservation["subTarget"].str_or_empty() {
-        "sandbox_1_subquest_03" => 50,
-        "sandbox_1_subquest_05" => 4,
-        "sandbox_1_subquest_07" => 30,
-        "" => 0,
-        _ => 2,
-    };
-    let pin = objective
-        .as_deref()
-        .filter(|_| target.starts_with("boss_hunt_") || target.starts_with("defend_base_"))
-        .map(|node| json!({"nodeId":node,"badge":4,"src":{"type":3,"id":target}}));
-    ctx.save["riftInfo"]["gameInfo"] = json!({"status":0,"mainProgress":[0,goal],"subProgress":[0,sub],"mainFail":false,"pin":pin});
-    ctx.private["riftObjective"] = json!(objective);
-    ctx.private["riftLit"] = json!(lit_nodes(&dungeon));
-    ctx.private["riftRare"] = dungeon["enemy"]["rareAnimal"].clone();
-    ctx.private["riftUpgrades"] = json!([]);
-    ctx.save["rift"] = dungeon;
-    ctx.save["riftInfo"]["settleInfo"] = Value::Null;
-    ctx.private["beforeRift"] = json!({"state":ctx.save["status"]["state"],
-        "usedChar":ctx.save["troop"]["usedChar"],
-        "nodeRunes":ctx.save["buff"]["rune"]["node"]});
-    ctx.save["buff"]["rune"]["node"] = json!({});
-    let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
-    let random = reservation["rift"] == ctx.data["riftConst"]["randomDungeonId"];
-    ctx.save["status"]["isRift"] = json!(true);
-    world::set_mode_runes(ctx);
-    if random && level >= 3 {
-        let efficiency = ctx.save["cook"]["extraDrink"].as_i64().unwrap_or(100);
-        ctx.save["cook"]["extraDrink"] = json!(efficiency * 70 / 100);
-    }
-    ctx.save["status"]["state"] = json!(1);
-    ctx.save["troop"]["usedChar"] = json!([]);
-    if hunt {
-        ctx.mission("SandboxCreateHuntRift", 1, None)?;
-    }
-    Ok(())
+    anyhow::bail!("原始资源包未提供陌域节点连线与关卡分配，无法新建陌域")
 }
 
 fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {
@@ -637,7 +588,6 @@ fn close(ctx: &mut Context<'_>) -> Result<()> {
     ctx.save["troop"]["usedChar"] = ctx.private["beforeRift"]["usedChar"]
         .as_array()
         .map_or_else(|| json!([]), |ids| json!(ids));
-    world::set_mode_runes(ctx);
     if ctx.private["beforeRift"]["nodeRunes"].is_object() {
         ctx.save["buff"]["rune"]["node"] = ctx.private["beforeRift"]["nodeRunes"].clone();
     }

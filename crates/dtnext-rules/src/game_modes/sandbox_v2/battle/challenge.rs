@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 
-use super::{Action, Context, economy, flag, grant_global, list, num, object_mut, raid, strings};
+use super::{Action, Context, economy, flag, grant_global, list, num, object_mut, strings};
 
 pub(in super::super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
     match action {
@@ -61,26 +61,7 @@ fn enter(ctx: &mut Context<'_>) -> Result<()> {
             && num(&challenge["unlock"]["challenge_unlock_2"][0]) >= 6,
         "尚未达成险途演算开启条件"
     );
-    ctx.private["battle"] = Value::Null;
-    let snapshot = json!({"save": ctx.save, "private": ctx.private});
-    ctx.private["challengeSnapshot"] = snapshot;
-    let day = num(&ctx.save["main"]["game"]["day"]);
-    let loads = num(&ctx.save["archive"]["loadTimes"]);
-    ctx.save["status"]["isChallenge"] = json!(true);
-    super::world::set_mode_runes(ctx);
-    ctx.save["challenge"]["status"] = json!(1);
-    ctx.save["challenge"]["hasEnteredOnce"] = json!(true);
-    ctx.save["challenge"]["cur"] =
-        json!({"startDay": day, "startLoadTimes": loads, "hardRatio": 111, "enemyKill": 0});
-    ctx.save["main"]["game"]["day"] = json!(1);
-    ctx.save["main"]["game"]["ap"] = ctx.save["main"]["game"]["maxAp"].clone();
-    ctx.save["main"]["map"]["season"] = json!({"type": 3, "remain": 0, "total": 0});
-    ctx.save["main"]["event"] = json!({"node": {}, "effect": []});
-    ctx.save["main"]["npc"]["node"] = json!({});
-    ctx.save["main"]["enemy"]["enemyRush"] = json!({});
-    ctx.save["troop"]["usedChar"] = json!([]);
-    raid::advance_day(ctx, "main")?;
-    Ok(())
+    anyhow::bail!("原始资源包未提供长途跋涉的初始状态与切换效果，无法新开挑战")
 }
 
 pub(super) fn mark_settlement(ctx: &mut Context<'_>) {

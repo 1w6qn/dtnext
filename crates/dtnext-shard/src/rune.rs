@@ -5,8 +5,22 @@ use dtnext_rules::mission::ActivityClaim;
 use dtnext_rules::rune::{self, StartRequest};
 
 impl ShardWorker {
+    fn rune_archive_tables(&self) -> Result<std::sync::Arc<rune::Tables>, ShardError> {
+        self.resources.rune_archive.clone().ok_or_else(|| {
+            let present = self.resources.package.as_deref().and_then(|pkg|
+                pkg.root_record("activity_table", "clz_Torappu_ActivityTable")?
+                    .table("Activity")?.dict_record("TypeAct5d1Data", rune::ACTIVITY_ID)
+            ).is_some();
+            ShardError::unavailable(if present {
+                "原包有初代危机合约目录，尚不支持其原生格式；没有套用归档模拟数据"
+            } else {
+                "当前原包的 Activity.TypeAct5d1Data 没有初代危机合约关卡与奖励目录"
+            })
+        })
+    }
+
     pub(super) fn act5d1(&mut self, uid: &str, now: i64, action: Act5D1Action) -> ShardResult {
-        let tables = self.resources.rune_archive.clone();
+        let tables = self.rune_archive_tables()?;
         match action {
             Act5D1Action::GetInfo { activity_id, keys } => {
                 let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
@@ -60,8 +74,7 @@ impl ShardWorker {
     }
 
     pub(super) fn refresh_act5d1(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let tables = self.resources.rune_archive.clone();
-        if tables.day().is_some() {
+        if let Some(tables) = self.resources.rune_archive.clone().filter(|t| t.day().is_some()) {
             self.commit_user_request_checked(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT, |staged, _| {
                 rune::refresh(&mut staged.player, &tables)?;
                 Ok(())
@@ -77,7 +90,7 @@ impl ShardWorker {
         claim: ActivityClaim<'_>,
         response: fn(&[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
-        let tables = self.resources.rune_archive.clone();
+        let tables = self.rune_archive_tables()?;
         self.commit_rune_archive(uid, now, |staged, _| {
             let items = rune::claim(&mut staged.player, &tables, claim)?;
             let delta = staged.take_delta_part();
@@ -91,7 +104,7 @@ impl ShardWorker {
         now: i64,
         request: &dtnext_contract::request::RuneStartBattleRequest,
     ) -> ShardResult {
-        let tables = self.resources.rune_archive.clone();
+        let tables = self.rune_archive_tables()?;
         let battle_id = training_battle_id(now, uid);
         self.commit_rune_archive(uid, now, |staged, _| {
             rune::battle_start(
@@ -131,7 +144,7 @@ impl ShardWorker {
         now: i64,
         data: Option<&str>,
     ) -> ShardResult {
-        let tables = self.resources.rune_archive.clone();
+        let tables = self.rune_archive_tables()?;
         self.commit_rune_archive(uid, now, |staged, _| {
             let out = rune::battle_finish(&mut staged.player, &tables, now, data)
                 .map_err(ShardError::from)?;

@@ -428,7 +428,7 @@ fn buy_store_good(
         }
         _ => return Err(RuleError::bad_request(format!("商店种类不支持购买：{kind:?}"))),
     };
-    let delivery = if voucher_shop && matches!(item_ty, "CLASSIC_FES_PICK_TIER_5" | "CLASSIC_FES_PICK_TIER_6") {
+    if voucher_shop && matches!(item_ty, "CLASSIC_FES_PICK_TIER_5" | "CLASSIC_FES_PICK_TIER_6") {
         let (Some(package), Some(gacha)) = (package, gacha) else { return Ok(BuyOutcome::rejected()) };
         let Some(id) = chosen_festival_shop_char(state, package, gacha, now, item_id, item_ty) else {
             return Ok(BuyOutcome::rejected());
@@ -436,10 +436,11 @@ fn buy_store_good(
         if quantity != 1 || count != 1 {
             return Ok(BuyOutcome::rejected());
         }
-        Delivery::Festival { package, id, classic: kind == Classic }
-    } else {
-        Delivery::Item { id: item_id, ty: item_ty, quantity, voucher: voucher.filter(|_| kind == Low) }
-    };
+        // FesGachaPoolRelateItem identifies the chosen character, not the first/repeat
+        // certificate payout. PotentialMaterialConverter describes a different exchange.
+        return Err(RuleError::internal(format!("原包缺少中坚甄选合同的入职凭证及信物结算数量：{id}")));
+    }
+    let delivery = Delivery { id: item_id, ty: item_ty, quantity, voucher: voucher.filter(|_| kind == Low) };
     let store = store_key(kind);
     let order = StoreOrder {
         store, good_id, count, price, currency,
@@ -521,7 +522,6 @@ fn chosen_festival_shop_char(
 }
 
 /// A direct, single reward: retain the native receipt from the same actual grant.
-/// Mixed goods and festival contracts use their existing settlement paths.
 fn grant_single_shop_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -548,9 +548,11 @@ fn grant_single_shop_reward(
     Ok(outcome)
 }
 
-enum Delivery<'a> {
-    Item { id: &'a str, ty: &'a str, quantity: i64, voucher: Option<&'a crate::VoucherTable> },
-    Festival { package: &'a Package, id: String, classic: bool },
+struct Delivery<'a> {
+    id: &'a str,
+    ty: &'a str,
+    quantity: i64,
+    voucher: Option<&'a crate::VoucherTable>,
 }
 
 struct StoreOrder<'a> {
@@ -570,27 +572,15 @@ impl StoreOrder<'_> {
             return Ok(BuyOutcome::rejected());
         }
         let total = checked_product(price, count)?;
-        let qty = match &delivery {
-            Delivery::Item { quantity, .. } => checked_product(*quantity, count)?,
-            Delivery::Festival { .. } => 1,
-        };
+        let qty = checked_product(delivery.quantity, count)?;
         RuleError::internal_if(qty <= 0 || qty > i64::from(i32::MAX), "商品奖励数量无效或超出 Int32")?;
         atomic_purchase(state, |candidate| {
             if !charge(candidate, package, now, &currency, total)? {
                 return Ok(BuyOutcome::rejected());
             }
             record_purchase(candidate, store, good_id, count)?;
-            let outcome = match delivery {
-                Delivery::Festival { package, id, classic } => {
-                    let got = crate::char_grant::grant_festival_shop_char(candidate, package, now, &id, classic)?;
-                    let mut outcome = BuyOutcome::accepted(vec![GrantedItem { id, count: 1, ty: "CHAR".into() }]);
-                    outcome.selected_char = Some(got);
-                    outcome
-                }
-                Delivery::Item { id, ty, voucher, .. } => {
-                    grant_single_shop_reward(candidate, package, voucher, now, RewardBundle::new(id, qty, ty))?
-                }
-            };
+            let outcome = grant_single_shop_reward(candidate, package, delivery.voucher, now,
+                RewardBundle::new(delivery.id, qty, delivery.ty))?;
             record_voucher_mission(candidate, package, now, store, total)?;
             Ok(outcome)
         })
@@ -809,7 +799,7 @@ fn buy_furni_good(
     StoreOrder {
         store: "FURNI", good_id, count: buy_count, price, currency,
         avail: field_i64(good, "count").unwrap_or(-1),
-        delivery: Delivery::Item { id, ty: "FURN", quantity: 1, voucher: None },
+        delivery: Delivery { id, ty: "FURN", quantity: 1, voucher: None },
     }.settle(state, package, now)
 }
 
@@ -914,6 +904,8 @@ pub fn review_skin_voucher_detail(
     let row = rows.iter().filter(|row| {
         row["startTs"].as_i64().is_some_and(|start| start > 0 && start <= now)
     }).max_by_key(|row| row["startTs"].as_i64())?;
+    let (start, end) = row.get("validTimeInfo").and_then(crate::depot::explicit_window)?;
+    if (start >= 0 && now < start) || (end >= 0 && now >= end) { return None; }
     let items = row["skinIds"].as_array()?;
     let mut unique = std::collections::BTreeSet::new();
     if items.is_empty() || items.len() > 512 {
@@ -930,7 +922,7 @@ pub fn review_skin_voucher_detail(
     Some(json!({
         "voucherType":"SKIN_VOUCHER", "pickNum":1, "voucherBgDec":"",
         "extraDataDic":{}, "itemList":grants,
-        "validTimeInfo":{"startTs":-1,"endTs":-1},
+        "validTimeInfo":{"startTs":start,"endTs":end},
         "voucherDescDetail":row["description"].as_str().unwrap_or("")
     }))
 }

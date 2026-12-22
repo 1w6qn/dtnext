@@ -4,7 +4,6 @@ use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
-use serde::Deserialize;
 use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
@@ -648,66 +647,16 @@ pub(crate) fn append_coin_drops(
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StageCoins {
-    content_hash: String,
-    editions: BTreeMap<String, BTreeMap<String, CoinAmounts>>,
-}
-
-#[derive(Clone, Copy, Default, Deserialize)]
-struct CoinAmounts {
-    first: Option<i64>,
-    pass: Option<i64>,
-    complete: Option<i64>,
-}
-
-fn configured(package: &Package, id: &str, stage: &str) -> Option<CoinAmounts> {
-    struct Config(Option<StageCoins>);
-    let config = package.cached_projection(|| Config(
-        package.rule_data("act9d0-stage-coins")
-            .and_then(|bytes| dtnext_json::from_slice::<StageCoins>(bytes).ok())
-            .filter(|data| data.content_hash == package.content_hash && data.editions.iter().all(|(id, stages)| {
-                !stages.is_empty() && stages.iter().all(|(stage, amounts)| {
-                    coin_display(package, id, stage).is_some_and(|(first, regular)| {
-                        [ (amounts.first, first), (amounts.pass, regular), (amounts.complete, regular) ]
-                            .into_iter()
-                            .all(|(quantity, displayed)| quantity.is_none_or(|n| {
-                                (0..=i64::from(i32::MAX)).contains(&n) && (n == 0 || displayed)
-                            }))
-                    })
-                })
-            }))
-    ));
-    config.0.as_ref()?.editions.get(id)?.get(stage).copied()
-}
-
-fn native_first(package: &Package, id: &str, stage: &str) -> Option<i64> {
-    let coin = token(package, id)?;
-    let info = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")?;
-    let mut total: Option<i64> = None;
-    for field in ["FirstPassRewards", "FirstCompleteRewards"] {
-        let Some(rows) = info.list(field) else { continue };
-        for i in 0..rows.len() {
-            let row = rows.table(i)?;
-            if row.str("Id") == Some(coin) {
-                let item = RewardBundle::try_from_record(package, row, |id| id == coin).ok()?;
-                let amount = item.count;
-                total = Some(total.unwrap_or(0).checked_add(amount)?);
-            }
-        }
-    }
-    total
-}
-
 pub(crate) fn first_coin_count(package: &Package, id: &str, stage: &str) -> Option<i64> {
-    native_first(package, id, stage)
-        .or_else(|| configured(package, id, stage)?.first.filter(|n| *n >= 0))
+    let coin = token(package, id)?;
+    let info = sidestory::battle::stage_rewards(package, stage)?;
+    Some(sidestory::battle::first_item(package, info, coin)?.count)
 }
 
 fn normal_coin_count(package: &Package, id: &str, stage: &str, rank: i64) -> Option<i64> {
-    let amounts = configured(package, id, stage)?;
-    match rank { COMPLETE_STATE => amounts.complete, 2 => amounts.pass, _ => None }.filter(|n| *n >= 0)
+    let coin = token(package, id)?;
+    let info = sidestory::battle::stage_rewards(package, stage)?;
+    Some(sidestory::battle::fixed_item(package, info, rank, coin)?.count)
 }
 
 pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(bool, bool)> {

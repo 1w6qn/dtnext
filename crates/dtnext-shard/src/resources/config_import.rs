@@ -52,6 +52,7 @@ fn validated_file(key: &str, path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 pub fn load_standalone_content_configs(cfg: &Config) -> Result<dtnext_rules::ConfigBlobs> {
+    anyhow::ensure!(cfg.custom_gameplay_inputs, "外部玩法目录仅用于显式自创玩法");
     let mut files = BTreeMap::new();
     for (prefix, path) in [
         ("shop", cfg.shop_path.as_deref()),
@@ -95,6 +96,9 @@ pub fn import_startup_configs(store: &ConfigStore, cfg: &Config) -> Result<usize
         (MARQUEE, &cfg.system_content.marquee_path),
         (server_notice::KEY, &cfg.system_content.notice_path),
     ] {
+        if key == SWITCH_RELEASES_KEY && !cfg.custom_gameplay_inputs {
+            continue;
+        }
         if let Some(bytes) = validated_file(key, path)? {
             rows.push((key.to_owned(), ConfigWrite::Replace(bytes)));
         }

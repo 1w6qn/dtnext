@@ -5,11 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::json;
 
 fn regression_package() -> Result<Package, RuleError> {
-    let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?;
-    match std::env::var_os("DTNEXT_REGRESSION_RULE_DATA") {
-        Some(dir) => Ok(package.with_rule_data_dir(dir)?),
-        None => Ok(package),
-    }
+    Ok(Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?)
 }
 
 #[test]
@@ -73,11 +69,8 @@ fn check_native_modes(package: &Package, full: &mut PlayerState, now: i64) -> Re
             predefined_id: None, activity_id: None,
             blackstream_pool_revision: rlv2::BlackstreamPoolRevision::Legacy,
         };
-        let opening = rlv2::create_game(&mut isolated, &context, now, &args, None, None);
-        if theme == "rogue_5" && package.rule_data("rlv2-jiyuan-settlement").is_none() {
-            assert!(opening.err().is_some_and(|err| err.message().contains("rlv2-jiyuan-settlement")));
-        } else {
-            opening?;
+        {
+            rlv2::create_game(&mut isolated, &context, now, &args, None, None)?;
             assert_eq!(isolated.get(&["rlv2", "current", "game", "modeGrade"]), Some(json!(max)), "{theme}");
             let pending = isolated.get(&["rlv2", "current", "player", "pending"]).unwrap();
             let items = pending.as_array().unwrap().iter()

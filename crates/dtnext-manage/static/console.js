@@ -196,16 +196,16 @@ function setHealth(text, status = "") {
 function renderResources(resources) {
   setText("resourceContent", resources?.contentHash ?? "未加载");
   setText("resourceRelease", resources?.packageRelease?.releaseId ?? (resources ? "独立内容包" : "—"));
-  const policy = resources?.ruleData?.battlePolicy;
-  setText("resourceBattlePolicy", !policy ? "—" : policy.source === "missing" ? "未配置"
-    : (policy.valid ? "外置 · " : "外置（无效） · ") + policy.sha256);
-  const resource = resources?.ruleData?.newcomerResources;
+  const policy = resources?.gameplay?.battlePolicy;
+  setText("resourceBattlePolicy", !policy ? "—" : policy.valid
+    ? "当前原包" : "当前原包缺少完整结算规则");
+  const resource = resources?.gameplay?.newcomerResources;
   setText("resourceNewcomerRules", resource ? resource.unlockStage + " · " + resource.days + " 天" : "未知或未配置");
-  const continuous = resources?.ruleData?.continuousBattle;
+  const continuous = resources?.gameplay?.continuousBattle;
   setText("resourceContinuousRules", continuous?.bounds
-    ? continuous.bounds.min + "～" + continuous.bounds.max + " 场" + (continuous.source === "legacyFallback" ? "（旧版回退）" : "")
+    ? continuous.bounds.min + "～" + continuous.bounds.max + " 场"
     : continuous?.source === "invalid" ? "配置无效" : continuous ? "关闭" : "—");
-  const credit = resources?.ruleData?.creditCarryover;
+  const credit = resources?.gameplay?.creditCarryover;
   setText("resourceCreditLimit", credit ? credit.tableLimit + "（表值，未执行扣减）" : "—");
 }
 

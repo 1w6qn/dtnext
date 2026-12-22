@@ -321,7 +321,7 @@ pub(in crate::rlv2) fn choose_support(
     mut current: Value,
     choice: &str,
     now: i64,
-    pool_config: Option<&RunPoolConfig>,
+    _pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<SelectChoiceOutcome> {
     let mut player = current["player"].clone();
     let event = player["pending"].get_mut(0).ok_or_else(out_of_order)?;
@@ -369,27 +369,12 @@ pub(in crate::rlv2) fn choose_support(
         _ => {}
     }
 
-    let draw_seed = run_seed(state, &current) as i64;
     let item = match choice {
         "choice_ro6_startbuff_2" => Some(("rogue_6_gold".into(), 8)),
         "choice_ro6_startbuff_3" => Some(("rogue_6_max_weight".into(), 2)),
-        "choice_ro6_startbuff_5" => {
-            scrap::draw_scrap_pool(state, pkg, "pool_scrap_3", draw_seed, choice).map(|id| (id, 1))
-        }
-        "choice_ro6_startbuff_1" | "choice_ro6_startbuff_4" | "choice_ro6_startbuff_6" => {
-            let selected = if let Some(config) = pool_config {
-                let pool = blackstream_relics::pool(state, detail, &current, choice);
-                let mut rng = SeededRng::new(seed(draw_seed, THEME, choice));
-                blackstream_relics::pool_indices(state, &mut rng, &pool, detail, choice, 1, Some(config))
-                    .first()
-                    .map(|&index| pool[index].clone())
-            } else {
-                blackstream_relics::draw(state, detail, &current, choice, draw_seed, choice, 1)
-                    .pop()
-            };
-            selected
-                .or_else(|| blackstream_relics::exhausted_pool_relic(detail, &current))
-                .map(|id| (id, 1))
+        "choice_ro6_startbuff_1" | "choice_ro6_startbuff_4" | "choice_ro6_startbuff_5" | "choice_ro6_startbuff_6" => {
+            // The original description specifies a rarity/category, not pool membership.
+            return Err(super::reward_pools::missing(choice));
         }
         _ => detail.dict_record("Choices", choice).and_then(|row| {
             let id = row.table("DisplayData")?.str("ItemId")?;
@@ -589,7 +574,7 @@ fn enter_first_floor(
         blackstream_relics::triggers::enter_floor(state, pkg, current, &mut player, "zone_1", now)?,
     );
     blackstream_bands::on_enter_floor(state, pkg, current, &mut player, zone, false, now)?;
-    pushes.extend(scrap::grant_floor_scrap(state, pkg, current, zone, now)?);
+    scrap::check_floor_pool(pkg, current)?;
     crate::ext::ext_remove(state, OPENING_LEGACY)?;
     crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
 

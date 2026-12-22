@@ -137,7 +137,7 @@ struct Args {
     /// 将历史活动目录输出为 JSON，供本机启动器读取。
     #[arg(long, requires = "history_list")]
     history_list_json: bool,
-    /// 启动独立历史活动；--package 可明确指定不可变发行目录，同时使用其配套规则。
+    /// 启动独立历史活动；--package 可明确指定不可变发行目录，仅使用其中的原包。
     #[arg(long, requires = "package", conflicts_with_all = ["config", "check_asset_distribution"])]
     history_activity: Option<String>,
     /// 选定原期次的具体 Unix 秒。省略日期时继续同槽上次的时间。
@@ -411,7 +411,7 @@ async fn run_server() -> anyhow::Result<()> {
         println!("{}", serde_json::json!({
             "activity": args.history_activity, "slot": history_slot, "time": time,
             "savedTime": saved, "contentHash": package.content_hash,
-            "release": package.release, "ruleData": package.rule_data_summary(), "assets": assets,
+            "release": package.release, "assets": assets,
         }));
         return Ok(());
     }
@@ -537,7 +537,6 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.package.as_deref(),
             &mut opened_release,
             custom_content_path.as_deref(),
-            cfg.rule_data_dir.as_deref(),
         )?,
     };
     let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));
@@ -564,15 +563,15 @@ async fn run_server() -> anyhow::Result<()> {
                 .context("版本测试存档目录格式不兼容，请更换独立测试目录；旧数据未改动")?;
         }
     }
-    let (content_configs, content_config_release) = match resource_release {
-        Some(release) => (release.configs, Some(release.id)),
-        None => (dtnext_shard::load_standalone_content_configs(&cfg)?, None),
+    // Historical release auxiliary files have an integrity hash, not evidence that the
+    // game supplied their contents for this edition. Custom gameplay has its own input paths.
+    let content_configs = if cfg.custom_gameplay_inputs {
+        dtnext_shard::load_standalone_content_configs(&cfg)?
+    } else {
+        Default::default()
     };
-    tracing::info!(
-        release = content_config_release.as_deref(),
-        keys = content_configs.len(),
-        "content configs ready"
-    );
+    tracing::info!(release = resource_release.as_ref().map(|r| r.id.as_str()),
+        custom = cfg.custom_gameplay_inputs, keys = content_configs.len(), "gameplay inputs ready");
     let plugin_delivery = cfg.plugin_delivery.as_ref()
         .map(dtnext_net::plugin_delivery::PluginDelivery::load)
         .transpose()?.map(Arc::new);
@@ -685,7 +684,8 @@ async fn run_server() -> anyhow::Result<()> {
         stage_drop_patterns_path: cfg.stage_drop_patterns_path.take().map(std::path::PathBuf::from),
         config: Some(config_store.clone()),
         content_configs,
-        content_config_release,
+        custom_gameplay_inputs: cfg.custom_gameplay_inputs,
+        custom_rune_catalog_path: cfg.custom_rune_catalog_path.clone(),
         rlv2_map_path: cfg.rlv2_map_path.take().map(std::path::PathBuf::from),
         rlv2_pool_path: cfg.rlv2_pool_path.take().map(std::path::PathBuf::from),
         max_players_per_shard: cfg.max_players_per_shard.max(1),
@@ -817,7 +817,7 @@ async fn run_server() -> anyhow::Result<()> {
                 ctx.runtime_ap_regeneration = dtnext_rules::ap_regeneration_summary(manage_package.as_deref());
                 if let Some(package) = manage_package.as_deref() {
                     ctx.catalog = management::catalog::from_package(package);
-                    ctx.runtime_resources = Some(management::catalog::runtime_resources(package));
+                    ctx.runtime_resources = Some(management::catalog::runtime_resources(package, cfg.custom_gameplay_inputs));
                 }
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let spawn = std::thread::Builder::new()

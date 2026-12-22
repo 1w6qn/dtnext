@@ -116,25 +116,3 @@ pub(super) fn repeat_reward(package: &Package, item_id: &str, count: i64) -> Opt
             Some(reward)
         })
 }
-
-pub(super) fn random_stage_charms<'a>(package: &'a Package, id: &str, stage: &str) -> Vec<&'a str> {
-    let Some(rows) = package
-        .record(TABLE, "StageRewardsData", id)
-        .and_then(|row| row.list("StageRewardsDict"))
-    else {
-        return Vec::new();
-    };
-    let Some(pool) = rows.records()
-        .find(|row| row.str("Key") == Some(stage))
-        .and_then(|row| row.list("Value"))
-    else {
-        return Vec::new();
-    };
-    let mut result: Vec<_> = pool.records()
-        .filter(|row| row.i64("DropType") == Some(9))
-        .filter_map(|row| row.str("Id"))
-        .collect();
-    result.sort_unstable();
-    result.dedup();
-    result
-}

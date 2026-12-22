@@ -65,11 +65,9 @@ super::sandbox::actions! {
         racing::mark(ctx, racing::string(req, "instId")?, req["mark"].as_bool().context("缺少喜爱标记")?),
 }
 
-pub(super) type Context<'a> = super::sandbox::Context<'a, Expedition<'a>>;
+pub(super) type Context<'a> = super::sandbox::Context<'a, Expedition>;
 
-pub(super) struct Expedition<'a> {
-    racing: Option<&'a content::RacingBoxRule>,
-    pub(super) initial_completed_lines: Option<&'static Value>,
+pub(super) struct Expedition {
     pub(super) shop_refreshed: bool,
 }
 
@@ -180,8 +178,6 @@ fn context<'a>(
         items: &content.items,
         basic: &content.basic[topic],
         mode: Expedition {
-            racing: content.racing.get(topic),
-            initial_completed_lines: None,
             shop_refreshed: false,
         },
     }

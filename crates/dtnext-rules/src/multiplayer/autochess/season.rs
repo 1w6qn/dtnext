@@ -4,7 +4,6 @@ use std::sync::{Arc, Weak};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::{ObjectStamp, PartitionStamp};
-use serde::Deserialize;
 use super::{chess_pool, data::is_legacy_activity, legacy, simulation, AutoChessData};
 
 pub fn active_version(data: &AutoChessData, now: i64) -> RuleResult<(&str, &str)> {
@@ -89,84 +88,6 @@ pub(super) fn regulation_solo_level(package: &Package, id: &str, row: &Value) ->
         .then_some(level)
 }
 
-fn regulation_bonus_path(activity: &str) -> [&str; 4] {
-    ["dnExt", "autochess", "hiddenCoreUnlockLevel", activity]
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RegulationRules {
-    #[serde(default)]
-    cooperative: Vec<RegulationCoopGate>,
-    challenge: Option<RegulationChallenge>,
-    #[serde(default, rename = "tokenDeploymentVolumes")]
-    _retired_token_deployment_volumes: Option<serde::de::IgnoredAny>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RegulationCoopGate {
-    difficulty: u8,
-    previous_wins: i64,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RegulationChallenge {
-    hidden_from_level: u8,
-    max_unlock_level: u8,
-    minimum_remaining_hp: Option<i64>,
-}
-
-impl RegulationRules {
-    fn decode(bytes: &[u8]) -> RuleResult<Self> {
-        let rules: Self = dtnext_json::from_slice(bytes)
-            .map_err(|err| RuleError::internal(format!("invalid stronghold-regulation rule data: {err}")))?;
-        let mut seen = BTreeSet::new();
-        if rules.cooperative.iter().any(|gate|
-            gate.difficulty <= 1 || gate.previous_wins <= 0 || !seen.insert(gate.difficulty))
-            || rules.challenge.as_ref().is_some_and(|challenge| {
-                challenge.hidden_from_level == 0
-                    || challenge.hidden_from_level >= challenge.max_unlock_level
-                    || challenge.minimum_remaining_hp.is_some_and(|hp| hp <= 0)
-            })
-        {
-            return Err(RuleError::internal("invalid stronghold-regulation progression"));
-        }
-        Ok(rules)
-    }
-
-    fn load(package: &Package) -> RuleResult<Option<Arc<Self>>> {
-        package.cached_projection(|| {
-            package.rule_data("stronghold-regulation")
-                .map(|bytes| Self::decode(bytes).map(Arc::new)).transpose()
-        }).as_ref().clone()
-    }
-}
-
-/// Store a progression watermark, not an extra clear in the native mode counters.
-pub(super) fn record_challenge_bonus(
-    state: &mut PlayerState, package: &Package, activity: &str, level: u8,
-    hidden_victory: bool, hp: i64,
-) -> RuleResult {
-    let rules = RegulationRules::load(package)?;
-    let Some(challenge) = rules.as_deref().and_then(|rules| rules.challenge.as_ref()) else {
-        return Ok(());
-    };
-    let bonus = u8::from(hidden_victory && level >= challenge.hidden_from_level)
-        + u8::from(challenge.minimum_remaining_hp.is_some_and(|min| hp >= min));
-    let next = level.saturating_add(1);
-    if bonus == 0 || next >= challenge.max_unlock_level {
-        return Ok(());
-    }
-    let ceiling = next.saturating_add(bonus).min(challenge.max_unlock_level);
-    let path = regulation_bonus_path(activity);
-    if state.get_i64_or_zero(&path) < i64::from(ceiling) {
-        state.set_value(&path, json!(ceiling))?;
-    }
-    Ok(())
-}
-
 fn mode_wins(modes: &Map<String, Value>, id: &str) -> i64 {
     modes.get(id).and_then(|mode| mode["completeCnt"].as_i64()).unwrap_or(0)
 }
@@ -209,18 +130,12 @@ struct RegulationModeUnlocks<'a> {
 impl<'a> RegulationModeUnlocks<'a> {
     fn from_progress(
         modes: &Map<String, Value>, package: &Package, rows: &'a Map<String, Value>,
-        rules: Option<&RegulationRules>, bonus_unlock_level: Option<u8>,
     ) -> Self {
         let unlocked = |id: &str| modes.get(id).is_some_and(|mode| mode["unlock"] == true);
         let solo: BTreeMap<_, _> = rows.iter().filter_map(|(id, row)| {
             regulation_solo_level(package, id, row).map(|level| (level, id.as_str()))
         }).collect();
-        let max_solo = solo.last_key_value().map(|(level, _)| *level).unwrap_or(0);
-        let mut solo_ceiling = bonus_unlock_level
-            .filter(|level| rules.and_then(|rules| rules.challenge.as_ref())
-                .is_some_and(|challenge| (3..=challenge.max_unlock_level).contains(level)))
-            .unwrap_or(1).min(max_solo);
-
+        let mut solo_ceiling = if solo.is_empty() { 0 } else { 1 };
         for (level, id) in &solo {
             if unlocked(id) {
                 solo_ceiling = solo_ceiling.max(*level);
@@ -253,20 +168,16 @@ impl<'a> RegulationModeUnlocks<'a> {
                         unique_mode(solo.values().copied().filter(|id| rows[*id].field_str("name") == Some(name)))
                             .is_some_and(|source| native_link(source) == Some(id))
                     });
-                    matches_link.then_some((Some(name), wins))
+                    matches_link.then_some((name, wins))
                 }
-                // An operator can supply a rule for a package with missing or unsupported localized text.
-                None => rules.into_iter().flat_map(|rules| &rules.cooperative).find(|gate| gate.difficulty == difficulty)
-                    .map(|gate| (None, gate.previous_wins)),
+                // Missing or unrecognized authored text does not establish a win gate.
+                None => None,
             };
             let wins_qualify = gate.is_some_and(|(name, required)| {
                 let group = row["groupList"].as_array().filter(|group| !group.is_empty());
-                let prev = unique_mode(cooperative.iter().filter_map(|(&prev, &(prev_diff, prev_row))| {
-                    let target = match name {
-                        Some(name) => prev_row.field_str("name") == Some(name),
-                        None => prev_diff.checked_add(1) == Some(difficulty),
-                    };
-                    (target && group.is_some() && prev_row["groupList"].as_array() == group).then_some(prev)
+                let prev = unique_mode(cooperative.iter().filter_map(|(&prev, &(_, prev_row))| {
+                    (prev_row.field_str("name") == Some(name)
+                        && group.is_some() && prev_row["groupList"].as_array() == group).then_some(prev)
                 }));
                 prev.is_some_and(|prev| cooperative[prev].0.checked_add(1) == Some(difficulty)
                     && mode_wins(modes, prev) >= required)
@@ -310,16 +221,10 @@ impl<'a> RegulationModeUnlocks<'a> {
 
 fn refresh_modes(
     modes: &mut Map<String, Value>, package: &Package, rows: &Map<String, Value>,
-    now: i64, period: &str, regulation: bool, bonus_unlock_level: Option<u8>,
-    available: impl Fn(&str, &str) -> bool,
+    now: i64, period: &str, regulation: bool,
 ) -> RuleResult {
     let completed = modes.clone();
-    let regulation = if regulation {
-        let rules = RegulationRules::load(package)?;
-        Some(RegulationModeUnlocks::from_progress(&completed, package, rows, rules.as_deref(), bonus_unlock_level))
-    } else {
-        None
-    };
+    let regulation = regulation.then(|| RegulationModeUnlocks::from_progress(&completed, package, rows));
     for (id, row) in rows {
         let kind = mode_kind(package, row);
         let difficulty = row.field_i64("difficulty").unwrap_or(1);
@@ -347,7 +252,7 @@ fn refresh_modes(
             "OFFSEASON" => kind == "SINGLE" || kind == "LOCAL",
             _ => false,
         };
-        mode.insert("open".into(), json!(open && available(id, kind)));
+        mode.insert("open".into(), json!(open));
     }
     Ok(())
 }
@@ -584,7 +489,6 @@ struct CheckedSeason {
     activity: String,
     version: String,
     partition: PartitionStamp,
-    bonus: Option<i64>,
     checked_at: i64,
     next_start: i64,
 }
@@ -610,23 +514,20 @@ impl AccountSquads {
         let inputs = if data.is_legacy() {
             None
         } else {
-            state.partition_stamp("autochessPerm").map(|stamp| {
-                (stamp, state.get_i64(&regulation_bonus_path(activity)))
-            })
+            state.partition_stamp("autochessPerm")
         };
-        let reusable = self.season.as_ref().zip(inputs.as_ref()).is_some_and(|(last, (stamp, bonus))| {
+        let reusable = self.season.as_ref().zip(inputs.as_ref()).is_some_and(|(last, stamp)| {
             last.package.as_ptr() == Arc::as_ptr(package)
                 && last.data.as_ptr() == Arc::as_ptr(data)
                 && last.activity == activity && last.version == version
                 && (last.checked_at..last.next_start).contains(&now)
                 && last.partition.matches(stamp)
-                && last.bonus == *bonus
         });
         if !refresh_season(state, package, data, activity, version, now, reusable)? {
             return Ok(());
         }
         // 只复用整次刷新未改写的分区，避免把本轮解锁结果当成已经核对过的输入。
-        if let Some((partition, bonus)) = inputs.filter(|(before, _)| {
+        if let Some(partition) = inputs.filter(|before| {
             !reusable && state.partition_stamp("autochessPerm").is_some_and(|after| before.matches(&after))
         }) {
             let modes = data.season(activity, version).and_then(|s| s.get("modeDataDict"));
@@ -640,7 +541,6 @@ impl AccountSquads {
                 activity: activity.to_owned(),
                 version: version.to_owned(),
                 partition,
-                bonus,
                 checked_at: now,
                 next_start,
             }));
@@ -760,15 +660,7 @@ fn refresh_permanent(
         .or_internal("missing AutoChess modes")?;
     let previous = modes.clone();
     let regulation = super::data::is_regulation_version(version_id);
-    let bonus_unlock_level = regulation
-        .then(|| state.get_i64(&regulation_bonus_path(activity_id)))
-        .flatten()
-        .and_then(|level| u8::try_from(level).ok());
-    // 发布缺少某个单人档的规则时，仅隐藏该档入口；账号已获得的资格仍由原生进度保存。
-    refresh_modes(modes, package, rows, now, period, regulation, bonus_unlock_level, |mode, kind| {
-        !regulation || kind != "SINGLE"
-            || simulation::solo_mode_has_rules(package, data, season, activity_id, version_id, mode)
-    })?;
+    refresh_modes(modes, package, rows, now, period, regulation)?;
     for (id, mode) in modes.iter() {
         let was_available = previous.get(id).is_some_and(|m| m["open"] == true && m["unlock"] == true);
         if !was_available && mode["open"] == true && mode["unlock"] == true {

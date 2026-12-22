@@ -176,7 +176,8 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
         for id in keys {
             let rec = some_or!(package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id), continue);
             let mut params = str_list(&rec, "UnlockParam");
-            if original_casimir {
+            let template = rec.str("Template").unwrap_or("");
+            if original_casimir && template != "ActivityCoinCost" {
                 crate::activity::act13d5::original_medal_params(&id, &mut params);
             }
             if original_lone_trail {
@@ -197,7 +198,6 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
             if original_taichi && id == "medal_activity_16d5_02" {
                 params = vec!["act16d5".into(), "300".into()];
             }
-            let template = rec.str("Template").unwrap_or("");
             let stages = match (template, params.get(1)) {
                 ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
                 _ => None,
@@ -248,7 +248,7 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
 }
 
 fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>) {
-    use crate::activity::act25side::{ORIGINAL, ORIGINAL_COIN};
+    use crate::activity::act25side::ORIGINAL;
 
     match id {
         "medal_activity_25side_02" => {
@@ -257,9 +257,6 @@ fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>)
                     *deadline = end;
                 }
             }
-        }
-        "medal_activity_25side_03" => {
-            *params = edition_params::coin_cost(ORIGINAL, ORIGINAL_COIN, 4_000).into();
         }
         "medal_activity_25side_05" => {
             if let Some(ids) = params.first_mut() {
@@ -276,16 +273,12 @@ fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>)
 }
 
 fn gunsmith_original_params(pkg: &Package, id: &str, params: &mut [String]) {
-    use crate::activity::act42side::{ORIGINAL, RERUN, schedule};
+    use crate::activity::act42side::{ORIGINAL, schedule};
     match (id, params) {
         ("medal_activity_42side_02", [_, deadline, ..]) => {
             if let Some(window) = schedule(pkg, ORIGINAL) {
                 *deadline = window.reward_end.to_string();
             }
-        }
-        ("medal_activity_42side_03", [edition, coin, amount, ..]) if edition == RERUN => {
-            [*edition, *coin, *amount] =
-                edition_params::coin_cost(ORIGINAL, "act42side_token_pacifier", 4_000);
         }
         ("medal_activity_42side_05", [missions, ..]) => {
             *missions = missions.replace("42sreActivity_", "42sideActivity_");

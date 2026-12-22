@@ -162,7 +162,7 @@ pub(super) fn v2(
         out.track(8, &[id]);
     }
 
-    let completed = ctx.mode.initial_completed_lines.unwrap_or(&before["quest"]["complete"]);
+    let completed = &before["quest"]["complete"];
     out.quests(data, &by_quest(before), &by_quest(after), completed, &after["quest"]["complete"], &[]);
     let zones = changed(&before["main"]["map"]["zone"], &after["main"]["map"]["zone"], |row| flag(&row["state"]));
     out.each("ZoneUnlock", "zoneId", zones);

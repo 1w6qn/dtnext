@@ -142,26 +142,8 @@ pub(super) fn record_band(outer: &mut Value, band: &str, ending: &str, grade: i6
     *best = json!(best.as_i64().unwrap_or(initial).max(grade));
 }
 
-#[derive(serde::Deserialize)]
-#[serde(transparent)]
-struct LocalHistoryLimits(std::collections::BTreeMap<String, usize>);
-
-fn local_history_limit(package: &Package, theme: &str) -> Option<usize> {
-    let limits = package.cached_projection(|| {
-        let bytes = package.rule_data("rlv2-local-history")?;
-        match dtnext_json::from_slice::<LocalHistoryLimits>(bytes) {
-            Ok(limits) => Some(limits),
-            Err(error) => {
-                tracing::warn!(%error, "invalid local roguelike history retention");
-                None
-            }
-        }
-    });
-    limits.as_ref().as_ref()?.0.get(theme).copied()
-}
-
 pub(super) fn record_history(
-    package: &Package, outer: &mut Value, detail: &Record<'_>, theme: &str,
+    outer: &mut Value, detail: &Record<'_>, theme: &str,
     brief: &Value, success: bool, now: i64,
 ) {
     let Some(constants) = detail.table("DetailConst") else { return };
@@ -169,8 +151,6 @@ pub(super) fn record_history(
     let start = constants.i64("HistoricalRecordsStartTime");
     let limit = match (count, start) {
         (Some(n), Some(ts)) if ts > 0 && now >= ts => usize::try_from(n).ok(),
-        // 黑流树海的 -1 标记下，只使用管理员显式配置的本地保留策略。
-        (None, Some(-1)) if theme == "rogue_6" => local_history_limit(package, theme),
         _ => None,
     };
     let Some(limit) = limit.filter(|&n| n > 0) else { return };

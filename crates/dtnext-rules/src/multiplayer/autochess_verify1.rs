@@ -4,7 +4,7 @@ pub(crate) mod progression;
 mod run;
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::Deserialize;
@@ -21,9 +21,6 @@ const TRAINING: &str = "mode_training";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Catalog {
-    start_time: i64,
-    end_time: i64,
-    reward_end_time: i64,
     activity: Activity,
     missions: Vec<progression::Mission>,
 }
@@ -84,43 +81,58 @@ struct ShopLevel {
     base_shield_value: i64,
 }
 
+/// Historical activity types have changed field names between client schemas.
+/// Only accept an exact ID and the required shape from the selected package;
+/// current activities with similar names and standalone extracts are not inputs.
+pub(super) fn native_activity(package: &Package, id: &str, required: &str) -> Option<Value> {
+    let details = package.root_record(ACTIVITY_TABLE, dtnext_rules_core::tables::ACTIVITY_CLASS)?
+        .table("Activity")?;
+    let class = package.class(details.class_name())?;
+    let mut matches = class.fields.iter().filter_map(|field| {
+        let row = details.dict_record(&field.name, id)?;
+        row.has(required).then_some(row)
+    });
+    let row = matches.next()?;
+    if matches.next().is_some() { return None; }
+    row.json()
+}
+
 impl Catalog {
-    pub(crate) fn get() -> RuleResult<&'static Self> {
-        static CATALOG: OnceLock<Result<Catalog, String>> = OnceLock::new();
-        CATALOG
-            .get_or_init(|| {
-                dtnext_json::from_str(include_str!(
-                    "../../../../data/autochess-verify1/act1vautochess.json"
-                ))
-                .map_err(|error| error.to_string())
-            })
-            .as_ref()
-            .map_err(|error| RuleError::internal(format!("卫戍协议内容无效 {error}")))
-    }
-
-    fn window(&self, package: &Package) -> Option<(i64, i64, i64)> {
-        if let Some(row) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID) {
-            if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)
-                != Some(FAMILY)
-            {
-                return None;
+    fn get(package: &Package) -> RuleResult<Arc<Self>> {
+        let entry = package.cached_projection(|| -> RuleResult<Arc<Self>> {
+            let row = native_activity(package, ID, "CharShopChessDatas")
+                .or_bad_request("当前原包没有首期卫戍协议活动表，请选择该期原包")?;
+            let activity = serde_json::from_value::<Activity>(row)
+                .map_err(|err| RuleError::bad_request(format!("当前原包的首期卫戍协议不完整：{err}")))?;
+            let (group, rows) = dtnext_rules_core::mission::activity_missions(package, ID)
+                .or_bad_request("当前原包缺少首期卫戍协议任务组")?;
+            let missions = rows.into_iter().map(|row| serde_json::from_value::<progression::Mission>(
+                json!({"id":row.id,"template":row.template,"param":row.param,"rewards":row.rewards})
+            )).collect::<Result<Vec<_>, _>>()
+                .map_err(|err| RuleError::bad_request(format!("当前原包卫戍任务定义无效：{err}")))?;
+            if missions.is_empty() || missions.len() != group.mission_ids.len() {
+                return Err(RuleError::bad_request("当前原包卫戍任务组不完整"));
             }
-            let start = row.i64("StartTime")?;
-            let end = row.i64("EndTime")?;
-            let reward_end = row.i64("RewardEndTime")?;
-            return (start <= end && end <= reward_end).then_some((start, end, reward_end));
+            Ok(Arc::new(Self { activity, missions }))
+        });
+        entry.as_ref().clone()
+    }
+
+    fn window(package: &Package) -> Option<(i64, i64, i64)> {
+        let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
+        if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?) != Some(FAMILY) {
+            return None;
         }
-        Some((self.start_time, self.end_time, self.reward_end_time))
+        let (start, end, reward_end) = (row.i64("StartTime")?, row.i64("EndTime")?, row.i64("RewardEndTime")?);
+        (start <= end && end <= reward_end).then_some((start, end, reward_end))
     }
 
-    pub(crate) fn playing(&self, package: &Package, now: i64) -> bool {
-        self.window(package)
-            .is_some_and(|(start, end, _)| (start..=end).contains(&now))
+    fn playing(&self, package: &Package, now: i64) -> bool {
+        Self::window(package).is_some_and(|(start, end, _)| (start..=end).contains(&now))
     }
 
-    pub(crate) fn rewarding(&self, package: &Package, now: i64) -> bool {
-        self.window(package)
-            .is_some_and(|(start, _, end)| (start..=end).contains(&now))
+    fn rewarding(&self, package: &Package, now: i64) -> bool {
+        Self::window(package).is_some_and(|(start, _, end)| (start..=end).contains(&now))
     }
 
     fn shop_level(&self, mode: &str, level: i64) -> Option<&ShopLevel> {
@@ -133,14 +145,13 @@ impl Catalog {
 }
 
 pub fn reward_open(package: &Package, now: i64) -> bool {
-    Catalog::get().is_ok_and(|catalog| catalog.rewarding(package, now))
+    Catalog::window(package).is_some_and(|(start, _, end)| (start..=end).contains(&now))
+        && Catalog::get(package).is_ok()
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let catalog = Catalog::get()?;
-    if !catalog.rewarding(package, now) {
-        return Ok(());
-    }
+    if !reward_open(package, now) { return Ok(()); }
+    let catalog = &*Catalog::get(package)?;
     progression::refresh(state, catalog, now)
 }
 
@@ -151,7 +162,7 @@ pub fn assist_candidate(
     now: i64,
     args: &Value,
 ) -> RuleResult<Value> {
-    let catalog = Catalog::get()?;
+    let catalog = &*Catalog::get(package)?;
     RuleError::reject_if(args["actId"] != ID || !catalog.playing(package, now), "卫戍协议未开放")?;
     pool::assist_candidate(state, package, catalog, uid, args)
 }
@@ -165,7 +176,7 @@ pub fn execute(
     seed: i32,
     battle_id: &str,
 ) -> RuleResult<Value> {
-    let catalog = Catalog::get()?;
+    let catalog = &*Catalog::get(package)?;
     RuleError::reject_if(args["actId"] != ID || !catalog.rewarding(package, now), "卫戍协议未开放")?;
     RuleError::reject_if(!super::autochess::season::has_entry_clear(state), "卫戍协议需要通关主线 1-10")?;
     if !catalog.playing(package, now) && !matches!(action, "settleGame" | "syncChessPool") {

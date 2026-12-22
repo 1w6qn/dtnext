@@ -1,10 +1,10 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
-use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use super::content::{ORIGINAL, TYPE, charm, constants, random_stage_charms};
+use dtnext_rules_core::stage::StandardBattleStage;
+use super::content::{ORIGINAL, TYPE, constants};
 use super::{
-    EXT, active_id, archive_open, archived, grant_tutorial_charm, initialize, random_seed,
+    EXT, active_id, archive_open, archived, grant_tutorial_charm, initialize,
     read_list, stage_cleared, validate_squad,
 };
 
@@ -137,85 +137,16 @@ pub(crate) fn on_battle(
     super::mission::record_battle(state, package, battle)
 }
 
-// CN Penguin Stats 的分关样本频率，万分比：低、中、镀膜装置、翡翠庭院。
-const ORIGINAL_RATES: [[u64; 4]; 9] = [
-    [2527, 666, 0, 177],
-    [2449, 751, 0, 144],
-    [2625, 561, 95, 108],
-    [3533, 659, 0, 120],
-    [3600, 800, 0, 105],
-    [3663, 869, 134, 94],
-    [5125, 1314, 0, 294],
-    [4943, 1499, 0, 203],
-    [5168, 1087, 187, 187],
-];
-const RERUN_RATES: [[u64; 4]; 9] = [
-    [3478, 652, 0, 217],
-    [1143, 2000, 0, 286],
-    [3890, 720, 202, 29],
-    [3462, 1731, 0, 385],
-    [4390, 1463, 0, 488],
-    [5070, 1154, 245, 35],
-    [7873, 1691, 0, 218],
-    [7780, 1948, 0, 174],
-    [8194, 1438, 258, 65],
-];
-
 pub(crate) fn adjust_drops(
-    DropRound { package, stage, battle_id, rank: victory, .. }: DropRound<'_>,
+    DropRound { stage, .. }: DropRound<'_>,
     Drops { first, normal, .. }: &mut Drops,
     activity_id: Option<&str>,
 ) {
-    if !super::is_stage(&stage.stage_id) {
-        return;
-    }
-    let Some(id) = activity_id else {
+    if super::is_stage(&stage.stage_id) && activity_id.is_none() {
         first.retain(|reward| reward.item_type != "CHARM");
         normal.retain(|reward| reward.item_type != "CHARM");
-        return;
-    };
-    if victory != COMPLETE_STATE {
-        normal.retain(|reward| reward.item_type != "CHARM");
-        return;
     }
-    let Some(index) = stage
-        .stage_id
-        .strip_prefix("act12side_")
-        .and_then(|suffix| suffix.parse::<usize>().ok())
-        .filter(|index| (1..=9).contains(index))
-    else {
-        return;
-    };
-    let rates = if id == ORIGINAL {
-        ORIGINAL_RATES
-    } else {
-        RERUN_RATES
-    };
-    let mut seed = random_seed(battle_id, &stage.stage_id, 0);
-    let mut roll = crate::random::next_u64(&mut seed) % 10_000;
-    let tier = rates[index - 1].into_iter().position(|rate| {
-        if roll < rate {
-            true
-        } else {
-            roll -= rate;
-            false
-        }
-    });
-    let tier = some_or!(tier, return);
-    let choices: Vec<_> = random_stage_charms(package, id, &stage.stage_id)
-        .into_iter()
-        .filter(|item| match tier {
-            0 | 1 => {
-                charm(package, item).and_then(|row| row.i64("Rarity")) == Some(tier as i64 + 1)
-            }
-            2 => *item == "trap_oxygen_3",
-            _ => *item == "charm_coin_4",
-        })
-        .collect();
-    if !choices.is_empty() {
-        let index = (crate::random::next_u64(&mut seed) % choices.len() as u64) as usize;
-        normal.push(RewardBundle::new(choices[index], 1, "CHARM"));
-    }
+    // 原包仅列可掉落的收藏品，没有各关随机分布。不抽取样本频率替身。
 }
 
 pub(crate) fn record_replay_charms(

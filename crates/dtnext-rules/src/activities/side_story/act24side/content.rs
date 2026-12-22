@@ -20,7 +20,7 @@ pub(super) struct Activity<'a> {
     pub meals: BTreeMap<&'a str, Meal>,
     pub melding_prices: BTreeMap<&'a str, i64>,
     pub boxes: BTreeMap<&'a str, Box<'a>>,
-    pub stage_drops: BTreeMap<&'a str, Vec<Drop<'a>>>,
+    pub stage_drops: BTreeMap<&'a str, Record<'a>>,
     pub hunt_entries: BTreeMap<&'a str, &'a str>,
     pub hunt_reward: Option<RewardBundle>,
     pub stage_unlock_items: BTreeMap<&'a str, &'a str>,
@@ -50,19 +50,6 @@ pub(super) struct Good<'a> {
     pub total_count: i64,
     pub limited: bool,
     pub weight: i64,
-}
-
-pub(super) struct Drop<'a> {
-    pub id: &'a str,
-    pub item_type: &'a str,
-    pub kind: DropKind,
-    pub occurrence: &'a str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DropKind {
-    Normal,
-    Complete,
 }
 
 pub(super) fn window(package: &Package, id: &str) -> Option<Window> {
@@ -151,10 +138,7 @@ fn read_activity<'a>(
         positive(entry.table("Value")?, "MeldingPrice")
     })?;
     let boxes = read_boxes(package, row)?;
-    let stage_drops = dictionary(row, "MeldingDropDict", |entry| {
-        let drops = entry.table("Value")?.list("DisplayDetailRewards")?;
-        rows(drops).map(|drop| read_drop(package, drop?)).collect()
-    })?;
+    let stage_drops = dictionary(row, "MeldingDropDict", |entry| entry.table("Value"))?;
     let meal_day_limit = constants.i64_or_zero("MealDayTimesLimit");
     if tools.is_empty()
         || (meal_day_limit > 0 && meals.is_empty())
@@ -274,23 +258,6 @@ fn read_good<'a>(package: &'a Package, box_id: &str, row: Record<'a>) -> Option<
         total_count,
         limited,
         weight: row.i64_or_zero("Weight"),
-    })
-}
-
-fn read_drop<'a>(package: &'a Package, row: Record<'a>) -> Option<Drop<'a>> {
-    let kind = match package.enum_name("enum__Torappu_StageDropType", row.i64("DropType")?)? {
-        "NORMAL" => DropKind::Normal,
-        "COMPLETE" => DropKind::Complete,
-        _ => return None,
-    };
-    Some(Drop {
-        id: row.nonempty_str("Id")?,
-        item_type: package.enum_name(ITEM_TYPE, row.i64("Type")?)?,
-        kind,
-        occurrence: package.enum_name(
-            "enum__Torappu_OccPer",
-            row.i64_or_zero("OccPercent"),
-        )?,
     })
 }
 

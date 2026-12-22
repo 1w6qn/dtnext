@@ -16,48 +16,6 @@ pub const PENDING_BATTLE: &str = "pending";
 /// 客户端 completeState 的成功值（CS State.PASSED）。
 const COMPLETE_STATE_PASSED: i64 = 3;
 
-const PUBLIC_OPENING_RULE: &str = "recal-rune-public-opening";
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PublicOpeningFloor {
-    content_hashes: Vec<String>,
-    season_id: String,
-    resource_start_ts: i64,
-    public_open_ts: i64,
-    sources: Vec<String>,
-}
-
-impl PublicOpeningFloor {
-    fn applies_to(&self, package: &Package) -> bool {
-        !self.season_id.is_empty()
-            && self.resource_start_ts > 0
-            && self.public_open_ts >= self.resource_start_ts
-            && self.sources.iter().any(|source| !source.trim().is_empty())
-            && self.content_hashes.iter().any(|hash| hash == &package.content_hash)
-    }
-
-    fn load(package: &Package) -> Result<Option<Self>, String> {
-        let Some(bytes) = package.rule_data(PUBLIC_OPENING_RULE) else { return Ok(None) };
-        let policy = dtnext_json::from_slice::<Self>(bytes).map_err(|error| error.to_string())?;
-        if !policy.content_hashes.iter().any(|hash| hash == &package.content_hash) {
-            return Ok(None);
-        }
-        if !policy.applies_to(package) {
-            return Err("全息作战公开开放配置字段无效".into());
-        }
-        Ok(Some(policy))
-    }
-
-    fn effective_start(&self, season_id: &str, resource_start_ts: i64) -> Option<i64> {
-        if self.season_id != season_id {
-            Some(resource_start_ts)
-        } else {
-            (self.resource_start_ts == resource_start_ts).then_some(self.public_open_ts)
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct RecalStage {
     pub stage_id: String,
@@ -187,19 +145,8 @@ impl RecalRuneTables {
                 .map(str::to_owned)
                 .collect();
         }
-        let opening = package.cached_projection(|| PublicOpeningFloor::load(package));
-        let opening = match opening.as_ref() {
-            Ok(policy) => policy.as_ref(),
-            Err(error) => {
-                tracing::warn!(%error, "全息作战公开开放配置无效，未发布批次");
-                return tables;
-            }
-        };
         for (season_id, season) in definitions(shared, "Seasons", "SeasonId") {
-            let Some(resource_start_ts) = season.i64("StartTs").filter(|ts| *ts > 0) else { continue };
-            let Some(start_ts) = opening.map_or(Some(resource_start_ts), |policy| {
-                policy.effective_start(&season_id, resource_start_ts)
-            }) else { continue };
+            let Some(start_ts) = season.i64("StartTs").filter(|ts| *ts > 0) else { continue };
             let mut stages = BTreeMap::new();
             for (stage_id, stage) in definitions(season, "Stages", "StageId") {
                 let mut runes = BTreeMap::new();

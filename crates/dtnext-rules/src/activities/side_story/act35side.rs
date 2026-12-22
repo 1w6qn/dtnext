@@ -170,8 +170,13 @@ pub fn apply(
                 Err(RuleError::bad_request("请先结算正在进行的课程"))
             };
         }
-        challenge(&activity, challenge_id)?;
-        round_experience(package, 0, 0)?;
+        let challenge = challenge(&activity, challenge_id)?;
+        // A replay of a fully completed course cannot improve the record. For
+        // new progress the package provides course-clear points and shop coins
+        // but no milestone experience for each newly passed round.
+        if record(state, activity_id, challenge_id) < challenge.round_ids.len() as i64 {
+            return Err(missing_round_experience(activity_id));
+        }
         let mut run = RunState::new(uid, activity_id, challenge_id, now);
         let course = Course::start(&activity, challenge_id, &mut run.rng)?;
         state.set_value(&path, serde_json::to_value(&course)?)?;
@@ -384,11 +389,10 @@ fn settle(
     } else {
         0
     };
-    let point_round: i64 = if new_round > old_round {
-        round_experience(package, old_round, new_round)?
-    } else {
-        0
-    };
+    if new_round > old_round {
+        return Err(missing_round_experience(activity_id));
+    }
+    let point_round = 0;
     let path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"];
     let point_before = state.get_i64_or_zero(&path);
     let point_after = point_before
@@ -424,63 +428,8 @@ fn settle(
     })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RoundExperience {
-    bands: Vec<ExperienceBand>,
-    later_round_points: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ExperienceBand {
-    through_round: i64,
-    points: i64,
-}
-
-fn decode_round_experience(bytes: &[u8]) -> RuleResult<RoundExperience> {
-    let data: RoundExperience = dtnext_json::from_slice(bytes)
-        .map_err(|err| RuleError::internal(format!("invalid carving-round-experience: {err}")))?;
-    let points_valid = |points: i64| points >= 0 && i32::try_from(points).is_ok();
-    let mut previous = 0;
-    if data.bands.is_empty()
-        || !points_valid(data.later_round_points)
-        || data.bands.iter().any(|band| {
-            let valid = band.through_round > previous && points_valid(band.points);
-            previous = band.through_round;
-            !valid
-        })
-    {
-        return Err(RuleError::internal("invalid carving-round-experience bands"));
-    }
-    Ok(data)
-}
-
-fn round_experience(package: &Package, old: i64, new: i64) -> RuleResult<i64> {
-    let rules = package.cached_projection(|| {
-        let bytes = package.rule_data("carving-round-experience")
-            .or_bad_request("当前内容包缺少宝石铭刻轮次经验配置")?;
-        decode_round_experience(bytes)
-    });
-    let rules = rules.as_ref().as_ref().map_err(Clone::clone)?;
-    let mut cursor = old;
-    let mut total = 0i64;
-    let overflow = || RuleError::internal("宝石铭刻轮次经验超过客户端字段范围");
-    for band in &rules.bands {
-        let through = band.through_round.min(new);
-        if through > cursor {
-            total = (through - cursor)
-                .checked_mul(band.points)
-                .and_then(|points| total.checked_add(points))
-                .ok_or_else(overflow)?;
-            cursor = through;
-        }
-    }
-    (new - cursor)
-        .checked_mul(rules.later_round_points)
-        .and_then(|points| total.checked_add(points))
-        .filter(|&points| i32::try_from(points).is_ok())
-        .ok_or_else(overflow)
+fn missing_round_experience(activity: &str) -> RuleError {
+    RuleError::bad_request(format!("原包未提供宝石铭刻的逐轮里程碑经验：{activity}；PassRoundCoin 是课程内货币"))
 }
 
 pub(crate) fn cleared_courses(

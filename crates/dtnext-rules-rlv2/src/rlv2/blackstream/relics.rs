@@ -2,9 +2,7 @@ use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
 use super::reward_pools;
 use super::super::*;
-use crate::rlv2::pools::PoolKind;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 pub(in crate::rlv2) mod triggers;
 pub(in crate::rlv2) mod surprise;
@@ -93,113 +91,6 @@ pub(in crate::rlv2) fn random_pool(
     pool.sort_unstable();
     pool.dedup();
     pool
-}
-
-type ObservedPools = BTreeMap<&'static str, Vec<(&'static str, usize)>>;
-static POOLS: OnceLock<ObservedPools> = OnceLock::new();
-
-fn candidates(
-    state: &mut PlayerState,
-    detail: &Record<'_>,
-    current: &Value,
-    code: &str,
-) -> Vec<(String, usize)> {
-    let available = random_pool(state, detail, current);
-    let definitions = POOLS.get_or_init(|| {
-        // The static lookup borrows its unescaped keys and IDs from the embedded JSON.
-        serde_json::from_str(include_str!("relics/pools.json"))
-            .expect("embedded RL06 collectible pool data")
-    });
-    let rows = some_or!(definitions.get(code), return available.into_iter().map(|id| (id, 1)).collect());
-    if reward_pools::uses_rarity(state) {
-        let weights = reward_pools::relic(code).unwrap_or(&[1; 3]);
-        let ids: BTreeSet<_> = rows.iter().filter_map(|(suffix, _)| {
-            let id = format!("rogue_6_{suffix}");
-            let id = base_id(&id);
-            available.binary_search_by(|candidate| candidate.as_str().cmp(id))
-                .ok().map(|index| available[index].as_str())
-        }).collect();
-        return ids.into_iter().map(|id| {
-            let weight = reward_pools::rarity_weight(weights, rarity(detail, id));
-            (id.to_owned(), weight)
-        }).collect();
-    }
-    rows.iter()
-        .filter_map(|(suffix, weight)| {
-            let id = format!("rogue_6_{suffix}");
-            available
-                .binary_search(&id)
-                .is_ok()
-                .then_some((id, *weight))
-        })
-        .collect()
-}
-
-pub(in crate::rlv2) fn pool_indices(
-    state: &mut PlayerState,
-    rng: &mut SeededRng,
-    ids: &[String],
-    detail: &Record<'_>,
-    code: &str,
-    count: usize,
-    config: Option<&RunPoolConfig>,
-) -> Vec<usize> {
-    let fallback = || [1; 3];
-    if !reward_pools::uses_rarity(state)
-        || reward_pools::relic(code).is_none()
-        || config.is_some_and(|cfg| ids.iter().any(|id| cfg.weight(PoolKind::ItemRelic, id).is_some()))
-    {
-        return pool_pick_indices(rng, ids, count, config, PoolKind::ItemRelic);
-    }
-    let weights = reward_pools::relic(code).copied().unwrap_or_else(fallback);
-    let weights = ids.iter()
-        .map(|id| reward_pools::rarity_weight(&weights, rarity(detail, id)))
-        .collect();
-    let mut picks = reward_pools::picks(rng, weights, count);
-    picks.sort_unstable();
-    picks
-}
-
-pub(in crate::rlv2) fn draw(
-    state: &mut PlayerState,
-    detail: &Record<'_>,
-    current: &Value,
-    code: &str,
-    now: i64,
-    salt: &str,
-    count: usize,
-) -> Vec<String> {
-    let mut choices = candidates(state, detail, current, code);
-    let mut rng = SeededRng::new(seed(now, THEME, salt));
-    let mut selected = Vec::new();
-    for _ in 0..count.min(16) {
-        let total = choices.iter().map(|(_, weight)| weight).sum();
-        let mut roll = rng_below(&mut rng, total);
-        let Some(index) = choices.iter().position(|(_, weight)| {
-            if roll < *weight {
-                true
-            } else {
-                roll -= *weight;
-                false
-            }
-        }) else {
-            break;
-        };
-        selected.push(choices.remove(index).0);
-    }
-    selected
-}
-
-pub(in crate::rlv2) fn pool(
-    state: &mut PlayerState,
-    detail: &Record<'_>,
-    current: &Value,
-    code: &str,
-) -> Vec<String> {
-    candidates(state, detail, current, code)
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect()
 }
 
 pub(in crate::rlv2) fn exhausted_pool_relic(detail: &Record<'_>, current: &Value) -> Option<String> {
@@ -454,28 +345,14 @@ pub(in crate::rlv2) fn grant_effect(
     id: &str,
     count: i64,
     now: i64,
-    salt: &str,
+    _salt: &str,
 ) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
     if count <= 0 {
         return Ok(pushes);
     }
-    if id.starts_with("pool_") {
-        for n in 0..count.min(20) {
-            let draw = format!("{salt}|{n}");
-            let reward = match id {
-                "pool_treasure" | "pool_small_gift" | "drop_extra_pool" | "pool_boss" => {
-                    self::draw(state, detail, current, id, now, &draw, 1)
-                        .pop()
-                        .or_else(|| exhausted_pool_relic(detail, current))
-                }
-                _ => scrap::draw_scrap_pool(state, pkg, id, now, &draw),
-            };
-            if let Some(reward) = reward {
-                pushes.extend(RunRewards::new(pkg, THEME, detail, now)
-                    .give(state, player, current, &reward, 1)?);
-            }
-        }
+    if id.starts_with("pool_") || id == "drop_extra_pool" {
+        return Err(reward_pools::missing(id));
     } else {
         let repeat_ticket = roguelike_item_type(pkg, detail, id)
             .is_some_and(|kind| matches!(kind.as_str(), "RECRUIT_TICKET" | "UPGRADE_TICKET"));

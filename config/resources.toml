@@ -7,7 +7,6 @@ cache = "../data/resource-cache"
 schemas = "../data/schemas"          # 使用和目标客户端匹配的 FlatBuffers schema
 excel = true                        # false 时只处理配置 JSON 或指定的本地内容包
 # package = "../data/pkg/<content_hash>"  # 仅在 excel=false 时用作已有内容包
-# rule_data_dir = "../data/rule-data/editions/<resVersion>" # 显式同版补充；manifest.json 绑定 formatVersion、contentHash、clientVersion、resVersion 及 files 的原文件 SHA-256
 # prepare --from-release <ID> [--source-root <库>] 只离线组装；专用配置不再设置 directory、json 或 official_session。
 
 # 国服 Windows 版本来源
@@ -17,35 +16,8 @@ client_version = "2.8.01"           # 版本漂移先停，确认协议/schema �
 timeout_sec = 120
 retries = 2                         # 0..5；仅公开下载重试
 
-# 辅助 JSON 按整份文件覆盖：目录 < 专用官服会话 < 显式 JSON。
-# 准备候选模式不消费官服会话。需要完整寻访详情时，显式指定对应 JSON。
-# official_session = "../run/official-resource-session.json"
-
-[[directory]]
-prefix = "shop"
-source = "../data/shop"
-
-[[directory]]
-prefix = "gacha"
-source = "../data/gacha"
-optional = true
-
-[[directory]]
-prefix = "depot"
-source = "../data/depot"
-
-[[directory]]
-prefix = "crisis"
-source = "../data/crisis"
-
-[[directory]]
-prefix = "crisisV2"
-source = "../data/crisisV2"
-
-# [[json]]
-# key = "shop/HighGoodList.json"
-# source = "../run/resource-snapshots/HighGoodList.json"  # 或受信任的 HTTP(S) 地址
-# sha256 = "<64 位 SHA-256>"
+# 默认只打包原始资源。独立目录/服务器快照不是原包玩法来源。
+# 对现有归档执行 prepare --from-release 时保留原有辅助原件；旧规则旁路不再复制。
 
 # 仅自动切换 current.json 需要。公钥由维护者经独立受信渠道预置，
 # 不能从候选本身取公钥。未配置时仍可在本机 prepare 和检查候选。

@@ -219,6 +219,11 @@ pub(super) fn start_battle_at_node(
             )?
         }
     };
+    if theme == "rogue_6" && super::blackstream_story::stage_ending(&stage_id, zone, &current).is_none() {
+        // A regular nonterminal victory needs EXP and ingots. Reject before
+        // advancing the cursor or consuming a route key, not after the fight.
+        super::blackstream_battle::base_award(&stage_id)?;
+    }
     // 邻接校验与锁路扣费（1703：key 边扣 vision，不扣 consumable）。
     let from = &player["cursor"]["position"];
     let entry_x = nodes.values().filter_map(node_pos_x).fold(x, i64::min);
@@ -900,22 +905,6 @@ fn battle_finish_inner(
         && !hunt
         && super::blackstream_story::is_island(state, &zone.to_string(), &node_index);
     let duel = theme == "rogue_6" && stage.starts_with("ro6_duel_");
-    let rl06_base = if theme == "rogue_6" {
-        let region = if (1000..=1005).contains(&zone) {
-            zone
-        } else {
-            crate::ext::ext_get_i64(state, &["rlv2", "run", "gridPortal", "returnZone"])
-                .unwrap_or(1000)
-        };
-        super::blackstream_bands::battle_base_rewards(
-            stage,
-            region - 999 + i64::from(island),
-            node_type,
-            hunt,
-        )
-    } else {
-        None
-        };
     let candle_trial = theme == "rogue_5" && super::jiyuan_mechanics::trial(stage);
     let sky_battle = theme == "rogue_5" && stage.starts_with("ro5_sv_");
     let sarkaz_duel = theme == super::sarkaz_mechanics::THEME && node_type == 262_144;
@@ -1179,7 +1168,7 @@ fn battle_finish_inner(
         if matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
             && map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
         {
-            super::blackstream_battle::settle_shop_loot(&mut player, outcome);
+            super::blackstream_battle::settle_shop_loot(&mut player, outcome)?;
             super::blackstream_battle::close_shop(
                 state, &current, &zone.to_string(), &node_index, victory,
             )?;
@@ -1387,6 +1376,8 @@ fn battle_finish_inner(
         discard_shop_loot(&mut player, node_type);
     }
     let event = if has_reward {
+        let rl06_base = (theme == "rogue_6" && victory)
+            .then(|| super::blackstream_battle::base_award(stage)).transpose()?;
         let Some(detail) = pkg.rogue_detail(&theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
@@ -1660,7 +1651,7 @@ fn battle_finish_inner(
                         (_, false, 1002, 4) => Some("node_battle_boss_scrap"),
                         _ => None,
                     }.filter(|_| !stage.contains("_dlc"));
-                    let mut rewards = scrap::battle_rewards(state, pkg, &detail, now, &snapshot, scrap_source);
+                    let mut rewards = scrap::battle_rewards(scrap_source)?;
                     let battle_id = snapshot["battleId"].str_or_empty();
                     super::blackstream_bands::ordinary_battle_rewards(
                         &detail, stage, gold, now, battle_id, &mut rewards,
@@ -1672,13 +1663,9 @@ fn battle_finish_inner(
                         {
                             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
                         }
-                        super::blackstream_relics::triggers::battle_drops(state, pkg, &detail, &current,
-                            &snapshot, stage, node_type, zone, now, &mut rewards);
-                        if let Some(reward) = super::blackstream_bands::geology_battle_reward(
-                            state, pkg, &current, now, battle_id, rewards.len(),
-                        ) {
-                            rewards.push(reward);
-                        }
+                        super::blackstream_relics::triggers::battle_drops(pkg, &detail, &current,
+                            &snapshot, stage, node_type, zone, now, &mut rewards)?;
+                        super::blackstream_bands::require_geology_reward(state, pkg, &current)?;
                     }
                     if !hunt {
                         super::blackstream_story::extra_battle_reward(state, &detail, stage, island, now, battle_id, &mut rewards);

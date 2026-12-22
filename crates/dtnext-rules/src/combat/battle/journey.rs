@@ -167,21 +167,30 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
             view["issue"] = json!("活动入场券不足，请先查看活动补给。");
         }
     }
-    let Ok(policy) = super::policy::at_start(package, now) else {
-        view["issue"] = json!("当前版本的理智规则不完整，暂不能估算。");
-        return view;
-    };
     let Ok(progress) = state.dungeon_stage_entry_with_defaults(&stage.stage_id) else {
         view["issue"] = json!("关卡进度数据无效，暂不能估算理智消耗。");
         return view;
     };
-    let fee = super::battle_fee(&progress,package,now,&stage,&policy,false,false,super::ApMode::Standard);
+    let fee = super::battle_fee(&progress,package,now,&stage,false,super::ApMode::Standard);
+    if super::policy::require_event_drops(package, &stage, now, rank != super::COMPLETE_STATE).is_err()
+        && view["issue"].is_null()
+    {
+        view["issue"] = json!("当前原包未提供本活动关卡的完整结算数量，不可开启消耗理智的作战。");
+    }
+    if (!stage.drop_entries.is_empty() || stage.first_rewards.iter().any(|reward| reward.count == 0))
+        && view["issue"].is_null()
+    {
+        view["issue"] = json!("原包仅展示部分掉落项目，缺少结算数量或概率的项目不会发放。");
+    }
     let charged = fee.ap_charged.max(0);
     view["cost"] = json!(charged);
-    view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));
-    let ticket = if policy.free_practice {0} else {stage.practice_ticket_cost.max(0)};
+    if charged == 0 || (super::policy::require_refund(package).is_ok() && fee.ap_fail_return == charged) {
+        view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));
+    }
+    let ticket = stage.practice_ticket_cost;
     let held = state.get_i64_or_zero(&["status","practiceTicket"]);
     view["practice"] = json!(if !flag("CanPractice") { "此关不支持演习".to_owned() }
+        else if super::policy::require_practice_cost(package, &stage).is_err() { "当前原包无法确认是否免券，暂不开启演习".to_owned() }
         else if held < ticket { format!("还差 {} 张演习券",ticket - held) }
         else { format!("演习券 {ticket} 张，不消耗理智") });
     let replay = !super::load_battle_replay(state,id).is_empty();

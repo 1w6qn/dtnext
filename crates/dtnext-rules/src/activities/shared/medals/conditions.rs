@@ -154,7 +154,6 @@ impl Editions<'_> {
                 let progress = crate::act13side::prestige_count(state, pkg, id, param.get(2)?)?;
                 Some(Derived::Progress { progress, target })
             }
-            "ActivityCoinCost" => consumption::evaluate(self, baselines, state, param),
             "ActivityHoldTaichi" if activity::act9d0::rewarding(pkg, param.first()?, now) => {
                 counter_progress(baselines, state, template, param, param_num(param, 1, 0))
             }

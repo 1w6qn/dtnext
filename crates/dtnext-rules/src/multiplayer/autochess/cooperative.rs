@@ -1048,15 +1048,16 @@ impl Room {
     }
 
     fn start_briefing(&mut self, package: &Package, data: &AutoChessData, time: RunTime) -> RuleResult {
-        self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         let run = self.template();
-        if run.is_regulation() {
-            self.combat_limits = run.rounds.iter().map(|(&round, row)| {
-                let seconds = combat_limit(package, &run.version_id, false, round, !row.boss_id.is_empty())?
-                    .or_internal("缺少联合模拟回合作战时限")?;
-                Ok::<_, RuleError>((round, seconds))
-            }).collect::<Result<_, _>>()?;
-        }
+        // This room previously borrowed the separately authored solo deadlines.
+        // Existing in-flight rooms keep their persisted deadlines; a new match cannot invent them.
+        RuleError::reject_if(
+            run.is_regulation() && run.rounds.keys().any(|round| {
+                !self.combat_limits.get(round).is_some_and(|seconds| *seconds > 0)
+            }),
+            "当前原始资源包未提供卫戍协议联合作战的回合限时，无法开始匹配战斗",
+        )?;
+        self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         self.phase = RoomPhase::Briefing;
         self.deadline = time.phase.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
         for seat in &mut self.seats {

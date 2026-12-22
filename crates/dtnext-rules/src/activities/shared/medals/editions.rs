@@ -39,6 +39,9 @@ impl<'a> Editions<'a> {
     ) -> Option<Selection> {
         use MedalActivity::*;
         let (pkg, now) = (self.pkg, self.now);
+        if def.template == "ActivityCoinCost" {
+            return consumption.get(def)?.evaluate(pkg, state, baselines, now).map(Selection::Computed);
+        }
         // 未开放时跳过整枚勋章，首开没有覆盖参数时仍按表内模板回算。
         let params = match def.activity {
             Casimir if !self.casimir_open => return None,
@@ -62,13 +65,6 @@ impl<'a> Editions<'a> {
             _ => None,
         };
         let param = params.as_deref().unwrap_or(&def.params);
-        let policy = if def.template == "ActivityCoinCost" { consumption.get(def) } else { None };
-        if let Some(policy) = policy {
-            let baseline = baselines.get(policy.baseline_key()).copied().unwrap_or(0);
-            return policy.evaluate(pkg, state, baseline, now, |state| {
-                consumption::evaluate(self, baselines, state, param)
-            }).map(Selection::Computed);
-        }
         if def.activity == Dossoles {
             let edition = crate::act12side::medal_edition(pkg, now)?;
             let medal_id = def.id.as_str();
@@ -79,10 +75,6 @@ impl<'a> Editions<'a> {
                         state, pkg, edition, medal_id, param, claimed,
                     )?;
                     return Some(Selection::Computed(Derived::Progress { progress, target }));
-                }
-                "medal_activity_12side_05" if crate::act12side::original_edition(edition) => {
-                    let spent = counter_value(state, "ActivityCoinCost|shop_act12side");
-                    return Some(Selection::Computed(Derived::Progress { progress: spent, target: 10_000 }));
                 }
                 "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
                 | "medal_activity_12side_09" | "medal_activity_12side_10"
@@ -106,9 +98,6 @@ fn mission_group(
 
 fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
     match def.id.as_str() {
-        "medal_activity_11d0_09" => {
-            Some(edition_params::coin_cost("act11d0", "act11d0_token_currency", 4_000).into())
-        }
         "medal_activity_11d0_10" | "medal_activity_11d0_11" => {
             let mut params = def.params.clone();
             let missions = params.first_mut()?;
@@ -127,9 +116,6 @@ fn act19side_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String
             let end = edition_params::reward_deadline(pkg, ORIGINAL)?;
             Some(vec![def.params.first()?.clone(), end])
         }
-        "medal_activity_19side_04" => {
-            Some(edition_params::coin_cost(ORIGINAL, "act19side_token_reagents", 4_000).into())
-        }
         "medal_activity_19side_05" => mission_group(pkg, ORIGINAL, None),
         _ => None,
     }
@@ -142,25 +128,19 @@ fn ideal_city_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<Strin
             let end = edition_params::reward_deadline(pkg, id)?;
             Some(vec![def.params.first()?.clone(), end])
         }
-        "medal_activity_20side_03" => {
-            Some(edition_params::coin_cost(id, crate::act20side::coin(id)?, 4_000).into())
-        }
         "medal_activity_20side_04" => mission_group(pkg, id, Some(50)),
         _ => None,
     }
 }
 
 fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
-    use crate::act21side::{economy::ORIGINAL_COIN, ORIGINAL};
+    use crate::act21side::ORIGINAL;
 
     match def.id.as_str() {
         "medal_activity_21side_03" => {
             let mut params = def.params.clone();
             *params.get_mut(1)? = edition_params::reward_deadline(pkg, ORIGINAL)?;
             Some(params)
-        }
-        "medal_activity_21side_04" => {
-            Some(edition_params::coin_cost(ORIGINAL, ORIGINAL_COIN, 4_000).into())
         }
         "medal_activity_21side_05" => {
             let mut params = def.params.clone();
@@ -191,9 +171,6 @@ fn tuning_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> 
         "medal_activity_29side_02" => {
             let deadline = edition_params::reward_deadline(pkg, ORIGINAL)?;
             Some(vec![def.params.first()?.clone(), deadline])
-        }
-        "medal_activity_29side_03" => {
-            Some(edition_params::coin_cost(ORIGINAL, "act29side_token_erin", 4_000).into())
         }
         "medal_activity_29side_05" => mission_group(pkg, ORIGINAL, None),
         "medal_activity_29side_06" => Some(vec![ORIGINAL.into(), "20".into()]),

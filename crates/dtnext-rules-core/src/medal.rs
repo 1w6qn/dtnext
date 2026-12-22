@@ -223,7 +223,8 @@ pub fn settle_collection_defs(
 impl MedalDef {
     fn uses_saved_target(&self) -> bool {
         use MedalActivity::*;
-        matches!(self.activity, Casimir | AutochessObjectives | Other)
+        self.template != "ActivityCoinCost"
+            && matches!(self.activity, Casimir | AutochessObjectives | Other)
             && !matches!(
                 self.id.as_str(),
                 "medal_activity_13d5_02" | "medal_activity_13d5_10"
@@ -234,11 +235,10 @@ impl MedalDef {
 
     fn resets_progress_per_edition(&self) -> bool {
         use MedalActivity::*;
-        matches!(
+        self.template == "ActivityCoinCost" || matches!(
             (self.template.as_str(), self.activity),
             ("MissionCompleteSome", Wolumonde | IdealCity | Siracusano | LoneTrail | Volcano
                 | Tuning | Firework | Ruin | Snow | Act19side | Gunsmith)
-            | ("ActivityCoinCost", Snow | Siracusano | LoneTrail | Tuning | Act19side | Gunsmith)
             | (crate::activity::act46side::MEDAL_TEMPLATE, Snow)
             | (crate::activity::act42side::MEDAL_TEMPLATE, Gunsmith)
         )

@@ -2,7 +2,6 @@ use dtnext_rules_core::prelude::*;
 use super::exploration::{clear_run_context, set_vision_value, vision_max, vision_value};
 use super::*;
 
-mod prepare_policy;
 
 pub fn create_game(
     state: &mut PlayerState,
@@ -136,9 +135,6 @@ fn create_game_inner(
     }
 
     clear_run_context(state)?;
-    if theme == "rogue_6" && args.blackstream_pool_revision == BlackstreamPoolRevision::RarityV1 {
-        crate::ext::ext_set(state, blackstream::reward_pools::REVISION, json!(args.blackstream_pool_revision))?;
-    }
     let mut game = Value::Object(game);
     let pending = if theme == "rogue_6" {
         super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner.take())?
@@ -604,19 +600,20 @@ pub fn give_up_game(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleRes
     }
     let in_preparation =
         state.get_str(&["rlv2", "current", "player", "state"]).as_deref() == Some("INIT");
-    // Keep older theme-specific opening cleanup separate. Audited historical
-    // cancellation policies apply only to regular action, never to special modes.
-    if in_preparation
-        && (matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
-            || (state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("NORMAL")
-                && prepare_policy::can_cancel_normal(pkg, &theme)?))
-    {
+    if in_preparation && matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6") {
         if theme == "rogue_6" {
             super::blackstream_opening::abort(state)?;
         } else {
             crate::rlv2::settle::clear_current(state)?;
         }
         return Ok(GiveUpOutcome::Cleared);
+    }
+    if in_preparation
+        && state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("NORMAL")
+    {
+        // Native Init lists available starts, not whether this initiation may be
+        // discarded without a settlement. Do not clear or settle the save by guessing.
+        return Err(RuleError::bad_request("当前原包未标明该主题准备阶段的取消规则；可继续本次探索"));
     }
     let summary = crate::rlv2::settle::build_summary(state, pkg, now, 0)?;
     let event_index = next_event_index(state)?;

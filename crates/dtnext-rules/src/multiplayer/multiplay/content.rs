@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use dtnext_data::Package;
-use dtnext_rules_core::activity::{tables::verified_basic, window::validated_times};
 
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
@@ -97,7 +96,6 @@ impl KillScope {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Catalog {
-    content_hash: String,
     pub(crate) battle_start: i64,
     pub(crate) end: i64,
     reward_end: i64,
@@ -125,27 +123,9 @@ impl Catalog {
     }
 }
 
-pub(crate) fn catalog(package: &Package) -> Option<Arc<Catalog>> {
-    struct Current(Option<Arc<Catalog>>);
-    let result = package.cached_projection(|| {
-        let load = || {
-            let archive = package.release.as_ref()?;
-            if (archive.client_version.as_deref(), archive.res_version.as_deref())
-                != (Some("1.4.01"), Some("21-03-05-09-35-05-0ed8ea"))
-            {
-                return None;
-            }
-            let (start, end, reward_end) = validated_times(verified_basic(package, ID, FAMILY)?)?;
-            let data: Catalog = dtnext_json::from_slice(package.rule_data("multiplay-act17d1")?).ok()?;
-            (data.content_hash == package.content_hash && data.end == end && data.reward_end == reward_end
-                && (start..=end).contains(&data.battle_start)
-                && !data.linked_activity.is_empty()
-                && !data.entry_stages.is_empty() && data.entry_stages.iter().all(|stage| !stage.is_empty())
-                && !data.stages.is_empty() && data.stages.iter().all(|stage| !stage.id.is_empty() && !stage.group_id.is_empty()
-                    && stage.unlock_stages.iter().all(|id| data.stage(id).is_some())))
-                .then(|| Arc::new(data))
-        };
-        Current(load())
-    });
-    result.0.clone()
+pub(crate) fn catalog(_package: &Package) -> Option<Arc<Catalog>> {
+    // No installed original release contains an authoritative act17d1 catalog.
+    // In particular, a modern BasicInfo window alone cannot establish its
+    // 2021 room stages, floor-specific objectives, or entry requirements.
+    None
 }

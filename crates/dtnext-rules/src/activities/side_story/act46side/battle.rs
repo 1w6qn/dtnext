@@ -7,7 +7,6 @@ use dtnext_rules_core::tables::{
 };
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
-use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
 use dtnext_rules_core::stage::StandardBattleStage;
@@ -84,20 +83,11 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, _, coin)) = drops.edition_currency(
+    let Some((_, _, coin)) = drops.edition_currency(
         &stage.stage_id, STAGE_PREFIX, super::currency::CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
-    // 两期关卡的探测器数量见 PRTS，内容包的 DisplayDetailRewards 仅存掉落种类。
-    let count = some_or!(side_battle::first_clear_10(suffix).or_else(|| (suffix == "s05").then_some(100)), return);
-    drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-    if matches!(
-        suffix,
-        "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09"
-    ) && rank >= 2
-    {
-        drops.normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
-    }
+    drops.authored_currency(package, &stage.stage_id, rank, coin);
 }
 
 fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> Option<Record<'a>> {

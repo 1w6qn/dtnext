@@ -248,16 +248,21 @@ pub fn stage_from_record(
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
     let zone_id = record.str("ZoneId").unwrap_or("").to_string();
     let ap_cost = record.i64_or_zero("ApCost").max(0);
-    let ap_fail_return = record.i64("ApFailReturn").unwrap_or(ap_cost).max(0);
+    let ap_fail_return = record.i64_or_zero("ApFailReturn").max(0);
     let exp_gain = record.i64_or_zero("ExpGain").max(0);
     let gold_gain = record.i64_or_zero("GoldGain").max(0);
-    let pass_favor = record.i64("PassFavor").unwrap_or(ap_cost).max(0);
-    let complete_favor = record.i64("CompleteFavor").unwrap_or(ap_cost).max(0);
-    let practice_ticket_cost = record.i64("PracticeTicketCost").unwrap_or(1).max(0);
+    let pass_favor = record.i64_or_zero("PassFavor").max(0);
+    let complete_favor = record.i64_or_zero("CompleteFavor").max(0);
+    let practice_ticket_cost = record.i64_or_zero("PracticeTicketCost").max(0);
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
     let mut drop_entries = Vec::new();
     if let Some(drop_info) = drop_info {
+        for field in ["FirstPassRewards", "FirstCompleteRewards"] {
+            first_rewards.extend(drop_info.records(field)
+                .map(|row| RewardBundle::from_record(package, row))
+                .filter(|bundle| bundle.count > 0 && !bundle.id.is_empty()));
+        }
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for entry in list.records() {
                 let drop_type = entry.i64_or_zero("DropType");
@@ -267,7 +272,11 @@ pub fn stage_from_record(
                 }
                 let item_type = item_type_name(package, entry.i64_or_zero("Type"));
                 if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
-                    first_rewards.push(RewardBundle::new(item_id, 1, item_type));
+                    // Keep display-only IDs for previews and activity-specific
+                    // overrides, without treating missing quantity as a reward.
+                    if !first_rewards.iter().any(|bundle| bundle.id == item_id) {
+                        first_rewards.push(RewardBundle::new(item_id, 0, item_type));
+                    }
                     continue;
                 }
                 if matches!(drop_type, 2 | 3 | 4) {

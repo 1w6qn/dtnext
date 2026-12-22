@@ -44,7 +44,6 @@ pub struct CrisisTables {
     v1_rules: v1::Rules,
     v1_level_three_cost: Option<i64>,
     v2_professions: std::sync::Arc<v2::ProfessionMasks>,
-    pub shop: Option<shop::Catalog>,
 }
 
 impl CrisisTables {
@@ -103,7 +102,6 @@ impl CrisisTables {
             v2_history,
             v1_season: v1_season.to_string(),
             v2_season: v2_season.to_string(),
-            shop: None,
         }
     }
 
@@ -119,13 +117,6 @@ impl CrisisTables {
     }
 
     pub fn with_package(mut self, package: Option<&Package>) -> Self {
-        self.shop = package.and_then(|package| match shop::Catalog::load(package) {
-            Ok(catalog) => catalog,
-            Err(error) => {
-                tracing::error!(%error, "invalid configured crisis shop catalog");
-                None
-            }
-        });
         self.v2_professions = package.map(v2::ProfessionMasks::load).unwrap_or_default();
         self.v1_level_three_cost = package
             .and_then(|package| package.root_record("crisis_table", "clz_Torappu_CrisisClientData"))
