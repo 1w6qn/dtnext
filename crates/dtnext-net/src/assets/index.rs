@@ -68,8 +68,11 @@ impl Manifest {
         Ok(Self { bytes: Bytes::from(bytes), json })
     }
 
-    pub(super) fn manifest_version(&self) -> Option<&str> {
-        self.json["manifestVersion"].as_str()
+    pub(super) fn manifest_version(&self) -> Result<Option<&str>> {
+        // 旧原生清单可以不声明 manifestVersion，但声明的值必须合法。
+        self.json.get("manifestVersion")
+            .map(|value| value.as_str().filter(|id| valid_version(id)).context("invalid manifestVersion"))
+            .transpose()
     }
 
     pub(super) fn bytes(&self) -> &Bytes {

@@ -18,7 +18,7 @@ pub struct Selection<'a> {
 struct Entry {
     version: String,
     client: String,
-    manifest_version: String,
+    manifest_version: Option<String>,
     bytes: u64,
     hash: String,
     timestamp: i64,
@@ -128,8 +128,9 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
         let client = values[clients].as_str();
         let hash = values[sha].as_str();
         let id = values[manifest].as_str();
+        let manifest_version = (!id.is_empty()).then_some(id);
         if !(1..=index::MANIFEST_LIMIT).contains(&size)
-            || !index::valid_version(id)
+            || manifest_version.is_some_and(|id| !index::valid_version(id))
             || !index::valid_client_version(client)
             || !client.contains('.')
             || hash.len() != 64
@@ -140,7 +141,7 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
         out.push(Entry {
             version: key.into(),
             client: client.into(),
-            manifest_version: id.into(),
+            manifest_version: manifest_version.map(str::to_owned),
             bytes: size,
             hash: hash.into(),
             timestamp,
@@ -336,7 +337,7 @@ async fn select(selection: Selection<'_>, mode: Mode) -> Result<Distribution> {
         let manifest = index::Manifest::parse(&entry.version, raw)
             .with_context(|| format!("解析历史清单 {}", entry.version))?;
         ensure!(
-            manifest.manifest_version() == Some(entry.manifest_version.as_str()),
+            manifest.manifest_version()? == entry.manifest_version.as_deref(),
             "{}: manifestVersion differs from the archive",
             entry.version
         );

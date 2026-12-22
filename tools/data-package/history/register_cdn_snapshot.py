@@ -30,11 +30,15 @@ def snapshot_pair(version, manifest):
         raise ValueError("版本响应与热更清单必须是 JSON 对象")
     release = version.get("resVersion", "")
     client = version.get("clientVersion", "")
+    # 原版清单可以不声明此字段；CSV 的空值记录其缺席，不从 versionId 代填。
     identity = manifest.get("manifestVersion", "")
+    if "manifestVersion" in manifest and not (
+        isinstance(identity, str) and MANIFEST.fullmatch(identity)
+    ):
+        raise ValueError("热更清单的 manifestVersion 无效")
     match = VERSION.fullmatch(release) if isinstance(release, str) else None
     bundles = manifest.get("abInfos")
     if not (match and isinstance(client, str) and len(client) <= 64 and CLIENT.fullmatch(client)
-            and isinstance(identity, str) and MANIFEST.fullmatch(identity)
             and release == manifest.get("versionId") and isinstance(bundles, list) and bundles):
         raise ValueError("版本响应与热更清单不匹配或缺少必要字段")
     year, *rest = (int(part) for part in match[1].split("-"))
