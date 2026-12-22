@@ -135,13 +135,15 @@ pub(super) fn evaluate_progress(
             sandbox_progress(ctx, state, template, param)
         }
         "CharFavorCount" => {
-            let need = param_num(param, 1, 200);
+            let target = positive_param(param, 0)?;
+            let need = positive_param(param, 1)?;
+            let curve = dtnext_rules_core::favor::FavorCurve::from_package(pkg).ok()?;
             let counts = ctx.favor.get_or_insert_with(|| {
                 let chars = ctx.chars.get_or_init(|| char_entries(state));
-                dtnext_rules_core::favor::percent_counts(pkg, chars.iter().map(|entry| entry.favor_points))
+                curve.percent_counts(chars.iter().map(|entry| entry.favor_points))
             });
             let hits = counts.iter().filter(|(percent, _)| *percent >= need).map(|(_, count)| count).sum();
-            Some((hits, param_num(param, 0, 0)))
+            Some((hits, target))
         }
         "MissionCompleteSome" => {
             // param = [分号分隔的任务列表, 需要数量]；目标取 param[1]（列表长度只是可选任务总数）。

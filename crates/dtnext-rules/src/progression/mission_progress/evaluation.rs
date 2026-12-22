@@ -137,9 +137,10 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     if need <= 0 {
         return -1;
     }
+    let Ok(curve) = dtnext_rules_core::favor::FavorCurve::from_package(pkg) else { return -1 };
     let chars = some_or!(state.object_rows(&["troop", "chars"]), return 0);
     let points = chars.map(|(_, row)| dtnext_rules_core::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)));
-    dtnext_rules_core::favor::percent_counts(pkg, points).into_iter()
+    curve.percent_counts(points).into_iter()
         .filter(|(percent, _)| *percent >= need)
         .map(|(_, count)| count)
         .sum()

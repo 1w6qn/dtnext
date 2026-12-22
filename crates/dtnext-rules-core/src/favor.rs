@@ -3,47 +3,57 @@ use crate::prelude::*;
 pub const FAVOR_TABLE: &str = "favor_table";
 pub const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
 
-fn frames(root: Option<Record<'_>>) -> impl Iterator<Item = Record<'_>> {
-    root.and_then(|root| root.list("FavorFrames"))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)?.table("Data")))
-}
-
-fn max_favor(root: Option<Record<'_>>) -> i64 {
-    root.and_then(|row| row.i64("MaxFavor"))
-        .unwrap_or(crate::character::DEFAULT_MAX_FAVOR)
-}
-
 /// 信赖点可能由加成累积为小数；达到整点门槛才提升显示百分比。
 pub fn whole_points(points: f64) -> i64 {
     points.floor().max(0.0) as i64
 }
 
-pub fn percent_counts(package: &Package, points: impl Iterator<Item = i64>) -> Vec<(i64, i64)> {
-    let mut counts = std::collections::HashMap::<i64, i64>::new();
-    for point in points {
-        *counts.entry(point).or_default() += 1;
-    }
-    counts.into_iter().map(|(point, count)| (percent(package, point), count)).collect()
-}
+pub struct FavorCurve(Vec<(i64, i64)>);
 
-fn percent(package: &Package, points: i64) -> i64 {
-    let root = some_or!(package.root_record(FAVOR_TABLE, FAVOR_CLASS), return 0);
-    if points >= max_favor(Some(root)) {
-        return 200;
+impl FavorCurve {
+    pub fn from_package(package: &Package) -> RuleResult<std::sync::Arc<Self>> {
+        package.cached_projection(|| Self::read(package).map(std::sync::Arc::new))
+            .as_ref().clone().or_internal("内容包信赖曲线缺失或档位无效")
     }
-    frames(Some(root))
-        .filter(|row| points >= row.i64("FavorPoint").unwrap_or(i64::MAX))
-        .filter_map(|row| row.i64("Percent"))
-        .last()
-        .unwrap_or(0)
-}
 
-pub fn points_for_percent(package: &Package, percent: i64) -> i64 {
-    let root = package.root_record(FAVOR_TABLE, FAVOR_CLASS);
-    match frames(root).find(|row| row.i64("Percent").unwrap_or(-1) >= percent) {
-        Some(row) => row.i64_or_zero("FavorPoint"),
-        None => ((percent as f64 / 200.0) * max_favor(root) as f64).ceil() as i64,
+    fn read(package: &Package) -> Option<Self> {
+        let root = package.root_record(FAVOR_TABLE, FAVOR_CLASS)?;
+        let cap = root.i64("MaxFavor").filter(|value| *value > 0)?;
+        let rows = root.list("FavorFrames")?;
+        let mut frames = Vec::with_capacity(rows.len());
+        for index in 0..rows.len() {
+            let data = rows.table(index)?.table("Data")?;
+            // 首帧的两个零在 FlatBuffers 中都可省略，其余档位必须提供真实阈值。
+            let scalar = |key| data.i64(key).or_else(|| {
+                (index == 0 && !data.has(key)).then_some(0)
+            });
+            let (point, percent) = (scalar("FavorPoint")?, scalar("Percent")?);
+            if index == 0 && (point, percent) != (0, 0) { return None }
+            if frames.last().is_some_and(|&(prev_point, prev_percent)| point <= prev_point || percent < prev_percent) {
+                return None;
+            }
+            frames.push((point, percent));
+        }
+        (frames.last()?.0 == cap).then_some(Self(frames))
+    }
+
+    pub fn percent(&self, points: i64) -> i64 {
+        let above = self.0.partition_point(|&(point, _)| point <= points.max(0));
+        self.0[above - 1].1
+    }
+
+    pub fn points_for_percent(&self, target: i64) -> Option<i64> {
+        if target < 0 { return None }
+        let first = self.0.partition_point(|&(_, percent)| percent < target);
+        self.0.get(first).map(|&(point, _)| point)
+    }
+
+    pub fn percent_counts(&self, points: impl Iterator<Item = i64>) -> Vec<(i64, i64)> {
+        let mut counts = std::collections::BTreeMap::<i64, i64>::new();
+        for point in points {
+            *counts.entry(self.percent(point)).or_default() += 1;
+        }
+        counts.into_iter().collect()
     }
 }
 

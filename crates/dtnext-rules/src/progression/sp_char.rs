@@ -132,8 +132,10 @@ fn check_unlock_params(
                 }
             }
             "FAVOR" => {
-                let favor = number("UnlockParam1");
-                let need = super::favor::points_for_percent(package, favor);
+                let favor = param.str("UnlockParam1").and_then(|raw| raw.trim().parse::<i64>().ok())
+                    .filter(|n| *n >= 0).or_internal("密录缺少有效的信赖要求")?;
+                let curve = super::favor::FavorCurve::from_package(package)?;
+                let need = curve.points_for_percent(favor).or_internal("密录信赖要求超出内容包曲线")?;
                 if character.favor_point < need {
                     return Err(RuleError::bad_request(format!(
                         "密录 {story_id} 需信赖 {favor}（当前信赖点数 {}/{need}）",

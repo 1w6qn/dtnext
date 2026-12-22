@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
-use dtnext_rules_core::favor::{FAVOR_CLASS, FAVOR_TABLE};
+use dtnext_rules_core::favor::FavorCurve;
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
@@ -270,7 +270,7 @@ pub fn team_collection_reward(
         return Ok(Vec::new());
     }
 
-    let total = favor_total(state, package, power_id);
+    let total = favor_total(state, package, power_id)?;
     if total < need {
         return Ok(Vec::new());
     }
@@ -285,13 +285,9 @@ pub fn team_collection_reward(
 }
 
 // PC 按显示信赖百分比累加。TraverseCharForceId 只排除 HandbookDict.IsLimited 模板，不能合并整个 SpCharGroups。
-fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i64 {
-    let chars = some_or!(state.object_rows(&["troop", "chars"]), return 0);
-    let favor = some_or!(package.root_record(FAVOR_TABLE, FAVOR_CLASS), return 0);
-    let thresholds: Vec<_> = favor.records("FavorFrames").filter_map(|frame| {
-        let data = frame.table("Data")?;
-        Some((data.i64("FavorPoint")?, data.i64("Percent")?))
-    }).collect();
+fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> RuleResult<i64> {
+    let curve = FavorCurve::from_package(package)?;
+    let chars = some_or!(state.object_rows(&["troop", "chars"]), return Ok(0));
     let mut best = std::collections::BTreeMap::<String, i64>::new();
     for (_, row) in chars {
         let char_id = some_or!(row.get_str("charId").map(|id| id.into_owned()), continue);
@@ -303,16 +299,10 @@ fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i6
     let mut total = 0;
     for (char_id, favor) in best {
         if belongs_to_power(package, &char_id, power_id) {
-            let percent = thresholds
-                .iter()
-                .filter(|(point, _)| *point <= favor)
-                .map(|(_, percent)| *percent)
-                .max()
-                .unwrap_or(0);
-            total += percent;
+            total += curve.percent(favor);
         }
     }
-    total
+    Ok(total)
 }
 
 fn belongs_to_power(package: &Package, char_id: &str, power_id: &str) -> bool {
