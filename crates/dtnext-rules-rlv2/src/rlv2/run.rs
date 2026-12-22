@@ -92,7 +92,7 @@ fn create_game_inner(
         super::sarkaz_progress::initialise_outer(state, pkg, &detail, now)?;
     }
     if theme == "rogue_2" {
-        super::caerula_progress::check_entry(state, &detail, mode, args.mode_grade, now)?;
+        super::caerula_progress::check_entry(state, pkg, &detail, mode, args.mode_grade, now)?;
     }
     if theme == "rogue_3" {
         super::sami_progress::sync(state, pkg, now)?;

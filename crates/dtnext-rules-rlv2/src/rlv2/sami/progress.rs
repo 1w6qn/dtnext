@@ -7,12 +7,6 @@ use dtnext_rules_core::prelude::*;
 const THEME: &str = "rogue_3";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 const SNAPSHOT: &[&str] = &["rlv2", "run", "samiCulture"];
-const CULTURE_BANDS: [(i64, &str); 3] = [
-    (33, "rogue_3_band_12"),
-    (34, "rogue_3_band_11"),
-    (35, "rogue_3_band_13"),
-];
-
 fn culture(state: &mut PlayerState) -> Option<Value> {
     ext_get(state, SNAPSHOT).or_else(|| state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]))
 }
@@ -242,21 +236,6 @@ fn unlock_band(outer: &mut Value, id: &str) {
     }
 }
 
-pub(in crate::rlv2) fn unlock_culture_band(state: &mut PlayerState, buff: &str) -> RuleResult {
-    for (node, band) in CULTURE_BANDS {
-        if buff == format!("rogue_3_outbuff_{node}") {
-            let path = ["rlv2", "outer", THEME, "collect", "band", band];
-            if state.get_i64_or_zero(&[&path[..], &["state"]].concat())
-                == 0
-            {
-                state.set_value(&path, json!({"state":1,"progress":null}))?;
-            }
-            break;
-        }
-    }
-    Ok(())
-}
-
 pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let detail = some_or!(pkg.rogue_detail(THEME), return Ok(()));
     let start = some_or!(pkg.rogue_topic(THEME).and_then(|topic| topic.i64("StartTime")), return Ok(()));
@@ -269,14 +248,14 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     }
     let mut outer = some_or!(state.get(OUTER), return Ok(()));
     let before = outer.clone();
-    unlock_band(&mut outer, "rogue_3_band_1");
-    for (node, band) in CULTURE_BANDS {
-        if buff_unlocked(
-            outer.pointer("/buff/unlocked"),
-            &format!("rogue_3_outbuff_{node}"),
-        ) {
+    let rules = super::super::growth_bands::for_package(pkg);
+    if let Some(init) = super::super::find_init_row(&detail, "NORMAL", 0, None) {
+        for band in dtnext_data::record::strings(init.list("InitialBandRelic")).filter(|band| rules.initial(THEME, band)) {
             unlock_band(&mut outer, band);
         }
+    }
+    for band in rules.owned(THEME, before.pointer("/buff/unlocked")) {
+        unlock_band(&mut outer, band);
     }
     let played = normal_played(state, &outer);
     project_grades(&mut outer, &detail, played, now);

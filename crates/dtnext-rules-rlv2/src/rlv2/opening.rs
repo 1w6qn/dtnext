@@ -7,7 +7,7 @@ use dtnext_rules_core::random::SeededRng;
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
 use super::random::{pick_pool_n, pool_index};
 use super::{
-    blackstream_progress, caerula_progress, development, jiyuan_copper, mode_id, sami_chaos, seed,
+    development, jiyuan_copper, mode_id, sami_chaos, seed,
     training_effects,
 };
 
@@ -164,7 +164,7 @@ pub(super) fn has_reached_zone3(record: &Value) -> bool {
 
 pub fn ensure_outer_theme(
     state: &mut PlayerState,
-    _pkg: &Package,
+    pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     init: &Record<'_>,
@@ -207,30 +207,23 @@ pub fn ensure_outer_theme(
             band_ids.push(id.clone());
         }
     }
+    let native_bands = matches!(theme, "rogue_2" | "rogue_3" | "rogue_6")
+        .then(|| super::growth_bands::for_package(pkg));
     for id in band_ids {
-        if theme == "rogue_6" {
-            if let Some(gate) = development::band_gate(&id) {
-                let open = buff_unlocked(
-                    outer.get("buff").and_then(|buff| buff.get("unlocked")),
-                    gate,
-                );
-                band.insert(id, json!({"state": i64::from(open), "progress":null}));
-                continue;
-            }
+        let level = band_refs.iter().find(|(key, _)| key == &id)
+            .map(|(_, row)| row.band_level).unwrap_or(0);
+        if let Some(open) = native_bands.as_ref().filter(|_| theme == "rogue_6" && level == 0)
+            .and_then(|rules| rules.growth_ownership(theme, &id, outer.get("buff").and_then(|buff| buff.get("unlocked"))))
+        {
+            band.insert(id, json!({"state": i64::from(open), "progress":null}));
+            continue;
         }
         if band.contains_key(&id) {
             continue;
         }
-        let level = band_refs
-            .iter()
-            .find(|(key, _)| key == &id)
-            .map(|(_, row)| row.band_level)
-            .unwrap_or(0);
         let unlocked = match theme {
             "rogue_1" => level == 0 && id == "rogue_1_band_1",
-            "rogue_2" => level == 0 && !caerula_progress::conditionally_unlocked_band(&id),
-            "rogue_3" => id == "rogue_3_band_1",
-            "rogue_6" => level == 0 && !blackstream_progress::conditional_band(&id),
+            "rogue_2" | "rogue_3" | "rogue_6" => level == 0 && native_bands.as_ref().is_some_and(|rules| rules.initial(theme, &id)),
             _ => level == 0,
         };
         band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));

@@ -60,20 +60,6 @@ fn unlocked_band(outer: &Value, id: &str) -> bool {
     outer["collect"]["band"][id]["state"].i64_or_zero() > 0
 }
 
-pub(in crate::rlv2) fn conditional_band(id: &str) -> bool {
-    matches!(
-        id,
-        "rogue_6_band_8"
-            | "rogue_6_band_9"
-            | "rogue_6_band_10"
-            | "rogue_6_band_11"
-            | "rogue_6_band_12"
-            | "rogue_6_band_13"
-            | "rogue_6_band_23"
-            | "rogue_6_band_24"
-    )
-}
-
 const CLEARS: &[&str] = &["rlv2", "progress", THEME, "endings"];
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]

@@ -139,51 +139,6 @@ pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option
             .count() as i64
 }
 
-// 同一分队有多个可用升级时，优先选取排在前面的变体。
-const BAND_UPGRADES: [(&str, &str, &str); 9] = [
-    ("rogue_6_band_1", "rogue_6_band_2", SPLIT),
-    ("rogue_6_band_4", "rogue_6_band_5", OVIPAROUS),
-    ("rogue_6_band_6", "rogue_6_band_7", VIVIPAROUS),
-    ("rogue_6_band_15", "rogue_6_band_25", "rogue_6_outbuff_55"),
-    ("rogue_6_band_15", "rogue_6_band_16", "rogue_6_outbuff_43"),
-    ("rogue_6_band_17", "rogue_6_band_26", "rogue_6_outbuff_57"),
-    ("rogue_6_band_17", "rogue_6_band_18", "rogue_6_outbuff_45"),
-    ("rogue_6_band_19", "rogue_6_band_27", "rogue_6_outbuff_56"),
-    ("rogue_6_band_19", "rogue_6_band_20", "rogue_6_outbuff_44"),
-];
-
-pub(super) fn upgrade_band(
-    pkg: &Package,
-    current: &Value,
-    unlocked: Option<&Value>,
-    id: &str,
-) -> Option<&'static str> {
-    BAND_UPGRADES.into_iter().find_map(|(base, variant, gate)| {
-        if base != id {
-            return None;
-        }
-        let active = if DIFFICULTY.contains(&gate) {
-            difficulty_active(pkg, current, unlocked, gate)
-        } else {
-            buff_unlocked(unlocked, gate)
-        };
-        active.then_some(variant)
-    })
-}
-
-fn variant_gate(id: &str) -> Option<&'static str> {
-    BAND_UPGRADES.into_iter().find_map(|(_, variant, gate)| (variant == id).then_some(gate))
-}
-
-pub(super) fn band_gate(id: &str) -> Option<&'static str> {
-    match id {
-        "rogue_6_band_15" => Some("rogue_6_outbuff_15"),
-        "rogue_6_band_17" => Some("rogue_6_outbuff_17"),
-        "rogue_6_band_19" => Some("rogue_6_outbuff_16"),
-        _ => None,
-    }
-}
-
 pub(super) fn run_unlocked(state: &mut PlayerState) -> Option<Value> {
     crate::ext::ext_get(state, &["rlv2", "run", "lifeGame"])
         .or_else(|| state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]))
@@ -481,7 +436,7 @@ pub fn unlock_buff(
     buff["unlocked"] = unlocked.clone();
     state.set_value(&path, buff)?;
     if theme == "rogue_2" {
-        super::caerula_progress::sync_upgraded_bands(state, &unlocked)?;
+        super::caerula_progress::sync_upgraded_bands(state, pkg, &unlocked)?;
         if let Some(detail) = pkg.rogue_detail(theme) {
             let path = &["rlv2", "outer", theme];
             let mut outer = state.get(path).unwrap_or_default();
@@ -489,36 +444,13 @@ pub fn unlock_buff(
             state.set_value(path, outer)?;
         }
     }
-    if theme == "rogue_3" {
-        super::sami_progress::unlock_culture_band(state, id)?;
-    }
-    if theme != THEME {
-        return Ok(true);
-    }
-    for band in [
-        "rogue_6_band_2",
-        "rogue_6_band_5",
-        "rogue_6_band_7",
-        "rogue_6_band_15",
-        "rogue_6_band_16",
-        "rogue_6_band_17",
-        "rogue_6_band_18",
-        "rogue_6_band_19",
-        "rogue_6_band_20",
-        "rogue_6_band_25",
-        "rogue_6_band_26",
-        "rogue_6_band_27",
-    ] {
-        if band_gate(band)
-            .or_else(|| variant_gate(band))
-            .is_some_and(|gate| buff_unlocked(Some(&unlocked), gate))
-            && state.get_i64_or_zero(&["rlv2", "outer", THEME, "collect", "band", band, "state"])
-                == 0
-        {
-            state.set_value(
-                &["rlv2", "outer", THEME, "collect", "band", band],
-                json!({"state":1,"progress":null}),
-            )?;
+    if matches!(theme, THEME | "rogue_3") {
+        let rules = super::growth_bands::for_package(pkg);
+        for band in rules.owned(theme, Some(&unlocked)) {
+            let path = ["rlv2", "outer", theme, "collect", "band", band];
+            if state.get_i64_or_zero(&["rlv2", "outer", theme, "collect", "band", band, "state"]) == 0 {
+                state.set_value(&path, json!({"state":1,"progress":null}))?;
+            }
         }
     }
     Ok(true)

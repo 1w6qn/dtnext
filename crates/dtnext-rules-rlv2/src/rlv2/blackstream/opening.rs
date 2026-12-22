@@ -228,20 +228,19 @@ fn pending_band_items(
         .unwrap_or_default();
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
     let refs = band_ref_rows(detail);
-    let current = json!({"game":game});
+    let rules = super::super::growth_bands::for_package(pkg);
     band_options(
-        ids.into_iter()
+        ids.iter()
             .filter(|id| {
                 refs.iter()
-                    .find(|(key, _)| key == id)
+                    .find(|(key, _)| key == *id)
                     .is_none_or(|(_, row)| row.band_level == 0)
-                    && band[id]["state"].as_i64().is_some_and(|n| n > 0)
+                    && band[id.as_str()]["state"].as_i64().is_some_and(|n| n > 0)
             })
             .map(|id| {
-                training_effects::account_band(state, pkg, THEME, &id)
-                    .or_else(|| development::upgrade_band(pkg, &current, unlocked.as_ref(), &id))
-                    .map(str::to_owned)
-                    .unwrap_or(id)
+                training_effects::account_band(state, pkg, THEME, id)
+                    .or_else(|| rules.upgrade(THEME, id, &refs, &ids, unlocked.as_ref(), game))
+                    .unwrap_or(id.as_str()).to_owned()
             }),
     )
 }

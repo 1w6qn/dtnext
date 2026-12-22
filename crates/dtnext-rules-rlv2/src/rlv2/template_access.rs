@@ -12,7 +12,7 @@ fn native_entry(
         "rogue_1" => phantom_opening::check_entry(state, pkg, detail, args, mode, now).is_ok(),
         "rogue_2" => caerula_modes::check_entry(
             state, pkg, detail, mode, args.predefined_id.as_deref(), args.mode_grade, now,
-        ).is_ok() && caerula_progress::check_entry(state, detail, mode, args.mode_grade, now).is_ok(),
+        ).is_ok() && caerula_progress::check_entry(state, pkg, detail, mode, args.mode_grade, now).is_ok(),
         "rogue_3" => sami_progress::check_entry(state, pkg, detail, args, mode, now).is_ok(),
         "rogue_4" => sarkaz_progress::check_entry(state, pkg, detail, args, mode, now).is_ok()
             && sarkaz_mechanics::narrator(pkg, detail, args.predefined_id.as_deref(), mode, now)
@@ -100,10 +100,12 @@ fn seed_mode_grade(
     // the ordinary opening list still applies each difficulty's authored
     // whitelist and keeps only the highest tier within a family.
     let refs = band_ref_rows(detail);
+    let growth = matches!(theme, "rogue_2" | "rogue_3" | "rogue_6").then(|| growth_bands::for_package(pkg));
     for id in bands {
         let variant = refs.iter().find(|(key, row)| key == &id && row.band_level > 0);
         let special_mastery = matches!(id.as_str(), "rogue_5_band_4" | "rogue_6_band_22");
-        let native_growth = theme == "rogue_6" && (variant.is_some() || development::band_gate(&id).is_some());
+        let native_growth = (theme == "rogue_6" && variant.is_some())
+            || growth.as_ref().is_some_and(|rules| rules.is_growth_condition(theme, &id));
         if !special_mastery && !native_growth && projected["collect"]["band"][&id]["state"].i64_or_zero() == 0 {
             projected["collect"]["band"][&id] = json!({"state":1,"progress":null});
         }

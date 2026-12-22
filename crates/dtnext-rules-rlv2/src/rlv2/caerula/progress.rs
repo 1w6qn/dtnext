@@ -152,30 +152,16 @@ pub fn conditionally_unlocked_band(id: &str) -> bool {
     )
 }
 
-fn sync_bands(collect: &mut Value, unlocked: &Value) {
-    for (band, node) in [
-        (12, 30),
-        (13, 35),
-        (14, 52),
-        (16, 41),
-        (17, 46),
-        (18, 51),
-        (20, 8),
-        (21, 16),
-        (22, 50),
-    ] {
-        let band = format!("rogue_2_band_{band}");
-        let node = format!("rogue_2_outbuff_{node}");
-        if buff_unlocked(Some(unlocked), &node) {
-            collect["band"][band] = json!({"state":1,"progress":[0,1]});
-        }
+fn sync_bands(pkg: &Package, collect: &mut Value, unlocked: &Value) {
+    for band in super::super::growth_bands::for_package(pkg).owned(THEME, Some(unlocked)) {
+        collect["band"][band] = json!({"state":1,"progress":[0,1]});
     }
 }
 
-pub(in crate::rlv2) fn sync_upgraded_bands(state: &mut PlayerState, unlocked: &Value) -> RuleResult {
+pub(in crate::rlv2) fn sync_upgraded_bands(state: &mut PlayerState, pkg: &Package, unlocked: &Value) -> RuleResult {
     let path = ["rlv2", "outer", THEME, "collect"];
     let mut collect = state.get(&path).unwrap_or_else(|| json!({}));
-    sync_bands(&mut collect, unlocked);
+    sync_bands(pkg, &mut collect, unlocked);
     state.set_value(&path, collect)?;
     Ok(())
 }
@@ -190,7 +176,7 @@ fn normal_clear(outer: &Value) -> bool {
         })
 }
 
-fn sync_collect(outer: &mut Value, detail: &Record<'_>, now: i64) {
+fn sync_collect(pkg: &Package, outer: &mut Value, detail: &Record<'_>, now: i64) {
     let unlocked = outer["buff"]["unlocked"].clone();
     let normal_clear = normal_clear(outer);
     let normal_started =
@@ -207,7 +193,7 @@ fn sync_collect(outer: &mut Value, detail: &Record<'_>, now: i64) {
         .max()
         .unwrap_or(i64::from(normal_clear));
     let collect = &mut outer["collect"];
-    sync_bands(collect, &unlocked);
+    sync_bands(pkg, collect, &unlocked);
     for mode in ["EASY", "NORMAL"] {
         collect["mode"][mode] = json!({"state":1,"progress":null});
     }
@@ -233,13 +219,14 @@ fn sync_collect(outer: &mut Value, detail: &Record<'_>, now: i64) {
 
 pub(in crate::rlv2) fn check_entry(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     mode: &str,
     grade: i64,
     now: i64,
 ) -> RuleResult {
     let mut outer = state.get(OUTER).unwrap_or_else(|| json!({}));
-    sync_collect(&mut outer, detail, now);
+    sync_collect(pkg, &mut outer, detail, now);
     super::super::caerula_archive::project(state, detail, &mut outer, now);
     if mode == "NORMAL"
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
@@ -387,7 +374,7 @@ pub(crate) fn settle(
     }
     let commissions = crate::ext::ext_get_i64(state, &["rlv2", "run", "nodeMissions"]).unwrap_or(0);
     add_progress(state, "nodeMissions", commissions)?;
-    sync_collect(outer, &detail, now);
+    sync_collect(pkg, outer, &detail, now);
     super::super::caerula_archive::project(state, &detail, outer, now);
     Ok(new_collectibles)
 }

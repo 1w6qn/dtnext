@@ -62,6 +62,7 @@ use sarkaz::{
 };
 
 mod content;
+mod growth_bands;
 mod inventory;
 mod opening;
 mod predefined;
