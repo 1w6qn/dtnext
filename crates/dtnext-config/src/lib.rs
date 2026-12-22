@@ -227,7 +227,6 @@ pub struct ResourceUpdateConfig {
     pub root: String,
     pub on_start: bool,
     pub updater: Option<String>,
-    pub required: bool,
 }
 
 impl Default for ResourceUpdateConfig {
@@ -237,7 +236,6 @@ impl Default for ResourceUpdateConfig {
             root: "data/resources".to_string(),
             on_start: true,
             updater: None,
-            required: false,
         }
     }
 }

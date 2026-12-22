@@ -27,45 +27,20 @@ pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>
     tokio::task::spawn_blocking(move || prepare_blocking(&config))
         .await
         .context("join resource startup worker")?
+        .map(Some)
 }
 
-fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<OpenedRelease>> {
+fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<OpenedRelease> {
     let root = Path::new(&config.root);
-    // 更新失败只能使用调用更新器之前已打开的版本，不能信任失败进程留下的新指针。
-    let previous = resources::current_id_if_present(root)?;
-    let open = |id: &str| OpenedRelease::open_local(root, id, None);
-    let mut release = previous.as_deref().map(open).transpose()?;
     if config.on_start {
-        match run_updater(config) {
-            Ok(()) => {
-                let current = resources::current_id_if_present(root)?;
-                if current != previous {
-                    release = current.as_deref().map(open).transpose()?;
-                }
-            }
-            Err(error) if config.required => {
-                return Err(error).context("required resource update failed");
-            }
-            Err(error) => {
-                tracing::warn!(
-                    error = %error,
-                    release = previous.as_deref(),
-                    "resource update failed; keeping previously loaded resources"
-                );
-            }
-        }
+        run_updater(config).context("resource update failed; no release selected for this startup")?;
     }
-    if config.required && release.is_none() {
-        bail!(
-            "required resource release is missing: {}/current.json (resource_update.root must match the updater output root)",
-            root.display()
-        );
-    }
-    if let Some(release) = &release {
-        tracing::info!(release = %release.release.id, root = %root.display(), "resource release loaded");
-    } else {
-        tracing::info!(root = %root.display(), "no resource release; using configured package and config sources");
-    }
+    let id = resources::current_id_if_present(root)?.with_context(|| format!(
+        "resource release is missing: {}/current.json (resource_update.root must match the updater output root)",
+        root.display()
+    ))?;
+    let release = OpenedRelease::open_local(root, &id, None).context("load current resource release")?;
+    tracing::info!(release = %id, root = %root.display(), "resource release loaded");
     Ok(release)
 }
 
@@ -185,24 +160,25 @@ impl PackageSource {
         configured: Option<&str>,
         release: Option<&Release>,
     ) -> Result<Option<Self>> {
-        if let Some(released) = release.and_then(Release::package_path) {
-            if let Some(cli) = cli {
-                let selected = std::fs::canonicalize(cli)
-                    .with_context(|| format!("resolve explicit --package {cli}"))?;
-                let expected = std::fs::canonicalize(&released)
-                    .with_context(|| format!("resolve resource package {}", released.display()))?;
-                if selected != expected {
-                    bail!(
-                        "explicit --package {cli} differs from resource release package {}; refusing to apply release configs with another package",
-                        released.display()
-                    );
-                }
-            }
-            // Keep the package already opened by the release verifier; do not
-            // reopen a path supplied through an alias after it was checked.
-            return Ok(Some(Self::Released));
+        let selected = cli.or(configured);
+        let Some(release) = release else {
+            return Ok(selected.map(|path| Self::Standalone(PathBuf::from(path))));
+        };
+        let Some(released) = release.package_path() else {
+            anyhow::ensure!(selected.is_none(),
+                "resource release {} contains no content package; select a complete release or remove [resource_update] to use a standalone package",
+                release.id);
+            return Ok(None);
+        };
+        if let Some(path) = selected {
+            let selected = std::fs::canonicalize(path)
+                .with_context(|| format!("resolve explicit package {path}"))?;
+            let expected = std::fs::canonicalize(&released)
+                .with_context(|| format!("resolve resource package {}", released.display()))?;
+            anyhow::ensure!(selected == expected,
+                "explicit package {path} differs from resource release package {}", released.display());
         }
-        Ok(cli.or(configured).map(|path| Self::Standalone(PathBuf::from(path))))
+        Ok(Some(Self::Released))
     }
 }
 

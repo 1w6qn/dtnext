@@ -16,7 +16,7 @@ use super::ShardOptions;
 use crate::activities::checkin::CheckinTotals;
 
 mod config_import;
-pub use config_import::import_startup_configs;
+pub use config_import::{import_startup_configs, load_standalone_content_configs};
 
 const SWITCH_RELEASES_KEY: &str = "activity/switch-releases.json";
 
@@ -55,7 +55,7 @@ pub(super) struct ShardResources {
     pub(super) rlv2_pools: dtnext_rules::rlv2::pools::PoolConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
-    /// 只核对服务加载的配置库与内容包所属发布，不代表客户端货架版本。
+    /// 只核对配置与内容包是否来自同一发布，不代表客户端货架版本。
     pub(super) shop_release_match: Option<bool>,
     pub(super) shop: Arc<dtnext_rules::ShopTables>,
     pub(super) template_shop: Arc<dtnext_rules::TemplateShopTables>,
@@ -126,16 +126,11 @@ impl ShardResources {
             None => dtnext_rules::rlv2::pools::PoolConfig::default(),
         };
         let config_store = options.config.as_deref();
-        let load_blobs = |prefix: &str| -> anyhow::Result<ConfigBlobs> {
-            let mut source = ConfigBlobs::new();
-            if let Some(store) = config_store {
-                for (key, bytes) in store.config_scan(prefix)
-                    .with_context(|| format!("读取配置分区 {prefix}"))?
-                {
-                    source.insert(key[prefix.len()..].to_owned(), bytes);
-                }
-            }
-            Ok(source)
+        let content = &options.content_configs;
+        let load_blobs = |prefix: &str| -> ConfigBlobs {
+            content.iter().filter_map(|(key, bytes)| {
+                Some((key.strip_prefix(prefix)?.to_owned(), bytes.clone()))
+            }).collect()
         };
         let config_row = |key: &str| -> anyhow::Result<Option<Vec<u8>>> {
             match config_store {
@@ -148,22 +143,13 @@ impl ShardResources {
             .unwrap_or_default();
         let system_marquee = config_row(MARQUEE)?.as_deref()
             .map(dtnext_json::from_slice).transpose().context("解析 system/marquee.json")?;
-        // 缺少发布标记时，不能把当前内容包 ID 当作货架来源。
-        let shop_release_match = match (
-            options.package.as_deref().and_then(|p| p.release.as_ref()),
-            config_row("resources/current")?,
-        ) {
-            (Some(release), Some(raw)) => {
-                let id = std::str::from_utf8(&raw).context("读取商店所属资源发布 ID")?;
-                dtnext_data::resources::validate_release_id(id).context("商店所属资源发布 ID 无效")?;
-                Some(id == release.release_id)
-            }
-            _ => None,
-        };
-        let voucher = config_row(VOUCHER)?.as_deref()
+        let shop_release_match = options.package.as_deref().and_then(|package| package.release.as_ref())
+            .zip(options.content_config_release.as_deref())
+            .map(|(package, configs)| package.release_id == configs);
+        let voucher = content.get(VOUCHER).map(Vec::as_slice)
             .map(dtnext_rules::VoucherTable::from_json).transpose()
             .context("解析凭证表")?.map(Arc::new);
-        let shop_source = load_blobs("shop/")?;
+        let shop_source = load_blobs("shop/");
         let shop = Arc::new(dtnext_rules::ShopTables::from_source(&shop_source)?);
         let template_shop = Arc::new(dtnext_rules::TemplateShopTables::from_source(
             &shop_source, options.package.as_deref().filter(|_| shop_release_match != Some(false)),
@@ -175,9 +161,9 @@ impl ShardResources {
             products = pay.as_ref().map(|t| t.product_count()),
             "shop tables loaded"
         );
-        let crisis = if config_store.is_some() {
-            let v1_source = load_blobs("crisis/")?;
-            let v2_source = load_blobs("crisisV2/")?;
+        let v1_source = load_blobs("crisis/");
+        let v2_source = load_blobs("crisisV2/");
+        let crisis = if !v1_source.is_empty() || !v2_source.is_empty() {
             let tables = dtnext_rules::CrisisTables::from_source(
                 &v1_source,
                 &v2_source,
@@ -191,7 +177,7 @@ impl ShardResources {
                 v2_loaded = tables.v2_info().is_some(),
                 v1_season = %tables.v1_season,
                 v2_season = %tables.v2_season,
-                "crisis static tables loaded (config db)"
+                "crisis static tables loaded"
             );
             Some(Arc::new(tables))
         } else {
@@ -200,15 +186,15 @@ impl ShardResources {
         let rune_archive = Arc::new(dtnext_rules::rune::Tables::bundled(
             options.rune_archive_day,
         )?);
-        let gacha = match (options.package.as_deref(), config_store) {
-            (Some(package), Some(_)) => {
-                let detail = config_row(GACHA_DETAIL)?.as_deref()
+        let gacha = match options.package.as_deref() {
+            Some(package) => {
+                let detail = content.get(GACHA_DETAIL).map(Vec::as_slice)
                     .map(dtnext_json::from_slice).transpose().context("解析寻访详情表")?;
                 let tables = dtnext_rules::GachaTables::load_with_detail(package, detail.as_ref());
                 tracing::info!(
                     pools = tables.pool_count(),
                     details = tables.detail_count(),
-                    "gacha static tables loaded (config db)"
+                    "gacha static tables loaded"
                 );
                 Some(Arc::new(tables))
             }

@@ -3,9 +3,8 @@ use std::path::Path;
 use anyhow::Result;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::redb_backend::{open_database, scan_rows, RowTable};
+use crate::redb_backend::{open_database, RowTable};
 
-const RELEASE_MARKER: &str = "resources/current";
 const CONFIG: RowTable = TableDefinition::new("config");
 
 pub struct ConfigStore {
@@ -24,45 +23,13 @@ impl ConfigStore {
         })
     }
 
-    /// 同一个读事务返回该前缀的键和值。
-    pub fn config_scan(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        scan_rows(&self.db, CONFIG, prefix, None, usize::MAX)
-    }
-
     pub fn apply<K, V>(&self, rows: impl IntoIterator<Item = (K, ConfigWrite<V>)>) -> Result<usize>
     where
         K: AsRef<str>,
         V: AsRef<[u8]>,
     {
-        self.write_rows(rows, None)
-    }
-
-    /// 发布标记和配置行同事务落盘。同一发布保留人工定制，标记本身不计入变更数。
-    pub fn config_apply_release(
-        &self,
-        id: &str,
-        values: &std::collections::BTreeMap<String, Vec<u8>>,
-    ) -> Result<usize> {
-        anyhow::ensure!(!id.is_empty(), "empty resource release id");
-        anyhow::ensure!(
-            !values.contains_key(RELEASE_MARKER),
-            "resource configs cannot replace the release marker"
-        );
-        let rows = values.iter().map(|(key, value)| (key, ConfigWrite::Replace(value)));
-        self.write_rows(rows, Some(id))
-    }
-
-    fn write_rows<K, V>(
-        &self,
-        rows: impl IntoIterator<Item = (K, ConfigWrite<V>)>,
-        release: Option<&str>,
-    ) -> Result<usize>
-    where
-        K: AsRef<str>,
-        V: AsRef<[u8]>,
-    {
         let mut rows = rows.into_iter().peekable();
-        if release.is_none() && rows.peek().is_none() {
+        if rows.peek().is_none() {
             return Ok(0);
         }
         let mut txn = self.db.begin_write()?;
@@ -70,12 +37,6 @@ impl ConfigStore {
         let mut updated = 0;
         {
             let mut table = txn.open_table(CONFIG)?;
-            if let Some(id) = release {
-                if table.get(RELEASE_MARKER)?.is_some_and(|row| row.value() == id.as_bytes()) {
-                    return Ok(0);
-                }
-                table.insert(RELEASE_MARKER, id.as_bytes())?;
-            }
             for (key, write) in rows {
                 let key = key.as_ref();
                 let saved = table.get(key)?;
@@ -94,7 +55,7 @@ impl ConfigStore {
                 updated += 1;
             }
         }
-        if updated > 0 || release.is_some() {
+        if updated > 0 {
             txn.commit()?;
         }
         Ok(updated)

@@ -547,6 +547,15 @@ async fn run_server() -> anyhow::Result<()> {
                 .context("版本测试存档目录格式不兼容，请更换独立测试目录；旧数据未改动")?;
         }
     }
+    let (content_configs, content_config_release) = match resource_release {
+        Some(release) => (release.configs, Some(release.id)),
+        None => (dtnext_shard::load_standalone_content_configs(&cfg)?, None),
+    };
+    tracing::info!(
+        release = content_config_release.as_deref(),
+        keys = content_configs.len(),
+        "content configs ready"
+    );
     let plugin_delivery = cfg.plugin_delivery.as_ref()
         .map(dtnext_net::plugin_delivery::PluginDelivery::load)
         .transpose()?.map(Arc::new);
@@ -585,7 +594,6 @@ async fn run_server() -> anyhow::Result<()> {
     };
     let log_dir = cfg.log_dir.clone().map(std::path::PathBuf::from);
     let shards = dtnext_shard::ShardRouter::resolve_shards(log_dir.as_deref(), cfg.shards)?;
-    // 外置 JSON 只用于首次导入，之后以配置库为准。
     let config_path = cfg
         .config_path
         .clone()
@@ -628,12 +636,6 @@ async fn run_server() -> anyhow::Result<()> {
         None
     };
     let imported = dtnext_shard::import_startup_configs(&config_store, &cfg)?;
-    if let Some(release) = &resource_release {
-        let updated = config_store
-            .config_apply_release(&release.id, &release.configs)
-            .with_context(|| format!("apply resource release {} to config store", release.id))?;
-        tracing::info!(release = %release.id, updated, "resource config release ready");
-    }
     tracing::info!(
         path = %config_path,
         imported,
@@ -660,6 +662,8 @@ async fn run_server() -> anyhow::Result<()> {
         package,
         stage_drop_patterns_path: cfg.stage_drop_patterns_path.take().map(std::path::PathBuf::from),
         config: Some(config_store.clone()),
+        content_configs,
+        content_config_release,
         rlv2_map_path: cfg.rlv2_map_path.take().map(std::path::PathBuf::from),
         rlv2_pool_path: cfg.rlv2_pool_path.take().map(std::path::PathBuf::from),
         max_players_per_shard: cfg.max_players_per_shard.max(1),

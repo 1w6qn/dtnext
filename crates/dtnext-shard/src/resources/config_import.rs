@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -28,12 +28,8 @@ fn validate(key: &str, bytes: &[u8]) -> Result<()> {
 }
 
 fn directory(files: &mut BTreeMap<String, PathBuf>, path: &Path, prefix: &str) -> Result<()> {
-    let entries = match fs::read_dir(path) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e).with_context(|| format!("读取配置目录 {}", path.display())),
-    };
-    for entry in entries {
+    let previous = files.len();
+    for entry in fs::read_dir(path).with_context(|| format!("读取显式内容配置目录 {}", path.display()))? {
         let path = entry?.path();
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             if name.ends_with(".json") && path.is_file() {
@@ -41,6 +37,7 @@ fn directory(files: &mut BTreeMap<String, PathBuf>, path: &Path, prefix: &str) -
             }
         }
     }
+    anyhow::ensure!(files.len() > previous, "显式内容配置目录缺少 JSON：{}", path.display());
     Ok(())
 }
 
@@ -54,46 +51,39 @@ fn validated_file(key: &str, path: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-/// 首次导入的业务配置只补缺；由文件维护的后端公告等配置按内容更新。
-pub fn import_startup_configs(store: &ConfigStore, cfg: &Config) -> Result<usize> {
-    let existing: BTreeSet<_> = store.config_keys("")?.into_iter().collect();
-    let mut defaults = BTreeMap::new();
+pub fn load_standalone_content_configs(cfg: &Config) -> Result<dtnext_rules::ConfigBlobs> {
+    let mut files = BTreeMap::new();
     for (prefix, path) in [
-        ("shop", cfg.shop_path.as_deref().unwrap_or("data/shop")),
-        (
-            "crisis",
-            cfg.crisis_v1_path.as_deref().unwrap_or("data/crisis"),
-        ),
-        (
-            "crisisV2",
-            cfg.crisis_v2_path.as_deref().unwrap_or("data/crisisV2"),
-        ),
+        ("shop", cfg.shop_path.as_deref()),
+        ("crisis", cfg.crisis_v1_path.as_deref()),
+        ("crisisV2", cfg.crisis_v2_path.as_deref()),
     ] {
-        directory(&mut defaults, Path::new(path), prefix)?;
+        if let Some(path) = path {
+            directory(&mut files, Path::new(path), prefix)?;
+        }
     }
-    defaults.insert(
-        VOUCHER.into(),
-        cfg.voucher_path
-            .as_deref()
-            .unwrap_or("data/depot/voucher.json")
-            .into(),
-    );
-    defaults.insert(
-        GACHA_DETAIL.into(),
-        cfg.gacha_detail_path
-            .as_deref()
-            .unwrap_or("data/gacha/gacha_detail_table.json")
-            .into(),
-    );
-    if let Some(path) = &cfg.mail_seed_file {
-        defaults.insert(MAIL.into(), PathBuf::from(path));
+    for (key, path) in [(VOUCHER, &cfg.voucher_path), (GACHA_DETAIL, &cfg.gacha_detail_path)] {
+        if let Some(path) = path {
+            files.insert(key.into(), PathBuf::from(path));
+        }
     }
+    files
+        .into_iter()
+        .map(|(key, path)| {
+            let bytes = validated_file(&key, &path)?
+                .with_context(|| format!("缺少显式内容配置 {key}：{}", path.display()))?;
+            Ok((key, bytes))
+        })
+        .collect()
+}
 
+/// 本机种子邮件与系统配置独立于玩法内容发布。
+pub fn import_startup_configs(store: &ConfigStore, cfg: &Config) -> Result<usize> {
     let mut rows = Vec::new();
-    for (key, path) in defaults {
-        if !existing.contains(&key) {
-            if let Some(bytes) = validated_file(&key, &path)? {
-                rows.push((key, ConfigWrite::IfMissing(bytes)));
+    if let Some(path) = &cfg.mail_seed_file {
+        if store.config_get(MAIL)?.is_none() {
+            if let Some(bytes) = validated_file(MAIL, Path::new(path))? {
+                rows.push((MAIL.to_owned(), ConfigWrite::IfMissing(bytes)));
             }
         }
     }

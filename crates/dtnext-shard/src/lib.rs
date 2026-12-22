@@ -71,7 +71,7 @@ pub use persist::{
 };
 pub use update::{PlayerUpdate, UpdatePolicy};
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
-pub use resources::import_startup_configs;
+pub use resources::{import_startup_configs, load_standalone_content_configs};
 mod server_notice;
 pub use router::{
     ControlError, ControlHandle, ControlRequest, ControlResult, ControlRouter, ShardDispatchError,
@@ -146,9 +146,10 @@ pub struct ShardOptions {
     pub autochess_regulation_path: Option<PathBuf>,
     pub package: Option<Arc<Package>>,
     pub stage_drop_patterns_path: Option<PathBuf>,
-    /// 服务端配置库（`data/config.redb`）：商店/危机/凭证/寻访详情/邮件种子都从这里读；
-    /// None = 静态配置全部禁用（端点退化）。
+    /// 本机系统配置库；不用于读取玩法内容。
     pub config: Option<Arc<dtnext_store::ConfigStore>>,
+    pub content_configs: dtnext_rules::ConfigBlobs,
+    pub content_config_release: Option<String>,
     pub rlv2_map_path: Option<PathBuf>,
     pub rlv2_pool_path: Option<PathBuf>,
     pub shop_free_cash: bool,
@@ -178,6 +179,8 @@ impl Default for ShardOptions {
             package: None,
             stage_drop_patterns_path: None,
             config: None,
+            content_configs: Default::default(),
+            content_config_release: None,
             rlv2_map_path: None,
             rlv2_pool_path: None,
             shop_free_cash: false,

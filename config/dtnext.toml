@@ -30,11 +30,17 @@ shards = 0                 # 0 沿用已保存的分片数，新库按系统可�
 max_players_per_shard = 512     # 每片驻留上限，超出时淘汰最久未访问的玩家
 max_hot_players_per_shard = 1   # 每片保留解析树和同步缓存的玩家数，默认 0 不限
 # snapshot_interval_ms = 60000  # 0 关闭周期快照，正常关停仍写最终快照
-# config_path = "data/config.redb" # 首次导入商店、危机、凭证、寻访详情与邮件种子后以库为准
+# config_path = "data/config.redb" # 后端公告、邮件种子与本机服务元数据
 # social_path = "data/social.redb"
 # seed_save = "run/player-seed.json"  # 只为新建玩家提供初始状态
 # version_test_account_dir = "D:/develop/DoctorateNext/run/version-test" # 本机按资源发布 ID 隔离满养测试账号，与 seed_save / package 互斥
 # package = "data/pkg/<content_hash>" # 如要固定独立包，请移除下面整个 [resource_update]
+# 独立包可显式配置配套 JSON；未配置时对应内容不启用。
+# shop_path = "data/shop"
+# crisis_v1_path = "data/crisis"
+# crisis_v2_path = "data/crisisV2"
+# voucher_path = "data/depot/voucher.json"
+# gacha_detail_path = "data/gacha/gacha_detail_table.json"
 # custom_content_path = "config/custom-content.json" # 可选，要求已选定基础内容包
 # rule_data_dir = "config/rule-data" # 可选，覆盖历史玩法 JSON；要求已选定基础内容包
 
@@ -56,7 +62,7 @@ config = "config/resources.toml"
 root = "data/resources"
 on_start = false              # 本段存在时默认 true。关闭后仍校验已有发布
 # updater = "data-package"    # 默认使用服务端同目录下的 data-package，Windows 下带 .exe
-required = false              # true 时更新失败或缺少当前发布均拒绝启动，false 可沿用更新前已验证的发布
+# 配置本段后，缺少有效的当前发布或启动更新失败都会停止启动。
 
 # 可选模块。省略各段时沿用代码默认值。
 # [storage]
