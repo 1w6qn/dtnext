@@ -485,6 +485,25 @@ struct SoloEnemySchedule {
 #[derive(Deserialize)]
 struct SoloEnemySchedules(BTreeMap<String, Vec<SoloEnemySchedule>>);
 
+#[derive(Clone, Copy)]
+struct SoloPolicyScope<'a> {
+    content_hash: &'a str,
+    activity_id: &'a str,
+    version_id: &'a str,
+    mode_id: &'a str,
+}
+
+impl<'a> From<&'a Run> for SoloPolicyScope<'a> {
+    fn from(run: &'a Run) -> Self {
+        Self {
+            content_hash: &run.content_hash,
+            activity_id: &run.activity_id,
+            version_id: &run.version_id,
+            mode_id: &run.mode_id,
+        }
+    }
+}
+
 impl SoloEnemySchedules {
     fn load(package: &Package) -> RuleResult<Option<Arc<Self>>> {
         package.cached_projection(|| {
@@ -499,8 +518,14 @@ impl SoloEnemySchedules {
         if !run.is_regulation() || run.phase == Phase::Finished {
             return Ok(None);
         }
-        let mode = &season["modeDataDict"][&run.mode_id];
-        let Some(level) = season::regulation_solo_level(package, &run.mode_id, mode) else {
+        Self::for_solo_mode(package, season, run.into())
+    }
+
+    fn for_solo_mode(
+        package: &Package, season: &Value, scope: SoloPolicyScope<'_>,
+    ) -> RuleResult<Option<Arc<Self>>> {
+        let mode = &season["modeDataDict"][scope.mode_id];
+        let Some(level) = season::regulation_solo_level(package, scope.mode_id, mode) else {
             return Ok(None);
         };
         let difficulty = mode["difficultyDesc"].as_str();
@@ -512,7 +537,7 @@ impl SoloEnemySchedules {
             _ => return Err(RuleError::internal("卫戍协议单人强化档位配置无效")),
         };
         let schedules = Self::load(package)?;
-        let rounds = schedules.as_deref().map(|rows| rows.for_run(run, season)).transpose()?.flatten();
+        let rounds = schedules.as_deref().map(|rows| rows.for_mode(scope, season)).transpose()?.flatten();
         RuleError::reject_if(
             requires_effects && rounds.is_none_or(|rounds| rounds.iter().all(Vec::is_empty)),
             "当前内容包缺少该档位的逐回合敌方强化配置，无法开始或继续卫戍协议",
@@ -521,14 +546,18 @@ impl SoloEnemySchedules {
     }
 
     fn for_run(&self, run: &Run, season: &Value) -> RuleResult<Option<&[Vec<String>]>> {
-        let mut matching = self.0.get(&run.content_hash).into_iter().flatten().filter(|s| {
-            s.activity_id == run.activity_id && s.version_id == run.version_id && s.mode_id == run.mode_id
+        self.for_mode(run.into(), season)
+    }
+
+    fn for_mode(&self, scope: SoloPolicyScope<'_>, season: &Value) -> RuleResult<Option<&[Vec<String>]>> {
+        let mut matching = self.0.get(scope.content_hash).into_iter().flatten().filter(|s| {
+            s.activity_id == scope.activity_id && s.version_id == scope.version_id && s.mode_id == scope.mode_id
         });
         let Some(schedule) = matching.next() else { return Ok(None) };
         RuleError::internal_if(matching.next().is_some(), "duplicate Stronghold solo enemy schedule")?;
         let additions = &schedule.round_additions;
         schedule.validated.get_or_init(|| {
-            let levels = season["battleDataDict"][&run.mode_id].as_object();
+            let levels = season["battleDataDict"][scope.mode_id].as_object();
             RuleError::internal_if(
                 schedule.source.trim().is_empty() || additions.is_empty()
                     || !levels.is_some_and(|levels| levels.len() == additions.len()
@@ -1228,6 +1257,36 @@ fn regulation_solo_combat_seconds(
         "invalid AutoChess solo combat mode membership",
     )?;
     combat_limit(package, version, fast, round, boss)
+}
+
+pub(super) fn solo_mode_has_rules(
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    activity: &str,
+    version: &str,
+    mode: &str,
+) -> bool {
+    let validate = || -> RuleResult {
+        SoloEnemySchedules::for_solo_mode(package, season, SoloPolicyScope {
+            content_hash: &data.content_hash, activity_id: activity, version_id: version, mode_id: mode,
+        })?;
+        regulation_solo_reload_seconds(package, version)?;
+        let rounds = rows(&season["battleDataDict"], mode)?;
+        let count = u8::try_from(rounds.len()).ok().filter(|&count| count > 0)
+            .or_internal("missing AutoChess solo rounds")?;
+        for round in 1..=count {
+            let levels = rounds.get(&round.to_string()).and_then(Value::as_array)
+                .filter(|levels| !levels.is_empty()).or_internal("missing AutoChess solo round")?;
+            for level in levels {
+                regulation_solo_combat_seconds(
+                    package, season, version, mode, round, !text(level, "bossId").is_empty(),
+                )?.or_internal("missing AutoChess solo combat limit")?;
+            }
+        }
+        Ok(())
+    };
+    validate().is_ok()
 }
 
 fn validate_solo_run_rules(package: &Package, season: &Value, run: &Run) -> RuleResult {

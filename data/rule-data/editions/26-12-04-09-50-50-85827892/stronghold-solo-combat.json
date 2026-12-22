@@ -1,0 +1,14 @@
+{
+  "V3_1": {
+    "ordinaryRoundSeconds": [45, 45, 55, 55, 55, 70, 85, 85, 95, 95, 115, 115, 115],
+    "fastOrdinaryRounds": 8,
+    "bossNormalSeconds": 120,
+    "source": "https://prts.wiki/index.php?title=%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE/%E5%B8%AE%E5%8A%A9v2&oldid=458700#%E4%BD%9C%E6%88%98%E7%BB%93%E7%AE%97"
+  },
+  "V3_1_1": {
+    "ordinaryRoundSeconds": [45, 45, 55, 55, 55, 70, 85, 85, 95, 95, 115, 115, 115],
+    "fastOrdinaryRounds": 8,
+    "bossNormalSeconds": 120,
+    "source": "https://prts.wiki/index.php?title=%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE/%E5%B8%AE%E5%8A%A9v2&oldid=458700#%E4%BD%9C%E6%88%98%E7%BB%93%E7%AE%97"
+  }
+}

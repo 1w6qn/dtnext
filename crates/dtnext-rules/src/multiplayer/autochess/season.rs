@@ -311,6 +311,7 @@ impl<'a> RegulationModeUnlocks<'a> {
 fn refresh_modes(
     modes: &mut Map<String, Value>, package: &Package, rows: &Map<String, Value>,
     now: i64, period: &str, regulation: bool, bonus_unlock_level: Option<u8>,
+    available: impl Fn(&str, &str) -> bool,
 ) -> RuleResult {
     let completed = modes.clone();
     let regulation = if regulation {
@@ -341,11 +342,12 @@ fn refresh_modes(
         let started = row.field_i64("startTime").unwrap_or(i64::MAX) <= now;
         mode.insert("unlock".into(), json!(unlocked));
         mode.entry("completeCnt".to_string()).or_insert(json!(0));
-        mode.insert("open".into(), json!(started && match period {
+        let open = started && match period {
             "SEASON" => true,
             "OFFSEASON" => kind == "SINGLE" || kind == "LOCAL",
             _ => false,
-        }));
+        };
+        mode.insert("open".into(), json!(open && available(id, kind)));
     }
     Ok(())
 }
@@ -762,7 +764,11 @@ fn refresh_permanent(
         .then(|| state.get_i64(&regulation_bonus_path(activity_id)))
         .flatten()
         .and_then(|level| u8::try_from(level).ok());
-    refresh_modes(modes, package, rows, now, period, regulation, bonus_unlock_level)?;
+    // 发布缺少某个单人档的规则时，仅隐藏该档入口；账号已获得的资格仍由原生进度保存。
+    refresh_modes(modes, package, rows, now, period, regulation, bonus_unlock_level, |mode, kind| {
+        !regulation || kind != "SINGLE"
+            || simulation::solo_mode_has_rules(package, data, season, activity_id, version_id, mode)
+    })?;
     for (id, mode) in modes.iter() {
         let was_available = previous.get(id).is_some_and(|m| m["open"] == true && m["unlock"] == true);
         if !was_available && mode["open"] == true && mode["unlock"] == true {

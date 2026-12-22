@@ -1,0 +1,13 @@
+{
+  "formatVersion": 1,
+  "contentHash": "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf",
+  "clientVersion": "2.8.01",
+  "resVersion": "26-12-16-17-03-02-23582173",
+  "files": {
+    "battle-policy.json": "7def54c705982131d7f23138cacb3f8a4685ff9f508677191d6a0c3eca77bfdf",
+    "rlv2-jiyuan-settlement.json": "47cd1017b477f4eeae863fc1f54770418222a7aa642dae940d2b6174b9e086f8",
+    "stronghold-solo-combat.json": "1f606ce0b962e5194dab9de54746786087a1b3859d90b71022e77ab1e5551fc1",
+    "stronghold-solo-enemy-effects.json": "0ec132c392f5394d5a74a993775da7f51e9bb9087381f45cd9db89f59e65a43d",
+    "stronghold-solo-reload.json": "3594bd891daf7788307c6f2f7874da113190d378bc30236138f034778cc4a9b4"
+  }
+}
