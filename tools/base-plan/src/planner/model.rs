@@ -41,6 +41,7 @@ impl<'a> Model<'a> {
         with_details: bool,
     ) -> Result<Self> {
         let formulas = tick.formulas;
+        let trading = tick.trading.ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
         let exp_items: BTreeMap<String, i64> = formulas
             .values()
             .filter_map(|f| {
@@ -192,7 +193,7 @@ impl<'a> Model<'a> {
         if let Some(plan) = &options.orundum {
             ensure!(!options.daily.fixed_trades.contains(&plan.trade_slot),
                 "搓玉贸易站已锁定接单策略，请选择其他贸易站");
-            orundum::validate(plan, options, &rooms, formulas, state, tick.trading)?;
+            orundum::validate(plan, options, &rooms, formulas, state, trading)?;
         }
         rooms.sort_by(|a, b| a.id.cmp(&b.id));
         ensure!(
@@ -228,6 +229,7 @@ impl<'a> Model<'a> {
             package,
             formulas: formulas.iter().map(|(id, f)| (id.clone(), f)).collect(),
             tick,
+            trading,
             rooms,
             shortlist,
             gold_formula,

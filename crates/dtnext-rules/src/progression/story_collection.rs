@@ -37,52 +37,15 @@ pub fn has_open_rewards(package: &Package, now: i64) -> bool {
     windows.0.iter().any(|window| window.contains(&now))
 }
 
-fn favor_fallback(id: &str) -> &'static [&'static str] {
-    match id {
-        "act10d5" => &[
-            "char_197_poca",
-            "char_373_lionhd",
-            "char_258_podego",
-            "char_405_absin",
-        ],
-        "act13d0" => &[
-            "char_350_surtr",
-            "char_365_aprl",
-            "char_388_mint",
-            "char_271_spikes",
-        ],
-        "act15d5" => &["char_332_archet", "char_338_iris", "char_452_bstalk"],
-        "act7mini" => &[
-            "char_426_billro",
-            "char_478_kirara",
-            "char_369_bena",
-            "char_469_indigo",
-        ],
-        "act9mini" => &["char_430_fartth", "char_431_ashlok"],
-        "act10mini" => &["char_377_gdglow", "char_492_quercu"],
-        "act12mini" => &["char_4064_mlynar", "char_4032_provs"],
-        "act13mini" => &["char_4067_lolxh"],
-        "act14mini" => &["char_4082_qiubai", "char_4083_chimes"],
-        "act15mini" => &["char_2012_typhon", "char_341_sntlla"],
-        "act16mini" => &["char_4117_ray", "char_4081_warmy"],
-        "act17mini" => &["char_4146_nymph", "char_4147_mitm"],
-        "act18mini" => &["char_4010_etlchi", "char_4173_nowell"],
-        "act19mini" => &["char_1043_leizi2", "char_4196_reckpr"],
-        "act20mini" => &["char_4037_demetr", "char_4031_liesel"],
-        "act21mini" => &["char_4229_aphris", "char_4234_pedro"],
-        _ => &[],
-    }
-}
-
-fn favor_chars<'a>(id: &str, data: &Record<'a>, now: i64) -> Vec<&'a str> {
-    let list = some_or!(data.list("FavorUpList").filter(|list| list.len() > 0), return favor_fallback(id).to_vec());
+fn favor_chars<'a>(data: &Record<'a>, now: i64) -> Vec<&'a str> {
+    let list = some_or!(data.list("FavorUpList"), return Vec::new());
     list.records()
         .filter_map(|row| {
             let value = row.table("Value")?;
             let start = value.i64_or_zero("DisplayStartTime");
             let end = value.i64_or_zero("DisplayEndTime");
             (now >= start && (end <= 0 || now <= end))
-                .then(|| value.str("CharId").or_else(|| row.str("Key")))?
+                .then(|| value.nonempty_str("CharId"))?
         })
         .collect()
 }
@@ -102,7 +65,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
             if let Some(token) = data.str("TokenItemId") {
                 wallet(id, shop, token).credit(state, 0)?;
                 let path = ["activity", TYPE, id, "favorList"];
-                let favor = json!(favor_chars(id, &data, now));
+                let favor = json!(favor_chars(&data, now));
                 if state.get(&path).as_ref() != Some(&favor) {
                     state.set_value(&path, favor)?;
                 }
@@ -233,9 +196,8 @@ pub(crate) fn battle_favor<'a>(
                         (0..zones.len()).any(|index| zones.str(index) == zone)
                     })))
         {
-            boosted.extend(favor_chars(id, &data, now));
+            boosted.extend(favor_chars(&data, now));
         }
     }
-    boosted.extend(legacy::battle_favor(Some(package), now, stage));
     boosted
 }

@@ -311,6 +311,7 @@ struct Model<'a> {
     package: &'a Package,
     formulas: BTreeMap<String, &'a rules::ManufactFormula>,
     tick: BuildingTickResources<'a>,
+    trading: &'a rules::TradingConstants,
     rooms: Vec<Room>,
     shortlist: BTreeMap<&'static str, Vec<(i64, usize)>>,
     gold_formula: Option<String>,
@@ -832,7 +833,7 @@ impl Model<'_> {
                         "O_DIAMOND"
                     };
                     let outcome = rules::trading::change_strategy_with_constants(
-                        state, self.tick.trading, slot, strategy,
+                        state, self.trading, slot, strategy,
                     )?;
                     if !outcome.room_found
                         || state.get_str(&["building", "rooms", "TRADING", slot, "strategy"])
@@ -1392,12 +1393,13 @@ pub(crate) fn solve(
     let formulas = rules::load_manufact_formulas(package);
     let constants = rules::accrue::load_building_constants(package)
         .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
-    let trading = rules::load_trading_constants(package);
+    let trading = rules::load_trading_constants(package)
+            .ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
     let clue = rules::clue::load_clue_constants(package)?;
     let tick = BuildingTickResources {
         formulas: &formulas,
         constants: Some(&constants),
-        trading: &trading,
+        trading: Some(&trading),
         clue: Some(&clue),
         package: Some(package),
     };

@@ -153,7 +153,7 @@ impl Model<'_> {
                 ensure!(!self.options.daily.fixed_trades.contains(&slot_id), "locked strategy changed: {slot_id}");
                 let result = rules::trading::change_strategy_with_constants(
                     state,
-                    self.tick.trading,
+                    self.trading,
                     &slot_id,
                     &strategy,
                 )?;

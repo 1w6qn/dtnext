@@ -108,12 +108,13 @@ pub(crate) fn prepare(
         let formulas = rules::load_manufact_formulas(package);
         let constants = rules::accrue::load_building_constants(package)
         .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
-        let trading = rules::load_trading_constants(package);
+        let trading = rules::load_trading_constants(package)
+            .ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
         let clue = rules::clue::load_clue_constants(package)?;
         let tick = BuildingTickResources {
             formulas: &formulas,
             constants: Some(&constants),
-            trading: &trading,
+            trading: Some(&trading),
             clue: Some(&clue),
             package: Some(package),
         };

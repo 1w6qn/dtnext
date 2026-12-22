@@ -77,7 +77,7 @@ pub(super) struct ShardResources {
     pub(super) item_catalog: dtnext_rules::ItemCatalog,
     pub(super) char_names: dtnext_rules::CharNameIndex,
     pub(super) building_constants: Option<BuildingConstants>,
-    pub(super) trading: TradingConstants,
+    pub(super) trading: Option<TradingConstants>,
     pub(super) clue: Option<ClueConstants>,
     pub(super) furniture: Arc<FurnitureIndex>,
     pub(super) max_favor: i64,
@@ -88,10 +88,14 @@ impl ShardResources {
         dtnext_rules::building_timeline::BuildingTickResources {
             formulas: &self.manufact_formulas,
             constants: self.building_constants.as_ref(),
-            trading: &self.trading,
+            trading: self.trading.as_ref(),
             clue: self.clue.as_ref(),
             package: self.package.as_deref(),
         }
+    }
+
+    pub(super) fn trading(&self) -> crate::ShardResult<&TradingConstants> {
+        self.trading.as_ref().ok_or_else(|| crate::ShardError::unavailable("内容包缺少贸易站规则"))
     }
 
     pub(super) fn begin_save_replace<'a>(
@@ -294,10 +298,7 @@ impl ShardResources {
             .unwrap_or_default();
         let manufact_input_capacity = package.as_deref().and_then(dtnext_rules::manufact_input_capacity);
         let building_constants = package.as_deref().and_then(dtnext_rules::load_building_constants);
-        let trading = package
-            .as_deref()
-            .map(dtnext_rules::load_trading_constants)
-            .unwrap_or_default();
+        let trading = package.as_deref().and_then(dtnext_rules::load_trading_constants);
         let clue = package.as_deref().and_then(|package| {
             match dtnext_rules::load_clue_constants(package) {
                 Ok(constants) => Some(constants),

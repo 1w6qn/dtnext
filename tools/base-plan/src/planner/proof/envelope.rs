@@ -294,7 +294,7 @@ impl Envelope {
         let mut factory = BTreeMap::new();
         let mut trade = BTreeMap::new();
         let mut stock_limit = 0;
-        let rate = model.tick.trading.gold_rate;
+        let rate = model.trading.gold_rate;
         // 放宽等级条件覆盖已解锁的所有档位。没有零交付技能时，可直接给每根赤金定价。
         let mut free_orders = false;
         let mut two_bar_special = false;
@@ -417,7 +417,7 @@ impl Envelope {
                             rules::trading::order_envelope(
                                 model.package,
                                 state,
-                                model.tick.trading,
+                                model.trading,
                                 level,
                                 r.seats,
                             )
@@ -551,7 +551,7 @@ impl Envelope {
         let long = self.long_orders.as_ref()?;
         // 排班未生效前即将完成的订单或零耗时锁单可能改变溢价归属。
         long.first_synchronized_ids?;
-        let price = model.tick.trading.gold_rate;
+        let price = model.trading.gold_rate;
         let bonus = self.long_bonus?;
         let first_full = *long.full_orders.first()?;
         let reserve = model.reserve.max(model.options.end_gold_reserve.unwrap_or(0));
@@ -646,7 +646,7 @@ impl Envelope {
         let shortfall = i128::from(model.options.min_lmd) - i128::from(opening.lmd) - premium;
         if shortfall <= 0 { return None; }
         // 旧单溢价与长单加成已另计。普通新单用内容包单价，避免重复计入兜底价中的加成。
-        let price = i128::from(model.tick.trading.gold_rate);
+        let price = i128::from(model.trading.gold_rate);
         if price <= 0 { return None; }
         let spend = (shortfall + price - 1) / price;
         let mut state = opening.state.fork();
@@ -713,7 +713,7 @@ impl Envelope {
             }
             let target = model.options.min_lmd.checked_sub(opening.lmd).ok_or("invalid-pay-target")?;
             let gold = i64::try_from(max_spend).map_err(|_| "invalid-gold-budget")?;
-            let low = long.paid_trade_work_lower_bound(*model.tick.trading, gold, target, &old, unlocked)
+            let low = long.paid_trade_work_lower_bound(*model.trading, gold, target, &old, unlocked)
                 .ok_or("unsupported-paid-state-space")?;
             let high = long.total_trade_work_upper_bound(&durations).and_then(|v| i64::try_from(v).ok())
                 .ok_or("unproven-trade-work-capacity")?;
@@ -977,7 +977,7 @@ impl Envelope {
     ) -> Option<TerminalPremiumFloor> {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?).max(0);
-        let unit = i128::from(model.tick.trading.gold_rate);
+        let unit = i128::from(model.trading.gold_rate);
         if bonus == 0 || unit <= 0 || target <= 0 { return None; }
         let mut state = node.state.fork();
         if long.full_orders.len() != 2 || rules::accrue::building_clock(&mut state) != Some(shift.start) {
@@ -1037,7 +1037,7 @@ impl Envelope {
     fn terminal_payout_bonus_upper(&self, model: &Model<'_>, state: &mut PlayerState, shift: Shift) -> Option<i128> {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?);
-        let unit = model.tick.trading.gold_rate;
+        let unit = model.trading.gold_rate;
         if bonus <= 0 || unit <= 0 || long.full_orders.len() != 2 || model.options.orundum.is_some()
             || model.options.max_drones > 0 || model.options.drain_natural_drones || !shift.visit_at_end
             || !rules::trading::fixed_orders_enabled(state)
@@ -1068,7 +1068,7 @@ impl Envelope {
         let spendable = left.min(terminal.qualified_gold_upper)
             .saturating_sub(model.reserve.max(model.options.end_gold_reserve.unwrap_or(0))).max(0);
         let Some(extra) = self.terminal_payout_bonus_upper(model, &mut node.state.fork(), shift) else { return None; };
-        let projected = i128::from(spendable).checked_mul(i128::from(model.tick.trading.gold_rate))
+        let projected = i128::from(spendable).checked_mul(i128::from(model.trading.gold_rate))
             .and_then(|base| base.checked_add(extra))
             .and_then(|total| total.checked_add(i128::from(node.lmd)))
             .and_then(|cap| i64::try_from(cap).ok());
@@ -1131,7 +1131,7 @@ impl Envelope {
         let mut existing = 0;
         let mut visible = (0_i64, 0_i128);
         let mut legacy = 0;
-        let rate = model.tick.trading.gold_rate;
+        let rate = model.trading.gold_rate;
         // 末班持有者只能在一站工作。站位未定时每站单独扣除其接手的订单。
         let mut complete_trade_layout = || {
             state.object_keys(&["building", "rooms", "TRADING"]).is_some_and(|actual| {
@@ -1285,7 +1285,7 @@ impl Envelope {
                     o["goldBars"]
                         .as_i64()
                         .zip(o["lmd"].as_i64())
-                        .is_some_and(|(n, v)| v > n.saturating_mul(model.tick.trading.gold_rate))
+                        .is_some_and(|(n, v)| v > n.saturating_mul(model.trading.gold_rate))
                 })
                 .count();
             remaining.min((bound.max_orders - used as i64).max(0))
@@ -1382,7 +1382,7 @@ impl Envelope {
                 let payable_pending = pending.as_ref().filter(|_| !(exact_vacancy && opening_lock_blocks));
                 for order in stock.unwrap().iter().chain(payable_pending).filter_map(|o| gold_order(id, o)) {
                     cash = cash.saturating_add(order.lmd.max(0));
-                    premiums += i64::from(order.lmd > model.tick.trading.gold_rate.saturating_mul(order.cost));
+                    premiums += i64::from(order.lmd > model.trading.gold_rate.saturating_mul(order.cost));
                 }
                 premium_on_hand = premium_on_hand.saturating_add(premiums);
                 let room_capped = if vacant {
@@ -1404,7 +1404,7 @@ impl Envelope {
                             .saturating_sub(1).max(0)
                     } else { 0 };
                     bound.pending_crew_cash_ceiling(&prior, desired, speed, shifts[0].end - shifts[0].start,
-                        model.tick.trading.gold_rate, opening_lock_credited, incoming)
+                        model.trading.gold_rate, opening_lock_credited, incoming)
                         .map(|from_work| from_work.saturating_add(cash))
                 } else { None };
                 if let Some(capped) = room_capped {
@@ -1428,7 +1428,7 @@ impl Envelope {
             // 只有长单能溢价时，每领取一次加成至少需要四根。
             let gain = match self.long_bonus {
                 Some(bonus) if batches => {
-                    let unit = i128::from(model.tick.trading.gold_rate);
+                    let unit = i128::from(model.trading.gold_rate);
                     let bonus = i128::from(bonus);
                     let count = (available / 4).min(order_budget);
                     let mut payout = i128::from(available) * unit + i128::from(count) * bonus;

@@ -160,7 +160,7 @@ pub(crate) fn long_order_rate_bound(
         }
         old = old.max(speed);
     }
-    let base = crate::trading::load_trading_constants(package).order_limit(level);
+    let base = crate::trading::load_trading_constants(package)?.order_limit(level);
     let mut roster = Vec::new();
     let mut central = Vec::new();
     let mut unknown = false;

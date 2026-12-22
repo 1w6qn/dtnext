@@ -14,10 +14,6 @@ pub use long_bound::{CrewOrderClock, CrewSeatCatalog, LongOrderBound};
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 
-pub const DEFAULT_GOLD_RATE: i64 = 500;
-pub const DEFAULT_REDUCE_TIME_UNIT: i64 = 180;
-pub const DEFAULT_ORDER_LIMITS: [i64; 3] = [6, 8, 10];
-pub const DEFAULT_STRATEGY_UNLOCK_LEVEL: i64 = 3;
 
 /// 普通订单各档交付数权重；2.7.91 内容包仅给档位，权重取 PRTS 贸易站 r448466。
 const DISTRIBUTION: [&[(i64, i64)]; 3] = [
@@ -57,15 +53,14 @@ pub struct TradingConstants {
     pub strategy_unlock_level: i64,
 }
 
-impl Default for TradingConstants {
-    fn default() -> Self {
-        Self {
-            gold_rate: DEFAULT_GOLD_RATE,
-            reduce_time_unit: DEFAULT_REDUCE_TIME_UNIT,
-            order_limits: DEFAULT_ORDER_LIMITS,
-            order_rarities: [1, 2, 3],
-            strategy_unlock_level: DEFAULT_STRATEGY_UNLOCK_LEVEL,
-        }
+#[cfg(test)]
+pub(crate) fn trading_fixture() -> TradingConstants {
+    TradingConstants {
+        gold_rate: 500,
+        reduce_time_unit: 180,
+        order_limits: [6, 8, 10],
+        order_rarities: [1, 2, 3],
+        strategy_unlock_level: 3,
     }
 }
 
@@ -84,47 +79,27 @@ impl TradingConstants {
     }
 }
 
-pub fn load_trading_constants(package: &Package) -> TradingConstants {
-    let mut out = TradingConstants::default();
-    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return out);
-    if let Some(unit) = root.i64("TradingReduceTimeUnit").filter(|value| *value > 0) {
-        out.reduce_time_unit = unit;
+pub fn load_trading_constants(package: &Package) -> Option<TradingConstants> {
+    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    let phases = root.table("TradingData")?.list("Phases")?;
+    let mut order_limits = [0; 3];
+    let mut order_rarities = [0; 3];
+    for i in 0..order_limits.len() {
+        let phase = phases.table(i)?;
+        order_limits[i] = phase.i64("OrderLimit").filter(|value| *value > 0)?;
+        order_rarities[i] = phase.i64("OrderRarity")
+            .filter(|value| (1..=DISTRIBUTION.len() as i64).contains(value))?;
     }
-    if let Some(level) = root
-        .i64("TradingStrategyUnlockLevel")
-        .filter(|value| *value > 0)
-    {
-        out.strategy_unlock_level = level;
-    }
-    if let Some(table) = root.table("TradingData") {
-        if let Some(phases) = table.list("Phases") {
-            for i in 0..phases.len().min(3) {
-                let phase = some_or!(phases.table(i), continue);
-                if let Some(limit) = phase.i64("OrderLimit").filter(|value| *value > 0) {
-                    out.order_limits[i] = limit;
-                }
-                if let Some(rarity) = phase
-                    .i64("OrderRarity")
-                    .filter(|value| (1..=DISTRIBUTION.len() as i64).contains(value))
-                {
-                    out.order_rarities[i] = rarity;
-                }
-            }
-        }
-    }
-    if let Some(items) = root.list("GoldItems") {
-        for i in 0..items.len() {
-            let Some(item) = items.table(i) else { continue };
-            let Some(key) = item.str("Key") else { continue };
-            if key != "3003" {
-                continue;
-            }
-            if let Some(rate) = item.i64("Value").filter(|value| *value > 0) {
-                out.gold_rate = rate;
-            }
-        }
-    }
-    out
+    let mut gold = root.records("GoldItems").filter(|row| row.str("Key") == Some("3003"));
+    let gold_rate = gold.next()?.i64("Value").filter(|value| *value > 0)?;
+    if gold.next().is_some() { return None; }
+    Some(TradingConstants {
+        gold_rate,
+        reduce_time_unit: root.i64("TradingReduceTimeUnit").filter(|value| *value > 0)?,
+        order_limits,
+        order_rarities,
+        strategy_unlock_level: root.i64("TradingStrategyUnlockLevel").filter(|value| *value > 0)?,
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -562,10 +537,8 @@ pub(crate) fn long_order_mood_applies(state: &mut PlayerState, slot: &str) -> bo
     let Some(stock) = state.array_len(&tr_path(slot, "stock")) else {
         return false;
     };
-    let level = state.get_i64(&["building", "roomSlots", slot, "level"]).unwrap_or(1);
-    let limit = state.get_i64(&tr_path(slot, "stockLimit"))
-        .unwrap_or_else(|| TradingConstants::default().order_limit(level))
-        .max(1);
+    let Some(limit) = state.get_i64(&tr_path(slot, "stockLimit")).filter(|&limit| limit > 0)
+    else { return false; };
     if stock as i64 >= limit {
         return false;
     }
@@ -627,7 +600,7 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
     if !fixed_orders_enabled(state) {
         return Ok(());
     }
-    let constants = load_trading_constants(package);
+    let Some(constants) = load_trading_constants(package) else { return Ok(()); };
     let uid = state.get_i64_or_zero(&status_path("uid"));
     let slots = state.object_keys(&["building", "rooms", "TRADING"]).unwrap_or_default();
     let initialize = now > 0 && TRADE_INIT.enabled(state);
@@ -813,7 +786,7 @@ pub(crate) fn apply_trade_limit_projection(
     package: &Package,
     control: Option<&crate::mood::ControlProjection>,
 ) -> RuleResult<usize> {
-    let constants = load_trading_constants(package);
+    let Some(constants) = load_trading_constants(package) else { return Ok(0); };
     let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some()
         || crate::mood::control_static_skill_scope_enabled(state)
     {
@@ -1170,14 +1143,6 @@ fn strategy_locked(
         .map_or(level, |status| crate::construction::completed_slot_level(status, level));
     !matches!(strategy, "O_GOLD" | "O_DIAMOND")
         || (strategy == "O_DIAMOND" && completed < constants.strategy_unlock_level.max(1))
-}
-
-pub fn change_strategy(
-    state: &mut PlayerState,
-    slot_id: &str,
-    strategy: &str,
-) -> RuleResult<StrategyOutcome> {
-    change_strategy_with_constants(state, &TradingConstants::default(), slot_id, strategy)
 }
 
 /// Native negotiation selects the strategy for subsequently generated orders.

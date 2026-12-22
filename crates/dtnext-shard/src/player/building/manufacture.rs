@@ -15,7 +15,7 @@ impl PlayerWorker {
         {
             let trading = dtnext_rules::load_trading_constants(package);
             return dtnext_rules::building_timeline::refresh_events(
-                &mut self.player, formulas, &trading, now, Some(package),
+                &mut self.player, formulas, trading.as_ref(), now, Some(package),
             ).map_err(|error| RuleError::internal(error.to_string()));
         }
         for slot in slots {

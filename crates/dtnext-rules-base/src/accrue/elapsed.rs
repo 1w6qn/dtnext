@@ -21,7 +21,7 @@ pub fn advance_building(
     package: Option<&Package>,
     constants: Option<&BuildingConstants>,
     formulas: &HashMap<String, ManufactFormula>,
-    trading: &TradingConstants,
+    trading: Option<&TradingConstants>,
     clue: Option<&ClueConstants>,
     now: i64,
 ) -> anyhow::Result<bool> {
@@ -34,7 +34,7 @@ fn advance_interval(
     package: Option<&Package>,
     constants: Option<&BuildingConstants>,
     formulas: &HashMap<String, ManufactFormula>,
-    trading: &TradingConstants,
+    trading: Option<&TradingConstants>,
     clue: Option<&ClueConstants>,
     now: i64,
     wall_now: Option<i64>,
@@ -69,7 +69,7 @@ fn advance_interval(
             next_skill_boundary(state, cursor, Some(package))
                 .map_or(stop, |boundary| boundary.min(stop))
                 .min(now)
-                .min(next_order_completion(state, trading, cursor).unwrap_or(now))
+                .min(trading.and_then(|cfg| next_order_completion(state, cfg, cursor)).unwrap_or(now))
                 .min(
                     if let Some(clue) = clue {
                         crate::clue::next_clue_completion_at(state, package, clue, cursor, wall_now)?
@@ -91,7 +91,9 @@ fn advance_interval(
         for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
             crate::accrue_manufacture(state, formulas, &slot, next)?;
         }
-        crate::accrue_trading_with_package(state, trading, package, next)?;
+        if let Some(trading) = trading {
+            crate::accrue_trading_with_package(state, trading, package, next)?;
+        }
         accrue_training_with_package(state, package, next)?;
         if let Some(package) = package.filter(|_| track_contacts) {
             super::hire::advance_hire(state, package, next)?;
@@ -148,7 +150,7 @@ pub fn fast_forward_work(
     package: &Package,
     constants: Option<&BuildingConstants>,
     formulas: &HashMap<String, ManufactFormula>,
-    trading: &TradingConstants,
+    trading: Option<&TradingConstants>,
     clue: Option<&ClueConstants>,
     now: i64,
     seconds: i64,
@@ -475,7 +477,7 @@ mod trade_segment_tests {
     #[test]
     fn tied_natural_deadline_completes_both_without_work_on_successors() {
         let mut state = anchored_two_stations(300.0);
-        let constants = TradingConstants::default();
+        let constants = crate::trading::trading_fixture();
         let next = next_order_completion(&mut state, &constants, 100).unwrap();
         assert_eq!(next, 400);
         let result = crate::trading::accrue_trading_with_package(&mut state, &constants, None, next).unwrap();
@@ -494,7 +496,7 @@ mod trade_segment_tests {
     #[test]
     fn an_unchecked_tiny_imported_remainder_can_backfill_one_second() {
         let mut state = anchored_two_stations(1.0e-16);
-        let constants = TradingConstants::default();
+        let constants = crate::trading::trading_fixture();
         let next = next_order_completion(&mut state, &constants, 100).unwrap();
         assert_eq!(next, 101);
         let result = crate::trading::accrue_trading_with_package(&mut state, &constants, None, next).unwrap();

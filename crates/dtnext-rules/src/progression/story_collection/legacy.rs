@@ -193,27 +193,3 @@ pub(super) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) -> bool {
     }
     changed
 }
-
-pub(crate) fn battle_favor(
-    package: Option<&Package>,
-    started_at: i64,
-    stage_id: &str,
-) -> Vec<&'static str> {
-    if stage_id.starts_with("camp_") {
-        return Vec::new();
-    }
-    let package = some_or!(package, return Vec::new());
-    let mut chars = Vec::new();
-    if ActivityPeriod::Play.is_open_with_positive_start(package, "act4d0", started_at) {
-        chars.extend([
-            "char_248_mgllan",
-            "char_279_excu",
-            "char_131_flameb",
-            "char_190_clour",
-        ]);
-    }
-    if ActivityPeriod::Play.is_open_with_positive_start(package, "act7d5", started_at) {
-        chars.extend(["char_2013_cerber", "char_306_leizi"]);
-    }
-    chars
-}

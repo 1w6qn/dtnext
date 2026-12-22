@@ -329,7 +329,7 @@ pub fn refresh_staffing(state: &mut PlayerState, package: Option<&Package>, now:
     if let Some(package) = package.filter(|_| crate::trading::PRODUCTION_IDLE.enabled(state)) {
         let formulas = crate::manufacture::load_manufact_formulas(package);
         let trading = crate::trading::load_trading_constants(package);
-        crate::building_timeline::refresh_events(state, &formulas, &trading, now, Some(package))
+        crate::building_timeline::refresh_events(state, &formulas, trading.as_ref(), now, Some(package))
             .map_err(|error| crate::RuleError::internal(error.to_string()))?;
     } else if let Some(package) = package.filter(|_| !manufacture_transitions.is_empty()) {
         let formulas = crate::manufacture::load_manufact_formulas(package);
@@ -357,7 +357,7 @@ pub fn accrue_building_outputs_to(
                 Some(package),
                 load_building_constants(package).as_ref(),
                 &crate::manufacture::load_manufact_formulas(package),
-                &crate::trading::load_trading_constants(package),
+                crate::trading::load_trading_constants(package).as_ref(),
                 crate::clue::load_clue_constants(package).ok().as_ref(),
                 ts,
             )
@@ -372,8 +372,9 @@ pub fn accrue_building_outputs_to(
         for slot_id in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
             crate::manufacture::accrue_manufacture(state, &formulas, &slot_id, ts)?;
         }
-        let trading = crate::trading::load_trading_constants(package);
-        crate::trading::accrue_trading_with_package(state, &trading, Some(package), ts)?;
+        if let Some(trading) = crate::trading::load_trading_constants(package) {
+            crate::trading::accrue_trading_with_package(state, &trading, Some(package), ts)?;
+        }
     }
     accrue_training(state, ts).map_err(|err| crate::RuleError::internal(err.to_string()))?;
     Ok(())

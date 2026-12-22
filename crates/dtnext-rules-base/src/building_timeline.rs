@@ -20,7 +20,7 @@ const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 pub struct BuildingTickResources<'a> {
     pub formulas: &'a HashMap<String, ManufactFormula>,
     pub constants: Option<&'a BuildingConstants>,
-    pub trading: &'a TradingConstants,
+    pub trading: Option<&'a TradingConstants>,
     pub clue: Option<&'a ClueConstants>,
     pub package: Option<&'a Package>,
 }
@@ -82,7 +82,7 @@ pub fn fast_forward(
 pub fn refresh_events(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
-    trading: &TradingConstants,
+    trading: Option<&TradingConstants>,
     ts: i64,
     package: Option<&Package>,
 ) -> Result<()> {
@@ -101,6 +101,7 @@ pub fn refresh_events(
                 }
                 "MANUFACTURE" => tick_manufacture(player, formulas, &slot, ts)?.map(|(next, _)| next),
                 "TRADING" if player.get_i64(&tr_path(&slot, "state")) == Some(1) => {
+                    let Some(trading) = trading else { continue };
                     let level = player.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(1);
                     let limit = player.get_i64(&tr_path(&slot, "stockLimit"))
                         .unwrap_or_else(|| trading.order_limit(level)).max(1);

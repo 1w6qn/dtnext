@@ -83,7 +83,7 @@ player_commands! {
             });
         SettleSale { room_slot_ids: Vec<String> } =>
             commit_timed_building_request(persist::OP_SETTLE_SALE, |player, resources| {
-                let trading = &resources.trading;
+                let trading = resources.trading()?;
                 let delivered = player.deliver_trade(trading, now, &room_slot_ids, |state, package|
                     dtnext_rules::settle_sale(state, package, trading, &room_slot_ids, now))?;
                 operation_info!("player::building::trading",
@@ -92,7 +92,7 @@ player_commands! {
             });
         DeliveryOrder { slot_id: String, order_id: Option<i64> } =>
             commit_timed_building_request(persist::OP_DELIVERY_ORDER, |player, resources| {
-                let delivered = player.deliver_trade(&resources.trading, now, &[&slot_id], |state, package|
+                let delivered = player.deliver_trade(resources.trading()?, now, &[&slot_id], |state, package|
                     dtnext_rules::delivery_order(state, package, now, &slot_id, order_id))?;
                 operation_info!("player::building::trading",
                     slot = slot_id.as_str(), order_id, delivered = delivered.count() > 0, "deliveryOrder");
@@ -100,14 +100,14 @@ player_commands! {
             });
         DeliveryBatchOrder { slot_list: Vec<String> } =>
             commit_timed_building_request(persist::OP_DELIVERY_BATCH_ORDER, |player, resources| {
-                let delivered = player.deliver_trade(&resources.trading, now, &slot_list, |state, package|
+                let delivered = player.deliver_trade(resources.trading()?, now, &slot_list, |state, package|
                     dtnext_rules::delivery_batch(state, package, now, &slot_list))?;
                 player.delivery_batch_reply(delivered, slot_list.len())
             });
         AccelerateOrder { slot_id: String, order_id: Option<i64>, cost: Option<i64> } =>
             commit_timed_building_request(persist::OP_ACCELERATE_ORDER, |player, resources| {
+                let trading = resources.trading()?;
                 if rules::labor::assist_unlocked(&mut player.player, player.package.as_deref()) {
-                    let trading = &resources.trading;
                     if let Some(order_id) = order_id {
                         let outcome = player.edit_order(trading, now,
                             |state, package| rules::accelerate_order(state, trading, &slot_id, order_id, cost, now, package),
@@ -128,7 +128,7 @@ player_commands! {
             commit_timed_building_request(persist::OP_CHANGE_STRATEGY, |player, resources| {
                 player.accrue_before_building_action(now)?;
                 let outcome = rules::trading::change_strategy_with_constants(
-                    &mut player.player, &resources.trading, &slot_id, &strategy,
+                    &mut player.player, resources.trading()?, &slot_id, &strategy,
                 )?;
                 operation_info!("player::building::trading", slot = slot_id.as_str(),
                     found = outcome.room_found, changed = outcome.changed, "changeStrategy");
@@ -141,7 +141,7 @@ player_commands! {
         } =>
             commit_timed_building_request(persist::OP_CHANGE_SALE_SOLUTION, |player, resources| {
                 let timed = player.accrue_before_building_action(now)?;
-                let trading = &resources.trading;
+                let trading = resources.trading()?;
                 let outcome = rules::change_sale_solution(
                     &mut player.player, trading, &slot_id, strategy.as_deref(), stock_limit,
                 )?;
@@ -161,7 +161,7 @@ player_commands! {
             });
         DeleteOrder { slot_id: String, order_id: i64 } =>
             commit_timed_building_request(persist::OP_DELETE_ORDER, |player, resources| {
-                let trading = &resources.trading;
+                let trading = resources.trading()?;
                 let outcome = player.edit_order(trading, now,
                     |state, _| rules::delete_order(state, &slot_id, order_id), |o| o.removed,
                 )?;

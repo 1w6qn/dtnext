@@ -478,7 +478,7 @@ pub fn credit_active_share_visit(
     }
     let bonus = some_or!(clue.i64("ParticipantsBonus").filter(|value| *value > 0), return Ok(0));
 
-    let daily_limit = super::historical::share_visit_daily_limit(package);
+    let Some(daily_limit) = super::historical::share_visit_daily_limit(package) else { return Ok(0); };
     let day = crate::reset::game_day_key(now);
     let saved = ext_get(state, PATH).unwrap_or(Value::Null);
     let saved_day = saved["day"].as_i64().unwrap_or(day);

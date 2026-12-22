@@ -64,7 +64,7 @@ impl Model<'_> {
 
     fn refresh_trade(&self, state: &mut PlayerState, slot: &str, now: i64) -> Result<()> {
         rules::recompute_char_scales_at(state, self.tick.package, now)?;
-        rules::refresh_trading_timeline(state, self.tick.trading, &[slot], now)?;
+        rules::refresh_trading_timeline(state, self.trading, &[slot], now)?;
         Ok(())
     }
 
@@ -93,7 +93,7 @@ impl Model<'_> {
     ) -> Result<rules::AccelerateOutcome> {
         let result = rules::accelerate_order(
             state,
-            self.tick.trading,
+            self.trading,
             slot,
             id,
             Some(cost),

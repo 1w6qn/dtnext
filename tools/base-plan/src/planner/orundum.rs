@@ -374,7 +374,7 @@ impl Model<'_> {
                     && start
                         .get_i64(&["building", "roomSlots", &r.id, "level"])
                         .is_some_and(|level| {
-                            level >= self.tick.trading.strategy_unlock_level.max(1)
+                            level >= self.trading.strategy_unlock_level.max(1)
                         })
             })
             .map(|r| r.id.as_str())

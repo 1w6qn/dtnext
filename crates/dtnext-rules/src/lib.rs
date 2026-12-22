@@ -225,12 +225,10 @@ pub use specialization::{
 };
 pub use trading::{
     accelerate_order, accrue_trading_with_package, change_sale_solution,
-    change_strategy, delete_order, delivery_batch, delivery_order, load_trading_constants,
+    delete_order, delivery_batch, delivery_order, load_trading_constants,
     refresh_trading_timeline,
     settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,
     SaleSolutionOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
-    DEFAULT_GOLD_RATE, DEFAULT_ORDER_LIMITS,
-    DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
 };
 pub use workshop::{apply_workshop_projection, neutral_workshop_buff};
 pub use workshop_synth::{

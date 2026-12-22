@@ -678,9 +678,11 @@ pub fn batch_rest_char(
     now: i64,
     char_inst_ids: Option<&[i64]>,
 ) -> RuleResult<RestOutcome> {
+    let native = package.or_internal("自动休整需要内容包")?;
+    let modern = super::historical::dorm_lock_active(native, now)
+        .or_internal("未配置可用的自动休整锁位规则")?;
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
-    let modern = super::historical::dorm_lock_active(package, now);
     let locked: HashSet<i64> = if crate::specialization::TRAINING_ASSIST.enabled(state) {
         locked_trainees(state).into_iter().map(|(_, inst)| inst).collect()
     } else {
@@ -736,7 +738,7 @@ pub fn batch_rest_char(
             .map(|(sid, slot)| (sid.clone(), slot_members(Some(slot))))
             .collect();
         if modern {
-            let floor_ranks = package.map(crate::intimacy::layout_dorm_storey_rank).unwrap_or_default();
+            let floor_ranks = crate::intimacy::layout_dorm_storey_rank(native);
             dorms.sort_by_cached_key(|(sid, _)| {
                 let comfort = state.get_i64_or_zero(&["building", "rooms", DORMITORY_ROOM, sid, "comfort"]);
                 let floor = floor_ranks.get(sid).copied().unwrap_or(i64::MAX);
@@ -755,17 +757,11 @@ pub fn batch_rest_char(
             let seat_locks = if modern { locked_rest_seats(state, &sid) } else { Vec::new() };
             // 新建宿舍与撤空后的 charInstIds 可以是 []，不代表没有空床。
             let mut next = ids.clone();
-            let capacity = if let Some(package) = package {
-                let slot = &slots[&sid];
-                let level = crate::construction::completed_slot_level(
-                    slot["state"].i64_or_zero(),
-                    slot["level"].i64_or_zero(),
-                );
-                let capacity = some_or!(room_capacity(package, DORMITORY_ROOM, level), continue);
-                capacity.max(0) as usize
-            } else {
-                ids.len()
-            };
+            let slot = &slots[&sid];
+            let level = crate::construction::completed_slot_level(
+                slot["state"].i64_or_zero(), slot["level"].i64_or_zero(),
+            );
+            let capacity = some_or!(room_capacity(native, DORMITORY_ROOM, level), continue).max(0) as usize;
             next.resize(next.len().max(capacity), -1);
             let start = cursor;
             for (index, id) in next.iter_mut().take(capacity).enumerate() {
