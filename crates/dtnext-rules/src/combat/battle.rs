@@ -790,7 +790,7 @@ fn battle_finish_checked(
     };
     activity.apply_favor(state, &mut outcome, &rewards)?;
     if let Some((kind, _)) = campaign_gain {
-        outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
+        outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now)?.0;
         let gained = crate::campaign::accrue_campaign_result(
             state, package, now, &stage.stage_id, kind, kills, !assist_friend && !auto_replay_cancelled,
         )?;

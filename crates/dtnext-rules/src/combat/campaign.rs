@@ -12,7 +12,6 @@ use crate::grant::grant_rewards;
 
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
-const DEFAULT_TOTAL_FEE: i64 = 1200;
 const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
 const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
 const DAY_SECONDS: i64 = 86_400;
@@ -155,18 +154,17 @@ fn object_mut<'a>(root: &'a mut Value, key: &str) -> &'a mut Map<String, Value> 
     value.as_object_mut().expect("object")
 }
 
-fn initial_total_fee(package: &Package) -> i64 {
+fn initial_total_fee(package: &Package) -> Option<i64> {
     package
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|root| root.i64("InitCampaignTotalFee"))
         .filter(|value| *value > 0)
-        .unwrap_or(DEFAULT_TOTAL_FEE)
 }
 
-pub(crate) fn total_fee(root: &Value, package: &Package) -> i64 {
+pub(crate) fn total_fee(root: &Value, package: &Package) -> Option<i64> {
     root.field_i64("campaignTotalFee")
         .filter(|value| *value > 0)
-        .unwrap_or_else(|| initial_total_fee(package))
+        .or_else(|| initial_total_fee(package))
 }
 
 fn current_fee(root: &Value) -> i64 {
@@ -175,7 +173,7 @@ fn current_fee(root: &Value) -> i64 {
         .max(0)
 }
 
-fn budget(root: &Value, package: &Package, now: i64) -> (i64, i64, i64) {
+fn budget(root: &Value, package: &Package, now: i64) -> RuleResult<(i64, i64, i64)> {
     let last = root.field_i64("lastRefreshTs")
         .unwrap_or(0);
     let before = if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
@@ -183,16 +181,16 @@ fn budget(root: &Value, package: &Package, now: i64) -> (i64, i64, i64) {
     } else {
         current_fee(root)
     };
-    let total = total_fee(root, package);
-    (before, total, total.saturating_sub(before).max(0))
+    let total = total_fee(root, package).or_bad_request("当前内容包缺少剿灭初始周收益上限")?;
+    Ok((before, total, total.saturating_sub(before).max(0)))
 }
 
-pub fn campaign_budget(state: &mut PlayerState, package: &Package, now: i64) -> (i64, i64, i64) {
+pub fn campaign_budget(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<(i64, i64, i64)> {
     budget(&root_value(state), package, now)
 }
 
-fn ensure_week(root: &mut Value, package: &Package, now: i64) {
-    let (current, total, _) = budget(root, package, now);
+fn ensure_week(root: &mut Value, package: &Package, now: i64) -> RuleResult {
+    let (current, total, _) = budget(root, package, now)?;
     object_mut(root, "instances");
     object_mut(root, "missions");
     object_mut(root, "sweepMaxKills");
@@ -203,23 +201,23 @@ fn ensure_week(root: &mut Value, package: &Package, now: i64) {
     if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
         root["lastRefreshTs"] = json!(now);
     }
+    Ok(())
 }
 
-fn increase_total(root: &mut Value, package: &Package, gain: i64) -> i64 {
+fn increase_total(root: &mut Value, package: &Package, gain: i64) -> RuleResult<i64> {
     let gain = gain.max(0);
-    let before = total_fee(root, package);
+    let before = total_fee(root, package).or_internal("剿灭周收益尚未初始化")?;
     let after = before.saturating_add(gain);
     root["campaignTotalFee"] = json!(after);
-    after - before
+    Ok(after - before)
 }
 
-fn add_fee(root: &mut Value, package: &Package, gain: i64) -> i64 {
+fn add_fee(root: &mut Value, package: &Package, gain: i64) -> RuleResult<i64> {
     let before = current_fee(root);
-    let gain = gain
-        .max(0)
-        .min(total_fee(root, package).saturating_sub(before).max(0));
+    let total = total_fee(root, package).or_internal("剿灭周收益尚未初始化")?;
+    let gain = gain.max(0).min(total.saturating_sub(before).max(0));
     root["campaignCurrentFee"] = json!(before.saturating_add(gain));
-    gain
+    Ok(gain)
 }
 
 #[derive(Clone, Copy)]
@@ -300,7 +298,7 @@ fn refresh_root(
     now: i64,
     return_window: Option<ReturnTrainingWindow>,
 ) -> RuleResult {
-    ensure_week(root, package, now);
+    ensure_week(root, package, now)?;
     let data = campaign_root(package).or_bad_request("剿灭开放配置缺失")?;
     let permanent = active_period(data, "CampaignGroups", now);
     let rotate = active_period(data, "CampaignRotateStageOpenTimes", now);
@@ -369,6 +367,9 @@ fn refresh_root(
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
     let mut root = root_value(state);
+    if campaign_root(package).is_none() || total_fee(&root, package).is_none() {
+        return Ok(false);
+    }
     let before = root.clone();
     let return_window = return_training_window(state, package, now);
     refresh_root(&mut root, package, now, return_window)?;
@@ -600,7 +601,7 @@ pub fn accrue_campaign_result(
             sweep.insert(stage_id.to_string(), json!(kills));
         }
     }
-    let fee = add_fee(&mut root, package, gain.diamond_shd);
+    let fee = add_fee(&mut root, package, gain.diamond_shd)?;
     commit_root(state, package, now, root)?;
     crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, fee)?;
     Ok(fee)
@@ -658,7 +659,7 @@ pub fn break_reward(
         && status[..ladders.len()]
             .iter()
             .all(|value| value.as_i64() == Some(1));
-    let fee_add = increase_total(&mut root, package, fee);
+    let fee_add = increase_total(&mut root, package, fee)?;
     commit_root(state, package, now, root)?;
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     if newly_claimed && all_claimed {
@@ -689,7 +690,7 @@ pub fn ex_mission_reward(
         .unwrap_or(0);
     let fee_add = if status == 1 {
         object_mut(&mut root, "missions").insert(mission_id.to_string(), json!(2));
-        increase_total(&mut root, package, fee)
+        increase_total(&mut root, package, fee)?
     } else {
         0
     };
@@ -859,7 +860,9 @@ pub(crate) fn sweep_preview(state: &mut PlayerState, package: &Package, now: i64
     if refresh_root(&mut root, package, now, return_training_window(state, package, now)).is_err() {
         return "剿灭排期无法核对".to_owned();
     }
-    let (_, _, remaining) = budget(&root, package, now);
+    let Ok((_, _, remaining)) = budget(&root, package, now) else {
+        return "当前内容包缺少剿灭初始周收益上限".to_owned();
+    };
     let card = state.object_keys(&["consumable"]).unwrap_or_default().into_iter().find(|item| {
         dtnext_rules_core::item::item_type_name(package, item).as_deref() == Some("EXTERMINATION_AGENT")
             && agent_instance(state, item, None, now).is_some()
@@ -882,7 +885,7 @@ pub fn battle_sweep(
 ) -> RuleResult<SweepOutcome> {
     let mut root = root_value(state);
     refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
-    let (before, _, remaining) = budget(&root, package, now);
+    let (before, _, remaining) = budget(&root, package, now)?;
     let Ok(SweepPlan { inst, ap_cost, ap_return, kills, gain, gained }) =
         sweep_plan(state, package, now, stage_id, item_id, inst_id, &root, remaining)?
     else {
@@ -903,8 +906,7 @@ pub fn battle_sweep(
         campaign: true,
         squad: &Value::Null,
     })?;
-    ensure_week(&mut root, package, now);
-    add_fee(&mut root, package, gained);
+    add_fee(&mut root, package, gained)?;
     commit_root(state, package, now, root)?;
     crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, gained)?;
     crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_cost - ap_return)?;

@@ -1,4 +1,4 @@
-// PRTS 归档只提供历史价格与库存。商品编号须映射到原生记录，物品及类型由当前内容包确认。
+// 管理员显式配置目录。商品编号、物品及类型依所选内容包核对。
 
 mod v2;
 pub use v2::{buy_v2, refresh_v2_progress};
@@ -13,7 +13,8 @@ use serde::Deserialize;
 use super::{CrisisEmptyOutcome, CrisisTables};
 use crate::grant::grant_rewards;
 
-const CATALOG: &str = include_str!("../../../../../data/crisis-shop/prts-catalog.json");
+const CATALOG_RULE: &str = "crisis-shop-catalog";
+const V2_PERMANENT_RULE: &str = "crisis-shop-v2-permanent";
 const CLIENT_MAX: i64 = i32::MAX as i64;
 
 #[derive(Debug, Clone, Default)]
@@ -156,8 +157,9 @@ where
 }
 
 impl Catalog {
-    pub fn load() -> RuleResult<Self> {
-        let document: Document = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
+    pub(super) fn load(package: &Package) -> RuleResult<Option<Self>> {
+        let Some(bytes) = package.rule_data(CATALOG_RULE) else { return Ok(None) };
+        let document: Document = dtnext_json::from_slice(bytes).map_err(|_| invalid_catalog())?;
         if document.version != 1
             || document.sources.is_empty()
             || document
@@ -199,12 +201,13 @@ impl Catalog {
                 }
             }
         }
-        let v2_permanent = v2::PermanentCatalog::load(&document)?;
-        Ok(Self {
+        let v2_permanent = package.rule_data(V2_PERMANENT_RULE)
+            .map(|bytes| v2::PermanentCatalog::load(&document, bytes)).transpose()?.unwrap_or_default();
+        Ok(Some(Self {
             v1: document.v1,
             v2: document.v2,
             v2_permanent,
-        })
+        }))
     }
 
     fn season<'a>(&'a self, tables: &CrisisTables, v2: bool) -> Option<(&'a Season, String)> {
@@ -476,7 +479,7 @@ pub fn list(
     }
     let mut result = json!({"permanent": [], "season": [], "progressGoodList": {}});
     let package = some_or!(package, return Ok(result));
-    let catalog = &tables.shop;
+    let Some(catalog) = &tables.shop else { return Ok(result) };
     let permanent_catalog = &catalog.v2_permanent;
     let (season, season_id) = catalog.season(tables, v2).unzip();
     let season_id = season_id.as_deref().unwrap_or_default();
@@ -617,7 +620,7 @@ pub fn buy(
     }
     RuleError::reject_if(!valid_text(good_id) || count <= 0 || count > CLIENT_MAX, "危机合约商品 id 或购买数量无效")?;
     let package = package.or_bad_request("危机合约商店缺少内容包")?;
-    let catalog = &tables.shop;
+    let catalog = tables.shop.as_ref().or_bad_request("当前内容包未配置危机合约商店货单")?;
     let permanent_catalog = &catalog.v2_permanent;
     let (season, season_id) = catalog.season(tables, v2).unzip();
     let season_id = season_id.as_deref().unwrap_or_default();

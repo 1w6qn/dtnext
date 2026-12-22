@@ -147,9 +147,7 @@ struct LocalHistoryLimits(std::collections::BTreeMap<String, usize>);
 
 fn local_history_limit(package: &Package, theme: &str) -> Option<usize> {
     let limits = package.cached_projection(|| {
-        let bytes = package.rule_data("rlv2-local-history").unwrap_or(include_bytes!(
-            "../../../../data/rule-data/rlv2-local-history.json"
-        ));
+        let bytes = package.rule_data("rlv2-local-history")?;
         match dtnext_json::from_slice::<LocalHistoryLimits>(bytes) {
             Ok(limits) => Some(limits),
             Err(error) => {
@@ -170,7 +168,7 @@ pub(super) fn record_history(
     let start = constants.i64("HistoricalRecordsStartTime");
     let limit = match (count, start) {
         (Some(n), Some(ts)) if ts > 0 && now >= ts => usize::try_from(n).ok(),
-        // 黑流树海旧包用 -1 且没有记录条数；仅此时采用本服保留策略。
+        // 黑流树海的 -1 标记下，只使用管理员显式配置的本地保留策略。
         (None, Some(-1)) if theme == "rogue_6" => local_history_limit(package, theme),
         _ => None,
     };

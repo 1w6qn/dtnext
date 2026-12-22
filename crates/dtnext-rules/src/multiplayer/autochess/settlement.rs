@@ -341,7 +341,7 @@ pub(super) fn settle(
                 });
                 super::super::season::record_challenge_bonus(
                     &mut next, package, &run.activity_id, level, hidden_victory,
-                    run.hp, int(band, "totalHp"),
+                    run.hp,
                 )?;
             }
         }

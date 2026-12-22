@@ -171,6 +171,7 @@ pub fn apply(
             };
         }
         challenge(&activity, challenge_id)?;
+        round_experience(package, 0, 0)?;
         let mut run = RunState::new(uid, activity_id, challenge_id, now);
         let course = Course::start(&activity, challenge_id, &mut run.rng)?;
         state.set_value(&path, serde_json::to_value(&course)?)?;
@@ -456,9 +457,10 @@ fn decode_round_experience(bytes: &[u8]) -> RuleResult<RoundExperience> {
 }
 
 fn round_experience(package: &Package, old: i64, new: i64) -> RuleResult<i64> {
-    const BASELINE: &[u8] = include_bytes!("../../../../../data/rule-data/carving-round-experience.json");
     let rules = package.cached_projection(|| {
-        decode_round_experience(package.rule_data("carving-round-experience").unwrap_or(BASELINE))
+        let bytes = package.rule_data("carving-round-experience")
+            .or_bad_request("当前内容包缺少宝石铭刻轮次经验配置")?;
+        decode_round_experience(bytes)
     });
     let rules = rules.as_ref().as_ref().map_err(Clone::clone)?;
     let mut cursor = old;

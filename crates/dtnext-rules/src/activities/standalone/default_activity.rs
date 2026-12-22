@@ -1,9 +1,7 @@
 use crate::battle::activity::{DropRound, Drops};
-use std::{borrow::Cow, sync::OnceLock};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use serde::Deserialize;
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, resolve_stage, stage_conditions_satisfied};
 
@@ -186,21 +184,12 @@ pub(crate) fn adjust_drops(
     }
 }
 
-#[derive(Deserialize)]
-struct ShopData {
-    goods: Vec<ShopGood>,
-}
-
-#[derive(Clone, Deserialize)]
 struct ShopGood {
-    #[serde(default)]
     good_id: String,
     slot: i64,
-    #[serde(flatten)]
     reward: RewardBundle,
     limit: i64,
     price: i64,
-    #[serde(default)]
     override_name: String,
 }
 
@@ -226,25 +215,6 @@ fn configured_goods(package: &Package) -> Option<Vec<ShopGood>> {
         .collect()
 }
 
-fn goods(package: &Package) -> Cow<'static, [ShopGood]> {
-    if let Some(goods) = configured_goods(package) {
-        return Cow::Owned(goods);
-    }
-    static DATA: OnceLock<ShopData> = OnceLock::new();
-    let goods = &DATA
-        .get_or_init(|| {
-            let mut data: ShopData =
-                dtnext_json::from_str(include_str!("../../../../../data/default-activity/shop.json"))
-                    .expect("骑兵与猎人首开货单");
-            for good in &mut data.goods {
-                good.good_id = format!("{ID}_{:02}", good.slot);
-            }
-            data
-        })
-        .goods;
-    Cow::Borrowed(goods)
-}
-
 fn check_shop(state: &mut PlayerState, package: &Package, now: i64, activity_id: &str) -> RuleResult {
     RuleError::reject_if(activity_id != ID, "未知活动商店")?;
     RuleError::reject_if(!rewarding(package, now) || !entered(state), "活动商店尚未开放")?;
@@ -258,7 +228,8 @@ pub fn get_shop(
     activity_id: &str,
 ) -> RuleResult<Value> {
     check_shop(state, package, now, activity_id)?;
-    Ok(Value::Array(goods(package).iter().map(|good| json!({
+    let goods = configured_goods(package).or_bad_request("当前内容包没有骑兵与猎人首开货单")?;
+    Ok(Value::Array(goods.iter().map(|good| json!({
         "goodId": good.good_id,
         "slotId": good.slot,
         "price": good.price,
@@ -278,7 +249,7 @@ pub fn buy(
 ) -> RuleResult<GrantedItem> {
     check_shop(state, package, now, activity_id)?;
     RuleError::reject_if(!(1..=i64::from(i32::MAX)).contains(&count), "兑换数量无效")?;
-    let goods = goods(package);
+    let goods = configured_goods(package).or_bad_request("当前内容包没有骑兵与猎人首开货单")?;
     let good = goods.iter().find(|good| good.good_id == good_id).or_bad_request("未知货品")?;
     RuleError::internal_if(good.price <= 0 || good.reward.count <= 0, "活动货品内容无效")?;
     let cost = good

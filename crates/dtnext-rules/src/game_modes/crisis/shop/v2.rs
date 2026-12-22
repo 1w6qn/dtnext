@@ -4,7 +4,6 @@ use super::*;
 use crate::ext::{ext_get, ext_set};
 use crate::grant::grant_rewards_with_chars;
 
-const CATALOG: &str = include_str!("../../../../../../data/crisis-shop/prts-v2-permanent.json");
 const LAST_ORDER: i64 = 6;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -48,8 +47,8 @@ struct Tier {
 }
 
 impl PermanentCatalog {
-    pub(super) fn load(document: &Document) -> RuleResult<Self> {
-        let catalog: Self = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
+    pub(super) fn load(document: &Document, bytes: &[u8]) -> RuleResult<Self> {
+        let catalog: Self = dtnext_json::from_slice(bytes).map_err(|_| invalid_catalog())?;
         if catalog.sources.is_empty()
             || !catalog.sources.iter().all(|source| valid_text(source))
             || catalog.available_from <= 0
@@ -361,7 +360,7 @@ fn order_projection(order: i64) -> Value {
 }
 
 pub fn refresh_v2_progress(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult {
-    let catalog = &tables.shop.v2_permanent;
+    let Some(catalog) = tables.shop.as_ref().map(|shop| &shop.v2_permanent) else { return Ok(()) };
     if !catalog.progress_open(tables, now) {
         return Ok(());
     }
@@ -403,7 +402,7 @@ pub fn buy_v2(
 ) -> RuleResult<Vec<Value>> {
     state.try_update(|next| {
         refresh_v2_progress(next, tables, now)?;
-        let catalog = &tables.shop.v2_permanent;
+        let catalog = &tables.shop.as_ref().or_bad_request("当前内容包未配置危机合约商店货单")?.v2_permanent;
         let items = if let Some(group) = catalog
             .progress
             .iter()

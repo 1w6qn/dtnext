@@ -17,8 +17,6 @@ pub const PENDING_BATTLE: &str = "pending";
 const COMPLETE_STATE_PASSED: i64 = 3;
 
 const PUBLIC_OPENING_RULE: &str = "recal-rune-public-opening";
-const PUBLIC_OPENING_BUNDLED: &[u8] =
-    include_bytes!("../../../../data/rule-data/recal-rune-public-opening.json");
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -39,32 +37,23 @@ impl PublicOpeningFloor {
             && self.content_hashes.iter().any(|hash| hash == &package.content_hash)
     }
 
-    fn load(package: &Package) -> Option<Self> {
-        let mut bundled =
-            dtnext_json::from_slice::<Self>(PUBLIC_OPENING_BUNDLED).ok()?;
-        if !bundled.applies_to(package) {
-            return None;
+    fn load(package: &Package) -> Result<Option<Self>, String> {
+        let Some(bytes) = package.rule_data(PUBLIC_OPENING_RULE) else { return Ok(None) };
+        let policy = dtnext_json::from_slice::<Self>(bytes).map_err(|error| error.to_string())?;
+        if !policy.content_hashes.iter().any(|hash| hash == &package.content_hash) {
+            return Ok(None);
         }
-        if let Some(bytes) = package.rule_data(PUBLIC_OPENING_RULE) {
-            match dtnext_json::from_slice::<Self>(bytes) {
-                Ok(policy) if policy.applies_to(package)
-                    && policy.season_id == bundled.season_id
-                    && policy.resource_start_ts == bundled.resource_start_ts
-                    && policy.public_open_ts >= bundled.public_open_ts =>
-                {
-                    bundled.public_open_ts = policy.public_open_ts;
-                }
-                _ => tracing::warn!("全息作战矩阵公开开放配置未匹配已核实批次，保留内置规则"),
-            }
+        if !policy.applies_to(package) {
+            return Err("全息作战公开开放配置字段无效".into());
         }
-        Some(bundled)
+        Ok(Some(policy))
     }
 
-    fn effective_start(&self, season_id: &str, resource_start_ts: i64) -> i64 {
-        if self.season_id == season_id && self.resource_start_ts == resource_start_ts {
-            resource_start_ts.max(self.public_open_ts)
+    fn effective_start(&self, season_id: &str, resource_start_ts: i64) -> Option<i64> {
+        if self.season_id != season_id {
+            Some(resource_start_ts)
         } else {
-            resource_start_ts
+            (self.resource_start_ts == resource_start_ts).then_some(self.public_open_ts)
         }
     }
 }
@@ -198,8 +187,19 @@ impl RecalRuneTables {
                 .map(str::to_owned)
                 .collect();
         }
-        let opening = PublicOpeningFloor::load(package);
+        let opening = package.cached_projection(|| PublicOpeningFloor::load(package));
+        let opening = match opening.as_ref() {
+            Ok(policy) => policy.as_ref(),
+            Err(error) => {
+                tracing::warn!(%error, "全息作战公开开放配置无效，未发布批次");
+                return tables;
+            }
+        };
         for (season_id, season) in definitions(shared, "Seasons", "SeasonId") {
+            let Some(resource_start_ts) = season.i64("StartTs").filter(|ts| *ts > 0) else { continue };
+            let Some(start_ts) = opening.map_or(Some(resource_start_ts), |policy| {
+                policy.effective_start(&season_id, resource_start_ts)
+            }) else { continue };
             let mut stages = BTreeMap::new();
             for (stage_id, stage) in definitions(season, "Stages", "StageId") {
                 let mut runes = BTreeMap::new();
@@ -224,10 +224,6 @@ impl RecalRuneTables {
                     },
                 );
             }
-            let resource_start_ts = season.i64_or_zero("StartTs");
-            let start_ts = opening.as_ref().map_or(resource_start_ts, |policy| {
-                policy.effective_start(&season_id, resource_start_ts)
-            });
             tables.seasons.insert(
                 season_id.clone(),
                 RecalSeason {
@@ -336,8 +332,7 @@ fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<
     }
     let item_type = item
         .i64("Type")
-        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-        .unwrap_or("ITEM")
+        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))?
         .to_string();
     Some(RewardBundle::new(id.to_owned(), count, item_type))
 }

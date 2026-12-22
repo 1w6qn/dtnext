@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
@@ -9,7 +8,6 @@ use crate::TemplateShopTables;
 const ROOT: &str = "autochessPerm";
 const MAX_COUNT: i64 = i32::MAX as i64;
 const GOOD_TYPE: &str = "enum__Torappu_UI_TemplateShop_TemplateShopData_GoodType";
-const PERMANENT_ID: &str = "shop_autochess_permanent";
 const PERMANENT_STATE: [&str; 3] = [ROOT, "shop", "permShop"];
 
 pub fn execute(
@@ -346,31 +344,8 @@ fn resolve_shop(
     now: i64,
 ) -> RuleResult<(Value, Vec<String>)> {
     if data.shared.field_str("permShopId") == Some(shop_id) {
-        let shop =
-            if let Some(shop) = tables.and_then(|tables| tables.preview_goods(shop_id, now)) {
-                shop
-            } else if shop_id == PERMANENT_ID {
-                // r451499 货单复原。官服分组及商品键待采集，发布目录可覆盖本地目录。
-                static CATALOG: OnceLock<Value> = OnceLock::new();
-                let mut shop = CATALOG
-                    .get_or_init(|| {
-                        dtnext_json::from_str(include_str!(
-                            "../../../../../data/autochess/permanent-shop.json"
-                        ))
-                        .expect("内置卫戍常规商店目录")
-                    })
-                    .clone();
-                if let Some(price) =
-                    active_season_shop(data, now).and_then(|season| season.get("price"))
-                {
-                    shop["price"] = price.clone();
-                }
-                shop
-            } else {
-                return Err(RuleError::internal(format!(
-                    "正式模板商店目录缺少卫戍常规商店 {shop_id}"
-                )));
-            };
+        let shop = tables.and_then(|tables| tables.preview_goods(shop_id, now))
+            .ok_or_else(|| RuleError::bad_request(format!("当前内容包没有开放的卫戍常驻商店货单：{shop_id}")))?;
         return Ok((shop, PERMANENT_STATE.map(str::to_owned).to_vec()));
     }
     let versions = data

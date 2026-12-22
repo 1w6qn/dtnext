@@ -263,7 +263,7 @@ pub(super) fn evaluate_progress(
                 || root["instances"].as_object().is_some_and(|instances| {
                     instances.values().any(|entry| entry["maxKills"].as_i64().is_some_and(|kills| kills > 0))
                 });
-            participated.then(|| (crate::campaign::total_fee(&root, pkg), target))
+            crate::campaign::total_fee(&root, pkg).filter(|_| participated).map(|fee| (fee, target))
         }
         _ => return ctx.editions.evaluate(state, template, param, &ctx.baselines),
     }?;

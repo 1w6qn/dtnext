@@ -98,7 +98,7 @@ fn regulation_bonus_path(activity: &str) -> [&str; 4] {
 struct RegulationRules {
     #[serde(default)]
     cooperative: Vec<RegulationCoopGate>,
-    challenge: RegulationChallenge,
+    challenge: Option<RegulationChallenge>,
     #[serde(default, rename = "tokenDeploymentVolumes")]
     _retired_token_deployment_volumes: Option<serde::de::IgnoredAny>,
 }
@@ -125,19 +125,21 @@ impl RegulationRules {
         let mut seen = BTreeSet::new();
         if rules.cooperative.iter().any(|gate|
             gate.difficulty <= 1 || gate.previous_wins <= 0 || !seen.insert(gate.difficulty))
-            || rules.challenge.hidden_from_level == 0
-            || rules.challenge.hidden_from_level >= rules.challenge.max_unlock_level
-            || rules.challenge.minimum_remaining_hp.is_some_and(|hp| hp <= 0)
+            || rules.challenge.as_ref().is_some_and(|challenge| {
+                challenge.hidden_from_level == 0
+                    || challenge.hidden_from_level >= challenge.max_unlock_level
+                    || challenge.minimum_remaining_hp.is_some_and(|hp| hp <= 0)
+            })
         {
             return Err(RuleError::internal("invalid stronghold-regulation progression"));
         }
         Ok(rules)
     }
 
-    fn load(package: &Package) -> RuleResult<Arc<Self>> {
-        const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-regulation.json");
+    fn load(package: &Package) -> RuleResult<Option<Arc<Self>>> {
         package.cached_projection(|| {
-            Self::decode(package.rule_data("stronghold-regulation").unwrap_or(AUDITED)).map(Arc::new)
+            package.rule_data("stronghold-regulation")
+                .map(|bytes| Self::decode(bytes).map(Arc::new)).transpose()
         }).as_ref().clone()
     }
 }
@@ -145,14 +147,14 @@ impl RegulationRules {
 /// Store a progression watermark, not an extra clear in the native mode counters.
 pub(super) fn record_challenge_bonus(
     state: &mut PlayerState, package: &Package, activity: &str, level: u8,
-    hidden_victory: bool, hp: i64, initial_hp: i64,
+    hidden_victory: bool, hp: i64,
 ) -> RuleResult {
     let rules = RegulationRules::load(package)?;
-    let challenge = &rules.challenge;
-    // 官服未公布生命门槛，未配置绝对值时按本局策略的初始生命判定。
-    let minimum = challenge.minimum_remaining_hp.unwrap_or(initial_hp);
+    let Some(challenge) = rules.as_deref().and_then(|rules| rules.challenge.as_ref()) else {
+        return Ok(());
+    };
     let bonus = u8::from(hidden_victory && level >= challenge.hidden_from_level)
-        + u8::from(minimum > 0 && hp >= minimum);
+        + u8::from(challenge.minimum_remaining_hp.is_some_and(|min| hp >= min));
     let next = level.saturating_add(1);
     if bonus == 0 || next >= challenge.max_unlock_level {
         return Ok(());
@@ -207,7 +209,7 @@ struct RegulationModeUnlocks<'a> {
 impl<'a> RegulationModeUnlocks<'a> {
     fn from_progress(
         modes: &Map<String, Value>, package: &Package, rows: &'a Map<String, Value>,
-        rules: &RegulationRules, bonus_unlock_level: Option<u8>,
+        rules: Option<&RegulationRules>, bonus_unlock_level: Option<u8>,
     ) -> Self {
         let unlocked = |id: &str| modes.get(id).is_some_and(|mode| mode["unlock"] == true);
         let solo: BTreeMap<_, _> = rows.iter().filter_map(|(id, row)| {
@@ -215,7 +217,8 @@ impl<'a> RegulationModeUnlocks<'a> {
         }).collect();
         let max_solo = solo.last_key_value().map(|(level, _)| *level).unwrap_or(0);
         let mut solo_ceiling = bonus_unlock_level
-            .filter(|level| (3..=rules.challenge.max_unlock_level).contains(level))
+            .filter(|level| rules.and_then(|rules| rules.challenge.as_ref())
+                .is_some_and(|challenge| (3..=challenge.max_unlock_level).contains(level)))
             .unwrap_or(1).min(max_solo);
 
         for (level, id) in &solo {
@@ -253,7 +256,7 @@ impl<'a> RegulationModeUnlocks<'a> {
                     matches_link.then_some((Some(name), wins))
                 }
                 // An operator can supply a rule for a package with missing or unsupported localized text.
-                None => rules.cooperative.iter().find(|gate| gate.difficulty == difficulty)
+                None => rules.into_iter().flat_map(|rules| &rules.cooperative).find(|gate| gate.difficulty == difficulty)
                     .map(|gate| (None, gate.previous_wins)),
             };
             let wins_qualify = gate.is_some_and(|(name, required)| {
@@ -312,7 +315,7 @@ fn refresh_modes(
     let completed = modes.clone();
     let regulation = if regulation {
         let rules = RegulationRules::load(package)?;
-        Some(RegulationModeUnlocks::from_progress(&completed, package, rows, &rules, bonus_unlock_level))
+        Some(RegulationModeUnlocks::from_progress(&completed, package, rows, rules.as_deref(), bonus_unlock_level))
     } else {
         None
     };

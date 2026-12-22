@@ -8,8 +8,6 @@ use super::content::{Stage, ACTIVITY_TYPE};
 use crate::grant::grant_rewards_with_chars;
 
 const RULES_FILE: &str = "activity-consumable-expiries";
-const DEFAULT_RULES: &[u8] =
-    include_bytes!("../../../../../../data/rule-data/activity-consumable-expiries.json");
 const RANDOM_MATERIAL_VOUCHER: &str = "VOUCHER_MGACHA";
 
 #[derive(Deserialize)]
@@ -43,7 +41,7 @@ struct ActivityExpiries(HashMap<String, HashMap<String, ExpiryBinding>>);
 
 impl ActivityExpiries {
     fn compile(package: &Package) -> Result<Self, String> {
-        let bytes = package.rule_data(RULES_FILE).unwrap_or(DEFAULT_RULES);
+        let Some(bytes) = package.rule_data(RULES_FILE) else { return Ok(Self::default()) };
         let entries: Vec<ExpiryBinding> =
             dtnext_json::from_slice(bytes).map_err(|error| error.to_string())?;
         // ItemTimeLimit 是整数值字典，无法按行解码。须区分索引缺失和空索引。

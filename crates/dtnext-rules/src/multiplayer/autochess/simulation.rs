@@ -486,20 +486,46 @@ struct SoloEnemySchedule {
 struct SoloEnemySchedules(BTreeMap<String, Vec<SoloEnemySchedule>>);
 
 impl SoloEnemySchedules {
-    fn load(package: &Package) -> RuleResult<Arc<Self>> {
-        const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-enemy-effects.json");
+    fn load(package: &Package) -> RuleResult<Option<Arc<Self>>> {
         package.cached_projection(|| {
-            let bytes = package.rule_data("stronghold-solo-enemy-effects").unwrap_or(AUDITED);
-            dtnext_json::from_slice::<Self>(bytes).map(Arc::new)
-                .map_err(|err| RuleError::internal(format!("invalid Stronghold solo enemy schedules: {err}")))
+            package.rule_data("stronghold-solo-enemy-effects").map(|bytes| {
+                dtnext_json::from_slice::<Self>(bytes).map(Arc::new)
+                    .map_err(|err| RuleError::internal(format!("卫戍协议单人敌方强化配置无效：{err}")))
+            }).transpose()
         }).as_ref().clone()
     }
 
-    fn for_run(&self, run: &Run, season: &Value) -> RuleResult<&[Vec<String>]> {
+    fn for_solo_run(package: &Package, season: &Value, run: &Run) -> RuleResult<Option<Arc<Self>>> {
+        if !run.is_regulation() || run.phase == Phase::Finished {
+            return Ok(None);
+        }
+        let mode = &season["modeDataDict"][&run.mode_id];
+        let Some(level) = season::regulation_solo_level(package, &run.mode_id, mode) else {
+            return Ok(None);
+        };
+        RuleError::reject_if(run.content_hash != package.content_hash, "卫戍协议单人强化所需内容包不可用")?;
+        let difficulty = mode["difficultyDesc"].as_str();
+        let requires_effects = match difficulty {
+            Some("0") if level == 1 => false,
+            Some(text) if level > 1
+                && text.strip_prefix('+').filter(|delta| !delta.starts_with('0') && delta.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|delta| delta.parse::<u8>().ok()) == Some(level - 1) => true,
+            _ => return Err(RuleError::internal("卫戍协议单人强化档位配置无效")),
+        };
+        let schedules = Self::load(package)?;
+        let rounds = schedules.as_deref().map(|rows| rows.for_run(run, season)).transpose()?.flatten();
+        RuleError::reject_if(
+            requires_effects && rounds.is_none_or(|rounds| rounds.iter().all(Vec::is_empty)),
+            "当前内容包缺少该档位的逐回合敌方强化配置，无法开始或继续卫戍协议",
+        )?;
+        Ok(schedules)
+    }
+
+    fn for_run(&self, run: &Run, season: &Value) -> RuleResult<Option<&[Vec<String>]>> {
         let mut matching = self.0.get(&run.content_hash).into_iter().flatten().filter(|s| {
             s.activity_id == run.activity_id && s.version_id == run.version_id && s.mode_id == run.mode_id
         });
-        let Some(schedule) = matching.next() else { return Ok(&[]) };
+        let Some(schedule) = matching.next() else { return Ok(None) };
         RuleError::internal_if(matching.next().is_some(), "duplicate Stronghold solo enemy schedule")?;
         let additions = &schedule.round_additions;
         schedule.validated.get_or_init(|| {
@@ -516,7 +542,7 @@ impl SoloEnemySchedules {
             )
         }).as_ref().map_err(Clone::clone)?;
         // Deliver the native effect IDs, not recomputed multipliers: each has its own exclusions.
-        Ok(additions)
+        Ok(Some(additions))
     }
 }
 
@@ -647,9 +673,9 @@ struct SoloReloadPolicy {
 }
 
 fn regulation_solo_reload_seconds(package: &Package, version: &str) -> RuleResult<i64> {
-    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-reload.json");
     let policies = package.cached_projection(|| {
-        let bytes = package.rule_data("stronghold-solo-reload").unwrap_or(AUDITED);
+        let bytes = package.rule_data("stronghold-solo-reload")
+            .or_bad_request("当前内容包缺少卫戍协议单人重载间隔配置")?;
         dtnext_json::from_slice::<BTreeMap<String, SoloReloadPolicy>>(bytes)
             .map_err(|err| RuleError::internal(format!("invalid Stronghold solo reload rule: {err}")))
     });
@@ -677,6 +703,7 @@ pub fn create_team(
     let address = text(args, "serverAddress");
     if let Some(mut run) = Run::read(state, activity)?.filter(|run| !run.stale_lobby(data, version)) {
         if run.phase.is_lobby() && run.mode_id == mode {
+            validate_solo_run_rules(package, run.season(data)?, &run)?;
             if run.address != address {
                 run.address = address.to_owned();
                 season::set_team(state, activity, run.team_info())?;
@@ -711,6 +738,10 @@ pub fn create_team(
         // AutoChessServiceCommonResultType::TOO_FAST; the client displays protectTs.
         return Ok(json!({"result": 1, "team": empty_team()}));
     }
+    let mut run = compose_run(
+        state, package, data, uid, now, activity, version, season, config, args, identity, false,
+    )?;
+    validate_solo_run_rules(package, season, &run)?;
     // 仅新房间按当前包计算截止时间，重载须保留原有绝对时间。
     let protect = protect.map(|path| -> RuleResult<_> {
         let seconds = regulation_solo_reload_seconds(package, version)?;
@@ -718,9 +749,6 @@ pub fn create_team(
             .or_internal("Stronghold solo reload deadline overflow")?;
         Ok((path, deadline))
     }).transpose()?;
-    let mut run = compose_run(
-        state, package, data, uid, now, activity, version, season, config, args, identity, false,
-    )?;
     // 规程单人需在首次下发情报时才开始选择计时，不能把进房等待算进盟约选择。
     if run.opening_bonds.is_some() {
         run.deadline = 0;
@@ -1203,10 +1231,23 @@ fn regulation_solo_combat_seconds(
     combat_limit(package, version, fast, round, boss)
 }
 
+fn validate_solo_run_rules(package: &Package, season: &Value, run: &Run) -> RuleResult {
+    if !run.is_regulation() || run.phase == Phase::Finished {
+        return Ok(());
+    }
+    SoloEnemySchedules::for_solo_run(package, season, run)?;
+    for (&round, data) in &run.rounds {
+        regulation_solo_combat_seconds(
+            package, season, &run.version_id, &run.mode_id, round, !data.boss_id.is_empty(),
+        )?;
+    }
+    Ok(())
+}
+
 fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: bool) -> RuleResult<Option<i64>> {
-    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-combat.json");
     let policies = package.cached_projection(|| {
-        let bytes = package.rule_data("stronghold-solo-combat").unwrap_or(AUDITED);
+        let bytes = package.rule_data("stronghold-solo-combat")
+            .or_bad_request("当前内容包缺少卫戍协议单人作战时限配置")?;
         dtnext_json::from_slice::<BTreeMap<String, SoloCombatPolicy>>(bytes)
             .map_err(|err| RuleError::internal(format!("invalid Stronghold solo combat rule: {err}")))
     });
@@ -1220,14 +1261,15 @@ fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: b
     if boss {
         return Ok(Some(i64::from(policy.boss_normal_seconds.get())));
     }
-    let index = some_or!(round.checked_sub(1).map(usize::from), return Ok(None));
+    let index = round.checked_sub(1).map(usize::from).or_internal("无效的卫戍协议单人回合")?;
     let limits = &policy.ordinary_round_seconds;
     let usable = if fast {
         &limits[..usize::from(policy.fast_ordinary_rounds.get())]
     } else {
         &limits[..]
     };
-    Ok(usable.get(index).map(|seconds| i64::from(seconds.get())))
+    usable.get(index).map(|seconds| Some(i64::from(seconds.get())))
+        .or_internal("卫戍协议单人作战时限缺少本回合配置")
 }
 
 // PC 从协议截止时间减去扣血段以展示常规作战结束时间，该值不能作为模拟截止时间。
@@ -1745,10 +1787,15 @@ pub fn socket_command(
     run.refresh_equipment_stock(EquipmentStock::default());
     RuleError::reject_if(!team && run.phase.is_lobby(), "卫戍协议场景尚未开启")?;
     let season = run.season(data)?;
-    let schedules = (!team && run.is_regulation() && run.content_hash == package.content_hash
-        && season::regulation_solo_level(package, &run.mode_id, &season["modeDataDict"][&run.mode_id]).is_some())
-        .then(|| SoloEnemySchedules::load(package)).transpose()?;
-    let enemy_rounds = schedules.as_ref().map(|s| s.for_run(&run, season)).transpose()?.unwrap_or_default();
+    let schedules = if matches!(action, "leave" | "quit") {
+        None
+    } else {
+        if matches!(action, "connect" | "backTeam") {
+            validate_solo_run_rules(package, season, &run)?;
+        }
+        SoloEnemySchedules::for_solo_run(package, season, &run)?
+    };
+    let enemy_rounds = schedules.as_deref().map(|s| s.for_run(&run, season)).transpose()?.flatten().unwrap_or_default();
     run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
@@ -2295,6 +2342,7 @@ pub fn http_command(
         }) else {
             return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));
         };
+        validate_solo_run_rules(package, run.season(data)?, &run)?;
         if expire_reconnect(&mut run, time) {
             run.save(state)?;
             return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));

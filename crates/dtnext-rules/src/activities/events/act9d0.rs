@@ -23,7 +23,6 @@ pub(crate) mod retro_pass;
 
 const FIRST_CLEAR: &str = include_str!("../../../../../data/act9d0/first-clear.json");
 const NORMAL_COIN: &str = include_str!("../../../../../data/act9d0/normal-coin.json");
-const FAVORS: &str = include_str!("../../../../../data/act9d0/favor.json");
 
 pub(crate) fn edition_for_shop<'a>(package: &'a Package, shop: &str, now: i64) -> Option<&'a str> {
     active_ids(package, now, true).find(|id| {
@@ -376,20 +375,7 @@ pub(crate) fn player_stage_open(
             .is_some_and(|id| retro::block_open(state, id))
 }
 
-fn favor_chars<'a>(id: &str, detail: Record<'a>, now: i64) -> Vec<&'a str> {
-    static HISTORICAL: OnceLock<BTreeMap<String, Vec<String>>> = OnceLock::new();
-    if detail
-        .list("FavorUpList")
-        .is_none_or(|entries| entries.is_empty())
-    {
-        return HISTORICAL
-            .get_or_init(|| dtnext_json::from_str(FAVORS).expect("内置别传信赖名单"))
-            .get(id)
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-    }
+fn favor_chars<'a>(detail: Record<'a>, now: i64) -> Vec<&'a str> {
     dictionary(detail, "FavorUpList")
         .filter_map(|(id, row)| {
             let start = row.i64_or_zero("DisplayStartTime");
@@ -402,7 +388,7 @@ fn favor_chars<'a>(id: &str, detail: Record<'a>, now: i64) -> Vec<&'a str> {
 pub(crate) fn battle_favor<'a>(package: &'a Package, stage: &str, now: i64) -> Vec<&'a str> {
     edition_for_stage(package, stage, now)
         .filter(|id| !custom_edition(id))
-        .and_then(|id| Some(favor_chars(id, detail(package, id)?, now)))
+        .and_then(|id| Some(favor_chars(detail(package, id)?, now)))
         .unwrap_or_default()
 }
 
@@ -479,7 +465,7 @@ fn refresh_edition(
         write_wallet(state, id, shop, token, 0, true)?;
     }
     let favors: Vec<_> = if playing(package, id, now) {
-        favor_chars(id, detail, now)
+        favor_chars(detail, now)
     } else {
         Vec::new()
     };
