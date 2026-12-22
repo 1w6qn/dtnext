@@ -226,7 +226,7 @@ player_rules! { |now, player|
         log("player::building::social", applied = outcome.applied, char = char_inst_id,
             favor = outcome.favor, "confirmPrivateDormIntimacy") => confirm_private_dorm_intimacy_body;
     /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
-    GetAssistReport {} [user OP_GET_ASSIST_REPORT]
+    GetAssistReport {} [building OP_GET_ASSIST_REPORT]
         |resources| reports = rules::building_report::assist_report_read(now, resources.max_favor)
         => get_assist_report_body[reports];
 }
