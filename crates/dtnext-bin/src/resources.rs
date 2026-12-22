@@ -187,6 +187,19 @@ pub fn open_package(path: impl AsRef<Path>) -> Result<Package> {
     Package::open(path).with_context(|| format!("open package: {}", path.display()))
 }
 
+pub fn open_history_source(path: impl AsRef<Path>) -> Result<(Package, Option<Release>)> {
+    let path = path.as_ref();
+    if path.join("release.json").try_exists()? {
+        let dir = path.canonicalize()?;
+        let id = dir.file_name().and_then(|name| name.to_str()).context("无效的历史发行目录")?.to_owned();
+        let opened = OpenedRelease::verify_dir(dir, &id)?;
+        let package = opened.package.context("所选历史发行没有内容包")?;
+        Ok((with_rule_data(package, None)?, Some(opened.release)))
+    } else {
+        Ok((with_rule_data(open_package(path)?, None)?, None))
+    }
+}
+
 pub fn with_custom_content(package: Package, custom_content_path: Option<&Path>) -> Result<Package> {
     match custom_content_path {
         Some(path) => package.with_custom_content(path)

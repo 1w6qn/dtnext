@@ -13,6 +13,32 @@ const SEED_KEY: &str = "history/roster_seed";
 const TABLE: &str = "activity_table";
 const ROWS: &str = "BasicInfo";
 
+pub(crate) struct AssetPin {
+    pub(crate) res_version: String,
+    client_version: String,
+    manifest_sha256: String,
+}
+
+impl AssetPin {
+    pub(crate) fn from_release(release: &dtnext_data::resources::Release) -> Result<Self> {
+        let manifest = &release.manifest;
+        Ok(Self {
+            res_version: manifest.res_version.clone().context("历史发行缺少资源版本")?,
+            client_version: manifest.client_version.clone().context("历史发行缺少客户端版本")?,
+            manifest_sha256: manifest.files.get("hot_update_list.json")
+                .cloned().context("历史发行缺少资源清单")?,
+        })
+    }
+
+    pub(crate) fn verify(&self, assets: &serde_json::Value) -> Result<()> {
+        ensure!(assets["resVersion"].as_str() == Some(self.res_version.as_str())
+            && assets["clientVersion"].as_str() == Some(self.client_version.as_str())
+            && assets["manifestSha256"].as_str() == Some(self.manifest_sha256.as_str()),
+            "历史客户端资源与所选内容发行不匹配");
+        Ok(())
+    }
+}
+
 pub(crate) struct Activity<'a> {
     id: &'a str,
     name: &'a str,
@@ -78,7 +104,10 @@ pub(crate) fn list(package: &Package, today: i64, json: bool) -> Result<()> {
             "id": row.id, "name": row.name, "kind": row.kind, "isReplicate": row.is_replicate,
             "start": row.start, "end": row.end, "rewardEnd": row.reward_end,
         })).collect();
-        println!("{}", serde_json::json!({"contentHash": package.content_hash, "activities": activities}));
+        println!("{}", serde_json::json!({
+            "contentHash": package.content_hash, "release": package.release,
+            "ruleData": package.rule_data_summary(), "activities": activities,
+        }));
         return Ok(());
     }
     println!("activity_id\tstart_unix\tend_unix\treward_end_unix\ttype\tname");
@@ -167,7 +196,11 @@ impl<'a> History<'a> {
                 && package.content_hash.bytes().all(|c| c.is_ascii_hexdigit()),
             "内容包缺少有效的内容哈希，无法隔离漫游存档"
         );
-        Ok(root.join(&package.content_hash)
+        let scope = match &package.release {
+            Some(release) => format!("release-{}", release.release_id),
+            None => package.content_hash.clone(),
+        };
+        Ok(root.join(scope)
             .join(format!("act-{}", self.activity.id))
             .join(format!("slot-{slot}")))
     }

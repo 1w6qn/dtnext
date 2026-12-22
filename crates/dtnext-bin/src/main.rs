@@ -23,16 +23,24 @@ fn history_platform(name: &str) -> Result<AssetPlatform, &'static str> {
     }
 }
 
-fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<'_>, time: i64)
-    -> Option<dtnext_net::assets::history::Selection<'a>>
-{
-    let platform = args.history_assets?;
+fn history_selection<'a>(
+    args: &'a Args,
+    history: &'a activity_history::History<'_>,
+    time: i64,
+    pin: Option<&'a activity_history::AssetPin>,
+) -> anyhow::Result<Option<dtnext_net::assets::history::Selection<'a>>> {
+    let Some(platform) = args.history_assets else { return Ok(None) };
     let (activity, start, through) = history.asset_window(time);
-    Some(dtnext_net::assets::history::Selection {
+    let selected = args.history_resource_version.as_deref();
+    if let Some(pin) = pin {
+        anyhow::ensure!(selected.is_none_or(|version| version == pin.res_version),
+            "显式选择的历史资源版本与所选发行不一致：{}", pin.res_version);
+    }
+    Ok(Some(dtnext_net::assets::history::Selection {
         root: &args.history_asset_root,
         platform, activity, start, through,
-        exact: args.history_resource_version.as_deref(),
-    })
+        exact: pin.map(|pin| pin.res_version.as_str()).or(selected),
+    }))
 }
 
 async fn launcher_input_closed(enabled: bool) {
@@ -123,13 +131,13 @@ struct Args {
         "check_asset_distribution", "asset_profile", "launcher_stdin", "listen", "seed_save", "frozen_time"
     ])]
     check_custom_content: bool,
-    /// 列出指定内容包中的历史活动时间表，不启动服务。
+    /// 列出指定内容包或已验证的发行目录中的历史日程，不代表玩法可用。
     #[arg(long, requires = "package", conflicts_with_all = ["history_activity", "config", "listen", "seed_save", "frozen_time", "asset_profile", "check_asset_distribution"])]
     history_list: bool,
     /// 将历史活动目录输出为 JSON，供本机启动器读取。
     #[arg(long, requires = "history_list")]
     history_list_json: bool,
-    /// 使用指定历史活动期次启动一个独立本机服务器（需要 --package）。
+    /// 启动独立历史活动；--package 可明确指定不可变发行目录，同时使用其配套规则。
     #[arg(long, requires = "package", conflicts_with_all = ["config", "check_asset_distribution"])]
     history_activity: Option<String>,
     /// 选定原期次的具体 Unix 秒。省略日期时继续同槽上次的时间。
@@ -359,19 +367,20 @@ async fn run_server() -> anyhow::Result<()> {
         }));
         return Ok(());
     }
-    let history_package = if args.history_list || args.history_activity.is_some() {
+    let (history_package, history_release) = if args.history_list || args.history_activity.is_some() {
         let dir = args.package.as_deref().context("历史活动需要 --package")?;
-        let package = resources::with_rule_data(resources::open_package(dir)?, cfg.rule_data_dir.as_deref())?;
+        let (package, release) = resources::open_history_source(dir)?;
         if let Some(expected) = &args.history_content_hash {
             anyhow::ensure!(
                 package.content_hash.eq_ignore_ascii_case(expected),
                 "漫游内容包已变化，请重新检查"
             );
         }
-        Some(Arc::new(package))
+        (Some(Arc::new(package)), release)
     } else {
-        None
+        (None, None)
     };
+    let history_pin = history_release.as_ref().map(activity_history::AssetPin::from_release).transpose()?;
     let today = Clock::new(None).server_time_seconds();
     if args.history_list {
         return activity_history::list(history_package.as_deref().expect("history package"), today, args.history_list_json);
@@ -387,15 +396,22 @@ async fn run_server() -> anyhow::Result<()> {
         let history = history.as_ref().context("history activity required")?;
         let package = history_package.as_deref().context("history package required")?;
         let (time, saved) = history.inspect(package, history_root, history_slot)?;
-        let selection = history_selection(&args, history, time).context("history asset platform required")?;
+        let selection = history_selection(&args, history, time, history_pin.as_ref())?
+            .context("history asset platform required")?;
         let assets = if args.history_local_availability {
             dtnext_net::assets::history::cached_report(selection).await?
         } else {
             dtnext_net::assets::history::check(selection, args.history_cache_only).await?
         };
+        if !args.history_local_availability || assets["availability"]["manifestVerified"] == true {
+            if let Some(pin) = &history_pin {
+                pin.verify(&assets)?;
+            }
+        }
         println!("{}", serde_json::json!({
             "activity": args.history_activity, "slot": history_slot, "time": time,
-            "savedTime": saved, "contentHash": package.content_hash, "assets": assets,
+            "savedTime": saved, "contentHash": package.content_hash,
+            "release": package.release, "ruleData": package.rule_data_summary(), "assets": assets,
         }));
         return Ok(());
     }
@@ -524,7 +540,7 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.rule_data_dir.as_deref(),
         )?,
     };
-    let resource_release = opened_release.map(|value| value.release);
+    let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));
     if args.launcher_template.is_some() {
         let release = resource_release.as_ref().context("Missing verified resource release for local template")?;
         let resource = release.manifest.res_version.as_deref().filter(|v| !v.is_empty())
@@ -615,15 +631,20 @@ async fn run_server() -> anyhow::Result<()> {
             let future = player.get_i64(&["status", "lastRefreshTs"]).is_some_and(|ts| ts > time);
             anyhow::ensure!(!future, "种子存档晚于所选历史时间；请用当期存档或省略 --seed-save");
         }
-        if let Some(selection) = history_selection(&args, history, time) {
+        if let Some(selection) = history_selection(&args, history, time, history_pin.as_ref())? {
             let activity = selection.activity;
             let distribution = dtnext_net::assets::history::load(selection).await?;
-            if let Some(expected) = &args.history_manifest_sha256 {
+            if history_pin.is_some() || args.history_manifest_sha256.is_some() {
                 let report = distribution.preparation_report()?;
-                anyhow::ensure!(
-                    report["manifestSha256"].as_str().is_some_and(|hash| hash.eq_ignore_ascii_case(expected)),
-                    "历史资源清单已变化，请重新检查"
-                );
+                if let Some(pin) = &history_pin {
+                    pin.verify(&report)?;
+                }
+                if let Some(expected) = &args.history_manifest_sha256 {
+                    anyhow::ensure!(
+                        report["manifestSha256"].as_str().is_some_and(|hash| hash.eq_ignore_ascii_case(expected)),
+                        "历史资源清单已变化，请重新检查"
+                    );
+                }
             }
             tracing::info!(%activity, version = %distribution.active, "historical assets ready");
             assets = Some(Arc::new(distribution));
