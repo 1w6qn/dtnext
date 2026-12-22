@@ -4,8 +4,16 @@
   "clientVersion": "2.8.01",
   "resVersion": "26-12-16-17-03-02-23582173",
   "files": {
+    "act9d0-stage-coins.json": "93bf2430181297777a4520ca6fac2b5a97c73165d9b7922761cbd29a0f416a18",
+    "arkhub-private-room.json": "7c82dc8b67403f4b47ee3367a1cd208320baddae6ad47ac06ce64aaf8152942d",
     "battle-policy.json": "7def54c705982131d7f23138cacb3f8a4685ff9f508677191d6a0c3eca77bfdf",
+    "char-voucher-rules.json": "ed75e03b4e6c119c888c188c7734ab61176b105ee9ed74429494169687bc5f2e",
+    "credit-shop-rules.json": "c5511427c552114684daa195789def301f0a3ec6d1b1816500d5b94baa2db795",
+    "material-voucher-previews.json": "4dbbf94b2d7aef7e5bd07368dc6b0311d62fb23a0312915c6e3a6b28d16771e9",
     "rlv2-jiyuan-settlement.json": "47cd1017b477f4eeae863fc1f54770418222a7aa642dae940d2b6174b9e086f8",
+    "rlv2-prepare-abandon.json": "68530ff8773605b8bce883ad91d52ffa486f651a4ae4f39d94c0adaa3319ead4",
+    "sandbox-racing.json": "bcf1dc25c48acd82486ee9507f82204fe457bffc85a997bd1566cdf4ba721f2b",
+    "sandbox-rift-revisits.json": "33bf42498f2f8dda8ee911b4994301367d573e789d600e03e5413ddedc473963",
     "stronghold-solo-combat.json": "1f606ce0b962e5194dab9de54746786087a1b3859d90b71022e77ab1e5551fc1",
     "stronghold-solo-enemy-effects.json": "0ec132c392f5394d5a74a993775da7f51e9bb9087381f45cd9db89f59e65a43d",
     "stronghold-solo-reload.json": "3594bd891daf7788307c6f2f7874da113190d378bc30236138f034778cc4a9b4"
