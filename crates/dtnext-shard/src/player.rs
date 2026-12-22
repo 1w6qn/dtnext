@@ -119,12 +119,16 @@ impl PlayerWorker {
         self.cache = None;
     }
 
-    pub(super) fn compact_memory(&mut self) {
+    pub(super) fn clear_derived_caches(&mut self) {
         self.invalidate_responses();
         self.mail_meta_cache = None;
         self.account_squads = Default::default();
         self.checked_retro = None;
         self.sync_cache = Default::default();
+    }
+
+    pub(super) fn compact_memory(&mut self) {
+        self.clear_derived_caches();
         self.player.compact_memory();
     }
 

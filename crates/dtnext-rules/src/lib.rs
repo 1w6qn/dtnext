@@ -25,6 +25,7 @@ impl<'a> PlayerEdit<'a> {
 }
 
 pub mod rlv2;
+pub mod save_edit;
 pub mod save_repair;
 pub mod mail;
 pub mod social;

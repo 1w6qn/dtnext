@@ -359,6 +359,9 @@ impl Console {
             return;
         }
         self.section = page;
+        if page == Section::Players && self.players.editing() {
+            return;
+        }
         self.refresh(w, cx)
     }
 

@@ -5,6 +5,7 @@ pub mod control;
 pub mod gold;
 pub mod mail;
 pub mod read_timing;
+pub mod save_edit;
 pub mod squad;
 pub mod building_room;
 pub mod stronghold;

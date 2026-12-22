@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 
+mod editor;
 mod mail;
 mod saves;
 
@@ -23,6 +24,7 @@ pub(super) struct Players {
     meta: Value,
     tab: Tab,
     data: Value,
+    editor: Option<editor::Editor>,
     show_more: bool,
     importing: bool,
     target: Entity<InputState>,
@@ -59,6 +61,10 @@ fn edit(state: &Entity<InputState>) -> Div {
 }
 
 impl Players {
+    pub(super) fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
         let query = field("输入 UID 或前缀", w, cx);
         cx.subscribe_in(
@@ -77,6 +83,7 @@ impl Players {
             meta: Value::Null,
             tab: Tab::default(),
             data: Value::Null,
+            editor: None,
             show_more: false,
             importing: false,
             target: field("目标私服 UID", w, cx),
@@ -144,6 +151,9 @@ impl Players {
 
 impl Console {
     pub(super) fn refresh_players(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.players.editor.is_some() {
+            return self.reload_editor(w, cx);
+        }
         self.search_players(true, w, cx)
     }
 
@@ -191,6 +201,9 @@ impl Console {
     pub(super) fn players_page(&self, compact: bool, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let v = &self.players;
+        if let Some(editor) = &v.editor {
+            return editor.render(p, cx);
+        }
         let items = list(&v.results["items"]);
         let mut sidebar = card("玩家列表", p)
             .when(!compact, |d| d.w(px(236.)))
@@ -289,8 +302,8 @@ impl Console {
         if v.uid().is_empty() {
             let hint = if self.busy {
                 "正在读取玩家…"
-            } else if self.overview["players"] == 0 {
-                "当前服务暂无玩家，登录游戏后可刷新列表。"
+            } else if v.query.read(cx).value().trim().is_empty() {
+                "暂无玩家存档。可以导入已有存档，或在游戏中创建角色后刷新。"
             } else {
                 "按 UID 查询并选择玩家，查看存档、备份和邮件。"
             };
@@ -441,6 +454,22 @@ impl Console {
             return empty("暂无分区", p);
         }
         let mut body = col().gap(px(14.)).child(tags);
+        if !self.readonly() && key != "dnExt" {
+            body = body.child(
+                row()
+                    .gap(px(10.))
+                    .child(bold(key.to_owned(), 15., p.accent).flex_1().truncate())
+                    .child(command(
+                        "edit-save",
+                        "edit",
+                        "编辑存档",
+                        true,
+                        p,
+                        cx,
+                        Self::open_editor,
+                    )),
+            );
+        }
         let data = &v.data["json"];
         if key == "status"
             && let (Some(level), Some(ap), Some(max)) = (

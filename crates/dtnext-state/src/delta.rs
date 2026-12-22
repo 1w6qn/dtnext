@@ -6,6 +6,21 @@ use std::sync::Arc;
 const BUILDING_FIELDS: &[&[&str]] = &[&["building"], &["event", "building"]];
 
 impl PlayerState {
+    /// 在线导入一整个分区时，客户端合并 modified 后还需删除旧对象里缺失的键。
+    pub fn import_partition_with_delta(&mut self, key: &str, value: serde_json::Value) -> anyhow::Result<()> {
+        anyhow::ensure!(key != EXT_PARTITION && value.is_object(), "invalid public partition");
+        let Some(&index) = self.index.get(key) else {
+            anyhow::bail!("missing partition {key}");
+        };
+        let before = Arc::clone(self.parts[index].tree_ref()?);
+        self.restore_partition(key, value)?;
+        let after = self.parts[index].tree_ref()?;
+        let mut missing = Vec::new();
+        missing_children(&before, after, &mut vec![key.to_owned()], &mut missing);
+        self.deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        Ok(())
+    }
+
     /// 消费当前增量，附上客户端的 playerDataDelta 信封。没有待下发的变化时返回 None。
     pub fn take_delta_json(&mut self) -> Option<String> {
         self.take_delta_json_with_forced(&[])

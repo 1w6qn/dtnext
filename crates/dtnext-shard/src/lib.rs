@@ -43,6 +43,7 @@ mod base_plan_snapshot;
 mod operator_squad;
 mod operator_replay;
 mod operator_gold;
+mod operator_save;
 mod operator_progress;
 mod pay;
 mod quest_battle;

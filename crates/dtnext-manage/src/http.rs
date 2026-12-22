@@ -29,7 +29,7 @@ use crate::ManageContext;
 const TICKET_TTL: Duration = Duration::from_secs(60);
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(2);
 const PARTITION_LIMIT: usize = 256 * 1024;
-const SAVE_IMPORT_LIMIT: usize = 8 * 1024 * 1024;
+const SAVE_BODY_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_CHARS: usize = 2_000;
 const DEFAULT_PLAYER_LIMIT: usize = 50;
 const MAX_PLAYER_LIMIT: usize = 200;
@@ -161,8 +161,8 @@ async fn route<B: Backend>(
         .collect();
     let is_read = method == Method::GET || method == Method::HEAD;
 
-    if let [players, uid, action] = segs.as_slice() {
-        if players == "players" && action == "import-save" {
+    match segs.as_slice() {
+        [players, uid, action] if players == "players" && action == "import-save" => {
             only_post(method)?;
             require_write(state, &headers)?;
             let mode = match query_param(query, "mode").as_deref() {
@@ -175,10 +175,34 @@ async fn route<B: Backend>(
                     ))
                 }
             };
-            check_declared_len(&headers, SAVE_IMPORT_LIMIT)?;
-            let body = read_body(incoming, SAVE_IMPORT_LIMIT).await?;
+            check_declared_len(&headers, SAVE_BODY_LIMIT)?;
+            let body = read_body(incoming, SAVE_BODY_LIMIT).await?;
             return import_save(state, uid, body, mode, rid).await;
         }
+        [players, uid, action, key] if players == "players" && action == "save" => {
+            use dtnext_ops::save_edit::EditError;
+            let edit = if is_read {
+                require_read(state, &headers)?;
+                None
+            } else {
+                only_post(method)?;
+                require_write(state, &headers)?;
+                check_declared_len(&headers, SAVE_BODY_LIMIT)?;
+                let body = read_body(incoming, SAVE_BODY_LIMIT).await?;
+                Some(parse_input(&body, "存档编辑需要分区内容、原版本和提交标记")?)
+            };
+            let result = state.ctx.backend.edit_save(uid, state.ctx.clock.server_time_seconds(), key, edit, rid).await
+                .map_err(|err| match err {
+                    EditError::Invalid(message) => ApiError::invalid_param(message),
+                    EditError::Missing => ApiError::not_found("玩家或存档分区不存在"),
+                    EditError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_SAVE_CONFLICT",
+                        "存档分区已变更，请重新读取后再编辑"),
+                    EditError::Storage => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_SAVE_UNAVAILABLE",
+                        "存档暂不可用，请重新读取并核对分区内容"),
+                })?;
+            return Ok(json_ok(rid, result));
+        }
+        _ => {}
     }
 
     let body = if is_read {

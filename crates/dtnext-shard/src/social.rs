@@ -1,4 +1,5 @@
 use crate::player_ops::social::{SocialCommandResult, SocialOutboxEntry, SocialProfileContext};
+use dtnext_ops::control::{PlayerList, PlayerListEntry};
 use super::*;
 
 pub(super) fn record_battle_assist(
@@ -332,6 +333,22 @@ impl SocialDirectory {
                 entries.unresolved.remove(uid);
             }
         }
+    }
+
+    pub(super) fn list_players(&self, shard: usize, prefix: &str, limit: usize) -> PlayerList {
+        let directory = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let matches = directory.members.range((prefix.to_owned(), 0)..)
+            .take_while(|(uid, _)| uid.starts_with(prefix))
+            .filter(|(_, owner)| *owner == shard);
+        let mut entries = Vec::new();
+        let mut total = 0;
+        for (uid, _) in matches {
+            total += 1;
+            if entries.len() < limit {
+                entries.push(PlayerListEntry { uid: uid.clone(), shard });
+            }
+        }
+        PlayerList { entries, total }
     }
 
     pub(super) fn candidates(&self, name: &str) -> Vec<String> {

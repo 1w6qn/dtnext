@@ -28,6 +28,8 @@ pub enum SaveImportError {
 macro_rules! player_edits {
     ($emit:ident) => {
         $emit! {
+            edit_save(now: i64, key: &str, edit: Option<dtnext_ops::save_edit::Edit>, request_id: &str)
+                -> dtnext_ops::save_edit::EditResult => EditSave, dtnext_ops::save_edit::EditError::Storage;
             operator_gold(edit: dtnext_ops::gold::GoldEdit, request_id: &str)
                 -> dtnext_ops::gold::GoldResult => OperatorGold, dtnext_ops::gold::GoldError::Storage;
             edit_squad(now: i64, squad_id: i64, edit: dtnext_ops::squad::EditSquad)

@@ -1,7 +1,7 @@
 use crate::*;
-use dtnext_ops::{backup, building, building_room, earned_progress, gold, mail, squad, stronghold};
+use dtnext_ops::{backup, building, building_room, earned_progress, gold, mail, save_edit, squad, stronghold};
 use dtnext_ops::control::{
-    PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportMode, ShardStat,
+    PartitionRead, PlayerList, PlayerMeta, SaveImport, SaveImportMode, ShardStat,
 };
 use std::time::Instant;
 
@@ -50,7 +50,6 @@ macro_rules! control_requests {
 
 control_requests! {
     always Stats {} -> ControlResult<ShardStat> => control_stats();
-    /// 仅列出驻留内存的玩家，不物化新玩家。
     always ListPlayers { prefix: String, limit: usize } -> PlayerList
         => control_list_players(&prefix, limit);
     always PlayerMeta { uid: String } -> ControlResult<Option<PlayerMeta>>
@@ -67,6 +66,8 @@ control_requests! {
     } -> stronghold::SaveResult => control_stronghold_save(&uid, now, phase_now, edit, &request_id);
     connected OperatorGold { uid: String, edit: gold::GoldEdit, request_id: String }
         -> gold::GoldResult => control_operator_gold(&uid, edit, &request_id);
+    connected EditSave { uid: String, now: i64, key: String, edit: Option<save_edit::Edit>, request_id: String }
+        -> save_edit::EditResult => control_edit_save(&uid, now, &key, edit, &request_id);
     always ReadReplay { uid: String, stage_id: String } -> ControlResult<Option<String>>
         => control_read_replay(&uid, &stage_id);
     always EditSquad { uid: String, now: i64, squad_id: i64, edit: squad::EditSquad }
@@ -137,24 +138,8 @@ impl ShardWorker {
         Ok(ShardStat { id: self.shard_id, players: self.players.len(), store_ok, wal_bytes })
     }
 
-    /// 统计所有驻留匹配项，只保留字典序最小的一页。
     fn control_list_players(&self, prefix: &str, limit: usize) -> PlayerList {
-        let mut matches = std::collections::BinaryHeap::with_capacity(limit.min(self.players.len()));
-        let mut total = 0;
-        for uid in self.players.keys().filter(|uid| uid.starts_with(prefix)) {
-            total += 1;
-            if matches.len() < limit {
-                matches.push(uid);
-            } else if let Some(mut last) = matches.peek_mut() {
-                if uid < *last {
-                    *last = uid;
-                }
-            }
-        }
-        let entries = matches.into_sorted_vec().into_iter()
-            .map(|uid| PlayerListEntry { uid: uid.clone(), shard: self.shard_id })
-            .collect();
-        PlayerList { entries, total }
+        self.social_directory.list_players(self.shard_id, prefix, limit)
     }
 
     /// 单个玩家详情允许物化存档，列表查询不能借此批量改变 LRU。

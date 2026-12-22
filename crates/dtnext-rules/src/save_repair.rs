@@ -53,7 +53,12 @@ impl RepairPlan {
     }
 }
 
-fn compatible(value: &Value, default: &Value) -> bool {
+pub(super) fn schema() -> &'static Value {
+    static SCHEMA: OnceLock<Value> = OnceLock::new();
+    SCHEMA.get_or_init(|| dtnext_json::from_str(DEFAULTS).expect("save repair schema"))
+}
+
+pub(super) fn compatible(value: &Value, default: &Value) -> bool {
     match default {
         Value::Object(_) => value.is_object(),
         Value::Array(_) => value.is_array(),
@@ -405,8 +410,7 @@ fn plan(
     uid: &str,
     original: &Value,
 ) -> Result<RepairPlan> {
-    static SCHEMA: OnceLock<Value> = OnceLock::new();
-    let schema = SCHEMA.get_or_init(|| dtnext_json::from_str(DEFAULTS).expect("save repair schema"));
+    let schema = schema();
     let before = original.as_object().context("player state must be an object")?;
     let mut repaired = Value::Object(
         before.iter()
