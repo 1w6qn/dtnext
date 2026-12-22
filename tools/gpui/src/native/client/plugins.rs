@@ -9,7 +9,7 @@ use std::{fs, io::Write, path::Path};
 
 const MAX: u64 = 512 << 10;
 const GAME: &str = "请在游戏内插件面板调整。";
-const CONNECTION: &str = "请在「设置 → 服务器列表」修改连接配置。";
+const CONNECTION: &str = "请在启动台选择服务器。";
 type Options = &'static [(&'static str, &'static str)];
 // 仅列出允许离线编辑的字段。默认值与取值范围由当前桥工具提供。
 const PLUGINS: &[(&str, &str, &str, Options)] = &[
@@ -148,7 +148,8 @@ pub(super) fn summary(dir: &Path) -> Result<Vec<Value>> {
         .iter()
         .map(|(id, v)| {
             let enabled = if v.is_boolean() { v } else { &v["enabled"] };
-            json!({"id":id,"enabled":enabled})
+            let label = PLUGINS.iter().find(|entry| entry.0 == id).map_or(id.as_str(), |entry| entry.1);
+            json!({"id":id,"label":label,"enabled":enabled})
         })
         .collect())
 }
@@ -315,6 +316,7 @@ fn save(
         "配置已变化。请重新读取插件列表再修改。"
     );
 
+    backend::subdirs(args.repo(), &["run", "native-gpui", "plugin-backups"])?;
     let receipt = pause_receipt(path, &backup)?;
     let mut paused = None;
     let result = if let Some(mode) = args.get("Recovery") {
@@ -432,7 +434,7 @@ pub(super) fn settings(args: &Args) -> Result<Value> {
             "config":path_text(&path),"groups":validate(&cli,&path)?}));
     }
     let game = directory(args.req("GameDir")?)
-        .context("请先在「设置 → 游戏安装」选择可验证的本机游戏目录。")?;
+        .context("请先在「客户端」选择可验证的本机游戏目录。")?;
     ensure!(
         bridge_status(args.repo(), &game) == "registered",
         "当前游戏没有通过校验的客户端桥，不能读取或修改插件配置。"

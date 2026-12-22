@@ -10,6 +10,7 @@ pub(super) enum Dialog {
     Colors([Entity<InputState>; 4]),
     Release(library::Release),
     Plugins(Value),
+    PluginSummary,
     ClientInfo,
     Bridge(bool),
     Stop(Service, bool),
@@ -307,6 +308,30 @@ impl Desktop {
                 self.appearance(Appearance::Custom(custom), c);
             }
             Some(Dialog::Release(r)) => self.verify(r.id.clone(), w, c),
+            Some(Dialog::ClientInfo | Dialog::PluginSummary) => {
+                let plugins = matches!(self.dialog, Some(Dialog::PluginSummary));
+                self.dialog = None;
+                self.run(
+                    "正在离线构建客户端桥和插件配置工具…",
+                    |repo| {
+                        job(repo, "maintenance", &["-Kind", "client-bridge"])?;
+                        tasks::inspect(repo)
+                    },
+                    move |app, info, w, c| {
+                        app.client = info;
+                        if plugins
+                            && app.client["bridgeStatus"] == "registered"
+                            && app.client["pluginToolIssue"].is_null()
+                        {
+                            app.plugins(None, w, c);
+                        } else {
+                            app.dialog = Some(Dialog::ClientInfo);
+                        }
+                    },
+                    w,
+                    c,
+                );
+            }
             Some(Dialog::Bridge(update)) => {
                 let op = if *update { "update" } else { "install" };
                 let dir = self.game_path().to_owned();
@@ -521,14 +546,55 @@ impl Desktop {
                         body = body.child(text.to_owned());
                     }
                 }
-                body = body.child(if self.client["bridgeArtifact"]["bridgeReady"] != true {
-                    "本地未找到可用的桥组件。"
-                } else if self.client["bridgeArtifact"]["updateAvailable"] == true {
-                    "有可用的本地更新。"
+                let artifact = &self.client["bridgeArtifact"];
+                body = body.child(if artifact["bridgeReady"] != true {
+                    "未找到用于比对的本地 DLL，无法检查更新。"
+                } else if self.client["bridgeStatus"] == "clean" {
+                    if artifact["proxyReady"] == true {
+                        "本地安装文件已就绪。"
+                    } else {
+                        "安装文件缺少代理加载器。"
+                    }
+                } else if self.client["bridgeStatus"] != "registered" {
+                    "请先核对现有安装，再检查更新。"
+                } else if artifact["updateAvailable"] == true {
+                    "本地构建与已安装的 DLL 不同，尚未替换。"
                 } else {
-                    "未检测到本地更新。"
+                    "已安装的 DLL 与本地构建一致。"
                 });
+                if self.client["pluginToolIssue"].is_null() {
+                    body = body.child("插件配置工具可用。");
+                }
                 "客户端检测结果"
+            }
+            Dialog::PluginSummary => {
+                if let Some(items) = self.client["configuredPlugins"].as_array() {
+                    for item in items {
+                        let state = match item["enabled"].as_bool() {
+                            Some(true) => "已启用",
+                            Some(false) => "已停用",
+                            None => "使用默认值",
+                        };
+                        body = body.child(
+                            row()
+                                .justify_between()
+                                .h(px(32.))
+                                .flex_shrink_0()
+                                .child(
+                                    label(
+                                        item["label"].as_str().unwrap_or_default().to_owned(),
+                                        16.,
+                                        p.text,
+                                    )
+                                    .truncate(),
+                                )
+                                .child(label(state, 14., p.muted)),
+                        );
+                    }
+                } else if let Some(error) = self.client["pluginMessage"].as_str() {
+                    body = body.child(error.to_owned());
+                }
+                "插件配置 · 只读"
             }
             Dialog::Plugins(info) => {
                 if let Some(rows) = info["rows"].as_array() {
@@ -572,6 +638,9 @@ impl Desktop {
                 "插件管理"
             }
             Dialog::Bridge(update) => {
+                if *update {
+                    body = body.child("本地 DLL 与已安装文件不同，无法仅凭文件差异判断版本新旧。");
+                }
                 body = body
                     .child("请先退出游戏。确认后将使用本地组件修改以下游戏目录。")
                     .child(self.game_path().to_owned());
@@ -611,8 +680,30 @@ impl Desktop {
                     .child(click("dismiss", ghost("x", "", p.muted), cx, |a, _, _| {
                         a.dialog = None
                     })),
-            )
-            .child(body.id("dialog-body").min_h_0().overflow_y_scroll());
+            );
+        if matches!(dialog, Dialog::ClientInfo | Dialog::PluginSummary) {
+            let artifact = &self.client["bridgeArtifact"];
+            let issue = self.client["pluginToolIssue"].as_str();
+            if let Some(message) = issue {
+                content = content.child(div().text_color(p.warning).child(message.to_owned()));
+            }
+            if issue.is_some()
+                || artifact["bridgeReady"] != true
+                || (self.client["bridgeStatus"] == "clean" && artifact["proxyReady"] != true)
+            {
+                if self.client["canBuildBridge"] == true {
+                    content = content.child(
+                        div()
+                            .text_color(p.muted)
+                            .child("构建只生成本地工具和安装文件，不会改动游戏目录。"),
+                    );
+                    submit = Some("构建本地组件");
+                } else {
+                    content = content.child("请从完整桌面包中恢复缺少的组件。");
+                }
+            }
+        }
+        content = content.child(body.id("dialog-body").min_h_0().overflow_y_scroll());
         if let Some(text) = submit {
             content = content.child(
                 row()

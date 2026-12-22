@@ -114,7 +114,7 @@ pub(super) fn apply(args: &Args) -> Result<Value> {
     };
     ensure!(
         bridge_dll.is_file() && os::plain(&bridge_dll),
-        "缺少客户端桥 DLL，请先在「项目维护」构建客户端桥。"
+        "缺少客户端桥 DLL，请在客户端检测结果中构建本地组件，或修复桌面包。"
     );
     let state = install(args);
     let outcome = match action {
@@ -125,7 +125,7 @@ pub(super) fn apply(args: &Args) -> Result<Value> {
             };
             ensure!(
                 proxy_dll.is_file() && os::plain(&proxy_dll),
-                "缺少客户端桥代理加载器，请先在「项目维护」构建客户端桥。"
+                "缺少代理加载器，请在客户端检测结果中构建本地组件，或修复桌面包。"
             );
             dtnext_client_bridge::install(&game, &bridge_dll, &proxy_dll, &state)?
         }
@@ -230,6 +230,7 @@ pub(in crate::native) fn resolve(
         .ok()
         .into_iter()
         .chain([repo.join("target/client-service-build/debug/il2cpp-bridge.exe")]);
+    let mut probe_error = None;
     for path in bins {
         if !path.is_file()
             || !os::plain(&path)
@@ -247,12 +248,16 @@ pub(in crate::native) fn resolve(
                 continue;
             }
         }
-        if let Ok(schema) = probe(&path, purpose) {
-            return Ok((path, schema));
+        match probe(&path, purpose) {
+            Ok(schema) => return Ok((path, schema)),
+            Err(error) => probe_error = Some(error),
         }
     }
     if purpose == "plugins" {
-        bail!("未找到支持本功能的本机桥工具，请构建或更新客户端桥工具。");
+        if let Some(error) = probe_error {
+            return Err(error.context("插件配置工具不可用"));
+        }
+        bail!("缺少插件配置工具 il2cpp-bridge.exe。");
     }
     bail!("没有找到与已安装 DLL 配套且支持本功能的桥工具，请一并更新客户端桥与命令行工具。")
 }

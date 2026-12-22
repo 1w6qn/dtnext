@@ -215,12 +215,10 @@ fn inspect(args: &Args) -> Value {
                     )
                 }
             }
-            (_, Some(current), _) => (
-                format!("安装记录未声明适用版本，不能确认支持 PC {current}。"),
-                false,
-            ),
+            (_, Some(_), _) => ("已安装的桥文件与安装记录一致。".into(), false),
         };
     let plugins = plugins::summary(dir);
+    let plugin_tool = bridge::resolve(args.repo(), dir, "plugins");
     let processes: Vec<_> = os::processes("Arknights")
         .into_iter()
         .filter(|&pid| matches_game(pid, dir))
@@ -236,6 +234,8 @@ fn inspect(args: &Args) -> Value {
         "resourceVersion":res.as_ref().ok(), "resourceVersionMessage":res.as_ref().err().map(ToString::to_string),
         "resourceToolsMissing":missing, "sampledAtMs":chrono::Utc::now().timestamp_millis(),
         "bridgeStatus":status,
+        "pluginToolIssue":plugin_tool.err().map(|error|format!("{error:#}")),
+        "canBuildBridge":args.repo().join("tools/il2cpp/bridge/Cargo.toml").is_file(),
         "bridgeArtifact":bridge_artifact, "bridgeCompatibility":compatibility, "bridgeVersionMismatch":mismatch,
         "running":!processes.is_empty(),"pid":pid, "configuredPlugins":plugins.as_ref().ok(),
         "pluginMessage":plugins.as_ref().err().map(ToString::to_string)

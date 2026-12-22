@@ -531,8 +531,12 @@ impl Desktop {
         .to_owned();
         let bridge = info["bridgeStatus"].as_str();
         let installed = bridge == Some("registered");
-        let update = info["bridgeArtifact"]["updateAvailable"] == true;
-        let plugins = info["configuredPlugins"]
+        let artifact = &info["bridgeArtifact"];
+        let install = bridge == Some("clean")
+            && artifact["bridgeReady"] == true
+            && artifact["proxyReady"] == true;
+        let update = installed && artifact["updateAvailable"] == true;
+        let mut plugins = info["configuredPlugins"]
             .as_array()
             .map(|v| {
                 format!(
@@ -541,6 +545,9 @@ impl Desktop {
                 )
             })
             .unwrap_or_else(|| "未读取插件配置".into());
+        if info["pluginToolIssue"].is_string() {
+            plugins.push_str(" · 仅查看配置");
+        }
         let buttons = row()
             .gap(px(10.))
             .child(click(
@@ -591,10 +598,10 @@ impl Desktop {
                     "bridge",
                     secondary(
                         "",
-                        if bridge == Some("clean") {
+                        if install {
                             "安装组件"
                         } else if update {
-                            "更新组件"
+                            "使用本地构建"
                         } else {
                             "检查更新"
                         },
@@ -602,7 +609,7 @@ impl Desktop {
                     ),
                     cx,
                     move |a, w, c| {
-                        if update || a.client["bridgeStatus"] == "clean" {
+                        if update || install {
                             a.dialog = Some(Dialog::Bridge(update))
                         } else {
                             a.run(
@@ -660,13 +667,22 @@ impl Desktop {
                         .child(
                             col()
                                 .flex_1()
+                                .min_w_0()
                                 .gap(px(5.))
                                 .child(bold("插件管理", 20., p.text))
-                                .child(label(plugins, 15., p.muted)),
+                                .child(label(plugins, 15., p.muted).truncate()),
                         )
                         .child(icon("right", 23., p.text)),
                     cx,
-                    |a, w, c| a.plugins(None, w, c),
+                    |a, w, c| {
+                        if a.client["pluginToolIssue"].is_string() {
+                            a.dialog = Some(Dialog::PluginSummary);
+                        } else if a.client["bridgeStatus"] != "registered" {
+                            a.notice("请先选择游戏目录并核对客户端桥安装状态", true, c);
+                        } else {
+                            a.plugins(None, w, c);
+                        }
+                    },
                 )),
             )
     }
