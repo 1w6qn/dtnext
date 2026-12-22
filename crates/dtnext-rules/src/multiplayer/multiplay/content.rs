@@ -129,6 +129,12 @@ pub(crate) fn catalog(package: &Package) -> Option<Arc<Catalog>> {
     struct Current(Option<Arc<Catalog>>);
     let result = package.cached_projection(|| {
         let load = || {
+            let archive = package.release.as_ref()?;
+            if (archive.client_version.as_deref(), archive.res_version.as_deref())
+                != (Some("1.4.01"), Some("21-03-05-09-35-05-0ed8ea"))
+            {
+                return None;
+            }
             let (start, end, reward_end) = validated_times(verified_basic(package, ID, FAMILY)?)?;
             let data: Catalog = dtnext_json::from_slice(package.rule_data("multiplay-act17d1")?).ok()?;
             (data.content_hash == package.content_hash && data.end == end && data.reward_end == reward_end

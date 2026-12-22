@@ -23,6 +23,12 @@ pub(super) struct Config<'a> {
 
 impl<'a> Config<'a> {
     pub(super) fn load(package: &'a Package) -> Option<Self> {
+        let archive = package.release.as_ref()?;
+        if (archive.client_version.as_deref(), archive.res_version.as_deref())
+            != (Some("1.1.80"), Some("20-08-24-09-47-26-b1935e"))
+        {
+            return None;
+        }
         let (start, end, reward_end) = validated_times(verified_basic(package, ID, FAMILY)?)?;
         let detail = first_detail(package, "DefaultRoguelikeData", ID)?;
         let unlock = detail.i64("RelicUnlockTime").filter(|ts| (start..=end).contains(ts))?;

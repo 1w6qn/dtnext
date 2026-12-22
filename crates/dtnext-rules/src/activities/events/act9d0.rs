@@ -667,7 +667,17 @@ fn configured(package: &Package, id: &str, stage: &str) -> Option<CoinAmounts> {
     let config = package.cached_projection(|| Config(
         package.rule_data("act9d0-stage-coins")
             .and_then(|bytes| dtnext_json::from_slice::<StageCoins>(bytes).ok())
-            .filter(|data| data.content_hash == package.content_hash)
+            .filter(|data| data.content_hash == package.content_hash && data.editions.iter().all(|(id, stages)| {
+                !stages.is_empty() && stages.iter().all(|(stage, amounts)| {
+                    coin_display(package, id, stage).is_some_and(|(first, regular)| {
+                        [ (amounts.first, first), (amounts.pass, regular), (amounts.complete, regular) ]
+                            .into_iter()
+                            .all(|(quantity, displayed)| quantity.is_none_or(|n| {
+                                (0..=i64::from(i32::MAX)).contains(&n) && (n == 0 || displayed)
+                            }))
+                    })
+                })
+            }))
     ));
     config.0.as_ref()?.editions.get(id)?.get(stage).copied()
 }
@@ -701,8 +711,17 @@ fn normal_coin_count(package: &Package, id: &str, stage: &str, rank: i64) -> Opt
 }
 
 pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(bool, bool)> {
-    let coin = token(package, id)?;
-    let native = native_zone(package, stage)?.2.nonempty_str("TokenItemId")?;
+    let edition = detail(package, id)?;
+    let coin = edition.nonempty_str("TokenItemId")?;
+    let (_, suffix, native) = native_zone(package, stage)?;
+    if token_family(native)? != token_family(edition)?
+        || !dictionary(edition, "ZoneDescList").any(|(zone, _)| {
+            zone.split_once('_') == Some((id, suffix))
+        })
+    {
+        return None;
+    }
+    let native = native.nonempty_str("TokenItemId")?;
     let info = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")?;
     let list = info.list("DisplayDetailRewards")?;
     let (mut first, mut normal) = (false, false);
