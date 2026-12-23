@@ -32,6 +32,7 @@ impl ShardWorker {
         if !self.known_player(uid).map_err(storage)? {
             return Err(Missing);
         }
+        let package = self.resources.package.clone();
         let player = self.player_mut(uid).map_err(storage)?;
         let mut bytes = Vec::new();
         if !player.player.append_partition_json(key, &mut bytes) {
@@ -39,8 +40,14 @@ impl ShardWorker {
         }
         let current: Value = dtnext_json::from_slice(&bytes).map_err(storage)?;
         let before = guard(uid, key, &current)?;
-        let Some(Edit { expected, value, apply }) = edit else {
+        let Some(Edit { expected, mut value, apply, run_action, run_preview }) = edit else {
             let mut result = json!({"uid":uid, "key":key, "guard":before});
+            if key == "rlv2" && !current["current"]["record"]["brief"].is_object() {
+                let theme = current["current"]["game"]["theme"].as_str().filter(|s| !s.is_empty());
+                if let (Some(theme), Some(pkg)) = (theme, package.as_deref()) {
+                    result["runCatalog"] = dtnext_rules::rlv2::edit::catalog(&mut player.player, pkg, theme, now);
+                }
+            }
             result["value"] = current;
             return Ok(result);
         };
@@ -50,20 +57,69 @@ impl ShardWorker {
         if !self.store.as_ref().is_some_and(|store| store.wal_usable()) {
             return Err(Storage);
         }
-        let changed = current != value;
-        if changed {
+        let run = key == "rlv2" && (run_action.is_some() || current["current"] != value["current"]);
+        if !run && (run_action.is_some() || run_preview.is_some()) {
+            return Err(Invalid("局内编辑仅适用于进行中的集成战略".into()));
+        }
+        let player = &mut self.players.get_mut(uid).expect("loaded player").player;
+        let validate = |player: &mut dtnext_state::PlayerState, data: &Value| {
+            dtnext_rules::save_edit::validate(package.as_deref(), player, now, uid, key, &current, data)
+                .map_err(|err| Invalid(format!("{err:#}")))
+        };
+        if current != value {
             if !dtnext_json::fits_depth(&value, partition_wal::PARTITION_DEPTH) {
                 return Err(Invalid("分区内容嵌套过深".into()));
             }
-            let player = &mut self.players.get_mut(uid).expect("loaded player").player;
-            dtnext_rules::save_edit::validate(self.resources.package.as_deref(), player, now, uid, key, &current, &value)
-                .map_err(|err| Invalid(format!("{err:#}")))?;
+            validate(player, &value)?;
         }
+        let mut result = json!({"uid":uid, "key":key, "applied":apply});
+        let mut candidate = None;
+        if run {
+            let pkg = package.as_deref().ok_or_else(|| Invalid("未加载集成战略内容包".into()))?;
+            let at = match (apply, &run_preview) {
+                (true, Some(preview)) if preview.at <= now => preview.at,
+                (true, None) if run_action.is_none() => now,
+                (false, None) => now,
+                _ => return Err(Invalid("请先重新预览局内修改".into())),
+            };
+            let mut staged = player.fork();
+            if current != value {
+                dtnext_rules::rlv2::edit::normalize(&mut staged, pkg, &current["current"], &mut value["current"])
+                    .map_err(|e| Invalid(e.to_string()))?;
+                staged.import_partition_with_delta(key, value).map_err(storage)?;
+            }
+            if let Some(action) = &run_action {
+                dtnext_rules::rlv2::edit::apply(&mut staged, pkg, at, action).map_err(|e| Invalid(e.to_string()))?;
+            }
+            value = staged.get(&[key]).ok_or(Missing)?;
+            validate(player, &value)?;
+            if current == value {
+                return Err(Invalid("本次操作未产生局内变化".into()));
+            }
+            // 用相同业务时间重算，并核对节点真值等不会下发给控制台的关联变更。
+            let hidden = staged.get(&[EXT_PARTITION, "rlv2"]).unwrap_or_default();
+            let proof = guard(uid, key, &json!([at, guard(uid, key, &value)?, guard(uid, key, &hidden)?]))?;
+            if let Some(preview) = run_preview {
+                if preview.result != proof { return Err(Conflict); }
+            } else if !apply {
+                result["value"] = value.clone();
+                result["runPreview"] = json!({"at":at, "result":proof});
+            }
+            candidate = Some(staged);
+        }
+        let changed = current != value;
         let revision = if changed && apply {
             let after = guard(uid, key, &value)?;
             self.commit_required_request(
                 uid, now, persist::OP_OPERATOR_EDIT_SAVE, AppendDurability::Sync, "存档持久化不可用",
-                |staged, _| staged.player.import_partition_with_delta(key, value).map_err(crate::anyhow_to_shard),
+                |staged, _| {
+                    if let Some(candidate) = candidate {
+                        staged.player = candidate;
+                        Ok(())
+                    } else {
+                        staged.player.import_partition_with_delta(key, value).map_err(crate::anyhow_to_shard)
+                    }
+                },
             ).map_err(|err| {
                 tracing::warn!(uid, key, request_id, status = err.status, "commit operator save failed");
                 Storage
@@ -74,6 +130,8 @@ impl ShardWorker {
         } else {
             before
         };
-        Ok(json!({"uid":uid, "key":key, "applied":apply, "changed":changed, "guard":revision}))
+        result["changed"] = json!(changed);
+        result["guard"] = json!(revision);
+        Ok(result)
     }
 }

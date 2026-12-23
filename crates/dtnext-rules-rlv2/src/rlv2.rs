@@ -6,6 +6,7 @@ use pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
 mod event_kind;
+pub mod edit;
 pub mod inspection;
 pub mod map;
 pub use catalog::pools;

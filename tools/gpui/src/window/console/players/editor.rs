@@ -677,11 +677,12 @@ impl Editor {
         key: String,
         guard: String,
         value: Value,
+        catalog: Value,
         w: &mut Window,
         cx: &mut Context<Console>,
     ) -> Self {
         let fields = Fields::new(&key, &value, w, cx);
-        let rogue = (key == "rlv2").then(|| rogue::Rogue::new(&value, w, cx));
+        let rogue = (key == "rlv2").then(|| rogue::Rogue::new(&value, catalog, w, cx));
         let json =
             (fields.is_none() && rogue.is_none()).then(|| JsonEditor::new("", &value, w, cx));
         Self {
@@ -753,17 +754,17 @@ impl Editor {
                 Console::switch_mode,
             ));
         }
-        header = header
-            .child(command(
-                "exit-editor",
-                "",
-                "返回",
-                false,
-                p,
-                cx,
-                Console::close_editor,
-            ))
-            .child(command(
+        header = header.child(command(
+            "exit-editor",
+            "",
+            "返回",
+            false,
+            p,
+            cx,
+            Console::close_editor,
+        ));
+        if self.json.is_some() || !self.rogue.as_ref().is_some_and(rogue::Rogue::action_page) {
+            header = header.child(command(
                 "preview-save",
                 "check",
                 "预览修改",
@@ -772,6 +773,7 @@ impl Editor {
                 cx,
                 Console::preview_save,
             ));
+        }
         let content = match (&self.json, &self.fields, &self.rogue) {
             (Some(json), _, _) => json.render(&self.value, p, cx),
             (_, Some(fields), _) => fields.render(&self.value, p, cx),
@@ -805,10 +807,16 @@ impl Console {
                     "未收到对应玩家的完整存档分区"
                 );
                 let guard = data["guard"].as_str().context("缺少分区版本")?.to_owned();
-                Ok((uid, key, guard, data["value"].take()))
+                Ok((
+                    uid,
+                    key,
+                    guard,
+                    data["value"].take(),
+                    data["runCatalog"].take(),
+                ))
             },
-            |a, (uid, key, guard, value), w, c| {
-                a.players.editor = Some(Editor::new(uid, key, guard, value, w, c));
+            |a, (uid, key, guard, value, catalog), w, c| {
+                a.players.editor = Some(Editor::new(uid, key, guard, value, catalog, w, c));
             },
             w,
             cx,
@@ -850,7 +858,10 @@ impl Console {
             Err(err) => return self.notice(format!("{err:#}"), true, cx),
         };
         if e.json.is_some() && e.key == "rlv2" {
-            e.rogue = Some(rogue::Rogue::new(&value, w, cx));
+            let mut previous = e.rogue.take().expect("集成战略表单");
+            let mut form = rogue::Rogue::new(&value, previous.catalog.take(), w, cx);
+            form.resume(previous);
+            e.rogue = Some(form);
             e.json = None;
         } else if e.json.is_some() {
             let Some(fields) = Fields::new(&e.key, &value, w, cx) else {
@@ -865,11 +876,30 @@ impl Console {
     }
 
     fn preview_save(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.preview_edit(None, w, cx);
+    }
+
+    fn preview_run_action(
+        &mut self,
+        title: String,
+        action: Value,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_edit(Some((title, action)), w, cx);
+    }
+
+    fn preview_edit(
+        &mut self,
+        action: Option<(String, Value)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(e) = &self.players.editor else {
             return;
         };
         let value = match e.candidate(cx) {
-            Ok(value) if value == e.original => {
+            Ok(value) if action.is_none() && value == e.original => {
                 return self.notice("没有需要保存的修改", false, cx);
             }
             Ok(value) => value,
@@ -878,13 +908,16 @@ impl Console {
         let uid = e.uid.clone();
         let key = e.key.clone();
         let route = self.players.route(&format!("save/{}", encode(&key)));
-        let detail = preview::describe(&uid, &key, &e.original, &value);
         let mut body = json!({"expected":e.guard,"apply":false});
+        let title = action.map(|(title, action)| {
+            body["runAction"] = action;
+            title
+        });
         body["value"] = value;
         self.run(
             "正在校验存档修改",
             move |s| {
-                let data = s.post(&route, &body)?;
+                let mut data = s.post(&route, &body)?;
                 ensure!(
                     data["uid"] == uid
                         && data["key"] == key
@@ -892,10 +925,30 @@ impl Console {
                         && data["changed"] == true,
                     "服务端未确认本次变更"
                 );
+                if data["runPreview"].is_object() {
+                    ensure!(data["value"].is_object(), "缺少局内修改预览");
+                    body["runPreview"] = data["runPreview"].take();
+                } else {
+                    ensure!(body.get("runAction").is_none(), "服务端未返回局内修改预览");
+                }
                 body["apply"] = Value::Bool(true);
-                Ok((uid, key, route, body))
+                Ok((
+                    uid,
+                    key,
+                    route,
+                    body,
+                    data.get_mut("value").map(Value::take),
+                ))
             },
-            move |app, (uid, key, route, body), _, _| {
+            move |app, (uid, key, route, body, output), _, _| {
+                let Some(editor) = &app.players.editor else {
+                    return;
+                };
+                let result = output.as_ref().unwrap_or(&body["value"]);
+                let mut detail = preview::describe(&uid, &key, &editor.original, result);
+                if let Some(title) = &title {
+                    detail = format!("{title}\n{detail}");
+                }
                 app.confirm(
                     "存档修改预览",
                     detail,
@@ -904,7 +957,11 @@ impl Console {
                         let Some(editor) = &app.players.editor else {
                             return;
                         };
-                        if !editor.candidate(c).is_ok_and(|v| v == body["value"]) {
+                        if editor.uid != uid
+                            || editor.key != key
+                            || body["expected"] != editor.guard
+                            || !editor.candidate(c).is_ok_and(|v| v == body["value"])
+                        {
                             return app.notice("内容已变化，请重新预览", true, c);
                         }
                         app.run(
@@ -920,10 +977,27 @@ impl Console {
                                 Ok(Players::load(s, &uid, Tab::Partition(key)))
                             },
                             |a, selected, w, c| {
-                                a.players.editor = None;
+                                let previous = a.players.editor.take().filter(|e| e.json.is_none());
                                 match selected {
                                     Ok(selection) => {
                                         a.players.select(selection, w, c);
+                                        if let Some(old) = previous.and_then(|e| e.rogue)
+                                            && let Some(guard) = a.players.data["guard"].as_str()
+                                        {
+                                            let mut editor = Editor::new(
+                                                a.players.uid().to_owned(),
+                                                "rlv2".into(),
+                                                guard.to_owned(),
+                                                a.players.data["value"].clone(),
+                                                a.players.data["runCatalog"].take(),
+                                                w,
+                                                c,
+                                            );
+                                            if let Some(form) = &mut editor.rogue {
+                                                form.resume(old);
+                                            }
+                                            a.players.editor = Some(editor);
+                                        }
                                         a.notice(
                                             "存档已保存，已在线的角色请重新登录游戏",
                                             false,

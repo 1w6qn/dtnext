@@ -255,7 +255,7 @@ fn challenge_coins(
     Ok(Some(ids))
 }
 
-fn coin_instance(pkg: &Package, coin: &Record<'_>, id: &str, now: i64) -> Value {
+pub(in crate::rlv2) fn coin_instance(pkg: &Package, coin: &Record<'_>, id: &str, now: i64) -> Value {
     let buffs = coin_buffs(pkg, coin);
     let count = buffs.iter()
         .filter(|buff| {

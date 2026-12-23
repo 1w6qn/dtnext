@@ -1,6 +1,10 @@
 use super::*;
 use gpui_component::input::InputEvent;
 
+mod items;
+mod operators;
+mod route;
+
 pub(super) fn theme_name(id: &str) -> &str {
     match id {
         "rogue_1" => "傀影与猩红孤钻",
@@ -14,12 +18,24 @@ pub(super) fn theme_name(id: &str) -> &str {
 }
 
 const RUN: &[(&str, &str)] = &[
+    ("/level", "指挥等级"),
+    ("/exp", "指挥经验"),
     ("/hp/current", "当前生命"),
     ("/hp/max", "生命上限"),
     ("/shield", "护盾"),
     ("/gold", "源石锭"),
     ("/population/max", "希望总额"),
     ("/capacity", "编队上限"),
+];
+const MODULE: &[(&str, &str)] = &[
+    ("/san/sanity", "灯火"),
+    ("/dice/count", "骰子数量"),
+    ("/vision/value", "视野"),
+    ("/chaos/value", "坍缩值"),
+    ("/fragment/limitWeight", "负荷上限"),
+    ("/disaster/disperseStep", "驱散步数"),
+    ("/gridZone/stepRemain", "剩余行动步数"),
+    ("/scrap/limit", "零件箱容量"),
 ];
 const GROWTH: &[(&str, &str)] = &[
     ("/bp/point", "里程碑积分"),
@@ -75,11 +91,7 @@ impl Number {
 
 fn grid(numbers: &[Number], p: Palette) -> Div {
     row().flex_wrap().gap(px(10.)).children(numbers.iter().map(|number| {
-        col()
-            .gap(px(4.))
-            .w(px(136.))
-            .child(label(number.title, 13., p.muted))
-            .child(Input::new(&number.input))
+        col().gap(px(4.)).w(px(136.)).child(label(number.title, 13., p.muted)).child(Input::new(&number.input))
     }))
 }
 
@@ -117,8 +129,23 @@ impl Collection {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Resources,
+    Operators,
+    Items,
+    Route,
+    Outer,
+}
+
 pub(super) struct Rogue {
+    section: Section,
+    pub(super) catalog: Value,
+    operators: operators::Operators,
+    items: items::Items,
+    route: route::Route,
     run: Vec<Number>,
+    module: Vec<Number>,
     themes: Vec<(String, Vec<Number>)>,
     selected: usize,
     collection: Collection,
@@ -127,10 +154,10 @@ pub(super) struct Rogue {
 }
 
 impl Rogue {
-    pub(super) fn new(value: &Value, w: &mut Window, cx: &mut Context<Console>) -> Self {
+    pub(super) fn new(value: &Value, catalog: Value, w: &mut Window, cx: &mut Context<Console>) -> Self {
         let current = &value["current"];
         let active = string(&current["game"]["theme"]);
-        let run = if active.is_empty() || current["record"]["brief"].is_object() {
+        let run = if active.is_empty() || current["record"]["brief"].is_object() || catalog["battle"] == true {
             Vec::new()
         } else {
             Number::load(&current["player"]["property"], RUN, w, cx)
@@ -153,7 +180,41 @@ impl Rogue {
             }
         })
         .detach();
-        Self { run, themes, selected, collection: Collection::Grade, query, page: 0 }
+        Self {
+            section: if run.is_empty() { Section::Outer } else { Section::Resources },
+            catalog,
+            operators: operators::Operators::new(w, cx),
+            items: items::Items::new(w, cx),
+            route: route::Route::new(w, cx),
+            module: Number::load(&current["module"], MODULE, w, cx),
+            run,
+            themes,
+            selected,
+            collection: Collection::Grade,
+            query,
+            page: 0,
+        }
+    }
+
+    pub(super) fn resume(&mut self, previous: Self) {
+        if !self.run.is_empty() {
+            self.section = previous.section;
+            self.items = previous.items;
+            self.operators = previous.operators;
+            self.route = previous.route;
+        }
+        if let Some((id, _)) = previous.themes.get(previous.selected)
+            && let Some(index) = self.themes.iter().position(|(key, _)| key == id)
+        {
+            self.selected = index;
+            self.collection = previous.collection;
+            self.query = previous.query;
+            self.page = previous.page;
+        }
+    }
+
+    pub(super) fn action_page(&self) -> bool {
+        matches!(self.section, Section::Operators | Section::Items | Section::Route)
     }
 
     fn current(app: &mut Console) -> Option<&mut Self> {
@@ -163,6 +224,9 @@ impl Rogue {
     pub(super) fn apply(&self, value: &mut Value, cx: &Context<Console>) -> Result<()> {
         for number in &self.run {
             number.apply(&mut value["current"]["player"]["property"], cx)?;
+        }
+        for number in &self.module {
+            number.apply(&mut value["current"]["module"], cx)?;
         }
         for (id, numbers) in &self.themes {
             for number in numbers {
@@ -180,19 +244,77 @@ impl Rogue {
             body = body.child(label("当前没有进行中的探索", 14., p.muted));
         } else {
             let status = if current["record"]["brief"].is_object() { "待结算" } else { "当前探索" };
-            body = body
-                .child(bold(format!("{status}  ·  {}", theme_name(active)), 15., p.accent))
-                .child(summary(
+            body =
+                body.child(bold(format!("{status}  ·  {}", theme_name(active)), 15., p.accent)).child(summary(
                     current,
                     &[
                         ("/game/modeGrade", "难度"),
                         ("/player/property/level", "指挥等级"),
+                        ("/player/property/maxLevel", "等级上限"),
                         ("/player/property/exp", "指挥经验"),
                         ("/player/property/population/cost", "已用希望"),
                     ],
                     p,
-                ))
-                .child(grid(&self.run, p));
+                ));
+        }
+        if self.catalog["battle"] == true {
+            body = body.child(label("战斗中，请结束战斗后刷新再编辑本局。", 14., p.muted));
+        }
+        if !self.run.is_empty() {
+            use self::Section::*;
+            let mut nav = row().flex_wrap().gap(px(6.));
+            for (section, title) in [
+                (Resources, "指挥与资源"),
+                (Operators, "干员"),
+                (Items, "藏品与道具"),
+                (Route, "地图与难度"),
+                (Outer, "局外养成"),
+            ] {
+                nav = nav.child(command(title, "", title, self.section == section, p, cx, move |app, _, _| {
+                    if let Some(form) = Self::current(app) {
+                        form.section = section;
+                    }
+                }));
+            }
+            body = body.child(nav);
+            if self.action_page() {
+                if self.catalog.is_null() {
+                    return body.child(label(
+                        "缺少本局目录，请确认内容包已加载并重启新版服务端。",
+                        14.,
+                        p.muted,
+                    ));
+                }
+                body = body.child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .child("点击操作可预览结果，其他页未保存的数值和图鉴修改将一并提交。"),
+                );
+            }
+            match self.section {
+                Operators => {
+                    return body.child(self.operators.render(current, &self.catalog["operators"], p, cx));
+                }
+                Items => {
+                    return body.child(self.items.render(current, &self.catalog["items"], p, cx));
+                }
+                Route => {
+                    return body.child(self.route.render(current, &self.catalog["route"], p, cx));
+                }
+                Resources => {
+                    body = body.child(grid(&self.run, p)).child(
+                        div().text_size(px(13.)).text_color(p.muted).child(
+                            "经验足够时自动升级。等级变动会调整生命、希望和编队上限，手动修改的字段优先。",
+                        ),
+                    );
+                    if !self.module.is_empty() {
+                        body = body.child(bold("主题资源", 15., p.accent)).child(grid(&self.module, p));
+                    }
+                    return body;
+                }
+                Outer => {}
+            }
         }
         let Some((theme, numbers)) = self.themes.get(self.selected) else {
             return body.child(label("尚无局外养成记录", 14., p.muted));
@@ -276,12 +398,9 @@ impl Rogue {
         let mut body = col()
             .gap(px(6.))
             .child(tabs.child(div().min_w(px(160.)).flex_1().child(Input::new(&self.query))))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(p.muted)
-                    .child("仅修改已有图鉴状态，通关记录与奖励保持不变。重新进入玩法时，已达成的解锁条件可能再次生效。"),
-            );
+            .child(div().text_size(px(13.)).text_color(p.muted).child(
+                "仅修改已有图鉴状态，通关记录与奖励保持不变。重新进入玩法时，已达成的解锁条件可能再次生效。",
+            ));
         if items.is_empty() {
             return body.child(label(
                 if term.is_empty() { "存档中没有此类记录" } else { "没有匹配的记录" },
