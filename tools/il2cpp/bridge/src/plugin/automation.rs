@@ -13,7 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "task_receipts",
     "blackstream_map",
     "run_state",
-    "sync_roguelike",
+    "sync_player_save",
     "player_state",
     "alert_state",
     "game_state",

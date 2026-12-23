@@ -238,11 +238,7 @@ const CONSTRUCTION_LOG: &str = "dtnext_shard::player::building::construction";
 player_operation! { |uid, now|
     BuildRoom { room_slot_id: String, room_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_BUILD_ROOM, |player, package| {
-            let outcome = construction::apply_timed_change(
-                &mut player.player, package, now,
-                |state| rules::build_room(state, package, &room_slot_id, &room_id, now),
-                |outcome| outcome.built,
-            )?;
+            let outcome = build_room(player, package, now, &room_slot_id, &room_id)?;
             if let Some(reject) = &outcome.reject {
                 tracing::warn!(target: CONSTRUCTION_LOG, slot = room_slot_id.as_str(), room = room_id.as_str(),
                     ?reject, "buildRoom rejected; returning empty delta");
@@ -252,10 +248,7 @@ player_operation! { |uid, now|
         });
     UpgradeRoom { room_slot_id: String, target_level: i64 } [Ordinary] =>
         commit_building_request(persist::OP_UPGRADE_ROOM, |player, resources| {
-            let outcome = change_room_level(player, resources, now, &room_slot_id, false,
-                |state, package| rules::upgrade_room(state, package, now, &room_slot_id, target_level),
-                |outcome| outcome.upgraded,
-            )?;
+            let outcome = upgrade_room(player, resources, now, &room_slot_id, target_level)?;
             if let Some(reject) = &outcome.reject {
                 tracing::warn!(target: CONSTRUCTION_LOG, slot = room_slot_id.as_str(), target = target_level,
                     ?reject, "upgradeRoom rejected; returning empty delta");
@@ -265,20 +258,14 @@ player_operation! { |uid, now|
         });
     CompleteUpgradeRoom { room_slot_id: String, target_level: i64 } [Ordinary] =>
         commit_building_request(persist::OP_COMPLETE_UPGRADE_ROOM, |player, resources| {
-            let outcome = change_room_level(player, resources, now, &room_slot_id, true,
-                |state, package| construction::complete_upgrade_room_targeted(state, package, &room_slot_id, target_level, now),
-                |outcome| !outcome.completed.is_empty(),
-            )?;
+            let outcome = complete_upgrade_room(player, resources, now, &room_slot_id, target_level)?;
             tracing::info!(target: CONSTRUCTION_LOG, completed = outcome.completed.len(),
                 event_building = outcome.event_building, "completeUpgradeRoom applied");
             Ok(player.delta_reply(response::complete_upgrade_room_body))
         });
     DegradeRoom { room_slot_id: String, target_level: Option<i64> } [Ordinary] =>
         commit_building_request(persist::OP_DEGRADE_ROOM, |player, resources| {
-            let (_, payback) = change_room_level(player, resources, now, &room_slot_id, false,
-                |state, package| construction::degrade_room_with_refund(state, package, now, &room_slot_id, target_level),
-                |outcome| outcome.0,
-            )?;
+            let (_, payback) = degrade_room(player, resources, now, &room_slot_id, target_level)?;
             player.json_delta_reply(&payback, response::degrade_room_body)
         });
     ChangeBgm { music_id: String } [Ordinary] =>
@@ -363,6 +350,46 @@ fn claim_favor<T>(
         rules::mission_on_gain_intimacy(&mut player.player, package, now, count)?;
     }
     Ok(outcome)
+}
+
+pub(crate) fn build_room(
+    player: &mut crate::PlayerWorker, package: Option<&crate::Package>, now: i64, slot: &str, room: &str,
+) -> Result<construction::BuildRoomOutcome, rules::RuleError> {
+    construction::apply_timed_change(
+        &mut player.player, package, now,
+        |state| rules::build_room(state, package, slot, room, now),
+        |outcome| outcome.built,
+    )
+}
+
+pub(crate) fn upgrade_room(
+    player: &mut crate::PlayerWorker, resources: &crate::resources::ShardResources,
+    now: i64, slot: &str, target: i64,
+) -> Result<construction::UpgradeOutcome, rules::RuleError> {
+    change_room_level(player, resources, now, slot, false,
+        |state, package| rules::upgrade_room(state, package, now, slot, target),
+        |outcome| outcome.upgraded,
+    )
+}
+
+pub(crate) fn complete_upgrade_room(
+    player: &mut crate::PlayerWorker, resources: &crate::resources::ShardResources,
+    now: i64, slot: &str, target: i64,
+) -> Result<construction::CompleteOutcome, rules::RuleError> {
+    change_room_level(player, resources, now, slot, true,
+        |state, package| construction::complete_upgrade_room_targeted(state, package, slot, target, now),
+        |outcome| !outcome.completed.is_empty(),
+    )
+}
+
+pub(crate) fn degrade_room(
+    player: &mut crate::PlayerWorker, resources: &crate::resources::ShardResources,
+    now: i64, slot: &str, expected: Option<i64>,
+) -> Result<(bool, Vec<rules::GrantedItem>), rules::RuleError> {
+    change_room_level(player, resources, now, slot, false,
+        |state, package| construction::degrade_room_with_refund(state, package, now, slot, expected),
+        |outcome| outcome.0,
+    )
 }
 
 fn change_room_level<T>(

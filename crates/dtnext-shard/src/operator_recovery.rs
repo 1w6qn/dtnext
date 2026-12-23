@@ -206,6 +206,8 @@ mod operator_backup {
                     }
                     let mut candidate =
                         PlayerState::from_save_shared(raw.into()).map_err(storage)?;
+                    let player = self.players.get_mut(uid).expect("restore source is resident");
+                    candidate.prepare_replacement_delta(&player.player).map_err(storage)?;
                     let rescue_id: String = {
                         let bytes = rand::random::<[u8; 16]>();
                         bytes
@@ -245,10 +247,8 @@ mod operator_backup {
                         uid,
                         dtnext_rules::social_profile::nickname(&mut candidate),
                     );
-                    self.players
-                        .get_mut(uid)
-                        .expect("restore source is resident")
-                        .publish_state(candidate);
+                    player.publish_state(candidate);
+                    player.clear_derived_caches();
                     tracing::info!(
                         uid,
                         backup_id = id,

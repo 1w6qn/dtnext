@@ -785,11 +785,7 @@ impl Editor {
                 .child(div().h(px(1.)).bg(p.border.opacity(0.24)))
                 .child(content))
             .child(div().text_size(px(13.)).text_color(p.muted)
-                .child(if self.key == "rlv2" {
-                    "建议先备份存档。确认保存后，客户端桥会通知本服当前在线的同一角色同步集成战略，无需重新登录。"
-                } else {
-                    "确认保存后才会写入当前分区。建议先在「存档备份」中创建备份，游戏在线时请在保存后重新登录。"
-                }))
+                .child("建议先备份存档。确认保存后，客户端桥会通知本机连接到该服务的同一角色同步数据，无需重新登录。"))
     }
 }
 
@@ -968,8 +964,6 @@ impl Console {
                         {
                             return app.notice("内容已变化，请重新预览", true, c);
                         }
-                        let repo = app.repo.clone();
-                        let service = app.service.clone();
                         app.run(
                             "正在保存修改",
                             move |s| {
@@ -980,15 +974,7 @@ impl Console {
                                         && data["applied"] == true,
                                     "保存结果未确认，请刷新核对"
                                 );
-                                let message = if key == "rlv2" {
-                                    match crate::native::sync_roguelike(&repo, &service, &uid) {
-                                        Ok(true) => "集成战略已保存，游戏已发起同步",
-                                        Ok(false) => "集成战略已保存，本机未连接该角色",
-                                        Err(_) => "集成战略已保存，未确认即时同步。请检查客户端桥，或在游戏内进行一次联网操作。",
-                                    }
-                                } else {
-                                    "存档已保存，已在线的角色请重新登录游戏"
-                                };
+                                let message = format!("存档已保存，{}", s.sync_save(&uid));
                                 Ok((Players::load(s, &uid, Tab::Partition(key)), message))
                             },
                             |a, (selected, message), w, c| {

@@ -148,7 +148,9 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
       clearWrite(); write(msg); return
     end
     if data.applied==true then
-      write(string.format('UID %s 已保存：%d → %d 龙门币。重新登录可刷新客户端显示。',data.uid,data.before,data.after))
+      local sent,requested=pcall(function() return Context.plugin('local-service'):requestSaveSync(data.uid,origin) end)
+      write(string.format('UID %s 已保存：%d → %d 龙门币。%s',data.uid,data.before,data.after,
+        sent and requested and '游戏已发起同步。' or '将在下次游戏数据同步时刷新。'))
       clearWrite()
     elseif type(data.before)=='number' and type(data.after)=='number' then
       proposal={before=data.before,after=data.after}

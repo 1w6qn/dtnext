@@ -400,7 +400,7 @@ impl ShardStore {
     }
 
     fn save_evicted(&mut self, uid: &str, state: &mut PlayerState) -> Result<()> {
-        let pending = state.encode_pending_delta("rlv2")?;
+        let pending = state.encode_pending_delta()?;
         if pending.is_none() && !self.dirty.contains(uid) && !self.full_save.contains(uid)
             && state.persist_dirty_partitions().is_empty()
         {

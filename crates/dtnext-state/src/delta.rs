@@ -6,6 +6,42 @@ use std::sync::Arc;
 const BUILDING_FIELDS: &[&[&str]] = &[&["building"], &["event", "building"]];
 
 impl PlayerState {
+    /// 整档替换后客户端仍持有旧档。只准备投递标记，不改变待提交的快照。
+    pub fn prepare_replacement_delta(&mut self, previous: &Self) -> anyhow::Result<()> {
+        self.deleted.extend(previous.deleted.iter().cloned());
+        let mut missing = Vec::new();
+        for old in previous.parts.iter().filter(|p| p.key.name != EXT_PARTITION) {
+            let key = &old.key.name;
+            let before = old.encoded();
+            let after = if let Some(&index) = self.index.get(key) {
+                let part = &mut self.parts[index];
+                let after = part.encoded();
+                let changed = before != after;
+                if changed || old.dirty {
+                    part.dirty = true;
+                    part.whole = true;
+                }
+                if !changed { continue; }
+                after
+            } else {
+                // deleted 在分区内列出键名，整区消失时清空旧对象。
+                b"{}".to_vec()
+            };
+            if before.trim_ascii_start().starts_with(b"{") && after.trim_ascii_start().starts_with(b"{") {
+                missing_children(&Obj::parse_object(&before)?, &Obj::parse_object(&after)?,
+                    &mut vec![key.clone()], &mut missing);
+            }
+        }
+        self.deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        for part in &mut self.parts {
+            if part.key.name != EXT_PARTITION && !previous.index.contains_key(&part.key.name) {
+                part.dirty = true;
+                part.whole = true;
+            }
+        }
+        Ok(())
+    }
+
     /// 在线导入一整个分区时，客户端合并 modified 后还需删除旧对象里缺失的键。
     pub fn import_partition_with_delta(&mut self, key: &str, value: serde_json::Value) -> anyhow::Result<()> {
         anyhow::ensure!(key != EXT_PARTITION && value.is_object(), "invalid public partition");
@@ -169,6 +205,7 @@ impl PlayerState {
         for mut removed in std::mem::take(&mut self.deleted) {
             let (part, segments) = removed.path.split_first().expect("deleted state path");
             let Some(&idx) = self.index.get(part) else {
+                missing.push((2, removed));
                 continue;
             };
             let Ok(root) = self.parts[idx].tree_ref() else {

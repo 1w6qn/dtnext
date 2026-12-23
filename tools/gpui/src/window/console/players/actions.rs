@@ -462,13 +462,21 @@ mod saves {
                             a.confirm(format!("确认{action}"), detail, action, move |a, w, c| {
                                 a.run(
                                     "正在导入存档",
-                                    move |s| s.post(&format!("{route}{mode}"), &data),
-                                    move |a, _, w, c| {
+                                    move |s| {
+                                        let result = s.post(&format!("{route}{mode}"), &data)?;
+                                        ensure!(
+                                            result["uid"] == uid && result["applied"] == true,
+                                            "未确认导入结果，请刷新核对"
+                                        );
+                                        let message = format!("存档已导入，{}", s.sync_save(&uid));
+                                        Ok((uid, message))
+                                    },
+                                    move |a, (uid, message), w, c| {
                                         a.players.query.update(c, |q, c| q.set_value(uid, w, c));
                                         a.players.importing = false;
                                         a.players.draft = None;
                                         a.search_players(false, w, c);
-                                        a.notice("存档已导入，请重新登录游戏", false, c);
+                                        a.notice(message, false, c);
                                     },
                                     w,
                                     c,
@@ -528,12 +536,12 @@ mod saves {
                                             && result["serial"] == serial + 1,
                                         "未确认快进结果，请先核对基建进度"
                                     );
-                                    Ok(())
+                                    Ok(s.sync_save(&uid))
                                 },
-                                move |a, _, w, c| {
+                                move |a, sync, w, c| {
                                     a.player_tab(Tab::Partition("building".into()), w, c);
                                     a.notice(
-                                        format!("基建已快进 {seconds} 秒，请重新进入基建"),
+                                        format!("基建已快进 {seconds} 秒，{sync}"),
                                         false,
                                         c,
                                     );
@@ -685,7 +693,7 @@ mod saves {
                         }
                     }
                     detail.push_str(
-                        "\n请先退出客户端。恢复会自动备份当前存档，邮件、社交和支付记录保持不变。",
+                        "\n恢复会自动备份当前存档并通知本机游戏同步。邮件、社交和支付记录保持不变。",
                     );
                     let body = json!({"action":"restore","id":id,"guard":preview["guard"]});
                     a.confirm(
@@ -702,11 +710,17 @@ mod saves {
 
         fn write_backup(&mut self, body: Value, w: &mut Window, cx: &mut Context<Self>) {
             let route = self.players.route("backups");
+            let uid = self.players.uid().to_owned();
             let action = body["action"].clone();
             self.run(
                 "正在更新备份",
-                move |s| s.post(&route, &body),
-                move |a, result, w, c| {
+                move |s| {
+                    let result = s.post(&route, &body)?;
+                    let sync = (body["action"] == "restore" && result["applied"] == true)
+                        .then(|| s.sync_save(&uid));
+                    Ok((result, sync))
+                },
+                move |a, (result, sync), w, c| {
                     let message = match string(&action) {
                         "create" => {
                             let uid = a.players.uid().to_owned();
@@ -723,7 +737,11 @@ mod saves {
                         _ => "备份已删除",
                     };
                     a.player_tab(Tab::Backups, w, c);
-                    a.notice(message, false, c)
+                    if let Some(status) = sync {
+                        a.notice(format!("{message}，{status}"), false, c)
+                    } else {
+                        a.notice(message, false, c)
+                    }
                 },
                 w,
                 cx,

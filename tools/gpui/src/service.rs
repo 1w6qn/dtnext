@@ -344,12 +344,15 @@ impl Service {
         self.receipt()?;
         let pid = self.pid.to_string();
         let port = self.manage.to_string();
+        let game = self.game.to_string();
         let dir = path_text(work);
         let mut args = vec![
             "-ServiceId",
             &pid,
             "-ManagePort",
             &port,
+            "-GamePort",
+            &game,
             "-ServiceWork",
             &dir,
         ];

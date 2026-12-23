@@ -430,27 +430,23 @@ impl Console {
                     receipt["uid"] == uid && receipt["saved"] == true,
                     "保存结果未确认，请刷新核对"
                 );
-                Ok(receipt)
+                let sync = if payload.get("roundRevision").is_some() {
+                    "本回合已保存，整备阶段将自动同步棋盘".to_owned()
+                } else {
+                    format!("卫戍协议存档已保存，{}", session.sync_save(&uid))
+                };
+                Ok((receipt, sync))
             },
-            |a, receipt, w, c| {
+            |a, (receipt, sync), w, c| {
                 let mut next = Stronghold::new(&receipt, w, c);
                 if let Some(old) = a.players.stronghold.take()
                     && receipt["roundEditor"]["editor"].is_object()
                 {
                     next.round = old.round;
                 }
-                let preparing = receipt["seasons"][next.season]["solo"]["phase"] == "preparation";
                 a.players.data = receipt;
                 a.players.stronghold = Some(next);
-                a.notice(
-                    if preparing {
-                        "本回合已保存，正在同步至在线游戏"
-                    } else {
-                        "卫戍协议存档已保存"
-                    },
-                    false,
-                    c,
-                );
+                a.notice(sync, false, c);
             },
             w,
             cx,

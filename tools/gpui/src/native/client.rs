@@ -299,28 +299,20 @@ mod plugins;
 
 pub(super) use bridge::{bridge_status, bridge_status_at, resolve};
 
-pub(crate) fn sync_roguelike(
-    repo: &Path,
-    service: &crate::service::Service,
-    uid: &str,
-) -> Result<bool> {
+pub(super) fn sync_player_save(repo: &Path, pid: u32, port: u16, uid: &str) -> Result<bool> {
     let processes = os::processes("Arknights");
-    let [pid] = processes.as_slice() else {
+    let [game_pid] = processes.as_slice() else {
         ensure!(processes.is_empty(), "多个游戏进程，无法确定同步目标");
         return Ok(false);
     };
-    let exe = os::process_path(*pid).context("无法确认游戏路径")?;
+    let exe = os::process_path(*game_pid).context("无法确认游戏路径")?;
     let dir = exe
         .parent()
         .and_then(|path| directory(&path_text(path)))
         .context("无法确认客户端安装目录")?;
     let (cli, _) = resolve(repo, &dir, "runtime")?;
-    ensure!(os::listening(service.game, service.pid), "游戏服务已停止");
-    let result = live::automation(
-        &cli,
-        "sync_roguelike",
-        json!({"uid":uid,"port":service.game}),
-    )?;
+    ensure!(os::listening(port, pid), "游戏服务已停止");
+    let result = live::automation(&cli, "sync_player_save", json!({"uid":uid,"port":port}))?;
     result["requested"].as_bool().context("未收到同步回执")
 }
 

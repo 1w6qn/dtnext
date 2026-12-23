@@ -284,6 +284,24 @@ function M:refreshLocalIdentity()
   end
 end
 
+function M:requestSaveSync(uid,endpoint)
+  if not self.enabled or not self.ready or not self.synced or self.remote or self.endpoint~=endpoint
+    or (DTNEXT_SERVER_SWITCH and DTNEXT_SERVER_SWITCH.pending) then return false end
+  local net=self:network()
+  if not net or net~=self.owner or B.get(net,'uid')~=uid
+    or B.get(B.get(net,'networkConfig'),'gameServerUrl')~=endpoint then return false end
+  -- 让游戏的请求队列接收并应用 playerDataDelta，避免控制台先消费增量。
+  local sender=CS.Torappu.Lua.LuaSender
+  local options=sender.Options()
+  options.serviceCode='/account/syncStatus'
+  options.body='{}'
+  options.useInvisibleMask=true
+  options.concurrentType=CS.Torappu.UI.UISender.ConcurrentType.ENQUEUE
+  local id=sender.SendRequest(options)
+  if not id or id=='' then error('游戏未接受同步请求',0) end
+  return true
+end
+
 function M:update()
   if not self.enabled then return end
   self:guard(self.route)

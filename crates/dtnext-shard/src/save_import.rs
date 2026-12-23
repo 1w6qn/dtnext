@@ -153,6 +153,9 @@ impl ShardWorker {
             _ => {}
         }
 
+        if existed {
+            self.player_mut(uid)?;
+        }
         let _replacement = self.resources.begin_save_replace(uid).map_err(Conflict)?;
         status.insert("uid".into(), Value::String(uid.to_owned()));
         save.remove(dtnext_state::EXT_PARTITION);
@@ -165,11 +168,15 @@ impl ShardWorker {
             dtnext_rules::save_repair::prepare(&mut state, self.resources.package.as_deref(), uid)?;
         repair.apply(&mut state)?;
         state.clear_dirty();
+        if let Some(player) = self.players.get(uid) {
+            state.prepare_replacement_delta(&player.player)?;
+        }
 
-        store.append_save_import(uid, state.storage_bytes(), resident)?;
+        self.store.as_mut().expect("persistent store").append_save_import(uid, state.storage_bytes(), existed)?;
         self.social_directory.observe_name(self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state));
         if let Some(player) = self.players.get_mut(uid) {
             player.publish_state(state);
+            player.clear_derived_caches();
         }
         tracing::info!(uid, replaced = existed, "imported player save");
         Ok(result)

@@ -1,6 +1,5 @@
 //! 后台任务复用桌面可执行文件。每个任务独占自己的标准流、进程生命周期和工作目录。
 mod client;
-pub(crate) use client::sync_roguelike;
 mod history;
 mod launch;
 mod manage;

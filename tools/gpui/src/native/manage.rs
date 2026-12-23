@@ -265,7 +265,7 @@ use reqwest::{StatusCode, blocking::Client, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use std::{
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Mutex,
     thread,
     time::{Duration, Instant},
@@ -338,6 +338,8 @@ fn status(error: &anyhow::Error) -> Option<StatusCode> {
 
 pub(crate) struct Session {
     client: Client,
+    repo: PathBuf,
+    game: Option<u16>,
     process: os::Process,
     pid: u32,
     port: u16,
@@ -357,6 +359,7 @@ impl Session {
             "本窗口启动的服务尚未就绪，不会查询其他实例。"
         );
         let mut session = Self::connect(&repo, pid, port, wait, || Self::token_file(&work))?;
+        session.game = args.get("GamePort").map(str::parse).transpose()?;
         session.trace = args
             .get("TraceId")
             .filter(|s| {
@@ -378,10 +381,12 @@ impl Session {
         service: &crate::service::Service,
         token: Option<String>,
     ) -> Result<Self> {
-        Self::connect(repo, service.pid, service.manage, false, || match token {
+        let mut session = Self::connect(repo, service.pid, service.manage, false, || match token {
             Some(value) => Ok(value),
             None => Self::token_file(service.managed_work()?),
-        })
+        })?;
+        session.game = Some(service.game);
+        Ok(session)
     }
 
     fn token_file(work: &Path) -> Result<String> {
@@ -427,6 +432,8 @@ impl Session {
             .build()?;
         Ok(Self {
             client,
+            repo: repo.to_owned(),
+            game: None,
             process,
             pid,
             port,
@@ -437,6 +444,18 @@ impl Session {
 
     pub(crate) fn ready(&self) -> bool {
         self.process.running() && os::listening(self.port, self.pid)
+    }
+
+    // 存档已提交，桥的回执只影响提示，不能让调用方重试写入。
+    pub(crate) fn sync_save(&self, uid: &str) -> &'static str {
+        let Some(port) = self.game.filter(|_| self.ready()) else {
+            return "待游戏下次同步时刷新";
+        };
+        match super::client::sync_player_save(&self.repo, self.pid, port, uid) {
+            Ok(true) => "游戏已发起同步",
+            Ok(false) => "本机未连接该角色",
+            Err(_) => "未确认即时同步，请检查客户端桥或在游戏内进行一次联网操作",
+        }
     }
 
     pub(crate) fn unauthorized(error: &anyhow::Error) -> bool {
@@ -660,9 +679,10 @@ fn room(session: &Session, args: &Args) -> Result<Value> {
             }),
         ),
     };
+    let sync = saved.then(|| session.sync_save("1"));
     let view = session.partition("buildingOverview").ok();
     Ok(
-        json!({"serviceId":session.pid, "packageHash":hash, "saved":saved, "building":view, "notice":notice}),
+        json!({"serviceId":session.pid, "packageHash":hash, "saved":saved, "building":view, "notice":notice, "sync":sync}),
     )
 }
 
@@ -673,9 +693,9 @@ fn stronghold(session: &Session, args: &Args) -> Result<Value> {
         Ok(view) => {
             let saved = view["saved"] == true && view["uid"] == "1";
             let notice = if saved {
-                "卫戍协议存档已保存。返回玩法首页重新读取。"
+                format!("卫戍协议存档已保存，{}", session.sync_save("1"))
             } else {
-                uncertain
+                uncertain.to_owned()
             };
             (saved, notice, Some(view))
         }
@@ -688,7 +708,7 @@ fn stronghold(session: &Session, args: &Args) -> Result<Value> {
                 }
                 _ => uncertain,
             };
-            (false, notice, session.get(STRONGHOLD).ok())
+            (false, notice.to_owned(), session.get(STRONGHOLD).ok())
         }
     };
     Ok(

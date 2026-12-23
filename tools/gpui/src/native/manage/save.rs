@@ -29,10 +29,6 @@ pub(super) fn action(session: &Session, args: &Args) -> Result<Value> {
             if kind == "backup-create" {
                 request["label"] = json!("桌面手动备份");
             } else if kind == "backup-restore" {
-                ensure!(
-                    os::processes("Arknights").is_empty(),
-                    "请先退出游戏再恢复存档。"
-                );
                 let guard = args.req("Guard")?;
                 ensure!(backend::hex64(guard), "缺少有效的恢复预览。");
                 request["guard"] = json!(guard);
@@ -50,6 +46,9 @@ pub(super) fn action(session: &Session, args: &Args) -> Result<Value> {
         _ => bail!("未知存档操作。"),
     };
     if !kind.ends_with("-preview") {
+        if data["applied"] == true {
+            data["sync"] = json!(session.sync_save(uid));
+        }
         data["checkedPackage"] = json!(hash);
         data["saveAction"] = json!(kind);
         match session.get(&route) {
@@ -74,8 +73,8 @@ fn rescue_backup(session: &Session, uid: &str) -> Result<String> {
         })
         .with_context(|| format!("未覆盖。请刷新核对覆盖前备份 {id}"))?;
     ensure!(
-        session.ready() && os::processes("Arknights").is_empty(),
-        "已创建备份 {id}，但客户端或服务状态已变化，未覆盖。"
+        session.ready(),
+        "已创建备份 {id}，但服务状态已变化，未覆盖。"
     );
     Ok(id)
 }
@@ -93,10 +92,6 @@ fn import(session: &Session, args: &Args, uid: &str, mode: &str) -> Result<Value
         ensure!(
             args.req("SourceHash")? == hash,
             "源存档已改变，请重新预览。"
-        );
-        ensure!(
-            os::processes("Arknights").is_empty(),
-            "请先退出游戏再导入。"
         );
     }
     let rescue = (mode == "replace")
@@ -233,7 +228,7 @@ fn squad_request(
         full_squad(&request["slots"]).is_some() && full_squad(&request["expectedMemberIds"]).is_some(),
         "提交缺少完整的原编队或目标编队。"
     );
-    let reply = session.post(&format!("players/1/squads/{id}"), &request)?;
+    let mut reply = session.post(&format!("players/1/squads/{id}"), &request)?;
     ensure!(
         reply["operationId"] == operation
             && reply["squadId"]
@@ -243,6 +238,7 @@ fn squad_request(
             && full_squad(&reply["slots"]).is_some_and(valid_members),
         "编队回执结构不正确。"
     );
+    reply["sync"] = json!(session.sync_save("1"));
     Ok((reply, true))
 }
 

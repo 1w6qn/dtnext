@@ -1,9 +1,5 @@
 mod room_management {
-    use crate::execution::Operation;
-    use crate::player_ops::building::{
-        BuildRoom, CleanRoomSlot, CompleteUpgradeRoom, DegradeRoom, UpgradeRoom,
-    };
-    use crate::{persist, ShardError, ShardWorker};
+    use crate::{persist, player_ops::building, ShardWorker};
     use dtnext_ops::building_room::{EditError as Error, EditResult, EditRoom, RoomAction};
     use dtnext_rules::{base_inspection, construction};
     use serde_json::{json, Value};
@@ -56,76 +52,60 @@ mod room_management {
             {
                 return Err(Error::Conflict);
             }
-            let room_slot_id = id.to_owned();
-            let result = match &edit.action {
-                RoomAction::Clean if state == -1 => {
-                    CleanRoomSlot { room_slot_id }.run(self, uid, now).map(drop)
-                }
+            let op = match &edit.action {
+                RoomAction::Clean if state == -1 => persist::OP_CLEAR_CONSTRUCTION_SLOT,
                 RoomAction::Build { room } if state == 0 && valid(room) && room != "NONE" => {
-                    BuildRoom {
-                        room_slot_id,
-                        room_id: room.clone(),
-                    }
-                    .run(self, uid, now)
-                    .map(drop)
+                    persist::OP_BUILD_ROOM
                 }
-                RoomAction::Upgrade if state == 2 && level > 0 => UpgradeRoom {
-                    room_slot_id,
-                    target_level: level + 1,
-                }
-                .run(self, uid, now)
-                .map(drop),
-                RoomAction::Finish if state == 1 && level > 0 => CompleteUpgradeRoom {
-                    room_slot_id,
-                    target_level: level,
-                }
-                .run(self, uid, now)
-                .map(drop),
-                RoomAction::Downgrade if state == 2 && level > 1 => DegradeRoom {
-                    room_slot_id,
-                    target_level: Some(level),
-                }
-                .run(self, uid, now)
-                .map(drop),
+                RoomAction::Upgrade if state == 2 && level > 0 => persist::OP_UPGRADE_ROOM,
+                RoomAction::Finish if state == 1 && level > 0 => persist::OP_COMPLETE_UPGRADE_ROOM,
+                RoomAction::Downgrade if state == 2 && level > 1 => persist::OP_DEGRADE_ROOM,
                 RoomAction::Demolish
                     if state == 2 && level == 1 && base_inspection::REMOVABLE.contains(&room) =>
                 {
-                    self.commit_user_request_checked(
-                        uid,
-                        now,
-                        persist::OP_OPERATOR_DEMOLISH_ROOM,
-                        |staged, package| {
-                            construction::apply_timed_change(
-                                &mut staged.player,
-                                package,
-                                now,
-                                |player| construction::demolish_empty_room(player, package, id),
-                                |applied| *applied,
-                            )
-                            .map_err(ShardError::from)?;
-                            Ok(())
-                        },
-                    )
+                    persist::OP_OPERATOR_DEMOLISH_ROOM
                 }
                 _ => return Err(Error::Invalid),
             };
-            result.map_err(|err| {
+            let resources = self.resources.clone();
+            // 管理回执只返回房间状态，待发增量由角色自己的游戏请求消费。
+            let updated = self.commit_user_request_checked(uid, now, op, |staged, package| {
+                let applied = match &edit.action {
+                    RoomAction::Clean => {
+                        construction::clean_room_slot(&mut staged.player, package, now, id)?.is_none()
+                    }
+                    RoomAction::Build { room } => {
+                        building::build_room(staged, package, now, id, room)?.built
+                    }
+                    RoomAction::Upgrade => {
+                        building::upgrade_room(staged, &resources, now, id, level + 1)?.upgraded
+                    }
+                    RoomAction::Finish => {
+                        !building::complete_upgrade_room(staged, &resources, now, id, level)?.completed.is_empty()
+                    }
+                    RoomAction::Downgrade => {
+                        building::degrade_room(staged, &resources, now, id, Some(level))?.0
+                    }
+                    RoomAction::Demolish => construction::apply_timed_change(
+                        &mut staged.player,
+                        package,
+                        now,
+                        |player| construction::demolish_empty_room(player, package, id),
+                        |applied| *applied,
+                    )?,
+                };
+                if !applied {
+                    return Err(dtnext_rules::RuleError::bad_request("房间状态未变化").into());
+                }
+                Ok(staged.player.get(&path))
+            }).map_err(|err| {
                 if err.status < 500 {
                     Error::Rejected
                 } else {
                     Error::Unavailable
                 }
             })?;
-            let updated = self
-                .player_mut(uid)
-                .map_err(|_| Error::Unavailable)?
-                .player
-                .get(&path);
-            let after = stamp(updated.as_ref());
-            if after == (state, level, room) {
-                return Err(Error::Rejected);
-            }
-            let (state, level, room) = after;
+            let (state, level, room) = stamp(updated.as_ref());
             tracing::info!(
                 uid,
                 slot = id,
