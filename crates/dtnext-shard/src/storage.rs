@@ -304,6 +304,20 @@ impl ShardStore {
         self.append_snapshot(uid, persist::OP_SAVE_IMPORT, snapshot, resident, AppendDurability::Sync)
     }
 
+    pub(super) fn append_prepared_template(
+        &mut self,
+        uid: &str,
+        snapshot: EncodedSnapshot,
+    ) -> Result<()> {
+        self.append_snapshot(
+            uid,
+            persist::OP_SAVE_IMPORT,
+            snapshot,
+            true,
+            AppendDurability::Sync,
+        )
+    }
+
     fn append_snapshot(
         &mut self,
         uid: &str,

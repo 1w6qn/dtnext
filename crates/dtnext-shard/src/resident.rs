@@ -53,6 +53,27 @@ impl ShardWorker {
         Ok(self.touch_player(uid, promote))
     }
 
+    pub(super) fn reserve_template_room(&mut self) -> Result<()> {
+        if self.players.len() >= self.max_players {
+            self.evict_lru()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn publish_prepared_template(&mut self, uid: &str, mut state: PlayerState) {
+        let promote = self.make_hot_player_room(uid);
+        self.social_directory.observe_name(
+            self.shard_id,
+            uid,
+            dtnext_rules::social_profile::nickname(&mut state),
+        );
+        self.players.insert(
+            uid.to_owned(),
+            PlayerWorker::new(state, self.resources.package.clone()),
+        );
+        self.touch_player(uid, promote);
+    }
+
     fn make_hot_player_room(&mut self, uid: &str) -> bool {
         if self.max_hot_players == 0 || self.hot_players.contains(uid) {
             return false;

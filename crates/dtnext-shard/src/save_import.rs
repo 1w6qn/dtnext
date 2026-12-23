@@ -45,16 +45,19 @@ impl ShardWorker {
         let same_release = self.resources.shop_release_match == Some(true);
         let shop = same_release.then_some(self.resources.shop.as_ref());
         let event_shop = same_release.then_some(self.resources.template_shop.as_ref());
-        let mut state = dtnext_rules::save_template_with_shop_tables(
-            template, package, shop, event_shop, now,
-        )?;
-        let repair = dtnext_rules::save_repair::prepare(&mut state, package, uid)?;
-        repair.apply(&mut state)?;
-        self.store.as_mut().expect("persistent store")
-            .append_save_import(uid, state.storage_bytes(), false)?;
-        self.social_directory.observe_name(
-            self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state),
-        );
+        let mut state =
+            dtnext_rules::save_template_with_shop_tables(template, package, shop, event_shop, now)?;
+        let repaired = dtnext_rules::save_repair::initial_snapshot(&mut state, package, uid)?;
+        // Build the same validated receipt as an ordinary import. Only publish
+        // its exact materialized candidate after the synchronous WAL append succeeds.
+        let snapshot = super::partition_wal::EncodedSnapshot::new(repaired.snapshot)?;
+        let candidate = snapshot.player()?;
+        self.reserve_template_room()?;
+        self.store
+            .as_mut()
+            .expect("persistent store")
+            .append_prepared_template(uid, snapshot)?;
+        self.publish_prepared_template(uid, candidate);
         Ok(true)
     }
 
