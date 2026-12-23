@@ -98,7 +98,7 @@ fn is_story_collection(group: &Record<'_>, package: &Package) -> bool {
 }
 
 // 活动关卡可先于回顾窗口开放，回顾时间不能限制关卡和剧情结算。
-fn chapter_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
+pub(crate) fn chapter_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
     if !matches!(story_review_entry_type(group, package), Some("ACTIVITY" | "MAINLINE")) {
         return true;
     }
