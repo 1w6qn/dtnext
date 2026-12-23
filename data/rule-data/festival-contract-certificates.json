@@ -1,0 +1,22 @@
+{
+  "duplicateTokenCount": 1,
+  "standard": {
+    "firstCertificateCount": 1,
+    "repeatTiers": [
+      {"fromCopy": 2, "fiveStar": 5, "sixStar": 10},
+      {"fromCopy": 7, "fiveStar": 8, "sixStar": 15}
+    ]
+  },
+  "classic": {
+    "firstCertificateCount": 10,
+    "repeatTiers": [
+      {"fromCopy": 2, "fiveStar": 50, "sixStar": 100}
+    ]
+  },
+  "sources": [
+    "https://ak.hypergryph.com/news/2023033352 (standard acquisition includes advanced-certificate exchange, and Core acquisition includes universal-certificate exchange; announcement does not specify reward amounts)",
+    "https://ak.hypergryph.com/news/0787.html (the verified festival places native 5/6-star Core-selection contracts in both shops)",
+    "https://prts.wiki/index.php?title=%E9%87%87%E8%B4%AD%E4%B8%AD%E5%BF%83/%E5%87%AD%E8%AF%81%E4%BA%A4%E6%98%93%E6%89%80&oldid=451223 (acquisition, not token-exchange, tables; channel-first, second-to-sixth, seventh-onward; exactly one matching token when the operator is already owned)",
+    "V080 B9 local evidence predicts these amounts and the item-specific native response; no official-service payout trace is claimed."
+  ]
+}

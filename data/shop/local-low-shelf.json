@@ -1,0 +1,189 @@
+{
+  "source": "DTNext local shelf; prices and finite limits from the documented 2026-11-08 Green Certificate payload, not an official current period.",
+  "tiers": [
+    0,
+    1490
+  ],
+  "items": [
+    {
+      "availCount": 2,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "寻访凭证",
+      "item": {
+        "count": 1,
+        "id": "7003",
+        "type": "TKT_GACHA"
+      },
+      "originPrice": 240,
+      "price": 240,
+      "slotId": 1,
+      "tier": 1
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "招聘许可",
+      "item": {
+        "count": 1,
+        "id": "7001",
+        "type": "TKT_RECRUIT"
+      },
+      "originPrice": 8,
+      "price": 8,
+      "slotId": 2,
+      "tier": 1
+    },
+    {
+      "availCount": 6,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "合成玉",
+      "item": {
+        "count": 100,
+        "id": "4003",
+        "type": "DIAMOND_SHD"
+      },
+      "originPrice": 40,
+      "price": 40,
+      "slotId": 3,
+      "tier": 1
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "中级作战记录",
+      "item": {
+        "count": 4,
+        "id": "2003",
+        "type": "CARD_EXP"
+      },
+      "originPrice": 10,
+      "price": 10,
+      "slotId": 4,
+      "tier": 1
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "龙门币",
+      "item": {
+        "count": 4000,
+        "id": "4001",
+        "type": "GOLD"
+      },
+      "originPrice": 10,
+      "price": 10,
+      "slotId": 5,
+      "tier": 1
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "赤金",
+      "item": {
+        "count": 8,
+        "id": "3003",
+        "type": "MATERIAL"
+      },
+      "originPrice": 10,
+      "price": 10,
+      "slotId": 6,
+      "tier": 1
+    },
+    {
+      "availCount": 5,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "家具零件",
+      "item": {
+        "count": 100,
+        "id": "3401",
+        "type": "MATERIAL"
+      },
+      "originPrice": 40,
+      "price": 40,
+      "slotId": 7,
+      "tier": 1
+    },
+    {
+      "availCount": 2,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "寻访凭证",
+      "item": {
+        "count": 1,
+        "id": "7003",
+        "type": "TKT_GACHA"
+      },
+      "originPrice": 450,
+      "price": 450,
+      "slotId": 3,
+      "tier": 2
+    },
+    {
+      "availCount": 20,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "招聘许可",
+      "item": {
+        "count": 1,
+        "id": "7001",
+        "type": "TKT_RECRUIT"
+      },
+      "originPrice": 15,
+      "price": 15,
+      "slotId": 4,
+      "tier": 2
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "龙门币",
+      "item": {
+        "count": 4000,
+        "id": "4001",
+        "type": "GOLD"
+      },
+      "originPrice": 25,
+      "price": 25,
+      "slotId": 5,
+      "tier": 2
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "高级作战记录",
+      "item": {
+        "count": 2,
+        "id": "2004",
+        "type": "CARD_EXP"
+      },
+      "originPrice": 25,
+      "price": 25,
+      "slotId": 6,
+      "tier": 2
+    },
+    {
+      "availCount": 15,
+      "disableMax": false,
+      "discount": 0,
+      "displayName": "技巧概要·卷2",
+      "item": {
+        "count": 3,
+        "id": "3302",
+        "type": "MATERIAL"
+      },
+      "originPrice": 20,
+      "price": 20,
+      "slotId": 7,
+      "tier": 2
+    }
+  ]
+}

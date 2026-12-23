@@ -1,0 +1,55 @@
+{
+  "contentHash": "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf",
+  "evidence": {
+    "act47sre": {
+      "officialNotice": "https://ak.hypergryph.com/news/4912",
+      "stageRewardList": "https://prts.wiki/w/%E6%9C%AA%E8%AE%B8%E4%B9%8B%E5%9C%B02026",
+      "stageRewardListRevision": "2026-12-17 01:31",
+      "regularTwoStarVerified": false
+    },
+    "act56side": {
+      "officialNotice": "https://ak.hypergryph.com/news/4913",
+      "stageRewardList": "https://prts.wiki/w/%E6%98%9F%E6%98%9F%E4%B8%8D%E6%84%BF%E5%85%A5%E7%9D%A1",
+      "stageRewardListRevision": "2026-12-14 00:36",
+      "regularTwoStarVerified": false
+    }
+  },
+  "editions": {
+    "act47sre": {
+      "act47side_01": {"first": 40, "complete": 9},
+      "act47side_02": {"first": 40, "complete": 9},
+      "act47side_03": {"first": 60, "complete": 12},
+      "act47side_04": {"first": 60, "complete": 12},
+      "act47side_05": {"first": 60, "complete": 12},
+      "act47side_06": {"first": 80, "complete": 21},
+      "act47side_07": {"first": 80, "complete": 21},
+      "act47side_08": {"first": 80, "complete": 21},
+      "act47side_ex01": {"first": 40},
+      "act47side_ex02": {"first": 40},
+      "act47side_ex03": {"first": 60},
+      "act47side_ex04": {"first": 60},
+      "act47side_ex05": {"first": 60},
+      "act47side_ex06": {"first": 60},
+      "act47side_ex07": {"first": 80},
+      "act47side_ex08": {"first": 80}
+    },
+    "act56side": {
+      "act56side_01": {"first": 40, "complete": 9},
+      "act56side_02": {"first": 40, "complete": 9},
+      "act56side_03": {"first": 60, "complete": 12},
+      "act56side_04": {"first": 60, "complete": 12},
+      "act56side_05": {"first": 60, "complete": 12},
+      "act56side_06": {"first": 80, "complete": 21},
+      "act56side_07": {"first": 80, "complete": 21},
+      "act56side_08": {"first": 80, "complete": 21},
+      "act56side_ex01": {"first": 40},
+      "act56side_ex02": {"first": 40},
+      "act56side_ex03": {"first": 60},
+      "act56side_ex04": {"first": 60},
+      "act56side_ex05": {"first": 60},
+      "act56side_ex06": {"first": 60},
+      "act56side_ex07": {"first": 80},
+      "act56side_ex08": {"first": 80}
+    }
+  }
+}
