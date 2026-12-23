@@ -31,6 +31,7 @@ pub struct SyncCache {
     medals: SyncMedals,
     missions: Option<Arc<RosterMissions>>,
     checked: Option<Arc<mission::CheckedMissions>>,
+    permanent_deepsea: Option<Arc<crate::act17side::CheckedPermanentLayout>>,
 }
 
 /// 只复用相同内容和分区已经完成的检查。时间回拨时重新走完整刷新。
@@ -73,6 +74,15 @@ struct RosterMissions {
 }
 
 impl SyncCache {
+    pub fn refresh_deepsea(
+        &mut self,
+        state: &mut PlayerState,
+        package: &Arc<Package>,
+        now: i64,
+    ) -> RuleResult {
+        crate::act17side::refresh_checked(state, package, now, &mut self.permanent_deepsea)
+    }
+
     pub fn refresh_recal_rune(
         &mut self, state: &mut PlayerState, tables: &Arc<RecalRuneTables>, now: i64,
     ) -> RuleResult {

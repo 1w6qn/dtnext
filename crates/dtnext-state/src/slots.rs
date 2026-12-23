@@ -34,6 +34,36 @@ pub(crate) struct Obj {
     index: Option<Arc<HashMap<Arc<str>, usize>>>,
 }
 
+// A large partition contains thousands of rows with the same field names. Share the
+// decoded name and its encoded key head while parsing one partition, never between users.
+type ParsedKey = (Arc<str>, Arc<[u8]>);
+struct ParsedKeys<'a> {
+    entries: HashMap<&'a [u8], ParsedKey>,
+    enabled: bool,
+}
+
+impl<'a> ParsedKeys<'a> {
+    fn get(&mut self, raw: &'a [u8], escaped: bool, prefix: Option<&[u8]>) -> Result<ParsedKey> {
+        let memoize = self.enabled && raw.len() <= 64;
+        if memoize {
+            if let Some(pair) = self.entries.get(raw) {
+                return Ok(pair.clone());
+            }
+        }
+        let key: Arc<str> = if escaped {
+            Arc::from(dtnext_json::from_slice::<String>(raw)?)
+        } else {
+            Arc::from(serde_json::from_slice::<&str>(raw)?)
+        };
+        let head = prefix.map(Arc::from).unwrap_or_else(|| entry_head(&key));
+        let pair = (key, head);
+        if memoize && self.entries.len() < 128 {
+            self.entries.insert(raw, pair.clone());
+        }
+        Ok(pair)
+    }
+}
+
 impl Obj {
     const INDEX_THRESHOLD: usize = 8;
 
@@ -105,7 +135,11 @@ impl Obj {
 
     pub(crate) fn parse_object(token: &[u8]) -> Result<Self> {
         let mut i = 0;
-        let obj = Self::parse_object_at(token, &mut i)?;
+        let mut keys = ParsedKeys {
+            entries: HashMap::new(),
+            enabled: token.len() >= 4096,
+        };
+        let obj = Self::parse_object_at(token, &mut i, &mut keys)?;
         skip_ws(token, &mut i);
         if i != token.len() {
             bail!("trailing bytes after json object");
@@ -113,7 +147,7 @@ impl Obj {
         Ok(obj)
     }
 
-    fn parse_object_at(b: &[u8], i: &mut usize) -> Result<Self> {
+    fn parse_object_at<'a>(b: &'a [u8], i: &mut usize, keys: &mut ParsedKeys<'a>) -> Result<Self> {
         skip_ws(b, i);
         if b.get(*i) != Some(&b'{') {
             bail!("expected json object");
@@ -133,11 +167,6 @@ impl Obj {
             let key_start = *i;
             let raw_key = scan_string(b, i)?;
             let escaped = raw_key.contains(&b'\\');
-            let key: Arc<str> = if escaped {
-                Arc::from(dtnext_json::from_slice::<String>(raw_key)?)
-            } else {
-                Arc::from(serde_json::from_slice::<&str>(raw_key)?)
-            };
             skip_ws(b, i);
             if b.get(*i) != Some(&b':') {
                 bail!("expected ':' after json key");
@@ -150,7 +179,8 @@ impl Obj {
             };
             *i += 1;
             skip_ws(b, i);
-            let val = Self::parse_value_at(b, i)?;
+            let (key, head) = keys.get(raw_key, escaped, prefix)?;
+            let val = Self::parse_value_at(b, i, keys)?;
             // 解析时索引尚未共享，一次查找同时处理重复键和新键。
             let idx = if let Some(index) = &mut obj.index {
                 *Arc::make_mut(index).entry(Arc::clone(&key)).or_insert(obj.entries.len())
@@ -160,7 +190,6 @@ impl Obj {
             if idx < obj.len() {
                 obj.entries[idx].val = val;
             } else {
-                let head = prefix.map(Arc::from).unwrap_or_else(|| entry_head(&key));
                 obj.push_entry(key, head, val);
             }
             skip_ws(b, i);
@@ -175,9 +204,9 @@ impl Obj {
         }
     }
 
-    fn parse_value_at(b: &[u8], i: &mut usize) -> Result<Val> {
+    fn parse_value_at<'a>(b: &'a [u8], i: &mut usize, keys: &mut ParsedKeys<'a>) -> Result<Val> {
         match b.get(*i) {
-            Some(b'{') => return Ok(Val::Obj(Arc::new(Self::parse_object_at(b, i)?))),
+            Some(b'{') => return Ok(Val::Obj(Arc::new(Self::parse_object_at(b, i, keys)?))),
             Some(b'"') => return Ok(Val::Raw(Arc::from(scan_string(b, i)?))),
             _ => {}
         }

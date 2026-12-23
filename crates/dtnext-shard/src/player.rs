@@ -30,6 +30,7 @@ struct BodyCache {
     user: Option<dtnext_state::ClientStamp>,
     building_settled: bool,
     bytes: Bytes,
+    packed_user: Option<sync::PackedUser>,
     compressed: Option<Arc<crate::response_gzip::GzipSlot>>,
 }
 
@@ -39,13 +40,25 @@ impl BodyCache {
     }
 
     fn size(&self) -> usize {
-        self.compressed.as_ref().map_or(self.bytes.len(), |_| crate::response_gzip::CACHE_LIMIT)
+        self.packed_user.as_ref().map_or_else(
+            || {
+                self.compressed
+                    .as_ref()
+                    .map_or(self.bytes.len(), |_| crate::response_gzip::CACHE_LIMIT)
+            },
+            |packed| packed.size(),
+        )
     }
 
     fn reply(&self, gzip: bool) -> Option<crate::ShardReply> {
         match (gzip, self.compressed.as_ref()) {
-            (true, Some(slot)) => Some(crate::ShardReply { bytes: slot.bytes()?, gzip: true }),
-            (false, None) => Some(crate::ShardReply::plain(self.bytes.clone())),
+            (true, Some(slot)) => Some(crate::ShardReply {
+                bytes: slot.bytes()?,
+                gzip: true,
+            }),
+            (false, None) if self.packed_user.is_none() => {
+                Some(crate::ShardReply::plain(self.bytes.clone()))
+            }
             _ => None,
         }
     }

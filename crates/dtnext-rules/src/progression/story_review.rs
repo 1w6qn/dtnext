@@ -25,6 +25,11 @@ fn empty_review() -> Value {
 /// The native archive track point and AVG controller read these dictionaries
 /// even when the player has never unlocked a chapter or seen the fast-play tip.
 pub fn ensure_initialized(state: &mut PlayerState) -> RuleResult<bool> {
+    if state.object_len(&["storyreview", "groups"]).is_some()
+        && state.object_len(&["storyreview", "tags"]).is_some()
+    {
+        return Ok(false);
+    }
     let existing = state.get(&["storyreview"]);
     let mut review = match existing {
         None | Some(Value::Null) => return write_review(state, empty_review()),

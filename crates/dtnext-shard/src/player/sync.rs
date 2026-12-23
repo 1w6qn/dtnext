@@ -7,6 +7,36 @@ fn sync_prefix(ts: i64) -> String {
     format!(r#"{{"result":0,"ts":{ts},"user":"#)
 }
 
+#[derive(Clone)]
+pub(super) struct PackedUser {
+    bytes: Bytes,
+    length: usize,
+}
+
+impl PackedUser {
+    fn new(suffix: &[u8]) -> Option<Self> {
+        let bytes = lz4_flex::block::compress(suffix);
+        (bytes.len() <= super::MAX_RESPONSE_CACHE_BYTES).then(|| Self {
+            bytes: Bytes::from(bytes.into_boxed_slice()),
+            length: suffix.len(),
+        })
+    }
+
+    pub(super) fn size(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn reply(&self, ts: i64) -> Option<ShardReply> {
+        let prefix = sync_prefix(ts);
+        let start = prefix.len();
+        let mut out = Vec::with_capacity(start.checked_add(self.length)?);
+        out.extend_from_slice(prefix.as_bytes());
+        out.resize(start + self.length, 0);
+        (lz4_flex::block::decompress_into(&self.bytes, &mut out[start..]).ok()? == self.length)
+            .then(|| ShardReply::plain(out))
+    }
+}
+
 impl PlayerWorker {
     /// 推送只发一次；含推送的响应不进入缓存。
     pub(crate) fn sync_data_response(
@@ -18,7 +48,18 @@ impl PlayerWorker {
         // pushFlags.status 仍只由登录/周期规则推进，不在响应缓存路径改写。
         let version = self.player.version();
         if push.is_none() {
-            if let Some(cache) = self.cache.as_mut().filter(|cache| cache.matches_user(&self.player)) {
+            if let Some(cache) = self
+                .cache
+                .as_mut()
+                .filter(|cache| cache.matches_user(&self.player))
+            {
+                if !accept_gzip {
+                    if let Some(reply) = cache.packed_user.as_ref().and_then(|body| body.reply(ts))
+                    {
+                        self.player.clear_dirty();
+                        return reply;
+                    }
+                }
                 if cache.ts != ts && accept_gzip {
                     if let Some(slot) = cache.compressed.as_ref()
                         .and_then(|slot| slot.with_prefix(sync_prefix(ts).as_bytes()))
@@ -103,14 +144,26 @@ impl PlayerWorker {
         &mut self, ts: i64, version: u64, body: &Bytes, gzip: bool, prefix_len: usize,
     ) -> BodyCache {
         let building = prefix_len == 0;
-        let compressed = gzip.then(|| self.sync_gzip_slot(building, ts)
-            .unwrap_or_else(|| crate::response_gzip::GzipSlot::new(prefix_len).into()));
+        let compressed = gzip.then(|| {
+            self.sync_gzip_slot(building, ts)
+                .unwrap_or_else(|| crate::response_gzip::GzipSlot::new(prefix_len).into())
+        });
+        // The stored suffix is independent of the clock and only reusable for the same client stamp.
+        let limit = super::MAX_RESPONSE_CACHE_BYTES;
+        let packed_user = (!building && !gzip && body.len() > limit && body.len() <= 4 * limit)
+            .then(|| PackedUser::new(&body[prefix_len..]))
+            .flatten();
         BodyCache {
             ts,
             version,
             user: (!building).then(|| self.player.client_stamp()),
             building_settled: false,
-            bytes: if gzip { Bytes::new() } else { body.clone() },
+            bytes: if gzip || packed_user.is_some() {
+                Bytes::new()
+            } else {
+                body.clone()
+            },
+            packed_user,
             compressed,
         }
     }

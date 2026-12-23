@@ -23,7 +23,14 @@ impl ShardWorker {
         )?;
         self.commit_activity_refresh(uid, now, OP_ACT13D5, rules::act13d5::refresh)?;
         self.commit_activity_refresh(uid, now, OP_ACT13SIDE, rules::act13side::refresh)?;
-        self.commit_activity_refresh(uid, now, OP_ACT17SIDE, rules::act17side::refresh)?;
+        if let Some(package) = self.resources.package.clone() {
+            self.commit_user_request_checked(uid, now, OP_ACT17SIDE, |worker, _| {
+                worker
+                    .sync_cache
+                    .refresh_deepsea(&mut worker.player, &package, now)?;
+                Ok(())
+            })?;
+        }
         self.commit_activity_refresh(uid, now, OP_ACT19SIDE, rules::act19side::refresh)?;
         self.commit_activity_refresh(uid, now, OP_ACT20SIDE, rules::act20side::refresh)?;
         self.commit_activity_refresh(uid, now, OP_ACT29SIDE, rules::act29side::refresh)?;

@@ -257,18 +257,6 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
     }) {
         return;
     }
-    let mut candidates: Vec<(i64, String, String)> = roster
-        .iter()
-        .filter_map(|(key, value)| {
-            let inst = key.parse::<i64>().ok().filter(|id| *id > 0)?;
-            let character = value.as_object()?;
-            let base = character.get("charId")?.as_str()?;
-            package.record(CHARACTER_TABLE, CHARACTERS, base)?;
-            let skin = default_skin(package, base, base, 0)?;
-            Some((inst, base.to_string(), skin))
-        })
-        .collect();
-    candidates.sort_by_key(|(inst, _, _)| *inst);
     if current.zip(current_skin).is_some_and(|(secretary, skin)| {
         roster
             .values()
@@ -284,6 +272,18 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
     }) {
         return;
     }
+    let mut candidates: Vec<(i64, String, String)> = roster
+        .iter()
+        .filter_map(|(key, value)| {
+            let inst = key.parse::<i64>().ok().filter(|id| *id > 0)?;
+            let character = value.as_object()?;
+            let base = character.get("charId")?.as_str()?;
+            package.record(CHARACTER_TABLE, CHARACTERS, base)?;
+            let skin = default_skin(package, base, base, 0)?;
+            Some((inst, base.to_string(), skin))
+        })
+        .collect();
+    candidates.sort_by_key(|(inst, _, _)| *inst);
     let selected = current
         .and_then(|current| candidates.iter().find(|(_, base, _)| base == current))
         .or_else(|| candidates.first());

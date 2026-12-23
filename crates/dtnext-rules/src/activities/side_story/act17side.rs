@@ -579,6 +579,77 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     refresh_group(state, package, &group, now)
 }
 
+pub(crate) struct CheckedPermanentLayout {
+    package: std::sync::Weak<Package>,
+    partitions: [dtnext_state::PartitionStamp; 3],
+    checked_at: i64,
+}
+
+impl CheckedPermanentLayout {
+    const PARTITIONS: [&str; 3] = ["dungeon", "retro", SAVE];
+
+    fn matches_layout(&self, state: &PlayerState) -> bool {
+        Self::PARTITIONS
+            .iter()
+            .zip(&self.partitions)
+            .all(|(key, old)| {
+                state
+                    .partition_stamp(key)
+                    .is_some_and(|current| old.matches(&current))
+            })
+    }
+
+    fn capture(
+        state: &PlayerState,
+        package: &std::sync::Arc<Package>,
+        checked_at: i64,
+    ) -> Option<Self> {
+        let [dungeon, retro, sea] = Self::PARTITIONS.map(|key| state.partition_stamp(key));
+        Some(Self {
+            package: std::sync::Arc::downgrade(package),
+            partitions: [dungeon?, retro?, sea?],
+            checked_at,
+        })
+    }
+}
+
+pub(crate) fn refresh_checked(
+    state: &mut PlayerState,
+    package: &std::sync::Arc<Package>,
+    now: i64,
+    checked: &mut Option<std::sync::Arc<CheckedPermanentLayout>>,
+) -> RuleResult {
+    // Permanent zones have no closing clock. Their entry gates, stage/node progress,
+    // choices and log projection read these three public partitions only. Live editions
+    // and rollback take the full path; missions (including private counters) always run.
+    let same = checked.as_ref().filter(|old| {
+        now >= old.checked_at
+            && old.package.as_ptr() == std::sync::Arc::as_ptr(package)
+            && old.matches_layout(state)
+            && medal_group(package, now).is_none()
+    });
+    let missions_done = same.is_some();
+    if let Some(old) = same {
+        crate::activities::missions::refresh_deepsea_missions(state, package, now, RETRO)?;
+        if old.matches_layout(state) {
+            return Ok(());
+        }
+    }
+    *checked = None;
+    let Some(group) = current_group(state, package, now)? else {
+        return Ok(());
+    };
+    if !missions_done || group.id != RETRO {
+        crate::activities::missions::refresh_deepsea_missions(state, package, now, group.id)?;
+    }
+    let before = state.version();
+    refresh_group(state, package, &group, now)?;
+    if group.id == RETRO && state.version() == before {
+        *checked = CheckedPermanentLayout::capture(state, package, now).map(std::sync::Arc::new);
+    }
+    Ok(())
+}
+
 fn current_group<'a>(
     state: &mut PlayerState,
     package: &'a Package,

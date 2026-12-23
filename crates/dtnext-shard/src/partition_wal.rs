@@ -23,10 +23,10 @@ const COMPRESS_RANGE: std::ops::RangeInclusive<usize> = 4096..=16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
+struct Receipt<S = AppliedState> {
     version: u8,
     operation: u16,
-    state: AppliedState,
+    state: S,
     #[serde(default)]
     aux: Vec<(String, Option<String>)>,
 }
@@ -50,14 +50,18 @@ impl PendingState {
                 partitions.append_json(&mut body, &mut PartitionEncodeCache::default())?;
                 Ok((false, dtnext_json::from_slice(&body)?))
             }
-            Self::Snapshot { snapshot } => Ok((true, dtnext_json::from_slice(&snapshot.0)?)),
+            Self::Snapshot { snapshot } => Ok((true, dtnext_json::from_slice(&snapshot.bytes)?)),
             Self::Auxiliary => Ok((false, Map::new())),
         }
     }
 }
 
 /// 只接受已解码的快照，避免把未校验的导入字节直接拼入收据。
-pub(super) struct EncodedSnapshot(Arc<Vec<u8>>);
+#[derive(Clone)]
+pub(super) struct EncodedSnapshot {
+    bytes: Arc<Vec<u8>>,
+    parts: Arc<[(Arc<str>, std::ops::Range<usize>)]>,
+}
 
 pub(super) struct SeedTemplate {
     snapshot: EncodedSnapshot,
@@ -68,13 +72,19 @@ pub(super) struct SeedTemplate {
 impl SeedTemplate {
     pub(super) fn new(snapshot: &EncodedSnapshot, seed_uid: Option<String>) -> Result<Option<Self>> {
         const MAX_TEMPLATE_BYTES: usize = 16 * 1024 * 1024;
-        if snapshot.0.len() > MAX_TEMPLATE_BYTES {
+        let layout_bytes = snapshot
+            .parts
+            .len()
+            .saturating_mul(std::mem::size_of::<(Arc<str>, std::ops::Range<usize>)>())
+            .saturating_add(
+                snapshot
+                    .parts
+                    .iter()
+                    .map(|(key, _)| key.len())
+                    .sum::<usize>(),
+            );
+        if snapshot.bytes.capacity().saturating_add(layout_bytes) > MAX_TEMPLATE_BYTES {
             return Ok(None);
-        }
-        #[derive(Deserialize)]
-        struct Root<'a> {
-            #[serde(borrow)]
-            status: Status<'a>,
         }
         #[derive(Deserialize)]
         struct Status<'a> {
@@ -82,11 +92,18 @@ impl SeedTemplate {
             uid: &'a serde_json::value::RawValue,
         }
         // 借用完整 JSON 字符串的区间，避免同名字段、重复值或转义影响定位。
-        let root: Root<'_> = serde_json::from_slice(&snapshot.0)?;
-        let raw = root.status.uid.get();
-        let start = raw.as_ptr() as usize - snapshot.0.as_ptr() as usize;
+        let status = snapshot
+            .parts
+            .iter()
+            .find(|(key, _)| key.as_ref() == "status")
+            .context("missing seed status")?
+            .1
+            .clone();
+        let profile: Status<'_> = serde_json::from_slice(&snapshot.bytes[status.clone()])?;
+        let raw = profile.uid.get();
+        let start = raw.as_ptr() as usize - snapshot.bytes.as_ptr() as usize;
         Ok(Some(Self {
-            snapshot: EncodedSnapshot(Arc::clone(&snapshot.0)),
+            snapshot: snapshot.clone(),
             uid_range: start..start + raw.len(),
             seed_uid,
         }))
@@ -96,23 +113,69 @@ impl SeedTemplate {
         if self.seed_uid.as_deref() == Some(uid) {
             return Ok(None);
         }
-        let bytes = &self.snapshot.0;
+        let bytes = &self.snapshot.bytes;
         let mut out = Vec::with_capacity(bytes.len() - self.uid_range.len() + uid.len() + 2);
         out.extend_from_slice(&bytes[..self.uid_range.start]);
         serde_json::to_writer(&mut out, uid)?;
+        let new_end = out.len();
         out.extend_from_slice(&bytes[self.uid_range.end..]);
-        Ok(Some(EncodedSnapshot(Arc::new(out))))
+        let parts = if new_end == self.uid_range.end {
+            Arc::clone(&self.snapshot.parts)
+        } else {
+            let shift = |offset: usize| {
+                if offset < self.uid_range.end {
+                    offset
+                } else {
+                    new_end + (offset - self.uid_range.end)
+                }
+            };
+            self.snapshot
+                .parts
+                .iter()
+                .map(|(key, range)| (Arc::clone(key), shift(range.start)..shift(range.end)))
+                .collect()
+        };
+        Ok(Some(EncodedSnapshot {
+            bytes: Arc::new(out),
+            parts,
+        }))
     }
 }
 
 impl EncodedSnapshot {
     pub(super) fn new(snapshot: Value) -> Result<Self> {
-        validate_partitions(snapshot.as_object().context("applied WAL snapshot must be an object")?)?;
-        Ok(Self(Arc::new(serde_json::to_vec(&snapshot)?)))
+        let object = snapshot
+            .as_object()
+            .context("applied WAL snapshot must be an object")?;
+        validate_partitions(object)?;
+        // Only Rust-serialized, validated Values can create this index. Raw imports and WAL
+        // records still pass through the same envelope, partition and depth checks.
+        let mut bytes = vec![b'{'];
+        let mut parts = Vec::with_capacity(object.len());
+        for (key, value) in object {
+            if !parts.is_empty() {
+                bytes.push(b',');
+            }
+            serde_json::to_writer(&mut bytes, key)?;
+            bytes.push(b':');
+            let start = bytes.len();
+            serde_json::to_writer(&mut bytes, value)?;
+            parts.push((Arc::from(key.as_str()), start..bytes.len()));
+        }
+        bytes.push(b'}');
+        Ok(Self {
+            bytes: Arc::new(bytes),
+            parts: parts.into(),
+        })
     }
 
     pub(super) fn player(&self) -> Result<PlayerState> {
-        PlayerState::from_save_shared(Arc::clone(&self.0))
+        PlayerState::from_parts(
+            self.parts
+                .iter()
+                .map(|(key, range)| (key.to_string(), self.bytes[range.clone()].to_vec()))
+                .collect(),
+        )
     }
 }
 
@@ -160,8 +223,11 @@ impl Encoder {
                 partitions.append_json(json, &mut self.cache)?;
             }
             AppliedState::Snapshot { snapshot } => {
-                write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"snapshot","snapshot":"#)?;
-                json.extend_from_slice(&snapshot.0);
+                write!(
+                    json,
+                    r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"snapshot","snapshot":"#
+                )?;
+                json.extend_from_slice(&snapshot.bytes);
             }
         }
         json.push(b'}');
@@ -194,6 +260,47 @@ impl Encoder {
     }
 }
 
+// DTL3's own snapshot producer writes this field order. A typed, tag-checked struct
+// reads its Value directly instead of buffering the entire tree in serde's internally
+// tagged enum and deserializing it again. Other layouts keep the general decoder.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SnapshotTag {
+    Snapshot,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectSnapshot {
+    #[serde(rename = "kind")]
+    _kind: SnapshotTag,
+    snapshot: Value,
+}
+
+fn read_receipt(json: &[u8]) -> serde_json::Result<Receipt> {
+    let canonical_snapshot = json
+        .strip_prefix(br#"{"version":1,"operation":"#)
+        .and_then(|s| s.iter().take(6).position(|b| *b == b',').map(|i| &s[i..]))
+        .is_some_and(|s| s.starts_with(br#","state":{"kind":"snapshot","snapshot":"#));
+    if canonical_snapshot {
+        let Receipt {
+            version,
+            operation,
+            state,
+            aux,
+        }: Receipt<DirectSnapshot> = serde_json::from_slice(json)?;
+        return Ok(Receipt {
+            version,
+            operation,
+            state: AppliedState::Snapshot {
+                snapshot: state.snapshot,
+            },
+            aux,
+        });
+    }
+    dtnext_json::from_slice(json)
+}
+
 fn decode(record: &Record) -> Result<(AppliedState, AuxRows)> {
     ensure!(matches!(record.op, OP_APPLIED | OP_APPLIED_AUX | OP_AUX_ONLY), "unsupported WAL op {} at seq {}", record.op, record.seq);
     let decoded;
@@ -208,11 +315,17 @@ fn decode(record: &Record) -> Result<(AppliedState, AuxRows)> {
     } else {
         &record.payload
     };
-    let receipt: Receipt = dtnext_json::from_slice(json).context("invalid applied-state WAL receipt")?;
-    ensure!(receipt.version == VERSION && receipt.operation < OP_AUX_ONLY, "unsupported applied-state WAL version or operation");
-    ensure!((record.op != OP_APPLIED) == !receipt.aux.is_empty()
-        && (record.op == OP_AUX_ONLY) == matches!(&receipt.state, AppliedState::Auxiliary),
-        "invalid auxiliary WAL envelope at {}", record.seq);
+    let receipt = read_receipt(json).context("invalid applied-state WAL receipt")?;
+    ensure!(
+        receipt.version == VERSION && receipt.operation < OP_AUX_ONLY,
+        "unsupported applied-state WAL version or operation"
+    );
+    ensure!(
+        (record.op != OP_APPLIED) == !receipt.aux.is_empty()
+            && (record.op == OP_AUX_ONLY) == matches!(&receipt.state, AppliedState::Auxiliary),
+        "invalid auxiliary WAL envelope at {}",
+        record.seq
+    );
     let mut rows = AuxRows::new();
     for (key, value) in receipt.aux {
         ensure!(!key.is_empty() && key != AUX_NEXT, "invalid joint WAL auxiliary key at {}", record.seq);

@@ -43,6 +43,11 @@ fn terminal_unlocked(state: &mut PlayerState) -> bool {
     state.get(TERMINAL_UNLOCK).and_then(|value| value.as_bool()) == Some(true)
 }
 
+fn required_stage_code(desc: &str) -> Option<&str> {
+    desc.strip_prefix("以完美作战通关")
+        .or_else(|| desc.strip_prefix("以3星评价通关"))
+}
+
 fn required_count(desc: &str, prefix: &str, suffix: &str) -> Option<i64> {
     desc.strip_prefix(prefix)
         .and_then(|text| text.strip_suffix(suffix))?
@@ -83,21 +88,37 @@ pub fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
     }
 
     // 线索表只提供显示编号。章节同时包含常规与险地 ID，要按 StageData.Code 对应。
-    let cleared_codes: BTreeSet<_> = state
-        .object_keys(&["dungeon", "stages"])
-        .into_iter()
-        .flatten()
-        .filter(|id| stage_rank(state, id) >= COMPLETE_STATE)
-        .filter_map(|id| package.record(STAGE_TABLE, STAGES_CONTAINER, &id))
-        .filter(|stage| stage.str("ZoneId") == Some(zone))
-        .filter_map(|stage| stage.str("Code"))
+    let required: BTreeSet<_> = pending
+        .iter()
+        .filter_map(|(_, desc)| required_stage_code(desc))
         .collect();
+    let mut cleared_codes = BTreeSet::new();
+    if !required.is_empty() {
+        for (id, saved) in state
+            .object_rows(&["dungeon", "stages"])
+            .into_iter()
+            .flatten()
+        {
+            if saved.get_i64("state").unwrap_or_default() < COMPLETE_STATE {
+                continue;
+            }
+            let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, id) else {
+                continue;
+            };
+            if row.str("ZoneId") == Some(zone) {
+                if let Some(code) = row.str("Code").filter(|code| required.contains(code)) {
+                    cleared_codes.insert(code);
+                    if cleared_codes.len() == required.len() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
     let leaks = ext_get_i64(state, LEAKS_CLEARED).unwrap_or(0);
     let affected = ext_get_i64(state, AFFECTED_ENEMIES_DEFEATED).unwrap_or(0);
     for (id, desc) in pending {
-        let stage_code = desc
-            .strip_prefix("以完美作战通关")
-            .or_else(|| desc.strip_prefix("以3星评价通关"));
+        let stage_code = required_stage_code(desc);
         if stage_code.is_some_and(|code| cleared_codes.contains(code))
             || required_count(desc, "消除", "个泄漏源").is_some_and(|n| leaks >= n)
             || required_count(desc, "累计击败", "个受到泄漏源影响的敌人")

@@ -201,12 +201,24 @@ pub fn reconcile_import(state: &mut PlayerState, package: &Package) -> RuleResul
     {
         return Ok(());
     }
+    // Shared favor writes never change ownership. Read the roster once and keep the same
+    // lexical instance order for both family application and per-operator updates.
+    let mut roster: Vec<_> = state
+        .object_rows(&["troop", "chars"])
+        .into_iter()
+        .flatten()
+        .filter_map(|(inst, row)| Some((inst.to_string(), row.get_str("charId")?.into_owned())))
+        .collect();
+    roster.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut done = std::collections::BTreeSet::new();
-    for inst in state.object_keys(&["troop", "chars"]).into_iter().flatten() {
-        let Some(id) = state.get_str(&["troop", "chars", &inst, "charId"]) else { continue };
-        if let Some(members) = family(package, &id) {
+    for (_, id) in &roster {
+        if let Some(members) = family(package, id) {
             if done.insert(members[0].clone()) {
-                let owning = owners(state, &members);
+                let owning: Vec<_> = roster
+                    .iter()
+                    .filter(|(_, owned)| members.binary_search(owned).is_ok())
+                    .cloned()
+                    .collect();
                 apply_shared(state, &members, &owning, 0.0, None)?;
             }
         }

@@ -371,7 +371,9 @@ fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
 }
 
 fn read_snapshot(state: &mut PlayerState) -> Result<Value> {
-    dtnext_json::from_slice(&state.storage_bytes()).context("decode player for repair")
+    // Full saves contain floating-point state. Decode once with the canonical serde
+    // reader rather than constructing a SIMD tape that must then fall back for floats.
+    serde_json::from_slice(&state.storage_bytes()).context("decode player for repair")
 }
 
 pub fn prepare(
