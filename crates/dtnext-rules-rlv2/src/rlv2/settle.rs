@@ -1060,7 +1060,7 @@ pub(in crate::rlv2) fn build_summary(
     let shares = mode == "NORMAL" && super::runtime::opening::activity::supports_seeds(pkg, &theme);
     let seed = if shares || rules.summary.seed_and_failure {
         crate::ext::ext_get(state, &["rlv2","run","seed"]).filter(|v|v.as_str().is_some_and(|s|!s.is_empty()))
-            .or_else(|| if shares { super::random::RunRandom::share_current(state, &theme, mode_grade).map(Value::String) } else { None })
+            .or_else(|| if shares && !super::runtime::opening::activity::is_seeded(state) { super::random::RunRandom::share_current(state, &theme, mode_grade).map(Value::String) } else { None })
     } else { None };
     if let Some(token) = seed {
         brief.insert("seed".into(), token);

@@ -412,8 +412,13 @@ pub(super) fn practitioner_progress(
     }
     let team = &mut outer["monthTeam"];
     let previous = team["mission"][id][0].i64_or_zero();
-    let progress = previous.saturating_add(delta).min(target);
-    Some((if theme == ROGUE_4 { progress.max(previous) } else { progress }, target))
+    let progress = if theme == ROGUE_4 {
+        if team["reward"][id].as_i64() == Some(1) { previous }
+        else { previous.saturating_add(delta.max(0)) }
+    } else {
+        previous.saturating_add(delta).min(target)
+    };
+    Some((progress, target))
 }
 
 pub(super) use authored::project_chat;

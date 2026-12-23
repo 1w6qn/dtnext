@@ -193,6 +193,7 @@ pub(super) fn resolve(
         !window.accepts(detail, theme, seed),
         "预设参数不属于当前主题",
     )?;
+    remember_grade(state, theme, first_seed_start(pkg, detail, &window))?;
     Ok(Some(ActiveSeed {
         id: id.to_owned(),
         seed: seed.to_owned(),
@@ -210,26 +211,58 @@ impl ActiveSeed {
     ) -> RuleResult {
         game["activity"] = json!(self.id);
         crate::ext::ext_set(state, &["rlv2", "run", "seed"], json!(self.seed))?;
-        crate::ext::ext_set(
-            state,
-            &["rlv2", "run", "seedActivity"],
-            json!({"end":self.end,"badges":self.badges}),
-        )?;
-        let scope = ["rlv2", "progress", theme, "unrestrictedGrade"];
-        if crate::ext::ext_get_i64(state, &scope).is_none() {
-            let outer = state.get(&["rlv2", "outer", theme]).unwrap_or_default();
-            let grade = common::best_grade_with_history(
-                &outer,
-                &format!(
-                    "ro{}_ending_",
-                    theme.strip_prefix("rogue_").unwrap_or(theme)
-                ),
-            )
-            .unwrap_or(-1);
-            crate::ext::ext_set_i64(state, &scope, grade)?;
-        }
+        remember_policy(state, self.end, self.badges)?;
         publish(state, theme, &self.id, 2, None)
     }
+}
+
+fn first_seed_start(pkg: &Package, detail: &Record<'_>, window: &SeedWindow<'_>) -> i64 {
+    let Some(activity) = detail.table("Activity") else { return window.start; };
+    dtnext_data::record::key_values(activity.list("BasicDatas"))
+        .filter_map(|(id, _)| SeedWindow::from(pkg, detail, id).map(|w| w.start))
+        .fold(window.start, i64::min)
+}
+
+fn remember_policy(state: &mut PlayerState, end: i64, badges: bool) -> RuleResult {
+    crate::ext::ext_set(state, &["rlv2", "run", "seedActivity"], json!({"end":end,"badges":badges}))?;
+    Ok(())
+}
+
+fn remember_grade(state: &mut PlayerState, theme: &str, first_start: i64) -> RuleResult {
+    let scope = ["rlv2", "progress", theme, "unrestrictedGrade"];
+    if crate::ext::ext_get_i64(state, &scope).is_none() {
+        let outer = state.get(&["rlv2", "outer", theme]).unwrap_or_default();
+        let prefix = format!("ro{}_ending_", theme.strip_prefix("rogue_").unwrap_or(theme));
+        // History has no activity identifier. A NORMAL win during the seed era
+        // does not by itself prove unrestricted progression.
+        let grades = common::band_grades(&outer)
+            .filter(|(id, _)| id.starts_with(prefix.as_str())).map(|(_, grade)| grade);
+        let before = outer["record"]["history"].array_items()
+            .filter(|row| row["result"].as_i64() == Some(1) && row["mode"] == "NORMAL"
+                && row["endTs"].as_i64().is_some_and(|t| t > 0 && t < first_start))
+            .filter_map(|row| row["modeGrade"].as_i64());
+        let grade = grades.chain(before).max().unwrap_or(-1);
+        crate::ext::ext_set_i64(state, &scope, grade)?;
+    }
+    Ok(())
+}
+
+// Native saves need not carry DTNext's private run record. The original mode,
+// activity and start time prove a policy, not a seed or an already-issued result.
+fn native_window(state: &mut PlayerState, pkg: &Package) -> Option<(String, i64, bool, i64)> {
+    let id = state.get_str(&["rlv2", "current", "game", "activity"])?;
+    if id.is_empty() || crate::ext::ext_get(state, &["rlv2", "run", "seedActivity"]).is_some() { return None; }
+    let game = state.get(&["rlv2", "current", "game"])?;
+    let theme = game["theme"].as_str()?;
+    let mode = Mode::parse(game["mode"].as_str()?)?;
+    let detail = pkg.rogue_detail(theme)?;
+    let window = SeedWindow::from(pkg, &detail, &id)?;
+    (window.mode == crate::rlv2::mode_id(mode.id()) && window.open(game["start"].as_i64()?))
+        .then(|| (theme.to_owned(), window.end, window.badges, first_seed_start(pkg, &detail, &window)))
+}
+
+pub fn seed_needs_recovery(state: &mut PlayerState, pkg: &Package) -> bool {
+    native_window(state, pkg).is_some()
 }
 
 pub(in crate::rlv2) fn eligible_grade(
@@ -281,16 +314,23 @@ pub(in crate::rlv2) fn allow_badges(state: &mut PlayerState) -> bool {
 pub fn seed_expiry_due(state: &mut PlayerState, now: i64) -> bool {
     crate::ext::ext_get_i64(state, &["rlv2", "run", "seedActivity", "end"])
         .is_some_and(|end| now > end)
-        && state
-            .get(&["rlv2", "current", "player", "pending"])
-            .is_some_and(|p| !p.array_items().any(|e| e["type"] == "GAME_SETTLE"))
+        && common::current_theme(state).is_some()
+        && !state.get(&["rlv2","current","record","brief"]).is_some_and(|b|
+            b["endTs"].as_i64().is_some_and(|t| t > 0) && b["over"].as_bool() != Some(false)
+                && matches!(b["success"].as_i64(), Some(0 | 1)))
+        && state.get(&["rlv2","current","player"]).is_some_and(|player|
+            player.is_object() && !player["pending"].array_items().any(|e| e["type"] == "GAME_SETTLE"))
 }
 
 pub fn expire_seed_activity(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
-    if !seed_expiry_due(state, now) {
-        return Ok(false);
-    }
+    let native = native_window(state, pkg);
+    if native.is_none() && !seed_expiry_due(state, now) { return Ok(false); }
     crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
+        if let Some((theme, end, badges, first)) = native {
+            remember_grade(candidate, &theme, first)?;
+            remember_policy(candidate, end, badges)?;
+        }
+        if !seed_expiry_due(candidate, now) { return Ok(false); }
         super::actions::queue_termination(candidate, pkg, now, crate::rlv2::route::RunTermination::ActivityExpired)?;
         Ok(true)
     })

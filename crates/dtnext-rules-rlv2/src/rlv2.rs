@@ -170,7 +170,7 @@ pub use rogue_5_copper::{copper_command, CopperCommand};
 mod mercenary;
 pub(crate) mod monthly;
 pub use monthly::refresh_month_mission;
-pub use runtime::opening::activity::{set_activity_seed, seed_expiry_due, expire_seed_activity, sync_seed_activities};
+pub use runtime::opening::activity::{set_activity_seed, seed_expiry_due, seed_needs_recovery, expire_seed_activity, sync_seed_activities};
 mod portal;
 pub use portal::{repair_duel_node, reveal_walkable_from_cursor};
 mod recruit;
