@@ -578,6 +578,17 @@ pub(super) fn recompute_fog(
     visible_columns: &[i64],
     cursor: Option<&Value>,
 ) -> RuleResult<bool> {
+    project_fog(state, zone_key, map, visible_columns, cursor, false)
+}
+
+fn project_fog(
+    state: &mut PlayerState,
+    zone_key: &str,
+    map: &mut Value,
+    visible_columns: &[i64],
+    cursor: Option<&Value>,
+    defer_adjacent_battle: bool,
+) -> RuleResult<bool> {
     let is_portal_zone = map
         .get("zones")
         .and_then(|zones| zones.get(zone_key))
@@ -628,7 +639,8 @@ pub(super) fn recompute_fog(
             }
             let playable = boss.contains(&x) || node.get("fts").is_some()
                 || (cursor.is_none() && Some(x) == entry)
-                || next.iter().any(|edge| edge["x"] == node["pos"]["x"] && edge["y"] == node["pos"]["y"]);
+                || ((!defer_adjacent_battle || real_ty & 0b11 == 0)
+                    && next.iter().any(|edge| edge["x"] == node["pos"]["x"] && edge["y"] == node["pos"]["y"]));
             if playable && node.get("stage").is_none()
                 && (real_ty & 0b111 != 0 || matches!(real_ty, EV_BATTLE_SHOP | EV_SHOP))
             {
@@ -715,8 +727,13 @@ pub(super) fn refresh_cursor_fog(state: &mut PlayerState, pkg: &Package, current
     let mut map = some_or!(current.get("map").cloned(), return Ok(()));
     let zone_key = zone.to_string();
     let visible = sight_columns(&map, &zone_key, cx, distance);
-    recompute_fog(
+    // Sami 1681/1687: a vision reward reveals the adjacent battle type now;
+    // the stage first appears when the reward is closed and movement resumes.
+    let defer_adjacent_battle = theme == "rogue_3" && PendingQueue::view(&current["player"])
+        .iter().any(|event| EventKind::read(event) == Some(EventKind::BattleReward));
+    project_fog(
         state, &zone_key, &mut map, &visible, current.pointer("/player/cursor/position"),
+        defer_adjacent_battle,
     )?;
     current["map"] = map;
     Ok(())
