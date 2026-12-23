@@ -11,7 +11,6 @@ pub(in crate::rlv2) mod bands {
         RelicBuff, add_property_i64, pick_n, recruit,
         rng_below, seed,
     };
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
     use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
     use dtnext_rules_core::random::SeededRng;
@@ -175,43 +174,6 @@ pub(in crate::rlv2) mod bands {
             }
         }
 
-        /// 允许先打开多张券，但后结算的候选不能沿用已被其他券消耗的分队直升。
-        /// 仅撤销分队标记，不影响招募券自身的直升。
-        pub(in crate::rlv2) fn reconcile_direct_recruit(
-            &self,
-            pkg: &Package,
-            source: &Value,
-            candidate: &mut Value,
-        ) {
-            if candidate["type"].as_str() != Some(BAND_DIRECT)
-                || source["charId"] != candidate["charId"]
-                || self.allows_direct_recruit(pkg, candidate)
-            {
-                return;
-            }
-            let Some(rarity) = source["charId"]
-                .as_str()
-                .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
-                .and_then(|char| char.i64("Rarity"))
-            else {
-                return;
-            };
-            let max_levels = pkg
-                .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-                .and_then(|record| record.int_lists("MaxLevel"))
-                .unwrap_or_default();
-            let baseline = recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);
-            for field in [
-                "type",
-                "evolvePhase",
-                "level",
-                "exp",
-                "upgradeLimited",
-                "upgradePhase",
-            ] {
-                candidate[field] = baseline[field].clone();
-            }
-        }
 
     }
 

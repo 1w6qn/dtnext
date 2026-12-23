@@ -71,6 +71,8 @@ mod growth_bands;
 mod inventory;
 mod opening;
 mod starting_character;
+mod troop;
+pub use troop::sync_owned_troop;
 mod random;
 use buffs::runes;
 #[path = "rlv2/choice/menu.rs"]
@@ -177,7 +179,6 @@ pub use recruit_effects::enable_hope_pricing;
 use runtime::opening::actions as run;
 pub use rogue_3_totem::{use_totem, UseTotemOutcome};
 mod shop;
-pub use shop::repair_rogue_6_shop_prices;
 mod trader;
 pub(crate) mod training;
 pub(in crate::rlv2) mod training_effects;
@@ -217,7 +218,7 @@ pub use recruit::{
     get_ticket_assist_list, recruit_assist_char, recruit_char, stash_recruit_ticket,
     use_stashed_ticket, RecruitOutcome,
 };
-use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
+use recruit::add_recruit_ticket_entry;
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
@@ -229,8 +230,8 @@ pub use scrap::{
 };
 pub use shop::shop_action_with_pushes;
 use shop::{
-    build_shop_content, find_shop_event, pending_has_battle, rebuild_shop_for_event,
-    replace_shop_content, shop_content,
+    build_shop_content, rebuild_shop_for_event,
+    shop_content,
 };
 pub use shop::{buy_goods, leave_shop, refresh_shop, shop_action, shop_battle_start};
 pub use trader::{bank_put, bank_withdraw, confirm_trader_return};

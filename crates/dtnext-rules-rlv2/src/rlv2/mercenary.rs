@@ -47,9 +47,7 @@ pub(super) fn goods(
     detail: &Record<'_>,
     current: &Value,
     gold_id: &str,
-    now: i64,
-    event: i64,
-    generation: i64,
+    draw:u64,
     discounted_slots: bool,
 ) -> RuleResult<Vec<Value>> {
     let terms = hiring_terms(pkg)?;
@@ -79,7 +77,7 @@ pub(super) fn goods(
         };
         pools[group].push(id);
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("employ|{event}|{generation}")));
+    let mut rng = SeededRng::new(draw);
     let free = terms.free_range[0] + rng_below(&mut rng, terms.free_range[1] - terms.free_range[0] + 1);
     let mut selection = Vec::new();
     for (group, pool) in pools.iter_mut().enumerate() {

@@ -792,6 +792,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     refreshes: i64,
 ) -> RuleResult<Value> {
     let event_index = next_event_index(state)?;
+    super::super::shop::register_visit(state,THEME,&format!("{zone}:{node}"),event_index)?;
     let round = if crate::ext::ext_get(state, &["rlv2", "run", "jiyuanShops", zone, node]).is_some() {
         next_shop_generation(state)
     } else {

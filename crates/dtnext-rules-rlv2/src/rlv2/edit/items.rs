@@ -158,7 +158,7 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
         ("recruit", "add") => add_ticket(state, pkg, now, &mut current, id)?,
         ("recruit", "remove") => {
             RuleError::reject_if(!matches!(held[slot]["state"].as_i64(), Some(0 | 1)), "该招募券已处理")?;
-            return RuleError::reject_if(!recruit::close_recruit_ticket(state, slot)?, "当前不能放弃该招募券");
+            return RuleError::reject_if(!recruit::close_recruit_ticket(state, pkg, slot)?, "当前不能放弃该招募券");
         }
         ("trap", "add") => inventory::add_active_tool(&mut current, id, now),
         ("trap", "remove") => current["inventory"]["trap"] = Value::Null,

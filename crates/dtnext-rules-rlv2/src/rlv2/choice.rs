@@ -818,7 +818,6 @@ pub(super) struct CursorNode<'a> {
     pub index: String,
     pub zone: i64,
     pub x: i64,
-    pub y: i64,
     pub node: &'a Value,
 }
 
@@ -830,7 +829,7 @@ pub(super) fn cursor_node(current: &Value) -> Option<CursorNode<'_>> {
     let zone_key = zone.to_string();
     let nodes = current["map"]["zones"][&zone_key]["nodes"].as_object()?;
     let (index, node) = nodes.iter().find(|(_, node)| node_position_is(node, x, y))?;
-    Some(CursorNode { zone_key, index: index.clone(), zone, x, y, node })
+    Some(CursorNode { zone_key, index: index.clone(), zone, x, node })
 }
 
 pub(super) fn merge_generated_zones(map: &mut Value, generated: &Value) {

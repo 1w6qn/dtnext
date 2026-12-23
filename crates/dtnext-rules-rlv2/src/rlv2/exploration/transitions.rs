@@ -101,7 +101,7 @@ mod rogue_6 {
         if v.landing.kind != mercenary::NODE {
             return Ok(previous);
         }
-        shop::build_employ_shop(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.now, v.index, previous).map(Some)
+        shop::build_employ_shop(v.state, v.pkg, v.detail, v.current, v.landing.zone, &v.landing.node, v.index, previous).map(Some)
     }
     fn before_stock(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
         shop::require_rogue_6_merchant_stock(v.landing.kind)

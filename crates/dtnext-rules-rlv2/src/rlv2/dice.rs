@@ -21,7 +21,7 @@ fn merchant_refresh_target(
     pending: &PendingQueue,
     dice_index: &str,
     dice: &Value,
-) -> Option<(String, i64)> {
+) -> Option<(String, i64, i64)> {
     if theme != Topic::Rogue2.id()
         || dice["_isSancheck"].as_bool() != Some(false)
         || dice["rerollCount"].as_i64() != Some(0)
@@ -44,7 +44,7 @@ fn merchant_refresh_target(
         None => pending.as_slice().get(1).is_some_and(is_shop),
     };
     (paired && super::shop::saved_merchant_result(pkg, &dice["result"]))
-        .then(|| (target.to_owned(), shop_seq))
+        .then(|| (target.to_owned(), shop_seq, marker["generation"].as_i64().unwrap_or(1)))
 }
 
 fn apply_dice_choice(
@@ -114,7 +114,7 @@ fn apply_dice_choice(
             let mut pending = PendingQueue::from_player(&player);
             let _ = pending.consume_kind(&event_index, "DICE");
             hooks.continue_leave(state, &detail, pending.events_mut(), &event_index, &old_result)?;
-            if let Some((refresh_target, shop_event_index)) = refresh_target {
+            if let Some((refresh_target, shop_event_index, generation)) = refresh_target {
                 // A paid roll from an old save can be dismissed even when the
                 // selected package has no authorized replacement stock.
                 if pkg.allows_custom_rlv2_rules() {
@@ -127,20 +127,22 @@ fn apply_dice_choice(
                         &detail,
                         &current,
                         shop_event_index,
-                        super::shop::ShopRound::Dice(result),
+                        super::shop::ShopRound::Dice(result, generation),
                         pool_config.as_ref(),
                     )? {
+                        let extra=super::shop::visit_draw(state,&current,&theme,shop_event_index,generation,"dice-extra-offer")?;
+                        let changed=super::shop::visit_draw(state,&current,&theme,shop_event_index,generation,"dice-slots")?;
                         super::shop::offer_rogue_2_refresh_relic(
-                            pkg, &detail, &current, &mut rebuilt, result, now, &refresh_target, pool_config.as_ref(),
+                            pkg, &detail, &current, &mut rebuilt, result, extra, pool_config.as_ref(),
                         );
-                        if let Some(shop_event) = pending.event_mut(&refresh_target) {
-                            if let Some(shop) = shop_content(shop_event) {
-                                super::shop::apply_rogue_2_roll(
-                                    state, pkg, &current, &shop, &mut rebuilt, result, now, &refresh_target,
-                                );
-                                rebuilt["bank"] = shop["bank"].clone();
-                                replace_shop_content(shop_event, rebuilt);
-                            }
+                        if let Some((parent, shop)) = pending.as_slice().iter()
+                            .find(|e| e.field_str("index") == Some(refresh_target.as_str()))
+                            .and_then(|e| Some((super::runtime::pending::EventId::read(e).ok()?,shop_content(e)?))) {
+                            super::shop::apply_rogue_2_roll(
+                                state, pkg, &current, &shop, &mut rebuilt, result, changed,
+                            );
+                            rebuilt["bank"] = shop["bank"].clone();
+                            super::shop::save_visit_shelf(&mut pending, &parent, rebuilt)?;
                         }
                     }
                 }

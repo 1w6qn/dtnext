@@ -79,7 +79,7 @@ pub(in crate::rlv2) mod activation {
     pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
         state: &mut PlayerState,
         pkg: &Package,
-        now: i64,
+        _now: i64,
         id: &str,
         current: &mut Value,
     ) -> RuleResult<bool> {
@@ -95,9 +95,8 @@ pub(in crate::rlv2) mod activation {
         if ticket_state == 1 {
             return ensure_recruit_pending(state, &mut current["player"], id);
         }
-        if ticket_state != 0 {
-            return Ok(false);
-        }
+        if ticket_state != 0 {return Ok(false);}
+        if ticket["from"]=="buff" && (first_waiting_buff(current).as_deref()!=Some(id) || common::pending_slice(&current["player"]).iter().any(|e|pending_ticket_index(e).is_some_and(|other|other!=id))) {return Ok(false);}
         let ticket_id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
         if let Some(special)=rules.special_ticket(pkg, &detail, Some(ticket_id)) {
             let choices=(special.candidates)(current);
@@ -119,7 +118,7 @@ pub(in crate::rlv2) mod activation {
         let mut once_slots_by_option = BTreeMap::new();
         let mut limited_direct_options = Vec::new();
         let tactical_upgrades = crate::rlv2::recruit_effects::rogue_2_tactical_upgrades(state, pkg, current)?;
-        let effects = band_recruit_effect(state, pkg, current);
+        let effects = band_recruit_effect(state, pkg, current, id);
         let mut owned = std::collections::BTreeMap::new();
 
         // Native candle tickets also come directly from encounters. The special
@@ -130,7 +129,8 @@ pub(in crate::rlv2) mod activation {
             0
         };
         let temporary = ticket_id.contains("_recruit_ticket_temp_");
-        let run_seed=rules.run_seed.map_or(now,|seed|seed(state,current));
+        let random = RunRandom::load(state)?;
+        let roll = |purpose:&str, option:&str| random.derive(RngDomain::Recruit,&[&theme,id,ticket_id,purpose,option]);
         let free = info.list("ExtraFreeRarity").and_then(|list| list.i64(0));
         let guaranteed = if temporary {
             rarities.i64(0)
@@ -152,7 +152,7 @@ pub(in crate::rlv2) mod activation {
         if !upgrade_only {
             if let Some(rarity) = guaranteed {
                 let picked = temporary_recruit_char(
-                    pkg, current, rarity, &professions, seed(run_seed, &theme, &format!("recruit-temp|{id}")),
+                    pkg, current, rarity, &professions, roll("guaranteed-temp",""),
                 );
                 if let Some(char_id) = picked {
                     temporary_chars.push((char_id, rarity, "FREE"));
@@ -162,8 +162,7 @@ pub(in crate::rlv2) mod activation {
             } else if info.i64_or_zero("ExtraEliteNum") == 0 {
                 let mut candidates=rules.artifice_rarities.filter(|_|!initial).map_or_else(BTreeSet::new,|pick|pick(pkg,current));
                 if candidates.is_empty() {
-                    let start = current["game"]["start"].as_i64().unwrap_or(run_seed);
-                    let mut rng = SeededRng::new(seed(start, &theme, &format!("temporary|{id}")));
+                    let mut rng = SeededRng::new(roll("temporary-appearance",""));
                     if rng_chance(&mut rng, temporary_chance(pkg, current, &theme)) {
                         candidates.extend(3..=5);
                     }
@@ -171,12 +170,12 @@ pub(in crate::rlv2) mod activation {
                 let pool: Vec<_> = candidates.into_iter()
                     .filter(|&rarity| list_contains_i64(&rarities, rarity))
                     .filter_map(|rarity| {
-                        let roll = seed(run_seed, &theme, &format!("extra-temp|{id}|{rarity}"));
-                        temporary_recruit_char(pkg, current, rarity, &professions, roll)
+                        let draw = roll("temporary-operator",&rarity.to_string());
+                        temporary_recruit_char(pkg, current, rarity, &professions, draw)
                             .map(|char_id| (char_id, rarity, "FREE"))
                     })
                     .collect();
-                let mut rng = SeededRng::new(seed(run_seed, &theme, &format!("extra-rarity|{id}")));
+                let mut rng = SeededRng::new(roll("temporary-rarity",""));
                 if let Some(candidate) = pool.get(rng_below(&mut rng, pool.len())) {
                     temporary_chars.push(candidate.clone());
                 }
@@ -184,7 +183,7 @@ pub(in crate::rlv2) mod activation {
             let elite_count = info.i64_or_zero("ExtraEliteNum").max(0) as usize;
             if elite_count > 0 {
                 let pool = temporary_pool(pkg, current, &professions, None);
-                for char_id in pick_n(seed(run_seed, &theme, &format!("elite|{id}")), &pool, elite_count) {
+                for char_id in pick_n(roll("elite",""), &pool, elite_count) {
                     if let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
                         .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
                     {
@@ -268,9 +267,7 @@ pub(in crate::rlv2) mod activation {
                     })
                 {
                     if existing["upgradeLimited"].as_bool() == Some(true)
-                        && source["evolvePhase"].as_i64() == Some(2)
                     {
-                        let base = if upgrade_only { 0 } else { base_hope(&theme, rarity, true) };
                         let recruit_effects = candidate_effects(
                             state,
                             pkg,
@@ -279,39 +276,32 @@ pub(in crate::rlv2) mod activation {
                             &alternative_professions,
                             best_profession_only,
                             true,
-                            now,
                             id,
-                            &format!("upgrade:{char_id}"),
+                            roll("promote-effect",char_id),
                         );
-                        let base =
-                            base + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, true) + recruit_effects.cost_delta
-                                + rules.challenge_upgrade_cost.map_or(0,|cost|cost(current,true));
-                        let cost =
-                            crate::rlv2::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
+                        let cost = HopeQuote::for_option(state,pkg,current,HopeTerms {
+                            theme: &theme, rarity, source: &source, promote: true, waive_base: upgrade_only, initial,
+                            use_operator_discount: new_pricing, stash_discount: candle_discount,
+                            effect_delta: effects.hope_delta(pkg,char_id,&alternative_professions,best_profession_only,true)
+                                .saturating_add(recruit_effects.cost_delta),
+                        })?;
                         let mut result = build_recruit_candidate(
                             &source,
                             rows.len(),
                             rarity,
-                            cost.saturating_sub(candle_discount).max(0),
+                            cost.0,
                             &max_levels,
                         );
-                        for field in ["evolvePhase", "level", "exp"] {
-                            result[field] = source[field].clone();
-                        }
+                        project_direct_upgrade(&source, &mut result);
                         result["charBuff"] = existing["charBuff"]
                             .as_array()
                             .cloned()
                             .map(Value::Array)
                             .unwrap_or_else(|| json!([]));
-                        result["upgradeLimited"] = json!(false);
-                        result["upgradePhase"] = json!(1);
                         result["isUpgrade"] = json!(true);
                         result["troopInstId"] = json!(inst);
-                        result["type"] = if rules.monthly_troop && existing["type"].as_str()==Some("MONTHLY") {
-                            json!("MONTHLY")
-                        } else {
-                            json!("UPGRADE")
-                        };
+                        result["type"] = existing["type"].clone();
+                        crate::rlv2::troop::select_while_legal(existing, &mut result);
                         crate::rlv2::training_effects::project_char(state, &theme, char_id, &mut result);
                         rows.push((rarity, result));
                     }
@@ -329,9 +319,8 @@ pub(in crate::rlv2) mod activation {
                     &alternative_professions,
                     best_profession_only,
                     false,
-                    now,
                     id,
-                    &format!("operator:{char_id}"),
+                    roll("hire-effect",char_id),
                 );
                 if !recruit_effects.recruit_cost_once_slots.is_empty() {
                     once_slots_by_option.insert(
@@ -339,26 +328,23 @@ pub(in crate::rlv2) mod activation {
                         recruit_effects.recruit_cost_once_slots.clone(),
                     );
                 }
-                let base = base_hope(&theme, rarity, false)
-                    + if new_pricing { rules.operator_discount.map_or(0,|delta|delta(&theme,&source)) } else { 0 };
-                let base = base
-                    + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, false)
-                    + recruit_effects.cost_delta
-                    + difficulty_hope_delta(pkg, current, rarity, initial);
-                let population =
-                    crate::rlv2::training_effects::hope_cost(state, pkg, &theme, char_id, base, false);
+                let population = HopeQuote::for_option(state,pkg,current,HopeTerms {
+                    theme: &theme, rarity, source: &source, promote: false, waive_base: false, initial,
+                    use_operator_discount: new_pricing, stash_discount: candle_discount,
+                    effect_delta: effects.hope_delta(pkg,char_id,&alternative_professions,best_profession_only,false)
+                        .saturating_add(recruit_effects.cost_delta),
+                })?;
                 let mut result = build_recruit_candidate(
                     &source,
                     index,
                     rarity,
-                    population.saturating_sub(candle_discount).max(0),
+                    population.0,
                     &max_levels,
                 );
                 crate::rlv2::training_effects::project_char(state, &theme, char_id, &mut result);
-                let tactical_upgrade = source["evolvePhase"].as_i64() == Some(2)
-                    && result["upgradeLimited"].as_bool() == Some(true)
+                let tactical_upgrade = result["upgradeLimited"].as_bool() == Some(true)
                     && tactical_upgrades.contains(char_id);
-                let direct_from_ticket = ticket_direct && source["evolvePhase"].as_i64() == Some(2);
+                let direct_from_ticket = ticket_direct && result["upgradeLimited"] == true;
                 if recruit_effects.direct_upgrade || tactical_upgrade || direct_from_ticket {
                     project_direct_upgrade(&source, &mut result);
                 }
@@ -368,7 +354,7 @@ pub(in crate::rlv2) mod activation {
                 if recruit_effects.limited_direct_upgrade && !(tactical_upgrade || direct_from_ticket) {
                     limited_direct_options.push(index.to_string());
                 }
-                if rules.prepare_direct.is_some() {
+                if rules.band_direct {
                     owned.insert(char_id.to_owned(), source);
                 }
                 rows.push((rarity, result));
@@ -420,6 +406,9 @@ pub(in crate::rlv2) mod activation {
                 if value["type"].as_str() != Some("UPGRADE_BONUS") {
                     if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
                         effects.project_direct_recruit(pkg, source, &mut value);
+                        if value["type"]=="UPGRADE_BUFF" {
+                            if let Some(option)=value["instId"].as_str() {limited_direct_options.push(option.to_owned());}
+                        }
                     }
                 }
                 mark_candle_ticket(&mut value, pkg, &theme, ticket_id);
@@ -492,7 +481,7 @@ pub(in crate::rlv2) mod stash {
         detail: &Record<'_>,
         current: &mut Value,
         zone: i64,
-        now: i64,
+        _now: i64,
     ) -> RuleResult<bool> {
         let theme = some_or!(current["game"]["theme"].as_str(), return Ok(false));
         if theme != "rogue_5" {
@@ -510,6 +499,7 @@ pub(in crate::rlv2) mod stash {
             return Ok(false);
         }
         let pool_config = active_pool_config(state, theme)?;
+        let random = RunRandom::load(state)?;
         let mut changed = false;
         for (slot, buffs) in active_relic_buffs(pkg, current, theme) {
             for (buff_index, buff) in buffs.iter().enumerate() {
@@ -533,11 +523,7 @@ pub(in crate::rlv2) mod stash {
                         break;
                     }
                     let Some(ticket_id) = pick_pool_n(
-                        seed(
-                            now,
-                            theme,
-                            &format!("floor-stash|{zone}|{slot}|{buff_index}|{draw}"),
-                        ),
+                        random.derive(RngDomain::Recruit,&[theme,"floor-stash",&zone.to_string(),&slot,&buff_index.to_string(),&draw.to_string()]),
                         &pool,
                         1,
                         pool_config.as_ref(),
@@ -606,7 +592,7 @@ pub(in crate::rlv2) mod stash {
                 Value::Array(items) => items.push(json!(stashed_id)),
                 _ => return Err(RuleError::internal("暂存招募券列表无效")),
             }
-            retire_ticket(state, current, ticket_index)?;
+            retire_ticket(state,pkg,current,ticket_index)?;
             Ok(true)
         })
     }

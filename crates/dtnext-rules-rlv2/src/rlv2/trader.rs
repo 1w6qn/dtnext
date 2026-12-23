@@ -174,17 +174,39 @@ pub(super) fn bank_capacity(detail: &Record<'_>) -> RuleResult<i64> {
         .filter(|&capacity| capacity > 0).or_internal("集成战略 GameConst.BankMaxGold 缺失或无效")
 }
 
+/// Permanent balance, historical maximum and manual deposit count are three
+/// different facts. Crediting the settlement bonus does not buy a milestone.
+#[derive(Clone,Copy)]
+enum BankCredit { Deposit, Settlement }
+struct BankLedger { balance:i64, high_water:i64, total_put:i64 }
+impl BankLedger {
+    fn read(bank:&Value)->Self {
+        Self{balance:bank["current"].i64_or_zero(),high_water:bank["record"].i64_or_zero(),total_put:bank["totalPut"].i64_or_zero()}
+    }
+    fn credit(&mut self,bank:&mut Value,amount:i64,cap:i64,source:BankCredit)->RuleResult<i64> {
+        RuleError::reject_if(amount<0,"投资入账金额不能为负数")?;
+        let applied=amount.min(cap.saturating_sub(self.balance).max(0));
+        if applied==0 {return Ok(0);}
+        self.balance=self.balance.checked_add(applied).or_internal("投资余额超出范围")?;
+        self.high_water=self.high_water.max(self.balance);
+        bank["current"]=json!(self.balance);
+        bank["record"]=json!(self.high_water);
+        if matches!(source,BankCredit::Deposit){
+            self.total_put=self.total_put.checked_add(applied).or_internal("累计投资超出范围")?;
+            bank["totalPut"]=json!(self.total_put);
+            bank["show"]=json!(true);
+        }
+        Ok(applied)
+    }
+}
+
 pub(super) fn credit_bank_bonus(outer: &mut Value, detail: &Record<'_>, bonus: i64) -> RuleResult {
     if bonus == 0 {
         return Ok(());
     }
     let cap = bank_capacity(detail)?;
     let bank = &mut outer["bank"];
-    let current = bank["current"].i64_or_zero();
-    let after = current.saturating_add(bonus).min(cap).max(current);
-    let record = bank["record"].i64_or_zero();
-    bank["current"] = json!(after);
-    bank["record"] = json!(record.max(after));
+    BankLedger::read(bank).credit(bank,bonus,cap,BankCredit::Settlement)?;
     Ok(())
 }
 
@@ -194,14 +216,14 @@ pub(super) fn open_rogue_1_bank(
     current: &Value,
     detail: &Record<'_>,
     shop: &mut Value,
-    now: i64,
+    _now: i64,
     event_index: i64,
 ) -> RuleResult {
     if !matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "HARD" | "EASY")) {
         return Ok(());
     }
     let mut bank = load_bank(state, "rogue_1");
-    let mut rng = SeededRng::new(seed(now, "rogue_1", &format!("bank-open|{event_index}")));
+    let mut rng = SeededRng::new(super::shop::visit_draw(state,current,"rogue_1",event_index,0,"bank-open")?);
     let already_open = bank["show"].as_bool() == Some(true);
     if !already_open && !rng_chance(&mut rng, local_terms(pkg)?.rogue_1_open_chance) {
         return Ok(());
@@ -254,22 +276,47 @@ fn load_bank(state: &mut PlayerState, theme: &str) -> Value {
         .unwrap_or_else(|| json!({"show": false, "current": 0, "record": 0, "reward": {}, "totalPut": 0}))
 }
 
-fn bank_shop(theme: &str, current: &Value, permission: &str) -> RuleResult<Option<(Value, Value)>> {
+fn bank_shop(theme: &str, current: &Value, permission: &str) -> RuleResult<Option<(Value, super::shop::ShopVisit)>> {
     let rules=policy::require(theme)?.bank;
     if !rules.allowed(current["game"]["mode"].as_str()) { return Ok(None); }
     let player = common::player_from_current(current)?;
-    let pending = common::pending_slice(&player);
-    if pending_has_battle(pending) || find_shop_event(pending) != Some(0) {
-        return Ok(None);
-    }
-    let shop = shop_content(&pending[0]).or_bad_request("商店事件内容缺失")?;
+    let Some(visit)=super::shop::ShopVisit::front(&player)? else {return Ok(None);};
+    let shop=&visit.shelf;
     if (rules.boss_must_be_present && shop["hasBoss"] == false)
         || shop["bank"]["open"] != true
         || shop["bank"][permission] != true
     {
         return Ok(None);
     }
-    Ok(Some((player, shop)))
+    Ok(Some((player, visit)))
+}
+
+#[derive(Clone, Copy)]
+enum BankActivity { Put, Withdraw }
+
+fn record_bank_step(
+    state: &mut PlayerState, current: &Value, bank: &Value, activity: BankActivity, amount: i64,
+) -> RuleResult {
+    let Some(index) = super::ending_details::current_step(current) else { return Ok(()); };
+    let index = index.to_string();
+    let path = ["rlv2", "run", "steps", index.as_str(), "shop"];
+    let mut step = crate::ext::ext_get(state, &path).unwrap_or_else(|| json!({}));
+    let field = match activity { BankActivity::Put => "bankPut", BankActivity::Withdraw => "bankWithdraw" };
+    let changed = step[field].i64_or_zero().checked_add(amount).or_internal("商店投资流水超出范围")?;
+    step[field] = json!(changed);
+    let posted = BankLedger::read(bank);
+    step["bankCurrent"] = json!(posted.balance);
+    step["bankRecord"] = json!(posted.high_water);
+    crate::ext::ext_set(state, &path, step).map(|_| ())
+}
+
+fn save_bank_visit(state:&mut PlayerState,mut player:Value,id:super::runtime::pending::EventId,shop:Value,theme:&str,bank:Value)->RuleResult {
+    let mut pending=super::runtime::pending::PendingQueue::from_player(&player);
+    super::shop::save_visit_shelf(&mut pending,&id,shop)?;
+    pending.install(&mut player);
+    state.save_part("player",player)?;
+    state.set_value(&["rlv2","outer",theme,"bank"],bank)?;
+    Ok(())
 }
 
 pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
@@ -283,25 +330,16 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
-    let (mut player, mut shop) = some_or!(bank_shop(&theme, &current, "canPut")?, return Ok(false));
+    let (mut player, visit) = some_or!(bank_shop(&theme, &current, "canPut")?, return Ok(false));
+    let mut shop=visit.shelf;
     let quote=ResourceQuote::single(SpendKind::Gold,1)?;
     if !quote.can_pay_parts(&player,&current) { return Ok(false); }
 
     let mut bank = load_bank(state, &theme);
     let bank_max = bank_capacity(&detail)?;
-    let deposited = bank.field_i64("current").unwrap_or(0);
-    if deposited >= bank_max {
-        return Ok(false);
-    }
-    let next_current = deposited + 1;
-    let total_put = bank.field_i64("totalPut").unwrap_or(0) + 1;
-    let record = bank.field_i64("record")
-        .unwrap_or(0)
-        .max(next_current);
-    bank["show"] = json!(true);
-    bank["current"] = json!(next_current);
-    bank["totalPut"] = json!(total_put);
-    bank["record"] = json!(record);
+    let mut account=BankLedger::read(&bank);
+    if account.credit(&mut bank,1,bank_max,BankCredit::Deposit)?!=1 {return Ok(false);}
+    let BankLedger{balance:next_current,high_water:record,total_put}=account;
     let mut rewards = match bank["reward"].take() {
         Value::Object(rewards) => rewards,
         _ => Default::default(),
@@ -364,8 +402,8 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     }
     let mut broken = false;
     if rules.deferred_open {
-        let event_index = player["pending"][0]["index"].str_or_empty();
-        let mut rng = SeededRng::new(seed(now, &theme, &format!("bank-put|{event_index}|{total_put}")));
+        let event=visit.id.as_str().strip_prefix("e_").and_then(|n|n.parse::<i64>().ok()).or_bad_request("商店事件编号缺失")?;
+        let mut rng=SeededRng::new(super::shop::visit_draw(state,&current,&theme,event,total_put,"bank-stop")?);
         broken = rng_chance(&mut rng, local_terms(pkg)?.rogue_1_stop_chance);
         if broken {
             crate::ext::ext_set_i64(state, ROGUE_1_BANK_BROKEN, 1)?;
@@ -377,11 +415,10 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         .or_else(|| detail.table("GameConst").and_then(|row| row.i64("BankDrawLimit")))
         .unwrap_or(0);
     let withdrawn = bank_view["withdraw"].i64_or_zero();
-    bank_view["canWithdraw"] = json!(can_withdraw && (rules.keyed_exchange || limit <= 0 || withdrawn < limit));
+    bank_view["canWithdraw"] = json!(can_withdraw && (rules.keyed_exchange || rules.limit_override.is_some() || limit <= 0 || withdrawn < limit));
     shop["canBattle"] = json!(can_battle);
-    replace_shop_content(&mut player["pending"][0], shop);
-    state.save_part("player", player)?;
-    state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
+    record_bank_step(state, &current, &bank, BankActivity::Put, 1)?;
+    save_bank_visit(state,player,visit.id,shop,&theme,bank)?;
     if let Some(after_deposit)=rules.saved_deposit { after_deposit(state,pkg,&detail,&theme,now)?; }
     run_counter_add(state, &["bankPut"], 1);
     Ok(true)
@@ -411,9 +448,10 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
-    let (mut player, mut shop) = some_or!(bank_shop(&theme, &current, "canWithdraw")?, return Ok(false));
+    let (mut player, visit) = some_or!(bank_shop(&theme, &current, "canWithdraw")?, return Ok(false));
+    let mut shop=visit.shelf;
     let mut bank = load_bank(state, &theme);
-    let current_bank = bank["current"].i64_or_zero();
+    let current_bank=BankLedger::read(&bank).balance;
     let requested = count.unwrap_or(1);
     if requested <= 0 || current_bank <= 0 {
         return Ok(false);
@@ -500,7 +538,7 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     let bank_view = &mut shop["bank"];
     bank_view["withdraw"] = json!(withdraw_after);
     bank_view["cost"] = json!(next_cost);
-    if !exchange && withdraw_limit > 0 && withdraw_after >= withdraw_limit {
+    if !exchange && rules.limit_override.is_none() && withdraw_limit > 0 && withdraw_after >= withdraw_limit {
         bank_view["canWithdraw"] = json!(false);
     }
     if !rules.deferred_open || crate::ext::ext_get_i64(state, ROGUE_1_BANK_BROKEN) != Some(1) {
@@ -509,9 +547,8 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     if rules.limit_override.is_some() {
         bank_view["withdrawLimit"] = json!(withdraw_limit);
     }
-    replace_shop_content(&mut player["pending"][0], shop);
-    state.save_part("player", player)?;
-    state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
+    record_bank_step(state, &current, &bank, BankActivity::Withdraw, taken)?;
+    save_bank_visit(state,player,visit.id,shop,&theme,bank)?;
     if exchange {
         state.save_part("inventory", &current["inventory"])?;
     }

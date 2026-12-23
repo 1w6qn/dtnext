@@ -148,6 +148,7 @@ pub fn refresh_sync(
             skipped: true,
         });
     }
+    crate::rlv2::sync_owned_troop(state, pkg)?;
     crate::rlv2::sync_rogue_6(state, pkg, now, &mut cache.rogue_6)?;
     crate::rlv2::sync_rogue_5(state, pkg, now)?;
     crate::rlv2::sync_rogue_4(state, pkg, now, &mut cache.rogue_4)?;

@@ -140,8 +140,8 @@ player_commands! {
                 Ok((outcome.changed, ShardReply::plain(response::rlv2_recruit_char_body(&chars, part.as_bytes(), pushes.as_deref()))))
             });
         CloseRecruitTicket { id: String } =>
-            commit_user_request_checked(OP_RLV2_CLOSE_RECRUIT_TICKET, rogue_action! {
-                |_| changed = close_recruit_ticket(&id)
+            commit_rogue_request(OP_RLV2_CLOSE_RECRUIT_TICKET, rogue_action! {
+                |package| changed = close_recruit_ticket(package, &id)
                 log(id, changed, "rlv2 closeRecruitTicket")
                 => rlv2_close_recruit_ticket_body
             });

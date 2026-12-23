@@ -298,7 +298,6 @@ fn initial_recruit_bonus_tickets(
 
 fn rogue_6_initial_tickets(
     state: &mut PlayerState,
-    current: &Value,
     detail: &Record<'_>,
     group: &str,
     monthly: bool,
@@ -323,7 +322,7 @@ fn rogue_6_initial_tickets(
         }
         return Ok(tickets);
     }
-    let run_seed = crate::rlv2::rogue_6_opening::run_seed(state, current);
+    let random = RunRandom::load(state)?;
     let mut tickets = Vec::with_capacity(if monthly { 2 } else { 3 });
     if !monthly {
         if recruit_ticket_info(detail, ROGUE_6_RANDOM_TICKET).is_none() {
@@ -341,11 +340,7 @@ fn rogue_6_initial_tickets(
             .filter(|id| recruit_ticket_info(detail, id).is_some())
             .collect();
         let chosen = pick_pool_n(
-            seed(
-                run_seed as i64,
-                "rogue_6",
-                &format!("initial-recruit|{group}|{kind}"),
-            ),
+            random.derive(RngDomain::Recruit,&["rogue_6","initial-ticket",group,kind]),
             &candidates,
             1,
             pool_config,
@@ -438,19 +433,20 @@ fn choose_initial_recruit_set_inner(
     }
     let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
+    let random = RunRandom::load(state)?;
+    let pick_seed = random.derive(RngDomain::Recruit,&[&theme,"initial-group",select]) as i64;
     let mut picked = if theme == "rogue_5" && is_monthly {
-        crate::rlv2::rogue_5_progress::monthly_tickets(&theme, select, now, pool_config.as_ref())
+        crate::rlv2::rogue_5_progress::monthly_tickets(&theme, select, pick_seed, pool_config.as_ref())
     } else if is_rogue_6 {
         rogue_6_initial_tickets(
             state,
-            &current,
             &detail,
             select,
             is_monthly,
             pool_config.as_ref(),
         )?
     } else if theme == "rogue_2" && is_monthly {
-        crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, now, pool_config.as_ref())
+        crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, pick_seed, pool_config.as_ref())
     } else {
         pick_recruit_tickets(
             pkg,
@@ -458,7 +454,7 @@ fn choose_initial_recruit_set_inner(
             &detail,
             select,
             &game_mode,
-            now,
+            pick_seed,
             pool_config.as_ref(),
         )
     };
@@ -473,8 +469,7 @@ fn choose_initial_recruit_set_inner(
                 let roles = ticket_professions(pkg, &info);
                 (!temporary_pool(pkg, &current, &roles, Some(rarity)).is_empty()).then_some(slot)
             }).collect();
-            let start = current["game"]["start"].as_i64().unwrap_or(now);
-            let mut rng = SeededRng::new(seed(start, &theme, "initial-group-guarantee"));
+            let mut rng = SeededRng::new(random.derive(RngDomain::Recruit,&[&theme,"initial-guarantee",select]));
             eligible.get(rng_below(&mut rng, eligible.len())).copied()
         } else { None }
     } else { None };
@@ -483,7 +478,7 @@ fn choose_initial_recruit_set_inner(
         &theme,
         &detail,
         &current,
-        now,
+        random.derive(RngDomain::Recruit,&[&theme,"initial-bonus",select]) as i64,
         select,
         pool_config.as_ref(),
     ));

@@ -297,10 +297,6 @@ pub(super) fn pending_slice(player: &Value) -> &[Value] {
     super::runtime::pending::PendingQueue::view(player)
 }
 
-pub(super) fn pending_events(player: &Value) -> Vec<Value> {
-    pending_slice(player).to_vec()
-}
-
 pub(super) fn pending_event(event_type: &str, index: i64, content: Value) -> Value {
     json!({
         "index": super::runtime::pending::EventId::sequence(index).as_str(),

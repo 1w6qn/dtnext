@@ -444,7 +444,7 @@ pub(in crate::rlv2) fn grant_effect(
             .is_some_and(|kind| matches!(kind.as_str(), "RECRUIT_TICKET" | "UPGRADE_TICKET"));
         if repeat_ticket {
             for _ in 0..count.min(20) {
-                gain_recruit_ticket(state, pkg, player, current, id, now)?;
+                crate::rlv2::recruit::gain_ticket_from(state,pkg,player,current,id,now,crate::rlv2::recruit::TicketSource::Buff)?;
             }
         } else {
             pushes.extend(RunRewards::new(pkg, THEME, detail, now).give(state, player, current, &id, count)?);

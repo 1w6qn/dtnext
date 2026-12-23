@@ -224,7 +224,8 @@ pub(in crate::rlv2) mod rules {
     use crate::ext::{ext_get, ext_set};
     use dtnext_rules_core::random::SeededRng;
     use crate::rlv2::buffs::{OperatorTarget, Phase, View, list_contains};
-    use crate::rlv2::{RelicBuff, rng_below, rng_chance, seed};
+    use crate::rlv2::{RelicBuff, rng_below, rng_chance};
+    use crate::rlv2::random::{RunRandom,RngDomain};
 
     const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 
@@ -305,10 +306,7 @@ pub(in crate::rlv2) mod rules {
 
         let mut roster = BTreeMap::<(i64, String), BTreeSet<String>>::new();
         if let Some(Value::Object(chars)) = state.get(&["troop", "chars"]) {
-            for char in chars
-                .values()
-                .filter(|char| char["evolvePhase"].as_i64() == Some(2))
-            {
+            for char in chars.values() {
                 let id = some_or!(char["charId"].as_str(), continue);
                 let operator = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id), continue);
                 let rarity = some_or!(operator.i64("Rarity"), continue);
@@ -323,8 +321,7 @@ pub(in crate::rlv2) mod rules {
             .into_iter()
             .map(|(class, ids)| (class, ids.into_iter().collect()))
             .collect();
-        let start = state.get_i64_or_zero(&["rlv2", "current", "game", "start"]);
-        let mut rng = SeededRng::new(seed(start, "rogue_2", &format!("tactical-upgrade|{band}")));
+        let mut rng = SeededRng::new(RunRandom::load(state)?.derive(RngDomain::Recruit,&["rogue_2","tactical-upgrade",band]));
         let mut upgraded = BTreeSet::new();
         // 每条 direct_upgrade 对适用职业分别抽样，重复条目不放回，单条的 count 共用一次判定。
         let operations = View::new("rogue_2").with_package(pkg).with_band(band).selected(Phase::Recruit);

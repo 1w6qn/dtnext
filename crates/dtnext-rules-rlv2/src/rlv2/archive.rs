@@ -335,7 +335,7 @@ pub(in crate::rlv2) mod ending_details {
         destination: String,
     }
 
-    fn current_step(current: &Value) -> Option<usize> {
+    pub(in crate::rlv2) fn current_step(current: &Value) -> Option<usize> {
         let cursor = &current["player"]["cursor"];
         let zone = cursor["zone"].as_i64().filter(|&n| n > 0)?;
         let place = cursor["position"].as_object()?;
