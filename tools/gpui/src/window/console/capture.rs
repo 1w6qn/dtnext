@@ -167,7 +167,6 @@ impl Capture {
                     );
                 },
             )
-            .hover(|r| r.bg(p.surface))
         });
         col()
             .child(columns(
