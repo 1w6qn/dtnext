@@ -444,17 +444,47 @@ impl<'a> RuntimeView<'a> {
         self.type_name_cache
             .get(slot)
             .ok_or("type_unreadable")?
-            .get_or_init(|| self.type_name_inner(metadata, index, 0, &mut 4096))
+            .get_or_init(|| self.type_name_inner(metadata, index, 0, &mut 4096, false))
             .as_deref()
             .map_err(|&reason| reason)
     }
 
+    /// Include declaring classes for nested data records with the same short name.
+    pub fn declaration_name(
+        &self,
+        md: &Metadata,
+        def: &crate::TypeDef,
+        depth: usize,
+    ) -> NameResult {
+        if depth > 32 {
+            return Err("declaring_type_depth");
+        }
+        if def.declaring_type_index < 0 {
+            return Ok(md.type_full_name(def));
+        }
+        let parent = self
+            .read_type(def.declaring_type_index as u32)
+            .ok()
+            .and_then(|ty| ty.type_definition_index())
+            .and_then(|idx| md.types().get(idx))
+            .ok_or("missing_declaring_type")?;
+        Ok(format!(
+            "{}.{}",
+            self.declaration_name(md, parent, depth + 1)?,
+            md.type_name(def)
+        ))
+    }
+
+    pub fn qualified_type_name(&self, metadata: &Metadata, index: i32) -> NameResult {
+        self.type_name_inner(metadata, index, 0, &mut 4096, true)
+    }
     fn type_name_inner(
         &self,
         md: &Metadata,
         index: i32,
         depth: usize,
         budget: &mut usize,
+        qualified: bool,
     ) -> NameResult {
         *budget = budget.checked_sub(1).ok_or("type_complexity")?;
         if depth > 16 {
@@ -470,6 +500,7 @@ impl<'a> RuntimeView<'a> {
                     .ok_or("nested_type_missing")?,
                 depth + 1,
                 budget,
+                qualified,
             )
         };
         let pointer = |rva: u32, offset: u32| {
@@ -484,6 +515,9 @@ impl<'a> RuntimeView<'a> {
                     .type_definition_index()
                     .and_then(|idx| md.types().get(idx))
                     .ok_or("definition_missing")?;
+                if qualified {
+                    return self.declaration_name(md, def, depth);
+                }
                 let name = md.string(def.name_index).map_err(|_| "invalid_name")?;
                 let namespace = md
                     .string(def.namespace_index)

@@ -1,8 +1,10 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
 mod candidate;
+mod native_schema;
+pub(crate) use native_schema::reindex;
 include!("update/local_installation.rs");
-mod trust;
 mod transfer;
+mod trust;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};

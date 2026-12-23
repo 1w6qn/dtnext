@@ -166,6 +166,15 @@ enum Cmd {
         #[arg(long)]
         game_dir: PathBuf,
     },
+    /// Rebuild rule type declarations in a verified, already decoded release. Never changes the original or current.
+    ReindexRelease {
+        #[arg(long)]
+        root: PathBuf,
+        #[arg(long)]
+        release: String,
+        #[arg(long)]
+        game_dir: PathBuf,
+    },
     /// Verify a local release and print its identity and package path as JSON.
     InspectRelease {
         #[arg(long)]
@@ -277,6 +286,11 @@ fn main_inner() -> Result<()> {
         Cmd::CustomContent { command } => custom_content::run(command),
         Cmd::Update { config, watch } => update::run(&config, watch),
         Cmd::Official { command } => official::run(command),
+        Cmd::ReindexRelease {
+            root,
+            release,
+            game_dir,
+        } => update::reindex(&root, &release, &game_dir),
         Cmd::CheckConfig { config } => update::check_config(&config),
         Cmd::InspectInstalled { game_dir } => update::inspect_installed(&game_dir),
         Cmd::InspectRelease { root, release } => update::inspect_release(&root, release.as_deref()),

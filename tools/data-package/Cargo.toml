@@ -9,6 +9,9 @@ name = "data-package"
 path = "src/main.rs"
 
 [dependencies]
+il2cpp-metadata = { path = "../il2cpp/metadata" }
+dtnext-rules = { path = "../../crates/dtnext-rules" }
+regex = "1"
 dtnext-log = { workspace = true, features = ["runtime"] }
 aes = { workspace = true }
 anyhow = { workspace = true }
