@@ -30,7 +30,9 @@ impl ShardWorker {
             return Err(SaveError::Unavailable);
         }
         if let Some(edit) = edit.as_ref().filter(|edit| edit.edits_round()) {
-            self.edit_paused_stronghold_round(uid, now, phase_now, edit, request_id)?;
+            if let Some(preview) = self.edit_paused_stronghold_round(uid, now, phase_now, edit, request_id)? {
+                return Ok(preview);
+            }
             let mut view = self.control_stronghold_save(uid, now, phase_now, None, request_id)?;
             view["saved"] = json!(true);
             return Ok(view);
@@ -88,6 +90,7 @@ impl ShardWorker {
                                 "activity": activity, "version": version, "round": values.round,
                                 "revision": values.revision, "coin": values.coin, "hp": values.hp,
                                 "maxHp": values.max_hp, "lineup": values.lineup,
+                                "editor": values.editor,
                             });
                         }
                     }

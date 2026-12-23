@@ -585,7 +585,7 @@ impl EffectState {
         Ok(())
     }
 
-    pub(super) fn retain_character_targets(&mut self, economy: &Economy) {
+    pub(in crate::multiplayer::autochess) fn retain_character_targets(&mut self, economy: &Economy) {
         let present = |id: &i32| economy.characters.contains_key(id);
         self.skill_bond_max_add.retain(|id, _| present(id));
         self.extra_preparation_end = self.extra_preparation_end.filter(|(id, _)| present(id));

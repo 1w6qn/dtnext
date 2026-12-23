@@ -157,11 +157,13 @@ pub mod stronghold {
         pub value: i64,
         #[serde(default)]
         pub round_revision: Option<String>,
+        pub action: Option<serde_json::Value>,
+        pub candidate: Option<String>,
     }
 
     impl SaveEdit {
         pub fn edits_round(&self) -> bool {
-            matches!(self.field.as_str(), "roundCoin" | "roundHp" | "roundSwap")
+            matches!(self.field.as_str(), "roundCoin" | "roundHp" | "roundSwap" | "roundAction")
         }
     }
 
@@ -171,6 +173,7 @@ pub mod stronghold {
         Stale,
         Busy,
         Invalid,
+        Rejected(String),
         Unavailable,
     }
 

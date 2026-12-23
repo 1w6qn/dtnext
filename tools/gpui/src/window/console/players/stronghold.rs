@@ -1,4 +1,5 @@
 use super::*;
+mod round;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Draft {
@@ -8,6 +9,7 @@ enum Draft {
 }
 
 pub(super) struct Stronghold {
+    round: round::RoundEditor,
     season: usize,
     draft: Draft,
     value: Entity<InputState>,
@@ -16,6 +18,7 @@ pub(super) struct Stronghold {
 impl Stronghold {
     pub(super) fn new(data: &Value, w: &mut Window, cx: &mut Context<Console>) -> Self {
         Self {
+            round: round::RoundEditor::new(w, cx),
             season: list(&data["seasons"])
                 .iter()
                 .position(|s| s["current"] == true)
@@ -133,6 +136,23 @@ impl Console {
             Some("未开启存档持久化，无法修改")
         } else if data["roomUnavailable"] == true {
             Some("协作房间状态不可用，暂时无法修改")
+        } else if data["roomActive"] == true {
+            Some("协作房间进行中，暂时无法修改。")
+        } else if !paused && season["solo"].is_object() {
+            let solo = &season["solo"];
+            Some(if solo["matching"] == false {
+                "本局内容版本与服务端不一致，无法修改。"
+            } else if solo["resumePhase"] == "battle" || solo["phase"] == "battle" {
+                "请先完成战斗，进入普通整备阶段后暂离并刷新。"
+            } else if solo["resumePhase"] == "specialPreparation"
+                || solo["phase"] == "specialPreparation"
+            {
+                "请先完成机变选择，进入普通整备阶段后暂离并刷新。"
+            } else if solo["phase"] == "paused" {
+                "本次暂停不支持编辑。请确认使用本机新版服务端及当前规程单人模拟存档。"
+            } else {
+                "在单人模拟的普通整备阶段暂离，然后刷新即可编辑本局。"
+            })
         } else if data["busy"] != false && !paused {
             Some("请结束模拟、结算或协作房间后再修改")
         } else {
@@ -233,20 +253,28 @@ impl Console {
             }
         };
         if paused {
-            body = body
-                .child(bold(
-                    format!("单人模拟 · 第 {} 回合已暂停", round["round"]),
-                    15.,
-                    p.accent,
-                ))
-                .child(number(
-                    "roundCoin",
-                    "回合金币",
-                    &round["coin"],
-                    0,
-                    255,
-                    writable,
-                ));
+            body = body.child(bold(
+                format!(
+                    "单人模拟 · 第 {} 回合已暂停　金币 {}　生命 {}/{}",
+                    round["round"], round["coin"], round["hp"], round["maxHp"]
+                ),
+                15.,
+                p.accent,
+            ));
+            if writable && round["editor"].is_object() {
+                body = body.child(view.round.tabs(p, cx));
+                if let Some(content) = view.round.render(&round["editor"], p, cx) {
+                    return body.child(content);
+                }
+            }
+            body = body.child(number(
+                "roundCoin",
+                "回合金币",
+                &round["coin"],
+                0,
+                255,
+                writable,
+            ));
             if let Some(max) = round["maxHp"].as_i64() {
                 body = body.child(number(
                     "roundHp",
@@ -267,6 +295,10 @@ impl Console {
                 format!("单人模拟 · 第 {round} 回合　金币 {coin}　生命 {hp}"),
                 14.,
                 p.accent,
+            ));
+        } else if season_edit {
+            body = body.child(div().text_size(px(13.)).text_color(p.muted).child(
+                "暂无单人模拟。在普通整备阶段暂离并刷新，即可编辑本局干员、装备、商店和盟约。",
             ));
         }
         body = body.child(bold("赛季记录", 15., p.accent));
@@ -366,31 +398,47 @@ impl Console {
             "卫戍协议修改预览",
             preview,
             "确认保存",
-            move |app, w, c| {
-                app.run(
-                    "正在保存卫戍协议存档",
-                    move |session| {
-                        let receipt = session.post(&route, &payload)?;
-                        ensure!(
-                            receipt["uid"] == uid && receipt["saved"] == true,
-                            "保存结果未确认，请刷新核对"
-                        );
-                        Ok(Players::load(session, &uid, Tab::Stronghold))
-                    },
-                    |a, result, w, c| match result {
-                        Ok(selected) => {
-                            a.players.select(selected, w, c);
-                            a.notice("卫戍协议存档已保存，返回玩法首页可重新读取", false, c);
-                        }
-                        Err(err) => {
-                            a.players.stronghold = None;
-                            a.notice(format!("存档已保存，重新读取失败 · {err:#}"), true, c);
-                        }
-                    },
-                    w,
-                    c,
+            move |app, w, c| app.save_stronghold(uid, route, payload, w, c),
+        );
+    }
+
+    fn save_stronghold(
+        &mut self,
+        uid: String,
+        route: String,
+        payload: Value,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if uid != self.players.uid()
+            || (payload.get("roundRevision").is_some()
+                && payload["roundRevision"] != self.players.data["roundEditor"]["revision"])
+        {
+            return self.notice("所选存档已变化，请重新预览", true, cx);
+        }
+        self.run(
+            "正在保存卫戍协议存档",
+            move |session| {
+                let receipt = session.post(&route, &payload)?;
+                ensure!(
+                    receipt["uid"] == uid && receipt["saved"] == true,
+                    "保存结果未确认，请刷新核对"
                 );
+                Ok(receipt)
             },
+            |a, receipt, w, c| {
+                let mut next = Stronghold::new(&receipt, w, c);
+                if let Some(old) = a.players.stronghold.take()
+                    && receipt["roundEditor"]["editor"].is_object()
+                {
+                    next.round = old.round;
+                }
+                a.players.data = receipt;
+                a.players.stronghold = Some(next);
+                a.notice("卫戍协议存档已保存，返回玩法首页可重新读取", false, c);
+            },
+            w,
+            cx,
         );
     }
 }

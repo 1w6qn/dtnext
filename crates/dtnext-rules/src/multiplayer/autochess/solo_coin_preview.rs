@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "round_actions.rs"]
+mod round_actions;
+pub use round_actions::round_action;
+
 // 只采信本地房间状态，含待提交操作。状态未知时不得授权。
 pub struct LocalSoloOwner<'a> {
     pub owner: &'a str,
@@ -18,7 +22,7 @@ pub struct CoinEditPin {
     pub run_digest: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoinEditError {
     Unauthorized,
     Missing,
@@ -26,6 +30,7 @@ pub enum CoinEditError {
     WrongContent,
     Stale,
     InvalidCoin,
+    Rejected(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -215,6 +220,7 @@ pub struct PausedRoundValues {
     pub hp: i64,
     pub max_hp: i64,
     pub lineup: Vec<Value>,
+    pub editor: Value,
 }
 
 fn editable_round(
@@ -236,6 +242,7 @@ fn editable_round(
         round: run.round, revision: digest(&raw)?, coin, hp: run.hp,
         max_hp: base_hp.max(run.hp),
         lineup: run.economy.local_lineup(season, package),
+        editor: Value::Null,
     };
     Ok((run, values))
 }
@@ -244,7 +251,10 @@ pub fn paused_round_values(
     state: &mut PlayerState, package: &Package, data: &AutoChessData,
     uid: &str, activity: &str, now: i64,
 ) -> Result<PausedRoundValues, CoinEditError> {
-    editable_round(state, package, data, uid, activity, now).map(|(_, values)| values)
+    let (mut run, mut values) = editable_round(state, package, data, uid, activity, now)?;
+    let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
+    values.editor = round_actions::view(&mut run, package, data, season);
+    Ok(values)
 }
 
 pub fn edit_paused_round(

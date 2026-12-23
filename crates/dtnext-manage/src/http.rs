@@ -452,6 +452,7 @@ async fn route<B: Backend>(
                 ).await.map_err(ApiError::delivery)?.map_err(|error| match error {
                     SaveError::Missing => ApiError::not_found("未找到玩家存档"),
                     SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
+                    SaveError::Rejected(reason) => ApiError::invalid_param(reason),
                     SaveError::Busy => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_BUSY",
                         "请结束现有模拟、结算或协作房间后再修改"),
                     SaveError::Stale => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_STALE",

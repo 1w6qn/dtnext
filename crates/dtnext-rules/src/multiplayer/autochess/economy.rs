@@ -10,6 +10,10 @@ use super::{
     equipment_stock::EquipmentStock,
 };
 
+mod editor_units;
+mod editor_equips;
+mod editor_shop;
+
 const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
 const EQUIPMENT_RESERVE_FULL: &str = "卫戍协议装备整备区已满";
 const CHAR: u8 = 0;
@@ -1162,7 +1166,7 @@ impl Economy {
         Ok(())
     }
 
-    fn refresh_bonds(&mut self, data: &AutoChessData, season: &Value, mode: &Value) -> RuleResult {
+    pub(super) fn refresh_bonds(&mut self, data: &AutoChessData, season: &Value, mode: &Value) -> RuleResult {
         let catalogue = object(&season["bondInfoDict"])?;
         let memberships: BTreeMap<_, _> = self.characters.values()
             .map(|unit| (unit.inst_id, self.character_bond_ids(season, unit)))
@@ -1573,6 +1577,14 @@ impl Economy {
         }
     }
 
+    fn equipment_reserve_full(&self, season: &Value) -> RuleResult<bool> {
+        Ok(if season.get("baseRewardDataList").is_some() {
+            self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
+        } else {
+            self.equipment.len() - self.equipped_count() >= limit(season, "maxDeckEquipmentChessCnt")?
+        })
+    }
+
     fn try_acquire_equipment(&mut self, season: &Value, chess_id: &str) -> RuleResult<bool> {
         // 已上架的商品可在其他席位用尽共享库存后买入。
         let rows = &season["trapChessDataDict"];
@@ -1595,12 +1607,7 @@ impl Economy {
             }
         }
         // 进阶成品也要入仓，只有未佩戴的材料会腾出格位。
-        let full = if season.get("baseRewardDataList").is_some() {
-            self.reserve_count(season) >= limit(season, "maxDeckChessCnt")?
-        } else {
-            self.equipment.len() - self.equipped_count() >= limit(season, "maxDeckEquipmentChessCnt")?
-        };
-        if full {
+        if self.equipment_reserve_full(season)? {
             return Ok(false);
         }
         let inst_id = self.allocate_id()?;
