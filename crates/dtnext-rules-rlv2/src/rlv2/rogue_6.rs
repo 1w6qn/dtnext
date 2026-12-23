@@ -228,7 +228,7 @@ pub(in crate::rlv2) mod battle_finish {
             p.pushes.extend(triggers::battle_layers(p.state, p.pkg, &mut current, p.player, b.stage,
                 b.reward_seed(), r.victory, perfect, b.hunt,
                 b.outcome.rogue_6().map_or(0, |f| f.artifact_kills), b.now)?);
-            if current["inventory"] != before { p.state.save_part("inventory", current["inventory"].take())?; }
+            if current["inventory"] != before { p.state.save_part(crate::rlv2::common::RunSection::Inventory, current["inventory"].take())?; }
         }
         Ok(())
     }

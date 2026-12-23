@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
@@ -413,7 +414,7 @@ pub(in crate::rlv2) fn sell(
                 .filter(|id| families.insert(base_id(id).to_owned()))
                 .collect::<Vec<_>>();
             if pool.len() >= 2 {
-                let selected = pick_n(seed(now, THEME, &format!("premium-sale|{inst_id}")), &pool, 2);
+                let selected = pick_n(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Reward, &["rogue_6/premium-sale", inst_id])?, &pool, 2);
                 remove(current, &passive)?;
                 pushes.push(broke("rogue_6_scrap_P_08"));
                 for id in selected {
@@ -534,10 +535,10 @@ pub fn scrap_discard(
     }
     save(state, &current)?;
     if player != current["player"] {
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
     }
     if current["inventory"].is_object() {
-        state.save_part("inventory", &current["inventory"])?;
+        state.save_part(RunSection::Inventory, &current["inventory"])?;
     }
     Ok(pushes)
 }
@@ -593,11 +594,7 @@ pub fn scrap_identify(
     let mut player = current["player"].clone();
     let unlocked = crate::rlv2::development::run_nodes(state, THEME);
     let gold = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::LegacyGold, None);
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("scrap-identify|{:?}", &seeds[..count as usize]),
-    ));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["rogue_6/scrap-identify", &seeds[..count as usize].iter().map(|(_,s)|s.as_str()).collect::<Vec<_>>().join(":")])?);
     for (_, inst_id) in seeds.into_iter().take(count as usize) {
         remove(&mut current, &inst_id)?;
         let (id, is_legacy) = &pool[rng_below(&mut rng, pool.len())];
@@ -628,7 +625,7 @@ pub fn scrap_identify(
         super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
     }
     if player != current["player"] {
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
     }
     Ok(result)
 }
@@ -858,17 +855,7 @@ pub(in crate::rlv2) fn movement_effects(
             Some((positive_valuation(cost)?, positive_valuation(gain)?))
         });
     let mut pushes = Vec::new();
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!(
-            "scrap-move|{distance}|{node_kind}|{}",
-            player
-                .get("trace")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len)
-        ),
-    ));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["rogue_6/scrap-move", &node_kind.to_string(), &distance.to_string()])?);
     let battling = node_kind & BATTLE_MASK != 0;
     if let Some(items) = scrap_mut(current)?
         .get_mut("inventory")
@@ -1176,10 +1163,10 @@ pub fn scrap_sacrifice_choice(
         });
         player["pending"] = Value::Array(pending);
         if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
-            state.save_part("module", current["module"].take())?;
-            state.save_part("map", current["map"].take())?;
+            state.save_part(RunSection::Module, current["module"].take())?;
+            state.save_part(RunSection::Map, current["map"].take())?;
         }
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
         return Ok(pushes);
     }
     let inst = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的零件")?;
@@ -1207,7 +1194,7 @@ pub fn scrap_sacrifice_choice(
             _ => detail.dict_record("Items", id).and_then(|v| v.i64("Rarity")) == Some(rarity),
         })
         .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("sacrifice-scrap|{inst}")));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Reward, &["rogue_6/scrap-sacrifice", &inst])?);
     let reward = pool.get(rng_below(&mut rng, pool.len())).or_bad_request("本稀有度没有可交换的零件")?;
     let (_, active) = remove(&mut current, inst)?;
     let mut pushes = gain(state, pkg, &mut current, reward, now)?;
@@ -1229,10 +1216,10 @@ pub fn scrap_sacrifice_choice(
         });
         player["pending"] = Value::Array(pending);
         if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
-            state.save_part("module", current["module"].take())?;
-            state.save_part("map", current["map"].take())?;
+            state.save_part(RunSection::Module, current["module"].take())?;
+            state.save_part(RunSection::Map, current["map"].take())?;
         }
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
     }
     run_counter_add(state, &["scrapExchanges"], 1);
     Ok(pushes)

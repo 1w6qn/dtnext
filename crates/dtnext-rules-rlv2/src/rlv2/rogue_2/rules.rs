@@ -53,7 +53,7 @@ pub(in crate::rlv2) mod difficulty {
             }
         }
         if mutation {
-            state.save_part("troop", &current["troop"])?;
+            state.save_part(crate::rlv2::common::RunSection::Troop, &current["troop"])?;
             crate::rlv2::rogue_2_progress::note_symbols(state, current)?;
         }
         let mut pushes=Vec::new();
@@ -67,7 +67,7 @@ pub(in crate::rlv2) mod difficulty {
                     let salt=if i==0 {relic.clone()} else {format!("{relic}|{i}")};
                     crate::rlv2::dice::grant_immediate_mutation(state,pkg,detail,current,now,&salt)?;
                 }
-                state.save_part("troop",&current["troop"])?;
+                state.save_part(crate::rlv2::common::RunSection::Troop,&current["troop"])?;
                 crate::rlv2::rogue_2_progress::note_symbols(state,current)?;
             }
             pushes.push(push::random_relic(&relic));

@@ -1,7 +1,9 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote, SpendKind, TradePlan};
-use super::runtime::{pending::PendingQueue, RunTxn};
+use super::runtime::{pending::PendingQueue};
 use super::*;
 use super::runtime::profile::{choice as selection, Topic};
 
@@ -11,7 +13,7 @@ pub fn dice_choice(
     now: i64,
     choice: &str,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |candidate| apply_dice_choice(candidate, pkg, now, choice))
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| apply_dice_choice(candidate, pkg, now, choice))
 }
 
 fn merchant_refresh_target(
@@ -62,7 +64,7 @@ fn apply_dice_choice(
     common::ensure_active(&player)?;
     let mut pending = PendingQueue::from_player(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
-    let mut event = pending.find_kind("DICE").filter(|(position, _)| *position == 0)
+    let mut event = pending.find_kind(EventKind::Dice).filter(|(position, _)| *position == 0)
         .map(|(_, event)| event.clone()).or_bad_request("当前没有待处理的骰子事件")?;
     let event_index = event.field_str("index")
         .unwrap_or_default()
@@ -114,7 +116,7 @@ fn apply_dice_choice(
             hooks.after_grants(state, &mut player, &current, mission_before)?;
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
             let mut pending = PendingQueue::from_player(&player);
-            let _ = pending.consume_kind(&event_index, "DICE");
+            let _ = pending.consume_kind(&event_index, EventKind::Dice);
             hooks.continue_leave(state, &detail, pending.events_mut(), &event_index, &old_result)?;
             if let Some((refresh_target, shop_event_index, generation)) = refresh_target {
                 // A paid roll from an old save can be dismissed even when the
@@ -156,13 +158,13 @@ fn apply_dice_choice(
             pending.project_ready(&mut player);
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-            state.save_part("player", player)?;
+            state.save_part(RunSection::Player, player)?;
             if troop_changed || troop_before.as_ref().is_some_and(|before| current["troop"] != *before) {
-                state.save_present(&current, &["troop"])?;
+                state.save_present(&current, &[RunSection::Troop])?;
             }
-            state.save_changed(&current, "inventory", &inventory_before)?;
-            state.save_changed(&current, "module", &module_before)?;
-            state.save_changed(&current, "buff", &buff_before)?;
+            state.save_changed(&current, RunSection::Inventory, &inventory_before)?;
+            state.save_changed(&current, RunSection::Module, &module_before)?;
+            state.save_changed(&current, RunSection::Buff, &buff_before)?;
             super::endbook::note_current_scene(state, pkg, now)?;
             Ok(pushes)
         }
@@ -222,8 +224,8 @@ fn apply_dice_choice(
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
-            state.save_part("player", player)?;
-            state.save_part("module", module)?;
+            state.save_part(RunSection::Player, player)?;
+            state.save_part(RunSection::Module, module)?;
             Ok(Vec::new())
         }
         other => Err(RuleError::bad_request(format!(
@@ -407,12 +409,11 @@ pub(super) fn grant_immediate_mutation(
     pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
-    now: i64,
+    _now: i64,
     source: &str,
 ) -> RuleResult {
-    let theme = Topic::Rogue2.id();
-    let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
-    let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &super::difficulty_effects::mutations(pkg,current,detail), 1);
+    let chars = pick_n(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["immediate-mutation/member", source])?, &mutation_candidates(current), 1);
+    let ids = pick_n(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["immediate-mutation/kind", source])?, &super::difficulty_effects::mutations(pkg,current,detail), 1);
     if let Some(id) = ids.first() {
         apply_dice_mutation(state, current, &json!({"id": id, "chars": chars}))?;
     }
@@ -420,7 +421,7 @@ pub(super) fn grant_immediate_mutation(
 }
 
 pub(super) fn grant_immediate_virtues(
-    detail: &Record<'_>, current: &mut Value, now: i64, source: &str, count: usize,
+    detail: &Record<'_>, current: &mut Value, draw: i64, source: &str, count: usize,
 ) {
     let theme = Topic::Rogue2.id();
     let mut pool = virtue_pool(detail, theme, current);
@@ -430,7 +431,7 @@ pub(super) fn grant_immediate_virtues(
     }
     if let Some(owned) = squad.as_array_mut() {
         pool.retain(|id| !owned.iter().any(|entry| entry.as_str() == Some(id.as_str())));
-        owned.extend(pick_n(seed(now, theme, source), &pool, count).into_iter().map(Value::String));
+        owned.extend(pick_n(seed(draw, theme, source), &pool, count).into_iter().map(Value::String));
     }
 }
 fn dice_event_rule<'p>(dice: &Record<'p>, id: &str) -> Option<Record<'p>> {

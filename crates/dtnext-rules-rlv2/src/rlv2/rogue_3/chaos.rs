@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::runes::Runes;
 use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
@@ -807,7 +808,7 @@ pub(in crate::rlv2) fn defeat_layers(
         }
         Some(buff.num("scale").unwrap_or(1.0) as i64)
     }) {
-        state.save_part("inventory", &current["inventory"])?;
+        state.save_part(RunSection::Inventory, &current["inventory"])?;
     }
     Ok(())
 }
@@ -858,7 +859,7 @@ pub(in crate::rlv2) fn victory_effects(
         if super::super::battle::layers::advance(pkg, current, THEME, "layer_after_battle_node", |_, buff| {
             (buff.label_value("node") == Some(node)).then_some(1)
         }) {
-            state.save_part("inventory", &current["inventory"])?;
+            state.save_part(RunSection::Inventory, &current["inventory"])?;
         }
     }
     Ok(player["property"]["hp"]["current"].as_i64().unwrap_or(before) - before)

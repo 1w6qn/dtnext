@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 #[path = "exploration/transitions.rs"]
 pub(in crate::rlv2) mod policy;
@@ -7,7 +9,7 @@ pub(super) use zone_flow::{FloorEntry, ZoneFlow, advance_zone_flow};
 
 pub(super) use landing::{LandingIntent, LandingPlan, plan_landing, plan_grid_landing};
 use dtnext_rules_core::prelude::*;
-use super::runtime::{Decision, RunTxn, pending::PendingQueue};
+use super::runtime::{Decision,pending::PendingQueue};
 use super::*;
 
 /// A node visit is identified by the actual traversal, not by a wire event number or click time.
@@ -55,7 +57,7 @@ pub(super) fn enter_first_main_floor(
         player["cursor"] = cursor.clone();
         player["pending"] = json!([]);
         player["state"] = json!("WAIT_MOVE");
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
         return Ok(Vec::new());
     }
     let mut map = current.get("map").cloned().unwrap_or_else(|| json!({}));
@@ -94,10 +96,10 @@ pub(super) fn enter_first_main_floor(
     }
     pending.install(floor.player);
     (rules.first.before_player)(&mut floor)?;
-    floor.state.save_part("player", &*floor.player)?;
+    floor.state.save_part(RunSection::Player, &*floor.player)?;
     (rules.first.after_player)(&mut floor)?;
-    floor.state.save_part("map", &*floor.map)?;
-    floor.state.save_part("module", &*floor.module)?;
+    floor.state.save_part(RunSection::Map, &*floor.map)?;
+    floor.state.save_part(RunSection::Module, &*floor.module)?;
     set_event_seq(floor.state, next_seq)?;
     (rules.first.after_install)(&mut floor)?;
     if !floor.retained {
@@ -109,15 +111,11 @@ pub(super) fn enter_first_main_floor(
 
 /// 官服的预测确认响应包含未变化的 record 和 map，只需修改 player。
 pub fn confirm_predict(state: &mut PlayerState) -> RuleResult {
-    let mut player = common::require_player(state)?;
-    common::ensure_active(&player)?;
-    let mut pending = PendingQueue::from_player(&player);
+    let mut pending = PendingQueue::stored(state)?;
     let first = pending.front().filter(|event| event["type"] == "PREDICT").or_bad_request("当前没有待确认的预测")?;
     let id = super::runtime::pending::EventId::read(first)?;
-    pending.consume_kind(id.as_str(), "PREDICT");
-    pending.project_ready(&mut player);
-    state.save_part("player", player)?;
-    Ok(())
+    pending.consume_kind(id.as_str(), EventKind::Predict);
+    pending.commit_ready(state)
 }
 
 /// 官服确认结局变化时保留 pending、cursor 和 trace。
@@ -136,7 +134,7 @@ pub fn read_ending_change(state: &mut PlayerState) -> RuleResult<bool> {
         };
         player["state"] = json!(ready);
     }
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(true)
 }
 
@@ -165,7 +163,7 @@ pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: 
         theme.as_deref().and_then(map::topology) == Some(map::MapTopology::WalkableGrid),
         "黑流树海必须使用网格移动",
     )?;
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         move_to_event(candidate, pkg, now, to)?;
         if let Some(rules) = theme.as_deref().and_then(policy::for_theme) {
             (rules.movement.after_column_move)(candidate, pkg)?;
@@ -258,24 +256,24 @@ fn open_landing(
 
     let mut player = common::player_from_current(visit.current)?;
     (rules.before_save_player)(&mut visit, &mut player)?;
-    visit.state.save_part("player", player)?;
+    visit.state.save_part(RunSection::Player, player)?;
     let map = visit.current.get("map").or_bad_request("当前没有地图")?;
-    visit.state.save_part("map", map)?;
+    visit.state.save_part(RunSection::Map, map)?;
     if let Some(spend) = &visit.key_spend {
         let key = match spend {
-            RouteKeySpend::Vision => "module",
-            RouteKeySpend::Consumable => "inventory",
+            RouteKeySpend::Vision => RunSection::Module,
+            RouteKeySpend::Consumable => RunSection::Inventory,
         };
         visit.state.save_present(visit.current, &[key])?;
     }
-    visit.state.save_changed(visit.current, "module", &module_before_move)?;
+    visit.state.save_changed(visit.current, RunSection::Module, &module_before_move)?;
     (rules.after_save)(&mut visit)?;
     if let Some((buff, inventory)) = changed_inventory {
         if visit.current["buff"] != buff {
-            visit.state.save_part("buff", &visit.current["buff"])?;
+            visit.state.save_part(RunSection::Buff, &visit.current["buff"])?;
         }
         if visit.current["inventory"] != inventory {
-            visit.state.save_part("inventory", &visit.current["inventory"])?;
+            visit.state.save_part(RunSection::Inventory, &visit.current["inventory"])?;
         }
     }
     super::endbook::note_current_scene(visit.state, pkg, now)

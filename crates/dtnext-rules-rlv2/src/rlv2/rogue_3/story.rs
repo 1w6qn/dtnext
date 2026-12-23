@@ -631,7 +631,7 @@ pub(in crate::rlv2) fn expedition_choice(
     } else {
         "PENDING"
     });
-    state.save_part("player", player)?;
+    state.save_part(crate::rlv2::common::RunSection::Player, player)?;
     Ok(())
 }
 
@@ -841,7 +841,7 @@ pub(in crate::rlv2) mod exchange {
         }
         player["pending"][0] = scene;
         crate::ext::ext_remove(state, EXCHANGE)?;
-        state.save_part("player", player)?;
+        state.save_part(crate::rlv2::common::RunSection::Player, player)?;
         Ok(Vec::new())
     }
 

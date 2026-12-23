@@ -1,4 +1,5 @@
 //! 投影理想域战斗效果；禁出战名单以本场编队与战报的交集结算。
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::runes::Runes;
 use super::super::*;
@@ -261,7 +262,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
             .pointer_mut("/pending/0/content/battle/unKeepBuff")
             .and_then(Value::as_array_mut).or_internal("理想域战斗效果投影缺失")?;
         buffs.append(&mut runes);
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
     }
     if main.is_some() && weather.fertile_at(node) {
         snapshot["fertileHope"] = json!(true);
@@ -301,7 +302,7 @@ pub(in crate::rlv2) fn lock_deployed(
     let squad = some_or!(snapshot["duelSquad"].as_array(), return Ok(()));
     let marker = disable_marker(pkg).or_internal("缺少乌托邦禁出战标识")?;
     for inst in squad.iter().filter_map(Value::as_str) {
-        let ch = some_or!(state.get(&["rlv2", "current", "troop", "chars", inst]), continue);
+        let ch = some_or!(crate::rlv2::common::MemberId(inst).read(state), continue).to_value();
         if !ch["charId"]
             .as_str()
             .is_some_and(|id| deployed.contains(id))

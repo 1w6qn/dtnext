@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 mod holdings {
     use crate::rlv2::content::RogueTables;
     use dtnext_rules_core::prelude::*;
@@ -168,23 +170,23 @@ pub(super) fn number_steps(events: &mut [Value], step_first: bool) {
 pub(super) struct OpeningEvents(Vec<Value>);
 
 impl OpeningEvents {
-    pub(super) fn push(&mut self, kind: &str, field: &str, body: Value) {
+    pub(super) fn push(&mut self, kind: EventKind, field: &str, body: Value) {
         self.0.push(super::pending_event(kind, self.0.len() as i64, json!({(field):body})));
     }
 
     pub(super) fn mode_relics(&mut self, ids: &[impl serde::Serialize]) {
         if !ids.is_empty() {
-            self.push("GAME_INIT_MODE_RELIC", "initModeRelic", json!({"items":ids}));
+            self.push(EventKind::GameInitModeRelic, "initModeRelic", json!({"items":ids}));
         }
     }
 
     pub(super) fn bands(&mut self, items: Value) {
-        self.push("GAME_INIT_RELIC", "initRelic", json!({"items":items}));
+        self.push(EventKind::GameInitRelic, "initRelic", json!({"items":items}));
     }
 
     pub(super) fn gifts(&mut self, items: Vec<Value>) {
         if !items.is_empty() {
-            self.push("GAME_INIT_GIFT", "initGift", json!({"items":items}));
+            self.push(EventKind::GameInitGift, "initGift", json!({"items":items}));
         }
     }
 
@@ -192,15 +194,15 @@ impl OpeningEvents {
         let mut scene = json!({"id":startbuff_scene(theme),"choices":choices});
         if extra > 0 {
             scene["chance"] = json!(1 + extra);
-            self.push("GAME_INIT_SUPPORT_MULTI", "initSupportMulti", json!({"scene":scene}));
+            self.push(EventKind::GameInitSupportMulti, "initSupportMulti", json!({"scene":scene}));
         } else {
-            self.push("GAME_INIT_SUPPORT", "initSupport", json!({"scene":scene}));
+            self.push(EventKind::GameInitSupport, "initSupport", json!({"scene":scene}));
         }
     }
 
     pub(super) fn recruit(&mut self, groups: Vec<String>, team: Option<&str>) {
-        self.push("GAME_INIT_RECRUIT_SET", "initRecruitSet", json!({"option":groups}));
-        self.push("GAME_INIT_RECRUIT", "initRecruit", json!({"tickets":[],"showChar":[],"team":team}));
+        self.push(EventKind::GameInitRecruitSet, "initRecruitSet", json!({"option":groups}));
+        self.push(EventKind::GameInitRecruit, "initRecruit", json!({"tickets":[],"showChar":[],"team":team}));
     }
 
     pub(super) fn finish(mut self, theme: &str) -> Vec<Value> {
@@ -415,7 +417,7 @@ pub(super) fn finish_mapped_opening(
         let character = crate::ext::ext_get(state, &path).or_bad_request("没有待加入的映射对象")?;
         current["troop"]["chars"]["1"] = character;
         crate::ext::ext_remove(state, &path)?;
-        state.save_part("troop", current["troop"].take())?;
+        state.save_part(RunSection::Troop, current["troop"].take())?;
         Vec::new()
     } else {
         let pushes = grant_mode_relics(
@@ -426,7 +428,7 @@ pub(super) fn finish_mapped_opening(
         }
         pushes
     };
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(pushes)
 }
 
@@ -606,23 +608,22 @@ pub(super) fn module_state(
     predefined: Option<&str>,
     unlocked: Option<&Value>,
     hooks: ModuleHooks,
-) -> Value {
-    let Some(module) = pkg.rogue_module(theme) else {
-        return json!({});
-    };
+) -> RuleResult<Value> {
+    use super::content::Mechanism;
+    let module = super::content::ModuleCatalog::load(pkg, theme)?;
     let mut out = Map::new();
-    if let Some(full_light) = module.table("SanCheck")
+    if let Some(full_light) = module.config(Mechanism::SanCheck)
         .and_then(|san|san.records("SanRanges").filter_map(|row|row.i64("SanMax")).max()) {
         out.insert("san".into(), json!({ "sanity": full_light }));
     }
-    if let Some(dice) = module.table("Dice") {
+    if let Some(dice) = module.config(Mechanism::Dice) {
         // 官方 createGame 2/2：predefine 1 + 已解锁 outbuff 的 display_dice_point。
         let count = dice_predefine_count(&dice, mode, mode_grade, predefined)
             + unlocked_dice_points(pkg, theme, unlocked);
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
     if let Some(threshold) = hooks.chaos_threshold
-        .filter(|_| module.table("Chaos").is_some())
+        .filter(|_| module.config(Mechanism::Chaos).is_some())
         .and_then(|threshold| threshold(pkg, mode, mode_grade, predefined)) {
         out.insert(
             "chaos".into(),
@@ -637,16 +638,16 @@ pub(super) fn module_state(
             }),
         );
     }
-    if module.table("TotemBuff").is_some() {
+    if module.config(Mechanism::TotemBuff).is_some() {
         out.insert(
             "totem".into(),
             json!({ "totemPiece": [], "predictTotemId": "" }),
         );
     }
-    if module.table("Vision").is_some() {
+    if module.config(Mechanism::Vision).is_some() {
         out.insert("vision".into(), json!({ "value": 0, "isMax": false }));
     }
-    if let Some(fragment) = module.table("Fragment") {
+    if let Some(fragment) = module.config(Mechanism::Fragment) {
         let limit = fragment.table("ModuleConsts")
             .and_then(|row| row.i64("LimitWeightThresholdValue")).unwrap_or(5);
         out.insert(
@@ -662,31 +663,31 @@ pub(super) fn module_state(
             }),
         );
     }
-    if module.table("Disaster").is_some() {
+    if module.config(Mechanism::Disaster).is_some() {
         out.insert(
             "disaster".into(),
             json!({ "curDisaster": null, "disperseStep": 0 }),
         );
     }
-    if module.table("NodeUpgrade").is_some() {
+    if module.config(Mechanism::NodeUpgrade).is_some() {
         out.insert("nodeUpgrade".into(), json!({ "nodeTypeInfoMap": {} }));
     }
-    if let Some(projection) = hooks.copper.filter(|_| module.table("Copper").is_some()) {
+    if let Some(projection) = hooks.copper.filter(|_| module.config(Mechanism::Copper).is_some()) {
         out.insert("copper".into(), projection());
     }
-    if module.table("Wrath").is_some() {
+    if module.config(Mechanism::Wrath).is_some() {
         out.insert("wrath".into(), json!({ "wraths": [], "newWrath": -1 }));
     }
-    if module.table("Sky").is_some() {
+    if module.config(Mechanism::Sky).is_some() {
         out.insert("sky".into(), json!({"zones": {}}));
     }
-    if module.table("GridZone").is_some() {
+    if module.config(Mechanism::GridZone).is_some() {
         out.insert(
             "gridZone".into(),
             json!({ "zones": {}, "stepRemain": 0, "needConfirmStepZero": false }),
         );
     }
-    if module.table("Weather").is_some() {
+    if module.config(Mechanism::Weather).is_some() {
         out.insert(
             "weather".into(),
             json!({
@@ -698,7 +699,7 @@ pub(super) fn module_state(
             }),
         );
     }
-    if module.table("Scrap").is_some() {
+    if module.config(Mechanism::Scrap).is_some() {
         out.insert(
             "scrap".into(),
             json!({
@@ -708,7 +709,7 @@ pub(super) fn module_state(
             }),
         );
     }
-    Value::Object(out)
+    Ok(Value::Object(out))
 }
 
 fn dice_predefine_count(

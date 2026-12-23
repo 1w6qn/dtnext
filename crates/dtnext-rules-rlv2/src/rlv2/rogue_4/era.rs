@@ -187,7 +187,7 @@ fn roll(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
+    _now: i64,
     zone: i64,
     node_index: &str,
     forced: Option<&str>,
@@ -240,7 +240,7 @@ fn roll(
             }
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("disaster|{zone}|{node_index}")));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Mechanism, &["rogue_4/disaster", &zone.to_string(),node_index]));
     if forced.is_none() && (rng_below(&mut rng, 10_000) as f64) >= rate * 10_000.0 {
         return Ok(Vec::new());
     }

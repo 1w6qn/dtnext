@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::RunRewards;
@@ -42,6 +44,8 @@ fn can_recover_failure_support(pkg: &Package, record: &Value) -> bool {
 pub(in crate::rlv2) fn run_seed(state: &mut PlayerState, current: &Value) -> u64 {
     crate::ext::ext_get_str(state, RUN_SEED)
         .and_then(|value| u64::from_str_radix(&value, 16).ok())
+        .or_else(|| crate::ext::ext_get(state,&["rlv2","run","randomRoot"])
+            .filter(|r|r["version"].as_u64()==Some(1)).and_then(|r|r["value"].as_u64()))
         .unwrap_or_else(|| {
             let now = current["game"]["start"].i64_or_zero();
             let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
@@ -268,7 +272,7 @@ pub(in crate::rlv2) fn prepare(
     let mut events = OpeningEvents::default();
     events.mode_relics(&mode_relics);
     if let Some(character) = practitioner {
-        events.push("GAME_INIT_TEAM", "initTeam", json!({
+        events.push(EventKind::GameInitTeam, "initTeam", json!({
             "chars":[{"charId":character["charId"],"tmplId":character["currentTmpl"],
                 "uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}],
             "team":game["predefined"],
@@ -545,7 +549,7 @@ fn enter_first_floor(
         player["cursor"] = cursor;
         player["pending"] = json!([]);
         player["state"] = json!("WAIT_MOVE");
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
         return Ok(Vec::new());
     }
     let map_seed = run_seed(state, current);
@@ -589,8 +593,8 @@ fn save(state: &mut PlayerState, current: &mut Value, player: Value, map: bool) 
         state.set_value(&["rlv2", "current", section], current[section].take())?;
     }
     if map {
-        state.save_part("map", current["map"].take())?;
+        state.save_part(RunSection::Map, current["map"].take())?;
     }
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(())
 }

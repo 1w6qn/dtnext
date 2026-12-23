@@ -1,4 +1,5 @@
 //! 萨卡兹藏品的服务端触发。战斗属性本身由客户端按藏品和 layer 投影。
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::buffs::{BuffSet, Phase, Stack};
 use super::super::*;
@@ -335,7 +336,7 @@ pub(in crate::rlv2) fn floor_rewards(
         current["inventory"]["relic"][slot]["used"] = json!(true);
     }
     player["traderReturn"] = json!({"FRAGMENT":fragments});
-    state.save_part("module", &current["module"])?;
+    state.save_part(RunSection::Module, &current["module"])?;
     Ok(())
 }
 
@@ -833,6 +834,6 @@ pub(in crate::rlv2) fn trade_rewards(
     let buffs = effects(pkg, current, trigger)
         .into_iter()
         .map(|(_, buff)| buff);
-    let mut rng = SeededRng::new(seed(now, THEME, trigger));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Reward, &["rogue_4/trade", trigger])?);
     grant_effects(state, pkg, detail, current, player, buffs, now, &mut rng)
 }

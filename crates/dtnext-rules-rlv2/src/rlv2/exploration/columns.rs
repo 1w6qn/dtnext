@@ -38,7 +38,7 @@ pub(in crate::rlv2) mod rogue_1 {
             if !f.entry.retained && crate::rlv2::battle::layers::advance(f.pkg, f.current, "rogue_1", "layer_zone_in_up_elite_down", |_, buff| {
                 buff.num("up_layer").map(|n| n as i64)
             }) {
-                f.state.save_part("inventory", &f.current["inventory"])?;
+                f.state.save_part(crate::rlv2::common::RunSection::Inventory, &f.current["inventory"])?;
             }
             rogue_1_opening::refresh_mission(f.state, f.pkg, f.player);
             if f.current["buff"].get("capsule").is_some_and(|capsule| !capsule.is_null()) {
@@ -177,8 +177,8 @@ pub(in crate::rlv2) mod rogue_2 {
             run_counter_add(state, &["passedZone3"], 1);
         }
         floor_pushes.extend(crate::rlv2::exploration::policy::rogue_2_difficulty::enter_floor(state, pkg, current, next_zone, now)?);
-        state.save_part("module", &current["module"])?;
-        state.save_part("inventory", &current["inventory"])?;
+        state.save_part(crate::rlv2::common::RunSection::Module, &current["module"])?;
+        state.save_part(crate::rlv2::common::RunSection::Inventory, &current["inventory"])?;
         let san = current
             .get("module")
             .and_then(|module| module.get("san"))
@@ -269,7 +269,7 @@ pub(in crate::rlv2) mod rogue_2 {
         let before = v.current["inventory"].clone();
         rogue_2_combat::enter_nonbattle(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.landing.kind, v.now)?;
         if v.current["inventory"] != before {
-            v.state.save_part("inventory", &v.current["inventory"])?;
+            v.state.save_part(crate::rlv2::common::RunSection::Inventory, &v.current["inventory"])?;
         }
         Ok(())
     }
@@ -353,7 +353,7 @@ pub(in crate::rlv2) mod rogue_3 {
         rogue_3_progress::enter_zone(f.state, f.pkg, f.current, zone);
         rogue_3_chaos::record_changes(f.state, f.pkg, f.current, f.now)?;
         rogue_3_story::prepare_expedition_return(f.state, f.pkg, f.current, zone)?;
-        f.state.save_part("module", &f.current["module"])?;
+        f.state.save_part(crate::rlv2::common::RunSection::Module, &f.current["module"])?;
         run_counter_add(f.state, &["passedZones"], 1);
         let seq = next_event_index(f.state)?;
         let event = predict_event(seq);
@@ -412,7 +412,7 @@ pub(in crate::rlv2) mod rogue_3 {
         if v.landing.node["fts"].i64_or_zero() == 0
             && rogue_3_totem::grant_node_rewards(v.state, v.pkg, v.detail, v.current, &v.landing.node, v.now)?
         {
-            v.state.save_present(v.current, &["inventory", "buff"])?;
+            v.state.save_present(v.current, &[crate::rlv2::common::RunSection::Inventory, crate::rlv2::common::RunSection::Buff])?;
         }
         Ok(())
     }
@@ -461,7 +461,7 @@ pub(in crate::rlv2) mod rogue_4 {
         }
         rogue_4_mechanics::on_floor(f.state, f.pkg, f.current, f.player, 1, f.now)?;
         *f.module = f.current["module"].take();
-        f.state.save_part("inventory", f.current["inventory"].take())?;
+        f.state.save_part(crate::rlv2::common::RunSection::Inventory, f.current["inventory"].take())?;
         Ok(())
     }
     fn after_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
@@ -484,7 +484,7 @@ pub(in crate::rlv2) mod rogue_4 {
         }
         rogue_4_mechanics::on_floor(f.state, f.pkg, f.current, f.player, zone, f.now)?;
         expedition::prepare_deferred_return(f.state, f.pkg, f.current)?;
-        f.state.save_part("inventory", &f.current["inventory"])?;
+        f.state.save_part(crate::rlv2::common::RunSection::Inventory, &f.current["inventory"])?;
         Ok(())
     }
     fn after_columns(f: &mut NextFloor<'_, '_, '_>) -> RuleResult {
@@ -536,7 +536,7 @@ pub(in crate::rlv2) mod rogue_4 {
     }
 
     fn reroll(state: &mut PlayerState, pkg: &Package, now: i64, index: &str, theme: &str) -> RuleResult<bool> {
-        RunTxn::decide(state, |candidate| {
+        crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now| {
             reroll_candidate(candidate, pkg, now, index, theme).map(|changed| {
                 if changed { Decision::Commit(true) } else { Decision::Unchanged(false) }
             })
@@ -714,7 +714,7 @@ pub(in crate::rlv2) mod rogue_4 {
         }
         if shop.is_some() || (next_type == EV_REST && rogue_4_upgrade::unlocked(&current, "REST", "node_update_5")) {
             rogue_4_refresh::refresh_projection(state, pkg, &mut current);
-            state.save_part("map", current["map"].take())?;
+            state.save_part(crate::rlv2::common::RunSection::Map, current["map"].take())?;
         }
         state.set_i64(&["rlv2", "current", "module", "fragment", "totalWeight"], rogue_4_mechanics::total_weight(&current))?;
         Ok(true)
@@ -822,10 +822,10 @@ pub(in crate::rlv2) mod rogue_5 {
         pending.extend([event]);
         pending.install(&mut current["player"]);
         current["player"]["state"] = json!("PENDING");
-        f.state.save_part("player", current["player"].take())?;
-        f.state.save_part("module", current["module"].take())?;
+        f.state.save_part(crate::rlv2::common::RunSection::Player, current["player"].take())?;
+        f.state.save_part(crate::rlv2::common::RunSection::Module, current["module"].take())?;
         recruit::reward_stashed_recruit_on_floor(f.state, f.pkg, &detail, &mut current, 1, f.now)?;
-        f.state.save_part("inventory", current["inventory"].take())?;
+        f.state.save_part(crate::rlv2::common::RunSection::Inventory, current["inventory"].take())?;
         Ok(())
     }
     fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Option<&mut Value>) -> RuleResult {

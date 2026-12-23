@@ -1,3 +1,4 @@
+use crate::rlv2::runtime::pending::EventKind;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -430,7 +431,7 @@ fn can_alchemy(current: &Value) -> bool {
 }
 
 pub(in crate::rlv2) fn open_alchemy(current: &Value, index: i64) -> Value {
-    pending_event("ALCHEMY", index, json!({
+    pending_event(EventKind::Alchemy, index, json!({
         "alchemy": {"canAlchemy": can_alchemy(current), "isEnd": false}
     }))
 }
@@ -464,7 +465,7 @@ pub(in crate::rlv2) fn enqueue_exchange(
     state: &mut PlayerState, current: &Value, origin: &Value,
 ) -> RuleResult<Value> {
     let seq = next_event_index(state)?;
-    let event = pending_event("SACRIFICE", seq, json!({
+    let event = pending_event(EventKind::Sacrifice, seq, json!({
         "sacrifice":{"type":0,"priceId":"","cost":0}
     }));
     crate::ext::ext_set(state, EXCHANGE, json!({
@@ -490,7 +491,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             .filter(|row| row.bool("CanSacrifice") == Some(true) && row.i64("Type") == Some(9))
             .and_then(|row| row.i64("Rarity")).filter(|tier| (2..=4).contains(tier))
             .or_bad_request("该收藏品不可交换")?;
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("exchange|{instance}|{}", head["index"])));
+        let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Reward, &["rogue_4/relic-exchange", instance])?);
         let reward = reward_candidates(pkg, &current, tier, 1, &mut rng)?
             .into_iter().next().or_bad_request("当前没有可交换的同档收藏品")?;
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
@@ -512,7 +513,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         refresh_fragment_weights(pkg, &mut current);
         update_troop_weights(state, pkg, &mut current);
         super::super::rogue_4_refresh::refresh_projection(state, pkg, &mut current);
-        pending_event("SCENE", seq, json!({"scene":{
+        pending_event(EventKind::Scene, seq, json!({"scene":{
             "id":scene,"choices":{(&option):1},
             "choiceAdditional":{(&option):{"rewards":[{"id":reward["id"],"type":"ITEM","count":1}]}},
             "independent":false,
@@ -775,19 +776,12 @@ fn alchemy_inner(
     RuleError::reject_if(first == second, "请选择两缕不同的思绪实例")?;
     let slots = [active(&current, first)?, active(&current, second)?];
     let event = next_event_index(state)?;
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("alchemy|{event}|{first}|{second}"),
-    ));
-    let mut pair = [first.as_str(), second.as_str()];
+    let mut pair = [first.as_str(),second.as_str()];
     pair.sort_unstable();
-    let source_event = current["player"]["pending"][0]["index"].str_or_empty();
-    let stable_seed = seed(
-        current["game"]["start"].i64_or_zero(),
-        THEME,
-        &format!("alchemy-partial|{source_event}|{}|{}", pair[0], pair[1]),
-    );
+    let key=crate::rlv2::exploration::cursor_visit_key(&current["player"]).unwrap_or_default();
+    let run=crate::rlv2::random::RunRandom::load(state)?;
+    let mut rng=SeededRng::new(run.derive(crate::rlv2::random::RngDomain::Mechanism,&["rogue_4/alchemy",&key,pair[0],pair[1]]));
+    let stable_seed=run.derive(crate::rlv2::random::RngDomain::Reward,&["rogue_4/alchemy-partial",&key,pair[0],pair[1]]);
     let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng, stable_seed)?;
     consume(&mut current, [first.as_str(), second.as_str()]);
     let extra = pkg.rogue_detail(THEME)
@@ -806,7 +800,7 @@ fn alchemy_inner(
         .expect("validated pending");
     pending.insert(
         0,
-        pending_event("ALCHEMY_REWARD", event, json!({
+        pending_event(EventKind::AlchemyReward, event, json!({
             "alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}
         })),
     );

@@ -451,7 +451,11 @@ impl<'a> SettlementPolicy<'a> {
     pub(super) fn normal(self) -> bool { self.mode == "NORMAL" }
     pub(super) fn monthly(self) -> bool { self.mode == "MONTH_TEAM" }
     pub(super) fn credits_regular_samples(self) -> bool { !self.rules().modes.credit_only_normal || self.normal() }
-    pub(super) fn reports_applied_sample_count(self) -> bool { self.rules().modes.reports_applied_count }
+    pub(super) fn reports_applied_sample_count(self) -> bool {
+        self.rules().modes.reports_applied_count
+            && !matches!((self.topic, self.mode),
+                (Topic::Rogue1, "HARD") | (Topic::Rogue3 | Topic::Rogue4, "NORMAL"))
+    }
     pub(super) fn growth_currency(self) -> GrowthCurrency {
         if self.rules().modes.candles { GrowthCurrency::Candles }
         else if self.normal() { GrowthCurrency::Score }

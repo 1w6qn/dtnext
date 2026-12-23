@@ -1,3 +1,4 @@
+use crate::rlv2::runtime::pending::EventKind;
 use super::super::*;
 use dtnext_rules_core::prelude::*;
 
@@ -80,7 +81,7 @@ pub(in crate::rlv2) struct Loadout {
 impl Loadout {
     pub(in crate::rlv2) fn moved(self, seq: i64) -> Value {
         pending_event(
-            "BATTLE",
+            EventKind::Battle,
             seq,
             json!({"battle":{
                 "state":1, "chestCnt":0, "goldTrapCnt":0, "diceRoll":self.dice,
@@ -144,7 +145,7 @@ impl FailureProtection {
         let before = player["property"]["hp"]["current"].i64_or_zero();
         add_hp(player, "current", self.hp);
         clamp_hp_current(player);
-        state.set_value(&["rlv2", "current", "inventory", "relic", &self.slot, "used"], json!(true))?;
+        crate::rlv2::common::RelicSlot(&self.slot).mark_used(state)?;
         Ok(player["property"]["hp"]["current"].i64_or_zero().saturating_sub(before).max(0))
     }
 }

@@ -80,9 +80,8 @@ pub(super) fn visit_node(
 
 pub(super) fn pass_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     if super::current_theme(state).as_deref() == Some("rogue_4") {
-        if let Some(zone) = state.get_i64(&["rlv2", "current", "player", "cursor", "zone"]) {
-            let id = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"]);
-            if id.as_ref().and_then(Value::as_str) == Some("zone_3") {
+        if let Some(zone) = crate::rlv2::common::ZoneId::current(state) {
+            if zone.definition(state).as_deref() == Some("zone_3") {
                 super::run_counter_add(state, &["sarkaz", "passedZone3"], 1);
             }
         }

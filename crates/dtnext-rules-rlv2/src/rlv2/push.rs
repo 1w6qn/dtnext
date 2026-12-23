@@ -2,16 +2,39 @@ use dtnext_rules_core::prelude::*;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub struct PushSnapshot(Value);
+pub struct PushSnapshot {
+    theme:String,
+    observed:Value,
+    sky:Option<bool>,
+}
 
 const RELIC_ASSIGNED: &str = "rlv2RelicAssignCharBuff";
 
 impl PushSnapshot {
     pub fn capture(state: &mut PlayerState) -> Option<Self> {
-        state
-            .get(&["rlv2", "current"])
-            .filter(|v| v["game"]["theme"].as_str().is_some())
-            .map(Self)
+        // A notification observes specific facts. It must not clone the full map,
+        // inventory or native operator loadouts for every shop, dice and move.
+        let theme=state.get_str(&["rlv2","current","game","theme"])?;
+        let chars:Map<String,Value>=state.object_rows(&["rlv2","current","troop","chars"]).into_iter().flatten().map(|(id,row)|{
+            let mut relevant=Map::with_capacity(3);
+            for key in ["type","charId","charBuff"]{if let Some(v)=row.get_value(key){relevant.insert(key.into(),v);}}
+            (id.to_string(),Value::Object(relevant))
+        }).collect();
+        let mut observed=json!({"troop":{"chars":chars}});
+        for key in ["expedition","expeditionDetails"]{if let Some(v)=state.get(&["rlv2","current","troop",key]){observed["troop"][key]=v;}}
+        if let Some(v)=state.get(&["rlv2","current","buff","squadBuff"]){observed["buff"]["squadBuff"]=v;}
+        if let Some(v)=state.get(&["rlv2","current","player","pending"]){
+            observed["player"]["pending"]=Value::Array(v.array_items().filter(|event|["battleShop","shop","drawCopper"].iter().any(|field|event["content"].get(*field).is_some())).cloned().collect());
+        }
+        if theme=="rogue_4" {
+            for field in ["limitWeight","fragments"]{if let Some(v)=state.get(&["rlv2","current","module","fragment",field]){observed["module"]["fragment"][field]=v;}}
+            if let Some(v)=state.get(&["rlv2","current","player","traderReturn","FRAGMENT"]){observed["player"]["traderReturn"]["FRAGMENT"]=v;}
+        }
+        let sky=if theme=="rogue_5" {
+            if let Some(v)=state.get(&["rlv2","current","module","wrath","wraths"]){observed["module"]["wrath"]["wraths"]=v;}
+            state.get_i64(&["rlv2","current","player","cursor","zone"]).map(|zone|state.object_row(&["rlv2","current","module","sky","zones",&zone.to_string()]).is_some())
+        }else{None};
+        Some(Self{theme,observed,sky})
     }
 
     pub fn after<E>(
@@ -20,14 +43,12 @@ impl PushSnapshot {
         package: &Package,
         existing_pushes: impl FnOnce() -> Result<Vec<Value>, E>,
     ) -> Result<Vec<Value>, E> {
-        let Some(Self(after)) = Self::capture(state) else {
-            return Ok(Vec::new());
-        };
-        let before = self.0;
-        let topic = before["game"]["theme"].str_or_empty();
-        if before["game"]["theme"] != after["game"]["theme"] {
-            return Ok(Vec::new());
-        }
+        let Some(next)=Self::capture(state) else{return Ok(Vec::new())};
+        if self.theme!=next.theme{return Ok(Vec::new())}
+        let left_sky=self.sky==Some(true)&&next.sky==Some(false);
+        let topic=self.theme.as_str();
+        let before=self.observed;
+        let after=next.observed;
         let mut push = Vec::new();
         if topic == "rogue_4" {
             let a = &before["module"]["fragment"];
@@ -143,15 +164,7 @@ impl PushSnapshot {
             push.push(empty("rlv2ShopRefresh"));
         }
         if topic == "rogue_5" {
-            let sky = |v: &Value| {
-                v["player"]["cursor"]["zone"].as_i64()
-                    .is_some_and(|zone| portal::is_sky_zone(v, zone))
-            };
-            if sky(&before)
-                && !sky(&after)
-                && after["player"]["cursor"]["zone"].as_i64()
-                    .is_some()
-            {
+            if left_sky {
                 push.push(empty("rlv2LeaveSkyZone"));
             }
             rogue_5_copper::transition_pushes(package, &before, &after, &mut push);

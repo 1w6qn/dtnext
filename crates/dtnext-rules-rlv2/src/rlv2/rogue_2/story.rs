@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -333,7 +334,7 @@ pub(in crate::rlv2) fn after_battle(
     }
     let pushes = RunRewards::new(pkg, THEME, &detail, now)
         .from_source(crate::rlv2::economy::RewardSource::Battle).give(state, player, &mut current, reward, 1)?;
-    state.save_part("inventory", &current["inventory"])?;
+    state.save_part(RunSection::Inventory, &current["inventory"])?;
     Ok(pushes)
 }
 

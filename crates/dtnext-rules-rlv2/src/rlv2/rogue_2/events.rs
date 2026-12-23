@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
@@ -439,7 +440,7 @@ pub(in crate::rlv2) fn begin_exchange(
 pub(in crate::rlv2) fn resolve_exchange(
     state: &mut PlayerState,
     pkg: &Package,
-    now: i64,
+    _now: i64,
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
@@ -474,11 +475,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             })
             .collect();
         let rewards = pick_pool_n(
-            seed(
-                now,
-                THEME,
-                &format!("exchange|{}|{inst}", pending[0]["index"]),
-            ),
+            crate::rlv2::random::RunRandom::next(&mut candidate, crate::rlv2::random::RngDomain::Reward, &["rogue_2/exchange", inst])?,
             &pool,
             1,
             pool_config.as_ref(),
@@ -504,7 +501,7 @@ pub(in crate::rlv2) fn resolve_exchange(
     };
     ext_remove(&mut candidate, EXCHANGE)?;
     pending[0] = next_scene;
-    candidate.save_part("player", player)?;
+    candidate.save_part(RunSection::Player, player)?;
     *state = candidate;
     Ok(Vec::new())
 }
@@ -545,11 +542,11 @@ pub(in crate::rlv2) fn dispatch(
         ext_set_i64(state, DISPATCH, zone)?;
         current["troop"]["expedition"] = json!([id]);
         current["troop"]["expeditionDetails"][id] = json!(0);
-        state.save_part("troop", current["troop"].take())?;
+        state.save_part(RunSection::Troop, current["troop"].take())?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(())
 }
 
@@ -634,8 +631,8 @@ pub(in crate::rlv2) fn confirm_return(
     current["troop"]["expeditionReturn"] = Value::Null;
     current["troop"]["hasExpeditionReturn"] = json!(false);
     ext_remove(state, DISPATCH)?;
-    state.save_part("player", player)?;
-    state.save_part("troop", current["troop"].take())?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_part(RunSection::Troop, current["troop"].take())?;
     Ok(())
 }
 

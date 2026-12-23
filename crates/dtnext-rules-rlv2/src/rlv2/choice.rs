@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::exploration::{advance_zone_flow, node_position_is, refresh_cursor_fog, ZoneFlow};
@@ -761,7 +763,7 @@ pub(super) fn chain_scene_event(
     event_seq: i64,
 ) -> RuleResult<Value> {
     let scene = pinned_scene_content(menus, detail, current, player, scene_id)?;
-    Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
+    Ok(pending_event(EventKind::Scene, event_seq, json!({"scene": scene})))
 }
 
 struct ContinuationMenu<'a, 'd> {
@@ -778,7 +780,7 @@ impl ContinuationMenu<'_, '_> {
         crate::rlv2::catalog::loaded(self.package)?.ordinary_choices.project(state,self.package,self.detail,current,player,&mut scene);
         encounter::lock_previews(state, self.package, self.detail, current, &mut scene,
             self.reward_stream, self.now, self.pools);
-        Ok(pending_event("SCENE", seq, json!({"scene":scene})))
+        Ok(pending_event(EventKind::Scene, seq, json!({"scene":scene})))
     }
 }
 
@@ -1242,13 +1244,13 @@ fn apply_choice_plan(
                     &mut ChoiceCostReceipt::default(),
                 )?;
                 replace_choice_at(&mut player, pos, draw);
-                state.save_part("player", player)?;
+                state.save_part(RunSection::Player, player)?;
                 return Ok(SelectChoiceOutcome { push_messages, ..Default::default() });
             }
             coin::CoinPrompt::Gild { event, all } => {
                 let mut player = player;
                 replace_choice_at(&mut player, pos, event);
-                state.save_part("player", player)?;
+                state.save_part(RunSection::Player, player)?;
                 coin.after_gild_prompt(state, pkg, now, all)?;
                 return Ok(SelectChoiceOutcome::default());
             }
@@ -1262,7 +1264,7 @@ fn apply_choice_plan(
         let mut pushes = super::portal::grid_quest_choice(pkg, &mut current, &player, choice)?
             .or_bad_request("原包没有该剧情的前往或标记规则")?;
         let mut pending = PendingQueue::from_player(&player);
-        let consumed = pending.consume_kind(&event_index, "SCENE");
+        let consumed = pending.consume_kind(&event_index, EventKind::Scene);
         RuleError::internal_if(consumed.is_none(), "黑流树海剧情事件缺失")?;
         if pending.is_empty() { exploration::complete_visit(state, &current, &player)?; }
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
@@ -1272,8 +1274,8 @@ fn apply_choice_plan(
             // removing the scene can unlock the ordinary chase/return tail.
             grid.after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
         }
-        state.save_part("player", player)?;
-        state.save_present(&current, &["map", "inventory", "module"])?;
+        state.save_part(RunSection::Player, player)?;
+        state.save_present(&current, &[RunSection::Map, RunSection::Inventory, RunSection::Module])?;
         return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: pushes });
     }
     if let Some(grid) = rules.grid.filter(|grid| grid.resolves_story(choice)) {
@@ -1292,11 +1294,11 @@ fn apply_choice_plan(
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
         pending.install(&mut player);
         let after = grid.after_action(state, pkg, now, &mut current, &mut player, &mut change.pushes)?;
-        state.save_part("player", player)?;
-        state.save_part("inventory", current["inventory"].take())?;
-        state.save_part("module", current["module"].take())?;
+        state.save_part(RunSection::Player, player)?;
+        state.save_part(RunSection::Inventory, current["inventory"].take())?;
+        state.save_part(RunSection::Module, current["module"].take())?;
         if after || change.map_changed {
-            state.save_part("map", current["map"].take())?;
+            state.save_part(RunSection::Map, current["map"].take())?;
         }
         return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: change.pushes });
     }
@@ -1638,7 +1640,7 @@ fn apply_choice_plan(
         }
         if theme == "rogue_1" && !redeemed {
             rewards::theater_rewards(
-                &detail, &mut current, rogue_1_node, &mut deterministic_items, &mut additional_rewards, now, &event_index,
+                &detail, &mut current, rogue_1_node, &mut deterministic_items, &mut additional_rewards, payoff("theater-rest"),
             );
         }
         if theme == Topic::Rogue5.id() && choice == "choice_ro5_spband_43"
@@ -2217,26 +2219,26 @@ fn apply_choice_plan(
     map_changed |= rules.finish.before_player_save(
         state, pkg, &current, &mut player, map_before.as_ref(), troop_before.as_ref(),
     )?;
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     if map_changed {
-        state.save_present(&current, &["map"])?;
+        state.save_present(&current, &[RunSection::Map])?;
     }
-    state.save_changed(&current, "inventory", &inventory_before)?;
+    state.save_changed(&current, RunSection::Inventory, &inventory_before)?;
     if current.get("module") != module_before.as_ref() {
         rules.finish.before_module_save(state, pkg, &current, now)?;
         scrap::removal_delta(state, &current)?;
-        state.save_present(&current, &["module"])?;
+        state.save_present(&current, &[RunSection::Module])?;
     }
     // Read back the assembled candidate, so fog sees this option's paid vision,
     // committed cursor and map. These updates are one RunTxn, not a later visit.
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
         refresh_cursor_fog(state, pkg, &mut refreshed)?;
-        state.save_present(&refreshed, &["map"])?;
+        state.save_present(&refreshed, &[RunSection::Map])?;
     }
-    state.save_changed(&current, "buff", &buff_before)?;
+    state.save_changed(&current, RunSection::Buff, &buff_before)?;
     if let Some(before) = late_troop_before {
         if current["troop"] != before {
-            state.save_part("troop", &current["troop"])?;
+            state.save_part(RunSection::Troop, &current["troop"])?;
         }
     }
     Ok(SelectChoiceOutcome {

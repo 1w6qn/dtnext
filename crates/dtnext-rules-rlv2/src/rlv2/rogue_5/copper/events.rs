@@ -277,8 +277,8 @@ pub(in crate::rlv2) mod agent {
         }
         let seq = next_event_index(state)?;
         let mut player = player.clone();
-        player["pending"][position] = pending_event("SCENE", seq, json!({"scene": scene}));
-        state.save_part("player", player)?;
+        player["pending"][position] = pending_event(crate::rlv2::runtime::pending::EventKind::Scene, seq, json!({"scene": scene}));
+        state.save_part(crate::rlv2::common::RunSection::Player, player)?;
         Ok(true)
     }
 }
@@ -442,7 +442,7 @@ pub(in crate::rlv2) mod relic_exchange {
             crate::rlv2::settle::mark_traded_relic(&mut candidate, pkg, &current, id)?;
         }
         ext_remove(&mut candidate, EXCHANGE)?;
-        candidate.save_part("player", player)?;
+        candidate.save_part(crate::rlv2::common::RunSection::Player, player)?;
         crate::rlv2::endbook::note_current_scene(&mut candidate, pkg, now)?;
         *state = candidate;
         Ok(Vec::new())

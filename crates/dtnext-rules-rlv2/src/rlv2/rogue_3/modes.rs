@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::record::key_values;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
@@ -175,7 +177,7 @@ pub(in crate::rlv2) fn prepare_run(
     };
     if !relics.is_empty() {
         events.push(pending_event(
-            "GAME_INIT_MODE_RELIC",
+            EventKind::GameInitModeRelic,
             0,
             json!({"initModeRelic":{"items":relics}}),
         ));
@@ -183,7 +185,7 @@ pub(in crate::rlv2) fn prepare_run(
     if mode == INTERVIEW {
         let member = monthly::monthly_member(pkg, detail, THEME, &id, now).or_internal("缺少探索者档案访谈对象")?;
         let character = monthly::build_character(pkg, THEME, member)?;
-        events.push(pending_event("GAME_INIT_TEAM",0,json!({"initTeam":{
+        events.push(pending_event(EventKind::GameInitTeam,0,json!({"initTeam":{
             "team":id,"chars":[{"charId":member.id,"tmplId":character["currentTmpl"],"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
         }})));
         ext_set(state, INTERVIEW_CHAR, character)?;
@@ -219,9 +221,11 @@ pub(in crate::rlv2) fn finish_opening(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-    mut current: Value,
+    current: Value,
     event: Value,
 ) -> RuleResult<Vec<Value>> {
+    let mut frame=crate::rlv2::common::RunFrame::from_working(state,current);
+    let current=&mut frame.current;
     let pushes = if event["type"] == "GAME_INIT_TEAM" {
         let character = crate::ext::ext_get(state, INTERVIEW_CHAR)
             .or_internal("缺少待加入的访谈对象")?;
@@ -231,12 +235,12 @@ pub(in crate::rlv2) fn finish_opening(
     } else {
         let mut player = current["player"].take();
         let pushes = super::super::opening::grant_mode_relics(
-            state, pkg, now, THEME, &mut current, &mut player, &event,
+            state, pkg, now, THEME, current, &mut player, &event,
         )?;
         current["player"] = player;
         pushes
     };
-    state.set_value(&["rlv2", "current"], current)?;
+    frame.commit(state)?;
     Ok(pushes)
 }
 
@@ -373,7 +377,7 @@ pub(in crate::rlv2) fn retreat(
                 .unwrap_or(Value::Null);
         }
     }
-    state.save_part("player", &*player)?;
+    state.save_part(RunSection::Player, &*player)?;
     ext_remove(state, &["rlv2", "battle"])?;
     Ok(true)
 }
@@ -485,7 +489,7 @@ pub(in crate::rlv2) fn record_battle(
     if outcome.interrupt {
         return;
     }
-    let game = state.run_part("game")
+    let game = state.run_part(RunSection::Game)
         .unwrap_or(Value::Null);
     if game["theme"].as_str() != Some(THEME) {
         return;

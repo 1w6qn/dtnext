@@ -1,8 +1,5 @@
 //! Common CreateGame flow. Recipes supply only the steps that differ from the underlying package.
-use super::{
-    profile::{Mode, Topic},
-    RunTxn,
-};
+use super::profile::{Mode, Topic};
 use crate::rlv2::*;
 use dtnext_rules_core::prelude::*;
 
@@ -514,7 +511,7 @@ fn standard_queue(
             &Value::Null
         };
         events.push(
-            "GAME_INIT_TEAM",
+            crate::rlv2::runtime::pending::EventKind::GameInitTeam,
             "initTeam",
             json!({
                 "team": predefined,
@@ -555,7 +552,7 @@ fn standard_queue(
     );
     if let Some(items) = challenge_explore_tool_items(&e.detail, e.mode()) {
         events.push(
-            "GAME_INIT_EXPLORE_TOOL",
+            crate::rlv2::runtime::pending::EventKind::GameInitExploreTool,
             "initExploreTool",
             json!({"items":items}),
         );
@@ -609,11 +606,13 @@ pub(in crate::rlv2) fn create(
     map_config: Option<&map::RunMapConfig>,
     pool: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |state| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|state, pkg, now| {
         RuleError::reject_if(
             dtnext_rules_core::gamedata::feature_flag(pkg, "IsRoguelikeTopicFuncEnabled") == Some(false),
             "集成战略当前未开放新探索",
         )?;
+        RuleError::reject_if(crate::rlv2::runtime::pending::Lifecycle::stored(state)!=crate::rlv2::runtime::pending::Lifecycle::Absent,
+            "已有探索尚未结束，请继续或结算原对局")?;
         let theme = args.theme.as_str();
         let detail = pkg
             .rogue_detail(theme)
@@ -726,7 +725,7 @@ pub(in crate::rlv2) fn create(
             "troop":{"chars":{},"expedition":[],"expeditionDetails":{},"expeditionReturn":null,"hasExpeditionReturn":false},
             "inventory":{"relic":{},"recruit":{},"trap":null,"consumable":{},"exploreTool":{}},
             "game":game, "buff":{"tmpHP":0,"capsule":null,"squadBuff":[]}, "record":{"brief":null},
-            "module":module_state(pkg, theme, e.mode(), args.mode_grade, args.predefined_id.as_deref(), unlocked, recipe.module),
+            "module":module_state(pkg, theme, e.mode(), args.mode_grade, args.predefined_id.as_deref(), unlocked, recipe.module)?,
         });
         if let Some(before) = recipe.before_counters {
             before(state, &e, unlocked, &mut current)?;
@@ -769,7 +768,7 @@ pub(in crate::rlv2) fn finish(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |state| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|state, pkg, now| {
         let theme = common::require_playable_theme(state, pkg)?;
         let topic = Topic::parse(&theme).or_bad_request("当前主题没有可用的开局配方")?;
         let continuation = topic.profile().opening.continuation;
@@ -780,7 +779,7 @@ pub(in crate::rlv2) fn finish(
         }
         let current = common::require_current(state)?;
         let mut player = common::player_from_current(&current)?;
-        RuleError::reject_if(player["state"] != "INIT", "集成战略对局已进入地图")?;
+        RuleError::reject_if(crate::rlv2::runtime::pending::Lifecycle::of(&player)!=crate::rlv2::runtime::pending::Lifecycle::Preparing, "集成战略对局已进入地图")?;
         player["pending"]
             .as_array()
             .or_internal("开局事件队列缺失")?;
@@ -814,7 +813,7 @@ pub(in crate::rlv2) fn finish(
         if kind == Some("GAME_INIT_MODE_RELIC") {
             pending.events_mut().remove(0);
             pending.install(&mut player);
-            state.save_part("player", player)?;
+            state.save_part(crate::rlv2::common::RunSection::Player, player)?;
             return Ok(Vec::new());
         }
         exploration::enter_first_main_floor(
@@ -877,7 +876,7 @@ pub(in crate::rlv2) mod actions {
         let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
         let mut player = some_or!(current.get("player").cloned(), return Ok(false));
         let mut pending = PendingQueue::from_player(&player);
-        let Some((position, offer)) = pending.find_kind("GAME_INIT_EXPLORE_TOOL") else {
+        let Some((position, offer)) = pending.find_kind(crate::rlv2::runtime::pending::EventKind::GameInitExploreTool) else {
             return Ok(false);
         };
         let Some((item_id, count)) = offer
@@ -913,13 +912,13 @@ pub(in crate::rlv2) mod actions {
         } else {
             add_explore_tool(&mut current, &item_id, count, now);
         }
-        state.save_part("player", player)?;
-        state.save_present(&current, &["inventory"])?;
+        state.save_part(crate::rlv2::common::RunSection::Player, player)?;
+        state.save_present(&current, &[crate::rlv2::common::RunSection::Inventory])?;
         Ok(true)
     }
 
     pub fn give_up_game(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<GiveUpOutcome> {
-        RunTxn::decide(state, |candidate| {
+        crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now| {
             let result = give_up(candidate, pkg, now)?;
             Ok(if matches!(result, GiveUpOutcome::Cleared) {
                 Decision::Commit(result)
@@ -932,22 +931,11 @@ pub(in crate::rlv2) mod actions {
     fn give_up(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<GiveUpOutcome> {
         let theme = some_or!(current_theme(state), return Ok(GiveUpOutcome::NoRun));
         // 请求可能在上一场战斗结算已入队后重发；不能把待领取的胜利改成放弃。
-        if state
-            .get(&["rlv2", "current", "player", "pending"])
-            .as_ref()
-            .and_then(Value::as_array)
-            .is_some_and(|events| {
-                events
-                    .iter()
-                    .any(|event| event.field_str("type") == Some("GAME_SETTLE"))
-            })
-        {
-            return Ok(GiveUpOutcome::AlreadySettling);
-        }
-        let in_preparation = state
-            .get_str(&["rlv2", "current", "player", "state"])
-            .as_deref()
-            == Some("INIT");
+        use crate::rlv2::runtime::pending::Lifecycle;
+        let phase=Lifecycle::stored(state);
+        if phase==Lifecycle::Settling{return Ok(GiveUpOutcome::AlreadySettling)}
+        if phase==Lifecycle::Absent{return Ok(GiveUpOutcome::NoRun)}
+        let in_preparation=phase==Lifecycle::Preparing;
         if in_preparation {
             if let Some(abort) = Topic::parse(&theme).and_then(|topic| topic.profile().abort_opening) {
                 abort(state)?;

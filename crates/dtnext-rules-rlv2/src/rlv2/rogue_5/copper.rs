@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -444,8 +446,8 @@ pub(in crate::rlv2) fn reroll_node(
     let coin = &mut current["module"]["copper"]["bag"][slot];
     coin["countDown"] = json!(coin["countDown"].as_i64().unwrap_or(1).saturating_sub(1));
     project_node_refresh(pkg, &mut current);
-    candidate.save_part("map", current["map"].take())?;
-    candidate.save_part("module", current["module"].take())?;
+    candidate.save_part(RunSection::Map, current["map"].take())?;
+    candidate.save_part(RunSection::Module, current["module"].take())?;
     *state = candidate;
     Ok(true)
 }
@@ -730,7 +732,7 @@ fn random_coin<'a>(
 fn draw_event(state: &mut PlayerState, result: &CopperDraw) -> RuleResult<Value> {
     let seq = next_event_index(state)?;
     Ok(pending_event(
-        "DRAW_COPPER",
+        EventKind::DrawCopper,
         seq,
         json!({"drawCopper": result}),
     ))
@@ -790,7 +792,7 @@ fn gain_floor_wrath(
     pkg: &Package,
     current: &mut Value,
     floor: i64,
-    now: i64,
+    _now: i64,
 ) -> RuleResult {
     let difficulty = difficulty_effects::current(pkg,current);
     let wrath_count = current["module"]["wrath"]["wraths"].as_array()
@@ -822,7 +824,7 @@ fn gain_floor_wrath(
             groups.entry(group).or_default().push(id);
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("wrath|{floor}")));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Mechanism, &["rogue_5/floor-wrath", &floor.to_string()]));
     if let Some(entries) = groups.values().nth(rng_below(&mut rng, groups.len())) {
         gain_wrath(
             state,
@@ -905,11 +907,7 @@ pub(in crate::rlv2) fn offer_coin(
         }
         return Ok(());
     };
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("copper-gain|{id}|{}", next_event_index(state)?),
-    ));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Reward, &["rogue_5/copper-offer", id])?);
     let difficulty = difficulty_effects::current(pkg,current);
     let rate = difficulty.gild_grade().and_then(|label|local_copper(pkg)?["gildChance"].get(label)?.as_f64());
     let mut proposed = id;
@@ -956,7 +954,7 @@ pub(in crate::rlv2) fn offer_coin(
     pending.insert(
         after,
         pending_event(
-            "CHANGE_COPPER",
+            EventKind::ChangeCopper,
             seq,
             json!({"changeCopper": {"newCopper": proposed}}),
         ),
@@ -998,7 +996,7 @@ pub(in crate::rlv2) fn gild_event(
         json!({"all": all, "origin": origin, "nextScene": next_scene}),
     )?;
     Ok(pending_event(
-        "GILD_COPPER",
+        EventKind::GildCopper,
         seq,
         json!({"gildCopper": {"type": id, "cost": cost, "priceId": GOLD}}),
     ))
@@ -1132,7 +1130,7 @@ pub fn copper_command(
         CopperCommand::ConfirmDraw => {
             let event = remove_event(&mut current, "DRAW_COPPER")?;
             if divine::confirm(&mut candidate, pkg, &mut current, &event, now)? {
-                candidate.save_part("buff", &current["buff"])?;
+                candidate.save_part(RunSection::Buff, &current["buff"])?;
             } else {
                 settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
             }
@@ -1178,7 +1176,7 @@ pub fn copper_command(
                     .as_array_mut()
                     .expect("validated pending")
                     .insert(0, origin);
-                candidate.save_part("player", current["player"].take())?;
+                candidate.save_part(RunSection::Player, current["player"].take())?;
                 *state = candidate;
                 return Ok(result);
             } else {
@@ -1186,7 +1184,7 @@ pub fn copper_command(
                 let cost = gild["cost"].i64_or_zero().max(0);
                 RuleError::reject_if(current["player"]["property"]["gold"].i64_or_zero() < cost, "源石锭不足")?;
                 let id = gild["type"].as_str();
-                let mut rng = SeededRng::new(seed(now, THEME, &format!("gild|{index}")));
+                let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["rogue_5/gild", gild["type"].str_or_empty()])?);
                 let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("通宝钱盒缺失")?;
                 let change_all = action["all"].as_bool() == Some(true);
                 let indexes = if change_all {
@@ -1266,11 +1264,11 @@ pub fn copper_command(
     let map_before = current["map"].clone();
     project_node_refresh(pkg, &mut current);
     if current["map"] != map_before {
-        candidate.save_part("map", current["map"].take())?;
+        candidate.save_part(RunSection::Map, current["map"].take())?;
     }
-    candidate.save_part("player", current["player"].take())?;
-    candidate.save_part("module", current["module"].take())?;
-    candidate.save_part("inventory", current["inventory"].take())?;
+    candidate.save_part(RunSection::Player, current["player"].take())?;
+    candidate.save_part(RunSection::Module, current["module"].take())?;
+    candidate.save_part(RunSection::Inventory, current["inventory"].take())?;
     super::super::rogue_5_progress::update_challenge(&mut candidate, pkg)?;
     crate::rlv2::endbook::note_current_scene(&mut candidate, pkg, now)?;
     *state = candidate;
@@ -1612,7 +1610,7 @@ fn apply_reward_effects(
         };
         let Some(id) = id.filter(|_| count != 0) else { continue };
         if matches!(id.as_str(), "pool_relic_rdm" | "pool_battle_1") {
-            let random = seed(now, THEME, &format!("coin-relic|{id}|{}", next_event_index(state)?));
+            let random = crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Reward, &["rogue_5/coin-relic", &id])?;
             for relic in rogue_5_mechanics::pick_relics(state, &detail, current, false, random, count as usize)? {
                 grant.give(state, &mut player, current, &relic, 1)?;
             }

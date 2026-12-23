@@ -1,5 +1,6 @@
 //! Navigation capabilities selected by the topic profile.
 //! Each hook has a fixed position inside the shared transaction.
+use crate::rlv2::common::RunSection;
 use super::*;
 use crate::rlv2::runtime::profile::Topic;
 #[path = "columns.rs"]
@@ -77,9 +78,9 @@ mod rogue_6 {
         pushes.extend(super::rogue_6_relics::triggers::enter_floor(
             state, pkg, current, player, &id, same_region, now,
         )?);
-        state.save_part("inventory", &current["inventory"])?;
+        state.save_part(RunSection::Inventory, &current["inventory"])?;
         if super::rogue_6_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
-            state.save_part("troop", &current["troop"])?;
+            state.save_part(RunSection::Troop, &current["troop"])?;
         }
         if !recalled {
             super::monthly::record_completed_grid_zone(state, pkg, current, zone)?;

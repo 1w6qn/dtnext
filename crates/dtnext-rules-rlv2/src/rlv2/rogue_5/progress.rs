@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
@@ -128,7 +129,7 @@ fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str,
 }
 
 pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package) -> Option<Value> {
-    let game = state.run_part("game")?;
+    let game = state.run_part(RunSection::Game)?;
     if game["theme"].as_str() != Some(THEME) || game["mode"].as_str() != Some("CHALLENGE") {
         return None;
     }

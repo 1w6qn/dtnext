@@ -1,10 +1,10 @@
+use crate::rlv2::common::RunSection;
 mod grid;
 mod hidden;
 mod sky;
 pub(super) use sky::sky_battle;
 
 use dtnext_rules_core::prelude::*;
-use super::runtime::RunTxn;
 use super::exploration::policy;
 use super::*;
 
@@ -50,7 +50,7 @@ fn leave_special(
 }
 
 pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
-    RunTxn::apply(state, |candidate| leave_special_zone_inner(candidate, pkg, now))
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| leave_special_zone_inner(candidate, pkg, now))
 }
 
 fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
@@ -69,9 +69,9 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
     if let Some(rules) = rules {
         (rules.after_special)(state, pkg, now, &mut current, &mut player)?;
     }
-    state.save_part("player", player)?;
-    state.save_changed(&current, "inventory", &inventory_before)?;
-    state.save_present(&current, &["map", "module"])?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_changed(&current, RunSection::Inventory, &inventory_before)?;
+    state.save_present(&current, &[RunSection::Map, RunSection::Module])?;
     Ok(())
 }
 
@@ -107,7 +107,7 @@ pub fn grid_move_and_battle_start(
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
         RuleError::reject_if(!same_node, "待战斗事件不能移动至其它节点")?;
-        return RunTxn::apply(state, |candidate| {
+        return crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
             if let Some(hunt) = hunt {
                 (hunt.start)(candidate, pkg, now, stage_id, squad, battle_id)?;
             } else {

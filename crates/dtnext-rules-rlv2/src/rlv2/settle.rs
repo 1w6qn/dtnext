@@ -1,5 +1,7 @@
 //! 挑战结算的 game.challenge 形状仅有官服 706 单个样本。
 
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use crate::rlv2::content::RogueTables;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -7,7 +9,7 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::common::{self, mode_id};
 use super::route::RunTermination;
-use super::runtime::{RunTxn, pending::PendingQueue, profile::Topic};
+use super::runtime::{pending::PendingQueue, profile::Topic};
 pub(super) mod policy;
 use policy::{FloorScore, GrowthCurrency, RecordPhase, ScoreInput, SettlementPolicy};
 
@@ -90,7 +92,7 @@ pub fn game_settle(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<GameSettleOutcome> {
-    RunTxn::apply(state, |state| game_settle_inner(state, pkg, now))
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|state, pkg, now| game_settle_inner(state, pkg, now))
 }
 
 fn game_settle_inner(
@@ -102,7 +104,7 @@ fn game_settle_inner(
     }
     let player = current.get("player").ok_or_else(common::no_run)?;
     let pending = PendingQueue::from_player(player);
-    let (_, settle) = pending.find_kind("GAME_SETTLE").or_bad_request("当前没有待结算的集成战略对局")?;
+    let (_, settle) = pending.find_kind(EventKind::GameSettle).or_bad_request("当前没有待结算的集成战略对局")?;
     let content = settle.get("content").ok_or_else(invalid)?;
     let success = content.field_i64("success").unwrap_or(0);
     let result = content.get("result").ok_or_else(invalid)?;
@@ -907,7 +909,7 @@ impl SettleSummary {
     pub(crate) fn save_brief(self, state: &mut PlayerState) -> RuleResult {
         crate::ext::ext_write(state, &["rlv2", "run", "terminalScore"], &self.frozen)?;
         crate::ext::ext_set(state, &["rlv2", "run", "terminalCause"], json!(self.cause))?;
-        state.save_part("record", json!({"brief": self.brief}))?;
+        state.save_part(RunSection::Record, json!({"brief": self.brief}))?;
         Ok(())
     }
 }

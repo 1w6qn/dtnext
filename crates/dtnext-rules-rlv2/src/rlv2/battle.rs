@@ -1,8 +1,10 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::exploration::{LandingIntent, LandingPlan, RouteKeySpend, node_position_is, plan_landing};
 use super::*;
 use super::map::stage_pool;
-use super::runtime::{RunTxn, pending::{EventId, PendingQueue}};
+use super::runtime::{pending::{EventId, PendingQueue}};
 
 pub(in crate::rlv2) use crate::rlv2::inventory::layers;
 pub(super) use setup::chests::{chest_traps, roll_chests, ChestRules, decode_chests};
@@ -51,7 +53,7 @@ pub fn move_and_battle_start(
     let hooks = BattleRules::for_theme(&theme).start;
     hooks.validate_move()?;
     hooks.validate_squad(state, squad)?;
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         let id = start_battle_at_node(candidate, pkg, now, to)?;
         hooks.before_moved_squad(candidate, pkg, squad)?;
         record_battle_squad(candidate, pkg, squad)?;
@@ -117,10 +119,7 @@ pub(super) fn record_battle_squad(state: &mut PlayerState, pkg: &Package, squad:
     if let Some(kind) = node.field_i64("type") { snapshot["kind"] = json!(kind); }
     if let Some(end) = node.field_bool("zone_end") { snapshot["zoneEnd"] = json!(end); }
     let queue = PendingQueue::view(player);
-    if let Some((index,event)) = queue.iter().enumerate().find(|(_,ev)| {
-        ev["type"] == "BATTLE" && ev["content"]["battle"]["state"] == 1 &&
-            snapshot.field_str("eventId").is_none_or(|id| ev.field_str("index") == Some(id))
-    }) {
+    if let Some((index,event)) = crate::rlv2::runtime::pending::started_battle(queue,snapshot.field_str("eventId")) {
         snapshot["eventId"] = json!(EventId::read(event)?.as_str());
         if let Some(parent) = queue.get(index+1).filter(|ev| ev["type"] == "BATTLE_SHOP") {
             snapshot["parentEvent"] = json!(EventId::read(parent)?.as_str());
@@ -212,11 +211,11 @@ fn start_battle_for_landing(
     if let Some(spend) = &cost.key_spend {
         match spend {
             RouteKeySpend::Vision => {
-                state.save_present(&current, &["module"])?;
+                state.save_present(&current, &[RunSection::Module])?;
             }
             RouteKeySpend::Consumable => {
                 hooks.spent_route_item(pkg, &detail, &current, &mut player);
-                state.save_present(&current, &["inventory"])?;
+                state.save_present(&current, &[RunSection::Inventory])?;
             }
         }
     }
@@ -246,14 +245,14 @@ fn start_battle_for_landing(
             runes: super::training_effects::battle_runes(phase.state, pkg, theme, zone),
         };
         hooks.moved_loadout(&mut phase, &mut loadout)?;
-        let mut pending = PendingQueue::from_player(phase.player);
+        let mut pending = PendingQueue::take(phase.player);
         pending.extend([loadout.moved(event_index)]);
         pending.install(phase.player);
         hooks.moved_ready(&mut phase)?;
     }
-    state.save_part("player", player)?;
-    state.save_part("map", map)?;
-    state.save_changed(&current, "module", &cost.module_before_visit)?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_part(RunSection::Map, map)?;
+    state.save_changed(&current, RunSection::Module, &cost.module_before_visit)?;
     fight.save(state, None)?;
     let entered = common::require_current(state)?;
     super::monthly::dungeon_entered(state, pkg, &entered, zone, now)?;
@@ -268,7 +267,7 @@ pub fn start_queued_battle(
     stage_id: &str,
     squad: &Value,
 ) -> RuleResult<String> {
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         let theme = current_theme(candidate).unwrap_or_default();
         let hooks = BattleRules::for_theme(&theme).start;
         hooks.validate_squad(candidate, squad)?;
@@ -294,7 +293,7 @@ fn start_queued_battle_inner(
     let mut player = common::require_player(state)?;
     RuleError::reject_if(player.field_str("state") != Some("PENDING"), "当前没有待启动的战斗事件")?;
     let mut pending = PendingQueue::from_player(&player);
-    let (event_index, queued) = pending.find_kind("BATTLE").or_bad_request("当前没有待启动的战斗事件")?;
+    let (event_index, queued) = pending.find_kind(EventKind::Battle).or_bad_request("当前没有待启动的战斗事件")?;
     RuleError::reject_if(event_index != 0, "当前还有未处理的事件")?;
     let event = EventId::read(queued)?;
     let queued_id = Some(event.as_str());
@@ -312,7 +311,7 @@ fn start_queued_battle_inner(
         return Err(RuleError::bad_request("当前游标位置无效"));
     };
     let marker = hooks.queued_marker(state, queued_id);
-    let mut map = state.run_part("map").or_bad_request("当前没有地图")?;
+    let mut map = state.run_part(RunSection::Map).or_bad_request("当前没有地图")?;
     let zone_key = zone.to_string();
     let shop_stages = super::map::shop_stages(&super::catalog::loaded(pkg)?.columns, &theme);
     let (node_index, node_stage) = zone_nodes(&map, &zone_key)?
@@ -381,9 +380,9 @@ fn start_queued_battle_inner(
         pending.install(phase.player);
         hooks.queued_ready(&mut phase, event_index)?;
     }
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     if stage_missing {
-        state.save_part("map", map)?;
+        state.save_part(RunSection::Map, map)?;
     }
     fight.save(state, Some(marker.hunt))?;
     hooks.after_queue_save(state, pkg, &stage, squad, marker)?;
@@ -413,7 +412,7 @@ pub fn battle_finish(
     now: i64,
     outcome: &BattleOutcome,
 ) -> RuleResult<BattleFinishOutcome> {
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         let theme = current_theme(candidate).unwrap_or_default();
         let rules = BattleRules::for_theme(&theme);
         let result = battle_finish_inner(candidate, pkg, now, outcome, rules)?;
@@ -434,14 +433,11 @@ fn battle_finish_inner(
     RuleError::reject_if(player.field_str("state") != Some("PENDING"), "当前没有进行中的集成战略战斗")?;
     let pending = PendingQueue::from_player(&player);
     let snapshot = crate::ext::ext_get(state, &["rlv2", "battle"]).or_bad_request("战斗上下文已丢失")?;
-    let started = pending.as_slice().iter().find(|event| {
-        event["type"] == "BATTLE" && event["content"]["battle"]["state"] == 1 &&
-            snapshot.field_str("eventId").is_none_or(|id| event.field_str("index") == Some(id))
-    }).or_bad_request("当前没有进行中的集成战略战斗")?;
+    let (_,started)=crate::rlv2::runtime::pending::started_battle(pending.as_slice(),snapshot.field_str("eventId")).or_bad_request("当前没有进行中的集成战略战斗")?;
     let battle_event = started["index"].as_str();
     let zone = snapshot.field_i64("zone").unwrap_or(0);
     let node_index = snapshot.field_str("node").unwrap_or_default();
-    let node = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "nodes", node_index]);
+    let node = (common::MapNode{zone:common::ZoneId(zone),node:node_index}).read(state).map(|row|row.to_value());
     let kind = snapshot.field_i64("kind").or_else(|| node.as_ref().and_then(|n| n.field_i64("type"))).unwrap_or(0);
     let zone_end = snapshot.field_bool("zoneEnd").or_else(|| node.as_ref().and_then(|n| n.field_bool("zone_end"))).unwrap_or(false);
     let stage = snapshot.field_str("stage").unwrap_or_default();
@@ -494,7 +490,7 @@ fn battle_finish_inner(
         build_terminal_event(&mut phase, &resolved, hooks, perfect, event_index)?
     };
     phase.player["pending"].as_array().or_internal("战斗结算时待办队列缺失")?;
-    let mut pending = PendingQueue::from_player(phase.player);
+    let mut pending = PendingQueue::take(phase.player);
     let replaced = if let Some(id) = battle_event {
         pending.replace(id, event)
     } else {
@@ -506,7 +502,7 @@ fn battle_finish_inner(
     phase.player["state"] = json!("PENDING");
     hooks.before_player_save(&mut phase, &resolved)?;
 
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     super::collection::battle_finished(state, pkg, now, &snapshot, outcome, resolved.victory, perfect)?;
     if has_reward { hooks.after_reward_commit(state, pkg)?; }
     crate::ext::ext_remove(state, &["rlv2", "battle"])?;

@@ -1,9 +1,7 @@
 use crate::rlv2::{
     common,
     content::RogueTables,
-    runtime::{
-        RunTxn,
-        profile::{Mode, Topic},
+    runtime::{profile::{Mode, Topic},
     },
 };
 use dtnext_rules_core::prelude::*;
@@ -292,7 +290,7 @@ pub fn expire_seed_activity(state: &mut PlayerState, pkg: &Package, now: i64) ->
     if !seed_expiry_due(state, now) {
         return Ok(false);
     }
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         super::actions::queue_termination(candidate, pkg, now, crate::rlv2::route::RunTermination::ActivityExpired)?;
         Ok(true)
     })

@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote,SpendKind,policy};
 use super::runtime::{Decision,RunTxn,pending::{EventId,PendingQueue}};
@@ -233,12 +235,12 @@ fn has_recruit_pending(player: &Value, ticket_index: &str) -> bool {
 }
 
 fn remove_recruit_pending(player: &mut Value, id: &str) -> bool {
-    let mut queue=PendingQueue::from_player(player);
-    let Some(event)=queue.as_slice().iter().find(|event|pending_ticket_index(event)==Some(id)) else {return false};
+    let Some(event)=PendingQueue::view(player).iter().find(|event|pending_ticket_index(event)==Some(id)) else {return false};
     let Ok(identity)=EventId::read(event) else {return false};
-    if queue.consume_kind(identity.as_str(),"RECRUIT").is_none(){return false;}
-    if queue.is_empty() && player["state"]=="PENDING" {player["state"]=json!("WAIT_MOVE");}
-    queue.install(player);
+    let mut queue=PendingQueue::take(player);
+    let removed=queue.consume_kind(identity.as_str(),EventKind::Recruit).is_some();
+    if !removed {queue.install(player);return false}
+    queue.project_ready(player);
     true
 }
 
@@ -251,7 +253,7 @@ fn ensure_recruit_pending(
         return Ok(false);
     }
     let event_index = next_event_index(state)?;
-    let mut pending=PendingQueue::from_player(player);
+    let mut pending=PendingQueue::take(player);
     pending.prepend(
         json!({
             "index": format!("e_{event_index}"),
@@ -303,8 +305,8 @@ fn retire_ticket(state: &mut PlayerState, pkg:&Package, current: &mut Value, id:
     finish_ticket_recruit_effects(state, id, None, false)?;
     let removed=remove_recruit_pending(&mut current["player"],id);
     let opened=publish_waiting_buff(state,pkg,current)?;
-    state.save_part("inventory",&current["inventory"])?;
-    if removed || opened {state.save_part("player",&current["player"])?;}
+    state.save_part(RunSection::Inventory,&current["inventory"])?;
+    if removed || opened {state.save_part(RunSection::Player,&current["player"])?;}
     Ok(())
 }
 
@@ -495,7 +497,7 @@ pub fn recruit_char(
     ticket_index: &str,
     option_id: &str,
 ) -> RuleResult<RecruitOutcome> {
-    RunTxn::decide(state,|candidate|{
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now|{
         let outcome=recruit_char_inner(candidate,pkg,now,ticket_index,option_id)?;
         if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
         refresh_recruit_progress(candidate,pkg)?;
@@ -644,7 +646,7 @@ fn recruit_char_inner(
         );
     }
     if current["module"] != module_before {
-        state.save_part("module", &current["module"])?;
+        state.save_part(RunSection::Module, &current["module"])?;
     }
     remove_recruit_pending(&mut player, ticket_index);
     current["player"] = player;
@@ -656,9 +658,9 @@ fn recruit_char_inner(
         .cloned()
         .unwrap_or_else(|| json!({}));
     let troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
-    state.save_part("player", player)?;
-    state.save_part("inventory", inventory)?;
-    state.save_part("troop", troop)?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_part(RunSection::Inventory, inventory)?;
+    state.save_part(RunSection::Troop, troop)?;
     if !custom_only && !upgrade {
         super::rogue_1::endings::note_archive_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
     }
@@ -699,8 +701,8 @@ pub fn close_recruit_ticket(state: &mut PlayerState, pkg:&Package, id: &str) -> 
             if !remove_recruit_pending(&mut current["player"], id) {
                 return Ok(false);
             }
-            if publish_waiting_buff(state,pkg,current)? {state.save_part("inventory",&current["inventory"])?;}
-            state.save_part("player", &current["player"])?;
+            if publish_waiting_buff(state,pkg,current)? {state.save_part(RunSection::Inventory,&current["inventory"])?;}
+            state.save_part(RunSection::Player, &current["player"])?;
             return Ok(true);
         }
         if policy::require(theme)?.recruit.wait_for_initial_group

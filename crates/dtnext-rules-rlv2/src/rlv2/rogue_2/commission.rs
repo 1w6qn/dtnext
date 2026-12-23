@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
@@ -486,7 +487,7 @@ pub fn node_mission(
     action: NodeMissionAction,
 ) -> RuleResult<bool> {
     RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有水月与深蓝之树对局")?;
-    let mut player = state.run_part("player")
+    let mut player = state.run_part(RunSection::Player)
         .unwrap_or_default();
     let status = player["nodeMission"]["state"].as_i64();
     match action {
@@ -521,7 +522,7 @@ pub fn node_mission(
             player["state"] = json!("PENDING");
             player["pending"] =
                 json!([{"index":format!("e_{seq}"),"type":"SCENE","content":{"scene":reward}}]);
-            state.save_part("player", player)?;
+            state.save_part(RunSection::Player, player)?;
             set_event_seq(state, seq + 1)?;
             run_counter_add(state, &["nodeMissions"], 1);
         }

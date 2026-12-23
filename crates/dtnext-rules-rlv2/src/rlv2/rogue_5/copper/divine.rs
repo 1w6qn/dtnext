@@ -1,3 +1,4 @@
+use crate::rlv2::runtime::pending::EventKind;
 use dtnext_rules_core::some_or;
 use super::*;
 use crate::rlv2::battle_reward::RunRewards;
@@ -757,7 +758,7 @@ pub(super) fn confirm(
     let index = pending.len().saturating_sub(existing);
     pending.insert(
         index,
-        pending_event("SCENE", seq, json!({"scene":scene})),
+        pending_event(EventKind::Scene, seq, json!({"scene":scene})),
     );
     current["player"] = player;
     crate::ext::ext_remove(state, path)?;

@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
@@ -116,6 +117,6 @@ pub(in crate::rlv2) fn resolve(
         pending.remove(pending_index + 1);
     }
     pending[pending_index] = next;
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(Vec::new())
 }

@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use super::*;
 
 pub(in crate::rlv2) struct BandPlan {
@@ -21,7 +23,7 @@ impl BandPlan {
             )?;
         }
         let mut pending = PendingQueue::from_player(player);
-        let Some((position, offer)) = pending.find_kind("GAME_INIT_RELIC") else {
+        let Some((position, offer)) = pending.find_kind(EventKind::GameInitRelic) else {
             return Ok(None);
         };
         if position != 0 {
@@ -154,7 +156,7 @@ mod hooks {
         if grant.deferred_count <= 0 {
             return Ok(());
         }
-        let game = state.run_part("game").unwrap_or_default();
+        let game = state.run_part(RunSection::Game).unwrap_or_default();
         let mut current = json!({
             "game":game, "player":grant.player.take(), "inventory":grant.inventory.take(), "module":grant.module.take(),
         });
@@ -278,8 +280,8 @@ mod hooks {
             }
         }
         recruit_effects::freeze_tactical_upgrades(state, pkg, band)?;
-        state.save_part("player", grant.player)?;
-        state.save_present(&current, &["inventory", "module", "troop", "buff"])?;
+        state.save_part(RunSection::Player, grant.player)?;
+        state.save_present(&current, &[RunSection::Inventory, RunSection::Module, RunSection::Troop, RunSection::Buff])?;
         Ok(pushes)
     }
 }
@@ -335,7 +337,7 @@ pub(in crate::rlv2) fn choose_band(
     now: i64,
     select: &str,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |state| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|state, pkg, now| {
         let theme = common::require_playable_theme(state, pkg)?;
         let topic = Topic::parse(&theme).or_bad_request("当前主题没有可用的开局配方")?;
         let rules = topic.profile().opening.band;
@@ -358,7 +360,7 @@ pub(in crate::rlv2) fn choose_band(
         );
         let id = pick_band_grant(pkg, &theme, &item, draw, pool.as_ref());
         let mut inventory = state
-            .run_part("inventory")
+            .run_part(RunSection::Inventory)
             .unwrap_or_else(|| json!({"relic": {}, "recruit": {}}));
         let mut relics = inventory.field_object("relic").cloned().unwrap_or_default();
         let index = next_slot_index(relics.keys(), "r_", 0);
@@ -370,13 +372,13 @@ pub(in crate::rlv2) fn choose_band(
             obj.insert("relic".into(), Value::Object(relics));
         }
         let mut troop = state
-            .run_part("troop")
+            .run_part(RunSection::Troop)
             .unwrap_or_else(|| json!({"chars": {}}));
         if rules.training {
             training_effects::apply_band(state, pkg, &theme, &id, &mut troop)?;
         }
         let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let module = state.run_part("module").unwrap_or_else(|| json!({}));
+        let module = state.run_part(RunSection::Module).unwrap_or_else(|| json!({}));
         let mut grant = BandGrant {
             player,
             inventory,
@@ -451,10 +453,10 @@ pub(in crate::rlv2) fn choose_band(
             return publish(state, pkg, grant, &id, now);
         }
         recruit_effects::freeze_tactical_upgrades(state, pkg, &id)?;
-        state.save_part("player", grant.player)?;
-        state.save_part("inventory", grant.inventory)?;
-        state.save_part("module", grant.module)?;
-        state.save_part("troop", grant.troop)?;
+        state.save_part(RunSection::Player, grant.player)?;
+        state.save_part(RunSection::Inventory, grant.inventory)?;
+        state.save_part(RunSection::Module, grant.module)?;
+        state.save_part(RunSection::Troop, grant.troop)?;
         Ok(Vec::new())
     })
 }

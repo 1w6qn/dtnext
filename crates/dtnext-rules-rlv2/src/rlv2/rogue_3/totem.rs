@@ -279,7 +279,7 @@ pub fn use_totem(
     let origin =
         position(&current["player"]["cursor"]["position"]).or_else(|| portal.then_some((0, 0)));
     let mut shadow = super::super::exploration::truth_zone(state, &zone_key);
-    let rng_seed = seed(now, THEME, &format!("totem|{zone}|{first}|{second}"));
+    let rng_seed = crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["rogue_3/use-totem", &zone.to_string(),first,second])?;
     let wide = has_affix("rogue_3_totem_enchant_4");
     let continuity = has_affix("rogue_3_totem_enchant_1");
     let heal_affix = synergy && has_affix("rogue_3_totem_enchant_2");
@@ -310,7 +310,7 @@ pub fn use_totem(
             .unwrap_or(&Value::Null);
         let previous_type = real_type(node, truth);
         let stage = match transformation {
-            Some(ELITE) => elite_stage(&detail, stage_floor(&zone_id, zone), seed(now, THEME, id)),
+            Some(ELITE) => elite_stage(&detail, stage_floor(&zone_id, zone), crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_3/totem-stage", &zone.to_string(),first,second,id])),
             Some(EV_BATTLE_SHOP) => map::shop_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, THEME, stage_floor(&zone_id, zone)),
             _ => None,
         };

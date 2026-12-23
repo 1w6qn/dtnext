@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::some_or;
 use super::*;
 
@@ -382,7 +383,7 @@ pub fn choose_initial_recruit_set(
     now: i64,
     select: &str,
 ) -> RuleResult {
-    RunTxn::decide(state,|candidate|{
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now|{
         let changed=choose_initial_recruit_set_inner(candidate,pkg,now,select)?;
         Ok(if changed {Decision::Commit(())} else {Decision::Unchanged(())})
     })
@@ -484,7 +485,7 @@ fn choose_initial_recruit_set_inner(
     ));
     RuleError::internal_if(picked.is_empty(), "开局招募组合没有可用招募券")?;
 
-    let mut inventory = state.run_part("inventory")
+    let mut inventory = state.run_part(RunSection::Inventory)
         .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
     let mut recruit_map = inventory.field_object("recruit")
         .cloned()
@@ -528,8 +529,8 @@ fn choose_initial_recruit_set_inner(
     if theme != "rogue_2" {
         crate::rlv2::settle::record_opening(state, &inventory, select)?;
     }
-    state.save_part("player", player)?;
-    state.save_part("inventory", inventory)?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_part(RunSection::Inventory, inventory)?;
     Ok(true)
 }
 

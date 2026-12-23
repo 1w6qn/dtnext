@@ -1,3 +1,5 @@
+use crate::rlv2::runtime::pending::EventKind;
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::RunRewards;
 use super::super::opening::sync_months;
@@ -262,7 +264,7 @@ pub(in crate::rlv2) fn prepare(
                 })
             })
             .collect();
-        events.push("GAME_INIT_TEAM", "initTeam", json!({"chars":previews,"team":game["predefined"]}));
+        events.push(EventKind::GameInitTeam, "initTeam", json!({"chars":previews,"team":game["predefined"]}));
         crate::ext::ext_set(state, INITIAL_TEAM, json!(team))?;
     }
     let bands = band_options(vec_strings(init, "InitialBandRelic").into_iter()
@@ -319,9 +321,9 @@ pub(in crate::rlv2) fn finish_initial_event(
         }
         _ => return Err(out_of_order()),
     }
-    state.save_part("player", player)?;
-    state.save_part("inventory", &current["inventory"])?;
-    state.save_part("troop", &current["troop"])?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_part(RunSection::Inventory, &current["inventory"])?;
+    state.save_part(RunSection::Troop, &current["troop"])?;
     Ok(true)
 }
 
@@ -382,8 +384,8 @@ pub(in crate::rlv2) fn choose_support(
     } else {
         RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, &mut current, &item)?
     };
-    state.save_part("player", player)?;
-    state.save_part("inventory", current["inventory"].take())?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_part(RunSection::Inventory, current["inventory"].take())?;
     Ok(SelectChoiceOutcome {
         items: vec![item],
         push_messages,
@@ -442,7 +444,7 @@ pub(in crate::rlv2) fn challenge_progress<'a>(
 }
 
 pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, player: &mut Value) {
-    let game = some_or!(state.run_part("game"), return);
+    let game = some_or!(state.run_part(RunSection::Game), return);
     if game["theme"] != THEME || game["mode"] != "CHALLENGE" {
         return;
     }

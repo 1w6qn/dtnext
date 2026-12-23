@@ -1,11 +1,65 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::RLV2_TABLE;
 
+/// Native ModuleTypes determine composition. The set belongs to one immutable package;
+/// public module state is different, e.g. CANDLE uses ticket/operator state rather
+/// than requiring a fictitious current.module.candle object.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::rlv2) enum Mechanism { SanCheck=1, Dice=2, Chaos=3, TotemBuff=4, Vision=5, Fragment=6, Disaster=7, NodeUpgrade=8, Copper=9, Wrath=10, Candle=11, Sky=12, GridZone=13, Weather=14, Scrap=15 }
+impl Mechanism {
+    const ALL:[Self;15]=[Self::SanCheck, Self::Dice, Self::Chaos, Self::TotemBuff, Self::Vision, Self::Fragment, Self::Disaster, Self::NodeUpgrade, Self::Copper, Self::Wrath, Self::Candle, Self::Sky, Self::GridZone, Self::Weather, Self::Scrap];
+    const fn field(self)->&'static str { match self { Self::SanCheck=>"SanCheck", Self::Dice=>"Dice", Self::Chaos=>"Chaos", Self::TotemBuff=>"TotemBuff", Self::Vision=>"Vision", Self::Fragment=>"Fragment", Self::Disaster=>"Disaster", Self::NodeUpgrade=>"NodeUpgrade", Self::Copper=>"Copper", Self::Wrath=>"Wrath", Self::Candle=>"Candle", Self::Sky=>"Sky", Self::GridZone=>"GridZone", Self::Weather=>"Weather", Self::Scrap=>"Scrap" } }
+    fn from_id(id:i64)->Option<Self>{Self::ALL.into_iter().find(|k|*k as i64==id)}
+    fn mask(self)->u16{1u16<<(self as u8)}
+}
+#[derive(Default)]
+struct ModuleSets(std::collections::BTreeMap<String,Result<u16,String>>);
+fn declared(row:Option<Record<'_>>)->Result<Option<u16>,String>{
+    let Some(row)=row else{return Ok(None)};
+    let Some(kinds)=row.list("ModuleTypes") else{return Ok(None)};
+    let mut mask=0;for i in 0..kinds.len(){let id=kinds.i64(i).ok_or_else(||format!("ModuleTypes[{i}] 不是原生整数"))?;
+       if id==0{continue}
+       let k=Mechanism::from_id(id).ok_or_else(||format!("不支持的 ModuleType {id}"))?;
+       if mask&k.mask()!=0{return Err(format!("重复的 ModuleType {id}"))}mask|=k.mask();
+    }Ok(Some(mask))
+}
+fn module_sets(pkg:&Package)->std::sync::Arc<ModuleSets>{
+    pkg.cached_projection(||{
+        let mut all=ModuleSets::default();for id in pkg.keys(RLV2_TABLE,"Topics").unwrap_or_default(){
+            let topic=pkg.record(RLV2_TABLE,"Topics",&id);let doc=pkg.record(RLV2_TABLE,"Modules",&id);
+            let parsed=(||{let a=declared(topic)?;let b=declared(doc)?;
+                let mask=match(a,b){(Some(x),Some(y)) if x!=y=>return Err("Topics 与 Modules 的 ModuleTypes 不一致".into()),
+                    (Some(x),_)|(_,Some(x))=>x,
+                    // Old schemas without a declaration are inferred from their own native tables only.
+                    (None,None)=>Mechanism::ALL.into_iter().filter(|k|doc.and_then(|v|v.table(k.field())).is_some()).fold(0,|mask,k|mask|k.mask())};
+                for m in Mechanism::ALL{if mask&m.mask()!=0 && doc.and_then(|d|d.table(m.field())).is_none(){return Err(format!("模块 {} 缺少本版本配置",m.field()));}}
+                Ok(mask)})();all.0.insert(id,parsed);
+        }all
+    })
+}
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) struct ModuleCatalog<'p>{ mask:u16, native:Option<Record<'p>> }
+impl<'p> ModuleCatalog<'p>{
+    pub(in crate::rlv2) fn load(pkg:&'p Package,theme:&str)->RuleResult<Self>{
+        let masks=module_sets(pkg);
+        let mask=match masks.0.get(theme){Some(Ok(mask))=>*mask,Some(Err(why))=>return Err(RuleError::bad_request(format!("{theme}: {why}"))),None=>return Err(RuleError::bad_request(format!("未声明的探索主题 {theme}")))};
+        Ok(Self{mask,native:pkg.record(RLV2_TABLE,"Modules",theme)})
+    }
+    pub(in crate::rlv2) fn config(self,kind:Mechanism)->Option<Record<'p>>{
+        if self.mask&kind.mask()==0{return None}self.native?.table(kind.field())
+    }
+    // The existing data-defined difficulty hooks name modules by their native fields.
+    pub(in crate::rlv2) fn table(self,name:&str)->Option<Record<'p>>{
+        self.config(Mechanism::ALL.into_iter().find(|k|k.field()==name)?)
+    }
+}
+
 pub(super) trait RogueTables {
     fn rogue_root(&self) -> Option<Record<'_>>;
     fn rogue_topic(&self, theme: &str) -> Option<Record<'_>>;
     fn rogue_detail(&self, theme: &str) -> Option<Record<'_>>;
-    fn rogue_module(&self, theme: &str) -> Option<Record<'_>>;
+    fn rogue_module(&self, theme: &str) -> Option<ModuleCatalog<'_>>;
 }
 
 impl RogueTables for Package {
@@ -21,8 +75,8 @@ impl RogueTables for Package {
         self.record(RLV2_TABLE, "Details", theme)
     }
 
-    fn rogue_module(&self, theme: &str) -> Option<Record<'_>> {
-        self.record(RLV2_TABLE, "Modules", theme)
+    fn rogue_module(&self, theme: &str) -> Option<ModuleCatalog<'_>> {
+        ModuleCatalog::load(self, theme).ok()
     }
 }
 

@@ -1,5 +1,5 @@
 //! Common expedition route transactions and ordered transition hooks.
-use super::{current_theme, runtime::{RunTxn, profile::Topic}};
+use super::{current_theme, runtime::{profile::Topic}};
 use dtnext_rules_core::prelude::*;
 use policy::ExpeditionRules;
 
@@ -159,7 +159,7 @@ pub fn expedition_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         let current = candidate.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
         rules(current["game"]["theme"].as_str()).select(candidate, pkg, current, now, choice, leave)
     })
@@ -170,7 +170,7 @@ pub fn confirm_expedition_return(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult {
-    RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         let theme = current_theme(candidate);
         rules(theme.as_deref()).confirm(candidate, pkg, now)
     })

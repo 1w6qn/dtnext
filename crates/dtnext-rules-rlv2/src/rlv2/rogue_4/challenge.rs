@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -39,7 +40,7 @@ pub(in crate::rlv2) fn initialise(current: &mut Value) {
 }
 
 pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> RuleResult {
-    if state.run_part("game")
+    if state.run_part(RunSection::Game)
         .and_then(|game| challenge_id(&game))
         .is_none()
     {

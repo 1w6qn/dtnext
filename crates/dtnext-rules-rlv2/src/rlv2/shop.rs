@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::economy::{NativeResource, ResourceQuote, SpendKind, TradePlan, policy, record_shop_payment};
@@ -1628,7 +1629,7 @@ pub fn shop_action_with_pushes(
     recycle: &[String],
     leave: bool,
 ) -> RuleResult<(bool, Vec<Value>)> {
-    RunTxn::decide(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now| {
         let outcome=apply_shop_action(candidate,pkg,now,buy,recycle,leave)?;
         if !outcome.0 { return Ok(Decision::Unchanged(outcome)); }
         super::runtime::profile::refresh_trade_missions(candidate,pkg)?;
@@ -1837,7 +1838,7 @@ fn apply_shop_action(
         map_changed |= finish(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     if current.get("buff") != buff_before.as_ref() {
-        state.save_part("buff", &current["buff"])?;
+        state.save_part(RunSection::Buff, &current["buff"])?;
     }
     current["player"] = player.clone();
     if merchant.individual_regions && module_before.as_ref().map(super::exploration::vision_value)
@@ -1845,7 +1846,7 @@ fn apply_shop_action(
     {
         super::exploration::refresh_cursor_fog(state, pkg, &mut current)?;
     }
-    state.save_changed(&current,"troop",&troop_before)?;
+    state.save_changed(&current,RunSection::Troop,&troop_before)?;
     if merchant.dice_refresh && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
         player["state"] = json!("PENDING");
         current["player"] = player.clone();
@@ -1862,11 +1863,11 @@ fn apply_shop_action(
         player=current["player"].clone();
     }
 
-    state.save_part("player", player)?;
-    state.save_changed(&current, "inventory", &inventory_before)?;
-    state.save_changed(&current, "module", &module_before)?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_changed(&current, RunSection::Inventory, &inventory_before)?;
+    state.save_changed(&current, RunSection::Module, &module_before)?;
     if map_changed || current.get("map") != map_before.as_ref() {
-        state.save_present(&current, &["map"])?;
+        state.save_present(&current, &[RunSection::Map])?;
     }
     if bought > 0 && !employ {
         run_counter_add(state, &["shopBuy"], bought);
@@ -1966,7 +1967,7 @@ pub(super) fn refresh_rogue_6_shelf(
 
 /// `/rlv2/refreshShop`：r2 先扣骰子并生成 DICE（延迟换货），其余主题直接换货。
 pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
-    RunTxn::decide(state,|candidate|{
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now|{
         let changed=apply_refresh_shop(candidate,pkg,now)?;
         Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
     })
@@ -2002,10 +2003,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             return Ok(false);
         }
         project_rogue_6_shelf(&mut current, &zone, &node, &shop);
-        state.save_part("module", current["module"].take())?;
+        state.save_part(RunSection::Module, current["module"].take())?;
         save_visit_shelf(&mut pending, &visit.id, shop)?;
         pending.install(&mut player);
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Player, player)?;
         return Ok(true);
     }
     let pool_config = active_pool_config(state, &theme)?;
@@ -2029,9 +2030,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
                 (venue.project)(&mut current,&zone,&node,&shop);
                 save_visit_shelf(&mut pending, &visit.id, shop)?;
                 pending.install(&mut player);
-                state.save_part("player", player)?;
-                state.save_part("inventory", current["inventory"].take())?;
-                state.save_part("module", current["module"].take())?;
+                state.save_part(RunSection::Player, player)?;
+                state.save_part(RunSection::Inventory, current["inventory"].take())?;
+                state.save_part(RunSection::Module, current["module"].take())?;
                 run_counter_add(state, &["shopRefresh"], 1);
                 return Ok(true);
             }
@@ -2094,8 +2095,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             &["rlv2", "shopRefresh"],
             json!({ "event": event_index_text, "diceEvent": dice_index, "generation": generation }),
         )?;
-        state.save_part("player", player)?;
-        state.save_changed(&current, "module", &module_before)?;
+        state.save_part(RunSection::Player, player)?;
+        state.save_changed(&current, RunSection::Module, &module_before)?;
         super::common::run_counter_add(state, &["shopRefresh"], 1);
         return Ok(true);
     }
@@ -2132,8 +2133,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     pending.install(&mut player);
     player["state"] = json!("PENDING");
     current["player"] = player.clone();
-    state.save_part("player", player)?;
-    state.save_changed(&current, "inventory", &inventory_before)?;
+    state.save_part(RunSection::Player, player)?;
+    state.save_changed(&current, RunSection::Inventory, &inventory_before)?;
     super::common::run_counter_add(state, &["shopRefresh"], 1);
     Ok(true)
 }
@@ -2215,7 +2216,7 @@ fn apply_shop_battle_start(state:&mut PlayerState)->RuleResult<bool>{
         })]);
     RuleError::internal_if(!queued,"商店战斗缺少原始货架")?;
     pending.install(&mut player);
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(true)
 }
 fn take_shop_item(

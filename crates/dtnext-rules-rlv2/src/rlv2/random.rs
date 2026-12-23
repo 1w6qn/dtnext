@@ -35,13 +35,20 @@ impl RunRandom {
         let theme = game.field_str("theme").or_bad_request("探索主题缺失")?;
         let grade = game["modeGrade"].as_i64().unwrap_or(0);
         let mut h = Self::mix(0xcbf2_9ce4_8422_2325, b"dtnext/rogue/random/v1");
-        for value in [theme, game.field_str("mode").unwrap_or("NORMAL"), game["predefined"].str_or_empty()] {
-            h = Self::mix(h, value.as_bytes());
-        }
-        h = Self::mix(h, &grade.to_le_bytes());
         if let Some(preset) = preset {
-            return Ok(Self(Self::mix(Self::mix(h, b"preset"), preset.as_bytes())));
+            // The selected actual grade constrains its rules, not the entire map's random root.
+            if let Some((head,suffix))=preset.split_once(','){
+                if let (Some(root),Some((code_theme,_)))=(Self::local_share_root(head),suffix.split_once(',')){
+                    if code_theme==theme{return Ok(Self(root))}
+                }
+            }
+            h=Self::mix(h,theme.as_bytes());
+            return Ok(Self(Self::mix(Self::mix(h,b"preset"),preset.as_bytes())));
         }
+        for value in [theme,game.field_str("mode").unwrap_or("NORMAL"),game["predefined"].str_or_empty()]{
+            h=Self::mix(h,value.as_bytes());
+        }
+        h=Self::mix(h,&grade.to_le_bytes());
         let start = game.field_i64("start").or_bad_request("探索开始时间缺失")?;
         h = Self::mix(h, &start.to_le_bytes());
         let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
@@ -95,8 +102,11 @@ impl RunRandom {
     /// Use only for genuinely sequential draws; queries and fixed-scope offers use derive.
     pub(in crate::rlv2) fn next(state: &mut PlayerState, domain: RngDomain, scope: &[&str]) -> RuleResult<u64> {
         let run = Self::load(state)?;
-        let path = ["rlv2","run","randomSteps",domain.tag()];
-        let step = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+        // Length-prefixed parts keep unrelated committed sources independent.
+        // Public event IDs/queue depth are not draw addresses.
+        let address=scope.iter().map(|s|format!("{}:{s}",s.len())).collect::<String>();
+        let path=["rlv2","run","randomStreams",domain.tag(),address.as_str()];
+        let step=crate::ext::ext_get_i64(state,&path).unwrap_or(0);
         let next = step.checked_add(1).or_internal("本局随机流计数已用尽")?;
         crate::ext::ext_set_i64(state, &path, next)?;
         Ok(Self::mix(run.derive(domain, scope), &step.to_le_bytes()))

@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote, SpendKind, credit_gold, policy};
 use super::runtime::{Decision,RunTxn};
@@ -314,13 +315,13 @@ fn save_bank_visit(state:&mut PlayerState,mut player:Value,id:super::runtime::pe
     let mut pending=super::runtime::pending::PendingQueue::from_player(&player);
     super::shop::save_visit_shelf(&mut pending,&id,shop)?;
     pending.install(&mut player);
-    state.save_part("player",player)?;
+    state.save_part(RunSection::Player,player)?;
     state.set_value(&["rlv2","outer",theme,"bank"],bank)?;
     Ok(())
 }
 
 pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
-    RunTxn::decide(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now| {
         let changed=bank_put_inner(candidate,pkg,now)?;
         Ok(if changed {Decision::Commit(true)} else {Decision::Unchanged(false)})
     })
@@ -550,7 +551,7 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     record_bank_step(state, &current, &bank, BankActivity::Withdraw, taken)?;
     save_bank_visit(state,player,visit.id,shop,&theme,bank)?;
     if exchange {
-        state.save_part("inventory", &current["inventory"])?;
+        state.save_part(RunSection::Inventory, &current["inventory"])?;
     }
     run_counter_add(state, &["bankWithdraw"], taken);
     if let Some(update)=rules.after_grant { update(state,pkg)?; }

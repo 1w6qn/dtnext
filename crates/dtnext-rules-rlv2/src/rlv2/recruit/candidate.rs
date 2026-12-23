@@ -322,16 +322,7 @@ pub(in crate::rlv2) mod assist {
         profiles: &[Value],
     ) -> RuleResult<bool> {
         let theme = common::require_theme(state)?;
-        let Some(ticket_id) = state
-            .get(&[
-                "rlv2",
-                "current",
-                "inventory",
-                "recruit",
-                ticket_index,
-                "id",
-            ])
-            .and_then(|value| value.as_str().map(str::to_string))
+        let Some(ticket_id) = common::TicketId(ticket_index).definition(state)
         else {
             return Ok(false);
         };
@@ -482,7 +473,7 @@ pub(in crate::rlv2) mod assist {
             ticket[key][profession] = Value::Array(entries);
         }
         current["inventory"]["recruit"][ticket_index] = ticket;
-        state.save_part("inventory", current["inventory"].take())?;
+        state.save_part(crate::rlv2::common::RunSection::Inventory, current["inventory"].take())?;
         save_ticket_recruit_effects(
             state,
             ticket_index,
@@ -519,7 +510,7 @@ pub(in crate::rlv2) mod assist {
         assist_uid: &str,
         assist_char_id: &str,
     ) -> RuleResult<RecruitOutcome> {
-        RunTxn::decide(state,|candidate|{
+        crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now|{
             let outcome=recruit_assist_char_inner(candidate,pkg,now,ticket_index,profession,assist_uid,assist_char_id)?;
             if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
             refresh_recruit_progress(candidate,pkg)?;
@@ -674,16 +665,16 @@ pub(in crate::rlv2) mod assist {
         if let Some(roster)=rules.roster{roster(state,pkg,&current,&mut player,upgrade)?;}
         crate::rlv2::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
         if current["module"] != module_before {
-            state.save_part("module", &current["module"])?;
+            state.save_part(crate::rlv2::common::RunSection::Module, &current["module"])?;
         }
 
         remove_recruit_pending(&mut player, ticket_index);
         current["player"]=player;
         finish_ticket_recruit_effects(state,ticket_index,Some(&format!("assist:{profession}:{assist_uid}:{assist_char_id}")),true)?;
         publish_waiting_buff(state,pkg,&mut current)?;
-        state.save_part("player", &current["player"])?;
-        state.save_part("inventory", &current["inventory"])?;
-        state.save_part("troop", &current["troop"])?;
+        state.save_part(crate::rlv2::common::RunSection::Player, &current["player"])?;
+        state.save_part(crate::rlv2::common::RunSection::Inventory, &current["inventory"])?;
+        state.save_part(crate::rlv2::common::RunSection::Troop, &current["troop"])?;
         crate::rlv2::rogue_1::endings::note_archive_roster(state, pkg, &current["game"], &current["troop"]["chars"])?;
         if let Some(refresh)=rules.troop_refresh{refresh(state,pkg)?;}
         scrap::on_recruit(state)?;

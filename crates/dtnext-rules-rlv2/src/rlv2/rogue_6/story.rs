@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::{event_kind::INCIDENT, push};
 use super::super::*;
@@ -121,7 +122,7 @@ mod battle {
             let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);
             let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
             pushes.extend(crate::rlv2::rogue_6_relics::gain(state, pkg, &detail, &mut current, player, id, now)?);
-            state.save_part("inventory", current["inventory"].take())?;
+            state.save_part(RunSection::Inventory, current["inventory"].take())?;
             pushes.extend(notify_ending(player, "ro6_ending_4"));
             pushes.push(push::random_relic(id));
         }

@@ -85,7 +85,7 @@ pub(in crate::rlv2) mod battle_finish {
                     if crate::rlv2::battle::layers::advance(p.pkg, &mut current, b.theme, "layer_zone_in_up_elite_down", |_, buff| {
                         buff.num("down_layer").map(|n| -(n as i64))
                     }) {
-                        p.state.save_part("inventory", &current["inventory"])?;
+                        p.state.save_part(crate::rlv2::common::RunSection::Inventory, &current["inventory"])?;
                     }
                 }
             }

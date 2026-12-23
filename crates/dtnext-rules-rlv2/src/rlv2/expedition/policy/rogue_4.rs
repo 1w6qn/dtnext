@@ -1,4 +1,5 @@
 //! Sarkaz: preparation and payment are separate; the queued receipt pays on confirm.
+use crate::rlv2::common::RunSection;
 use crate::rlv2::{
     choice,
     content,
@@ -93,7 +94,7 @@ pub(super) fn prepare_deferred_return(
     }
     current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
     current["troop"]["hasExpeditionReturn"] = json!(true);
-    state.save_part("troop", &current["troop"])?;
+    state.save_part(RunSection::Troop, &current["troop"])?;
     Ok(())
 }
 

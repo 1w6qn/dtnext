@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 pub(in crate::rlv2) mod effects;
 use crate::rlv2::content::RogueTables;
 use super::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
@@ -155,7 +156,7 @@ pub(in crate::rlv2) fn run_nodes(state: &mut PlayerState, theme: &str) -> Option
         _ => return None,
     };
     crate::ext::ext_get(state, path).or_else(|| {
-        let game = state.run_part("game")?;
+        let game = state.run_part(RunSection::Game)?;
         if game["theme"].as_str() != Some(theme)
             || theme == "rogue_4" && game["mode"] != "NORMAL"
             || theme == "rogue_1" && !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
@@ -270,7 +271,7 @@ pub(super) fn apply_rogue_1_initial(pkg: &Package, unlocked: Option<&Value>, pla
 }
 
 fn rogue_1_run_unlocked(state: &mut PlayerState) -> Option<Value> {
-    let game = state.run_part("game")?;
+    let game = state.run_part(RunSection::Game)?;
     if game["theme"] != "rogue_1" || !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
         return None;
     }

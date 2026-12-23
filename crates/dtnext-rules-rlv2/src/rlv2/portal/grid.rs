@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::content::RogueTables;
 use crate::rlv2::{cursor_node, CursorNode, push};
 use crate::rlv2::rogue_6_bands as bands;
@@ -1554,11 +1555,11 @@ fn finish_grid_route(
     pushes.push(push::node_change(changed));
     crate::rlv2::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     scrap::removal_delta(state, &current)?;
-    state.save_part("map", current["map"].take())?;
-    state.save_part("module", current["module"].take())?;
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Map, current["map"].take())?;
+    state.save_part(RunSection::Module, current["module"].take())?;
+    state.save_part(RunSection::Player, player)?;
     if let Some(inventory) = current.get_mut("inventory") {
-        state.save_part("inventory", inventory.take())?;
+        state.save_part(RunSection::Inventory, inventory.take())?;
     }
     Ok(pushes)
 }
@@ -1617,7 +1618,7 @@ fn execute_route(
     let plan = prepare_route(state, pkg, &current, now, route)?;
     terminal.validate(&plan)?;
 
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         if matches!(terminal, Terminal::Move) {
             use crate::rlv2::rogue_6_relics::surprise;
             if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
@@ -1725,7 +1726,7 @@ fn reopen_current_merchant(
         .as_i64().filter(|&remain| remain > 0).or_bad_request("网格行动力不足")?;
     let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
 
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         let event = super::super::next_event_index(candidate)?;
         training::spent(candidate, &current, "moveAp", 1)?;
         monthly::visit_node(candidate, pkg, kind);
@@ -1749,10 +1750,10 @@ fn reopen_current_merchant(
         })]);
         pending.install(&mut player);
         player["state"] = json!("PENDING");
-        candidate.save_part("module", current["module"].take())?;
-        candidate.save_part("player", player)?;
+        candidate.save_part(RunSection::Module, current["module"].take())?;
+        candidate.save_part(RunSection::Player, player)?;
         if let Some(inventory) = current.get_mut("inventory") {
-            candidate.save_part("inventory", inventory.take())?;
+            candidate.save_part(RunSection::Inventory, inventory.take())?;
         }
         pushes.push(push::node_arrive(kind));
         Ok(Some(pushes))
@@ -1790,16 +1791,16 @@ pub fn empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     let remain = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
     RuleError::reject_if(remain <= 0, "网格行动力不足")?;
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         super::super::run_counter_add(candidate, &["emptySteps"], 1);
         crate::rlv2::training::spent(candidate, &current, "moveAp", 1)?;
         let mut pushes = Vec::new();
         if crate::rlv2::rogue_6_mechanics::after_action(candidate, pkg, now, &mut current, &mut player, &mut pushes)?
         {
-            candidate.save_part("map", current["map"].take())?;
-            candidate.save_part("player", player)?;
+            candidate.save_part(RunSection::Map, current["map"].take())?;
+            candidate.save_part(RunSection::Player, player)?;
         }
-        candidate.save_part("module", current["module"].take())?;
+        candidate.save_part(RunSection::Module, current["module"].take())?;
         Ok(pushes)
     })
 }
@@ -1814,7 +1815,7 @@ pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         return Ok(Vec::new());
     }
     let mut player = player;
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
+    crate::rlv2::runtime::ActionContext::new(state, pkg, now).apply(|candidate, pkg, now| {
         current["module"]["gridZone"]["needConfirmStepZero"] = json!(false);
         player["state"] = json!(if has_pending(&player) {
             "PENDING"
@@ -1824,10 +1825,10 @@ pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         let mut pushes = Vec::new();
         if crate::rlv2::rogue_6_mechanics::after_action(candidate, pkg, now, &mut current, &mut player, &mut pushes)?
         {
-            candidate.save_part("map", current["map"].take())?;
+            candidate.save_part(RunSection::Map, current["map"].take())?;
         }
-        candidate.save_part("module", current["module"].take())?;
-        candidate.save_part("player", player)?;
+        candidate.save_part(RunSection::Module, current["module"].take())?;
+        candidate.save_part(RunSection::Player, player)?;
         Ok(pushes)
     })
 }

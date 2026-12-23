@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
@@ -60,9 +61,9 @@ pub(in crate::rlv2) mod surprise {
         player["pending"] = json!([event]);
         set_event_seq(state, seq + 1)?;
         scrap::removal_delta(state, &current)?;
-        state.save_part("module", current["module"].take())?;
-        state.save_part("inventory", current["inventory"].take())?;
-        state.save_part("player", player)?;
+        state.save_part(RunSection::Module, current["module"].take())?;
+        state.save_part(RunSection::Inventory, current["inventory"].take())?;
+        state.save_part(RunSection::Player, player)?;
         crate::rlv2::endbook::note_current_scene(state, pkg, now)?;
         Ok(pushes)
     }
@@ -288,12 +289,12 @@ pub(in crate::rlv2) fn gain(
                 let assigned:Vec<_>=pick_n(seed,&candidates,*count)
                     .into_iter().filter(|inst|add_char_buff(&mut current["troop"]["chars"][inst],marker)).collect();
                 if !assigned.is_empty() { pushes.push(push::relic_assigned(id,assigned)); }
-                if current["troop"].is_object() { state.save_part("troop",&current["troop"])?; }
+                if current["troop"].is_object() { state.save_part(RunSection::Troop,&current["troop"])?; }
                 if let Some(owned)=current["inventory"]["relic"].get_mut(&slot) { owned["used"]=json!(true); }
             }
             Acquisition::RevealNodes(types) => {
                 let zone=player["cursor"]["zone"].i64_or_zero().to_string();
-                if reveal_node_types(&mut current["map"]["zones"][zone],types) { state.save_part("map",&current["map"])?; }
+                if reveal_node_types(&mut current["map"]["zones"][zone],types) { state.save_part(RunSection::Map,&current["map"])?; }
             }
             _ => {}
         }

@@ -1,37 +1,172 @@
+use crate::rlv2::runtime::pending::EventKind;
 use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 
+/// Closed set of native single-run partitions. Never materialize a second authoritative Run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::rlv2) enum RunSection { Game, Player, Map, Troop, Inventory, Module, Buff, Record }
+impl RunSection {
+    pub(in crate::rlv2) const fn key(self)->&'static str {
+        match self { Self::Game=>"game",Self::Player=>"player",Self::Map=>"map",Self::Troop=>"troop",
+            Self::Inventory=>"inventory",Self::Module=>"module",Self::Buff=>"buff",Self::Record=>"record" }
+    }
+}
+
+/// Apply only the fields changed by the caller's domain. A nested reward or
+/// movement can already have changed another key in this same public section.
+/// Arrays are published ordered values, not positional object patches.
+fn reconcile_part(live:&mut Value,before:&Value,after:&Value){
+    if before==after{return}
+    if live==before{live.clone_from(after);return}
+    if let (Some(l),Some(b),Some(a))=(live.as_object_mut(),before.as_object(),after.as_object()){
+        for k in b.keys().filter(|k|!a.contains_key(*k)){l.remove(k);}
+        for (k,v) in a {match b.get(k){
+            Some(old) if old==v=>{},
+            Some(old)=>reconcile_part(l.entry(k.clone()).or_insert(Value::Null),old,v),
+            None=>{l.insert(k.clone(),v.clone());}
+        }}
+    }else{live.clone_from(after);}
+}
+
+
+/// Reconcile a pending list only by published event identity, never by slot
+/// number. Children queued by a nested grant follow the same next surviving
+/// anchor. An event already consumed in the nested action is not resurrected.
+fn reconcile_pending(live:&mut Value,before:&Value,after:&Value)->RuleResult{
+    use std::collections::{BTreeMap};
+    if before==after||live==after{return Ok(())}
+    if live==before{live.clone_from(after);return Ok(())}
+    let b=before.as_array().or_internal("原待办队列格式错误")?;
+    let a=after.as_array().or_internal("待办队列格式错误")?;
+    let l=live.as_array().or_internal("当前待办队列格式错误")?;
+    fn by_id(rows:&[Value])->RuleResult<BTreeMap<&str,&Value>>{
+        let mut index=BTreeMap::new();
+        for row in rows{let key=row.field_str("index").filter(|k|!k.is_empty()).or_internal("并行待办变更缺少事件编号")?;
+            RuleError::internal_if(index.insert(key,row).is_some(),"待办事件编号重复")?}
+        Ok(index)
+    }
+    let (base,desired,active)=(by_id(b)?,by_id(a)?,by_id(l)?);
+    let mut before_anchor=BTreeMap::new();
+    let mut children=Vec::new();
+    for e in l{let id=e["index"].str_or_empty();
+        if desired.contains_key(id){before_anchor.insert(id,std::mem::take(&mut children));}
+        else if !base.contains_key(id){children.push(e.clone());}
+    }
+    let mut merged=Vec::with_capacity(l.len().max(a.len()));
+    for posted in a {let id=posted["index"].str_or_empty();
+        if let Some(prefix)=before_anchor.remove(id){merged.extend(prefix)}
+        match (base.get(id),active.get(id)){
+            (Some(original),Some(current))=>{let mut event=(*current).clone();reconcile_part(&mut event,original,posted);merged.push(event);}
+            (Some(_),None)=>continue,
+            (None,Some(current))=>{
+                RuleError::internal_if(*current!=posted,"新发布事件与同号事件冲突")?;merged.push(posted.clone());
+            }
+            (None,None)=>merged.push(posted.clone()),
+        }
+    }
+    debug_assert!(before_anchor.is_empty());
+    merged.extend(children);*live=Value::Array(merged);Ok(())
+}
+
 pub(super) trait RunState {
-    fn run_part(&mut self, section: &str) -> Option<Value>;
-    fn save_part(&mut self, section: &str, value: impl std::borrow::Borrow<Value>) -> RuleResult;
-    fn save_present(&mut self, current: &Value, sections: &[&str]) -> RuleResult;
-    fn save_changed(&mut self, current: &Value, section: &str, before: &Option<Value>) -> RuleResult;
+    fn run_part(&mut self, section: RunSection) -> Option<Value>;
+    fn save_part(&mut self, section: RunSection, value: impl std::borrow::Borrow<Value>) -> RuleResult;
+    fn save_present(&mut self, current: &Value, sections: &[RunSection]) -> RuleResult;
+    fn save_changed(&mut self, current: &Value, section: RunSection, before: &Option<Value>) -> RuleResult;
 }
 
 impl RunState for PlayerState {
-    fn run_part(&mut self, section: &str) -> Option<Value> {
-        self.get(&["rlv2", "current", section])
+    fn run_part(&mut self, section: RunSection) -> Option<Value> {
+        self.get(&["rlv2", "current", section.key()])
     }
 
-    fn save_part(&mut self, section: &str, value: impl std::borrow::Borrow<Value>) -> RuleResult {
-        self.set_value(&["rlv2", "current", section], value)?;
+    fn save_part(&mut self, section: RunSection, value: impl std::borrow::Borrow<Value>) -> RuleResult {
+        self.set_value(&["rlv2", "current", section.key()], value)?;
         Ok(())
     }
 
-    fn save_present(&mut self, current: &Value, sections: &[&str]) -> RuleResult {
-        for &key in sections {
-            if let Some(value) = current.get(key) {
-                self.save_part(key, value)?;
+    fn save_present(&mut self, current: &Value, sections: &[RunSection]) -> RuleResult {
+        for &section in sections {
+            if let Some(value) = current.get(section.key()) {
+                self.save_part(section, value)?;
             }
         }
         Ok(())
     }
 
-    fn save_changed(&mut self, current: &Value, section: &str, before: &Option<Value>) -> RuleResult {
-        if current.get(section) != before.as_ref() {
-            self.save_present(current, &[section])?;
+    fn save_changed(&mut self, current: &Value, section: RunSection, before: &Option<Value>) -> RuleResult {
+        let Some(after)=current.get(section.key()) else{return Ok(())};
+        if Some(after)==before.as_ref(){return Ok(())}
+        let mut live=self.run_part(section).unwrap_or(Value::Null);
+        let original=before.as_ref().unwrap_or(&Value::Null);
+        let mut merged=None;
+        if section==RunSection::Player && live!=*original && original.get("pending")!=after.get("pending"){
+            if let (Some(b),Some(a),Some(q))=(original.get("pending"),after.get("pending"),live.get("pending")){
+                let mut active=q.clone(); reconcile_pending(&mut active,b,a)?; merged=Some(active);
+            }
+        }
+        reconcile_part(&mut live,original,after);
+        if let Some(q)=merged{live["pending"]=q;}
+        self.save_part(section,live)
+    }
+}
+
+
+/// Wide actions such as paying and claiming a cross-domain reward may need a
+/// public working view. The baseline is a COW reader, not another writer. Only
+/// changed domain fields are reconciled; independently committed nested facts,
+/// newly-issued children and opaque protocol fields remain on the candidate.
+pub(in crate::rlv2) struct RunFrame { base:PlayerState, pub(in crate::rlv2) current:Value }
+impl RunFrame {
+    pub(in crate::rlv2) fn from_working(state:&PlayerState,current:Value)->Self{Self{base:state.fork(),current}}
+    pub(in crate::rlv2) fn open(state:&mut PlayerState)->RuleResult<Self>{
+        let current=require_current(state)?;Ok(Self::from_working(state,current))
+    }
+    pub(in crate::rlv2) fn commit(mut self,state:&mut PlayerState)->RuleResult{
+        for section in [RunSection::Game,RunSection::Player,RunSection::Map,RunSection::Troop,RunSection::Inventory,
+            RunSection::Module,RunSection::Buff,RunSection::Record] {
+            if self.current.get(section.key()).is_none(){continue}
+            let before=self.base.run_part(section);
+            state.save_changed(&self.current,section,&before)?;
         }
         Ok(())
+    }
+}
+/// Local native object keys remain opaque (old saves do not have to use a
+/// numeric spelling). These types prevent using a ticket as an operator or a
+/// map position as a relic slot. ObjectRow borrows only for the lookup.
+pub(in crate::rlv2) struct TicketId<'a>(pub(in crate::rlv2) &'a str);
+pub(in crate::rlv2) struct MemberId<'a>(pub(in crate::rlv2) &'a str);
+pub(in crate::rlv2) struct RelicSlot<'a>(pub(in crate::rlv2) &'a str);
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub(in crate::rlv2) struct ZoneId(pub(in crate::rlv2) i64);
+impl ZoneId {
+    pub(in crate::rlv2) fn current(s:&mut PlayerState)->Option<Self>{s.get_i64(&["rlv2","current","player","cursor","zone"]).map(Self)}
+    pub(in crate::rlv2) fn definition(self,s:&mut PlayerState)->Option<String>{s.get_str(&["rlv2","current","map","zones",&self.0.to_string(),"id"])}
+}
+pub(in crate::rlv2) struct MapNode<'a>{pub(in crate::rlv2) zone:ZoneId,pub(in crate::rlv2) node:&'a str}
+impl TicketId<'_>{
+    pub(in crate::rlv2) fn definition(self,s:&mut PlayerState)->Option<String>{
+        s.object_row(&["rlv2","current","inventory","recruit",self.0])?.get_str("id").map(|v|v.into_owned())
+    }
+}
+impl MemberId<'_>{
+    pub(in crate::rlv2) fn read<'s>(self,s:&'s mut PlayerState)->Option<dtnext_state::ObjectRow<'s>>{
+        s.object_row(&["rlv2","current","troop","chars",self.0])
+    }
+}
+impl RelicSlot<'_>{
+    pub(in crate::rlv2) fn mark_used(self,s:&mut PlayerState)->RuleResult{
+        // A previously consumed/removed source cannot create an empty instance again.
+        let valid=s.object_row(&["rlv2","current","inventory","relic",self.0]).is_some_and(|r|r.get_str("id").is_some());
+        RuleError::reject_if(!valid,"藏品实例已不存在")?;
+        s.set_value(&["rlv2","current","inventory","relic",self.0,"used"],json!(true))?;
+        Ok(())
+    }
+}
+impl MapNode<'_>{
+    pub(in crate::rlv2) fn read<'s>(self,s:&'s mut PlayerState)->Option<dtnext_state::ObjectRow<'s>>{
+        s.object_row(&["rlv2","current","map","zones",&self.zone.0.to_string(),"nodes",self.node])
     }
 }
 
@@ -304,7 +439,7 @@ pub(super) fn require_current(state: &mut PlayerState) -> RuleResult<Value> {
 }
 
 pub(super) fn require_player(state: &mut PlayerState) -> RuleResult<Value> {
-    state.run_part("player").ok_or_else(no_run)
+    state.run_part(RunSection::Player).ok_or_else(no_run)
 }
 
 pub(super) fn player_from_current(current: &Value) -> RuleResult<Value> {
@@ -324,10 +459,10 @@ pub(super) fn pending_slice(player: &Value) -> &[Value] {
     super::runtime::pending::PendingQueue::view(player)
 }
 
-pub(super) fn pending_event(event_type: &str, index: i64, content: Value) -> Value {
+pub(super) fn pending_event(event_type: EventKind, index: i64, content: Value) -> Value {
     json!({
         "index": super::runtime::pending::EventId::sequence(index).as_str(),
-        "type": event_type,
+        "type": event_type.key(),
         "content": content,
     })
 }
@@ -346,7 +481,7 @@ pub(super) fn sacrifice_event(state: &mut PlayerState, totem: bool, choice: Opti
     if let Some(choice) = choice {
         content["sacrifice"]["_choiceId"] = json!(choice);
     }
-    Ok(pending_event("SACRIFICE", seq, content))
+    Ok(pending_event(EventKind::Sacrifice, seq, content))
 }
 
 pub(super) fn exchange_result(
@@ -354,7 +489,7 @@ pub(super) fn exchange_result(
 ) -> RuleResult<Value> {
     let rewards: Vec<_> = ids.into_iter().map(|id| json!({"id":id,"type":"ITEM","count":1})).collect();
     let seq = next_event_index(state)?;
-    Ok(pending_event("SCENE", seq, json!({"scene":{
+    Ok(pending_event(EventKind::Scene, seq, json!({"scene":{
         "id":scene, "choices":{(choice):1},
         "choiceAdditional":{(choice):{"rewards":rewards}}, "independent":false,
     }})))

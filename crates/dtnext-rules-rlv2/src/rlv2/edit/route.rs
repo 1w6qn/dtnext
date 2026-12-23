@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use super::*;
 use crate::rlv2::{
     common::{self, RunState},
@@ -34,8 +35,9 @@ pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, theme: &str, now: 
     grades.sort_unstable();
     grades.dedup();
     let mut result = json!({"grades":grades, "stages":{}});
-    let Some(zone) = state.get_i64(&["rlv2", "current", "player", "cursor", "zone"]) else { return result };
-    let Some(id) = state.get_str(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"]) else { return result };
+    let Some(current_zone) = crate::rlv2::common::ZoneId::current(state) else { return result };
+    let Some(id) = current_zone.definition(state) else { return result };
+    let zone=current_zone.0;
     let Some(floor) = layer(theme, zone, &id) else { return result };
     result["zone"] = json!(zone);
     for kind in [BATTLE_NORMAL, BATTLE_ELITE] {
@@ -67,9 +69,9 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
             rogue_3_chaos::initial_threshold(pkg, "NORMAL", grade, None)
                 .or_bad_request("缺少目标难度的坍缩等级配置")?;
             rogue_3_chaos::change(&mut current, pkg, 0);
-            state.save_part("module", &current["module"])?;
+            state.save_part(RunSection::Module, &current["module"])?;
         }
-        return state.save_part("game", &current["game"]);
+        return state.save_part(RunSection::Game, &current["game"]);
     }
 
     let cursor = &player["cursor"];
@@ -135,7 +137,7 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
         current["map"]["zones"][&key]["nodes"][id]["next"] = Value::Array(next);
         exploration::refresh_cursor_fog(state, pkg, &mut current)?;
     }
-    state.save_part("map", &current["map"])
+    state.save_part(RunSection::Map, &current["map"])
 }
 
 fn replace(node: &mut Value, kind: i64, stage: Option<&str>) -> Vec<&'static str> {

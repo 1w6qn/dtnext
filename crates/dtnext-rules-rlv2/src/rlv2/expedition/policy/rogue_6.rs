@@ -1,4 +1,5 @@
 //! Blackstream: the branch determines return behavior, and arrival pays immediately.
+use crate::rlv2::common::RunSection;
 use crate::rlv2::{
     choice,
     common::RunState,
@@ -50,7 +51,7 @@ pub(super) fn select(
         }
         troop["expedition"] = json!([inst]);
         troop["expeditionDetails"][inst] = json!(order);
-        state.save_part("troop", &*troop)?;
+        state.save_part(RunSection::Troop, &*troop)?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
@@ -76,10 +77,10 @@ pub(super) fn select(
     });
     let mut pushes = Vec::new();
     if mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
-        state.save_part("map", current["map"].take())?;
-        state.save_part("module", current["module"].take())?;
+        state.save_part(RunSection::Map, current["map"].take())?;
+        state.save_part(RunSection::Module, current["module"].take())?;
     }
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(pushes)
 }
 
@@ -144,7 +145,7 @@ pub(super) fn on_new_floor(
     state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails", &inst])?;
     troop["expeditionReturn"] = json!({"charList":[{"instId":inst,"isUpgrade":upgraded,"isCure":false,"isCandle":false}],"rewards":rewards});
     troop["hasExpeditionReturn"] = json!(true);
-    state.save_part("troop", &*troop)?;
-    state.save_part("inventory", &current["inventory"])?;
+    state.save_part(RunSection::Troop, &*troop)?;
+    state.save_part(RunSection::Inventory, &current["inventory"])?;
     Ok(pushes)
 }

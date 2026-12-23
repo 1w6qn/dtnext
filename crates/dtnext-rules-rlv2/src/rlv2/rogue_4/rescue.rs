@@ -110,10 +110,7 @@ impl Protection {
             return Ok(0);
         }
         hp["current"] = json!(before.saturating_add(recovered));
-        state.set_value(
-            &["rlv2", "current", "inventory", "relic", &self.slot, "used"],
-            json!(true),
-        )?;
+        crate::rlv2::common::RelicSlot(&self.slot).mark_used(state)?;
         if let Some(target) = self.target {
             crate::ext::ext_set(
                 state,

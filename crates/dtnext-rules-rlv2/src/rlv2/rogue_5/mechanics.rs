@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
@@ -520,7 +521,7 @@ pub(in crate::rlv2) fn settle_stele(
         .unwrap()
         .remove(&ink);
     state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &ink])?;
-    state.save_part("inventory", current["inventory"].take())?;
+    state.save_part(RunSection::Inventory, current["inventory"].take())?;
     Ok(())
 }
 
@@ -916,7 +917,7 @@ pub(in crate::rlv2) fn expedition_choice(
         player["pending"][0] =
             super::super::choice::chain_scene_event(crate::rlv2::catalog::loaded(pkg)?.menus(), &detail, &current, &player, scene, seq)?;
         set_event_seq(state, seq + 1)?;
-        state.save_part("troop", current["troop"].take())?;
+        state.save_part(RunSection::Troop, current["troop"].take())?;
     }
     player["state"] = json!(
         if player["pending"].as_array().is_some_and(|p| p.is_empty()) {
@@ -925,7 +926,7 @@ pub(in crate::rlv2) fn expedition_choice(
             "PENDING"
         }
     );
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     Ok(())
 }
 
@@ -1003,7 +1004,7 @@ pub(in crate::rlv2) fn final_roster(
     }
     current["troop"]["expedition"] = json!(removed);
     current["troop"]["expeditionDetails"] = json!(details);
-    state.save_part("troop", &current["troop"])?;
+    state.save_part(RunSection::Troop, &current["troop"])?;
     Ok(())
 }
 
@@ -1137,12 +1138,12 @@ pub(in crate::rlv2) fn on_new_floor(
                 reward["count"] = json!(player["property"]["gold"].i64_or_zero() - before);
             }
         }
-        state.save_part("inventory", &current["inventory"])?;
+        state.save_part(RunSection::Inventory, &current["inventory"])?;
     }
     if !back.is_empty() {
         current["troop"]["expeditionReturn"] = json!({"char": back, "rewards": rewards});
         current["troop"]["hasExpeditionReturn"] = json!(true);
-        state.save_part("troop", &current["troop"])?;
+        state.save_part(RunSection::Troop, &current["troop"])?;
     }
     Ok(())
 }
@@ -1279,7 +1280,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
     if survivors.is_empty() {
         return Ok(0);
     }
-    let mut troop = some_or!(state.run_part("troop"), return Ok(0));
+    let mut troop = some_or!(state.run_part(RunSection::Troop), return Ok(0));
     let normal = state
         .get(&["rlv2", "current", "game", "mode"])
         .and_then(|mode| mode.as_str().map(str::to_owned))
@@ -1304,7 +1305,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
         }
     }
     if gained > 0 {
-        state.save_part("troop", troop)?;
+        state.save_part(RunSection::Troop, troop)?;
     }
     Ok(gained)
 }

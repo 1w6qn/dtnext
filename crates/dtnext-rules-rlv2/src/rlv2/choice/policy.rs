@@ -74,7 +74,7 @@ pub(in crate::rlv2) mod flow {
         let count = 1 + growth::amount(q.pkg, "rogue_6", unlocked.as_ref(), Effect::ExchangeExtra, None);
         let id = format!("e_{seq}");
         crate::ext::ext_set_i64(q.state, &["rlv2", "run", "scrapExchangeRemaining", &id], count)?;
-        let event = engine::pending_event("SACRIFICE", seq, json!({
+        let event = engine::pending_event(crate::rlv2::runtime::pending::EventKind::Sacrifice, seq, json!({
             "sacrifice":{"type":3,"priceId":"","cost":0,"_choiceId":q.row.id},
         }));
         engine::set_event_seq(q.state, seq + 1)?;
@@ -126,7 +126,7 @@ pub(in crate::rlv2) mod flow {
             map_before: Option<&Value>, troop_before: Option<&Value>,
         ) -> RuleResult<bool> {
             if self.compare_map && current.get("troop") != troop_before {
-                state.save_part("troop", &current["troop"])?;
+                state.save_part(crate::rlv2::common::RunSection::Troop, &current["troop"])?;
             }
             if let Some(hook) = self.before_player {
                 hook(state, pkg, player);

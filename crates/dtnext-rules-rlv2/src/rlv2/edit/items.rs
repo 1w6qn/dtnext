@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use super::*;
 use crate::rlv2::{
     common, content, exploration, inventory, recruit, rogue_2_combat, rogue_3_chaos, rogue_4_mechanics,
@@ -102,7 +103,7 @@ fn add_ticket(state: &mut PlayerState, pkg: &Package, now: i64, current: &mut Va
         !recruit::activate_recruit_ticket_in_current(state, pkg, now, &slot, current)?,
         "当前主题缺少该招募券的候选配置",
     )?;
-    state.save_part("player", &current["player"])
+    state.save_part(RunSection::Player, &current["player"])
 }
 
 pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &Value) -> RuleResult {
@@ -184,9 +185,9 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
                 rogue_3_chaos::sync_vision_cap(&mut current, pkg);
                 if before != exploration::vision_value(&current["module"]) {
                     exploration::refresh_cursor_fog(state, pkg, &mut current)?;
-                    state.save_part("map", &current["map"])?;
+                    state.save_part(RunSection::Map, &current["map"])?;
                 }
-                state.save_part("module", &current["module"])?;
+                state.save_part(RunSection::Module, &current["module"])?;
             }
             "rogue_4" => {
                 let player = current["player"].take();
@@ -195,11 +196,11 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
                 rogue_4_mechanics::refresh_fragment_weights(pkg, &mut current);
                 rogue_4_mechanics::update_troop_weights(state, pkg, &mut current);
                 rogue_4_refresh::refresh_projection(state, pkg, &mut current);
-                state.save_present(&current, &["module", "map"])?;
+                state.save_present(&current, &[RunSection::Module, RunSection::Map])?;
             }
             "rogue_6" => rogue_6_relics::triggers::dynamic_layers(state, pkg, &mut current),
             _ => {}
         }
     }
-    state.save_part("inventory", &current["inventory"])
+    state.save_part(RunSection::Inventory, &current["inventory"])
 }

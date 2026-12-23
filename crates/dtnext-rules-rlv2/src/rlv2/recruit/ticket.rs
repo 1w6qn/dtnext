@@ -64,8 +64,8 @@ pub(in crate::rlv2) mod activation {
         if !activate_recruit_ticket_in_current(state, pkg, now, id, current)? {
             return Ok(false);
         }
-        state.save_part("player", current["player"].take())?;
-        state.save_part("inventory", current["inventory"].take())?;
+        state.save_part(crate::rlv2::common::RunSection::Player, current["player"].take())?;
+        state.save_part(crate::rlv2::common::RunSection::Inventory, current["inventory"].take())?;
         Ok(true)
     }
 
@@ -617,7 +617,7 @@ pub(in crate::rlv2) mod stash {
                     events.remove(0);
                     let next = if events.is_empty() { "WAIT_MOVE" } else { "PENDING" };
                     player["state"] = json!(next);
-                    state.save_part("player", player)?;
+                    state.save_part(crate::rlv2::common::RunSection::Player, player)?;
                     return Ok(true);
                 }
                 let count = events[0]["content"]["useStashedTicket"]["count"].as_i64()
@@ -651,7 +651,7 @@ pub(in crate::rlv2) mod stash {
                     events[0]["content"]["useStashedTicket"]["count"] = json!(count - 1);
                 }
                 // 旧存档可能从待办队列推导下一事件编号，先反映本次用券。
-                state.save_part("player", &player)?;
+                state.save_part(crate::rlv2::common::RunSection::Player, &player)?;
             }
             current["player"] = player;
             let index = add_recruit_ticket_entry(current, stored_id, now, TicketSource::Stash)?;

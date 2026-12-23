@@ -239,13 +239,6 @@ pub(in crate::rlv2) enum Decision<T> {
 pub(in crate::rlv2) struct RunTxn;
 
 impl RunTxn {
-    pub(in crate::rlv2) fn apply<T>(
-        state: &mut PlayerState,
-        apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
-    ) -> RuleResult<T> {
-        Self::decide(state, |candidate| apply(candidate).map(Decision::Commit))
-    }
-
     pub(in crate::rlv2) fn decide<T>(
         state: &mut PlayerState,
         apply: impl FnOnce(&mut PlayerState) -> RuleResult<Decision<T>>,
@@ -262,26 +255,30 @@ impl RunTxn {
 
 }
 
-/// Coordinates one protocol action on the shard's candidate. Package, wall
-/// clock and nonpersisted work are separate from authoritative player data.
-pub(in crate::rlv2) struct ActionContext<'s, 'p> {
-    pub(in crate::rlv2) state: &'s mut PlayerState,
-    pub(in crate::rlv2) package: &'p Package,
-    pub(in crate::rlv2) now: i64,
+/// The action owns one candidate and one package/time view. Rules only receive
+/// the arguments they need; the shard still owns the durable commit/response.
+pub(in crate::rlv2) struct ActionContext<'s,'p,P:?Sized=Package> {
+    state:&'s mut PlayerState, rules:&'p P, clock:i64,
 }
-
-impl<'s, 'p> ActionContext<'s, 'p> {
-    pub(in crate::rlv2) fn new(state: &'s mut PlayerState, package: &'p Package, now: i64) -> Self {
-        Self { state, package, now }
+impl<'s,'p,P:?Sized> ActionContext<'s,'p,P> {
+    pub(in crate::rlv2) fn new(state:&'s mut PlayerState,rules:&'p P,clock:i64)->Self{
+        Self{state,rules,clock}
     }
-
-    pub(in crate::rlv2) fn resolve_scene<T>(self, apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>) -> RuleResult<T> {
-        let Self { state, package, now } = self;
-        RunTxn::apply(state, |candidate| {
-            super::common::require_current_settlement_policy(candidate, package)?;
-            let result = apply(candidate)?;
-            super::endbook::note_current_scene(candidate, package, now)?;
-            super::common::refresh_missions(candidate, package)?;
+    pub(in crate::rlv2) fn decide<T>(self,f:impl FnOnce(&mut PlayerState,&'p P,i64)->RuleResult<Decision<T>>)->RuleResult<T>{
+        let Self{state,rules,clock}=self;
+        RunTxn::decide(state,|candidate|f(candidate,rules,clock))
+    }
+    pub(in crate::rlv2) fn apply<T>(self,f:impl FnOnce(&mut PlayerState,&'p P,i64)->RuleResult<T>)->RuleResult<T>{
+        self.decide(|candidate,rules,clock|f(candidate,rules,clock).map(Decision::Commit))
+    }
+}
+impl ActionContext<'_,'_,Package>{
+    pub(in crate::rlv2) fn resolve_scene<T>(self,apply:impl FnOnce(&mut PlayerState)->RuleResult<T>)->RuleResult<T>{
+        self.apply(|candidate,package,now|{
+            super::common::require_current_settlement_policy(candidate,package)?;
+            let result=apply(candidate)?;
+            super::endbook::note_current_scene(candidate,package,now)?;
+            super::common::refresh_missions(candidate,package)?;
             Ok(result)
         })
     }

@@ -251,7 +251,7 @@ pub(in crate::rlv2) fn on_enter(
                 "temp_update_8" => rogue_4_mechanics::INSPIRATION,
                 _ => rogue_4_mechanics::IDEA_TYPE,
             };
-            let mut rng = SeededRng::new(seed(now, THEME, id));
+            let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Mechanism, &["rogue_4/upgrade", id])?);
             if let Some(id) = rogue_4_mechanics::random_fragment(pkg, Some(kind), &mut rng) {
                 rogue_4_mechanics::add_fragment(state, pkg, current, &id, now)?;
             }

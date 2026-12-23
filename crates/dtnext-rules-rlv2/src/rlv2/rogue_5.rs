@@ -134,7 +134,7 @@ pub(in crate::rlv2) mod battle_finish {
                             changed = true;
                         }
                     }
-                    if changed { p.state.save_part("inventory", &current["inventory"])?; }
+                    if changed { p.state.save_part(crate::rlv2::common::RunSection::Inventory, &current["inventory"])?; }
                 }
                 if let Some(detail) = p.pkg.rogue_detail(b.theme) {
                     mechanics::settle_stele(p.state, p.pkg, &detail, p.player, p.pushes,
@@ -178,7 +178,7 @@ pub(in crate::rlv2) mod battle_finish {
                     let (loot, sculpture_damage) = combat::settle_battle_loot(p.state, p.pkg, &current, p.battle.outcome, p.player, earn);
                     let remaining = p.player["property"]["hp"]["current"].i64_or_zero();
                     changed |= combat::record_hp_cost(p.pkg, &mut current, after.saturating_sub(remaining));
-                    if changed { p.state.save_part("inventory", &current["inventory"])?; }
+                    if changed { p.state.save_part(crate::rlv2::common::RunSection::Inventory, &current["inventory"])?; }
                     extra.loot = loot;
                     if sculpture_damage { p.pushes.push(push::empty("rlv2BattleEventSimpleEvilTemple")); }
                 }

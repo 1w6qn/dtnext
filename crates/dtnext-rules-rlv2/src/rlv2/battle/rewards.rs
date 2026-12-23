@@ -90,7 +90,7 @@ impl RewardRequest<'_, '_, '_> {
                 }
             }
         }
-        Ok(pending_event("BATTLE_REWARD", seq, json!({"battleReward":{
+        Ok(pending_event(crate::rlv2::runtime::pending::EventKind::BattleReward, seq, json!({"battleReward":{
             "earn":earn, "rewards":groups, "show":rules.show(), "state":0,
         }})))
     }
@@ -215,9 +215,9 @@ pub(in crate::rlv2) mod claim {
                     "rogue_2_dicegroup_9", false, 0, Vec::new(), p.pool);
                 crate::ext::ext_set(p.state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
                 let mut pending = PendingQueue::from_player(p.player);
-                let anchor = pending.find_kind("BATTLE_REWARD")
+                let anchor = pending.find_kind(crate::rlv2::runtime::pending::EventKind::BattleReward)
                     .and_then(|(_,event)| crate::rlv2::runtime::pending::EventId::read(event).ok());
-                let dice = pending_event("DICE", seq, content);
+                let dice = pending_event(crate::rlv2::runtime::pending::EventKind::Dice, seq, content);
                 if let Some(anchor) = anchor {
                     pending.insert_before(&anchor, [dice]);
                 } else {
@@ -288,7 +288,7 @@ pub(in crate::rlv2) mod claim {
 }
 
 pub(in crate::rlv2) mod award {
-    use crate::rlv2::runtime::{Decision, RunTxn, pending::PendingQueue};
+    use crate::rlv2::runtime::{Decision,pending::PendingQueue};
     use dtnext_rules_core::prelude::*;
     use crate::rlv2::exploration::refresh_cursor_fog;
     use crate::rlv2::*;
@@ -538,7 +538,7 @@ pub(in crate::rlv2) mod award {
         index: i64,
         sub: i64,
     ) -> RuleResult<(bool, Vec<Value>)> {
-        RunTxn::decide(state, |candidate| {
+        crate::rlv2::runtime::ActionContext::new(state, pkg, now).decide(|candidate, pkg, now| {
             let (changed, pushes) = choose_battle_reward_inner(candidate, pkg, now, index, sub)?;
             Ok(if changed { Decision::Commit((true, pushes)) } else { Decision::Unchanged((false, pushes)) })
         })
@@ -554,56 +554,26 @@ pub(in crate::rlv2) mod award {
         let theme = common::require_theme(state)?;
         let pool_config = active_pool_config(state, &theme)?;
         let detail = common::theme_detail(pkg, &theme)?;
-        let mut current = common::require_current(state)?;
-        let mut player = common::player_from_current(&current)?;
+        let mut frame=common::RunFrame::open(state)?;
+        let current=&mut frame.current;
+        let mut player=common::player_from_current(current)?;
         common::ensure_active(&player)?;
-        let mut pending = PendingQueue::from_player(&player);
-        let Some((pos, reward)) = pending.find_kind("BATTLE_REWARD") else {
+        let Some((pos,reward))=PendingQueue::view(&player).iter().enumerate().find(|(_,event)|{
+            crate::rlv2::runtime::pending::EventKind::read(event)==Some(crate::rlv2::runtime::pending::EventKind::BattleReward)
+        }) else {
             return Ok((false, Vec::new()));
         };
         RuleError::reject_if(pos != 0, "请先处理前序事件")?;
-        let Some(rewards) = reward
-            .get("content")
-            .and_then(|c| c.get("battleReward"))
-            .and_then(|b| b.get("rewards"))
-            .and_then(Value::as_array)
-        else {
-            return Ok((false, Vec::new()));
-        };
-        let Some(group_pos) = rewards
-            .iter()
-            .position(|group| group.field_i64("index") == Some(index))
-        else {
-            return Ok((false, Vec::new()));
-        };
-        let group = &rewards[group_pos];
-        if group.field_i64("done").unwrap_or(0) != 0 {
-            return Ok((false, Vec::new()));
-        }
-        let items = some_or!(group.field_array("items"), return Ok((false, Vec::new())));
-        let Some(mut item) = items
-            .iter()
-            .find(|item| item.field_i64("sub") == Some(sub))
-            .cloned()
-        else {
-            return Ok((false, Vec::new()));
-        };
+        let Some((selected,mut item))=crate::rlv2::runtime::pending::RewardSelection::choose(reward,pos,index,sub) else { return Ok((false,Vec::new())) };
         let hooks = BattleRules::for_theme(&theme).claim;
         let pushes = {
             let mut phase = ClaimPhase {
-                state, pkg, player: &mut player, current: &mut current, theme: &theme, detail: &detail,
+                state, pkg, player: &mut player, current, theme: &theme, detail: &detail,
                 pool: pool_config.as_ref(), index, sub,
             };
             let plan = hooks.preflight(&mut phase, &mut item)?;
-            if let Some(group) = pending.events_mut()[pos]
-                .get_mut("content")
-                .and_then(|c| c.get_mut("battleReward"))
-                .and_then(|b| b.get_mut("rewards"))
-                .and_then(Value::as_array_mut)
-                .and_then(|rewards| rewards.get_mut(group_pos))
-            {
-                group["done"] = json!(1);
-            }
+            let mut pending=PendingQueue::take(phase.player);
+            selected.claim(&mut pending)?;
             pending.install(phase.player);
             let pushes = if plan.action == ClaimAction::Grant {
                 use crate::rlv2::economy::{ResourceQuote, TradePlan};
@@ -618,9 +588,9 @@ pub(in crate::rlv2) mod award {
         };
         current["player"] = player;
         // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
-        refresh_cursor_fog(state, pkg, &mut current)?;
-        hooks.before_map_update(state, &current)?;
-        state.set_value(&["rlv2", "current"], current)?;
+        refresh_cursor_fog(state, pkg, current)?;
+        hooks.before_map_update(state, current)?;
+        frame.commit(state)?;
         common::refresh_missions(state, pkg)?;
         Ok((true, pushes))
     }
@@ -644,8 +614,8 @@ pub(in crate::rlv2) mod award {
         let detail = common::theme_detail(pkg, &theme)?;
         let mut player = common::player_from_current(&current)?;
         common::ensure_active(&player)?;
-        let mut pending = PendingQueue::from_player(&player);
-        let (pos, reward) = pending.find_kind("BATTLE_REWARD").or_bad_request("当前没有待领取的战斗奖励")?;
+        let mut pending=PendingQueue::take(&mut player);
+        let (pos, reward) = pending.find_kind(crate::rlv2::runtime::pending::EventKind::BattleReward).or_bad_request("当前没有待领取的战斗奖励")?;
         RuleError::reject_if(pos != 0, "当前还有未完成的奖励事件")?;
         let event_index = reward.field_str("index").unwrap_or_default().to_string();
         pending.events_mut().remove(pos);
@@ -672,18 +642,18 @@ pub(in crate::rlv2) mod award {
 
         map_changed |= hooks.post_transition(state, pkg, now, &mut current, &mut player, &mut pushes)?;
         current["player"] = player.clone();
-        state.save_part("player", player)?;
+        state.save_part(crate::rlv2::common::RunSection::Player, player)?;
         if map_changed {
             hooks.before_map_update(state, &current)?;
-            state.save_part("map", &current["map"])?;
+            state.save_part(crate::rlv2::common::RunSection::Map, &current["map"])?;
             if hooks.persists_module_with_map() {
-                state.save_part("module", &current["module"])?;
+                state.save_part(crate::rlv2::common::RunSection::Module, &current["module"])?;
             }
         }
         let parts = hooks.persist_changed_parts();
-        for (section, before) in [("module", module_before), ("inventory", inventory_before), ("troop", troop_before)] {
-            if parts.contains(&section) && current.get(section) != before.as_ref() {
-                state.save_part(section, &current[section])?;
+        for (section, before) in [(crate::rlv2::common::RunSection::Module, module_before), (crate::rlv2::common::RunSection::Inventory, inventory_before), (crate::rlv2::common::RunSection::Troop, troop_before)] {
+            if parts.contains(&section.key()) {
+                state.save_changed(&current, section, &before)?;
             }
         }
         // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
@@ -691,7 +661,7 @@ pub(in crate::rlv2) mod award {
         if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
             refresh_cursor_fog(state, pkg, &mut refreshed)?;
             if map_changed || refreshed.get("map") != current.get("map") {
-                state.save_part("map", &refreshed["map"])?;
+                state.save_part(crate::rlv2::common::RunSection::Map, &refreshed["map"])?;
             }
         }
         Ok(pushes)

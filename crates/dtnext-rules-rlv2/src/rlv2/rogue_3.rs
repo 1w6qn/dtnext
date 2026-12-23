@@ -124,7 +124,7 @@ pub(in crate::rlv2) mod battle_finish {
             chaos::battle_result(&mut current, p.pkg, perfect);
             chaos::growth_reward(p.state, p.pkg, &current, p.player, before);
             chaos::record_changes(p.state, p.pkg, &current, b.now)?;
-            p.state.save_part("module", &current["module"])?;
+            p.state.save_part(crate::rlv2::common::RunSection::Module, &current["module"])?;
             modes::record_battle(p.state, p.pkg, b.snapshot, report, r.victory, perfect);
             if !r.victory {
                 if report.played_out() {
@@ -147,7 +147,7 @@ pub(in crate::rlv2) mod battle_finish {
                         for group in groups {
                             p.pushes.extend(rewards.item(p.state, p.player, &mut current, &group["items"][0])?);
                         }
-                        p.state.save_part("player", p.player.take())?;
+                        p.state.save_part(crate::rlv2::common::RunSection::Player, p.player.take())?;
                         for key in ["inventory", "buff", "module", "troop"] {
                             if let Some(value) = current.get(key) {
                                 if p.state.get(&["rlv2", "current", key]).as_ref() != Some(value) {

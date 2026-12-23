@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::*;
@@ -125,7 +126,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
             let mut candidates = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
             candidates.retain(|id| !has_relic(current, id));
             if let Some(id) = pick_n(
-                seed(now, THEME, &format!("echo-wish|{zone}")),
+                crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Reward, &["rogue_2/echo-wish", &zone.to_string()]),
                 &candidates,
                 1,
             )
@@ -283,7 +284,7 @@ pub(in crate::rlv2) fn finish(
         let count = current["module"]["dice"]["count"].i64_or_zero();
         current["module"]["dice"]["count"] = json!(count.saturating_add(dice));
     }
-    state.save_part("module", &current["module"])?;
+    state.save_part(RunSection::Module, &current["module"])?;
     Ok(PostBattle {
         damage: (shield_loss, hp_loss),
         hp: final_hp - combat_hp,

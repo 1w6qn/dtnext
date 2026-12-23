@@ -1,3 +1,4 @@
+use crate::rlv2::common::RunSection;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::rogue_6_difficulty::{self as difficulty, DifficultyEffects};
@@ -151,7 +152,7 @@ pub(in crate::rlv2) fn start_hunt(
     let stage = hunt.field_str("stage")
         .unwrap_or_default();
     RuleError::reject_if(requested != stage || stage.is_empty(), "请求关卡与当前追猎不匹配")?;
-    let mut player = state.run_part("player").or_internal("缺少玩家状态")?;
+    let mut player = state.run_part(RunSection::Player).or_internal("缺少玩家状态")?;
     let event = player.pointer_mut("/pending/0").or_bad_request("追猎尚未就绪")?;
     if event.get("index") != hunt.get("event")
         || event["content"]["battle"]["state"].as_i64()
@@ -183,7 +184,7 @@ pub(in crate::rlv2) fn start_hunt(
             "position":{"x":node_id / 100,"y":node_id % 100},"hunt":true,"huntBoss":hunt["boss"]
         }),
     )?;
-    state.save_part("player", player)?;
+    state.save_part(RunSection::Player, player)?;
     state.set_value(
         &[
             "rlv2",
@@ -742,8 +743,8 @@ pub(in crate::rlv2) fn clear_weather(
         }
     }
     current["module"]["weather"] = json!(weather);
-    state.save_part("module", current["module"].take())?;
-    state.save_part("inventory", current["inventory"].take())?;
+    state.save_part(RunSection::Module, current["module"].take())?;
+    state.save_part(RunSection::Inventory, current["inventory"].take())?;
     run_counter_add(state, &["weatherCleared"], 1);
     run_counter_add(state, &["domains", "clear", &clear.main_id], 1);
     if matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "MONTH_TEAM")) {
