@@ -24,7 +24,8 @@ mod worker {
                     &mut player.player,
                     now,
                     gacha.as_deref(),
-                );
+                )
+                .map_err(ShardError::unavailable)?;
                 if payment_unavailable {
                     dtnext_rules::shop::project_shop_without_payment(
                         kind,

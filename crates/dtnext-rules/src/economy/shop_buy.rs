@@ -481,7 +481,7 @@ pub fn refresh_monthly_shop(
         return Ok(true);
     }
     // 已结束的 LS 仍需购买记录展示售罄，等 refresh_ls_shop 切换期次再清空。
-    if !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
+    if !tables.low_shop_unavailable(now) && state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
     reset_voucher_month(state, tables, ShopListKind::High, month)?;
@@ -534,9 +534,9 @@ fn buy_store_good(
     use std::borrow::Cow;
     let ShopInputs { package, shop: tables, gacha, voucher, .. } = *inputs;
     let table = match kind {
-        Social => Cow::Owned(tables.social_list(package, state, now)),
+        Social => Cow::Owned(tables.social_list(package, state, now).map_err(RuleError::internal)?),
         Lmtgs => Cow::Owned(crate::limited_shop::list_body(tables, gacha, now)),
-        Low if tables.low_shop_ended(now) => return Ok(BuyOutcome::rejected()),
+        Low if tables.low_shop_unavailable(now) => return Ok(BuyOutcome::rejected()),
         Low => tables.low_at(now),
         Rep => Cow::Owned(tables.rep_list_at(now)),
         _ => Cow::Borrowed(tables.table(kind)),

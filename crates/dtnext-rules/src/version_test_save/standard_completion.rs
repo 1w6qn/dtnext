@@ -569,7 +569,9 @@ fn settle_welcome_voucher_exchange(
         ShopListKind::Low,
         ShopListKind::Classic,
     ] {
-        let listing = shop.list_body(kind, Some(package), state, now, None);
+        let Ok(listing) = shop.list_body(kind, Some(package), state, now, None) else {
+            continue;
+        };
         let mut eligible: Vec<_> = listing["goodList"].array_items()
             .filter_map(|row| {
                 let price = row["price"].as_i64().filter(|price| *price > 0)?;

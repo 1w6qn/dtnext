@@ -87,12 +87,13 @@ pub(super) fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
 
 pub mod credit_shop {
     //! 信用商店的分组和解锁顺序来自当前包；客户端不分发每日随机货架或合同价格。
-    use dtnext_rules_core::prelude::*;
     use crate::calendar::civil_from_days;
+    use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
 
     const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
     pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
+    const OPENING_SPENT: &[&str] = &["shop", "socialDayOpeningSpent"];
     const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
     const CARRYOVER_DAY: &[&str] = &["shop", "creditCarryoverDay"];
 
@@ -100,14 +101,21 @@ pub mod credit_shop {
     pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
         use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 
-        package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+        package
+            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
             .i64("CreditLimit")
             .filter(|limit| *limit > 0)
     }
 
     /// Importing a save without our day marker only establishes the baseline.
-    pub fn settle_daily_carryover(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
-        let Some(limit) = diagnostic_credit_limit(package) else { return Ok(false) };
+    pub fn settle_daily_carryover(
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+    ) -> RuleResult<bool> {
+        let Some(limit) = diagnostic_credit_limit(package) else {
+            return Ok(false);
+        };
         let day = crate::reset::game_day_key(now);
         let previous = crate::ext::ext_get_i64(state, CARRYOVER_DAY);
         if previous.is_some_and(|known| known >= day) {
@@ -135,13 +143,27 @@ pub mod credit_shop {
     // 导入存档可能缺少 dnExt 日序，此时用 SOCIAL<yyyymmdd> 识别当天购买记录。
     pub fn refresh_daily(state: &mut PlayerState, now: i64) -> RuleResult<bool> {
         let day = day_index(now);
-        if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {
+        if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day)
+            && crate::ext::ext_get_i64(state, OPENING_SPENT).is_some()
+        {
             return Ok(false);
         }
         let today = social_prefix(now);
         let saved_shop = state
             .get(&["shop", "SOCIAL", "curShopId"])
             .and_then(|value| value.as_str().map(str::to_string));
+        let spent = state.get_i64_or_zero(&["shop", "SOCIAL", "costSocialPoint"]);
+        // 只有旧档已在本日购买、且没有开店快照时无法还原原门槛；次日恢复正常。
+        let imported_purchases = saved_shop.as_deref() == Some(today.as_str())
+            && state.get(&["shop", "SOCIAL", "info"]).is_some_and(|info| {
+                info.array_items()
+                    .any(|row| row["count"].as_i64().is_some_and(|n| n > 0))
+            });
+        crate::ext::ext_set_i64(
+            state,
+            OPENING_SPENT,
+            if imported_purchases { -1 } else { spent },
+        )?;
         if saved_shop.as_deref() == Some(today.as_str()) {
             crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
             return Ok(true);
@@ -155,13 +177,20 @@ pub mod credit_shop {
     struct ContractTier {
         group: String,
         char_id: String,
+        unlock: i64,
     }
 
     fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
         let package = some_or!(package, return Vec::new());
         let mut rows = Vec::new();
-        for group in package.keys(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD).unwrap_or_default() {
-            let record = some_or!(package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group), continue);
+        for group in package
+            .keys(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD)
+            .unwrap_or_default()
+        {
+            let record = some_or!(
+                package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group),
+                continue
+            );
             let started = record.i64_or_zero("StartDateTime");
             if started > now {
                 continue;
@@ -173,7 +202,11 @@ pub mod credit_shop {
                 rows.push((
                     started,
                     entry.i64("SortId").unwrap_or(i as i64),
-                    ContractTier { group: group.clone(), char_id: char_id.to_string() },
+                    ContractTier {
+                        group: group.clone(),
+                        char_id: char_id.to_string(),
+                        unlock: entry.i64_or_zero("UnlockNum"),
+                    },
                 ));
             }
         }
@@ -189,17 +222,25 @@ pub mod credit_shop {
     }
 
     fn count_owned(purchases: &Map<String, Value>, char_id: &str) -> i64 {
-        purchases.get(char_id).and_then(Value::as_i64).unwrap_or(0).max(0)
+        purchases
+            .get(char_id)
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0)
     }
 
     /// 将今日购买还原为开店时的已购数量；本日已售合同仍在原位。
-    fn contract_progress<'a>(tiers: &'a [ContractTier], purchased: &Map<String, Value>) -> Option<&'a str> {
+    fn contract_progress<'a>(
+        tiers: &'a [ContractTier],
+        purchased: &Map<String, Value>,
+    ) -> Option<&'a ContractTier> {
         use std::collections::BTreeMap;
 
         let mut owned_by_char: BTreeMap<&str, i64> = BTreeMap::new();
         let mut next = None;
         for tier in tiers {
-            let remaining = owned_by_char.entry(&tier.char_id)
+            let remaining = owned_by_char
+                .entry(&tier.char_id)
                 .or_insert_with(|| count_owned(purchased, &tier.char_id));
             if *remaining > 0 {
                 *remaining -= 1;
@@ -207,19 +248,72 @@ pub mod credit_shop {
                 next = next.or(Some(tier));
             }
         }
-        next.or_else(|| tiers.last()).map(|tier| tier.group.as_str())
+        next
     }
 
-    pub fn social_good_list(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Value {
+    pub(in crate::economy::shop) fn social_good_list(
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        now: i64,
+        credit: &super::super::availability::CreditShelf,
+    ) -> Result<Value, &'static str> {
+        use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+        let package = package.ok_or("信用交易所缺少对应原包。")?;
+        let prefix = social_prefix(now);
         let purchases = char_purchase(state);
-        let tiers = contract_tiers(package, now);
-        let group = contract_progress(&tiers, &purchases);
-        // UnlockNum 是累计花费门槛，不是售价或玩家的真实消费。旧的个人货架不是当天的商品。
+        let mut opening = purchases.clone();
+        let contract_prefix = format!("{prefix}_T1_");
+        if let Some(info) = state.get(&["shop", "SOCIAL", "info"]) {
+            for row in info.array_items() {
+                if let Some(id) = row["id"]
+                    .as_str()
+                    .and_then(|id| id.strip_prefix(&contract_prefix))
+                {
+                    let before = count_owned(&opening, id)
+                        .saturating_sub(row["count"].as_i64().unwrap_or(0).max(0))
+                        .max(0);
+                    opening.insert(id.to_string(), json!(before));
+                }
+            }
+        }
+        let tiers = contract_tiers(Some(package), now);
+        let next = contract_progress(&tiers, &opening);
+        let group = next
+            .or_else(|| tiers.last())
+            .ok_or("原包没有当前已生效的信用合同分组。")?;
         let spent = state.get_i64_or_zero(&["shop", "SOCIAL", "costSocialPoint"]);
-        json!({
-            "goodList": [], "charPurchase": purchases, "costSocialPoint": spent,
-            "creditGroup": group.unwrap_or_default(), "curShopId": social_prefix(now),
-        })
+        let balance_at_open = crate::ext::ext_get_i64(state, OPENING_SPENT).unwrap_or(spent);
+        let mut goods = Vec::new();
+        if let Some(tier) = next {
+            let bought_today =
+                count_owned(&purchases, &tier.char_id) > count_owned(&opening, &tier.char_id);
+            if bought_today || tier.unlock <= balance_at_open {
+                let price = credit
+                    .prices
+                    .get(&tier.unlock)
+                    .ok_or("缺少该信用合同门槛的报价。")?;
+                let name = package
+                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &tier.char_id)
+                    .and_then(|row| row.nonempty_str("Name"))
+                    .ok_or("信用合同的干员不在当前原包。")?;
+                goods.push(json!({"goodId":format!("{prefix}_T1_{}",tier.char_id),
+                    "displayName":format!("【本机】{name}"), "originPrice":price,"price":price,"discount":0.0,
+                    "slotId":1,"availCount":1,"item":{"id":tier.char_id,"count":1,"type":"CHAR"}}));
+            }
+        }
+        let offset = goods.len();
+        let start = day_index(now).rem_euclid(credit.items.len() as i64) as usize;
+        for i in 0..credit.slots - offset {
+            let mut row = credit.items[(start + i) % credit.items.len()].clone();
+            let n = i + 1;
+            row["goodId"] = json!(format!("{prefix}_T2_goods_{n}_{n}"));
+            row["slotId"] = json!(offset + n);
+            goods.push(row);
+        }
+        Ok(
+            json!({"goodList":goods,"charPurchase":purchases,"costSocialPoint":spent,
+            "creditGroup":group.group,"curShopId":prefix}),
+        )
     }
 }
 

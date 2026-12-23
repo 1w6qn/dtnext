@@ -182,7 +182,13 @@ impl ShardResources {
             .map(dtnext_rules::VoucherTable::from_json).transpose()
             .context("解析凭证表")?.map(Arc::new);
         let shop_source = load_blobs("shop/");
-        let shop = Arc::new(dtnext_rules::ShopTables::from_source(&shop_source)?);
+        let mut shop = dtnext_rules::ShopTables::from_source(&shop_source)?;
+        if !options.custom_gameplay_inputs {
+            if let Some(package) = options.package.as_deref() {
+                shop.load_restored_local_shelves(package)?;
+            }
+        }
+        let shop = Arc::new(shop);
         let template_shop = Arc::new(dtnext_rules::TemplateShopTables::from_source(
             &shop_source, options.package.as_deref().filter(|_| shop_release_match != Some(false)),
         )?);

@@ -10,6 +10,7 @@ use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TAB
 use crate::gacha::GachaTables;
 use crate::ConfigBlobs;
 
+mod availability;
 mod catalog;
 pub use catalog::{credit_shop, limited_shop};
 use catalog::{describe_local_free_gift_expiry, gp_good_known, level_gp_series, low_local, supplement_local_level_gp};
@@ -52,6 +53,7 @@ pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
 pub struct ShopTables {
     low: Value,
     low_local: Value,
+    credit_local: Option<availability::CreditShelf>,
     high: Value,
     classic: Value,
     extra: Value,
@@ -77,6 +79,7 @@ impl ShopTables {
         Ok(Self {
             low,
             low_local,
+            credit_local: None,
             high: load_source(src, FILE_HIGH)?,
             classic: load_source(src, FILE_CLASSIC)?,
             extra: load_source(src, FILE_EXTRA)?,
@@ -160,8 +163,9 @@ impl ShopTables {
         package: Option<&Package>,
         state: &mut PlayerState,
         now: i64,
-    ) -> Value {
-        crate::credit_shop::social_good_list(state, package, now)
+    ) -> Result<Value, &'static str> {
+        let credit = self.credit_local.as_ref().ok_or("信用交易所没有与当前资源匹配的信用商品与合同价目表。")?;
+        crate::credit_shop::social_good_list(state, package, now, credit)
     }
 
     pub fn list_body(
@@ -171,14 +175,12 @@ impl ShopTables {
         state: &mut PlayerState,
         now: i64,
         gacha: Option<&GachaTables>,
-    ) -> Value {
+    ) -> Result<Value, &'static str> {
         let mut out = match kind {
             ShopListKind::Low => {
                 // LS 的分组与截止时间来自官服载荷，期次由 refresh_ls_shop 切换。
                 let mut out = self.low_at(now).into_owned();
-                ensure_array(&mut out, "groups");
-                ensure_array(&mut out, "goodList");
-                ensure_array(&mut out, "groupsInfo");
+                availability::low_catalog(&out, now)?;
                 ensure_array(&mut out, "newFlag");
                 out
             }
@@ -255,12 +257,13 @@ impl ShopTables {
             ShopListKind::Gp => self.gp_list(package, state, now),
             ShopListKind::Furni => {
                 let mut out = self.furni.clone();
-                ensure_array(&mut out, "goods");
-                ensure_array(&mut out, "groups");
+                if !out["goods"].is_array() || !out["groups"].is_array() {
+                    return Err("家具商店缺少同版单品及套装货单（goods / groups），不能从家具图鉴推断售价。");
+                }
                 add_furni_image_lists(&mut out);
                 out
             }
-            ShopListKind::Social => self.social_list(package, state, now),
+            ShopListKind::Social => self.social_list(package, state, now)?,
             ShopListKind::VoucherSkin => {
                 let goods = match self.skin.get("goodList") {
                     Some(Value::Array(rows)) => Value::Array(skin_goods(rows, package, true)),
@@ -271,7 +274,7 @@ impl ShopTables {
             }
         };
         self.apply_list_window(kind, &mut out, state, now);
-        out
+        Ok(out)
     }
 
     pub(crate) fn low_at(&self, now: i64) -> std::borrow::Cow<'_, Value> {
@@ -282,8 +285,8 @@ impl ShopTables {
             .map_or(std::borrow::Cow::Borrowed(&self.low), std::borrow::Cow::Owned)
     }
 
-    pub(crate) fn low_shop_ended(&self, now: i64) -> bool {
-        shop_window_ended(self.low_at(now).as_ref(), now)
+    pub(crate) fn low_shop_unavailable(&self, now: i64) -> bool {
+        availability::low_catalog(self.low_at(now).as_ref(), now).is_err()
     }
 
     fn apply_list_window(
@@ -658,6 +661,9 @@ pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopT
 /// 首组 ID 中 _Group_ 之前的部分是期次，过期载荷不能触发轮转。
 pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -> RuleResult<bool> {
     let effective = tables.low_at(now);
+    if availability::low_catalog(&effective, now).is_err() {
+        return Ok(false);
+    }
     let low = some_or!(effective.as_object(), return Ok(false));
     let Some(group_id) = low.field_array("groups")
         .and_then(|groups| groups.first())
@@ -670,9 +676,6 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
     if shop_id.is_empty() {
         return Ok(false);
     }
-    if shop_window_ended(&effective, now) {
-        return Ok(false);
-    }
     let cur_shop = state
         .get_str(&["shop", "LS", "curShopId"])
         .unwrap_or_default();
@@ -680,8 +683,14 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
         .get_str(&["shop", "LS", "curGroupId"])
         .unwrap_or_default();
     // curGroupId 是本期已解锁组；同一期升级分组不能清空消费与购买记录。
-    if cur_shop == shop_id && !cur_group.is_empty() {
-        return Ok(false);
+    if cur_shop == shop_id {
+        if effective["groups"].array_items().any(|id| id.as_str() == Some(cur_group.as_str())) {
+            return Ok(false);
+        }
+        let spent = state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]);
+        let restored = availability::unlocked_group(&effective, spent).unwrap_or(group_id);
+        state.set_value(&["shop", "LS", "curGroupId"], json!(restored))?;
+        return Ok(true);
     }
     state.set_value(&["shop", "LS", "curShopId"], json!(shop_id))?;
     state.set_value(&["shop", "LS", "curGroupId"], json!(group_id))?;
