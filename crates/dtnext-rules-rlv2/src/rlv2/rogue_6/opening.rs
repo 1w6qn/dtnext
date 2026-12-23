@@ -282,7 +282,7 @@ pub(in crate::rlv2) fn prepare(
     let run_seed = run_seed(state, &json!({"game":game}));
     crate::ext::ext_set(state, RUN_SEED, json!(format!("{run_seed:016x}")))?;
     if support {
-        let mut choices = startbuff_choices(pkg, THEME, detail, run_seed as i64, pool_config)?;
+        let mut choices = startbuff_choices(pkg, THEME, detail, crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Opening, &["support"]), pool_config)?;
         let extra = scrap::apply_legacy_choices(pkg, &legacy, &mut choices, detail);
         if choices.as_object().is_some_and(|rows| !rows.is_empty()) {
             events.support(THEME, choices, extra);

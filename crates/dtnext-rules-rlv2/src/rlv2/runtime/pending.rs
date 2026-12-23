@@ -3,6 +3,37 @@
 use dtnext_rules_core::prelude::*;
 use super::profile::choice as selection;
 
+/// The index is a wire identity, not a position in the pending list. Preserve
+/// accepted old indices verbatim when editing or consuming an existing event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::rlv2) struct EventId(String);
+
+impl EventId {
+    pub(in crate::rlv2) fn read(event: &Value) -> RuleResult<Self> {
+        event.field_str("index").filter(|s| !s.is_empty()).map(|s| Self(s.to_owned())).or_bad_request("事件编号缺失")
+    }
+
+    pub(in crate::rlv2) fn sequence(index: i64) -> Self { Self(format!("e_{index}")) }
+    pub(in crate::rlv2) fn as_str(&self) -> &str { &self.0 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::rlv2) enum PlayerPhase<'a> {
+    Inactive, Opening, Moving, Pending, Other(&'a str),
+}
+
+impl<'a> PlayerPhase<'a> {
+    pub(in crate::rlv2) fn from_player(player: &'a Value) -> Self {
+        match player.field_str("state").unwrap_or("") {
+            "" | "NONE" => Self::Inactive,
+            "INIT" => Self::Opening,
+            "WAIT_MOVE" => Self::Moving,
+            "PENDING" => Self::Pending,
+            other => Self::Other(other),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::rlv2) struct PendingQueue(Vec<Value>);
 
@@ -40,6 +71,24 @@ impl PendingQueue {
     pub(in crate::rlv2) fn event_mut(&mut self, index: &str) -> Option<&mut Value> {
         let position = self.position(index)?;
         self.0.get_mut(position)
+    }
+
+    /// Updating a posted event may edit its content, never its identity or place.
+    pub(in crate::rlv2) fn update(&mut self, id: &EventId, change: impl FnOnce(&mut Value)) -> bool {
+        let Some(content) = self.event_mut(id.as_str()).and_then(|event| event.get_mut("content")) else { return false };
+        change(content);
+        true
+    }
+
+    pub(in crate::rlv2) fn insert_before(&mut self, anchor: &EventId, events: impl IntoIterator<Item=Value>) -> bool {
+        let Some(at) = self.position(anchor.as_str()) else { return false };
+        self.0.splice(at..at, events);
+        true
+    }
+
+    pub(in crate::rlv2) fn project_ready(self, player: &mut Value) {
+        player["state"] = json!(if self.is_empty() { "WAIT_MOVE" } else { "PENDING" });
+        self.install(player);
     }
 
     pub(in crate::rlv2) fn replace(&mut self, index: &str, event: Value) -> bool {

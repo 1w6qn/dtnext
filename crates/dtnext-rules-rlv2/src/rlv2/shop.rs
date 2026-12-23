@@ -2031,8 +2031,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             "content": dice_event_content(
                 pkg,
                 &theme,
-                now,
-                seq,
+                crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Dice, &["shop", &dice_group.group])?,
                 &current,
                 &detail,
                 &dice_group.group,

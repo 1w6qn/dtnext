@@ -616,8 +616,7 @@ impl ChoiceGrants {
 pub(super) fn dice_event_content(
     pkg: &Package,
     theme: &str,
-    now: i64,
-    event_seq: i64,
+    draw: u64,
     current: &Value,
     detail: &Record<'_>,
     group: &str,
@@ -629,11 +628,11 @@ pub(super) fn dice_event_content(
     let (_, mut result) = roll_dice_result(
         pkg,
         theme,
-        now,
+        draw as i64,
         current,
         detail,
         group,
-        &format!("dice|{event_seq}"),
+        group,
         pool_config,
     );
     if !reward.is_empty() {
@@ -1735,7 +1734,7 @@ fn apply_choice_plan(
                 events.push(json!({
                     "index": format!("e_{seq}"),
                     "type": "DICE",
-                    "content": dice_event_content(pkg, &theme, now, seq, &current, &detail, &group, true, reroll_count, Vec::new(), pool_config.as_ref()),
+                    "content": dice_event_content(pkg, &theme, crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Dice, &["zone", &group])?, &current, &detail, &group, true, reroll_count, Vec::new(), pool_config.as_ref()),
                 }));
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
@@ -1821,8 +1820,7 @@ fn apply_choice_plan(
             let mut dice = dice_event_content(
                     pkg,
                     &theme,
-                    now,
-                    seq,
+                    crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Dice, &["wish", &group])?,
                     &current,
                     &detail,
                     &group,
@@ -1962,7 +1960,7 @@ fn apply_choice_plan(
             {
                 let seq = next_event_index(state)?;
                 let mut dice = dice_event_content(
-                    pkg, &theme, now, seq, &current, &detail, &group, false, 0,
+                    pkg, &theme, crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Dice, &["scene", choice, &group])?, &current, &detail, &group, false, 0,
                     Vec::new(), pool_config.as_ref(),
                 );
                 let knight_dice = choice == "choice_ro2_bossa1_2";

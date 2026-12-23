@@ -209,8 +209,7 @@ pub(in crate::rlv2) mod rogue_2 {
             "content": dice_event_content(
                 pkg,
                 theme,
-                now,
-                seq,
+                crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Dice, &["zone", &group])?,
                 current,
                 detail,
                 &group,

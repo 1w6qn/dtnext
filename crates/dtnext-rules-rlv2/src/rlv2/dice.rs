@@ -146,14 +146,10 @@ fn apply_dice_choice(
                 }
                 crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
             }
-            let next_state = if pending.is_empty() {
+            if pending.is_empty() {
                 troop_changed |= hooks.on_empty_queue(state, pkg, &mut current, &player, &dice);
-                "WAIT_MOVE"
-            } else {
-                "PENDING"
-            };
-            player["state"] = json!(next_state);
-            pending.install(&mut player);
+            }
+            pending.project_ready(&mut player);
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             state.save_part("player", player)?;
@@ -180,11 +176,11 @@ fn apply_dice_choice(
                 .unwrap_or_default();
             history.push(old_result.clone());
             let history_len = history.len() as i64;
+            let draw = crate::rlv2::random::RunRandom::next(state, crate::rlv2::random::RngDomain::Dice, &["reroll", old_result["diceRuleGroupId"].str_or_empty()])?;
             let mut new_result = dice_reroll_result(
                 pkg,
                 &theme,
-                now,
-                &event_index,
+                draw,
                 history_len,
                 &current,
                 &detail,
@@ -199,10 +195,10 @@ fn apply_dice_choice(
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
             dice["rerollCount"] = json!(left);
-            event["content"]["dice"] = dice;
-            let replaced = if event.field_str("index").is_some() {
-                pending.replace(&event_index, event)
+            let replaced = if let Ok(id) = super::runtime::pending::EventId::read(&event) {
+                pending.update(&id, |content| content["dice"] = dice)
             } else {
+                event["content"]["dice"] = dice;
                 pending.replace_at(0, event)
             };
             debug_assert!(replaced);
@@ -570,8 +566,7 @@ pub(super) fn roll_dice_result(
 fn dice_reroll_result(
     pkg: &Package,
     theme: &str,
-    now: i64,
-    event_index: &str,
+    draw: u64,
     history_len: i64,
     current: &Value,
     detail: &Record<'_>,
@@ -592,11 +587,11 @@ fn dice_reroll_result(
     if group.is_empty() {
         return old_result.clone();
     }
-    let seed_key = format!("dice-reroll|{event_index}|{history_len}|{group}");
+    let seed_key = format!("dice-reroll|{history_len}|{group}");
     let (_, mut result) = roll_dice_result(
         pkg,
         theme,
-        now,
+        draw as i64,
         current,
         detail,
         &group,

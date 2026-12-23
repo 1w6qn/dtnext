@@ -117,7 +117,6 @@ pub(in crate::rlv2) mod claim {
         pub theme: &'a str,
         pub detail: &'a Record<'a>,
         pub pool: Option<&'a RunPoolConfig>,
-        pub now: i64,
         pub index: i64,
         pub sub: i64,
     }
@@ -212,12 +211,18 @@ pub(in crate::rlv2) mod claim {
                 modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", cost);
                 combat::on_spend_dice(p.pkg, p.current, cost);
                 let seq = next_event_index(p.state)?;
-                let content = dice_event_content(p.pkg, p.theme, p.now, seq, p.current, p.detail,
+                let content = dice_event_content(p.pkg, p.theme, crate::rlv2::random::RunRandom::next(p.state, crate::rlv2::random::RngDomain::Dice, &["treasure"])?, p.current, p.detail,
                     "rogue_2_dicegroup_9", false, 0, Vec::new(), p.pool);
                 crate::ext::ext_set(p.state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
                 let mut pending = PendingQueue::from_player(p.player);
-                let insert_at = pending.find_kind("BATTLE_REWARD").map_or(0, |(position, _)| position);
-                pending.insert(insert_at, pending_event("DICE", seq, content));
+                let anchor = pending.find_kind("BATTLE_REWARD")
+                    .and_then(|(_,event)| crate::rlv2::runtime::pending::EventId::read(event).ok());
+                let dice = pending_event("DICE", seq, content);
+                if let Some(anchor) = anchor {
+                    pending.insert_before(&anchor, [dice]);
+                } else {
+                    pending.prepend(dice);
+                }
                 pending.install(p.player);
                 p.player["state"] = json!("PENDING");
                 set_event_seq(p.state, seq + 1)?;
@@ -587,7 +592,7 @@ pub(in crate::rlv2) mod award {
         let pushes = {
             let mut phase = ClaimPhase {
                 state, pkg, player: &mut player, current: &mut current, theme: &theme, detail: &detail,
-                pool: pool_config.as_ref(), now, index, sub,
+                pool: pool_config.as_ref(), index, sub,
             };
             let plan = hooks.preflight(&mut phase, &mut item)?;
             if let Some(group) = pending.events_mut()[pos]

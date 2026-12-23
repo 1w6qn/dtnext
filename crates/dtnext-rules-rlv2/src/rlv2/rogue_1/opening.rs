@@ -240,7 +240,7 @@ pub(in crate::rlv2) fn prepare(
     detail: &Record<'_>,
     init: &Record<'_>,
     game: &mut Value,
-    now: i64,
+    _now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
     let outer = state.get(OUTER).unwrap_or_default();
@@ -249,7 +249,7 @@ pub(in crate::rlv2) fn prepare(
         && crate::ext::ext_get_i64(state, LAST_SUPPORT)
             .map_or_else(|| has_reached_zone3(&outer["record"]), |flag| flag > 0);
     game["outer"] = json!({"support":support});
-    let mut rng = SeededRng::new(seed(now, THEME, &game.to_string()));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Opening, &["mode-relics"]));
     let mut events = OpeningEvents::default();
     events.mode_relics(&mode_relics(pkg, detail, game, &mut rng)?);
     let team = predefined_team(pkg, detail, game)?;
@@ -270,7 +270,7 @@ pub(in crate::rlv2) fn prepare(
     RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "古堡没有可用分队")?;
     events.bands(bands);
     if support {
-        let choices = startbuff_choices(pkg, THEME, detail, now, pool_config)?;
+        let choices = startbuff_choices(pkg, THEME, detail, crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Opening, &["support"]), pool_config)?;
         if choices.as_object().is_some_and(|choices| !choices.is_empty()) {
             events.support(THEME, choices, 0);
         }

@@ -2,6 +2,89 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
+/// A domain is part of the sampler contract, never an index into a shared stream.
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) enum RngDomain {
+    Opening, MapTopology, MapContent, Scene, Recruit, Shop, Battle, Reward, Dice, Mechanism,
+}
+
+impl RngDomain {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Opening => "opening", Self::MapTopology => "map/topology",
+            Self::MapContent => "map/content", Self::Scene => "scene", Self::Recruit => "recruit",
+            Self::Shop => "shop", Self::Battle => "battle", Self::Reward => "reward",
+            Self::Dice => "dice", Self::Mechanism => "mechanism",
+        }
+    }
+}
+
+/// Local sampler revision, independent of wall time after run creation. Actual draws
+/// (maps, menus, quotes, rolls etc.) live in their business objects, not in this handle.
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) struct RunRandom(u64);
+
+impl RunRandom {
+    fn mix(root: u64, bytes: &[u8]) -> u64 {
+        (bytes.len() as u64).to_le_bytes().iter().chain(bytes).fold(root, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    fn identity(state: &mut PlayerState, game: &Value, preset: Option<&str>) -> RuleResult<Self> {
+        let theme = game.field_str("theme").or_bad_request("探索主题缺失")?;
+        let grade = game["modeGrade"].as_i64().unwrap_or(0);
+        let mut h = Self::mix(0xcbf2_9ce4_8422_2325, b"dtnext/rogue/random/v1");
+        for value in [theme, game.field_str("mode").unwrap_or("NORMAL"), game["predefined"].str_or_empty()] {
+            h = Self::mix(h, value.as_bytes());
+        }
+        h = Self::mix(h, &grade.to_le_bytes());
+        if let Some(preset) = preset {
+            return Ok(Self(Self::mix(Self::mix(h, b"preset"), preset.as_bytes())));
+        }
+        let start = game.field_i64("start").or_bad_request("探索开始时间缺失")?;
+        h = Self::mix(h, &start.to_le_bytes());
+        let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
+        Ok(Self(Self::mix(h, uid.to_string().as_bytes())))
+    }
+
+    pub(in crate::rlv2) fn begin(state: &mut PlayerState, game: &Value, preset: Option<&str>) -> RuleResult<Self> {
+        let run = Self::identity(state, game, preset)?;
+        crate::ext::ext_set(state, &["rlv2", "run", "randomRoot"], json!({"version":1,"value":run.0}))?;
+        Ok(run)
+    }
+
+    pub(in crate::rlv2) fn load(state: &mut PlayerState) -> RuleResult<Self> {
+        if let Some(saved) = crate::ext::ext_get(state, &["rlv2", "run", "randomRoot"]) {
+            RuleError::reject_if(saved["version"].as_u64() != Some(1), "未知本局随机规则版本")?;
+            return saved["value"].as_u64().map(Self).or_bad_request("本局随机根缺失");
+        }
+        // Older runs already have materialized menus/rolls. Never overwrite them
+        // or record state on a read; only as-yet ungenerated choices use this seed.
+        if let Some(seed) = crate::ext::ext_get_str(state, &["rlv2","run","seed"])
+            .and_then(|text| u64::from_str_radix(&text,16).ok()) {
+            return Ok(Self(seed));
+        }
+        let game = state.get(&["rlv2","current","game"]).or_bad_request("当前没有探索")?;
+        Self::identity(state, &game, None)
+    }
+
+    /// Number of committed draws in this domain, not requests received or IDs issued.
+    /// Use only for genuinely sequential draws; queries and fixed-scope offers use derive.
+    pub(in crate::rlv2) fn next(state: &mut PlayerState, domain: RngDomain, scope: &[&str]) -> RuleResult<u64> {
+        let run = Self::load(state)?;
+        let path = ["rlv2","run","randomSteps",domain.tag()];
+        let step = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+        let next = step.checked_add(1).or_internal("本局随机流计数已用尽")?;
+        crate::ext::ext_set_i64(state, &path, next)?;
+        Ok(Self::mix(run.derive(domain, scope), &step.to_le_bytes()))
+    }
+
+    pub(in crate::rlv2) fn derive(self, domain: RngDomain, scope: &[&str]) -> u64 {
+        scope.iter().fold(Self::mix(self.0, domain.tag().as_bytes()), |h, s| Self::mix(h, s.as_bytes()))
+    }
+}
+
 pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
     if n <= 1 {
         0

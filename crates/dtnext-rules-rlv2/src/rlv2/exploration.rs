@@ -84,11 +84,11 @@ pub(super) fn enter_first_main_floor(
 pub fn confirm_predict(state: &mut PlayerState) -> RuleResult {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
-    let mut pending = common::pending_events(&player);
-    RuleError::reject_if(pending.first().and_then(|event| event["type"].as_str()) != Some("PREDICT"), "当前没有待确认的预测")?;
-    pending.remove(0);
-    player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
-    player["pending"] = Value::Array(pending);
+    let mut pending = PendingQueue::from_player(&player);
+    let first = pending.front().filter(|event| event["type"] == "PREDICT").or_bad_request("当前没有待确认的预测")?;
+    let id = super::runtime::pending::EventId::read(first)?;
+    pending.consume_kind(id.as_str(), "PREDICT");
+    pending.project_ready(&mut player);
     state.save_part("player", player)?;
     Ok(())
 }

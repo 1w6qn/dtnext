@@ -236,15 +236,28 @@ impl RunTxn {
         }
     }
 
-    pub(in crate::rlv2) fn resolve<T>(
-        state: &mut PlayerState,
-        pkg: &Package,
-        apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
-    ) -> RuleResult<T> {
-        Self::apply(state, |candidate| {
-            super::common::require_current_settlement_policy(candidate, pkg)?;
+}
+
+/// Coordinates one protocol action on the shard's candidate. Package, wall
+/// clock and nonpersisted work are separate from authoritative player data.
+pub(in crate::rlv2) struct ActionContext<'s, 'p> {
+    pub(in crate::rlv2) state: &'s mut PlayerState,
+    pub(in crate::rlv2) package: &'p Package,
+    pub(in crate::rlv2) now: i64,
+}
+
+impl<'s, 'p> ActionContext<'s, 'p> {
+    pub(in crate::rlv2) fn new(state: &'s mut PlayerState, package: &'p Package, now: i64) -> Self {
+        Self { state, package, now }
+    }
+
+    pub(in crate::rlv2) fn resolve_scene<T>(self, apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>) -> RuleResult<T> {
+        let Self { state, package, now } = self;
+        RunTxn::apply(state, |candidate| {
+            super::common::require_current_settlement_policy(candidate, package)?;
             let result = apply(candidate)?;
-            super::common::refresh_missions(candidate, pkg)?;
+            super::endbook::note_current_scene(candidate, package, now)?;
+            super::common::refresh_missions(candidate, package)?;
             Ok(result)
         })
     }

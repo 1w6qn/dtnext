@@ -353,7 +353,10 @@ pub(in crate::rlv2) fn choose_band(
         else {
             return Ok(Vec::new());
         };
-        let id = pick_band_grant(pkg, &theme, &item, now, &choice_key, pool.as_ref());
+        let draw = crate::rlv2::random::RunRandom::load(state)?.derive(
+            crate::rlv2::random::RngDomain::Opening, &["band", &item, &choice_key],
+        );
+        let id = pick_band_grant(pkg, &theme, &item, draw, pool.as_ref());
         let mut inventory = state
             .run_part("inventory")
             .unwrap_or_else(|| json!({"relic": {}, "recruit": {}}));

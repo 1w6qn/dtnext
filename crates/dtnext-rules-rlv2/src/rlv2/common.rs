@@ -51,11 +51,7 @@ pub(super) fn resolve_event<T>(
     now: i64,
     apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<T> {
-    super::runtime::RunTxn::resolve(state, pkg, |candidate| {
-        let result = apply(candidate)?;
-        super::endbook::note_current_scene(candidate, pkg, now)?;
-        Ok(result)
-    })
+    super::runtime::ActionContext::new(state, pkg, now).resolve_scene(apply)
 }
 
 /// The e79 handbook supplies race labels but omits its EnemyTags vector.
@@ -290,9 +286,10 @@ pub(super) fn player_from_current(current: &Value) -> RuleResult<Value> {
 
 // 无对局的存档仍可含默认 player。仅在入口要求非空闲时校验，保留各阶段自己的状态错误。
 pub(super) fn ensure_active(player: &Value) -> RuleResult {
-    match player.field_str("state") {
-        None | Some("") | Some("NONE") => Err(no_run()),
-        Some(_) => Ok(()),
+    if super::runtime::pending::PlayerPhase::from_player(player) == super::runtime::pending::PlayerPhase::Inactive {
+        Err(no_run())
+    } else {
+        Ok(())
     }
 }
 
@@ -306,7 +303,7 @@ pub(super) fn pending_events(player: &Value) -> Vec<Value> {
 
 pub(super) fn pending_event(event_type: &str, index: i64, content: Value) -> Value {
     json!({
-        "index": format!("e_{index}"),
+        "index": super::runtime::pending::EventId::sequence(index).as_str(),
         "type": event_type,
         "content": content,
     })
@@ -345,7 +342,7 @@ pub(super) fn next_event_index(state: &mut PlayerState) -> RuleResult<i64> {
         Some(value) => value,
         None => event_seq_from_pending(state).unwrap_or(0),
     };
-    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], current + 1)?;
+    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], current.checked_add(1).or_internal("事件编号已用尽")?)?;
     Ok(current)
 }
 
@@ -358,11 +355,12 @@ fn event_seq_from_pending(state: &mut PlayerState) -> Option<i64> {
         .filter_map(|index| index.strip_prefix("e_"))
         .filter_map(|digits| digits.parse::<i64>().ok())
         .max()?;
-    Some(max + 1)
+    max.checked_add(1)
 }
 
 pub(super) fn set_event_seq(state: &mut PlayerState, value: i64) -> RuleResult {
-    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], value)?;
+    let high_water = crate::ext::ext_get_i64(state, &["rlv2","eventSeq"]).unwrap_or(0);
+    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], high_water.max(value))?;
     Ok(())
 }
 

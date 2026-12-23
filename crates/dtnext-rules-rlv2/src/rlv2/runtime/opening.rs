@@ -577,7 +577,7 @@ fn standard_queue(
     if support {
         events.support(
             theme,
-            startbuff_choices(e.pkg, theme, &e.detail, e.now, e.pool)?,
+            startbuff_choices(e.pkg, theme, &e.detail, crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Opening,&["support"]), e.pool)?,
             0,
         );
     }
@@ -636,7 +636,7 @@ impl OpeningPlan {
         if let Some(snapshot) = self.pool_snapshot {
             crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
         }
-        set_event_seq(state, self.opening_event_count)?;
+        crate::ext::ext_set_i64(state, &["rlv2","eventSeq"], self.opening_event_count)?;
         if let Some(push) = recipe.opening_push {
             self.pushes.push(push());
         }
@@ -733,6 +733,7 @@ pub(in crate::rlv2) fn create(
             "theme": theme, "start": now, "modeGrade": args.mode_grade, "equivalentGrade": equivalent,
         });
         exploration::clear_run_context(state)?;
+        crate::rlv2::random::RunRandom::begin(state, &game, None)?;
         let pending = match recipe.queue {
             Queue::Standard(policy) => {
                 standard_queue(state, &e, &mut game, mapped.as_ref(), policy)?
