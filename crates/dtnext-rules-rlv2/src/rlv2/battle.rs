@@ -526,7 +526,8 @@ fn build_reward_event(
     let mut earn = if r.victory || hooks.draws_earn_experience() && r.verdict.special.is_draw(b.outcome) {
         let before = property["level"].as_i64().unwrap_or(1);
         let xp = hooks.experience(p, r, perfect)?;
-        let earn = apply_battle_exp(&mut property, &rows, perfect, &xp.bonuses, xp.base);
+        let fixed=super::economy::take_squad_battle_experience(p.state,p.pkg,b.theme)?;
+        let earn = apply_battle_exp(&mut property, &rows, perfect, &xp.bonuses, xp.base, fixed);
         hooks.record_gain(p, &property, &earn, before)?;
         earn
     } else {
@@ -675,6 +676,7 @@ pub(in crate::rlv2) fn apply_battle_exp(
     perfect: bool,
     bonuses: &[i64],
     base: Option<i64>,
+    fixed: i64,
 ) -> Value {
     let level = property.field_i64("level").unwrap_or(1);
     let max_level = property.field_i64("maxLevel")
@@ -685,10 +687,10 @@ pub(in crate::rlv2) fn apply_battle_exp(
         .map(|row| row.exp)
         .unwrap_or(10);
     let basic = base.unwrap_or(next_req + if perfect { 3 } else { 0 });
-    let gained = super::buffs::experience(basic, bonuses.iter().copied());
+    let gained = super::buffs::experience(basic, bonuses.iter().copied()).saturating_add(fixed);
     let before_exp = property.field_i64("exp").unwrap_or(0);
     let mut gain = LevelRow::default();
-    let (after, exp) = advance_levels(rows, level, max_level, before_exp + gained, |row| {
+    let (after, exp) = advance_levels(rows, level, max_level, before_exp.saturating_add(gained), |row| {
         gain.population_up += row.population_up;
         gain.squad_capacity_up += row.squad_capacity_up;
         gain.max_hp_up += row.max_hp_up;

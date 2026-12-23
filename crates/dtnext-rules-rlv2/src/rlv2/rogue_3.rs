@@ -214,7 +214,7 @@ pub(in crate::rlv2) mod battle_finish {
         let exp = progress::battle_exp(p.state, p.pkg, current, exp);
         let bonuses = experience::held_experience(p.pkg, current, "rogue_3_exp");
         let before = p.player["property"]["level"].as_i64().unwrap_or(1);
-        let earn = apply_battle_exp(&mut p.player["property"], &rows, perfect, &bonuses, Some(exp));
+        let earn = apply_battle_exp(&mut p.player["property"], &rows, perfect, &bonuses, Some(exp), 0);
         run_counter_add(p.state, &["samiExp"], earn["exp"].i64_or_zero());
         Ok(Some(before))
     }

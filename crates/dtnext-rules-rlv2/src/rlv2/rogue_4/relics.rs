@@ -88,50 +88,47 @@ pub(in crate::rlv2) fn on_gain(
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let slot = some_or!(newest_slot(current, id), return Ok(Vec::new()));
-    let buffs = relic_buffs(pkg, THEME, id).unwrap_or_default();
+    use content::Acquisition;
+    let program = content::acquisition(pkg,current,THEME,id);
     let base = content::base_relic_id(pkg, THEME, id);
     if current["game"]["mode"].as_str() == Some("NORMAL") {
         run_counter_add(state, &["sarkaz", "relics", base], 1);
     }
-    if let Some(init) = buffs
-        .iter()
-        .filter(|buff| buff.key.starts_with("layer_"))
-        .find_map(|buff| buff.num("init"))
-    {
-        current["inventory"]["relic"][&slot]["layer"] = json!(init as i64);
+    if let Some(layer) = program.as_deref().and_then(|p|p.first_layer) {
+        current["inventory"]["relic"][&slot]["layer"] = json!(layer);
     }
     super::super::training_effects::apply_granted_recruits(state, pkg, THEME, id, &mut current["troop"])?;
-    let draw = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Reward, &[THEME, "relic-gain", &slot, base]);
-    let mut rng = SeededRng::new(draw);
+    let occurrence=super::super::economy::acquisition_key(state,&slot,id)?;
+    let mut rng = SeededRng::new(super::super::random::RunRandom::load(state)?.derive(super::super::random::RngDomain::Reward,&["acquire",THEME,&occurrence]));
     let mut pushes = Vec::new();
-    for buff in buffs {
-        if buff.key == "count_a_to_b" && buff.text("id_b").as_deref() == Some("rogue_4_shield") {
-            let (key, leave) = match buff.text("id_a").as_deref() {
-                Some("rogue_4_hp") => ("current", 1),
-                Some("rogue_4_hpmax") => ("max", 0),
-                _ => continue,
-            };
-            let value = player["property"]["hp"][key].i64_or_zero();
-            let transfer = value.saturating_sub(leave).max(0);
-            add_property_i64(player, "shield", transfer);
-            player["property"]["hp"][key] = json!(value.saturating_sub(transfer).max(1));
-            continue;
-        }
-        let (item, amount) = some_or!(configured(&buff), continue);
-        match buff.key.as_str() {
-            "immediate_reward" => {
-                pushes.extend(grant_configured(
-                    state, pkg, detail, current, player, &item, amount, now, &mut rng,
-                )?);
+    for (ordinal,op) in program.iter().flat_map(|p|&p.acquisition) {
+        let Some(_effect) = pkg.reward_flow.effect(&slot,id,*ordinal) else { continue };
+        match op {
+            Acquisition::Convert { from,to } if super::super::economy::NativeResource::Shield.id(detail)==Some(to.as_str()) => {
+                let (key,leave) = if super::super::economy::NativeResource::Hp.id(detail)==Some(from.as_str()) {
+                    ("current",1)
+                } else if detail.table("GameConst").and_then(|row|row.str("MaxHpItemId"))==Some(from.as_str()) {
+                    ("max",0)
+                } else { continue };
+                let value = player["property"]["hp"][key].i64_or_zero();
+                let transfer = value.saturating_sub(leave).max(0);
+                add_property_i64(player,"shield",transfer);
+                player["property"]["hp"][key]=json!(value.saturating_sub(transfer).max(1));
             }
-            // 原分队从背包移除，组合变体本身已提供两个分队效果。
-            "immediate_cost" if item == id => {
-                if let Some(relics) = current["inventory"]["relic"].as_object_mut() {
-                    relics.remove(&slot);
+            Acquisition::Grant { id:item, count } => {
+                if item=="pool_small_gift" && !pkg.allows_custom_rlv2_rules() {
+                    // The historical cross-theme observation is not an authenticated native pool.
+                    crate::ext::ext_set(state,&["rlv2","run","deferredAcquisitions",&occurrence,&ordinal.to_string()],
+                        json!({"id":item,"count":count}))?;
+                } else {
+                    pushes.extend(grant_configured(state,pkg,detail,current,player,item,*count,now,&mut rng)?);
                 }
             }
-            "item_cover_set" if item == "rogue_4_hp" => {
-                player["property"]["hp"] = json!({"current":amount,"max":amount});
+            Acquisition::Loss { id:item, .. } if item==id => {
+                if let Some(held)=current["inventory"]["relic"].as_object_mut() { held.remove(&slot); }
+            }
+            Acquisition::Set { id:item,count } if super::super::economy::NativeResource::Hp.id(detail)==Some(item.as_str()) => {
+                player["property"]["hp"]=json!({"current":count,"max":count});
             }
             _ => {}
         }

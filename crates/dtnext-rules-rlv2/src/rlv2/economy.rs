@@ -269,6 +269,7 @@ pub(crate) struct RewardFlow {
     pub(super) effects: super::content::RequestEffects,
     next_fact: std::cell::Cell<u64>,
     active: std::cell::RefCell<Vec<GrantFact>>,
+    emitting: std::cell::RefCell<Vec<(String, usize)>>,
 }
 
 struct GrantFact {
@@ -277,9 +278,17 @@ struct GrantFact {
     source: RewardSource,
     item: String,
     actual: Option<String>,
+    cause: Option<(String,usize)>,
+    dispatched: std::collections::BTreeSet<(String,usize)>,
     direction: i64,
     // A level transition can legitimately produce EXP more than once in one chain.
     level: Option<i64>,
+}
+
+pub(in crate::rlv2) struct EffectScope<'a>(&'a RewardFlow);
+
+impl Drop for EffectScope<'_> {
+    fn drop(&mut self) { self.0.emitting.borrow_mut().pop().expect("paired acquisition"); }
 }
 
 struct GrantScope<'a> { flow: &'a RewardFlow, sequence: u64 }
@@ -294,10 +303,20 @@ impl Drop for GrantScope<'_> {
 }
 
 impl RewardFlow {
+    /// One application per fact, source instance and authored row; identical keys at distinct ordinals survive.
+    pub(in crate::rlv2) fn effect(&self, instance: &str, definition: &str, ordinal: usize) -> Option<EffectScope<'_>> {
+        if let Some(fact) = self.active.borrow_mut().last_mut() {
+            if !fact.dispatched.insert((instance.to_owned(),ordinal)) { return None; }
+        }
+        self.emitting.borrow_mut().push((definition.to_owned(),ordinal));
+        Some(EffectScope(self))
+    }
+
     fn enter(&self, requested: RewardSource, id: &str, actual: Option<&str>, count: i64, level: Option<i64>)
         -> RuleResult<(GrantScope<'_>, RewardSource)> {
         let mut stack = self.active.borrow_mut();
         let source = if !stack.is_empty() && requested != RewardSource::LevelUp { RewardSource::Effect } else { requested };
+        let cause = self.emitting.borrow().last().cloned();
         let direction = count.signum();
         let level = (source == RewardSource::LevelUp).then_some(level).flatten();
         let parent = stack.last().map(|entry| entry.sequence);
@@ -305,12 +324,12 @@ impl RewardFlow {
         if source == RewardSource::Effect || source == RewardSource::LevelUp {
             RuleError::reject_if(stack.iter().any(|entry| {
                 entry.source == source && entry.item == id && entry.actual.as_deref() == actual
-                    && entry.direction == direction && entry.level == level
+                    && entry.direction == direction && entry.level == level && entry.cause == cause
             }), &format!("集成战略奖励触发形成循环：{id}"))?;
         }
         let sequence = self.next_fact.get().checked_add(1).or_internal("奖励事实编号已耗尽")?;
         self.next_fact.set(sequence);
-        stack.push(GrantFact { sequence, parent, source, item: id.to_owned(), actual: actual.map(str::to_owned), direction, level });
+        stack.push(GrantFact { sequence, parent, source, item: id.to_owned(), actual: actual.map(str::to_owned), cause, dispatched: Default::default(), direction, level });
         Ok((GrantScope { flow: self, sequence }, source))
     }
 }
@@ -486,17 +505,125 @@ pub(super) fn credit_gold(state:&mut PlayerState,player:&mut Value,theme:&str,co
     }
 }
 
-fn convert_current_life(detail: &Record<'_>, player: &mut Value, buff: &RelicBuff) -> bool {
-    if buff.key != "count_a_to_b"
-        || !NativeResource::Hp.id(detail).is_some_and(|id| buff.label_value("id_a") == Some(id))
-        || !NativeResource::Shield.id(detail).is_some_and(|id| buff.label_value("id_b") == Some(id))
-    {
-        return false;
+impl RunRewards<'_> {
+    /// Opening, battle and shop rewards all arrive here after creating a real collectible instance.
+    fn on_acquire(self, state: &mut PlayerState, player: &mut Value, current: &mut Value, source: &str, slot: &str, occurrence:&str,
+        program: &content::EffectDefinitionSet) -> RuleResult<Vec<Value>> {
+        use content::Acquisition::*;
+        let mut pushes = Vec::new();
+        for (ordinal, op) in &program.acquisition {
+            let Some(_scope) = self.pkg.reward_flow.effect(slot,source,*ordinal) else { continue };
+            match op {
+                Grant { id, count } | Loss { id, count } => {
+                    let loss = matches!(op, Loss { .. });
+                    let kind = roguelike_item_type(self.pkg,self.detail,id);
+                    if self.theme == "rogue_3" && kind.is_none() {
+                        // Native rows name this draw but do not necessarily provide an authoritative pool.
+                        if !loss {
+                            crate::ext::ext_set(state,&["rlv2","run","deferredAcquisitions",occurrence,&ordinal.to_string()],
+                                json!({"id":id,"count":count}))?;
+                        }
+                        continue;
+                    }
+                    if self.theme == "rogue_1" && !loss && kind.as_deref() == Some("HP") {
+                        let previous=player["property"]["hp"]["current"].i64_or_zero();
+                        apply_resource_gain(&mut player["property"],self.detail,id,*count);
+                        let gained=player["property"]["hp"]["current"].i64_or_zero().saturating_sub(previous);
+                        super::settle::record_step_gain(state,player,id,"HP",gained)?;
+                    } else if loss {
+                        pushes.extend(self.lose(state,player,current,id,*count)?);
+                        if self.theme=="rogue_3" && kind.as_deref()==Some("HPMAX") {
+                            for key in ["current","max"] { let hp=&mut player["property"]["hp"][key]; *hp=json!(hp.as_i64().unwrap_or(1).max(1)); }
+                        }
+                    } else {
+                        pushes.extend(self.give(state,player,current,id,*count)?);
+                    }
+                }
+                Convert { from,to } if NativeResource::Hp.id(self.detail)==Some(from.as_str())
+                    && NativeResource::Shield.id(self.detail)==Some(to.as_str()) => {
+                    let transferred = player["property"]["hp"]["current"].i64_or_zero().saturating_sub(1).max(0);
+                    add_hp(player,"current",-transferred);
+                    add_property_i64(player,"shield",transferred);
+                }
+                Mutation(count) if self.theme=="rogue_2" => {
+                    let run=super::random::RunRandom::load(state)?;
+                    for n in 0..*count {
+                        let seed=run.derive(super::random::RngDomain::Mechanism,&["acquire",occurrence,&ordinal.to_string(),&n.to_string()]);
+                        dice::grant_immediate_mutation(state,self.pkg,self.detail,current,seed as i64,source)?;
+                    }
+                }
+                Virtue(count) if self.theme=="rogue_2" => {
+                    let seed=super::random::RunRandom::load(state)?.derive(super::random::RngDomain::Mechanism,
+                        &["acquire",occurrence,&ordinal.to_string(),"virtues"]);
+                    let before:std::collections::BTreeSet<_>=current["buff"]["squadBuff"].array_items().filter_map(Value::as_str).map(str::to_owned).collect();
+                    dice::grant_immediate_virtues(self.detail,current,seed as i64,source,*count);
+                    let gained:Vec<_>=current["buff"]["squadBuff"].array_items().filter_map(Value::as_str)
+                        .filter(|virtue|!before.contains(*virtue)).map(str::to_owned).collect();
+                    if !gained.is_empty() {
+                        let pool=super::active_pool_config(state,self.theme)?;
+                        let event=format!("acquire/{occurrence}/{ordinal}");
+                        pushes.extend(super::rogue_2_modes::apply_virtue_effects(state,self.pkg,self.detail,current,player,self.now,&event,&gained,pool.as_ref())?);
+                    }
+                }
+                UpgradeDice if self.theme=="rogue_2" => super::rogue_2_combat::upgrade_dice(self.pkg,current),
+                Pacify if self.theme=="rogue_5" => super::rogue_5_copper::pacify(state,self.pkg,current)?,
+                _ => {}
+            }
+        }
+        Ok(pushes)
     }
-    let converted = player["property"]["hp"]["current"].i64_or_zero().saturating_sub(1).max(0);
-    add_hp(player, "current", -converted);
-    add_property_i64(player, "shield", converted);
-    true
+}
+
+
+/// Public r_N slots may be reused after selling/removing the latest relic. Scope only this
+/// item's occurrence; unrelated gains must not perturb its random result or overwrite its receipt.
+pub(in crate::rlv2) fn acquisition_key(state:&mut PlayerState,slot:&str,id:&str)->RuleResult<String> {
+    let path=&["rlv2","run","acquisitionSerial",slot,id];
+    let next=crate::ext::ext_get_i64(state,path).unwrap_or(0).checked_add(1).or_internal("藏品取得序号已耗尽")?;
+    crate::ext::ext_set_i64(state,path,next)?;
+    Ok(format!("{id}/{slot}/{next}"))
+}
+
+#[derive(serde::Serialize,serde::Deserialize)]
+struct SquadUse {
+    event: String,
+    used: i64,
+}
+
+fn positive_parameter(row:&content::RelicBuff,key:&str)->Option<i64> {
+    row.num(key).filter(|v| v.is_finite() && v.fract()==0.0 && *v>0.0 && *v<i64::MAX as f64).map(|v|v as i64)
+}
+
+/// Register the grant, not merely the presence of an old public squad marker.
+pub(in crate::rlv2) fn register_squad_uses(state:&mut PlayerState,pkg:&crate::Context<'_>, current:&Value,
+    event:&str, virtues:&[String])->RuleResult {
+    let Some(theme)=current["game"].field_str("theme") else { return Ok(()) };
+    for (id,ordinal,row) in content::squad_triggers(pkg,theme,virtues.iter().map(String::as_str),"battle_extra_exp") {
+        if positive_parameter(&row,"limit").is_none() || positive_parameter(&row,"count").is_none() { continue; }
+        let ordinal=ordinal.to_string();
+        let path=&["rlv2","run","squadUses",id.as_str(),ordinal.as_str()];
+        if !crate::ext::ext_read::<SquadUse>(state,path)?.is_some_and(|entry|entry.event==event) {
+            crate::ext::ext_write(state,path,&SquadUse { event:event.to_owned(),used:0 })?;
+        }
+    }
+    Ok(())
+}
+
+/// Called only from an accepted, experience-bearing battle result. The associated grant receipt is durable.
+pub(in crate::rlv2) fn take_squad_battle_experience(state:&mut PlayerState,pkg:&crate::Context<'_>,theme:&str)->RuleResult<i64> {
+    let Some(squads)=state.get(&["rlv2","current","buff","squadBuff"]) else { return Ok(0) };
+    let mut fixed=0_i64;
+    for (id,ordinal,row) in content::squad_triggers(pkg,theme,squads.array_items().filter_map(Value::as_str),"battle_extra_exp") {
+        let (Some(limit),Some(amount))=(positive_parameter(&row,"limit"),positive_parameter(&row,"count")) else { continue; };
+        let ordinal=ordinal.to_string();
+        let path=&["rlv2","run","squadUses",id.as_str(),ordinal.as_str()];
+        let Some(mut entry)=crate::ext::ext_read::<SquadUse>(state,path)? else { continue; };
+        if entry.used<0 || entry.used>=limit { continue; }
+        entry.used+=1;
+        crate::ext::ext_write(state,path,&entry)?;
+        fixed=fixed.saturating_add(amount);
+    }
+    Ok(fixed)
 }
 
 fn grant_reward_item(
@@ -529,6 +656,10 @@ fn grant_reward_item(
             "SAN_POINT" => current["module"]["san"]["sanity"].as_i64(),
             "DICE_POINT" => current["module"]["dice"]["count"].as_i64(),
             "KEY_POINT" => Some(current["inventory"]["consumable"][id].i64_or_zero()),
+            "RECRUIT_TICKET" | "UPGRADE_TICKET" => Some(current["inventory"]["recruit"].object_values().filter(|row|row["id"]==id).count() as i64),
+            "VISION" if theme=="rogue_3" => current["module"]["vision"]["value"].as_i64(),
+            "CHAOS_PURIFY" if theme=="rogue_3" => current["module"]["chaos"]["value"].as_i64().map(i64::saturating_neg),
+            "TOTEM" if theme=="rogue_3" => current["module"]["totem"]["totemPiece"].as_array().map(|pieces|pieces.len() as i64),
             _ => None,
         }
     };
@@ -645,136 +776,41 @@ fn grant_reward_item(
                 let before = held(current);
                 pushes.extend(super::rogue_6_relics::gain(state, pkg, detail, current, player, id, now)?);
                 if held(current) == before { return Ok(pushes); }
+                source.record_challenge(pkg,current,player,&kind,1);
+
             } else {
-                let initial_layer = if theme == "rogue_5" && count > 0 {
-                    content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten()
-                        .find_map(|effect| {
-                            if !matches!(effect.key.as_str(), "layer_after_battle_data" | "layer_select_choice")
-                                || effect.text("src").as_deref() != Some(id)
-                            {
-                                return None;
-                            }
-                            let init = effect.num("init")?;
-                            (init.is_finite() && init > 0.0 && init.fract() == 0.0).then_some(init as i64)
-                        })
-                } else { None };
-                let layer_slot = initial_layer.map(|layer| {
-                    (next_slot_index(current["inventory"]["relic"].object_entries().map(|(id, _)| id), "r_", 0), layer)
-                });
+                let program = content::acquisition(pkg,current,theme,id);
+                let slot = next_slot_index(current["inventory"]["relic"].object_entries().map(|(key,_)| key),"r_",0);
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
                 source.record_challenge(pkg,current,player,&kind,1);
-                if let Some((slot, layer)) = layer_slot {
-                    if let Some(item) = current["inventory"]["relic"].get_mut(slot)
-                        .filter(|item| item["id"].as_str() == Some(id) && item.get("layer").is_none())
-                    {
-                        item["layer"] = json!(layer);
-                    }
-                }
-                if theme == super::rogue_4_mechanics::THEME && count > 0 {
-                    pushes.extend(super::rogue_4_relics::on_gain(
-                        state, pkg, detail, current, player, id, now,
-                    )?);
-                }
-                if theme == "rogue_5" && count > 0 && content::run_relic_buffs(pkg, current, theme, id)
-                    .is_some_and(|buffs| buffs.iter().any(|buff| buff.key == "wrath_pacify"))
-                {
-                    super::rogue_5_copper::pacify(state, pkg, current)?;
-                }
-                if theme == "rogue_5" && count > 0 {
-                    if id == super::rogue_5_mechanics::SHUTTLE {
-                        super::portal::reveal_current_shops(state, pkg, current, player, now)?;
-                    }
-                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
-                        if convert_current_life(detail, player, &buff)
-                            || !matches!(buff.key.as_str(), "immediate_cost" | "immediate_reward") || buff.text("zone_type").is_some()
-                        {
-                            continue;
-                        }
-                        let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
-                        if amount > 0.0 {
-                            if buff.key == "immediate_cost" {
-                                pushes.extend(grant.lose(state, player, current, &resource, amount as i64)?);
-                            } else {
-                                pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
+                super::settle::record_step_gain(state, player, id, &kind,1)?;
+                if theme == super::rogue_4_mechanics::THEME {
+                    pushes.extend(super::rogue_4_relics::on_gain(state,pkg,detail,current,player,id,now)?);
+                } else {
+                    let occurrence=acquisition_key(state,&slot,id)?;
+                    if theme=="rogue_1" && rogue_1_exploring { run_counter_add(state,&["gainedRelics"],1); }
+                    if theme=="rogue_5" {
+                        if let Some(layer) = program.as_deref().and_then(|p|p.initial_layer) {
+                            if let Some(row) = current["inventory"]["relic"].get_mut(&slot).filter(|r|r["id"]==id && r.get("layer").is_none()) {
+                                row["layer"]=json!(layer);
                             }
                         }
-                    }
-                    super::rogue_5_mechanics::on_story_relic(current, player, id);
-                    for (resource, extra, multiplier) in
-                        super::rogue_5_mechanics::random_item_multipliers(pkg, detail, current, player, id, now)
-                    {
-                        pushes.extend(grant.give(state, player, current, &resource, extra)?);
-                        pushes.push(super::push::message(
-                            "rlv2ItemRandMultiply", json!({"id":resource,"mult":multiplier}),
-                        ));
-                    }
-                }
-                if theme == "rogue_1" && count > 0 {
-                    if rogue_1_exploring {
-                        run_counter_add(state, &["gainedRelics"], 1);
-                    }
-                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
-                        if buff.key != "immediate_reward" {
-                            continue;
-                        }
-                        let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
-                        match roguelike_item_type(pkg, detail, &resource).as_deref() {
-                            Some("HP") => apply_resource_gain(&mut player["property"], detail, &resource, amount as i64),
-                            Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP" | "UPGRADE_TICKET") => {
-                                pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
-                            }
-                            _ => {}
+                        if id == super::rogue_5_mechanics::SHUTTLE {
+                            super::portal::reveal_current_shops(state,pkg,current,player,now)?;
                         }
                     }
-                }
-                if theme == "rogue_2" && count > 0 {
-                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
-                        let amount = buff.num("count").unwrap_or(0.0) as i64;
-                        match buff.key.as_str() {
-                            "immediate_reward" | "immediate_cost" => {
-                                let reward = some_or!(buff.label_value("id"), continue);
-                                if buff.key == "immediate_cost" {
-                                    pushes.extend(grant.lose(state, player, current, reward, amount)?);
-                                } else {
-                                    pushes.extend(grant.give(state, player, current, reward, amount)?);
-                                }
-                            }
-                            "immediate_mutation" => dice::grant_immediate_mutation(state, pkg, detail, current, now, id)?,
-                            "immediate_virtue" => dice::grant_immediate_virtues(
-                                detail, current, now, id, amount.max(0) as usize,
-                            ),
-                            "upgrade_dice" => super::rogue_2_combat::upgrade_dice(pkg, current),
-                            "count_a_to_b" => { convert_current_life(detail, player, &buff); }
-                            _ => {}
-                        }
+                    if let Some(program) = program {
+                        pushes.extend(grant.on_acquire(state,player,current,id,&slot,&occurrence,&program)?);
                     }
-                    pushes.extend(super::rogue_2_story::relic_ending_preview(detail, current, player, id));
-                }
-                if theme == "rogue_3" && count > 0 {
-                    for buff in content::run_relic_buffs(pkg, current, theme, id).into_iter().flatten() {
-                        if convert_current_life(detail, player, &buff) {
-                            continue;
-                        }
-                        let sign = match buff.key.as_str() {
-                            "immediate_reward" => 1,
-                            "immediate_cost" => -1,
-                            _ => continue,
-                        };
-                        let Some(resource) = buff.text("id") else { continue };
-                        let Some(amount) = buff.num("count") else { continue };
-                        let Some(kind) = roguelike_item_type(pkg, detail, &resource) else { continue };
-                        if matches!(kind.as_str(), "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY" | "UPGRADE_TICKET") {
-                            if sign < 0 {
-                                pushes.extend(grant.lose(state, player, current, &resource, amount as i64)?);
-                            } else {
-                                pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
-                            }
-                            if kind == "HPMAX" && sign * (amount as i64) < 0 {
-                                for key in ["current", "max"] {
-                                    let hp = &mut player["property"]["hp"][key];
-                                    *hp = json!(hp.as_i64().unwrap_or(1).max(1));
-                                }
-                            }
+                    if theme=="rogue_2" {
+                        pushes.extend(super::rogue_2_story::relic_ending_preview(detail,current,player,id));
+                    }
+                    if theme=="rogue_5" {
+                        super::rogue_5_mechanics::on_story_relic(current,player,id);
+                        let seed=super::random::RunRandom::load(state)?.derive(super::random::RngDomain::Reward,&["acquire",&occurrence,"item-multiplier"]);
+                        for (resource,extra,multiplier) in super::rogue_5_mechanics::random_item_multipliers(pkg,detail,current,player,id,seed as i64) {
+                            pushes.extend(grant.give(state,player,current,&resource,extra)?);
+                            pushes.push(super::push::message("rlv2ItemRandMultiply",json!({"id":resource,"mult":multiplier})));
                         }
                     }
                 }
@@ -813,8 +849,10 @@ fn grant_reward_item(
                 json!(remaining.saturating_add(count).max(0));
         }
         "LOCKED_TREASURE" => {
-            // 缺少 _actual_id 时秘匣留在背包。
-            if let Some(relic_id) = actual {
+            // No published result means no debit and no accepted empty receipt.
+            let relic_id = actual.filter(|id| matches!(roguelike_item_type(pkg,detail,id).as_deref(),Some("RELIC"|"LEGACY")))
+                .or_bad_request("当前秘匣没有已生成的藏品")?;
+            {
                 let quote=locked_chest_quote(detail,theme)?;
                 quote.pay_parts(player,current)?;
                 let count=quote.costs.values().copied().next().expect("chest quote contains one key cost");
@@ -822,11 +860,7 @@ fn grant_reward_item(
                     super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", count)?;
                 }
                 super::rogue_2_modes::progress(pkg,current,player,"ITEM_COST","KEY_POINT",count);
-                if theme=="rogue_2" && roguelike_item_type(pkg,detail,relic_id).as_deref()==Some("RELIC") {
-                    pushes.extend(grant.give(state,player,current,relic_id,1)?);
-                } else {
-                    gain_exploration_relic(state,pkg,current,theme,relic_id,now)?;
-                }
+                pushes.extend(grant.give(state,player,current,relic_id,1)?);
             }
         }
         "CUSTOM_TICKET" => {
@@ -976,6 +1010,7 @@ fn grant_reward_item(
                     buff.insert("capsule".into(), capsule);
                     if count > 0 {
                         super::collection::gain_item(state, pkg, now, "CAPSULE")?;
+                        super::settle::record_step_gain(state,player,actual.unwrap_or(id),"CAPSULE",1)?;
                     }
                 }
             }
@@ -992,6 +1027,10 @@ fn grant_reward_item(
     if !matches!(kind.as_str(), "RELIC" | "LEGACY" | "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP") {
         let applied = before.zip(measure(player,current)).map_or(count, |(old,new)|new.saturating_sub(old));
         source.record_challenge(pkg,current,player,&kind,applied);
+        if before.is_some() && count>0 && matches!(kind.as_str(),"GOLD"|"HP"|"HPMAX"|"SHIELD"|"POPULATION"|"SQUAD_CAPACITY"
+            |"RECRUIT_TICKET"|"UPGRADE_TICKET"|"VISION"|"CHAOS_PURIFY"|"TOTEM") {
+            super::settle::record_step_gain(state,player,id,&kind,applied.max(0))?;
+        }
     }
     if rogue_1_exploring {
         super::rogue_1_opening::refresh_mission(state, pkg, player);

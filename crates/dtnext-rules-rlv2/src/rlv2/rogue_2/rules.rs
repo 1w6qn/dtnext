@@ -437,6 +437,7 @@ pub(crate) mod modes {
         current: &mut Value, player: &mut Value, now: i64, event: &str,
         virtues: &[String], pool: Option<&RunPoolConfig>,
     ) -> RuleResult<Vec<Value>> {
+    crate::rlv2::economy::register_squad_uses(state,pkg,current,event,virtues)?;
         let mut pushes = Vec::new();
         let grant = RunRewards::new(pkg, THEME, detail, now).from_source(crate::rlv2::economy::RewardSource::Effect);
         for virtue in virtues {

@@ -139,14 +139,58 @@ pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str 
         .unwrap_or(band)
 }
 
+/// Commands that run when an actual source is acquired, compiled from this package's ordered Blackboard rows.
+#[derive(Clone)]
+pub(in crate::rlv2) enum Acquisition {
+    Grant { id: String, count: i64 },
+    Loss { id: String, count: i64 },
+    Convert { from: String, to: String },
+    Set { id: String, count: i64 },
+    Mutation(usize),
+    Virtue(usize),
+    UpgradeDice,
+    Pacify,
+    FillScrap(String),
+    BindChars { marker: String, count: usize },
+    RevealNodes(String),
+}
+
+impl Acquisition {
+    fn read(row: &RelicBuff) -> Option<Self> {
+        let label = |name| row.label_value(name).filter(|v| !v.is_empty()).map(str::to_owned);
+        let count = || row.num("count").filter(|v| v.is_finite() && v.fract() == 0.0 && *v >= 0.0 && *v < i64::MAX as f64).map(|v| v as i64);
+        let positive = || count().filter(|n| *n > 0);
+        // Location/draw conditions belong to their own entry, not ownership of a relic.
+        let acquired = row.label_value("trig_type").is_none()
+            && row.label_value("zone_type").is_none() && row.label_value("node").is_none();
+        Some(match row.key.as_str() {
+            "immediate_reward" if acquired => Self::Grant { id: label("id")?, count: positive()? },
+            "immediate_cost" if acquired => Self::Loss { id: label("id")?, count: positive()? },
+            "count_a_to_b" => Self::Convert { from: label("id_a")?, to: label("id_b")? },
+            "item_cover_set" => Self::Set { id: label("id")?, count: count()? },
+            "immediate_mutation" => Self::Mutation(usize::try_from(positive()?).ok()?),
+            "immediate_virtue" => Self::Virtue(usize::try_from(positive()?).ok()?),
+            "upgrade_dice" => Self::UpgradeDice,
+            "wrath_pacify" => Self::Pacify,
+            "scrap_fill_up" => Self::FillScrap(label("id")?),
+            "rand_gain_char_buff" => Self::BindChars { marker:label("char_buff_list")?, count:usize::try_from(positive()?).ok()? },
+            "immediate_zone_clear" => Self::RevealNodes(label("node")?),
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct EffectDefinitionSet {
     effects: Vec<std::sync::Arc<RelicBuff>>,
+    pub(in crate::rlv2) acquisition: Vec<(usize, Acquisition)>,
+    pub(in crate::rlv2) initial_layer: Option<i64>,
+    pub(in crate::rlv2) first_layer: Option<i64>,
     by_key: std::collections::BTreeMap<String, Vec<usize>>,
 }
 
 impl EffectDefinitionSet {
-    fn read(row: &Record<'_>) -> Option<Self> {
+    fn read(row: &Record<'_>, id:&str) -> Option<Self> {
         let mut set = Self::default();
         for definition in row.list("Buffs")?.records() {
             let key = definition.str("Key")?.to_owned();
@@ -155,7 +199,17 @@ impl EffectDefinitionSet {
                 pair.str("ValueStr").map(str::to_owned),
             ))).collect();
             set.by_key.entry(key.clone()).or_default().push(set.effects.len());
-            set.effects.push(std::sync::Arc::new(RelicBuff { key, entries }));
+            let buff = RelicBuff { key, entries };
+            let ordinal = set.effects.len();
+            if let Some(op) = Acquisition::read(&buff) { set.acquisition.push((ordinal, op)); }
+            if buff.key.starts_with("layer_") {
+                let init = buff.num("init").filter(|v| v.is_finite() && v.fract() == 0.0).map(|v| v as i64);
+                if set.first_layer.is_none() { set.first_layer = init; }
+                if set.initial_layer.is_none() && matches!(buff.key.as_str(), "layer_after_battle_data" | "layer_select_choice") {
+                    if buff.label_value("src")==Some(id) { set.initial_layer=init.filter(|v| *v>0); }
+                }
+            }
+            set.effects.push(std::sync::Arc::new(buff));
         }
         Some(set)
     }
@@ -176,6 +230,8 @@ struct Slot {
 struct NativeTheme {
     bands: std::collections::HashSet<String>,
     relics: std::collections::HashMap<String, Slot>,
+    squads: std::collections::HashMap<String, Slot>,
+    operators: std::collections::HashMap<String, Slot>,
     /// Alias -> authored group row. Ambiguous membership is not a selectable family.
     upgrade_groups: std::collections::HashMap<String, Option<usize>>,
 }
@@ -189,9 +245,12 @@ fn native_index(pkg: &Package) -> std::sync::Arc<NativeIndex> {
                 let bands = dtnext_data::record::key_values(detail.list("Items"))
                     .filter(|(_, item)| pkg.enum_name(RLV2_ITEM_TYPE_ENUM, item.i64_or_zero("Type")) == Some("BAND"))
                     .map(|(id, _)| id.to_owned()).collect();
-                let relics: std::collections::HashMap<_, _> = detail.records("Relics").enumerate().filter_map(|(ordinal, row)| {
+                let sources = |table| -> std::collections::HashMap<String,Slot> { detail.records(table).enumerate().filter_map(|(ordinal, row)| {
                     Some((row.str("Key")?.to_owned(), Slot { ordinal, buffs: Default::default() }))
-                }).collect();
+                }).collect() };
+                let relics=sources("Relics");
+                let squads=sources("SquadBuffData");
+                let operators=sources("CharBuffData");
                 let mut upgrade_groups = std::collections::HashMap::new();
                 for (index, group) in detail.records("DifficultyUpgradeRelicGroups").enumerate() {
                     let Some(group) = group.table("Value") else { continue; };
@@ -212,7 +271,7 @@ fn native_index(pkg: &Package) -> std::sync::Arc<NativeIndex> {
                             .or_insert(Some(index));
                     }
                 }
-                themes.insert(theme.to_owned(), NativeTheme { bands, relics, upgrade_groups });
+                themes.insert(theme.to_owned(), NativeTheme { bands, relics, squads, operators, upgrade_groups });
             }
         }
         NativeIndex(themes)
@@ -321,6 +380,20 @@ impl RequestEffects {
     }
 }
 
+/// Only the virtual sources actually carried by this run are bound; an operator marker is never a team effect.
+pub(super) fn squad_triggers<'id>(pkg:&Package,theme:&str,ids:impl IntoIterator<Item=&'id str>,key:&str)
+    -> Vec<(String,usize,std::sync::Arc<RelicBuff>)> {
+    let mut result=Vec::new();
+    let mut seen=std::collections::HashSet::new();
+    for id in ids {
+        if !seen.insert(id) { continue; }
+        if let Some(source)=definitions(pkg,theme,id,SourceTable::Squad) {
+            result.extend(source.matching(&[key]).map(|(ordinal,buff)|(id.to_owned(),ordinal,buff.clone())));
+        }
+    }
+    result
+}
+
 pub(super) trait EffectInput {
     fn package(&self) -> &Package;
     fn effects(&self) -> Option<&RequestEffects> { None }
@@ -387,13 +460,36 @@ pub(super) fn active_relic_buffs<'a>(pkg: &'a Package, current: &'a Value, theme
     })
 }
 
-fn native_effects(pkg: &Package, theme: &str, id: &str) -> Option<std::sync::Arc<EffectDefinitionSet>> {
-    let index = native_index(pkg);
-    let slot = index.0.get(theme)?.relics.get(id)?;
-    slot.buffs.get_or_init(|| {
-        let row = pkg.rogue_detail(theme)?.list("Relics")?.table(slot.ordinal)?.table("Value")?;
-        Some(EffectDefinitionSet::read(&row)?.into())
+pub(in crate::rlv2) fn acquisition(pkg: &Package, current: &Value, theme: &str, id: &str) -> Option<std::sync::Arc<EffectDefinitionSet>> {
+    let id = if current["game"]["theme"].as_str() == Some(theme) { effective_relic_id(pkg,current,id) } else { id };
+    native_effects(pkg,theme,id)
+}
+
+#[derive(Clone, Copy)]
+enum SourceTable { Relic, Squad, Operator }
+
+fn definitions(pkg:&Package, theme:&str, id:&str, source:SourceTable) -> Option<std::sync::Arc<EffectDefinitionSet>> {
+    let index=native_index(pkg);
+    let theme_index=index.0.get(theme)?;
+    let (table,slots)=match source {
+        SourceTable::Relic => ("Relics",&theme_index.relics),
+        SourceTable::Squad => ("SquadBuffData",&theme_index.squads),
+        SourceTable::Operator => ("CharBuffData",&theme_index.operators),
+    };
+    let slot=slots.get(id)?;
+    slot.buffs.get_or_init(||{
+        let row=pkg.rogue_detail(theme)?.list(table)?.table(slot.ordinal)?.table("Value")?;
+        Some(EffectDefinitionSet::read(&row,id)?.into())
     }).clone()
+}
+
+fn native_effects(pkg: &Package, theme: &str, id: &str) -> Option<std::sync::Arc<EffectDefinitionSet>> {
+    definitions(pkg,theme,id,SourceTable::Relic)
+}
+
+/// Operator modifiers remain scoped to that operator; never add them to general held-relic queries.
+pub(in crate::rlv2) fn operator_effect_exists(pkg:&Package,theme:&str,id:&str)->bool {
+    definitions(pkg,theme,id,SourceTable::Operator).is_some()
 }
 
 pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBuff>> {

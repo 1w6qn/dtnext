@@ -117,12 +117,8 @@ pub(in crate::rlv2) fn instances(current: &Value) -> impl Iterator<Item = (&str,
 }
 
 pub(in crate::rlv2) fn buffs(pkg: &Package, current: &Value, key: &str) -> Vec<RelicBuff> {
-    instances(current)
-        .filter(|(_, item)| item["used"].as_bool() != Some(true))
-        .filter_map(|(_, item)| item["id"].as_str())
-        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
-        .filter(|buff| buff.key == key)
-        .collect()
+    super::super::content::phase_sources(pkg,current,THEME,&[key]).into_iter()
+        .map(|binding|(*binding.definition).clone()).collect()
 }
 
 fn archive<'a>(detail: &Record<'a>) -> Option<Record<'a>> {
@@ -239,82 +235,65 @@ pub(in crate::rlv2) fn gain(
     if id.is_empty() || copies >= if id == EXHAUSTED_POOL_RELIC { 100 } else { 1 } {
         return Ok(Vec::new());
     }
-    if relic_buffs(pkg, THEME, id).is_none() {
-        return Err(RuleError::internal(format!("黑流树海收藏品缺少定义：{id}")));
+    use super::super::content::Acquisition;
+    let program=super::super::content::acquisition(pkg,current,THEME,id)
+        .ok_or_else(||RuleError::internal(format!("黑流树海收藏品缺少定义：{id}")))?;
+    let slot=next_slot_index(current["inventory"]["relic"].object_entries().map(|(key,_)|key), "r_",0);
+    gain_exploration_relic(state,pkg,current,THEME,id,now)?;
+    if let Some(kind)=roguelike_item_type(pkg,detail,id) {
+        super::super::settle::record_step_gain(state,player,id,&kind,1)?;
     }
-    gain_exploration_relic(state, pkg, current, THEME, id, now)?;
+    let occurrence=super::super::economy::acquisition_key(state,&slot,id)?;
     triggers::init_layer(pkg, current, id);
     super::super::rogue_6_relic_archive::mark_attained(state, pkg, current, id, now)?;
     let mut pushes = Vec::new();
-    for (index, effect) in relic_buffs(pkg, THEME, id)
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-    {
-        match effect.key.as_str() {
-            "immediate_reward" => {
-                if let (Some(item), Some(count)) = (effect.text("id"), effect.num("count")) {
-                    let salt = format!("relic|{id}|{copies}|{index}");
-                    pushes.extend(grant_effect(
-                        state,
-                        pkg,
-                        detail,
-                        current,
-                        player,
-                        &item,
-                        count as i64,
-                        now,
-                        &salt,
-                    )?);
+    for (ordinal,effect) in &program.acquisition {
+        let Some(_execution)=pkg.reward_flow.effect(&slot,id,*ordinal) else { continue; };
+        match effect {
+            Acquisition::Grant { id:item, count } => {
+                if item.starts_with("pool_") || item=="drop_extra_pool" {
+                    // The collectible was acquired; an unresolved automatic draw is not a player-owned item.
+                    reward_pools::defer(state,"acquire",&occurrence,&ordinal.to_string(),item,Some(*count))?;
+                } else {
+                    let salt=format!("relic|{id}|{copies}|{ordinal}");
+                    pushes.extend(grant_effect(state,pkg,detail,current,player,item,*count,now,&salt)?);
                 }
             }
-            "scrap_fill_up" => {
-                if let Some(id) = effect.text("id") {
-                    let len = current["module"]["scrap"]["inventory"]
-                        .as_object()
-                        .map_or(0, Map::len) as i64;
-                    let limit = current["module"]["scrap"]["limit"].i64_or_zero();
-                    for _ in 0..limit.saturating_sub(len).clamp(0, 100) {
-                        pushes.extend(scrap::gain(state, pkg, current, &id, now)?);
+            Acquisition::Loss { id:item, count } if roguelike_item_type(pkg,detail,item).as_deref()==Some("FEATURE") => {
+                let held = current["inventory"]["consumable"][item].i64_or_zero().max(0);
+                let debit = held.min(*count);
+                if debit>0 { consumable_add(current,item,-debit); }
+                let extra = (*count-debit) as usize;
+                if extra>0 {
+                    let slots:Vec<_>=instances(current).filter(|(_,row)|row["id"].as_str()==Some(item.as_str()))
+                        .take(extra).map(|(slot,_)|slot.to_owned()).collect();
+                    if let Some(inventory)=current["inventory"]["relic"].as_object_mut() {
+                        for key in slots { inventory.remove(&key); }
                     }
                 }
             }
-            "rand_gain_char_buff" => {
-                let Some(marker) = effect
-                    .text("char_buff_list")
-                    .filter(|id| detail.dict_record("CharBuffData", id).is_some())
-                else {
-                    continue;
-                };
-                let mut candidates: Vec<_> = current["troop"]["chars"].object_entries()
-                    .filter(|(_, char)| char["type"].as_str() != Some(super::super::mercenary::STATE))
-                    .map(|(inst, _)| inst.clone())
-                    .collect();
+            Acquisition::FillScrap(item) => {
+                let held=current["module"]["scrap"]["inventory"].as_object().map_or(0,Map::len) as i64;
+                let limit=current["module"]["scrap"]["limit"].i64_or_zero();
+                for _ in 0..limit.saturating_sub(held).clamp(0,100) {
+                    pushes.extend(scrap::gain(state,pkg,current,item,now)?);
+                }
+            }
+            Acquisition::BindChars { marker,count } if super::super::content::operator_effect_exists(pkg,THEME,marker) => {
+                let mut candidates:Vec<_>=current["troop"]["chars"].object_entries()
+                    .filter(|(_,char)|char["type"].as_str()!=Some(super::super::mercenary::STATE))
+                    .map(|(inst,_)|inst.clone()).collect();
                 candidates.sort_unstable();
-                let count = effect.num("count").unwrap_or(0.) as usize;
-                let assigned: Vec<_> = pick_n(
-                    seed(now, THEME, &format!("relic-bind|{id}")),
-                    &candidates,
-                    count,
-                )
-                .into_iter()
-                .filter(|inst| add_char_buff(&mut current["troop"]["chars"][inst], &marker))
-                .collect();
-                if !assigned.is_empty() {
-                    pushes.push(push::relic_assigned(id, assigned));
-                }
-                if current["troop"].is_object() {
-                    state.save_part("troop", &current["troop"])?;
-                }
-                mark_used(current, id);
+                let seed=super::super::random::RunRandom::load(state)?.derive(super::super::random::RngDomain::Mechanism,&["acquire",THEME,&occurrence,&ordinal.to_string(),"bind"]);
+                let assigned:Vec<_>=pick_n(seed,&candidates,*count)
+                    .into_iter().filter(|inst|add_char_buff(&mut current["troop"]["chars"][inst],marker)).collect();
+                if !assigned.is_empty() { pushes.push(push::relic_assigned(id,assigned)); }
+                if current["troop"].is_object() { state.save_part("troop",&current["troop"])?; }
+                if let Some(owned)=current["inventory"]["relic"].get_mut(&slot) { owned["used"]=json!(true); }
             }
-            "immediate_zone_clear" => {
-                if let Some(types) = effect.text("node") {
-                    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
-                    if reveal_node_types(&mut current["map"]["zones"][zone], &types) {
-                        state.save_part("map", &current["map"])?;
-                    }
-                }
+            Acquisition::RevealNodes(types) => {
+                let zone=player["cursor"]["zone"].i64_or_zero().to_string();
+                if reveal_node_types(&mut current["map"]["zones"][zone],types) { state.save_part("map",&current["map"])?; }
             }
             _ => {}
         }
@@ -433,24 +412,10 @@ pub(in crate::rlv2) fn grant_effect(
     now: i64,
     _salt: &str,
 ) -> RuleResult<Vec<Value>> {
-    let mut pushes = Vec::new();
-    if count <= 0 {
-        return Ok(pushes);
-    }
-    if id.starts_with("pool_") || id == "drop_extra_pool" {
-        return Err(reward_pools::missing(id));
-    } else {
-        let repeat_ticket = roguelike_item_type(pkg, detail, id)
-            .is_some_and(|kind| matches!(kind.as_str(), "RECRUIT_TICKET" | "UPGRADE_TICKET"));
-        if repeat_ticket {
-            for _ in 0..count.min(20) {
-                crate::rlv2::recruit::gain_ticket_from(state,pkg,player,current,id,now,crate::rlv2::recruit::TicketSource::Buff)?;
-            }
-        } else {
-            pushes.extend(RunRewards::new(pkg, THEME, detail, now).give(state, player, current, &id, count)?);
-        }
-    }
-    Ok(pushes)
+    if count<=0 { return Ok(Vec::new()); }
+    if id.starts_with("pool_") || id=="drop_extra_pool" { return Err(reward_pools::missing(id)); }
+    RunRewards::new(pkg,THEME,detail,now).from_source(super::super::economy::RewardSource::Effect)
+        .give(state,player,current,id,count)
 }
 
 pub(in crate::rlv2) fn reward_bonus(pkg: &Package, current: &Value, item: &str) -> Vec<i64> {

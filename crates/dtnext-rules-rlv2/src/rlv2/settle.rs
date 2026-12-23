@@ -563,6 +563,18 @@ fn lost_traded_relic_count(state: &mut PlayerState, pkg: &Package, current: &Val
         .count() as i64
 }
 
+/// Original trace index (not zone-local): distinct accepted grants remain distinct entries.
+pub(in crate::rlv2) fn record_step_gain(state:&mut PlayerState, player:&Value, id:&str, kind:&str, count:i64)->RuleResult {
+    if count<=0 || player["state"]=="INIT" || !player["cursor"]["zone"].as_i64().is_some_and(|zone|zone>0) { return Ok(()); }
+    let Some(step)=player["trace"].as_array().and_then(|trace|trace.len().checked_sub(1)) else { return Ok(()) };
+    let index=step.to_string();
+    let path=["rlv2","run","steps",index.as_str(),"got"];
+    let mut entries:Vec<Value>=crate::ext::ext_read(state,&path)?.unwrap_or_default();
+    entries.push(json!({"id":id,"type":kind,"count":count}));
+    crate::ext::ext_write(state,&path,&entries)?;
+    Ok(())
+}
+
 pub(super) fn record_scored_items(state: &mut PlayerState, count: i64) -> RuleResult {
     let path = &["rlv2", "run", "facts", "items"];
     let Some(before) = crate::ext::ext_get_i64(state, path) else { return Ok(()); };
