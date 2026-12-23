@@ -579,9 +579,10 @@ fn reveal_feature(pkg: &Package, item: &str, zone: &mut Value, rng: &mut SeededR
         {
             continue;
         }
-        let kind = effect.text("node_sky").and_then(|name| {
-            KINDS.into_iter().find(|kind| kind.name == name).map(|kind| kind.value)
-        });
+        let kind = if let Some(name) = effect.label_value("node_sky") {
+            let Some(kind) = KINDS.iter().find(|kind| kind.name == name) else { continue };
+            Some(kind.value)
+        } else { None };
         let count = effect.num("count").unwrap_or(1.).clamp(0., 99.) as usize;
         reveal_nodes(zone, kind, count, rng);
         applied = true;
@@ -589,66 +590,96 @@ fn reveal_feature(pkg: &Package, item: &str, zone: &mut Value, rng: &mut SeededR
     applied
 }
 
-pub(in crate::rlv2) fn reveal_current_shops(
-    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, _now: i64,
+fn sky_acquire_target(row: &RelicBuff) -> Option<&str> {
+    (row.key == "immediate_reward" && row.label_value("zone_type") == Some("SPZONE")
+        && row.label_value("trig_type").is_none() && row.num("count").is_some_and(|n| n == 1.0))
+        .then(|| row.label_value("id")).flatten()
+}
+
+fn receipt<'a>(source: &'a str, row: &'a str) -> [&'a str; 6] {
+    ["rlv2", "run", "sky", "entryRewardRows", source, row]
+}
+
+/// Current-sky and next-entry are alternate triggers of the same target. Other rows
+/// on that instance (e.g. extra AP on the next entry) remain separate entitlements.
+pub(in crate::rlv2) fn apply_sky_acquisition(
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, id: &str, occurrence: &str,
 ) -> RuleResult {
-    let Some(key) = player["cursor"]["zone"].as_i64() else { return Ok(()) };
+    let here = player["cursor"]["zone"].as_i64().filter(|&key| is_zone(current, key));
+    let old = crate::ext::ext_get(state, &["rlv2", "run", "sky", "entryRewards", id]).is_some();
+    if here.is_none() && !old { return Ok(()); }
+    let Some(rows) = relic_buffs(pkg, "rogue_5", id) else { return Ok(()) };
+    if !rows.iter().any(|row| sky_acquire_target(row).is_some()) { return Ok(()); }
+    if old {
+        // An old id-wide paid marker applies to old holdings, not to this actual new instance.
+        crate::ext::ext_set_i64(state, &receipt(occurrence, "fresh"), 1)?;
+    }
+    let Some(key) = here else { return Ok(()) };
     let Some(zone) = current.pointer_mut(&zone_path(key)) else { return Ok(()) };
-    let id = rogue_5_mechanics::SHUTTLE;
-    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_5", "sky-shops", &key.to_string(), id]));
+    let root = crate::rlv2::random::RunRandom::load(state)?;
+    let key = key.to_string();
     let before = revealed(zone);
-    for buff in relic_buffs(pkg, "rogue_5", id).into_iter().flatten() {
-        if buff.key == "immediate_reward" && buff.text("zone_type").as_deref() == Some("SPZONE")
-            && buff.text("id").is_some_and(|item| reveal_feature(pkg, &item, zone, &mut rng))
-        {
-            crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "entryRewards", id], 1)?;
-            run_counter_add(state, &["skyUnlockedNodes"], revealed(zone) - before);
-            break;
+    for (i, row) in rows.iter().enumerate() {
+        let Some(item) = sky_acquire_target(row) else { continue };
+        let same_target_before = rows[..i].iter().filter(|r| sky_acquire_target(r) == Some(item)).count();
+        let paired = rows.iter().enumerate().filter(|(_, r)| r.key == "secret_into_reward_once"
+            && r.label_value("zone_type_current") == Some("NORMAL") && r.label_value("id") == Some(item))
+            .nth(same_target_before).map(|(j, _)| j);
+        let slot = paired.map(|j| format!("entry/{j}")).unwrap_or_else(|| format!("gain/{i}"));
+        let path = receipt(occurrence, &slot);
+        if crate::ext::ext_get(state, &path).is_some() { continue; }
+        let mut rng = SeededRng::new(root.derive(crate::rlv2::random::RngDomain::MapContent,
+            &["rogue_5", "sky-acquire", occurrence, &key, &slot]));
+        if reveal_feature(pkg, item, zone, &mut rng) {
+            crate::ext::ext_set_i64(state, &path, 1)?;
         }
+    }
+    let added = revealed(zone) - before;
+    if added > 0 {
+        state.set_value(&["rlv2","current","module","sky","zones",&key], &*zone)?;
+        run_counter_add(state, &["skyUnlockedNodes"], added);
     }
     Ok(())
 }
 
 fn apply_entry_buffs(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
-    return_zone: i64,
-    ap_item: &str,
-    zone: &mut Value,
-    rng: &mut SeededRng,
+    state: &mut PlayerState, pkg: &Package, current: &Value, return_zone: i64, ap_item: &str,
+    zone: &mut Value, rng: &mut SeededRng,
 ) -> RuleResult<i64> {
-    let relics: BTreeSet<_> = current["inventory"]["relic"].as_object()
-        .into_iter().flat_map(|all| all.values())
-        .filter_map(|relic| relic["id"].as_str()).collect();
-    let mut ap = 0_i64;
+    let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (slot, row) in current["inventory"]["relic"].object_entries() {
+        if let Some(id) = row.field_str("id") { held.entry(id).or_default().push(slot.as_str()); }
+    }
     let source_zone = format!("zone_{return_zone}");
-    for id in relics {
-        let used = ["rlv2", "run", "sky", "entryRewards", id];
-        let already_used = crate::ext::ext_get(state, &used).is_some();
-        let mut consumed = false;
-        for buff in relic_buffs(pkg, "rogue_5", id).into_iter().flatten() {
-            if buff.text("zone_from").is_some_and(|id| id != source_zone) {
-                continue;
-            }
-            let count = buff.num("count").unwrap_or(1.) as i64;
-            match (buff.key.as_str(), buff.text("id")) {
-                ("secret_into_reward", Some(item)) if item == ap_item => {
-                    ap = ap.saturating_add(count);
+    let mut ap = 0_i64;
+    for (id, mut slots) in held {
+        let Some(rows) = relic_buffs(pkg, "rogue_5", id) else { continue };
+        let scoped = rows.iter().any(|row| sky_acquire_target(row).is_some());
+        if !scoped { slots.truncate(1); }
+        let legacy = ["rlv2", "run", "sky", "entryRewards", id];
+        let previously_used = crate::ext::ext_get(state, &legacy).is_some();
+        for slot in slots {
+            let serial = crate::ext::ext_get_i64(state, &["rlv2", "run", "acquisitionSerial", slot, id]);
+            let occurrence = format!("{id}/{slot}/{}", serial.unwrap_or(0));
+            let legacy_consumed = previously_used && (!scoped || crate::ext::ext_get(state, &receipt(&occurrence, "fresh")).is_none());
+            let mut consumed = false;
+            for (ordinal, buff) in rows.iter().enumerate() {
+                if buff.label_value("zone_from").is_some_and(|id| id != source_zone) { continue; }
+                let Some(item) = buff.label_value("id") else { continue };
+                let count = buff.num("count").unwrap_or(1.) as i64;
+                if buff.key == "secret_into_reward" && item == ap_item { ap = ap.saturating_add(count); }
+                if buff.key != "secret_into_reward_once" || legacy_consumed { continue; }
+                let key = format!("entry/{ordinal}");
+                let path = receipt(&occurrence, &key);
+                if scoped && crate::ext::ext_get(state, &path).is_some() { continue; }
+                let paid = if item == ap_item { ap = ap.saturating_add(count); true }
+                    else { reveal_feature(pkg, item, zone, rng) };
+                if paid {
+                    if scoped { crate::ext::ext_set_i64(state, &path, 1)?; }
+                    else { consumed = true; }
                 }
-                ("secret_into_reward_once", Some(item)) if !already_used => {
-                    if item == ap_item {
-                        ap = ap.saturating_add(count);
-                        consumed = true;
-                    } else {
-                        consumed |= reveal_feature(pkg, &item, zone, rng);
-                    }
-                }
-                _ => {}
             }
-        }
-        if consumed {
-            crate::ext::ext_set_i64(state, &used, 1)?;
+            if consumed { crate::ext::ext_set_i64(state, &legacy, 1)?; }
         }
     }
     Ok(ap)

@@ -795,9 +795,7 @@ fn grant_reward_item(
                                 row["layer"]=json!(layer);
                             }
                         }
-                        if id == super::rogue_5_mechanics::SHUTTLE {
-                            super::portal::reveal_current_shops(state,pkg,current,player,now)?;
-                        }
+                        super::portal::apply_sky_acquisition(state,pkg,current,player,id,&occurrence)?;
                     }
                     if let Some(program) = program {
                         pushes.extend(grant.on_acquire(state,player,current,id,&slot,&occurrence,&program)?);
@@ -833,9 +831,11 @@ fn grant_reward_item(
             pushes.extend(scrap::adjust_limit(current, count)?);
         }
         "FEATURE" if theme == "rogue_5" && id == "rogue_5_relic_spband_1" && count > 0 => {
-            // The sky entry consumes the native feature's two one-time buffs together.
             if !has_relic(current, id) {
+                let slot = next_slot_index(current["inventory"]["relic"].object_entries().map(|(key,_)| key),"r_",0);
                 add_inventory_relic(current, id, now);
+                let occurrence = acquisition_key(state,&slot,id)?;
+                super::portal::apply_sky_acquisition(state,pkg,current,player,id,&occurrence)?;
             }
         }
         "SPECIAL_ZONE_AP" if theme == "rogue_5" => {
