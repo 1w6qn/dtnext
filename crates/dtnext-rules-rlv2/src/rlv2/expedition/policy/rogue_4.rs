@@ -40,7 +40,7 @@ pub(super) fn select(
         expedition.push(json!(inst));
         troop["expeditionDetails"][inst] = json!(NORMAL);
         let detail = pkg.rogue_detail(THEME).or_internal("萨卡兹内容包缺失")?;
-        pending[origin_position]["content"]["scene"] = choice::pinned_scene_content(
+        pending[origin_position]["content"]["scene"] = choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(),
             &detail, &current, &current["player"], "scene_ro4_scout_2",
         )?;
         run_counter_add(state, &["expeditions"], 1);

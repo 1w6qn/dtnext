@@ -127,8 +127,9 @@ fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> RuleResult {
     Ok(())
 }
 
-fn local_copper(pkg: &Package) -> Option<&'static Value> {
-    pkg.allows_custom_rlv2_rules().then(||catalog::table("rogue_5.localDifficultyCopper"))
+fn local_copper(pkg: &Package) -> Option<&Value> {
+    pkg.allows_custom_rlv2_rules().then_some(())?;
+    Some(catalog::loaded(pkg).ok()?.table("rogue_5.localDifficultyCopper"))
 }
 
 fn initial_bag(
@@ -421,7 +422,7 @@ pub(in crate::rlv2) fn reroll_node(
         (kind, None)
     };
     let stage = if kind == EV_BATTLE_SHOP {
-        super::super::map::shop_stage(&detail, THEME, floor)
+        super::super::map::shop_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, THEME, floor)
     } else {
         stage
     };
@@ -1229,7 +1230,7 @@ pub fn copper_command(
                 let next_scene = action["nextScene"].as_str().or_internal("筹谋续幕缺失")?;
                 let detail = common::theme_detail(pkg, THEME)?;
                 let seq = next_event_index(&mut candidate)?;
-                let continuation = super::super::choice::chain_scene_event(
+                let continuation = super::super::choice::chain_scene_event(crate::rlv2::catalog::loaded(pkg)?.menus(),
                     &detail, &current, &current["player"], next_scene, seq,
                 )?;
                 current["player"]["pending"]

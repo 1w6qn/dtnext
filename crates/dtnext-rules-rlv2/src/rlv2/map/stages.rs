@@ -169,12 +169,13 @@ pub(in crate::rlv2) mod bosses {
     }
 
     pub(in crate::rlv2) fn ending(
+        cols: &ColumnMaps,
         detail: &Record<'_>,
         theme: &str,
         route: &str,
         variant: &str,
     ) -> Option<Vec<String>> {
-        let bindings = listed::try_rules()?.ending_routes.get(theme)?.get(route)?;
+        let bindings = cols.ending_routes.get(theme)?.get(route)?;
         let rows = boss_rows(detail, theme);
         bindings
             .iter()

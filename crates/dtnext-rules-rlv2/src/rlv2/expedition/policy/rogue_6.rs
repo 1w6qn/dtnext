@@ -66,7 +66,7 @@ pub(super) fn select(
                 "scene_ro6_scout_2"
             };
             event["content"]["scene"] =
-                choice::pinned_scene_content(&detail, &current, &current["player"], scene)?;
+                choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(), &detail, &current, &current["player"], scene)?;
         }
     }
     player["state"] = json!(if pending.is_empty() {

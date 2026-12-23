@@ -201,7 +201,7 @@ fn roll(
         .unwrap_or(0);
     let difficulty = if grade > 0 { difficulty_effects::at(pkg,THEME,"NORMAL",grade) }
         else { difficulty_effects::current(pkg,current) };
-    let profile = pkg.allows_custom_rlv2_rules().then(||catalog::table("rogue_4.localDifficultyEra"));
+    let profile = if pkg.allows_custom_rlv2_rules() { Some(catalog::loaded(pkg)?.table("rogue_4.localDifficultyEra")) } else { None };
     let base_rate = profile.and_then(|data|data["naturalRate"].as_f64());
     if forced.is_none() && base_rate.is_none() { return Ok(Vec::new()); }
     let mut rate = base_rate.unwrap_or_default();

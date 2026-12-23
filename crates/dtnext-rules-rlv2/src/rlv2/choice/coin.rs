@@ -5,9 +5,9 @@ use dtnext_rules_core::prelude::*;
 #[derive(Clone, Copy)]
 pub(in crate::rlv2) struct CoinChoices;
 
-pub(in crate::rlv2) enum CoinPrompt {
+pub(in crate::rlv2) enum CoinPrompt<'p> {
     Completed,
-    Continue(Option<copper::agent::BoxOutcome>),
+    Continue(Option<copper::agent::BoxOutcome<'p>>),
     Draw(Value),
     Gild { event: Value, all: bool },
 }
@@ -17,11 +17,11 @@ pub(in crate::rlv2) fn is_borrowed_ticket(ticket: &Value) -> bool {
 }
 
 impl CoinChoices {
-    pub(in crate::rlv2) fn before_choice(
-        self, state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>,
+    pub(in crate::rlv2) fn before_choice<'p>(
+        self, state: &mut PlayerState, pkg: &'p crate::Context<'_>, detail: &Record<'_>,
         current: &Value, player: &Value, scene: &Value, event: &Value, choice: &mut ChoiceRow,
         slot: usize, index: &str, now: i64,
-    ) -> RuleResult<CoinPrompt> {
+    ) -> RuleResult<CoinPrompt<'p>> {
         if copper::agent::jump(state, pkg, detail, current, player, &choice.id, slot, index, now)? {
             return Ok(CoinPrompt::Completed);
         }
@@ -63,7 +63,7 @@ impl CoinChoices {
     pub(in crate::rlv2) fn project_followups(
         self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
         player: &Value, choice: &ChoiceRow, events: &mut [Value],
-        pool: Option<&RunPoolConfig>, result: Option<copper::agent::BoxOutcome>,
+        pool: Option<&RunPoolConfig>, result: Option<copper::agent::BoxOutcome<'_>>,
     ) -> RuleResult {
         engine::portal::record_sky_trade(state, &choice.id, &choice.description)?;
         for event in events.iter_mut() {

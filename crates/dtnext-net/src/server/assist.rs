@@ -1,237 +1,68 @@
 //! 两种助战查询共用真实提供者、关系快照及原生名片投影。
 
-use dtnext_shard::player_ops::rlv2::Rlv2Command;
-use dtnext_shard::player_ops;
-
+use dtnext_rules::social::{assist_slots, ASSIST_PROFESSIONS};
+use dtnext_shard::{player_ops, PlayerOperation};
 use crate::bindings::PlayerResponse;
-use super::{
-    ServerState, bad_request, json_ok, send_to_shard, service_unavailable,
-    shard_reply,
-};
+use super::{ServerState, bad_request, send_to_shard, service_unavailable, shard_reply};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
-use tokio::sync::Mutex as AsyncMutex;
+use std::sync::Arc;
 
-#[derive(Default)]
-pub(crate) struct AssistRefresh(Mutex<BTreeMap<String, CachedRefresh>>);
-
-#[derive(Default)]
-struct CachedRefresh {
-    last_used: i64,
-    entry: Arc<AsyncMutex<RefreshEntry>>,
-}
-
-#[derive(Clone, Default)]
-struct RefreshEntry {
-    rotation: usize,
-    ticket_rotations: [usize; PLAYABLE_PROFESSIONS.len()],
-    last_refresh: Option<i64>,
-    consecutive: u32,
-    allow_ask: i64,
-    last_battle: Option<String>,
-    quest_seen: bool,
-}
-
-impl AssistRefresh {
-    fn entry(&self, uid: &str, now: i64) -> Arc<AsyncMutex<RefreshEntry>> {
-        let mut cache = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.get_mut(uid) {
-            cached.last_used = now;
-            return Arc::clone(&cached.entry);
-        }
-        if cache.len() >= 8192 {
-            cache.retain(|_, cached| Arc::strong_count(&cached.entry) > 1
-                || now.saturating_sub(cached.last_used) < 600);
-            if cache.len() >= 8192 {
-                if let Some(oldest) = cache
-                    .iter()
-                    .filter(|(_, cached)| Arc::strong_count(&cached.entry) == 1)
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(uid, _)| uid.clone())
-                {
-                    cache.remove(&oldest);
-                }
-            }
-        }
-        let cached = cache.entry(uid.to_string()).or_default();
-        cached.last_used = now;
-        Arc::clone(&cached.entry)
-    }
-
-}
-
-impl RefreshEntry {
-    fn view(&mut self, now: i64, ask: bool, battle: Option<String>, epoch: Option<i64>) -> (usize, i64) {
-        if self.quest_seen && self.last_battle != battle {
-            self.rotation = self.rotation.wrapping_add(1);
-        }
-        self.quest_seen = true;
-        self.last_battle = battle;
-        if ask && now >= self.allow_ask {
-            if self.last_refresh.is_none_or(|last| now.saturating_sub(last) >= 600) {
-                self.consecutive = 0;
-            }
-            // 官方未公布具体阶梯；采用短冷却、连续刷新递增、十分钟重置。
-            let cooldown = (3_i64 << self.consecutive.min(5)).min(60);
-            self.consecutive = self.consecutive.saturating_add(1);
-            self.last_refresh = Some(now);
-            self.allow_ask = now.saturating_add(cooldown);
-            self.rotation = self.rotation.wrapping_add(1);
-        }
-        // The original scheduled change affects the ordinary roster only.
-        // Leave the manual cooldown, battle-based offset and ticket pages alone.
-        let rotation = self.rotation.wrapping_add(epoch.unwrap_or(0) as usize);
-        (rotation, self.allow_ask.max(now))
+async fn dispatch<C: PlayerOperation>(
+    state: &ServerState, uid: &str, now: i64, command: C,
+) -> Result<C::Output, PlayerResponse> {
+    match send_to_shard(state, uid, now, command).await {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(err)) => Err(shard_reply(Some(Err(err)), 200)),
+        None => Err(service_unavailable()),
     }
 }
-
-const PLAYABLE_PROFESSIONS: [&str; 8] = [
-    "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL",
-];
 
 pub(super) async fn ticket_list(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    status: u16,
-    ticket_index: String,
-    profession: String,
+    state: &ServerState, uid: &str, now: i64, status: u16, ticket_index: String, profession: String,
 ) -> PlayerResponse {
-    let Some(index) = PLAYABLE_PROFESSIONS.iter().position(|name| *name == profession) else {
-        return bad_request();
-    };
-    let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
-    let page = entry.ticket_rotations[index];
-    let assist_list = match providers(state, uid, now, page, true).await {
-        Ok(profiles) => profiles,
-        Err(reply) => return reply,
-    };
-    let command = Rlv2Command::GetTicketAssistList { ticket_index, profession, assist_list };
-    let out = send_to_shard(state, uid, now, command).await;
-    if matches!(out, Some(Ok(_))) {
-        entry.ticket_rotations[index] = page.wrapping_add(1);
+    if !ASSIST_PROFESSIONS.contains(&profession.as_str()) { return bad_request(); }
+    loop {
+        let page = match dispatch(state, uid, now, player_ops::rlv2::TicketAssistPage { profession: profession.clone() }).await {
+            Ok(page) => page, Err(reply) => return reply,
+        };
+        let assist_list = match providers(state, uid, now, page as usize, true).await {
+            Ok(profiles) => profiles, Err(reply) => return reply,
+        };
+        let command = player_ops::rlv2::GetTicketAssistList {
+            ticket_index: ticket_index.clone(), profession: profession.clone(), page, assist_list,
+        };
+        match dispatch(state, uid, now, command).await {
+            Ok(Some(reply)) => return shard_reply(Some(Ok(reply)), status),
+            Ok(None) => continue, // Another request consumed this exact profession page first.
+            Err(reply) => return reply,
+        }
     }
-    shard_reply(out, status)
 }
 
 pub(super) async fn quest_list(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    profession: &str,
-    squad_id: Option<String>,
-    ask_refresh: bool,
+    state: &ServerState, uid: &str, now: i64, profession: &str, squad_id: Option<String>, ask_refresh: bool,
 ) -> PlayerResponse {
-    if !PLAYABLE_PROFESSIONS.contains(&profession) {
-        return bad_request();
-    }
-    let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
-    let (excluded, last_battle, epoch): (BTreeSet<String>, Option<String>, Option<i64>) =
-        match send_to_shard(state, uid, now, player_ops::battle::QuestAssistContext { squad_id })
-        .await
-        {
-            Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
-                Ok(context) => context,
-                Err(_) => return service_unavailable(),
-            },
-            out => return shard_reply(out, 200),
+    if !ASSIST_PROFESSIONS.contains(&profession) { return bad_request(); }
+    loop {
+        let plan = match dispatch(state, uid, now, player_ops::battle::QuestAssistPlan {
+            squad_id: squad_id.clone(), ask: ask_refresh,
+        }).await {
+            Ok(plan) => plan, Err(reply) => return reply,
         };
-    let mut candidate = entry.clone();
-    let (rotation, allow_ask) = candidate.view(now, ask_refresh, last_battle, epoch);
-    let profiles = match providers(state, uid, now, rotation, false).await {
-        Ok(profiles) => profiles,
-        Err(out) => return out,
-    };
-    let ids: BTreeSet<_> = profiles
-        .iter()
-        .flat_map(slots)
-        .filter(|(_, base, _)| !excluded.contains(*base))
-        .map(|(_, _, form)| form)
-        .collect();
-    let (professions, limit): (Vec<Option<String>>, usize) = if ids.is_empty() {
-        (Vec::new(), 0)
-    } else {
-        let char_ids = ids.iter().map(|&id| id.to_owned()).collect();
-        match send_to_shard(state, uid, now, player_ops::battle::QuestCharProfessions { char_ids })
-        .await
-        {
-            Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
-                Ok(values) => values,
-                Err(_) => return service_unavailable(),
-            },
-            out => return shard_reply(out, 200),
-        }
-    };
-    let allowed: BTreeSet<_> = ids
-        .into_iter()
-        .zip(professions.iter())
-        .filter_map(|(id, actual)| (actual.as_deref() == Some(profession)).then(|| id.to_owned()))
-        .collect();
-    let mut used = BTreeSet::new();
-    let (mut normal, mut stars) = (Vec::new(), Vec::new());
-    for mut profile in profiles {
-        let starred = profile["isStarFriend"].as_bool() == Some(true);
-        let list = if starred { &mut stars } else { &mut normal };
-        if list.len() >= limit {
-            continue;
-        }
-        let chosen = slots(&profile)
-            .find(|(_, base, form)| {
-                !excluded.contains(*base) && !used.contains(*base) && allowed.contains(*form)
-            })
-            .map(|(index, base, _)| (index, base.to_owned()));
-        if let Some((index, id)) = chosen {
-            used.insert(id);
-            profile["assistSlotIndex"] = json!(index);
-            list.push(profile);
+        let profiles = match providers(state, uid, now, plan.rotation, false).await {
+            Ok(profiles) => profiles, Err(reply) => return reply,
+        };
+        let local = state.local_quest_assists(uid)
+            .map(|catalog| plan.local_offers(catalog, profession)).unwrap_or_default();
+        let command = player_ops::battle::FinishQuestAssist {
+            profession: profession.to_owned(), expected: plan, profiles, local,
+        };
+        match dispatch(state, uid, now, command).await {
+            Ok(Some(reply)) => return shard_reply(Some(Ok(reply)), 200),
+            Ok(None) => continue, // Roster, battle or squad changed while fetching providers.
+            Err(reply) => return reply,
         }
     }
-    let mut local: Vec<&Value> = Vec::new();
-    if normal.is_empty() && stars.is_empty() {
-        if let Some(catalog) = state.local_quest_assists(uid) {
-            if let Some(offers) = catalog.professions.get(profession) {
-                let available: Vec<_> = offers.iter()
-                    .filter(|offer| slots(offer).next().is_some_and(|(_, base, _)| !excluded.contains(base)))
-                    .collect();
-                if !available.is_empty() {
-                    local.extend(available.iter().cycle().skip(rotation % available.len())
-                        .take(available.len().min(catalog.display_limit))
-                        .copied());
-                }
-            }
-        }
-    }
-    let normal = if local.is_empty() {
-        serde_json::to_vec(&normal)
-    } else {
-        serde_json::to_vec(&local)
-    }.expect("JSON assist list");
-    let response = json_ok(
-        dtnext_contract::response::quest_get_assist_list_body(
-            allow_ask.to_string().as_bytes(),
-            &normal,
-            &serde_json::to_vec(&stars).expect("JSON star assist list"),
-        ),
-    );
-    *entry = candidate;
-    response
-}
-
-fn slots(profile: &Value) -> impl Iterator<Item = (usize, &str, &str)> {
-    profile["assistCharList"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(index, slot)| {
-            let base = slot["charId"].as_str()?;
-            let form = slot["currentTmpl"].as_str().filter(|id| !id.is_empty()).unwrap_or(base);
-            Some((index, base, form))
-        })
 }
 
 struct Provider {
@@ -340,7 +171,7 @@ async fn providers(
             };
             let mut profile: Value =
                 dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())?;
-            if slots(&profile).next().is_none() {
+            if assist_slots(&profile).next().is_none() {
                 continue;
             }
             let mut offer = json!({

@@ -50,9 +50,6 @@ pub(in crate::rlv2) mod agent {
         Ok(result)
     }
 
-    fn menu_data() -> RuleResult<&'static Menus> {
-        Ok(&crate::rlv2::catalog::loaded()?.agent_menus)
-    }
 
 
     fn weighted<'a>(rows: &'a [WeightedChoice], rng: &mut SeededRng) -> Option<&'a str> {
@@ -154,7 +151,7 @@ pub(in crate::rlv2) mod agent {
         let Some(scene_id) = scene["id"].as_str() else {return Ok(());};
         let additions = entry_choices(pkg, current, scene_id);
         if additions.is_empty() {return Ok(());}
-        let profile = menu_data()?;
+        let profile = &crate::rlv2::catalog::loaded(pkg)?.agent_menus;
         for id in additions {
             if detail.dict_record("Choices", &id).is_none() {continue;}
             let enabled = (!profile.menus.contains_key(&id) || pkg.allows_custom_rlv2_rules())
@@ -164,19 +161,19 @@ pub(in crate::rlv2) mod agent {
         Ok(())
     }
 
-    pub(in crate::rlv2) struct BoxOutcome {
+    pub(in crate::rlv2) struct BoxOutcome<'p> {
         pub(in crate::rlv2) scene_id: String,
-        choice_id: &'static str,
+        choice_id: &'p str,
     }
 
-    pub(in crate::rlv2) fn box_outcome(
-        pkg: &Package,
+    pub(in crate::rlv2) fn box_outcome<'p>(
+        pkg: &'p Package,
         detail: &Record<'_>,
         choice: &str,
         event: &str,
         now: i64,
-    ) -> RuleResult<Option<BoxOutcome>> {
-        let Some(rows) = menu_data()?.boxes.get(choice) else {return Ok(None);};
+    ) -> RuleResult<Option<BoxOutcome<'p>>> {
+        let Some(rows) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.boxes.get(choice) else {return Ok(None);};
         RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义代理人宝盒的候选分组及权重")?;
         let is_random = detail.dict_record("Choices", choice).and_then(|r| r.i64("Type"))
             .and_then(|ty| pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType",ty)) == Some("NEXT_PROB");
@@ -195,14 +192,14 @@ pub(in crate::rlv2) mod agent {
         Ok(Some(BoxOutcome {scene_id:scene_id.to_owned(),choice_id}))
     }
 
-    pub(in crate::rlv2) fn project_box(scene: &mut Value, outcome: &BoxOutcome) {
+    pub(in crate::rlv2) fn project_box(scene: &mut Value, outcome: &BoxOutcome<'_>) {
         scene["choices"] = json!({});
         scene["choiceAdditional"] = json!({});
         add_option(scene, outcome.choice_id, true);
     }
 
-    pub(in crate::rlv2) fn record_draw(state: &mut PlayerState, choice: &str) -> RuleResult {
-        if menu_data()?.menus.values().any(|menu| menu.once == choice) {
+    pub(in crate::rlv2) fn record_draw(pkg: &Package, state: &mut PlayerState, choice: &str) -> RuleResult {
+        if crate::rlv2::catalog::loaded(pkg)?.agent_menus.menus.values().any(|menu| menu.once == choice) {
             RuleError::reject_if(crate::ext::ext_get_i64(state, USED_DRAW).is_some(), "本局已进行过代理人的投钱检定")?;
             crate::ext::ext_set_i64(state, USED_DRAW, 1)?;
         }
@@ -258,7 +255,7 @@ pub(in crate::rlv2) mod agent {
         event: &str,
         now: i64,
     ) -> RuleResult<bool> {
-        let Some(menu) = menu_data()?.menus.get(choice) else {return Ok(false);};
+        let Some(menu) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.menus.get(choice) else {return Ok(false);};
         let origin = player["pending"][position]["content"]["scene"]["id"].str_or_empty();
         RuleError::reject_if(!entry_choices(pkg, current, origin).contains(choice), "当前没有代理人的额外选项")?;
         RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义代理人额外菜单的候选分组及权重")?;

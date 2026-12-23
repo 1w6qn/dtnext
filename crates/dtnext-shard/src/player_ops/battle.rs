@@ -2,44 +2,11 @@ mod worker {
     use crate::*;
 
     impl ShardWorker {
-        pub(super) fn quest_assist_context(
-            &mut self,
-            uid: &str,
-            squad_id: Option<&str>,
-            now: i64,
-        ) -> ShardResult {
-            let worker = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let epoch = worker
-                .package
-                .as_deref()
-                .and_then(|package| dtnext_rules::social::quest_assist_epoch(package, now));
-            let player = &mut worker.player;
-            let excluded = dtnext_rules::quest::squad_operator_ids(player, squad_id)?;
-            let last_battle = player.get(&["dnExt", "socialAssistLastBattle"]);
-            let bytes = serde_json::to_vec(&(excluded, last_battle, epoch))?;
-            Ok(ShardReply::plain(bytes))
-        }
-
-        pub(super) fn quest_char_professions(&mut self, char_ids: &[String]) -> ShardResult {
-            let professions: Vec<Option<String>> = match self.resources.package.as_deref() {
-                Some(package) => char_ids
-                    .iter()
-                    .map(|char_id| dtnext_rules::char_profession(package, char_id))
-                    .collect(),
-                None => vec![None; char_ids.len()],
-            };
-            let display_limit = self
-                .resources
-                .package
-                .as_deref()
-                .and_then(|package| {
-                    package.root_record("gamedata_const", "clz_Torappu_GameDataConsts")
-                })
-                .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
-                .and_then(|limit| usize::try_from(limit).ok())
-                .unwrap_or(0);
-            let bytes = serde_json::to_vec(&(professions, display_limit))?;
-            Ok(ShardReply::plain(bytes))
+        pub(super) fn quest_assist_plan(
+            &mut self, uid: &str, now: i64, squad: Option<&str>, ask: bool,
+        ) -> ShardResult<dtnext_rules::social::QuestAssistPlan> {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            Ok(dtnext_rules::social::quest_assist_plan(&mut player.player, player.package.as_deref(), now, ask, squad)?)
         }
     }
 }
@@ -51,13 +18,25 @@ pub struct NativeQuestAssist {
 }
 
 player_operation! {
-    QuestAssistContext { squad_id: Option<String> }
-    [Skip] |worker, uid, now| worker.quest_assist_context(uid, squad_id.as_deref(), now)
+    QuestAssistPlan { squad_id: Option<String>, ask: bool }
+    [Skip -> dtnext_rules::social::QuestAssistPlan] |worker, uid, now|
+        worker.quest_assist_plan(uid, now, squad_id.as_deref(), ask)
 }
 
 player_operation! {
-    QuestCharProfessions { char_ids: Vec<String> }
-    [Skip] |worker, _uid, _now| worker.quest_char_professions(&char_ids)
+    FinishQuestAssist {
+        profession: String, expected: dtnext_rules::social::QuestAssistPlan,
+        profiles: Vec<serde_json::Value>, local: Vec<serde_json::Value>,
+    }
+    [Skip -> Option<crate::ShardReply>] |worker, uid, now| {
+        worker.commit_user_request_checked(uid, now, crate::persist::OP_SOCIAL_COMMIT, |player, pkg| {
+            let Some((allow, normal, stars)) = expected.finish(&mut player.player, pkg, now, &profession, profiles, local)?
+                else { return Ok(None) };
+            Ok(Some(crate::ShardReply::plain(dtnext_contract::response::quest_get_assist_list_body(
+                allow.to_string().as_bytes(), &serde_json::to_vec(&normal)?, &serde_json::to_vec(&stars)?,
+            ))))
+        })
+    }
 }
 
 player_operation! { |uid, now|

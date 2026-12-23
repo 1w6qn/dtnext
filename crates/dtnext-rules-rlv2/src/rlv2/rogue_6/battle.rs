@@ -246,7 +246,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     let stage = snapshot["stage"].str_or_empty();
     let island = !hunt && super::super::rogue_6_story::is_island(state, &zone.to_string(), node);
     runes.extend(super::super::rogue_6_story::battle_runes(state, pkg, &current, stage, island));
-    runes.extend(super::super::rogue_6_difficulty::battle_runes(state, pkg, &current, zone));
+    runes.extend(super::super::rogue_6_difficulty::battle_runes(state, pkg, &current, zone)?);
     runes.extend(super::super::rogue_6_bands::battle_runes(pkg, &current));
     runes.extend(super::super::development::battle_runes(state, pkg));
     for buff in crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(&current)

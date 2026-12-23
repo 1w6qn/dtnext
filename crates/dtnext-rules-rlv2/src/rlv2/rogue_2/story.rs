@@ -48,13 +48,13 @@ pub(in crate::rlv2) fn story_scene(id: &str) -> bool {
     id.starts_with("scene_ro2_boss")
 }
 
-pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
     if !story_scene(scene) && family != "teleport" {
         return None;
     }
     detail.dict_record("ChoiceScenes", scene)?;
-    super::super::catalog::menu(scene).or_else(||
+    menus.get(scene).or_else(||
         (story_scene(scene) || step == "2").then(|| vec!["choice_leave".into()]))
 }
 

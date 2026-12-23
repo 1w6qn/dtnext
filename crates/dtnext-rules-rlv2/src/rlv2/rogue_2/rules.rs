@@ -82,7 +82,7 @@ pub(in crate::rlv2) mod difficulty {
         let missing=|| RuleError::bad_request("当前内容包未列出本层必获遭诅古物的候选和抽取权重，进层未执行");
         if !pkg.allows_custom_rlv2_rules() {return Err(missing());}
         let detail=detail.ok_or_else(missing)?;
-        let pool=difficulty_effects::curse_pool()?;
+        let pool=difficulty_effects::curse_pool(pkg)?;
         if pool.is_empty() {return Err(missing());}
         let mut candidates=Vec::new();
         for slot in pool {

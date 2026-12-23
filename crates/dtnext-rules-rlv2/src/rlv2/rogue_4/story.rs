@@ -152,10 +152,10 @@ pub(in crate::rlv2) fn auction_result(choice: &str, now: i64, event: &str) -> Op
     Some(format!("scene_ro4_ent3_{}", branches[rng_below(&mut rng, 2)]))
 }
 
-pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     let (family, step) = scene.strip_prefix("scene_ro4_")?.rsplit_once('_')?;
     detail.dict_record("ChoiceScenes", scene)?;
-    if let Some(options) = super::super::catalog::menu(scene) {
+    if let Some(options) = menus.get(scene) {
         return Some(options);
     }
 

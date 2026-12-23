@@ -203,7 +203,7 @@ pub(in crate::rlv2) mod battle_finish {
     fn apply_vehicle_and_shop(p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, perfect: bool) -> RuleResult {
         if let Some(mut current) = r.vehicle_run.take() {
             let b = p.battle;
-            if matches!(b.kind, EV_BATTLE_SHOP | EV_SHOP) && map::shop_stages(b.theme).is_some_and(|stages| stages.contains(&b.stage)) {
+            if matches!(b.kind, EV_BATTLE_SHOP | EV_SHOP) && map::shop_stages(&crate::rlv2::catalog::loaded(p.pkg)?.columns, b.theme).is_some_and(|stages| stages.contains(&b.stage)) {
                 battle::settle_shop_loot(p.player, b.outcome)?;
                 battle::close_shop(p.state, &current, &b.zone.to_string(), b.node_index, r.victory)?;
             }

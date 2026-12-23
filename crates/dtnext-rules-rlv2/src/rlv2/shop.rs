@@ -162,7 +162,7 @@ pub(in crate::rlv2) struct MerchantRules {
     rarity_price:bool,
     double_ticket_price:bool,
     temporary_ticket:Option<&'static str>,
-    refresh_limit:fn(&mut PlayerState,&Package,&Value,&str,bool)->i64,
+    refresh_limit:fn(&mut PlayerState,&Package,&Value,&str,bool)->RuleResult<i64>,
     quote_offer:QuoteOffer,
     trade_bonus:Option<TradeBonus>,
     reprice:Option<RepriceShelf>,
@@ -173,7 +173,7 @@ pub(in crate::rlv2) struct MerchantRules {
     finish_venue:Option<PostAction>,
     archive_stock:Option<RelicSource>,
     graded_fill:Option<StockTier>,
-    fragment_stock:Option<fn(&Package,&mut SeededRng)->Option<(&'static str,i64)>>,
+    fragment_stock:Option<for<'a> fn(&'a Package,&mut SeededRng)->Option<(&'a str,i64)>>,
     supplement:Option<ExtendStock>,
     present_stock:Option<PresentStock>,
     finish_stock:Option<fn(StockView<'_,'_>,&mut Value)>,
@@ -182,7 +182,7 @@ const ORDINARY_SHOP:MerchantRules=MerchantRules {
     normal_shelf:true,discount:ShelfDiscount::Entrance,archive:ShelfArchive::Conditions,
     dice_refresh:false,initial_job_subset:false,individual_regions:false,graded_collection:false,
     copper_extensions:false,grid_merchant:false,rarity_price:false,double_ticket_price:false,temporary_ticket:None,
-    refresh_limit:|_,_,_,_,_|0,
+    refresh_limit:|_,_,_,_,_|Ok(0),
     quote_offer:posted_quote,trade_bonus:None,reprice:None,portal_item:None,regional_market:None,
     loyalty_purchase:None,close_visit:None,finish_venue:None,archive_stock:None,graded_fill:None,
     fragment_stock:None,supplement:None,present_stock:None,finish_stock:None,
@@ -194,14 +194,14 @@ pub(in crate::rlv2) const SHOP_1:MerchantRules=MerchantRules {
 };
 pub(in crate::rlv2) const SHOP_2:MerchantRules=MerchantRules {
     discount:ShelfDiscount::None,archive:ShelfArchive::None,dice_refresh:true,initial_job_subset:true,
-    rarity_price:true,double_ticket_price:true,refresh_limit:|_,_,_,_,_|1,reprice:Some(reprice_light_offer),
+    rarity_price:true,double_ticket_price:true,refresh_limit:|_,_,_,_,_|Ok(1),reprice:Some(reprice_light_offer),
     archive_stock:Some(|s,p,d,c|super::rogue_2_archive::pool(s,p,d,c,"relic").into_iter().collect()),
     present_stock:Some(present_investment_prices),..ORDINARY_SHOP
 };
 pub(in crate::rlv2) const SHOP_3:MerchantRules=MerchantRules {
     discount:ShelfDiscount::Travel,initial_job_subset:true,individual_regions:true,rarity_price:true,
     double_ticket_price:true,refresh_limit:|state,pkg,_,theme,investigation|{
-        native_growth::run(state,pkg,theme,Growth::MerchantRefresh).max(i64::from(investigation))
+        Ok(native_growth::run(state,pkg,theme,Growth::MerchantRefresh).max(i64::from(investigation)))
     },
     trade_bonus:Some(|_,pkg,_,current,player,_|{
         super::rogue_3_exchange::grant_trade_hope(pkg,current,player,"gift_on_buy");
@@ -210,7 +210,7 @@ pub(in crate::rlv2) const SHOP_3:MerchantRules=MerchantRules {
 };
 pub(in crate::rlv2) const SHOP_4:MerchantRules=MerchantRules {
     discount:ShelfDiscount::Named,graded_collection:true,graded_fill:Some(draw_tiered_relic),temporary_ticket:Some("rogue_4_recruit_ticket_temp_6"),
-    refresh_limit:|_,_,current,_,_|i64::from(research_shop_permit(current,"node_update_6")),
+    refresh_limit:|_,_,current,_,_|Ok(i64::from(research_shop_permit(current,"node_update_6"))),
     quote_offer:graded_quote,trade_bonus:Some(|state,pkg,detail,current,player,now|{
         super::rogue_4_relics::trade_rewards(state,pkg,detail,current,player,true,now)
     }),reprice:Some(reprice_graded_offer),fragment_stock:Some(super::rogue_4_weights::shop_fragment),
@@ -461,11 +461,11 @@ pub(in crate::rlv2) struct ShelfRules {
     rogue_3_invitation_price: i64,
 }
 
-fn local_shelf(pkg: &Package) -> RuleResult<&'static ShelfRules> {
+fn local_shelf(pkg: &Package) -> RuleResult<&ShelfRules> {
     if !pkg.allows_custom_rlv2_rules() {
         return Err(RuleError::bad_request("当前原包没有行商基础进货和购买定价表；已有货架保持不变"));
     }
-    local_shelf_data()
+    Ok(&crate::rlv2::catalog::loaded(pkg)?.shelf)
 }
 
 pub(in crate::rlv2) fn decode_shelf(row: &serde_json::Value) -> RuleResult<ShelfRules> {
@@ -488,9 +488,6 @@ pub(in crate::rlv2) fn decode_shelf(row: &serde_json::Value) -> RuleResult<Shelf
     Ok(data)
 }
 
-fn local_shelf_data() -> RuleResult<&'static ShelfRules> {
-    Ok(&crate::rlv2::catalog::loaded()?.shelf)
-}
 
 fn supplement_copper_stock(stock:ExtraStock<'_,'_>,specs:&mut Vec<(String,i64)>,locked:&std::collections::BTreeSet<&str>,rng:&mut SeededRng){
     let ExtraStock{state,pkg,detail,current,node,rules,relic_pool,pool_config,zone,now,event_index,refresh_generation,fixed_candle,discs}=stock;
@@ -768,7 +765,7 @@ pub(super) fn build_shop_content(
         < super::trader::bank_capacity(detail)?;
     let can_withdraw = open && super::trader::has_bank_effect(pkg, detail, "UNLOCK_WITHDRAW", &has);
     let can_battle = !profile.bank.deferred_open && super::trader::has_bank_effect(pkg, detail, "UNLOCK_SHOP_BATTLE", &has);
-    let refresh_count=(merchant.refresh_limit)(state,pkg,current,theme,investigation);
+    let refresh_count=(merchant.refresh_limit)(state,pkg,current,theme,investigation)?;
     let withdraw_method=if profile.bank.keyed_exchange {"exchange"} else {"fee_add"};
     let refresh_method=if merchant.dice_refresh {"dice"} else {"direct"};
     let mut bank = json!({

@@ -121,11 +121,11 @@ pub(in crate::rlv2) const BANK_6:BankRules=BankRules {
     ..BASIC_BANK
 };
 
-fn local_terms(pkg: &Package) -> RuleResult<&'static BankTerms> {
+fn local_terms(pkg: &Package) -> RuleResult<&BankTerms> {
     if !pkg.allows_custom_rlv2_rules() {
         return Err(RuleError::bad_request("原包没有本项银行费率或发生率；未扣除资产"));
     }
-    local_terms_data()
+    Ok(&crate::rlv2::catalog::loaded(pkg)?.bank)
 }
 
 pub(in crate::rlv2) fn decode_bank(row: &serde_json::Value) -> RuleResult<BankTerms> {
@@ -139,9 +139,6 @@ pub(in crate::rlv2) fn decode_bank(row: &serde_json::Value) -> RuleResult<BankTe
     Ok(data)
 }
 
-fn local_terms_data() -> RuleResult<&'static BankTerms> {
-    Ok(&crate::rlv2::catalog::loaded()?.bank)
-}
 
 pub(super) fn has_bank_effect(
     pkg: &Package, detail: &Record<'_>, kind: &str, earned: impl Fn(&str) -> bool,

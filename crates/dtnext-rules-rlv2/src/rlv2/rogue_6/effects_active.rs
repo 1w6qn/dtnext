@@ -684,7 +684,7 @@ pub(in crate::rlv2) mod difficulty {
         pkg: &Package,
         current: &Value,
         zone: i64,
-    ) -> Vec<Value> {
+    ) -> RuleResult<Vec<Value>> {
         let effects = DifficultyEffects::for_run(pkg, current).0;
         let mut runes = Runes::new(THEME);
         // 特殊区域继承父层的倍率，不多叠一层。
@@ -732,7 +732,7 @@ pub(in crate::rlv2) mod difficulty {
                 &[("selector.enemy_level_type", "BOSS")],
             );
         }
-        crate::rlv2::difficulty_effects::custom_runes(pkg, THEME, &effects, "", &mut runes);
+        crate::rlv2::difficulty_effects::custom_runes(pkg, THEME, &effects, "", &mut runes)?;
         if effects.count("dog.exit") < 0 {
             if let Some(hound) = hound_proto(pkg) {
                 runes.targeted(DOG_EXIT_EVENT, &[], &[("selector.enemy", hound)]);
@@ -755,6 +755,6 @@ pub(in crate::rlv2) mod difficulty {
                     .map(crate::rlv2::RelicBuff::into_rune),
             );
         }
-        runes.entries
+        Ok(runes.entries)
     }
 }

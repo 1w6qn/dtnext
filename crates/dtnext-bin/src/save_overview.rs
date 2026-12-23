@@ -396,6 +396,7 @@ fn template_progress(seed: &Value, package: &Package) -> Value {
 
 pub fn print_maxed_template(path: &Path) -> Result<()> {
     let (package, _) = crate::resources::open_history_source(path)?;
+    package.bind_rule_inputs(vec![dtnext_shard::RuleCatalogs::load_rlv2()?])?;
     let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
     let mut state = dtnext_rules::save_template(dtnext_rules::SaveTemplate::Maxed, Some(&package), now)?;
     let seed: Value = dtnext_json::from_slice(&state.to_bytes())?;

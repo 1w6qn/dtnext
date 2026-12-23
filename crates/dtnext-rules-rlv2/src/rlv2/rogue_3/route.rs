@@ -1,14 +1,14 @@
 use super::*;
 
-pub(super) fn opening_heights(seed: u64) -> Vec<usize> {
+pub(super) fn opening_heights(cols: &ColumnMaps, seed: u64) -> Vec<usize> {
     // 抓包 6 份样本只有 2/3/2、2/3/3、2/2/3 三种列高组合（节点数 9 或 10），
     // 从不存在 2/2 的中间列：h1 偏向 3，h1=2 时 h2 强制 3。
     let mut rng = Rng::new(seed, "map|y_size|rogue_3|1|1");
-    let h1 = if rng.chance(percent(listed::rules().rogue_3_opening.first_tall_percent)) { 3 } else { 2 };
+    let h1 = if rng.chance(percent(cols.rogue_3_opening.first_tall_percent)) { 3 } else { 2 };
     let mut rng = Rng::new(seed, "map|y_size|rogue_3|1|2");
     let h2 = if h1 == 2 {
         3
-    } else if rng.chance(percent(listed::rules().rogue_3_opening.second_tall_percent)) {
+    } else if rng.chance(percent(cols.rogue_3_opening.second_tall_percent)) {
         3
     } else {
         2
@@ -16,8 +16,8 @@ pub(super) fn opening_heights(seed: u64) -> Vec<usize> {
     vec![2, h1, h2, 2]
 }
 
-pub(super) fn opening(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = Grid::new(seed, 1, opening_heights(seed));
+pub(super) fn opening(cols: &ColumnMaps, detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+    let mut grid = Grid::new(seed, 1, opening_heights(cols, seed));
     let normal = stage_pool(detail, "ro3_n_1_");
     let n = normal.len();
     if n > 0 {
@@ -32,16 +32,16 @@ pub(super) fn opening(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Gr
     for x in 1..=2 {
         for y in 0..grid.columns[x].len() {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_3|1|{x}|{y}"));
-            let ty = pick_weighted(&mut rng, column_weights("rogue_3", 1), rules);
+            let ty = pick_weighted(&mut rng, column_weights(cols, "rogue_3", 1), rules);
             grid.set_type(x, y, ty);
         }
     }
     grid.set_type(3, 0, BATTLE_SHOP);
     grid.set_type(3, 1, BATTLE_SHOP);
     for y in 0..2 {
-        assign_shop_stage(&mut grid, detail, "rogue_3", 1, 3, y);
+        assign_shop_stage(cols, &mut grid, detail, "rogue_3", 1, 3, y);
     }
-    grid.build_edges(false, Vertical::From(1), rules);
+    grid.build_edges(cols, false, Vertical::From(1), rules);
     for x in 1..=2 {
         for y in 0..grid.columns[x].len() {
             list_assign_battle_stage(&mut grid, detail, "rogue_3", 1, seed, x, y);
@@ -66,18 +66,18 @@ fn list_assign_battle_stage(
     assign_battle_stage(grid, detail, theme, zone, seed, x, y, ty);
 }
 
-fn grid_rogue_3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
-    let (columns, max_branch, tail) = listed::rules().draw_floor("rogue_3", zone);
+fn grid_rogue_3_zone(cols: &ColumnMaps, detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
+    let (columns, max_branch, tail) = cols.draw_floor("rogue_3", zone);
     let (columns, max_branch) = (*columns, *max_branch);
     let heights = if zone == 6 {
         vec![1, 2, 2]
     } else {
         zone_heights(seed, "rogue_3", zone, columns - 1, max_branch, rules)
     };
-    let mut grid = ColumnDraw {theme:"rogue_3",detail,zone,seed,rules}.build(heights, tail, Vertical::From(1), |grid| {
+    let mut grid = ColumnDraw {cols,theme:"rogue_3",detail,zone,seed,rules}.build(heights, tail, Vertical::From(1), |grid| {
         if zone >= 6 {
             grid.set_type(0, 0, BATTLE_SHOP);
-            assign_shop_stage(grid, detail, "rogue_3", zone, 0, 0);
+            assign_shop_stage(cols, grid, detail, "rogue_3", zone, 0, 0);
             if zone == 6 {
                 grid.set_type(1, 0, REST);
                 grid.set_type(1, 1, INCIDENT);
@@ -92,7 +92,8 @@ fn grid_rogue_3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorCon
     grid
 }
 
-pub(crate) fn generate_rogue_3_portal_zone(
+pub(in crate::rlv2) fn generate_rogue_3_portal_zone(
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     zone_id: &str,
     zone_index: i64,
@@ -103,7 +104,7 @@ pub(crate) fn generate_rogue_3_portal_zone(
     let mut parts = zone_id.strip_prefix("zone_s_")?.split('_');
     let floor = parts.next()?.parse::<i64>().ok().filter(|floor| (2..=6).contains(floor))?;
     let layout = parts.next()?;
-    let heights = listed::try_rules()?.rogue_3_portal_heights.get(layout)?.clone();
+    let heights = cols.rogue_3_portal_heights.get(layout)?.clone();
     let mut grid = Grid::new(seed, zone_index, heights);
     let last = grid.columns.len() - 1;
     let mut fixed_rng = Rng::new(seed, &format!("portal|types|{zone_index}"));
@@ -130,7 +131,7 @@ pub(crate) fn generate_rogue_3_portal_zone(
                     _ => [BATTLE_NORMAL, INCIDENT, REST, EXPEDITION][rng.below(4)],
                 },
             };
-            node.stage = portal_stage(detail, floor, node.kind, seed, zone_index, &format!("{x}:{y}"), pool_config);
+            node.stage = portal_stage(cols, detail, floor, node.kind, seed, zone_index, &format!("{x}:{y}"), pool_config);
             node.zone_end = x == last;
         }
     }
@@ -153,7 +154,7 @@ pub(crate) fn generate_rogue_3_portal_zone(
         }
         _ => {
             grid.mask_column_truth();
-            grid.build_edges(false, Vertical::None, &FloorConfig::default());
+            grid.build_edges(cols, false, Vertical::None, &FloorConfig::default());
         }
     }
     Some(project_rogue_3_portal(grid, zone_id))
@@ -174,6 +175,7 @@ fn project_rogue_3_portal(mut grid: Grid, zone_id: &str) -> (Value, Value) {
     (grid.into_zone_with_id(zone_id), truth)
 }
 fn portal_stage(
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     floor: i64,
     node_type: i64,
@@ -183,7 +185,7 @@ fn portal_stage(
     pool_config: Option<&RunPoolConfig>,
 ) -> Option<String> {
     let (prefix, kind) = match node_type {
-        BATTLE_SHOP => return shop_stage(detail, "rogue_3", floor),
+        BATTLE_SHOP => return shop_stage(cols, detail, "rogue_3", floor),
         BATTLE_NORMAL => ("n", PoolKind::StageNormal),
         BATTLE_ELITE => ("e", PoolKind::StageElite),
         _ => return None,
@@ -202,8 +204,8 @@ fn portal_stage(
     pick_stage(&mut rng, &pool)
 }
 
-pub(super) fn draw(detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
-    Ok(grid_rogue_3_zone(detail, zone, seed, floor))
+pub(super) fn draw(cols: &ColumnMaps, detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
+    Ok(grid_rogue_3_zone(cols, detail, zone, seed, floor))
 }
 
 pub(in crate::rlv2) mod investigation {
@@ -249,16 +251,13 @@ pub(in crate::rlv2) mod investigation {
             && r.routes.values().flat_map(|floors| floors.values()).all(|l| !l.is_empty())).then_some(r).or_internal("萨米自定义调查路线配置无效")
     }
 
-    fn routes() -> Option<&'static Routes> {
-        Some(&crate::rlv2::catalog::loaded().ok()?.investigation)
-    }
 
-    fn columns(routes: &Routes, id: u8, floor: i64, seed: u64, rules: &FloorConfig) -> Vec<(Slot, usize)> {
+    fn columns(cols: &ColumnMaps, routes: &Routes, id: u8, floor: i64, seed: u64, rules: &FloorConfig) -> Vec<(Slot, usize)> {
         if let Some(route) = routes.routes.get(&id).and_then(|by_floor| by_floor.get(&floor)) {
             return route.iter().map(|&slot| (slot, 1)).collect();
         }
         let mut heights = match floor {
-            1 => rogue_3::opening_heights(seed),
+            1 => rogue_3::opening_heights(cols, seed),
             2 => zone_heights(seed, "rogue_3", floor, 3, 3, rules),
             3 | 4 => zone_heights(seed, "rogue_3", floor, 4, 4, rules),
             _ => zone_heights(seed, "rogue_3", floor, 5, 4, rules),
@@ -299,12 +298,12 @@ pub(in crate::rlv2) mod investigation {
         columns
     }
 
-    fn draw(routes: &Routes, slot: Slot, id: u8, floor: i64, rng: &mut Rng, rules: &FloorConfig) -> i64 {
+    fn draw(cols: &ColumnMaps, routes: &Routes, slot: Slot, id: u8, floor: i64, rng: &mut Rng, rules: &FloorConfig) -> i64 {
         if let Slot::Fixed(ty) = slot {
             return ty;
         }
         let mut weights = Vec::new();
-        for &(ty, mut weight) in column_weights("rogue_3", floor) {
+        for &(ty, mut weight) in column_weights(cols, "rogue_3", floor) {
             let combat = matches!(ty, BATTLE_NORMAL | BATTLE_ELITE);
             if matches!(ty, UNKNOWN | STORY_HIDDEN)
                 || (id == 3 && ty == BATTLE_SHOP)
@@ -324,6 +323,7 @@ pub(in crate::rlv2) mod investigation {
     }
 
     pub(in crate::rlv2) fn generate_investigation(
+        local: &crate::rlv2::catalog::Catalog,
         detail: &Record<'_>,
         id: u8,
         floor: i64,
@@ -335,18 +335,19 @@ pub(in crate::rlv2) mod investigation {
         let default = FloorConfig::default();
         let rules = config.and_then(|c| c.floor(floor)).unwrap_or(&default);
         let seed = fnv1a(seed, &format!("map|investigation|{id}|{floor}"));
-        let routes = routes().or_internal("萨米自定义调查路线配置无效")?;
-        let layout = columns(routes, id, floor, seed, rules);
+        let cols = &local.columns;
+        let routes = &local.investigation;
+        let layout = columns(cols, routes, id, floor, seed, rules);
         let heights = layout.iter().map(|&(_, height)| height).collect();
         let mut grid = Grid::new(seed, floor, heights);
         for (x, &(slot, height)) in layout.iter().enumerate() {
             for y in 0..height {
                 let key = format!("investigation|{x}|{y}");
                 let mut rng = Rng::new(seed, &key);
-                let ty = draw(routes, slot, id, floor, &mut rng, rules);
+                let ty = draw(cols, routes, slot, id, floor, &mut rng, rules);
                 grid.set_type(x, y, ty);
                 if ty == BATTLE_SHOP {
-                    assign_shop_stage(&mut grid, detail, "rogue_3", floor, x, y);
+                    assign_shop_stage(cols, &mut grid, detail, "rogue_3", floor, x, y);
                 } else if id == 6 && ty == BATTLE_NORMAL {
                     // 护卫者仍计作普通节点，只有关卡和熟练度使用首领规则。
                     grid.set_stage(x, y, format!("ro3_b_{}", 1 + rng.below(3)));
@@ -380,7 +381,7 @@ pub(in crate::rlv2) mod investigation {
             10 => Vertical::ChanceFrom(1, 0.5),
             _ => Vertical::From(1),
         };
-        grid.build_edges(false, vertical, rules);
+        grid.build_edges(cols, false, vertical, rules);
         let truth = grid.truth();
         Ok((grid.into_zone(), Some(truth)))
     }

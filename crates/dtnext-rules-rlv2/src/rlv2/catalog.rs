@@ -61,7 +61,7 @@ fn validate_numeric_reward_rule(rule: &Rule) -> RuleResult {
 }
 
 impl Catalog {
-    fn parse(bytes: &[u8]) -> RuleResult<Self> {
+    pub fn parse(bytes: &[u8]) -> RuleResult<Self> {
         let doc: Document = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("data/rlv2.json: {err}")))?;
         if doc.schema_version != 1 {
@@ -219,31 +219,24 @@ impl Catalog {
     }
 }
 
-static CATALOG: dtnext_rules_core::RuleCatalog<Catalog> = dtnext_rules_core::RuleCatalog::new("data/rlv2.json");
-
-pub fn install(bytes: Vec<u8>) -> RuleResult<&'static Catalog> {
-    CATALOG.install(bytes, Catalog::parse)
+pub(super) fn loaded(pkg: &Package) -> RuleResult<&Catalog> {
+    pkg.rule_input::<Catalog>().or_internal("该内容包未装配 data/rlv2.json")
 }
 
-pub(super) fn loaded() -> RuleResult<&'static Catalog> {
-    CATALOG.get()
+
+#[derive(Clone, Copy)]
+pub(super) struct SceneMenus<'a>(&'a Value);
+
+impl SceneMenus<'_> {
+    pub(super) fn get(self, scene: &str) -> Option<Vec<String>> {
+        self.0.get(scene)?.as_array()?.iter().map(|v| v.as_str().map(str::to_owned)).collect()
+    }
 }
 
-pub(super) fn active() -> &'static Catalog {
-    loaded().expect("服务启动时必须装配 RLV2 目录")
-}
+impl Catalog {
+    pub(super) fn menus(&self) -> SceneMenus<'_> { SceneMenus(self.table("themeMenus")) }
 
-/// Explicit local menu membership only. Ownership, cost and conditional
-/// actions continue to be evaluated by the current package and run.
-pub(super) fn menu(scene:&str)->Option<Vec<String>> {
-    table("themeMenus").get(scene)?.as_array()?.iter().map(|v|v.as_str().map(str::to_owned)).collect()
-}
-
-pub(super) fn table(key: &str) -> &'static Value {
-    active()
-        .tables
-        .get(key)
-        .unwrap_or_else(|| panic!("data/rlv2.json 缺少已声明的集成战略数据 {key}"))
+    pub(super) fn table(&self, key: &str) -> &Value { &self.tables[key] }
 }
 
 pub mod pools {

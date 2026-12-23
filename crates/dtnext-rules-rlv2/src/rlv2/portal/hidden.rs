@@ -34,7 +34,7 @@ mod rogue_2 {
         require_rogue_2_layout(state, pkg, current, player)?;
         let existing = crate::rlv2::exploration::saved_floor_cursor(current, player, 7, false)?;
         if existing.is_none() {
-            let map = crate::rlv2::map::generate_rogue_2_hidden_zone(detail, seed).or_internal("绀碧摇篮关卡缺失")?;
+            let map = crate::rlv2::map::generate_rogue_2_hidden_zone(&crate::rlv2::catalog::loaded(pkg)?.columns, detail, seed).or_internal("绀碧摇篮关卡缺失")?;
             crate::rlv2::rogue_2_progress::note_zone(state, current, 7)?;
             current["map"]["zones"]["7"] = map["zones"]["7"].clone();
         }
@@ -141,7 +141,7 @@ mod rogue_4 {
             "rogue_4",
             &format!("hidden-layout|{target}|{layout_index}"),
         );
-        let generated = crate::rlv2::map::generate_rogue_4_hidden_zone(
+        let generated = crate::rlv2::map::generate_rogue_4_hidden_zone(&crate::rlv2::catalog::loaded(pkg)?.columns,
             detail,
             target,
             target_key,

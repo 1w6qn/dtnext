@@ -37,7 +37,7 @@ pub(in crate::rlv2) fn event_battle<'a>(pkg:&Package,detail:&Record<'a>,choice:&
     -> RuleResult<Option<String>> {
     if let Some(id)=detail.dict_record("Choices",choice).and_then(|c|c.table("DisplayData")?.nonempty_str("InstId"))
         .filter(|id|detail.dict_record("Stages",id).is_some()) { return Ok(Some(id.to_owned())); }
-    let Some(pool)=super::super::catalog::table("sceneSelection")["eventBattles"].get(choice) else {return Ok(None);};
+    let Some(pool)=crate::rlv2::catalog::loaded(pkg)?.table("sceneSelection")["eventBattles"].get(choice) else {return Ok(None);};
     let rows=pool.as_array().filter(|v| !v.is_empty()).or_internal("事件作战候选不能为空")?;
     RuleError::reject_if(rows.len()>1 && !pkg.allows_custom_rlv2_rules(),
         "该事件有多个候选作战，但原包没有给出抽取概率")?;
@@ -74,7 +74,7 @@ pub(in crate::rlv2) fn scene(
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
     let grade = current["game"]["equivalentGrade"].i64_or_zero();
     let difficulty = super::super::difficulty_effects::at(pkg, THEME, "NORMAL", grade);
-    let profile = crate::rlv2::catalog::table("rogue_1.opening");
+    let profile = crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening");
     let doll = has_relic(current, DOLL);
     let scissors = has_relic(current, SCISSORS);
     let scarf = has_relic(current, SCARF);

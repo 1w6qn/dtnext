@@ -35,6 +35,7 @@ pub struct Package {
     custom_rlv2_layouts: bool,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
+    local_inputs: std::sync::OnceLock<Vec<Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 /// 顶层容器（dict/vec 字段）的元信息：manifest 里每条索引登记一份。
@@ -76,6 +77,22 @@ impl Package {
         build: impl FnOnce() -> T,
     ) -> Arc<T> {
         self.projections.get_or_init(build)
+    }
+
+    /// Inputs authored outside the native tables, bound to this package instance.
+    pub fn bind_rule_inputs(&self, inputs: Vec<Arc<dyn std::any::Any + Send + Sync>>) -> Result<()> {
+        let mut types = std::collections::HashSet::new();
+        ensure!(inputs.iter().all(|input| types.insert(input.as_ref().type_id())), "duplicate local rule input type");
+        if let Err(other) = self.local_inputs.set(inputs) {
+            let same = self.local_inputs.get().is_some_and(|active| active.len() == other.len()
+                && other.iter().all(|value| active.iter().any(|old| Arc::ptr_eq(old, value))));
+            ensure!(same, "different local rule inputs already bound to this package instance");
+        }
+        Ok(())
+    }
+
+    pub fn rule_input<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.local_inputs.get()?.iter().find_map(|value| value.downcast_ref())
     }
 
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
@@ -182,6 +199,7 @@ impl Package {
             custom_rlv2_layouts: false,
             prefix_stage_ids: RwLock::default(),
             projections: projection::ProjectionCache::default(),
+            local_inputs: Default::default(),
         })
     }
 

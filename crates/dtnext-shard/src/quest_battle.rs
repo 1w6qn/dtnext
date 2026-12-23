@@ -61,7 +61,7 @@ impl ShardWorker {
             now,
             data,
             battle_data,
-            resources.stage_drop_patterns,
+            package.and_then(|p| p.rule_input::<dtnext_rules::battle::drop_patterns::DropPatterns>()),
         )?;
         let mut activities = if outcome.six_star_extra.is_some() {
             BattleActivities::default()

@@ -64,7 +64,7 @@ pub(in crate::rlv2) mod battle_start {
     }
 
     fn copper_runes(state: &mut PlayerState, pkg: &Package, current: &mut Value, fight: &Start<'_>, runes: &mut Vec<Value>) -> RuleResult {
-        runes.extend(combat::battle_runes(pkg, current, fight.stage, fight.zone));
+        runes.extend(combat::battle_runes(pkg, current, fight.stage, fight.zone)?);
         if combat::update_copper_owned(pkg, current) {
             state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
         }

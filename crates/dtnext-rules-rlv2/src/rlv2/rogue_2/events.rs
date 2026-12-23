@@ -170,7 +170,7 @@ pub(in crate::rlv2) fn story_dice_route(
     } else {
         "scene_ro2_9_4"
     };
-    scene_options(detail, next).or_bad_request("原包缺少该场景骰的后续阶段")?;
+    scene_options(crate::rlv2::catalog::loaded(pkg)?.menus(), detail, next).or_bad_request("原包缺少该场景骰的后续阶段")?;
     if doctor || good {
         // The native row identifies this result, but not the reward candidates
         // and weights. Never substitute an ordinary archive roll for it.
@@ -194,6 +194,7 @@ pub(in crate::rlv2) fn confirm_story_dice(state: &mut PlayerState, index: &str, 
 }
 
 pub(in crate::rlv2) fn feeding_branch(
+    menus: crate::rlv2::catalog::SceneMenus<'_>,
     detail: &Record<'_>, scene: &Value, row: &scene::ChoiceRow, now: i64, index: &str,
 ) -> RuleResult<Option<String>> {
     if row.id != "choice_ro2_8_3" { return Ok(None); }
@@ -204,7 +205,7 @@ pub(in crate::rlv2) fn feeding_branch(
         .or_bad_request("原包缺少继续喂食的概率")?;
     let mut rng = SeededRng::new(seed(now, THEME, &format!("feed|{index}")));
     let next = if rng_below(&mut rng, 100) < chance { "scene_ro2_8_1" } else { "scene_ro2_8_4" };
-    scene_options(detail, next).or_bad_request("原包缺少喂食所需续幕")?;
+    scene_options(menus, detail, next).or_bad_request("原包缺少喂食所需续幕")?;
     Ok(Some(next.into()))
 }
 
@@ -342,7 +343,7 @@ pub(in crate::rlv2) fn safe_house_selection(
     Ok(Some(vec![reward]))
 }
 
-pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     if scene.starts_with("scene_ro2_rest_") {
         return safe_house_scene_options(detail, scene);
     }
@@ -366,7 +367,7 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
         return options.iter().all(|id| detail.dict_record("Choices", id).is_some())
             .then(|| options.iter().map(|id| (*id).to_owned()).collect());
     }
-    if let Some(options) = super::super::catalog::menu(scene) {
+    if let Some(options) = menus.get(scene) {
         return Some(options);
     }
     if scene == "scene_ro2_king_enter"
@@ -552,7 +553,7 @@ pub(in crate::rlv2) fn dispatch(
             return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
         }
         let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
-        pending[1]["content"]["scene"] = choice::pinned_scene_content(
+        pending[1]["content"]["scene"] = choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(),
             &detail,
             &current,
             &current["player"],

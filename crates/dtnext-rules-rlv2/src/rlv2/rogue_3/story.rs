@@ -343,7 +343,7 @@ pub(in crate::rlv2) fn portal_destination(detail: &Record<'_>, choice: &str) -> 
     Some((target, 8 + index as i64))
 }
 
-pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     let (stem, step) = scene.strip_prefix("scene_ro3_")?.rsplit_once('_')?;
     detail.dict_record("ChoiceScenes", scene)?;
     if stem.starts_with("portal") {
@@ -375,7 +375,7 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
         options.sort_unstable_by_key(|(order, _)| *order);
         return Some(options.into_iter().map(|(_, id)| id.to_owned()).collect());
     }
-    super::super::catalog::menu(scene).or_else(|| {
+    menus.get(scene).or_else(|| {
         ["story", "ex", "scout", "sacrifice"].iter().any(|prefix| stem.starts_with(prefix))
             .then(|| vec!["choice_leave".into()])
     })
@@ -859,10 +859,10 @@ pub(in crate::rlv2) mod exchange {
         Ok(Vec::new())
     }
 
-    pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
         exchange_step(scene, "scene_")?;
         detail.dict_record("ChoiceScenes", scene)?;
-        crate::rlv2::catalog::menu(scene).or_else(|| Some(vec!["choice_leave".into()]))
+        menus.get(scene).or_else(|| Some(vec!["choice_leave".into()]))
     }
 
     fn gold_chance(detail: &Record<'_>, id: &str) -> Option<(f64, i64)> {

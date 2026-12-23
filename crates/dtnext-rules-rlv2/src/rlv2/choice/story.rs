@@ -310,10 +310,11 @@ pub(in crate::rlv2) mod routes {
     }
 
     pub(in crate::rlv2) fn authored_chance_destination(
+        menus: crate::rlv2::catalog::SceneMenus<'_>,
         detail: &Record<'_>, theme: &str, scene: &Value, row: &ChoiceRow, now: i64, index: &str,
     ) -> RuleResult<Option<String>> {
         if theme == "rogue_2" {
-            return engine::rogue_2_events::feeding_branch(detail, scene, row, now, index);
+            return engine::rogue_2_events::feeding_branch(menus, detail, scene, row, now, index);
         }
         if theme != "rogue_1" || !matches!(row.id.as_str(),
             "choice_3_1" | "choice_3_2" | "choice_3_3" | "choice_3_4" | "choice_3_5") {

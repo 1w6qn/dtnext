@@ -212,8 +212,8 @@ pub(in crate::rlv2) fn require_new_portal_layout(
     super::super::map::custom_floor_config(state, pkg, "rogue_6", floor, "树洞地图").map(|_| ())
 }
 
-fn pick_template(family: usize, rng: &mut SeededRng) -> RuleResult<&'static Rogue6Construction> {
-    let candidates = rogue_6_portal_templates(family as u8).collect::<Vec<_>>();
+fn pick_template<'a>(pkg: &'a Package, family: usize, rng: &mut SeededRng) -> RuleResult<&'a Rogue6Construction> {
+    let candidates = rogue_6_portal_templates(pkg, family as u8)?.collect::<Vec<_>>();
     candidates.get(random_index(rng, candidates.len())).copied().or_internal("黑潭构造模板缺失")
 }
 
@@ -597,7 +597,7 @@ pub(in crate::rlv2) fn enter(
     );
     let mut rng = SeededRng::new(random_seed);
     let variation = pick_variation(detail, family, &mut rng)?;
-    let template = pick_template(family, &mut rng)?;
+    let template = pick_template(pkg, family, &mut rng)?;
     let stages = stage_ids(detail, return_zone);
     let blind_spot = blind_spot_types(detail, &zone_id);
     RuleError::internal_if(family == 5 && blind_spot.is_empty(), "全知者盲区缺少节点池")?;
@@ -1536,7 +1536,7 @@ fn finish_grid_route(
                 .map(String::as_str),
         )?;
     }
-    let closed = crate::rlv2::exploration::shop_closed(state, "rogue_6", plan.kind);
+    let closed = crate::rlv2::exploration::shop_closed(&crate::rlv2::catalog::loaded(pkg)?.columns, state, "rogue_6", plan.kind);
     if !closed {
         pushes.extend(crate::rlv2::rogue_6_relics::triggers::shop_visit(
             state, pkg, &mut current, &mut player, map_key, last, plan.kind, now,
@@ -1726,7 +1726,7 @@ fn reopen_current_merchant(
     if target.as_str() != Some(&node) || dynamics::bandits(state, &zone).contains_key(&node) {
         return Ok(None);
     }
-    if crate::rlv2::exploration::shop_closed(state, "rogue_6", kind) {
+    if crate::rlv2::exploration::shop_closed(&crate::rlv2::catalog::loaded(pkg)?.columns, state, "rogue_6", kind) {
         return Ok(None);
     }
     let Some(mut shelf) = crate::ext::ext_get(state, &["rlv2", "run", "scrapShops", &zone, &node])

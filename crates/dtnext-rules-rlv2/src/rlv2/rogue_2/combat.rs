@@ -165,7 +165,7 @@ pub(in crate::rlv2) fn start_values(
     let rolls = (0..count)
         .map(|_| json!(1 + rng_below(&mut rng, face.max(1) as usize)))
         .collect::<Vec<_>>();
-    let boxes = super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, false)?;
+    let boxes = super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut rng, 1.0, false)?;
     Ok((json!(rolls), boxes))
 }
 

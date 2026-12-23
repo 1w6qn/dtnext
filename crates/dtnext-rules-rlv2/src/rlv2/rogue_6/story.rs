@@ -929,13 +929,13 @@ pub(in crate::rlv2) fn resolve(
             crate::ext::ext_set_i64(state, INFORMANT, 1)?;
         }
         if detail.dict_record("ChoiceScenes", next).is_some()
-            && (crate::rlv2::catalog::menu(next).is_some()
+            && (crate::rlv2::catalog::loaded(pkg)?.menus().get(next).is_some()
                 || (next == "scene_ro6_wish_1" && wish_scene(detail, next)))
         {
             let seq = next_event_index(state)?;
             out.events
                 .push(json!({"index":format!("e_{seq}"),"type":"SCENE","content":{
-                    "scene":super::super::choice::pinned_scene_content(detail, current, player, next)?
+                    "scene":super::super::choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(), detail, current, player, next)?
                 }}));
             set_event_seq(state, seq + 1)?;
         }

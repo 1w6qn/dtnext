@@ -173,11 +173,9 @@ pub(in crate::rlv2) mod chests {
         Ok(rules)
     }
 
-    fn rules() -> RuleResult<&'static ChestRules> {
-        Ok(&crate::rlv2::catalog::loaded()?.chests)
-    }
 
     pub(in crate::rlv2) fn roll_chests(
+        rules: &ChestRules,
         detail: &Record<'_>,
         stage: &str,
         rng: &mut SeededRng,
@@ -193,7 +191,6 @@ pub(in crate::rlv2) mod chests {
             .and_then(|row| row.list("BoxProb"));
         // The package specifies slot rates and trap IDs, not the type weights or
         // the fixed count used by our already-supported guaranteed-chest modes.
-        let rules = rules()?;
         let count = if guaranteed {
             rules.guaranteed_count
         } else {

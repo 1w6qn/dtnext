@@ -653,26 +653,28 @@ pub(super) fn dice_event_content(
 }
 
 pub(super) fn pinned_scene_content(
+    menus: crate::rlv2::catalog::SceneMenus<'_>,
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
     scene_id: &str,
 ) -> RuleResult<Value> {
-    pinned_scene_content_inner(None, detail, current, player, scene_id)
+    pinned_scene_content_inner(menus, None, detail, current, player, scene_id)
 }
 
 pub(super) fn pinned_scene_content_native(
     pkg: &Package, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str,
 ) -> RuleResult<Value> {
-    pinned_scene_content_inner(Some(pkg), detail, current, player, scene_id)
+    pinned_scene_content_inner(crate::rlv2::catalog::loaded(pkg)?.menus(), Some(pkg), detail, current, player, scene_id)
 }
 
 fn pinned_scene_content_inner(
+    menus: crate::rlv2::catalog::SceneMenus<'_>,
     pkg: Option<&Package>, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str,
 ) -> RuleResult<Value> {
     let mut menu = encounter::SceneMenu::default();
     let rows = detail_choices(detail);
-    let ids=encounter::scene_choices(detail,scene_id,&rows)?
+    let ids=encounter::scene_choices(menus, detail,scene_id,&rows)?
         .ok_or_else(||RuleError::bad_request(format!("没有为当前场景定义可用菜单：{scene_id}")))?;
     for id in ids {
         let choice = some_or!(rows.iter().find(|choice| choice.id == id), continue);
@@ -735,13 +737,14 @@ pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
 }
 
 pub(super) fn chain_scene_event(
+    menus: crate::rlv2::catalog::SceneMenus<'_>,
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
     scene_id: &str,
     event_seq: i64,
 ) -> RuleResult<Value> {
-    let scene = pinned_scene_content(detail, current, player, scene_id)?;
+    let scene = pinned_scene_content(menus, detail, current, player, scene_id)?;
     Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
 }
 
@@ -1128,7 +1131,7 @@ fn apply_choice_plan(
         && (rogue_1_route
             || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
     routes::project_destination(&theme, now, &event_index, &mut data);
-    let authored_chance = routes::authored_chance_destination(
+    let authored_chance = routes::authored_chance_destination(crate::rlv2::catalog::loaded(pkg)?.menus(),
         &detail, &theme, scene, &data, now, &event_index,
     )?;
     if let Some(next) = &authored_chance {
@@ -1292,7 +1295,7 @@ fn apply_choice_plan(
             super::map::custom_floor_config(state, pkg, &theme, source, "萨米传送地图")?;
             let portal_seed = seed(now, &theme, &format!("portal|{choice}|{zone_id}"));
             Some(
-                crate::rlv2::map::generate_rogue_3_portal_zone(
+                crate::rlv2::map::generate_rogue_3_portal_zone(&crate::rlv2::catalog::loaded(pkg)?.columns,
                     &detail,
                     zone_id,
                     *zone_index,

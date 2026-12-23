@@ -24,40 +24,6 @@ pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;
 
 pub type RuleResult<T = ()> = Result<T, RuleError>;
 
-/// Process-scoped input shared by pure rules. Compare the actual bytes when two
-/// independently assembled consumers try to install different catalogs.
-pub struct RuleCatalog<T> {
-    name: &'static str,
-    data: std::sync::OnceLock<(Box<[u8]>, T)>,
-}
-
-impl<T> RuleCatalog<T> {
-    pub const fn new(name: &'static str) -> Self {
-        Self { name, data: std::sync::OnceLock::new() }
-    }
-
-    pub fn get(&self) -> RuleResult<&T> {
-        self.data.get().map(|(_, value)| value)
-            .ok_or_else(|| RuleError::internal(format!("规则目录未装配：{}", self.name)))
-    }
-
-    pub fn install(&self, bytes: Vec<u8>, parse: impl FnOnce(&[u8]) -> RuleResult<T>) -> RuleResult<&T> {
-        let same_input = |input: &[u8]| {
-            let (active, value) = self.data.get().or_internal("规则目录未装配")?;
-            RuleError::internal_if(active.as_ref() != input, &format!("同一进程不能混用不同的 {}", self.name))?;
-            Ok(value)
-        };
-        if self.data.get().is_some() {
-            return same_input(&bytes);
-        }
-        let value = parse(&bytes)?;
-        match self.data.set((bytes.into_boxed_slice(), value)) {
-            Ok(()) => self.get(),
-            Err((other, _)) => same_input(&other),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum RuleError {
     BadRequest(String),

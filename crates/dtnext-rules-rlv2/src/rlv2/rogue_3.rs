@@ -17,7 +17,7 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn moved_loadout(&self, p: &mut MovePhase<'_, '_>, loadout: &mut Loadout) -> RuleResult {
             let zone_key = p.fight.zone.to_string();
-            loadout.boxes = chaos::battle_boxes(p.detail, p.current, p.fight.stage, p.fight.id)?;
+            loadout.boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, p.current, p.fight.stage, p.fight.id)?;
             if p.current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP") {
                 monthly::visit_node(p.state, p.pkg, p.kind);
             }
@@ -48,7 +48,7 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn queued_after_defaults(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
             let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            let boxes = chaos::battle_boxes(p.detail, &current, p.fight.stage, p.fight.id)?;
+            let boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, &current, p.fight.stage, p.fight.id)?;
             let node = p.map["zones"][p.fight.zone.to_string()]["nodes"].get(p.fight.node);
             let relic = FailureProtection::at(p.pkg, p.detail, &current, "rogue_3", p.fight.stage, node, true).is_some();
             if let Some(id) = modes::investigation(&current) {

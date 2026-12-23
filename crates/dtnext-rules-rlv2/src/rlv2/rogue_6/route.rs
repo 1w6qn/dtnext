@@ -2,7 +2,7 @@ use super::StageCandidates;
 use crate::rlv2::content::RogueTables;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::{
-    fnv1a, pick_stage, pick_weighted, stage_pool, FloorConfig, Rng, RunMapConfig,
+    ColumnMaps, fnv1a, pick_stage, pick_weighted, stage_pool, FloorConfig, Rng, RunMapConfig,
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMPTY_GLADE,
     EXPEDITION, PORTAL, RAIN_VIEW, RESIDENT,
     SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH,
@@ -251,9 +251,6 @@ mod data {
         Source::deserialize(row).ok()?.decode()
     }
 
-    pub(super) fn rules() -> Option<&'static Rules> {
-        Some(&crate::rlv2::catalog::loaded().ok()?.rogue_6_map)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -346,9 +343,9 @@ struct SunsetConstruction {
     edges: Vec<(u16, u16)>,
 }
 
-pub fn rogue_6_portal_templates(family: u8) -> impl Iterator<Item = &'static Rogue6Construction> {
-    data::rules().into_iter().flat_map(|data| &data.portals)
-        .filter(move |template| template.portal_families.contains(&family))
+pub fn rogue_6_portal_templates(pkg: &Package, family: u8) -> RuleResult<impl Iterator<Item = &Rogue6Construction>> {
+    let layout = &crate::rlv2::catalog::loaded(pkg)?.rogue_6_map;
+    Ok(layout.portals.iter().filter(move |template| template.portal_families.contains(&family)))
 }
 
 pub(in crate::rlv2) use data::{Rules as LayoutRules, decode_layout};
@@ -382,7 +379,8 @@ pub fn generate_rogue_6_floor(
     } else {
         ix + 1
     };
-    let data = data::rules().or_internal("黑流树海自定义地图配置无效")?;
+    let local = crate::rlv2::catalog::loaded(pkg)?;
+    let data = &local.rogue_6_map;
     detail.dict_record("Zones", &format!("zone_{zone_id}")).or_bad_request("当前原包缺少黑流区域")?;
     let template = if zone_id == 7 {
         &data.blindness
@@ -390,7 +388,7 @@ pub fn generate_rogue_6_floor(
         let pool = &data.floors[ix];
         &pool[Rng::new(seed, "construction").below(pool.len())]
     };
-    build_floor(&detail, ix, zone_id, seed, rules, options, template)
+    build_floor(data, &local.columns, &detail, ix, zone_id, seed, rules, options, template)
 }
 
 pub(super) fn rogue_6_types(data: &LayoutRules, floor: i64) -> &[(i64, usize, usize)] {
@@ -555,6 +553,8 @@ impl Allocation<'_> {
 }
 
 fn build_floor(
+    data: &LayoutRules,
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     ix: usize,
     zone_id: usize,
@@ -576,7 +576,6 @@ fn build_floor(
             template.id
         )));
     }
-    let data = data::rules().or_internal("黑流树海自定义地图配置无效")?;
     let initial_ap = template.action.unwrap_or(data.initial_action_points[ix]);
     let mut allocation = Allocation {
         nodes: BTreeMap::from([(template.start, EMPTY_GLADE)]),
@@ -653,7 +652,7 @@ fn build_floor(
     let stages = CombatPools::new(detail, zone_id, false);
     let duels = stage_pool(detail, "ro6_duel_");
     let boss = if template.terminal_type == BATTLE_BOSS {
-        Some(boss_stage(detail, floor, seed, options)?)
+        Some(boss_stage(cols, detail, floor, seed, options)?)
     } else {
         None
     };
@@ -664,7 +663,7 @@ fn build_floor(
             BATTLE_BOSS => boss.clone(),
             BATTLE_NORMAL | BATTLE_ELITE | RESIDENT => stages.pick(&mut stage_rng, kind),
             DUEL => pick_stage(&mut stage_rng, &duels),
-            BATTLE_SHOP | SHOP => super::shop_stage(detail, "rogue_6", floor as i64),
+            BATTLE_SHOP | SHOP => super::shop_stage(cols, detail, "rogue_6", floor as i64),
             _ => None,
         };
         project_node(
@@ -678,7 +677,7 @@ fn build_floor(
         );
     }
     let (island_story, island_nodes) = if options.sunset_island && (3..=5).contains(&floor) {
-        let (story, nodes) = append_sunset_island(
+        let (story, nodes) = append_sunset_island(data, cols,
             detail,
             floor,
             seed,
@@ -741,6 +740,8 @@ fn project_node(
 }
 
 fn append_sunset_island(
+    data: &LayoutRules,
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     floor: usize,
     seed: u64,
@@ -750,7 +751,6 @@ fn append_sunset_island(
 ) -> RuleResult<(String, Vec<String>)> {
     let ix = floor - 3;
     let mut rng = Rng::new(seed, "sunset-island");
-    let data = data::rules().or_internal("黑流树海自定义余径配置无效")?;
     let templates = &data.sunset[ix];
     let template = &templates[rng.below(templates.len())];
     // x 从主图宽度再右移一格；地图表中本地 y=0 对齐三行岛屿的第一行。
@@ -775,7 +775,7 @@ fn append_sunset_island(
         let stage = match kind {
             BATTLE_NORMAL | BATTLE_ELITE => stages.pick(&mut stage_rng, kind),
             DUEL => pick_stage(&mut stage_rng, duels),
-            BATTLE_SHOP => super::shop_stage(detail, "rogue_6", super::listed::rules().shop_battles.late_from_floor),
+            BATTLE_SHOP => super::shop_stage(cols, detail, "rogue_6", cols.shop_battles.late_from_floor),
             _ => None,
         };
         project_node(
@@ -827,6 +827,7 @@ fn is_battle(kind: i64) -> bool {
 }
 
 fn boss_stage(
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     floor: usize,
     seed: u64,
@@ -840,7 +841,7 @@ fn boss_stage(
             let replicate = floor == 6 && options.route == Rogue6Route::Replicate;
             let route = if replicate { "6/replicate".to_owned() } else { floor.to_string() };
             let variant = if replicate && options.blueprint { "b" } else { "" };
-            super::bosses::ending(detail, "rogue_6", &route, variant).and_then(|v| v.into_iter().next())
+            super::bosses::ending(cols, detail, "rogue_6", &route, variant).and_then(|v| v.into_iter().next())
         }
         _ => None,
     }.or_bad_request("当前原包不能唯一匹配黑流树海楼层首领")?;

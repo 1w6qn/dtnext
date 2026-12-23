@@ -72,15 +72,15 @@ impl MapConfig {
 }
 
 impl RunMapConfig {
-    pub fn from_snapshot(theme: &str, snapshot: &serde_json::Value) -> RuleResult<Self> {
+    pub fn from_snapshot(pkg: &Package, theme: &str, snapshot: &serde_json::Value) -> RuleResult<Self> {
         let config = Self::deserialize(snapshot)
             .map_err(|err| RuleError::internal(format!("集成战略地图配置快照：{err}")))?;
-        config.validate(theme)?;
+        config.validate(pkg, theme)?;
         Ok(config)
     }
 
-    pub(crate) fn validate(&self, theme: &str) -> RuleResult {
-        let catalog = crate::rlv2::catalog::loaded()?;
+    pub(crate) fn validate(&self, pkg: &Package, theme: &str) -> RuleResult {
+        let catalog = crate::rlv2::catalog::loaded(pkg)?;
         self.validate_with(theme, &catalog.columns, &catalog.rogue_6_map)
     }
 
@@ -325,16 +325,6 @@ pub(in crate::rlv2) mod listed {
     pub(in crate::rlv2) fn decode_columns(row: &serde_json::Value) -> RuleResult<ColumnMaps> {
         ColumnMaps::deserialize(row).ok().filter(ColumnMaps::valid)
             .or_internal("集成战略自定义列地图配置无效")
-    }
-
-    pub(in crate::rlv2) fn try_rules() -> Option<&'static ColumnMaps> {
-        Some(&crate::rlv2::catalog::loaded().ok()?.columns)
-    }
-
-    /// Private generation entry points have already validated this catalog along with
-    /// the run's explicit custom layout opt-in. Readers outside generation use try_rules().
-    pub(in crate::rlv2) fn rules() -> &'static ColumnMaps {
-        try_rules().expect("validated explicit custom column map catalog")
     }
 
 }

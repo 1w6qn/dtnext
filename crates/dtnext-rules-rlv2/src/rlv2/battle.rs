@@ -242,6 +242,7 @@ fn start_queued_battle_inner(
     let marker = hooks.queued_marker(state, queued_id);
     let mut map = state.run_part("map").or_bad_request("当前没有地图")?;
     let zone_key = zone.to_string();
+    let shop_stages = super::map::shop_stages(&super::catalog::loaded(pkg)?.columns, &theme);
     let (node_index, node_stage) = zone_nodes(&map, &zone_key)?
         .iter()
         .find(|(_, node)| {
@@ -250,7 +251,7 @@ fn start_queued_battle_inner(
                     || node["type"].as_i64() == Some(32)
                     || (matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
                         && node["stage"].as_str().is_some_and(|stage| {
-                            super::map::shop_stages(&theme).is_some_and(|stages| stages.contains(&stage))
+                            shop_stages.is_some_and(|stages| stages.contains(&stage))
                         })))
         })
         .map(|(index, node)| {

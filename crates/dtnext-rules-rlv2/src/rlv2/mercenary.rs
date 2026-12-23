@@ -13,11 +13,11 @@ pub(in crate::rlv2) struct HiringTerms {
     base_price: i64, free_range: [usize; 2], size: usize,
     pub(super) purchase_limit: i64, pub(super) refresh_limit: i64, pub(super) refresh_step: i64,
 }
-pub(super) fn hiring_terms(pkg: &Package) -> RuleResult<&'static HiringTerms> {
+pub(super) fn hiring_terms(pkg: &Package) -> RuleResult<&HiringTerms> {
     if !pkg.allows_custom_rlv2_rules() {
         return Err(RuleError::bad_request("当前原包没有临时雇佣的基础标价、货位和刷新费，未变更已有名单"));
     }
-    hiring_terms_data()
+    Ok(&crate::rlv2::catalog::loaded(pkg)?.hiring)
 }
 
 pub(in crate::rlv2) fn decode_hiring(row: &serde_json::Value) -> RuleResult<HiringTerms> {
@@ -30,9 +30,6 @@ pub(in crate::rlv2) fn decode_hiring(row: &serde_json::Value) -> RuleResult<Hiri
     Ok(data)
 }
 
-fn hiring_terms_data() -> RuleResult<&'static HiringTerms> {
-    Ok(&crate::rlv2::catalog::loaded()?.hiring)
-}
 const BATTLE_SQUAD: &[&str] = &["rlv2", "battle", "mercenaries"];
 
 pub(super) fn in_troop(current: &Value, char_id: &str, mercenary_only: bool) -> bool {

@@ -81,9 +81,9 @@ mod rogue_2;
 mod rogue_3;
 #[path = "rogue_4/route.rs"]
 mod rogue_4;
-pub(crate) use rogue_3::generate_rogue_3_portal_zone;
-pub(crate) use rogue_4::generate_rogue_4_hidden_zone;
-pub(crate) use rogue_2::{generate_rogue_2_hidden_zone, generate_rogue_2_run_zone};
+pub(super) use rogue_3::generate_rogue_3_portal_zone;
+pub(super) use rogue_4::generate_rogue_4_hidden_zone;
+pub(super) use rogue_2::{generate_rogue_2_hidden_zone, generate_rogue_2_run_zone};
 mod config;
 #[path = "rogue_5/route.rs"]
 mod rogue_5;
@@ -92,7 +92,8 @@ pub(super) use rogue_3_investigation::generate_investigation;
 pub(super) use rogue_5::{battle_pool as rogue_5_battle_pool, generate_run_zone as generate_garden_zone};
 #[path = "rogue_6/route.rs"]
 pub mod rogue_6;
-pub(crate) use rogue_1::{generate_rogue_1_zone, mask_rogue_1_zone, refresh_rogue_1_fog};
+pub(super) use rogue_1::generate_rogue_1_zone;
+pub(crate) use rogue_1::{mask_rogue_1_zone, refresh_rogue_1_fog};
 use config::FloorConfig;
 pub use config::{MapConfig, RunMapConfig};
 
@@ -122,7 +123,7 @@ pub(super) fn custom_floor_config(
     }
     let snapshot = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
         .ok_or_else(|| missing_layout(theme, floor, kind))?;
-    let config = RunMapConfig::from_snapshot(theme, &snapshot)?;
+    let config = RunMapConfig::from_snapshot(pkg, theme, &snapshot)?;
     if config.floor(floor).is_none() {
         return Err(missing_layout(theme, floor, kind));
     }
@@ -192,8 +193,8 @@ impl MapTopology {
     }
 }
 
-type DrawOpening = fn(&Record<'_>, u64, &FloorConfig) -> Grid;
-type DrawFloor = fn(&Record<'_>, i64, u64, &FloorConfig) -> RuleResult<Grid>;
+type DrawOpening = fn(&ColumnMaps, &Record<'_>, u64, &FloorConfig) -> Grid;
+type DrawFloor = fn(&ColumnMaps, &Record<'_>, i64, u64, &FloorConfig) -> RuleResult<Grid>;
 type NextMainFloor = fn(&Value, i64, bool) -> Option<i64>;
 
 struct ColumnLayout { open: DrawOpening, rest: DrawFloor, truth: bool }
@@ -278,7 +279,8 @@ pub(crate) fn generate_zone(
     with_main_floor(pkg, theme, zone, seed, config, |detail, seed, rules, driver| {
         let layout = driver.layout.as_ref()
             .ok_or_else(|| RuleError::bad_request(format!("当前主题 {theme} 需要带对局状态的地图驱动")))?;
-        let grid = if zone == 1 { (layout.open)(detail, seed, rules) } else { (layout.rest)(detail, zone, seed, rules)? };
+        let cols = &super::catalog::loaded(pkg)?.columns;
+        let grid = if zone == 1 { (layout.open)(cols, detail, seed, rules) } else { (layout.rest)(cols, detail, zone, seed, rules)? };
         let truth = layout.truth.then(|| grid.truth());
         Ok((grid.into_zone(), truth))
     })
@@ -522,9 +524,9 @@ impl Grid {
         self.columns[x][y].add_edge(tx, ty, key);
     }
 
-    fn build_edges(&mut self, full: bool, vertical: Vertical, rules: &FloorConfig) {
+    fn build_edges(&mut self, cols: &ColumnMaps, full: bool, vertical: Vertical, rules: &FloorConfig) {
         let full = full && rules.forward_edge_percent.is_none();
-        let forward = percent(rules.forward_edge_percent.unwrap_or(listed::rules().edge_percent.default_forward));
+        let forward = percent(rules.forward_edge_percent.unwrap_or(cols.edge_percent.default_forward));
         let zone = self.zone;
         for x in 0..self.columns.len().saturating_sub(1) {
             let nxt = self.columns[x + 1].len();
@@ -623,8 +625,8 @@ fn pick_uniform(rng: &mut Rng, types: &[i64], rules: &FloorConfig) -> i64 {
     }
 }
 
-fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
-    listed::try_rules().map_or(&[], |columns| columns.weights(theme, zone))
+fn column_weights<'a>(cols: &'a ColumnMaps, theme: &str, zone: i64) -> &'a [(i64, i64)] {
+    cols.weights(theme, zone)
 }
 
 fn hidden_kind_of(ty: i64) -> i64 {
@@ -691,18 +693,19 @@ fn assign_battle_stage(
 
 /// PRTS 国服四主题「诡意行商」（2026-12 核对）均从第四层切换关卡。
 /// 内容包 Stages 提供关卡和名称，没有商店到关卡的对应表。
-pub(super) fn shop_stages(theme: &str) -> Option<[&'static str; 2]> {
-    let rows = listed::try_rules()?.shop_battles.stages.get(theme)?;
+pub(super) fn shop_stages<'a>(cols: &'a ColumnMaps, theme: &str) -> Option<[&'a str; 2]> {
+    let rows = cols.shop_battles.stages.get(theme)?;
     Some([&rows[0], &rows[1]])
 }
 
-pub(super) fn shop_stage(detail: &Record<'_>, theme: &str, floor: i64) -> Option<String> {
-    let stage = shop_stages(theme)?[usize::from(floor >= listed::try_rules()?.shop_battles.late_from_floor)];
+pub(super) fn shop_stage(cols: &ColumnMaps, detail: &Record<'_>, theme: &str, floor: i64) -> Option<String> {
+    let stage = shop_stages(cols, theme)?[usize::from(floor >= cols.shop_battles.late_from_floor)];
     detail.list("Stages")?.find_by_str("Key", stage)?;
     Some(stage.to_owned())
 }
 
 fn assign_shop_stage(
+    cols: &ColumnMaps,
     grid: &mut Grid,
     detail: &Record<'_>,
     theme: &str,
@@ -710,12 +713,13 @@ fn assign_shop_stage(
     x: usize,
     y: usize,
 ) {
-    if let Some(stage) = shop_stage(detail, theme, zone) {
+    if let Some(stage) = shop_stage(cols, detail, theme, zone) {
         grid.set_stage(x, y, stage);
     }
 }
 
 fn fill_mid_columns(
+    cols: &ColumnMaps,
     grid: &mut Grid,
     detail: &Record<'_>,
     theme: &str,
@@ -731,21 +735,21 @@ fn fill_mid_columns(
             let ty = pick_weighted(&mut rng, weights, rules);
             grid.set_type(x, y, ty);
             if ty == BATTLE_SHOP {
-                assign_shop_stage(grid, detail, theme, zone, x, y);
+                assign_shop_stage(cols, grid, detail, theme, zone, x, y);
             }
             assign_battle_stage(grid, detail, theme, zone, seed, x, y, ty);
         }
     }
 }
 
-fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail: &[i64]) {
+fn fill_tail(cols: &ColumnMaps, grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail: &[i64]) {
     let last = grid.columns.len() - 1;
     let n = theme_number(theme);
     let boss = first_stage(detail, &format!("ro{n}_b_{zone}"));
     for (y, &ty) in tail.iter().enumerate() {
         grid.set_type(last, y, ty);
         if ty == BATTLE_SHOP {
-            assign_shop_stage(grid, detail, theme, zone, last, y);
+            assign_shop_stage(cols, grid, detail, theme, zone, last, y);
         }
         grid.set_zone_end(last, y);
         if ty == BATTLE_BOSS {
@@ -757,6 +761,7 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
 }
 
 struct ColumnDraw<'a> {
+    cols: &'a ColumnMaps,
     theme: &'static str,
     detail: &'a Record<'a>,
     zone: i64,
@@ -768,7 +773,7 @@ impl ColumnDraw<'_> {
     /// Shared draw → overrides → tail → edges pipeline. Hooks run after the
     /// original draws, so changing later cells does not change RNG consumption.
     fn build(self, heights: Vec<usize>, tail: &[i64], vertical: Vertical, adjust: impl FnOnce(&mut Grid)) -> Grid {
-        let weights = column_weights(self.theme, self.zone);
+        let weights = column_weights(self.cols, self.theme, self.zone);
         self.build_with_weights(heights, tail, vertical, weights, adjust)
     }
 
@@ -778,10 +783,10 @@ impl ColumnDraw<'_> {
     ) -> Grid {
         heights.push(tail.len());
         let mut grid = Grid::new(self.seed,self.zone,heights);
-        fill_mid_columns(&mut grid,self.detail,self.theme,self.zone,self.seed,self.rules,weights);
+        fill_mid_columns(self.cols, &mut grid,self.detail,self.theme,self.zone,self.seed,self.rules,weights);
         adjust(&mut grid);
-        fill_tail(&mut grid,self.detail,self.theme,self.zone,tail);
-        grid.build_edges(false,vertical,self.rules);
+        fill_tail(self.cols, &mut grid,self.detail,self.theme,self.zone,tail);
+        grid.build_edges(self.cols, false,vertical,self.rules);
         grid
     }
 }

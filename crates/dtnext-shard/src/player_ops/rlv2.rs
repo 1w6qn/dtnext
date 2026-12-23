@@ -145,23 +145,6 @@ player_commands! {
                 log(id, changed, "rlv2 closeRecruitTicket")
                 => rlv2_close_recruit_ticket_body
             });
-        GetTicketAssistList {
-            ticket_index: String,
-            profession: String,
-            assist_list: Vec<serde_json::Value>,
-        } =>
-            commit_user_request_checked(OP_RLV2_GET_TICKET_ASSIST_LIST, |player, package| {
-                let package = package
-                    .ok_or_else(|| ShardError::unavailable("内容包未加载，无法处理集成战略请求"))?;
-                rogue::get_ticket_assist_list(
-                    &mut player.player,
-                    package,
-                    &ticket_index,
-                    &profession,
-                    &assist_list,
-                )?;
-                Ok(player.delta_reply(response::rlv2_get_ticket_assist_list_body))
-            });
         RecruitAssistChar {
             ticket_index: String,
             profession: String,
@@ -346,6 +329,30 @@ player_commands! {
                     part.as_bytes(), pushes.as_deref(),
                 ))))
             });
+    }
+}
+
+player_operation! {
+    TicketAssistPage { profession: String }
+    [Skip -> u64] |worker, uid, _now| {
+        let player = worker.player_mut(uid).map_err(crate::anyhow_to_shard)?;
+        Ok(dtnext_rules::social::ticket_assist_page(&mut player.player, &profession)?)
+    }
+}
+
+player_operation! {
+    GetTicketAssistList {
+        ticket_index: String, profession: String, page: u64, assist_list: Vec<serde_json::Value>,
+    }
+    [Ordinary -> Option<ShardReply>] |worker, uid, now| {
+        worker.enable_rlv2_hope_pricing(uid, now)?;
+        worker.commit_user_request_checked(uid, now, OP_RLV2_GET_TICKET_ASSIST_LIST, |player, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载，无法处理集成战略请求"))?;
+            let accepted = dtnext_rules::social::finish_ticket_assist_page(&mut player.player, &profession, page,
+                |state| rogue::get_ticket_assist_list(state, package, &ticket_index, &profession, &assist_list))?;
+            if !accepted { return Ok(None); }
+            Ok(Some(player.delta_reply(response::rlv2_get_ticket_assist_list_body)))
+        })
     }
 }
 

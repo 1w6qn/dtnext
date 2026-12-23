@@ -15,11 +15,11 @@ pub(in crate::rlv2) struct Observations {
     eligible_prior: usize,
 }
 
-fn data(pkg: &Package) -> RuleResult<&'static Observations> {
+fn data(pkg: &Package) -> RuleResult<&Observations> {
     if !pkg.allows_custom_rlv2_rules() {
         return Err(RuleError::bad_request("萨卡兹原包没有这个随机奖励池的成员权重；未结算本次操作"));
     }
-    observations()
+    Ok(&crate::rlv2::catalog::loaded(pkg)?.observations)
 }
 
 pub(in crate::rlv2) fn decode_observations(row: &serde_json::Value) -> RuleResult<Observations> {
@@ -37,11 +37,8 @@ pub(in crate::rlv2) fn decode_observations(row: &serde_json::Value) -> RuleResul
     Ok(data)
 }
 
-fn observations() -> RuleResult<&'static Observations> {
-    Ok(&crate::rlv2::catalog::loaded()?.observations)
-}
 
-pub(in crate::rlv2) fn shop_fragment(pkg: &Package, rng: &mut SeededRng) -> Option<(&'static str, i64)> {
+pub(in crate::rlv2) fn shop_fragment<'a>(pkg: &'a Package, rng: &mut SeededRng) -> Option<(&'a str, i64)> {
     let rows = rogue_4_mechanics::table(pkg)?.list("FragmentData")?;
     pick(data(pkg).ok()?.shop_fragments.iter().filter_map(|(id, price, weight)| {
         rogue_4_mechanics::dict_entry(rows, id).map(|_| ((id.as_str(), *price), *weight))
@@ -96,7 +93,7 @@ pub(in crate::rlv2) fn battle_relic_index(pkg: &Package, current: &Value, candid
     relic_index(candidates, rng, Some(&model.battle_relics), model.eligible_prior)
 }
 
-fn alchemy_observations(pkg: &Package, pool: &str, ssr: bool) -> RuleResult<&'static BTreeMap<String, usize>> {
+fn alchemy_observations<'a>(pkg: &'a Package, pool: &str, ssr: bool) -> RuleResult<&'a BTreeMap<String, usize>> {
     let model = data(pkg)?;
     let key = if ssr { "ssr" } else {
         match pool {

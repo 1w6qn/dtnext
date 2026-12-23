@@ -536,7 +536,7 @@ pub(in crate::rlv2) mod assist {
         ticket_index: &str,
         profession: &str,
         profiles: &[Value],
-    ) -> RuleResult {
+    ) -> RuleResult<bool> {
         let theme = common::require_theme(state)?;
         let Some(ticket_id) = state
             .get(&[
@@ -549,26 +549,26 @@ pub(in crate::rlv2) mod assist {
             ])
             .and_then(|value| value.as_str().map(str::to_string))
         else {
-            return Ok(());
+            return Ok(false);
         };
         let detail = common::theme_detail(pkg, &theme)?;
-        let info = some_or!(recruit_ticket_info(&detail, &ticket_id), return Ok(()));
+        let info = some_or!(recruit_ticket_info(&detail, &ticket_id), return Ok(false));
         if !ticket_professions(pkg, &info).contains(&profession) {
-            return Ok(());
+            return Ok(false);
         }
-        let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
+        let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
         let Some(mut ticket) = current
             .get("inventory")
             .and_then(|value| value.get("recruit"))
             .and_then(|value| value.get(ticket_index))
             .cloned()
         else {
-            return Ok(());
+            return Ok(false);
         };
         if ticket.field_i64("state") != Some(1)
             || !ticket_allows_assist(&current, &ticket)
         {
-            return Ok(());
+            return Ok(false);
         }
 
         let max_levels = pkg
@@ -693,6 +693,7 @@ pub(in crate::rlv2) mod assist {
             }
         }
 
+        let offered = !normal.is_empty() || !stars.is_empty();
         for (key, entries) in [("assistList", normal), ("starFriendAssistList", stars)] {
             if !ticket[key].is_object() {
                 ticket[key] = json!({});
@@ -708,7 +709,7 @@ pub(in crate::rlv2) mod assist {
             &limited_direct_options,
             Some(&format!("assist:{profession}:")),
         )?;
-        Ok(())
+        Ok(offered)
     }
 
     fn build_assist_recruit_candidate(

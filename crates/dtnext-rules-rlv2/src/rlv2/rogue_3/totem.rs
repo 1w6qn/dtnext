@@ -311,7 +311,7 @@ pub fn use_totem(
         let previous_type = real_type(node, truth);
         let stage = match transformation {
             Some(ELITE) => elite_stage(&detail, stage_floor(&zone_id, zone), seed(now, THEME, id)),
-            Some(EV_BATTLE_SHOP) => map::shop_stage(&detail, THEME, stage_floor(&zone_id, zone)),
+            Some(EV_BATTLE_SHOP) => map::shop_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, THEME, stage_floor(&zone_id, zone)),
             _ => None,
         };
         if let Some(ty) = transformation.filter(|&ty| {

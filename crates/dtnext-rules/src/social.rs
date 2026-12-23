@@ -3,7 +3,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_data::Kind;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Default)]
 pub struct FriendRules {
@@ -66,6 +66,139 @@ pub fn quest_assist_epoch(package: &Package, now: i64) -> Option<i64> {
     // Ordinals advance by one at either boundary, including the last
     // window of the prior civil day. No player state or RNG is rerolled.
     Some(day.saturating_mul(count).saturating_add(i64::try_from(slot).ok()? - 1))
+}
+
+pub const ASSIST_PROFESSIONS: [&str; 8] = [
+    "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL",
+];
+
+#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuestRefresh {
+    rotation: u64,
+    last_refresh: Option<i64>,
+    consecutive: u32,
+    allow_ask: i64,
+    last_battle: Option<String>,
+    quest_seen: bool,
+}
+
+#[derive(Eq, PartialEq)]
+pub struct QuestAssistPlan {
+    before: QuestRefresh,
+    after: QuestRefresh,
+    ask: bool,
+    squad: Option<String>,
+    pub rotation: usize,
+    excluded: BTreeSet<String>,
+}
+
+pub fn quest_assist_plan(
+    state: &mut PlayerState, pkg: Option<&Package>, now: i64, ask: bool, squad: Option<&str>,
+) -> RuleResult<QuestAssistPlan> {
+    use crate::ext::ext_read;
+    let excluded = crate::quest::squad_operator_ids(state, squad)?.into_iter().collect();
+    let before: QuestRefresh = ext_read(state, &["socialAssist", "quest"])?.unwrap_or_default();
+    let battle: Option<String> = ext_read(state, &["socialAssistLastBattle"])?;
+    let mut after = before.clone();
+    if after.quest_seen && after.last_battle != battle {
+        after.rotation = after.rotation.wrapping_add(1);
+    }
+    after.last_battle = battle;
+    after.quest_seen = true;
+    if ask && now >= after.allow_ask {
+        if after.last_refresh.is_none_or(|ts| now.saturating_sub(ts) >= 600) {
+            after.consecutive = 0;
+        }
+        // Preserve the local manual refresh policy; CharAssistRefreshTime describes scheduled rotation only.
+        let cooldown = (3_i64 << after.consecutive.min(5)).min(60);
+        after.allow_ask = now.saturating_add(cooldown);
+        after.consecutive = after.consecutive.saturating_add(1);
+        after.last_refresh = Some(now);
+        after.rotation = after.rotation.wrapping_add(1);
+    }
+    let epoch = pkg.and_then(|p| quest_assist_epoch(p, now));
+    let rotation = (after.rotation as usize).wrapping_add(epoch.unwrap_or_default() as usize);
+    Ok(QuestAssistPlan { before, after, ask, squad: squad.map(str::to_owned), rotation, excluded })
+}
+
+pub fn assist_slots(profile: &Value) -> impl Iterator<Item = (usize, &str, &str)> {
+    profile["assistCharList"].as_array().into_iter().flatten().enumerate()
+        .filter_map(|(idx, slot)| {
+            let base = slot["charId"].as_str()?;
+            let form = slot["currentTmpl"].as_str().filter(|id| !id.is_empty()).unwrap_or(base);
+            Some((idx, base, form))
+        })
+}
+
+impl QuestAssistPlan {
+    pub fn local_offers(&self, catalog: &LocalQuestAssistCatalog, profession: &str) -> Vec<Value> {
+        let Some(offers) = catalog.professions.get(profession) else { return Vec::new() };
+        let available: Vec<_> = offers.iter().filter(|offer|
+            assist_slots(offer).next().is_some_and(|(_, base, _)| !self.excluded.contains(base))
+        ).collect();
+        if available.is_empty() { return Vec::new() }
+        available.iter().copied().cycle().skip(self.rotation % available.len())
+            .take(available.len().min(catalog.display_limit)).cloned().collect()
+    }
+
+    pub fn finish(
+        self, state: &mut PlayerState, pkg: Option<&Package>, now: i64,
+        profession: &str, profiles: Vec<Value>, local: Vec<Value>,
+    ) -> RuleResult<Option<(i64, Vec<Value>, Vec<Value>)>> {
+        use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+        if self != quest_assist_plan(state, pkg, now, self.ask, self.squad.as_deref())? {
+            return Ok(None);
+        }
+        let mut normal = Vec::new();
+        let mut stars = Vec::new();
+        if !profiles.is_empty() {
+            let pkg = pkg.or_internal("助战内容包未加载")?;
+            let limit = pkg.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+                .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
+                .and_then(|v| usize::try_from(v).ok()).or_internal("缺少有效助战展示上限")?;
+            let mut used = BTreeSet::new();
+            let mut profession_cache = BTreeMap::new();
+            for mut profile in profiles {
+                let list = if profile["isStarFriend"].as_bool() == Some(true) { &mut stars } else { &mut normal };
+                if list.len() >= limit { continue; }
+                let chosen = assist_slots(&profile).find(|(_, base, form)| {
+                    if self.excluded.contains(*base) || used.contains(*base) { return false; }
+                    *profession_cache.entry((*form).to_owned()).or_insert_with(||
+                        crate::char_profession(pkg, form).as_deref() == Some(profession))
+                }).map(|(index, base, _)| (index, base.to_owned()));
+                if let Some((slot, base)) = chosen {
+                    used.insert(base);
+                    profile["assistSlotIndex"] = json!(slot);
+                    list.push(profile);
+                }
+            }
+        }
+        if normal.is_empty() && stars.is_empty() { normal = local; }
+        // An empty view is not a successful refresh; don't start a cooldown or skip a page.
+        let shown = !normal.is_empty() || !stars.is_empty();
+        if shown && self.after != self.before {
+            crate::ext::ext_write(state, &["socialAssist", "quest"], &self.after)?;
+        }
+        let allow = if shown { self.after.allow_ask } else { self.before.allow_ask };
+        Ok(Some((allow.max(now), normal, stars)))
+    }
+}
+
+pub fn ticket_assist_page(state: &mut PlayerState, profession: &str) -> RuleResult<u64> {
+    Ok(crate::ext::ext_read(state, &["socialAssist", "ticketPages", profession])?.unwrap_or(0))
+}
+
+/// Both the offered recruit options and the cursor belong to the same staged player transaction.
+pub fn finish_ticket_assist_page(
+    state: &mut PlayerState, profession: &str, page: u64,
+    populate: impl FnOnce(&mut PlayerState) -> RuleResult<bool>,
+) -> RuleResult<bool> {
+    if ticket_assist_page(state, profession)? != page { return Ok(false); }
+    if populate(state)? {
+        crate::ext::ext_write(state, &["socialAssist", "ticketPages", profession], &page.wrapping_add(1))?;
+    }
+    Ok(true)
 }
 
 /// An explicitly non-player loan roster for the local service's empty directory.

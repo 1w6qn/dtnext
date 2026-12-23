@@ -508,7 +508,7 @@ pub(in crate::rlv2) fn battle_boxes(
         return super::super::rogue_4_challenge::battle_boxes(current, pkg, stage, battle_seed);
     }
     let boost = if super::super::rogue_4_era::prosperity(current) { 2.0 } else { 1.0 };
-    super::super::battle::roll_chests(detail, stage, &mut SeededRng::new(battle_seed), boost, false)
+    super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut SeededRng::new(battle_seed), boost, false)
 }
 
 fn chest_gold(pkg: &Package, current: &Value, outcome: &super::super::battle::BattleOutcome) -> i64 {

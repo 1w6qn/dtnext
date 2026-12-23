@@ -155,7 +155,7 @@ fn random_curse(pkg: &Package, detail: &Record<'_>, kind: &str, rng: &mut Seeded
 
 fn positive_relic(pkg:&Package, detail:&Record<'_>, rng:&mut SeededRng) -> RuleResult<String> {
     RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),"当前原包未定义古堡正面收藏品的抽取范围或权重")?;
-    let policy = &crate::rlv2::catalog::table("rogue_1.opening")["positiveRarities"];
+    let policy = &crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["positiveRarities"];
     let ids = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id,row)| {
         let rarity = row.i64_or_zero("Rarity");
         (pkg.enum_name("enum__Torappu_RoguelikeGameItemType",row.i64_or_zero("Type")) == Some("RELIC")
@@ -175,7 +175,7 @@ fn mode_relics(pkg:&Package, detail:&Record<'_>, game:&Value, rng:&mut SeededRng
     if mode=="MONTH_TEAM" {
         RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
             "月度小队原包没有该队的初始收藏品绑定")?;
-        let monthly=&crate::rlv2::catalog::table("rogue_1.opening")["monthly"];
+        let monthly=&crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["monthly"];
         let relic=monthly.get(id).and_then(Value::as_str).or_bad_request("没有该月度小队的开局藏品配置")?;
         if detail.dict_record("Relics",relic).is_none() {return Err(RuleError::bad_request("月度小队的开局藏品不在当前包中"));}
         items.push(relic.to_owned());
@@ -212,7 +212,7 @@ fn predefined_team(pkg: &Package, detail: &Record<'_>, game: &Value) -> RuleResu
         let Some(count) = requested else { return Ok(Vec::new()); };
         RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
             "原包只指定初始精英干员人数，没有该调查的名单")?;
-        let team=crate::rlv2::catalog::table("rogue_1.opening")["predefinedTeams"].get(id)
+        let team=crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["predefinedTeams"].get(id)
             .and_then(Value::as_array).or_bad_request("古堡调查缺少初始精英干员名单")?;
         let unique=team.iter().filter_map(Value::as_str).collect::<std::collections::BTreeSet<_>>();
         RuleError::reject_if(count<=0 || count as usize!=team.len() || team.len()!=unique.len(),

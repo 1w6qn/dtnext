@@ -609,7 +609,7 @@ pub(super) fn build_scene_content(
         .to_string();
     let family_prefix = format!("choice_{stem}_");
     let all_choices = detail_choices(detail);
-    let exact = encounter::scene_choices(detail, &scene_id, &all_choices)?;
+    let exact = encounter::scene_choices(crate::rlv2::catalog::loaded(pkg)?.menus(), detail, &scene_id, &all_choices)?;
     let selected: Vec<&ChoiceRow> = if let Some((options, count, _)) = rest {
         let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));
         let mut selected: Vec<_> = pool_pick_indices(
@@ -645,7 +645,7 @@ pub(super) fn build_scene_content(
     } else if exact.is_none() {
         RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
             "原包和项目配置都没有这幕的选项归属，不会从名称猜测菜单")?;
-        let cap=crate::rlv2::catalog::table("sceneSelection")["customFamilyChoiceCap"].as_u64()
+        let cap=crate::rlv2::catalog::loaded(pkg)?.table("sceneSelection")["customFamilyChoiceCap"].as_u64()
             .and_then(|n|usize::try_from(n).ok()).filter(|n|*n>0).or_internal("缺少有效的自定义场景选项上限")?;
         let family: Vec<_> = all_choices
             .iter()
@@ -831,12 +831,15 @@ pub(in crate::rlv2) mod menu {
     use crate::rlv2::runtime::profile::choice::{ChoiceRules, SceneStyle};
 
     type NativeMenu = fn(&Record<'_>, &str) -> Option<Vec<String>>;
-    const NATIVE_MENUS: [NativeMenu; 10] = [
+    const NATIVE_MENUS: [NativeMenu; 5] = [
         blackstream_reward_claim,
         garden_market_menu,
         authored_one_step_menus,
         crate::rlv2::runtime::profile::choice::routes::castle_music_menu,
         crate::rlv2::runtime::profile::choice::grid::authored_task_menu,
+    ];
+    type LocalMenu = fn(crate::rlv2::catalog::SceneMenus<'_>, &Record<'_>, &str) -> Option<Vec<String>>;
+    const LOCAL_MENUS: [LocalMenu; 5] = [
         engine::rogue_4_story::scene_options,
         engine::rogue_2_story::scene_options,
         engine::rogue_2_events::scene_options,
@@ -913,10 +916,11 @@ pub(in crate::rlv2) mod menu {
             && detail.dict_record("Choices", choice).is_some()).then(|| vec![choice.into()])
     }
 
-    pub(in crate::rlv2) fn established_choices(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+    pub(in crate::rlv2) fn established_choices(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
         // These established menus recognize their native scene ID. The order is
         // intentional and holds even when reading a scene from an older snapshot.
         NATIVE_MENUS.into_iter().find_map(|menu| menu(detail, scene))
+            .or_else(|| LOCAL_MENUS.into_iter().find_map(|menu| menu(menus, detail, scene)))
     }
 
     impl ChoiceRules {
@@ -1086,6 +1090,7 @@ pub(in crate::rlv2) mod encounter {
 
 
     pub(in crate::rlv2) fn scene_choices(
+        menus: crate::rlv2::catalog::SceneMenus<'_>,
         detail: &Record<'_>,
         scene_id: &str,
         choices: &[ChoiceRow],
@@ -1101,8 +1106,8 @@ pub(in crate::rlv2) mod encounter {
                 .collect()
         });
         let menu = native
-            .or_else(|| selection::menu::established_choices(detail, scene_id))
-            .or_else(|| catalog::menu(scene_id));
+            .or_else(|| selection::menu::established_choices(menus, detail, scene_id))
+            .or_else(|| menus.get(scene_id));
         if let Some(ids) = &menu {
             RuleError::reject_if(
                 ids.iter()

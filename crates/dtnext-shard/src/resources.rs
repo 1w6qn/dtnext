@@ -35,32 +35,42 @@ fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
     Ok(releases)
 }
 
-#[derive(Clone, Copy)]
+type Drops = dtnext_rules::battle::drop_patterns::DropPatterns;
+type Rlv2 = dtnext_rules::rlv2::catalog::Catalog;
+
+#[derive(Clone)]
 pub struct RuleCatalogs {
-    drops: &'static dtnext_rules::battle::drop_patterns::DropPatterns,
-    pub rlv2: &'static dtnext_rules::rlv2::catalog::Catalog,
+    drops: Arc<Drops>,
+    pub rlv2: Arc<Rlv2>,
 }
 
 impl RuleCatalogs {
-    pub fn load_drops() -> anyhow::Result<&'static dtnext_rules::battle::drop_patterns::DropPatterns> {
-        let bytes = dtnext_data::resources::drop_catalog_bytes().context("读取 data/drop.json")?;
-        Ok(dtnext_rules::battle::drop_patterns::install(bytes)?)
+    pub fn from_bytes(drops: &[u8], rlv2: &[u8]) -> anyhow::Result<Self> {
+        Ok(Self { drops: Arc::new(Drops::from_json(drops)?), rlv2: Arc::new(Rlv2::parse(rlv2)?) })
     }
 
-    pub fn load_rlv2() -> anyhow::Result<&'static dtnext_rules::rlv2::catalog::Catalog> {
+    pub fn load_drops() -> anyhow::Result<Arc<Drops>> {
+        let bytes = dtnext_data::resources::drop_catalog_bytes().context("读取 data/drop.json")?;
+        Ok(Arc::new(Drops::from_json(&bytes)?))
+    }
+
+    pub fn load_rlv2() -> anyhow::Result<Arc<Rlv2>> {
         let bytes = dtnext_data::resources::rlv2_catalog_bytes().context("读取 data/rlv2.json")?;
-        Ok(dtnext_rules::rlv2::catalog::install(bytes)?)
+        Ok(Arc::new(Rlv2::parse(&bytes)?))
     }
 
     pub fn load() -> anyhow::Result<Self> {
         Ok(Self { drops: Self::load_drops()?, rlv2: Self::load_rlv2()? })
+    }
+
+    pub fn bind(&self, package: &Package) -> anyhow::Result<()> {
+        package.bind_rule_inputs(vec![self.drops.clone(), self.rlv2.clone()])
     }
 }
 
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
-    pub(super) stage_drop_patterns: Option<&'static dtnext_rules::battle::drop_patterns::DropPatterns>,
     pub(super) switch_releases: SwitchReleases,
     pub(super) checkin_totals: CheckinTotals,
     pub(super) act54side: Option<dtnext_rules::act54side::Config>,
@@ -73,7 +83,6 @@ pub(super) struct ShardResources {
     pub(super) autochess_rooms_unavailable: bool,
     pub(super) sandbox_v2: Option<dtnext_rules::sandbox_v2::Content>,
     pub(super) sandbox_v3: Option<dtnext_rules::sandbox_v3::Content>,
-    pub(super) rlv2_custom: Option<&'static dtnext_rules::rlv2::catalog::CustomInputs>,
     /// 缺失时禁用干员凭证池，其余凭证照常。
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     /// 只核对配置与内容包是否来自同一发布，不代表客户端货架版本。
@@ -136,14 +145,13 @@ impl ShardResources {
             && options.autochess_season_path.is_none() && options.autochess_regulation_path.is_none()
             && options.custom_rune_catalog_path.is_none() && options.rune_archive_day.is_none()),
             "original-package mode cannot load external gameplay inputs");
-        let catalogs = match (&options.package, options.rule_catalogs) {
-            (None, _) => None,
-            (Some(_), Some(catalogs)) => Some(catalogs),
-            (Some(_), None) => Some(RuleCatalogs::load()?),
-        };
-        let stage_drop_patterns = catalogs.map(|rules| rules.drops);
-        let rlv2_custom = catalogs.filter(|_| options.package.as_deref().is_some_and(Package::allows_custom_rlv2_rules))
-            .map(|rules| rules.rlv2.custom_inputs());
+        if let Some(package) = options.package.as_deref() {
+            if let Some(catalogs) = &options.rule_catalogs {
+                catalogs.bind(package)?;
+            } else if package.rule_input::<Drops>().is_none() || package.rule_input::<Rlv2>().is_none() {
+                RuleCatalogs::load()?.bind(package)?;
+            }
+        }
         let config_store = options.config.as_deref();
         let content = &options.content_configs;
         let load_blobs = |prefix: &str| -> ConfigBlobs {
@@ -393,7 +401,6 @@ impl ShardResources {
             team_quest_journal,
             switch_releases,
             package,
-            stage_drop_patterns,
             arkhub_exchanges,
             autochess,
             autochess_season,
@@ -401,7 +408,6 @@ impl ShardResources {
             autochess_rooms_unavailable,
             sandbox_v2,
             sandbox_v3,
-            rlv2_custom,
             voucher,
             shop_release_match,
             shop,

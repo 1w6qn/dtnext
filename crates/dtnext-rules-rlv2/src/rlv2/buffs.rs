@@ -616,7 +616,7 @@ impl<'a> View<'a> {
     }
 
     fn profile(&self, phase: &str, effect: &str, into: &mut BuffSet) -> Option<Stack> {
-        let entries = super::catalog::active().buffs.get(&(
+        let entries = self.package?.rule_input::<super::catalog::Catalog>()?.buffs.get(&(
             self.theme.to_owned(),
             phase.to_owned(),
             effect.to_owned(),
@@ -647,7 +647,7 @@ impl<'a> View<'a> {
             super::content::dispatch_held(pkg, current, self.theme, phase, include_used, false);
         super::difficulty_effects::current(pkg, current).project_phase(phase, &mut into);
         self.append_growth(phase, true, &mut into);
-        for (theme, p, key) in super::catalog::active().buffs.keys() {
+        for (theme, p, key) in pkg.rule_input::<super::catalog::Catalog>().into_iter().flat_map(|catalog| catalog.buffs.keys()) {
             if theme == self.theme && p == phase {
                 self.profile(phase, key, &mut into);
             }

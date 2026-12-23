@@ -10,7 +10,7 @@ pub(in crate::rlv2) mod surprise {
 
     pub(in crate::rlv2) fn roll(pkg: &Package, now: i64, zone: i64, origin: &str, instance: &str) -> bool {
         if !pkg.allows_custom_rlv2_rules() { return false; }
-        let Some(one_in) = crate::rlv2::catalog::table("rogue_6.surprise")["oneIn"].as_u64()
+        let Some(one_in) = pkg.rule_input::<crate::rlv2::catalog::Catalog>().and_then(|catalog| catalog.table("rogue_6.surprise")["oneIn"].as_u64())
             .and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0) else { return false; };
         (1000..=1003).contains(&zone)
             && rng_below(
@@ -33,7 +33,7 @@ pub(in crate::rlv2) mod surprise {
         let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
         let seq = next_event_index(state)?;
         let mut player = current["player"].take();
-        let mut event = crate::rlv2::choice::chain_scene_event(
+        let mut event = crate::rlv2::choice::chain_scene_event(crate::rlv2::catalog::loaded(pkg)?.menus(),
             &detail,
             &current,
             &player,
@@ -67,8 +67,8 @@ pub(in crate::rlv2) mod surprise {
         Ok(pushes)
     }
 
-    pub(in crate::rlv2) fn next_scene(pkg: &Package, choice: &str, now: i64, event: &str) -> RuleResult<Option<&'static str>> {
-        let Some(branches) = crate::rlv2::catalog::table("rogue_6.surprise")["branches"].get(choice) else { return Ok(None); };
+    pub(in crate::rlv2) fn next_scene<'a>(pkg: &'a Package, choice: &str, now: i64, event: &str) -> RuleResult<Option<&'a str>> {
+        let Some(branches) = crate::rlv2::catalog::loaded(pkg)?.table("rogue_6.surprise")["branches"].get(choice) else { return Ok(None); };
         if !pkg.allows_custom_rlv2_rules() {
             return Err(RuleError::bad_request("同版原包未提供该小八界选项的分支概率；保留当前事件"));
         }

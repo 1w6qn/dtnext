@@ -585,8 +585,8 @@ pub(in crate::rlv2) fn battle_rewards(
     rewards
 }
 
-fn refresh_fees() -> &'static [Value] {
-    crate::rlv2::catalog::table("rogue_5.shopRefresh")["fees"].as_array().map(Vec::as_slice).unwrap_or_default()
+fn refresh_fees(pkg: &Package) -> RuleResult<&[Value]> {
+    crate::rlv2::catalog::loaded(pkg)?.table("rogue_5.shopRefresh")["fees"].as_array().map(Vec::as_slice).or_internal("缺少界园刷新价目")
 }
 pub(in crate::rlv2) const WHISTLE: &str = "rogue_5_relic_explore_13";
 pub(in crate::rlv2) const TOWER: &str = "rogue_5_relic_legacy_164";
@@ -621,7 +621,7 @@ pub(in crate::rlv2) fn refresh_quote(
 ) -> Option<i64> {
     let count = shop["refreshCnt"].as_i64()?;
     let free = shop["showRefresh"] == true && shop["refreshCost"] == 0 && sold_out(shop);
-    if count <= 0 || count > shop_refresh_limit(state, pkg, sky) + i64::from(free) {
+    if count <= 0 || count > shop_refresh_limit(state, pkg, sky).ok()? + i64::from(free) {
         return None;
     }
     if free { Some(0) } else { shop_refresh_cost(pkg, current, count, sky) }
@@ -632,13 +632,13 @@ pub(in crate::rlv2) fn next_shop_generation(state: &mut PlayerState) -> i64 {
     crate::ext::ext_get_i64(state, &["rlv2", "run", "shopRefresh"]).unwrap_or(0).saturating_add(1)
 }
 
-pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, pkg: &Package, sky: bool) -> i64 {
+pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, pkg: &Package, sky: bool) -> RuleResult<i64> {
     let effect = if sky { Growth::SkyRefresh } else { Growth::MerchantRefresh };
-    if native_growth::run(state, pkg, THEME, effect) > 0 { refresh_fees().len() as i64 } else { 0 }
+    Ok(if native_growth::run(state, pkg, THEME, effect) > 0 { refresh_fees(pkg)?.len() as i64 } else { 0 })
 }
 
 fn shop_refresh_cost(pkg: &Package, current: &Value, remaining: i64, sky: bool) -> Option<i64> {
-    let fees = refresh_fees();
+    let fees = refresh_fees(pkg).ok()?;
     let remaining = usize::try_from(remaining).ok().filter(|r| *r > 0)?;
     let base = fees.get(fees.len().checked_sub(remaining)?)?.as_i64().filter(|cost| *cost > 0)?;
     if !crate::rlv2::difficulty_effects::current(pkg,current).enabled("shop.ticketSurcharge") {
@@ -648,7 +648,7 @@ fn shop_refresh_cost(pkg: &Package, current: &Value, remaining: i64, sky: bool) 
         crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current)
             .amount("shop", "rogue_5.skyRefreshSurcharge").map(|n| n as i64)
     } else {
-        crate::rlv2::catalog::table("rogue_5.shopRefresh")["merchantSurcharge"].as_i64()
+        crate::rlv2::catalog::loaded(pkg).ok()?.table("rogue_5.shopRefresh")["merchantSurcharge"].as_i64()
     };
     base.checked_add(extra.filter(|cost| *cost > 0)?)
 }
@@ -769,7 +769,7 @@ pub(in crate::rlv2) fn sky_shop(
     let visited = ["rlv2", "run", "jiyuanShopVisited"];
     let first = crate::ext::ext_get_i64(state, &visited).is_none();
     crate::ext::ext_set_i64(state, &visited, 1)?;
-    let refreshes = shop_refresh_limit(state, pkg, true);
+    let refreshes = shop_refresh_limit(state, pkg, true)?;
     let shop = sky_shop_stock(
         state, pkg, current, detail, zone, node, now, first, refreshes,
     )?;
@@ -930,7 +930,7 @@ pub(in crate::rlv2) fn expedition_choice(
         let scene = row.nonempty_str("NextSceneId").or_internal("先行一步续幕未配置")?;
         let seq = next_event_index(state)?;
         player["pending"][0] =
-            super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq)?;
+            super::super::choice::chain_scene_event(crate::rlv2::catalog::loaded(pkg)?.menus(), &detail, &current, &player, scene, seq)?;
         set_event_seq(state, seq + 1)?;
         state.save_part("troop", current["troop"].take())?;
     }

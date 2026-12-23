@@ -1,5 +1,5 @@
 use super::{StageDropEntry, StandardBattleStage, seeded_stage_drop};
-pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns, install};
+pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns};
 pub(crate) use dtnext_rules_core::drop_catalog::{Window, fixed, mode_pool};
 use dtnext_rules_core::prelude::*;
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -307,7 +307,7 @@ pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &
     let Some(stage) = super::resolve_stage_at(pkg, stage_id, now) else {
         return false;
     };
-    let Ok(p) = dtnext_rules_core::drop_catalog::active() else { return false };
+    let Some(p) = pkg.rule_input::<DropPatterns>() else { return false };
     let Ok(w) = sample_window(p, pkg, &stage, now) else {
         return false;
     };
@@ -332,12 +332,12 @@ pub(crate) fn draw_mode<'a>(
     None
 }
 
-pub(crate) fn mode_bundle(
-    pkg: &Package,
+pub(crate) fn mode_bundle<'a>(
+    pkg: &'a Package,
     mode: &str,
     key: &str,
     seed: u64,
-) -> Option<&'static [(String, i64)]> {
+) -> Option<&'a [(String, i64)]> {
     let choices = dtnext_rules_core::drop_catalog::bundle_pool(pkg, mode, key)?;
     let mut draw =
         StdRng::seed_from_u64(seed).gen_range(0..choices.iter().map(|(n, _)| n).sum::<u64>());

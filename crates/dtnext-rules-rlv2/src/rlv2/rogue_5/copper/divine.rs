@@ -633,7 +633,7 @@ pub(in crate::rlv2) fn begin(
     if outcome.scene.is_empty() {
         outcome.scene = scene["id"].as_str().or_internal("投钱检定场景缺失")?.to_owned();
     }
-    super::agent::record_draw(state, choice)?;
+    super::agent::record_draw(pkg, state, choice)?;
     let result = CopperDraw {
         hit_reason: copper.iter().map(|id| (id.clone(), 0)).collect(),
         copper,

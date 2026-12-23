@@ -144,6 +144,7 @@ pub(in crate::rlv2) fn hidden_stage_floor(current: &Value, source_floor: i64) ->
 }
 
 fn choose_stage(
+    cols: &crate::rlv2::map::ColumnMaps,
     detail: &Record<'_>,
     kind: i64,
     floor: i64,
@@ -151,7 +152,7 @@ fn choose_stage(
     label: &str,
 ) -> Option<String> {
     let prefix = match kind {
-        SHOP => return map::shop_stage(detail, THEME, floor),
+        SHOP => return map::shop_stage(cols, detail, THEME, floor),
         NORMAL => format!("ro4_n_{floor}_"),
         ELITE => format!("ro4_e_{floor}_"),
         DUEL => "ro4_duel_".to_owned(),
@@ -163,7 +164,7 @@ fn choose_stage(
         .filter(|id| id.starts_with(&prefix) && *id != "ro4_duel_b")
         .collect::<Vec<_>>();
     if pool.is_empty() && kind == ELITE {
-        return choose_stage(detail, NORMAL, floor, seed, label);
+        return choose_stage(cols, detail, NORMAL, floor, seed, label);
     }
     pool.sort_unstable();
     if pool.is_empty() {
@@ -253,6 +254,7 @@ fn rewrite_columns(columns: &mut Vec<Vec<Value>>, challenge: i64, floor: i64) ->
 }
 
 pub(in crate::rlv2) fn configure_floor(
+    cols: &crate::rlv2::map::ColumnMaps,
     pkg: &Package,
     current: &Value,
     floor: i64,
@@ -268,7 +270,7 @@ pub(in crate::rlv2) fn configure_floor(
         for (index, node) in nodes {
             let kind = node["type"].i64_or_zero();
             if let Some(stage) =
-                choose_stage(&detail, kind, 6 - floor, seed, index).filter(|_| battle(kind))
+                choose_stage(cols, &detail, kind, 6 - floor, seed, index).filter(|_| battle(kind))
             {
                 node["stage"] = json!(stage);
             }
@@ -331,7 +333,7 @@ pub(in crate::rlv2) fn configure_floor(
                 node.remove("zone_end");
             }
             if node["stage"].is_null() {
-                if let Some(stage) = choose_stage(&detail, kind, floor, seed, &index) {
+                if let Some(stage) = choose_stage(cols, &detail, kind, floor, seed, &index) {
                     node["stage"] = json!(stage);
                 }
             }
@@ -423,7 +425,7 @@ pub(in crate::rlv2) fn battle_boxes(current: &Value, pkg: &Package, stage: &str,
     {
         return Ok(json!({}));
     }
-    super::super::battle::roll_chests(&detail, stage, &mut SeededRng::new(seed), 1.0, true)
+    super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, &detail, stage, &mut SeededRng::new(seed), 1.0, true)
 }
 
 pub(in crate::rlv2) fn upgrade_hope(current: &Value, upgrade: bool) -> i64 {

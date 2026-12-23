@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn opening(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
+pub(super) fn opening(cols: &ColumnMaps, detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|rogue4|first-floor");
     let heights = vec![2, 2 + rng.below(2), 2 + rng.below(2), 1];
     let mut grid = Grid::new(seed, 1, heights.clone());
@@ -23,9 +23,9 @@ pub(super) fn opening(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Gr
         }
     }
     grid.set_type(3, 0, BATTLE_SHOP);
-    assign_shop_stage(&mut grid, detail, "rogue_4", 1, 3, 0);
+    assign_shop_stage(cols, &mut grid, detail, "rogue_4", 1, 3, 0);
     grid.set_zone_end(3, 0);
-    grid.build_edges(false, Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_4_vertical)), rules);
+    grid.build_edges(cols, false, Vertical::ChanceFrom(1, percent(cols.edge_percent.rogue_4_vertical)), rules);
     grid
 }
 
@@ -47,11 +47,12 @@ pub(super) fn permits_random_node(d: &listed::ColumnMaps, zone: i64, ty: i64) ->
 }
 
 fn grid_rogue_4_zone_inner(
+    cols: &ColumnMaps,
     detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, travel: bool,
 ) -> Option<Grid> {
-    let d = listed::rules();
+    let d = cols;
     let columns = rogue_4_layout(d, zone);
-    let rows = |column: &R4Column| column.as_ref().map_or(listed::rules().rogue_4_draw_height, Vec::len);
+    let rows = |column: &R4Column| column.as_ref().map_or(cols.rogue_4_draw_height, Vec::len);
     let heights = columns.iter().map(rows).collect();
     let mut grid = Grid::new(seed, zone, heights);
     let mut normal = stage_pool(detail, &format!("ro4_n_{zone}_")).into_iter().cycle();
@@ -61,7 +62,7 @@ fn grid_rogue_4_zone_inner(
     let boss_pool = if zone <= 4 {
         bosses::middle(detail, "rogue_4", false)
     } else {
-        bosses::ending(detail, "rogue_4", &zone.to_string(), "").unwrap_or_default()
+        bosses::ending(cols, detail, "rogue_4", &zone.to_string(), "").unwrap_or_default()
     };
     let mut boss_rng = Rng::new(seed, "map|rogue4|mid-boss");
     let boss = pick_stage(&mut boss_rng, &boss_pool);
@@ -75,7 +76,7 @@ fn grid_rogue_4_zone_inner(
         Rng::new(seed, "map|rogue4|fourth-floor-battle-column").below(3) + 1
     });
     for (x, column) in columns.iter().enumerate() {
-        let pool: Vec<_> = listed::rules().rogue_4_draw_kinds.iter().copied()
+        let pool: Vec<_> = cols.rogue_4_draw_kinds.iter().copied()
             .filter(|&ty| rogue_4_allowed(d, zone, ty) && !(travel && ty == PORTAL))
             .filter(|&ty| battle_column.is_none_or(|battle| {
                 matches!(ty, BATTLE_NORMAL | BATTLE_ELITE) == (x == battle)
@@ -92,7 +93,7 @@ fn grid_rogue_4_zone_inner(
             };
             grid.set_type(x, y, ty);
             let stage = match ty {
-                BATTLE_SHOP => shop_stage(detail, "rogue_4", zone),
+                BATTLE_SHOP => shop_stage(cols, detail, "rogue_4", zone),
                 BATTLE_NORMAL => normal.next(),
                 BATTLE_ELITE => elite.next(),
                 DUEL => {
@@ -110,8 +111,8 @@ fn grid_rogue_4_zone_inner(
             }
         }
     }
-    let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, percent(listed::rules().edge_percent.rogue_4_vertical)) };
-    grid.build_edges(false, vertical, rules);
+    let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, percent(cols.edge_percent.rogue_4_vertical)) };
+    grid.build_edges(cols, false, vertical, rules);
     let limit = match zone {
         2 => 3,
         3..=5 => 4,
@@ -123,7 +124,8 @@ fn grid_rogue_4_zone_inner(
     }
     Some(grid)
 }
-pub(crate) fn generate_rogue_4_hidden_zone(
+pub(in crate::rlv2) fn generate_rogue_4_hidden_zone(
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     zone_id: &str,
     zone_index: i64,
@@ -133,11 +135,11 @@ pub(crate) fn generate_rogue_4_hidden_zone(
 ) -> Option<Value> {
     detail.dict_record("Zones", zone_id)?;
     if zone_id == "zone_portal_travel_1" {
-        let mut grid = grid_rogue_4_zone_inner(detail, 4, seed, &FloorConfig::default(), true)?;
+        let mut grid = grid_rogue_4_zone_inner(cols, detail, 4, seed, &FloorConfig::default(), true)?;
         grid.zone = zone_index;
         return Some(grid.into_zone_with_id(zone_id));
     }
-    let layout = listed::try_rules()?.rogue_4_hidden.get(layout_index)?;
+    let layout = cols.rogue_4_hidden.get(layout_index)?;
     let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
     let mut grid = Grid::new(seed, zone_index, heights);
     let mut normal = stage_pool(detail, &format!("ro4_n_{source_floor}_"));
@@ -169,7 +171,7 @@ pub(crate) fn generate_rogue_4_hidden_zone(
             }
             let pool = match ty {
                 &SHOP => {
-                    assign_shop_stage(&mut grid, detail, "rogue_4", source_floor, x, y);
+                    assign_shop_stage(cols, &mut grid, detail, "rogue_4", source_floor, x, y);
                     continue;
                 }
                 &BATTLE_NORMAL => &normal,
@@ -190,11 +192,11 @@ pub(crate) fn generate_rogue_4_hidden_zone(
             }
         }
     }
-    grid.build_edges(true, Vertical::None, &FloorConfig::default());
+    grid.build_edges(cols, true, Vertical::None, &FloorConfig::default());
     Some(grid.into_zone_with_id(zone_id))
 }
 
-pub(super) fn draw(detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
-    grid_rogue_4_zone_inner(detail, zone, seed, floor, false)
+pub(super) fn draw(cols: &ColumnMaps, detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {
+    grid_rogue_4_zone_inner(cols, detail, zone, seed, floor, false)
         .or_bad_request("当前原包无法匹配萨卡兹楼层首领")
 }

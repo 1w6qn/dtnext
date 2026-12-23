@@ -94,8 +94,10 @@ impl ShardWorker {
         activity_id: Option<&str>,
     ) -> ShardResult {
         let resources = self.resources.clone();
-        let map_config = resources.rlv2_custom.and_then(|c| c.maps.for_theme(theme));
-        let pool_config = resources.rlv2_custom.and_then(|c| c.pools.for_theme(theme));
+        let custom = resources.package.as_deref().filter(|p| p.allows_custom_rlv2_rules())
+            .and_then(|p| p.rule_input::<dtnext_rules::rlv2::catalog::Catalog>()).map(|c| c.custom_inputs());
+        let map_config = custom.and_then(|c| c.maps.for_theme(theme));
+        let pool_config = custom.and_then(|c| c.pools.for_theme(theme));
         let args = dtnext_rules::rlv2::CreateGameArgs {
             theme: theme.to_string(),
             mode: mode.to_string(),

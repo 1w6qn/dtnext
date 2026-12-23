@@ -74,7 +74,7 @@ pub(in crate::rlv2) mod rogue_1 {
         let detail = f.pkg.rogue_detail(f.theme).or_internal("古堡内容包缺失")?;
         let grade = current["game"]["equivalentGrade"].i64_or_zero();
         let predefined = current["game"]["predefined"].as_str();
-        let map = map::generate_rogue_1_zone(&detail, f.zone, f.seed, Some(f.config), grade, predefined, f.replacing)?;
+        let map = map::generate_rogue_1_zone(&crate::rlv2::catalog::loaded(f.pkg)?.columns, &detail, f.zone, f.seed, Some(f.config), grade, predefined, f.replacing)?;
         Ok(Some(GeneratedFloor { map, truth: None, fixed: false }))
     }
     fn finalize(f: &mut MapDraft<'_>, generated: &mut GeneratedFloor) -> RuleResult {
@@ -237,7 +237,7 @@ pub(in crate::rlv2) mod rogue_2 {
         } else {
             Vec::new()
         };
-        let map = map::generate_rogue_2_run_zone(&detail, f.zone, f.seed, Some(f.config), variations, &locked_kinds);
+        let map = map::generate_rogue_2_run_zone(&crate::rlv2::catalog::loaded(f.pkg)?.columns, &detail, f.zone, f.seed, Some(f.config), variations, &locked_kinds);
         Ok(Some(GeneratedFloor { map, truth: None, fixed: false }))
     }
 
@@ -368,7 +368,7 @@ pub(in crate::rlv2) mod rogue_3 {
         let current = f.state.get(&["rlv2", "current"]);
         let Some(id) = current.as_ref().and_then(rogue_3_modes::investigation) else { return Ok(None); };
         let detail = f.pkg.rogue_detail(f.theme).or_internal("萨米主题配置缺失")?;
-        let (map, truth) = map::generate_investigation(&detail, id, f.zone, f.seed, Some(f.config), f.pool)?;
+        let (map, truth) = map::generate_investigation(crate::rlv2::catalog::loaded(f.pkg)?, &detail, id, f.zone, f.seed, Some(f.config), f.pool)?;
         Ok(Some(GeneratedFloor { map, truth, fixed: true }))
     }
     fn debit_key(pkg: &Package, current: &mut Value, id: &str, count: i64) -> RuleResult<Option<Option<RouteKeySpend>>> {
@@ -444,16 +444,17 @@ pub(in crate::rlv2) mod rogue_4 {
         ..ExplorationRules::BASE
     };
     fn configure_floor(
+        cols: &crate::rlv2::map::ColumnMaps,
         state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64, map: &mut Value, seed: u64,
     ) {
         rogue_4_story::configure_floor(state, pkg, current, zone, map);
         let map_zone = &mut map["zones"][zone.to_string()];
-        rogue_4_challenge::configure_floor(pkg, current, zone, map_zone, seed);
+        rogue_4_challenge::configure_floor(cols, pkg, current, zone, map_zone, seed);
         rogue_4_refresh::project(state, pkg, current, map_zone);
     }
     fn prepare_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
         if !f.retained {
-            configure_floor(f.state, f.pkg, f.current, 1, f.map, f.seed);
+            configure_floor(&crate::rlv2::catalog::loaded(f.pkg)?.columns, f.state, f.pkg, f.current, 1, f.map, f.seed);
         }
         rogue_4_mechanics::on_floor(f.state, f.pkg, f.current, f.player, 1, f.now)?;
         *f.module = f.current["module"].take();
@@ -476,7 +477,7 @@ pub(in crate::rlv2) mod rogue_4 {
     fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Option<&mut Value>) -> RuleResult {
         let zone = f.entry.next_zone;
         if !f.entry.retained {
-            configure_floor(f.state, f.pkg, f.current, zone, generated, f.seed);
+            configure_floor(&crate::rlv2::catalog::loaded(f.pkg)?.columns, f.state, f.pkg, f.current, zone, generated, f.seed);
         }
         rogue_4_mechanics::on_floor(f.state, f.pkg, f.current, f.player, zone, f.now)?;
         expedition::prepare_deferred_return(f.state, f.pkg, f.current)?;
@@ -539,9 +540,9 @@ pub(in crate::rlv2) mod rogue_4 {
         })
     }
 
-    fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) -> Option<String> {
+    fn reroll_stage(cols: &crate::rlv2::map::ColumnMaps, detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) -> Option<String> {
         let prefix = match ty {
-            EV_BATTLE_SHOP => return map::shop_stage(detail, "rogue_4", zone),
+            EV_BATTLE_SHOP => return map::shop_stage(cols, detail, "rogue_4", zone),
             1 => format!("ro4_n_{zone}_"),
             2 => format!("ro4_e_{zone}_"),
             _ => return None,
@@ -644,10 +645,10 @@ pub(in crate::rlv2) mod rogue_4 {
             return Ok(false);
         };
         let floor = rogue_4_story::stage_pool_floor(&current, zone);
-        let mut next_stage = reroll_stage(&detail, floor, next_type, &mut rng);
+        let mut next_stage = reroll_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, floor, next_type, &mut rng);
         if matches!(next_type, 1 | 2) && next_stage.is_none() && current_type != 1 {
             next_type = 1;
-            next_stage = reroll_stage(&detail, floor, next_type, &mut rng);
+            next_stage = reroll_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, floor, next_type, &mut rng);
         }
         if matches!(next_type, 1 | 2) && next_stage.is_none() {
             return Ok(false);

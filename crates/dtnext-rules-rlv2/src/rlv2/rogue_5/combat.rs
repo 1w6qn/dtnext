@@ -421,7 +421,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
     Ok(())
 }
 
-pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str, zone: i64) -> Vec<Value> {
+pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str, zone: i64) -> RuleResult<Vec<Value>> {
     let grade = current["game"]["equivalentGrade"]
         .as_i64()
         .or_else(|| current["game"]["modeGrade"].as_i64())
@@ -519,12 +519,12 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
         runes.emit("enemy_talent_blackboard_assign", &[("value", 1.0)],
             &[("selector.enemy","enemy_2126_dycyue"), ("talent_key","MasterBlcok"), ("key","prob")]);
     }
-    difficulty_effects::custom_runes(pkg, THEME, &effects, stage, &mut runes);
+    difficulty_effects::custom_runes(pkg, THEME, &effects, stage, &mut runes)?;
     if effects.enabled("hidden.enemies") {
         runes.prefab("level_hidden_group_enable", "extra_enemy", &[]);
     }
     runes.entries.extend(wrath_runes(pkg, current));
-    runes.entries
+    Ok(runes.entries)
 }
 
 const OPERATORS: &[(&str, &str)] = &[(

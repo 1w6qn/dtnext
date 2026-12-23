@@ -6,7 +6,8 @@ const BLINDNESS: &str = "variation_2";
 const RAGE: &str = "variation_3";
 const FRENZY: &str = "variation_13";
 
-pub(crate) fn generate_rogue_1_zone(
+pub(in crate::rlv2) fn generate_rogue_1_zone(
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     zone: i64,
     seed: u64,
@@ -16,7 +17,7 @@ pub(crate) fn generate_rogue_1_zone(
     returning: bool,
 ) -> RuleResult<Value> {
     let &(columns, tail) = usize::try_from(zone - 1).ok()
-        .and_then(|ix| listed::try_rules()?.rogue_1_floor_columns.get(ix))
+        .and_then(|ix| cols.rogue_1_floor_columns.get(ix))
         .ok_or_else(|| RuleError::bad_request(format!("古堡没有第 {zone} 层布局")))?;
     let seed = fnv1a(seed, &format!("map|zone|rogue_1|{zone}"));
     let default = FloorConfig::default();
@@ -98,7 +99,7 @@ pub(crate) fn generate_rogue_1_zone(
                     pick_weighted(&mut rng, &[(INCIDENT, 3), (ENTERTAINMENT, 1)], rules)
                 }
             } else {
-                choose_node_type(zone, challenge, raging, &mut rng, rules)
+                choose_node_type(cols, zone, challenge, raging, &mut rng, rules)
             };
             grid.set_type(x, y, ty);
             if x == last {
@@ -106,9 +107,9 @@ pub(crate) fn generate_rogue_1_zone(
             }
         }
     }
-    assign_stages(&mut grid, detail, zone, challenge, seed)?;
+    assign_stages(cols, &mut grid, detail, zone, challenge, seed)?;
     // 纵向锁路仅在显式配置覆盖时生成。
-    grid.build_edges(false, Vertical::ChanceFrom(1, 0.0), rules);
+    grid.build_edges(cols, false, Vertical::ChanceFrom(1, 0.0), rules);
     Ok(if frenzy {
         grid.into_zone_with_id(&format!("portal_zone_{zone}"))
     } else {
@@ -151,13 +152,14 @@ fn fixed_layout(challenge: u8, zone: i64) -> Option<Vec<i64>> {
 }
 
 fn choose_node_type(
+    cols: &ColumnMaps,
     zone: i64,
     challenge: u8,
     raging: bool,
     rng: &mut Rng,
     rules: &FloorConfig,
 ) -> i64 {
-    let weights: Vec<_> = column_weights("rogue_1", zone)
+    let weights: Vec<_> = column_weights(cols, "rogue_1", zone)
         .iter()
         .map(|&(kind, weight)| {
             let weight = match (challenge, kind) {
@@ -178,12 +180,12 @@ pub(super) fn midgame_boss_pool(detail: &Record<'_>) -> Vec<String> {
     bosses::middle(detail, "rogue_1", false)
 }
 
-fn assign_stages(grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8, seed: u64) -> RuleResult {
+fn assign_stages(cols: &ColumnMaps, grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8, seed: u64) -> RuleResult {
     let normal = stage_pool(detail, &format!("ro1_n_{zone}_"));
     let elite = stage_pool(detail, &format!("ro1_e_{zone}_"));
     let bosses = if zone >= 5 {
         let route = if zone == 5 && challenge == 11 { "5/challenge11".to_owned() } else { zone.to_string() };
-        bosses::ending(detail, "rogue_1", &route, "").unwrap_or_default()
+        bosses::ending(cols, detail, "rogue_1", &route, "").unwrap_or_default()
     } else {
         midgame_boss_pool(detail)
     };

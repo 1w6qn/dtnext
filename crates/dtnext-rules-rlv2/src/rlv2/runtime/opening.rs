@@ -672,7 +672,7 @@ pub(in crate::rlv2) fn create(
         let recipe = profile.opening;
         let map_snapshot = map_config
             .map(|config| {
-                config.validate(theme)?;
+                config.validate(pkg, theme)?;
                 serde_json::to_value(config).map_err(RuleError::from)
             })
             .transpose()?;

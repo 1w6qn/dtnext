@@ -768,7 +768,7 @@ pub(super) fn startbuff_choices(
     if !pkg.allows_custom_rlv2_rules() {
         return Err(RuleError::bad_request("原包未提供开局支援基础选项的抽取数量和权重"));
     }
-    let count = crate::rlv2::catalog::table("openingSupport")["offerCount"]
+    let count = crate::rlv2::catalog::loaded(pkg)?.table("openingSupport")["offerCount"]
         .as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0)
         .or_bad_request("本地开局支援没有配置正的候选数")?;
     let prefix = format!("choice_{stem}_");

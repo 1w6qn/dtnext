@@ -147,9 +147,9 @@ pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: 
     })
 }
 
-pub(super) fn shop_closed(state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
+pub(super) fn shop_closed(cols: &crate::rlv2::map::ColumnMaps, state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
     matches!(node_type, EV_BATTLE_SHOP | EV_SHOP)
-        && map::shop_stages(theme).is_some_and(|stages| stages.into_iter().any(|stage| {
+        && map::shop_stages(cols, theme).is_some_and(|stages| stages.into_iter().any(|stage| {
             crate::ext::ext_get_i64(state, &["rlv2", "run", "wonStages", stage]).unwrap_or(0) > 0
         }))
 }
@@ -257,7 +257,7 @@ fn open_landing(
 fn open_node_shop(
     visit: &mut policy::NodeVisit<'_, '_, '_>, rules: &policy::NodeRules, theme: &str, reward_keys: &[String],
 ) -> RuleResult<Value> {
-    let closed = shop_closed(visit.state, theme, visit.landing.kind);
+    let closed = shop_closed(&crate::rlv2::catalog::loaded(visit.pkg)?.columns, visit.state, theme, visit.landing.kind);
     let zone = visit.landing.zone;
     let shop = if let Some(shop) = (rules.shop)(visit, closed)? {
         shop

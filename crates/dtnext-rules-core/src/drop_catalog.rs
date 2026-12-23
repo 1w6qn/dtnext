@@ -68,16 +68,6 @@ pub struct DropCoverage {
     pub incompatible: u64,
 }
 
-static CATALOG: crate::RuleCatalog<DropPatterns> = crate::RuleCatalog::new("data/drop.json");
-
-pub fn install(bytes: Vec<u8>) -> RuleResult<&'static DropPatterns> {
-    CATALOG.install(bytes, DropPatterns::from_json)
-}
-
-pub fn active() -> RuleResult<&'static DropPatterns> {
-    CATALOG.get()
-}
-
 fn ident(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 160
@@ -342,36 +332,36 @@ pub fn fixed(
     first: bool,
     item: &str,
 ) -> Option<i64> {
-    let p = active().ok()?;
+    let p = pkg.rule_input::<DropPatterns>()?;
     p.same_release(pkg)
         .then(|| p.fixed_count(edition, stage, rank, first, item))
         .flatten()
 }
 
-pub fn mode_pool(
-    pkg: &Package,
+pub fn mode_pool<'a>(
+    pkg: &'a Package,
     mode: &str,
     edition: &str,
-) -> Option<&'static [(u64, Option<String>, i64)]> {
-    let p = active().ok()?;
+) -> Option<&'a [(u64, Option<String>, i64)]> {
+    let p = pkg.rule_input::<DropPatterns>()?;
     p.same_release(pkg)
         .then(|| p.modes.get(mode)?.get(edition).map(Vec::as_slice))
         .flatten()
 }
 
-pub fn bundle_pool(
-    pkg: &Package,
+pub fn bundle_pool<'a>(
+    pkg: &'a Package,
     mode: &str,
     key: &str,
-) -> Option<&'static [(u64, Vec<(String, i64)>)]> {
-    let p = active().ok()?;
+) -> Option<&'a [(u64, Vec<(String, i64)>)]> {
+    let p = pkg.rule_input::<DropPatterns>()?;
     p.same_release(pkg)
         .then(|| p.bundles.get(mode)?.get(key).map(Vec::as_slice))
         .flatten()
 }
 
 pub fn lacks_weights(pkg: &Package, mode: &str, key: &str) -> bool {
-    active().is_ok_and(|p| {
+    pkg.rule_input::<DropPatterns>().is_some_and(|p| {
         p.same_release(pkg)
             && p.unweighted
                 .get(mode)

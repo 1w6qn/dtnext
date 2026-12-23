@@ -733,12 +733,9 @@ pub(super) fn parse_tables(runes: &Value, curses: &Value) -> RuleResult<LocalTab
     Ok(LocalTables { runes, curses })
 }
 
-fn local_tables() -> RuleResult<&'static LocalTables> {
-    Ok(&super::catalog::loaded()?.difficulty)
-}
 
-pub(super) fn curse_pool() -> RuleResult<&'static [CurseSlot]> {
-    Ok(&local_tables()?.curses)
+pub(super) fn curse_pool(pkg: &Package) -> RuleResult<&[CurseSlot]> {
+    Ok(&super::catalog::loaded(pkg)?.difficulty.curses)
 }
 
 pub(super) fn custom_runes(
@@ -747,11 +744,11 @@ pub(super) fn custom_runes(
     effects: &Effects,
     stage: &str,
     runes: &mut super::runes::Runes,
-) {
+) -> RuleResult {
     if !pkg.allows_custom_rlv2_rules() {
-        return;
+        return Ok(());
     }
-    let tables = local_tables().expect("须在开局前通过 RLV2 难度 Buff 表校验");
+    let tables = &super::catalog::loaded(pkg)?.difficulty;
     for row in &tables.runes {
         if row.theme == theme
             && effects.enabled(&row.gate)
@@ -763,6 +760,7 @@ pub(super) fn custom_runes(
             runes.entries.push(row.buff.clone().into_rune());
         }
     }
+    Ok(())
 }
 
 pub(super) fn mutations(pkg: &Package, game: &Value, detail: &Record<'_>) -> Vec<String> {

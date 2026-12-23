@@ -15,13 +15,14 @@ pub(crate) struct Rogue5FloorOptions {
 }
 
 pub(super) fn generate(
+    cols: &ColumnMaps,
     detail: &Record<'_>,
     zone: i64,
     seed: u64,
     rules: &FloorConfig,
     options: Rogue5FloorOptions,
 ) -> RuleResult<Value> {
-    let draws = &listed::try_rules().or_internal("界园自定义地图配置无效")?.rogue_5_node_pools;
+    let draws = &cols.rogue_5_node_pools;
     let mut rng = Rng::new(seed, "rogue_5|layout");
     let mut columns = match zone {
         1 => {
@@ -111,7 +112,7 @@ pub(super) fn generate(
     let elite = battle_pool(detail, zone, "e");
     let boss = match zone {
         3 => pick_stage(&mut rng, &bosses::middle(detail, "rogue_5", true)),
-        5..=8 => bosses::ending(detail, "rogue_5", &zone.to_string(), "").and_then(|v| v.into_iter().next()),
+        5..=8 => bosses::ending(cols, detail, "rogue_5", &zone.to_string(), "").and_then(|v| v.into_iter().next()),
         _ => None,
     };
     let mut normal_left = normal.clone();
@@ -121,7 +122,7 @@ pub(super) fn generate(
         for (y, kind) in choices.into_iter().enumerate() {
             grid.set_type(x, y, kind);
             let stage = match kind {
-                BATTLE_SHOP => super::shop_stage(detail, "rogue_5", zone),
+                BATTLE_SHOP => super::shop_stage(cols, detail, "rogue_5", zone),
                 BATTLE_NORMAL => Some(draw_stage(&normal, &mut normal_left, &mut rng)?),
                 BATTLE_ELITE => Some(draw_stage(&elite, &mut elite_left, &mut rng)?),
                 BATTLE_BOSS => Some(
@@ -137,7 +138,7 @@ pub(super) fn generate(
             }
         }
     }
-    grid.build_edges(true, Vertical::None, rules);
+    grid.build_edges(cols, true, Vertical::None, rules);
     if options.winding_paths || options.merchant_paths {
         for x in 0..last {
             for y in 1..grid.columns[x].len() {
@@ -201,7 +202,7 @@ pub(in crate::rlv2) fn generate_run_zone(
     pkg: &Package, theme: &str, zone: i64, seed: u64, config: Option<&RunMapConfig>, options: Rogue5FloorOptions,
 ) -> RuleResult<(Value, Option<Value>)> {
     with_main_floor(pkg, theme, zone, seed, config, |detail, seed, rules, _| {
-        Ok((generate(detail, zone, seed, rules, options)?, None))
+        Ok((generate(&crate::rlv2::catalog::loaded(pkg)?.columns, detail, zone, seed, rules, options)?, None))
     })
 }
 

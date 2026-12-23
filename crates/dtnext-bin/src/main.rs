@@ -319,7 +319,6 @@ async fn run_server() -> anyhow::Result<()> {
         return save_overview::print_display_catalog(path);
     }
     if let Some(path) = &args.preview_maxed_save {
-        dtnext_shard::RuleCatalogs::load_rlv2()?;
         return save_overview::print_maxed_template(path);
     }
     if let Some(path) = &args.inspect_save_snapshot {
@@ -353,10 +352,11 @@ async fn run_server() -> anyhow::Result<()> {
         let dir = args.package.as_deref().context("未指定内容包或资源发行")?;
         let package = resources::with_custom_content(resources::open_history_source(dir)?.0, custom_content_path.as_deref())?;
         let patterns = dtnext_shard::RuleCatalogs::load_drops()?;
+        package.bind_rule_inputs(vec![patterns.clone()])?;
         let now = Clock::new(args.frozen_time).server_time_seconds();
         let stages: Vec<_> = args.drop_stage.iter().map(|id| if id == "*" {
-            dtnext_rules::battle::drop_patterns::audit(patterns,&package,now)
-        } else { dtnext_rules::battle::drop_patterns::explain(patterns, &package, id.trim(), now) }).collect();
+            dtnext_rules::battle::drop_patterns::audit(&patterns,&package,now)
+        } else { dtnext_rules::battle::drop_patterns::explain(&patterns, &package, id.trim(), now) }).collect();
         println!("{}", serde_json::json!({
             "clientVersion": package.release.as_ref().and_then(|r| r.client_version.as_deref()),
             "businessTime": now, "stages": stages
@@ -550,6 +550,7 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.custom_gameplay_inputs && rule_catalogs.rlv2.custom_enabled,
         )?,
     };
+    if let Some(package) = package.as_deref() { rule_catalogs.bind(package)?; }
     let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));
     if args.launcher_template.is_some() {
         let release = resource_release.as_ref().context("Missing verified resource release for local template")?;

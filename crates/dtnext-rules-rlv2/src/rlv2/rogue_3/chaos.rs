@@ -865,11 +865,12 @@ pub(in crate::rlv2) fn victory_effects(
 }
 
 pub(in crate::rlv2) fn battle_boxes(
+    rules: &crate::rlv2::battle::ChestRules,
     detail: &Record<'_>, current: &Value, stage: &str, battle_id: &str,
 ) -> RuleResult<Value> {
     let mut rng = rng_for(current, &format!("boxes|{battle_id}"));
     let guaranteed = rogue_3_modes::investigation(current) == Some(3);
-    super::super::battle::roll_chests(detail, stage, &mut rng, 1.0, guaranteed)
+    super::super::battle::roll_chests(rules, detail, stage, &mut rng, 1.0, guaranteed)
 }
 
 pub(in crate::rlv2) fn box_gold(pkg: &Package, current: &Value, report: &Value) -> i64 {
