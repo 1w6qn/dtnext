@@ -11,7 +11,7 @@ impl ShardWorker {
         let revision = edit.round_revision.as_deref()
             .filter(|r| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or(SaveError::Invalid)?;
-        if uid != "1" || !self.store.as_ref().is_some_and(ShardStore::wal_usable)
+        if !self.store.as_ref().is_some_and(ShardStore::wal_usable)
             || self.resources.autochess_rooms_unavailable
         {
             return Err(SaveError::Unavailable);

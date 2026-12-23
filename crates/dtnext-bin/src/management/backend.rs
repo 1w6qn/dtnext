@@ -19,18 +19,21 @@ pub struct RouterBackend {
     controls: ControlRouter,
     capture: Arc<Capture>,
     social: SocialStore,
-    local_round_editor: bool,
+    local_desktop: bool,
+    earned_progress_enabled: bool,
 }
 
 impl RouterBackend {
     pub fn new(
-        router: &ShardRouter, capture: Arc<Capture>, social: SocialStore, local_round_editor: bool,
+        router: &ShardRouter, capture: Arc<Capture>, social: SocialStore,
+        local_desktop: bool, earned_progress_enabled: bool,
     ) -> Self {
         Self {
             controls: router.control_router(),
             capture,
             social,
-            local_round_editor,
+            local_desktop,
+            earned_progress_enabled,
         }
     }
 }
@@ -198,15 +201,14 @@ impl Backend for RouterBackend {
         request_id: &str,
     ) -> ControlReply<dtnext_ops::stronghold::SaveResult> {
         use dtnext_ops::stronghold::SaveError;
-        let can_edit_round = self.local_round_editor && uid == "1";
-        if !can_edit_round && edit.as_ref().is_some_and(|edit| edit.edits_round()) {
+        if !self.local_desktop && edit.as_ref().is_some_and(|edit| edit.edits_round()) {
             return Ok(Err(SaveError::Unavailable));
         }
         let view = control_command(self.controls.handle_for(uid), edit.is_some(), |reply| ControlRequest::StrongholdSave {
             uid: uid.to_owned(), now, phase_now, edit, request_id: request_id.to_owned(), reply,
         }).await?;
         Ok(view.map(|mut view| {
-            if !can_edit_round {
+            if !self.local_desktop {
                 view.as_object_mut().map(|view| view.remove("roundEditor"));
             }
             view
@@ -217,8 +219,7 @@ impl Backend for RouterBackend {
         &self, uid: &str, now: i64, input: Option<dtnext_ops::earned_progress::Claim>,
     ) -> ControlReply<dtnext_ops::earned_progress::Result> {
         use dtnext_ops::earned_progress::Error;
-        // Same DesktopHost and selected local player gate as maintenance edits.
-        if !self.local_round_editor || uid != "1" {
+        if !self.earned_progress_enabled || uid != "1" {
             return Ok(Err(Error::Unavailable));
         }
         control_command(self.controls.handle_for(uid), input.is_some(), |reply| ControlRequest::EarnedProgress {

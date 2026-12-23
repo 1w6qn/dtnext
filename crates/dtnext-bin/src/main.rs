@@ -745,10 +745,11 @@ async fn run_server() -> anyhow::Result<()> {
         cfg.capture.capacity,
         cfg.capture.max_body_bytes,
     );
-    let local_round_editor = desktop_host.is_some() && game_address.ip().is_loopback()
+    let local_desktop = desktop_host.is_some() && game_address.ip().is_loopback();
+    let earned_progress_enabled = local_desktop
         && auth_mode == dtnext_net::AuthMode::Single && cfg.server_uid == "1";
     let backend = management::backend::RouterBackend::new(
-        &router, capture.clone(), social.clone(), local_round_editor,
+        &router, capture.clone(), social.clone(), local_desktop, earned_progress_enabled,
     );
     let listeners = listeners::GameListeners::bind(game_address.ip(), &cfg).await?;
     let state = dtnext_net::ServerState::new(

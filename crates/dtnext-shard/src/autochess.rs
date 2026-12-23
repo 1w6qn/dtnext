@@ -78,7 +78,7 @@ impl ShardWorker {
             }
             view["persistent"] = json!(persistent);
             view["uid"] = json!(uid);
-            if uid == "1" && persistent && !co_op && !room_unavailable {
+            if persistent && !co_op && !room_unavailable {
                 if let (Some(data), Some(package)) = (data.as_deref(), package.as_deref()) {
                     if let Some((activity, version)) = data.active_version(now) {
                         if let Ok(values) = autochess::simulation::solo_coin_preview::paused_round_values(
