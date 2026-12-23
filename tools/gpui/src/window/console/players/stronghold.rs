@@ -125,9 +125,10 @@ impl Console {
             ));
         }
         let round = &data["roundEditor"];
-        let paused = round.is_object()
+        let has_editor = round.is_object()
             && round["activity"] == season["id"]
             && round["version"] == season["version"];
+        let preparing = season["solo"]["phase"] == "preparation";
         let reason = if self.readonly() {
             Some("当前控制台为只读模式")
         } else if season["current"] != true {
@@ -138,22 +139,22 @@ impl Console {
             Some("协作房间状态不可用，暂时无法修改")
         } else if data["roomActive"] == true {
             Some("协作房间进行中，暂时无法修改。")
-        } else if !paused && season["solo"].is_object() {
+        } else if !has_editor && season["solo"].is_object() {
             let solo = &season["solo"];
             Some(if solo["matching"] == false {
                 "本局内容版本与服务端不一致，无法修改。"
             } else if solo["resumePhase"] == "battle" || solo["phase"] == "battle" {
-                "请先完成战斗，进入普通整备阶段后暂离并刷新。"
+                "战斗中暂时无法编辑。进入普通整备阶段后刷新即可。"
             } else if solo["resumePhase"] == "specialPreparation"
                 || solo["phase"] == "specialPreparation"
             {
-                "请先完成机变选择，进入普通整备阶段后暂离并刷新。"
-            } else if solo["phase"] == "paused" {
-                "本次暂停不支持编辑。请确认使用本机新版服务端及当前规程单人模拟存档。"
+                "请完成机变选择，进入普通整备阶段后刷新。"
+            } else if preparing || solo["phase"] == "paused" {
+                "本局未开放编辑，请确认使用本机新版服务端及当前规程单人模拟存档。"
             } else {
-                "在单人模拟的普通整备阶段暂离，然后刷新即可编辑本局。"
+                "单人模拟进入普通整备阶段后，刷新即可编辑本局。"
             })
-        } else if data["busy"] != false && !paused {
+        } else if data["busy"] != false && !has_editor {
             Some("请结束模拟、结算或协作房间后再修改")
         } else {
             None
@@ -163,12 +164,16 @@ impl Console {
         let mut body = col().gap(px(10.)).child(tabs);
         if let Some(reason) = reason {
             body = body.child(label(reason, 13., p.muted));
-        } else if paused {
+        } else if has_editor {
             body = body.child(
                 div()
                     .text_size(px(13.))
                     .text_color(p.muted)
-                    .child("暂停期间可调整当前回合。结束模拟后可修改赛季记录。"),
+                    .child(if preparing {
+                        "保存后将同步到游戏。若在游戏中进行了操作，请刷新后再编辑。"
+                    } else {
+                        "暂停期间可调整本回合，继续模拟时生效。"
+                    }),
             );
         }
 
@@ -252,10 +257,11 @@ impl Console {
                 ))
             }
         };
-        if paused {
+        if has_editor {
+            let phase = if preparing { "整备中" } else { "已暂停" };
             body = body.child(bold(
                 format!(
-                    "单人模拟 · 第 {} 回合已暂停　金币 {}　生命 {}/{}",
+                    "单人模拟 · 第 {} 回合{phase}　金币 {}　生命 {}/{}",
                     round["round"], round["coin"], round["hp"], round["maxHp"]
                 ),
                 15.,
@@ -298,7 +304,7 @@ impl Console {
             ));
         } else if season_edit {
             body = body.child(div().text_size(px(13.)).text_color(p.muted).child(
-                "暂无单人模拟。在普通整备阶段暂离并刷新，即可编辑本局干员、装备、商店和盟约。",
+                "暂无单人模拟。进入普通整备阶段后刷新，即可编辑本局干员、装备、商店和盟约。",
             ));
         }
         body = body.child(bold("赛季记录", 15., p.accent));
@@ -390,7 +396,7 @@ impl Console {
         if key.starts_with("round") {
             let round = &data["roundEditor"];
             payload["roundRevision"] = round["revision"].clone();
-            preview.push_str(&format!("暂停的第 {} 回合\n", round["round"]));
+            preview.push_str(&format!("单人模拟 · 第 {} 回合\n", round["round"]));
         }
         preview.push_str(detail);
         let route = self.players.route("stronghold/save");
@@ -433,9 +439,18 @@ impl Console {
                 {
                     next.round = old.round;
                 }
+                let preparing = receipt["seasons"][next.season]["solo"]["phase"] == "preparation";
                 a.players.data = receipt;
                 a.players.stronghold = Some(next);
-                a.notice("卫戍协议存档已保存，返回玩法首页可重新读取", false, c);
+                a.notice(
+                    if preparing {
+                        "本回合已保存，正在同步至在线游戏"
+                    } else {
+                        "卫戍协议存档已保存"
+                    },
+                    false,
+                    c,
+                );
             },
             w,
             cx,

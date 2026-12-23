@@ -1,11 +1,10 @@
-//! Explicit local desktop edits of an already paused solo preparation.
 use super::*;
 use dtnext_ops::stronghold::{SaveEdit, SaveError, valid_key};
-use dtnext_rules::autochess::simulation::solo_coin_preview::{CoinEditError, edit_paused_round, round_action};
+use dtnext_rules::autochess::simulation::solo_coin_preview::{CoinEditError, edit_preparation, round_action};
 use dtnext_store::wal::AppendDurability;
 
 impl ShardWorker {
-    pub(super) fn edit_paused_stronghold_round(
+    pub(super) fn edit_stronghold_round(
         &mut self, uid: &str, now: i64, phase_now: i64, edit: &SaveEdit, request_id: &str,
     ) -> Result<Option<Value>, SaveError> {
         let revision = edit.round_revision.as_deref()
@@ -27,7 +26,7 @@ impl ShardWorker {
             let translate = |error| match error {
                 CoinEditError::Unauthorized | CoinEditError::InvalidCoin => SaveError::Invalid,
                 CoinEditError::Missing => SaveError::Missing,
-                CoinEditError::UnsafePhase => SaveError::Busy,
+                CoinEditError::UnsafePhase => SaveError::Rejected("当前已不在普通整备阶段，请刷新回合状态".into()),
                 CoinEditError::WrongContent | CoinEditError::Stale => SaveError::Stale,
                 CoinEditError::Rejected(reason) => SaveError::Rejected(reason),
             };
@@ -44,7 +43,7 @@ impl ShardWorker {
                 ).map_err(translate)?;
                 if proof.is_none() { return Ok(Some(result)); }
             } else {
-                edit_paused_round(
+                edit_preparation(
                     &mut candidate, &package, &data, uid, &edit.activity, &edit.version,
                     revision, &edit.field, edit.expected, edit.value, now,
                 ).map_err(translate)?;
@@ -56,8 +55,9 @@ impl ShardWorker {
                     Ok(())
                 },
             ).map_err(|_| SaveError::Unavailable)?;
+            let _ = self.resources.autochess_edits.send(uid.to_owned());
             tracing::info!(uid, request_id, activity=%edit.activity, field=%edit.field,
-                action=?edit.action.as_ref().and_then(|v| v["kind"].as_str()), "local operator edited paused Stronghold round");
+                action=?edit.action.as_ref().and_then(|v| v["kind"].as_str()), "local operator edited Stronghold preparation");
             Ok(None)
         })
     }

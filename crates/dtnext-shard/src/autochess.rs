@@ -30,7 +30,7 @@ impl ShardWorker {
             return Err(SaveError::Unavailable);
         }
         if let Some(edit) = edit.as_ref().filter(|edit| edit.edits_round()) {
-            if let Some(preview) = self.edit_paused_stronghold_round(uid, now, phase_now, edit, request_id)? {
+            if let Some(preview) = self.edit_stronghold_round(uid, now, phase_now, edit, request_id)? {
                 return Ok(preview);
             }
             let mut view = self.control_stronghold_save(uid, now, phase_now, None, request_id)?;
@@ -83,7 +83,7 @@ impl ShardWorker {
             if persistent && !co_op && !room_unavailable {
                 if let (Some(data), Some(package)) = (data.as_deref(), package.as_deref()) {
                     if let Some((activity, version)) = data.active_version(now) {
-                        if let Ok(values) = autochess::simulation::solo_coin_preview::paused_round_values(
+                        if let Ok(values) = autochess::simulation::solo_coin_preview::preparation_values(
                             player, package, data, uid, activity, now,
                         ) {
                             view["roundEditor"] = json!({

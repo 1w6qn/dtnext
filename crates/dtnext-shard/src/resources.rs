@@ -81,6 +81,7 @@ pub(super) struct ShardResources {
     pub(super) autochess_season: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
     pub(super) autochess_rooms_unavailable: bool,
+    pub(super) autochess_edits: tokio::sync::broadcast::Sender<String>,
     pub(super) sandbox_v2: Option<dtnext_rules::sandbox_v2::Content>,
     pub(super) sandbox_v3: Option<dtnext_rules::sandbox_v3::Content>,
     /// 缺失时禁用干员凭证池，其余凭证照常。
@@ -406,6 +407,7 @@ impl ShardResources {
             autochess_season,
             autochess_rooms,
             autochess_rooms_unavailable,
+            autochess_edits: tokio::sync::broadcast::channel(64).0,
             sandbox_v2,
             sandbox_v3,
             voucher,

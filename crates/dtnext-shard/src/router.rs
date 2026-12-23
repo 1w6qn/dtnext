@@ -147,6 +147,7 @@ impl ControlRouter {
 }
 
 pub struct ShardRouter {
+    autochess_edits: tokio::sync::broadcast::Sender<String>,
     handles: Vec<ShardHandle>,
     controls: Vec<ControlHandle>,
     social_directory: Arc<SocialDirectory>,
@@ -156,6 +157,10 @@ pub struct ShardRouter {
 }
 
 impl ShardRouter {
+    pub fn subscribe_autochess_edits(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.autochess_edits.subscribe()
+    }
+
     /// 在启动配置库等可写服务之前核对分片数量。0 表示优先使用初次建库时固定的布局。
     pub fn resolve_shards(root: Option<&std::path::Path>, configured: usize) -> Result<usize> {
         Ok(layout::Layout::inspect(root, configured)?.count)
@@ -220,6 +225,7 @@ impl ShardRouter {
             joins.push(join);
         }
         Ok(Self {
+            autochess_edits: resources.autochess_edits.clone(),
             handles,
             controls,
             social_directory,

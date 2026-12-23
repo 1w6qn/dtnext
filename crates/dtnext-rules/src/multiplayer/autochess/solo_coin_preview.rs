@@ -74,19 +74,25 @@ fn read_solo<'a>(
     Ok((raw, run, season))
 }
 
-fn paused_check(run: &Run) -> Result<&ResumeCheck, CoinEditError> {
-    if run.phase != Phase::Paused
-        || run.deadline != 0
-        || run.pause_remaining == 0
-        || run.pause_remaining < -1
+fn check_preparation(run: &Run) -> Result<(), CoinEditError> {
+    // 单人规程整备没有计时。机变结束后仍保留已完成的选择记录。
+    if run.deadline != 0
         || run.hp <= 0
         || run.paused_preparation_phase.is_some()
-        || run.special_preparation.is_some()
+        || run.special_preparation.as_ref().is_some_and(|s| s.curr_queue_index != -1)
         || run.solo_battle_start.is_some()
-        || run.boss.is_some()
+        || run.boss.as_ref().is_some_and(|boss| !boss.finished())
         || run.finished_log
         || run.terminal_self_report.is_some()
     {
+        return Err(CoinEditError::UnsafePhase);
+    }
+    Ok(())
+}
+
+fn paused_check(run: &Run) -> Result<&ResumeCheck, CoinEditError> {
+    check_preparation(run)?;
+    if run.phase != Phase::Paused || run.pause_remaining == 0 || run.pause_remaining < -1 {
         return Err(CoinEditError::UnsafePhase);
     }
     run.resume_check.as_ref()
@@ -212,8 +218,7 @@ pub fn verify_prepared_coin_candidate(
     Ok(())
 }
 
-// 管理端仅可编辑暂停回合，保留原始恢复回执和操作记录。
-pub struct PausedRoundValues {
+pub struct PreparationValues {
     pub round: u8,
     pub revision: String,
     pub coin: i64,
@@ -226,9 +231,13 @@ pub struct PausedRoundValues {
 fn editable_round(
     state: &mut PlayerState, package: &Package, data: &AutoChessData,
     uid: &str, activity: &str, now: i64,
-) -> Result<(Run, PausedRoundValues), CoinEditError> {
+) -> Result<(Run, PreparationValues), CoinEditError> {
     let (raw, run, season) = read_solo(state, package, data, uid, activity, now)?;
-    paused_check(&run)?;
+    match run.phase {
+        Phase::Preparation => check_preparation(&run)?,
+        Phase::Paused => { paused_check(&run)?; }
+        _ => return Err(CoinEditError::UnsafePhase),
+    }
     if run.round == 0 || run.legacy_reconnect_until.is_some() {
         return Err(CoinEditError::UnsafePhase);
     }
@@ -238,7 +247,7 @@ fn editable_round(
     if !(0..=i64::from(u8::MAX)).contains(&coin) || run.hp > i64::from(i16::MAX) {
         return Err(CoinEditError::InvalidCoin);
     }
-    let values = PausedRoundValues {
+    let values = PreparationValues {
         round: run.round, revision: digest(&raw)?, coin, hp: run.hp,
         max_hp: base_hp.max(run.hp),
         lineup: run.economy.local_lineup(season, package),
@@ -247,17 +256,17 @@ fn editable_round(
     Ok((run, values))
 }
 
-pub fn paused_round_values(
+pub fn preparation_values(
     state: &mut PlayerState, package: &Package, data: &AutoChessData,
     uid: &str, activity: &str, now: i64,
-) -> Result<PausedRoundValues, CoinEditError> {
+) -> Result<PreparationValues, CoinEditError> {
     let (mut run, mut values) = editable_round(state, package, data, uid, activity, now)?;
     let season = data.season(activity, &run.version_id).ok_or(CoinEditError::WrongContent)?;
     values.editor = round_actions::view(&mut run, package, data, season);
     Ok(values)
 }
 
-pub fn edit_paused_round(
+pub fn edit_preparation(
     state: &mut PlayerState, package: &Package, data: &AutoChessData,
     uid: &str, activity: &str, version: &str, revision: &str,
     field: &str, expected: i64, value: i64, now: i64,

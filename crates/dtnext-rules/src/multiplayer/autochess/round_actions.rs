@@ -115,7 +115,7 @@ fn changes(before: BTreeMap<String, String>, after: BTreeMap<String, String>) ->
         .collect()
 }
 
-// 仅返回可见字段的差异。确认时从同一暂停版本重算，核对包含随机状态的完整结果。
+// 仅返回可见字段的差异。确认时从同一回合版本重算，核对包含随机状态的完整结果。
 pub fn round_action(
     state: &mut PlayerState,
     package: &Package,

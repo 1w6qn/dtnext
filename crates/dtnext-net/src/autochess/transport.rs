@@ -94,6 +94,16 @@ struct PeerSceneNotice {
     frame: Frame,
 }
 
+async fn next_solo_edit(receiver: &mut Option<broadcast::Receiver<String>>, uid: &str) {
+    while let Some(rx) = receiver.as_mut() {
+        match rx.recv().await {
+            Ok(player) if player != uid => continue,
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+            Err(broadcast::error::RecvError::Closed) => *receiver = None,
+        }
+    }
+}
+
 async fn next_peer_notice(
     receiver: &mut Option<broadcast::Receiver<PeerSceneNotice>>,
 ) -> Option<PeerSceneNotice> {
@@ -359,6 +369,9 @@ async fn connection(
         subscribed: false,
     };
     let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
+    // 先订阅再读取入场快照，避免漏掉连接建立期间的存档修改。
+    let mut solo_edits = (!ticket.team && !ticket.cooperative)
+        .then(|| state.router.subscribe_autochess_edits());
     let joined = if valid_shape && valid_uid {
         match ticket.command(state, "connect", json!({})).await {
             Ok(snapshot) => Some(snapshot),
@@ -428,6 +441,16 @@ async fn connection(
             loop {
                 tokio::select! {
                     result = &mut read => break result??,
+                    _ = next_solo_edit(&mut solo_edits, ticket.join.uid), if solo_edits.is_some() => {
+                        if solo_edits.is_some() && !ticket.legacy_season && snapshot["phase"] == "preparation" {
+                            let updated = ticket.command(state, "tick", json!({})).await?;
+                            if updated["phase"] == "preparation" && updated["round"] == snapshot["round"] {
+                                // 局部回包可能先更新了连接快照，仍须下发完整整备状态。
+                                send(&mut writer, ticket.project(&updated, View::Preparation)?).await?;
+                                snapshot = updated;
+                            }
+                        }
+                    }
                     notice = next_peer_notice(&mut peer_notices), if peer_notices.is_some() => {
                         if let Some(notice) = notice.filter(|notice| {
                             notice.uid != ticket.join.uid && notice.round == number(&snapshot, "round")
