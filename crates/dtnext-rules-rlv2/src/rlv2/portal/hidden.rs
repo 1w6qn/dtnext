@@ -133,14 +133,10 @@ mod rogue_4 {
             crate::rlv2::rogue_4_rescue::TERMINAL_ZONE => 5,
             "zone_portal_end_1" | "zone_portal_end_2" => 4,
             id if id.starts_with("zone_portal_revival_") => 0,
-            _ => (seed(now, "rogue_4", &format!("hidden|{choice}")) % 4) as usize,
+            _ => (crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapTopology, &["rogue_4", "hidden-template", &source_zone.to_string(), target, choice]) % 4) as usize,
         };
         let source_floor = crate::rlv2::rogue_4_challenge::hidden_stage_floor(current, source_floor);
-        let rng_seed = seed(
-            now,
-            "rogue_4",
-            &format!("hidden-layout|{target}|{layout_index}"),
-        );
+        let rng_seed = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_4", "hidden-layout", &source_zone.to_string(), target, &layout_index.to_string()]);
         let generated = crate::rlv2::map::generate_rogue_4_hidden_zone(&crate::rlv2::catalog::loaded(pkg)?.columns,
             detail,
             target,

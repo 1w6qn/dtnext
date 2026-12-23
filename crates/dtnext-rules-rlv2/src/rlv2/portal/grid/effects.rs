@@ -198,7 +198,7 @@ pub(in crate::rlv2) mod dynamics {
         current: &mut Value,
         zone: i64,
         start: (usize, usize),
-        now: i64,
+        _now: i64,
         recalled: bool,
     ) -> RuleResult {
         let zone_key = zone.to_string();
@@ -213,9 +213,9 @@ pub(in crate::rlv2) mod dynamics {
                 && crate::rlv2::rogue_6_difficulty::DifficultyEffects::for_run(pkg, current)
                     .resident_camps();
         let radius = view_radius(state, pkg, current,false)?;
-        let run_start = current["game"]["start"].as_i64()
-            .unwrap_or(0);
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("grid|spawn|{run_start}|{zone}")));
+        let root = crate::rlv2::random::RunRandom::load(state)?;
+        let mut rng = SeededRng::new(root.derive(crate::rlv2::random::RngDomain::MapContent,
+            &[THEME, "residents", &zone_key, &start.0.to_string(), &start.1.to_string(), if recalled { "recalled" } else { "fresh" }]));
         let current = current.as_object_mut().or_internal("当前对局状态无效")?;
         let mut map = current.get("map").cloned().or_internal("当前地图缺失")?;
         let (nodes, grid) = nodes_mut(
@@ -292,7 +292,7 @@ pub(in crate::rlv2) mod dynamics {
         module: &mut Value,
         zone_key: &str,
         player_id: &str,
-        now: i64,
+        _now: i64,
         changed: &mut BTreeSet<String>,
     ) -> RuleResult {
         let before = bandits(state, zone_key);
@@ -303,11 +303,12 @@ pub(in crate::rlv2) mod dynamics {
         let ordinary = zone_key.parse::<i64>().is_ok_and(|zone| (1000..=1005).contains(&zone));
         let module_key = map["zones"][zone_key]["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
         let (nodes, grid) = nodes_mut(map, module, zone_key)?;
-        let mut rng = SeededRng::new(seed(
-            now,
-            THEME,
-            &format!("grid|wander|{zone_key}|{player_id}"),
-        ));
+        let path = ["rlv2", "run", "residentSteps", zone_key];
+        let ordinal = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+        crate::ext::ext_set_i64(state, &path, ordinal.checked_add(1).or_internal("居民移动次数溢出")?)?;
+        let root = crate::rlv2::random::RunRandom::load(state)?;
+        let mut rng = SeededRng::new(root.derive(crate::rlv2::random::RngDomain::Mechanism,
+            &[THEME, "resident-walk", zone_key, player_id, &ordinal.to_string()]));
         let mut occupied = before.clone();
         let marker = savage_buoy(pkg);
         for (from, stage) in &before {

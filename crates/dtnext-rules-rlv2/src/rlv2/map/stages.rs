@@ -39,6 +39,27 @@ pub(in crate::rlv2) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<Stri
     }).collect()
 }
 
+/// Reverse the authored ending-icon join only for a real boss and one unambiguous ending.
+pub(in crate::rlv2) fn stage_ending(detail: &Record<'_>, stage: &str) -> Option<String> {
+    let row = detail.dict_record("Stages", stage)?;
+    if row.i64_or_zero("IsBoss") == 0 { return None; }
+    let icon = row.nonempty_str("SpecialNodeId")?;
+    let mut linked = detail.records("Endings").filter_map(|entry| {
+        (entry.table("Value")?.nonempty_str("BossIconId") == Some(icon)).then(|| entry.str("Key")).flatten()
+    });
+    let id = linked.next()?;
+    linked.next().is_none().then(|| id.to_owned())
+}
+
+/// A deterministic change_stage row is not a weighted reroll. Reject mixed or
+/// ambiguous destinations instead of rearranging a previously published route.
+pub(in crate::rlv2) fn change_stage(detail: &Record<'_>, buffs: &[RelicBuff], from: &str) -> Option<String> {
+    if !native_boss(detail, from) { return None; }
+    let mut destinations = buffs.iter().filter(|buff| buff.key == "change_stage" && buff.label_value("from") == Some(from));
+    let to = destinations.next()?.label_value("to")?;
+    (native_boss(detail, to) && destinations.all(|row| row.label_value("to") == Some(to))).then(|| to.to_owned())
+}
+
 #[derive(Default)]
 struct WeightedStages<'a> {
     choices: Vec<(&'a str, f64)>,

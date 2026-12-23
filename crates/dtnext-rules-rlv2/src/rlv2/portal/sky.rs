@@ -590,12 +590,12 @@ fn reveal_feature(pkg: &Package, item: &str, zone: &mut Value, rng: &mut SeededR
 }
 
 pub(in crate::rlv2) fn reveal_current_shops(
-    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, now: i64,
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, _now: i64,
 ) -> RuleResult {
     let Some(key) = player["cursor"]["zone"].as_i64() else { return Ok(()) };
     let Some(zone) = current.pointer_mut(&zone_path(key)) else { return Ok(()) };
     let id = rogue_5_mechanics::SHUTTLE;
-    let mut rng = SeededRng::new(seed(now, "rogue_5", id));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_5", "sky-shops", &key.to_string(), id]));
     let before = revealed(zone);
     for buff in relic_buffs(pkg, "rogue_5", id).into_iter().flatten() {
         if buff.key == "immediate_reward" && buff.text("zone_type").as_deref() == Some("SPZONE")
@@ -661,7 +661,7 @@ pub(in crate::rlv2) fn enter(
     current: &mut Value,
     player: &mut Value,
     choice: &str,
-    now: i64,
+    _now: i64,
 ) -> RuleResult {
     RuleError::reject_if(current["game"]["theme"].as_str() != Some("rogue_5"), "岁兽残识仅适用于岁的界园志异")?;
     RuleError::reject_if(current["game"]["mode"].as_str() == Some("NORMAL"),
@@ -688,7 +688,7 @@ pub(in crate::rlv2) fn enter(
     let module = sky_module(pkg).or_internal("岁兽残识模块数据缺失")?;
     let constants = module.table("ModuleConsts");
     let ap_item = sky_ap_item(&module).or_bad_request("原包缺少岁兽残识行动点物品")?;
-    let mut rng = SeededRng::new(seed(now, "rogue_5", &format!("sky|{choice}|{zone_id}|{zone_key}")));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapTopology, &["rogue_5", "sky", choice, zone_id, &zone_key.to_string()]));
     let meta_path = ["rlv2", "run", "sky", "maps", &key];
     let (mut sky_zone, meta) = match (
         current.pointer(&zone_path(zone_key)).cloned(),
@@ -963,10 +963,11 @@ pub(in crate::rlv2) fn battle_rewards(
     state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
-    now: i64,
-    battle_id: &str,
+    _now: i64,
+    _battle_id: &str,
 ) -> RuleResult<Vec<Value>> {
-    let random = seed(now, "rogue_5", &format!("sky-battle|{battle_id}"));
+    let visit = crate::rlv2::exploration::cursor_visit_key(&current["player"]).or_internal("岁兽残识战斗缺少节点游标")?;
+    let random = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Reward, &["rogue_5", "sky-battle", &visit]);
     let reward = |index: usize, id: &str, amount: i64| {
         json!({"index":index,"done":0,"items":[{"id":id,"count":amount,"sub":0}]})
     };
@@ -1129,14 +1130,14 @@ pub(in crate::rlv2) mod sky_battle {
         zone: &str,
         node: &str,
         stage: &str,
-        now: i64,
+        _now: i64,
         battle: &mut Value,
     ) -> RuleResult {
         let path = ["rlv2", "run", "sky", "battles", zone, node];
         let node_battle = match node_battle(state, &path, stage)? {
             Some(battle) => battle,
             None => {
-                let roll = seed(now, "rogue_5", &format!("sky-battle|{zone}|{node}|{stage}"));
+                let roll = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Battle, &["rogue_5", "sky-node", zone, node, stage]);
                 let battle = NodeBattle {
                     stage: stage.to_owned(),
                     seed: ((roll % i32::MAX as u64) as i32).max(1),

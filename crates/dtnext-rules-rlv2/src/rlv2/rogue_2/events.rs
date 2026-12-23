@@ -110,14 +110,13 @@ pub(in crate::rlv2) fn project_terminal(
     state: &mut PlayerState,
     current: &Value,
     scene: &mut Value,
-    event: &str,
-    now: i64,
+    publication_seed: u64,
 ) {
     if scene["id"].as_str() != Some("scene_ro2_6_1") {
         return;
     }
     let cleared = super::super::rogue_2_archive::has_cleared(state, current);
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("terminal|{event}")));
+    let mut rng = SeededRng::new(seed(publication_seed as i64, THEME, "terminal|scene_ro2_6_1"));
     let hidden = ["choice_ro2_6_2", "choice_ro2_6_3", "choice_ro2_6_4", "choice_ro2_6_5"]
         [rng_below(&mut rng, 4)];
     for branch in ["choices", "choiceAdditional"] {

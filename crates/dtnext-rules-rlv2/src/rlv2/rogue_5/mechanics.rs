@@ -352,16 +352,19 @@ pub(in crate::rlv2) fn ending_boss_choice(
         "choice_ro5_end1_1" => (5, "ro5_b_5".into()),
         "choice_ro5_end1_3" => (5, "ro5_b_5_b".into()),
         "choice_ro5_end4_2" => (8, "ro5_b_10".into()),
-        "choice_ro5_end4_4" | "choice_ro5_end4_5" | "choice_ro5_end4_6" | "choice_ro5_end4_7"
-        | "choice_ro5_end4_8" | "choice_ro5_end4_10" => {
-            let stage = relic_buffs(pkg, THEME, feature)
-                .into_iter()
-                .flatten()
-                .find(|buff| buff.key == "change_stage" && buff.text("from").as_deref() == Some("ro5_b_10"))
-                .and_then(|buff| buff.text("to")).or_internal("来去处支线缺少关卡替换规则")?;
+        _ => {
+            let detail = pkg.rogue_detail(THEME).or_internal("缺少界园原包")?;
+            let Some(row) = detail.dict_record("Choices", choice) else { return Ok(None) };
+            if row.nonempty_str("NextSceneId") != Some("scene_ro5_end4_3") || feature.is_empty() {
+                return Ok(None);
+            }
+            RuleError::reject_if(row.table("DisplayData").and_then(|data| data.nonempty_str("ItemId")) != Some(feature),
+                "结局选项与原包效果不符")?;
+            let rows = relic_buffs(pkg, THEME, feature).or_internal("来去处支线缺少关卡替换效果")?;
+            let stage = crate::rlv2::map::change_stage(&detail, &rows, "ro5_b_10")
+                .or_internal("来去处支线没有唯一的关卡替换规则")?;
             (8, stage)
         }
-        _ => return Ok(None),
     };
     Ok(Some(selected))
 }

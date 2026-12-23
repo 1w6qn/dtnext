@@ -1,7 +1,6 @@
 use crate::rlv2::content::RogueTables;
 use crate::rlv2::{cursor_node, CursorNode, push};
 use crate::rlv2::rogue_6_bands as bands;
-use crate::rlv2::common::seed;
 use crate::rlv2::event_kind::{
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID,
     EMPTY_GLADE, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, SACRIFICE, SECRET_SHOP, SHOP,
@@ -590,11 +589,7 @@ pub(in crate::rlv2) fn enter(
         .or_internal("当前内容包没有该黑潭区域的唯一步数奖励")?;
     let return_step_remain = grid.field_i64("stepRemain").unwrap_or(20);
 
-    let random_seed = seed(
-        now,
-        "rogue_6",
-        &format!("gridZone|portal|{choice}|{zone_key}"),
-    );
+    let random_seed = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapTopology, &["rogue_6", "grid-portal", &return_zone.to_string(), &return_node.to_string(), choice, &zone_key.to_string()]);
     let mut rng = SeededRng::new(random_seed);
     let variation = pick_variation(detail, family, &mut rng)?;
     let template = pick_template(pkg, family, &mut rng)?;
@@ -794,7 +789,7 @@ fn refresh_blind_spot(
     plan: &MovePlan,
     map: &mut Value,
     module: &mut Value,
-    now: i64,
+    _now: i64,
     changed: &mut BTreeSet<String>,
 ) -> RuleResult {
     let zone = &mut map["zones"][&plan.map_key];
@@ -811,7 +806,7 @@ fn refresh_blind_spot(
     let stages = stage_ids(detail, return_zone);
     let step_path = ["rlv2", "run", "gridPortal", "steps"];
     let step = crate::ext::ext_get_i64(state, &step_path).unwrap_or(0).saturating_add(1);
-    let mut rng = SeededRng::new(seed(now, "rogue_6", &format!("blind-spot|{}|{step}", plan.zone)));
+    let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_6", "blind-spot", &plan.zone.to_string(), &step.to_string()]));
     let nodes = zone["nodes"].as_object_mut().or_internal("黑潭网格缺失")?;
     let grid = module["gridZone"]["zones"][&plan.module_key]["nodes"]
         .as_object_mut().or_internal("黑潭节点缺失")?;
@@ -906,9 +901,9 @@ fn accepts_vehicle_node(filter: &str, kind: i64) -> bool {
 }
 
 fn plan_vehicle(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-    now: i64,
     map_key: &str,
     origin: &str,
     position: &Value,
@@ -1000,11 +995,7 @@ fn plan_vehicle(
             .collect::<Vec<_>>();
         RuleError::reject_if(candidates.is_empty(), "当前加工品没有可到达的节点")?;
         candidates.sort_unstable();
-        let mut rng = SeededRng::new(seed(
-            now,
-            "rogue_6",
-            &format!("gridZone|vehicle|{map_key}|{origin}|{inst_id}|{used}"),
-        ));
+        let mut rng = SeededRng::new(crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_6", "vehicle", map_key, origin, inst_id, &used.to_string()]));
         candidates[random_index(&mut rng, candidates.len())].clone()
     } else {
         // 原生载具路线可能以当前节点开头；起点不作为额外落点。
@@ -1031,7 +1022,7 @@ fn prepare_route(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-    now: i64,
+    _now: i64,
     route: &Value,
 ) -> RuleResult<MovePlan> {
     let ids = route_nodes(route)?;
@@ -1071,7 +1062,7 @@ fn prepare_route(
     RuleError::reject_if(!can_land(&grid_nodes[requested], requested_kind), "不能再次进入已解决的网格节点")?;
 
     let mut vehicle = plan_vehicle(
-        pkg, current, now, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
+        state, pkg, current, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
     )?;
     let (route, cost) = if let Some(vehicle) = &vehicle {
         (vec![vehicle.destination.clone()], vehicle.cost)
@@ -1473,11 +1464,7 @@ fn finish_grid_route(
         let nodes = map["zones"][map_key]["nodes"]
             .as_object_mut()
             .expect("validated map nodes");
-        let move_seed = seed(
-            now,
-            "rogue_6",
-            &format!("band-vehicle|{zone}|{}|{landing}", plan.origin),
-        );
+        let move_seed = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::MapContent, &["rogue_6", "vehicle-reveal", &zone.to_string(), &plan.origin, &landing.to_string(), &crate::rlv2::exploration::cursor_visit_key(&current["player"]).unwrap_or_default()]);
         for id in bands::vehicle_reveals(pkg, &current, nodes, move_seed) {
             nodes[&id]["visibility"] = json!(0);
             changed.insert(id);

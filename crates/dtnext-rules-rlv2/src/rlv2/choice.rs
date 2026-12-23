@@ -94,6 +94,7 @@ fn choice_deterministic_items(
     choice_id: &str,
     previewed: bool,
     now: i64,
+    reward_seed: u64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<(String, i64)>> {
     let mut rewards = Vec::<(String, i64)>::new();
@@ -231,7 +232,7 @@ fn choice_deterministic_items(
     if pool.is_empty() {
         return Ok(rewards);
     }
-    let mut rng = SeededRng::new(seed(now, theme, &format!("choice-reward|{choice_id}")));
+    let mut rng = SeededRng::new(reward_seed);
     let count = if kind == "relic" {
         super::scene::relic_reward_count(&choice.description)
     } else {
@@ -560,7 +561,8 @@ fn grant_choice_item(
     items: &mut Vec<Value>,
 ) -> RuleResult<Vec<Value>> {
     rewards::project_item(pkg, theme, current, &mut item);
-    let pushes = RunRewards::new(pkg, theme, detail, now).item(state, player, current, &item)?;
+    let pushes = RunRewards::new(pkg, theme, detail, now)
+        .from_source(super::economy::RewardSource::Scene).item(state, player, current, &item)?;
     // 官方响应 items 是 RoguelikeItemBundle {id,count}（抓包 11/44 份带 items，均无 type 字段）。
     items.push(json!({
         "id": item.get("id").cloned().unwrap_or(Value::Null),
@@ -683,6 +685,7 @@ fn pinned_scene_content_inner(
         menu.insert(id, enabled, Vec::new());
     }
     let mut scene = menu.finish(scene_id);
+    if let Some(pkg) = pkg { encounter::supplement(pkg, detail, current, player, &mut scene); }
     if current["game"]["theme"] == Topic::Rogue2.id() {
         super::rogue_2_events::safe_house_followup(detail, current, &mut scene);
     }
@@ -747,11 +750,21 @@ pub(super) fn chain_scene_event(
     Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
 }
 
-fn chain_scene_event_native(
-    pkg: &Package, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str, event_seq: i64,
-) -> RuleResult<Value> {
-    let scene = pinned_scene_content_native(pkg, detail, current, player, scene_id)?;
-    Ok(pending_event("SCENE", event_seq, json!({"scene": scene})))
+struct ContinuationMenu<'a, 'd> {
+    package: &'a Package,
+    detail: &'a Record<'d>,
+    pools: Option<&'a RunPoolConfig>,
+    reward_stream: u64,
+    now: i64,
+}
+
+impl ContinuationMenu<'_, '_> {
+    fn publish(&self, state: &mut PlayerState, current: &Value, player: &Value, destination: &str, seq: i64) -> RuleResult<Value> {
+        let mut scene = pinned_scene_content_native(self.package, self.detail, current, player, destination)?;
+        encounter::lock_previews(state, self.package, self.detail, current, &mut scene,
+            self.reward_stream, self.now, self.pools);
+        Ok(pending_event("SCENE", seq, json!({"scene":scene})))
+    }
 }
 
 fn portal_scene_destination(
@@ -864,6 +877,7 @@ pub(super) fn advance_after_node_leave(
     player: &mut Value,
     seed_event_index: &str,
 ) -> RuleResult<LeaveAdvance> {
+    exploration::complete_visit(state, current, player)?;
     advance_after_exit(state, pkg, now, theme, detail, current, player, seed_event_index, false)
 }
 
@@ -983,7 +997,8 @@ fn advance_after_exit(
         return Ok(unchanged);
     }
     let entry = match advance_zone_flow(state, pkg, theme, current, player, quiet_room)? {
-        ZoneFlow::Stay | ZoneFlow::Returned => return Ok(unchanged),
+        ZoneFlow::Stay => return Ok(unchanged),
+        ZoneFlow::Returned => return Ok(LeaveAdvance { map_changed: true, ..unchanged }),
         ZoneFlow::Resume(cursor) => {
             player["cursor"] = cursor;
             player["state"] = json!("WAIT_MOVE");
@@ -994,7 +1009,10 @@ fn advance_after_exit(
     let zone = player["cursor"].field_i64("zone").or_internal("离开节点时玩家游标缺少区域编号")?;
     let next_zone = entry.next_zone;
     let returning_to_entrance = entry.replacing_source;
-    let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
+    let visit = exploration::cursor_visit_key(player).unwrap_or_default();
+    let map_kind = if entry.replacing_source { "replacement" } else if entry.recalled { "recall" } else { "main" };
+    let map_seed = random::RunRandom::load(state)?.derive(random::RngDomain::MapTopology,
+        &[theme, map_kind, &next_zone.to_string(), if map_kind == "main" { "" } else { &visit }]);
     let mut floor = exploration::policy::NextFloor {
         state, pkg, theme, detail, current, player, entry: &entry, source_zone: zone,
         node_type, now, seed: map_seed, quiet_room, pool: pool_config.as_ref(),
@@ -1129,15 +1147,26 @@ fn apply_choice_plan(
     let is_incident = event_type == "SCENE"
         && (rogue_1_route
             || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
-    routes::project_destination(&theme, now, &event_index, &mut data);
+    let visit = exploration::cursor_visit_key(&player).unwrap_or_else(|| "opening".into());
+    let scene_id = scene.field_str("id").unwrap_or_default();
+    let path = ["rlv2", "run", "sceneOutcomes", &visit, scene_id, choice];
+    let ordinal = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+    let next = ordinal.checked_add(1).or_internal("场景选项次数溢出")?;
+    crate::ext::ext_set_i64(state, &path, next)?;
+    let root = random::RunRandom::load(state)?;
+    let pick = |purpose: &str| root.derive(random::RngDomain::Scene, &[&theme, &visit, scene_id, choice, &ordinal.to_string(), purpose]);
+    let chance = pick("outcome") as i64;
+    let continuation = ContinuationMenu { package:pkg, detail:&detail, pools:pool_config.as_ref(), now,
+        reward_stream:root.derive(random::RngDomain::Reward, &[&theme, &visit, scene_id, choice, &ordinal.to_string(), "next-menu"]) };
+    routes::project_destination(&theme, chance, choice, &mut data);
     let authored_chance = routes::authored_chance_destination(crate::rlv2::catalog::loaded(pkg)?.menus(),
-        &detail, &theme, scene, &data, now, &event_index,
+        &detail, &theme, scene, &data, chance, choice,
     )?;
     if let Some(next) = &authored_chance {
         data.next_scene.clone_from(next);
     }
     let quiet_room = if let Some(grid) = rules.grid {
-        grid.prepare_quiet_room(pkg, scene, &mut data, now, &event_index)?
+        grid.prepare_quiet_room(pkg, scene, &mut data, pick("quiet-room") as i64, choice)?
     } else {
         false
     };
@@ -1198,6 +1227,7 @@ fn apply_choice_plan(
         let mut pending = PendingQueue::from_player(&player);
         let consumed = pending.consume_kind(&event_index, "SCENE");
         RuleError::internal_if(consumed.is_none(), "黑流树海剧情事件缺失")?;
+        if pending.is_empty() { exploration::complete_visit(state, &current, &player)?; }
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
         pending.install(&mut player);
         if let Some(grid) = rules.grid {
@@ -1221,6 +1251,7 @@ fn apply_choice_plan(
         grid.project_followup(state, pkg, &detail, &current, &mut change.events, now, true);
         let spliced = pending.splice(&event_index, change.events);
         debug_assert!(spliced);
+        if pending.is_empty() { exploration::complete_visit(state, &current, &player)?; }
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
         pending.install(&mut player);
         let after = grid.after_action(state, pkg, now, &mut current, &mut player, &mut change.pushes)?;
@@ -1292,7 +1323,7 @@ fn apply_choice_plan(
         } else {
             let source = player["cursor"].field_i64("zone").or_bad_request("传送缺少来源层")?;
             super::map::custom_floor_config(state, pkg, &theme, source, "萨米传送地图")?;
-            let portal_seed = seed(now, &theme, &format!("portal|{choice}|{zone_id}"));
+            let portal_seed = root.derive(random::RngDomain::MapTopology, &[&theme, &visit, "portal", zone_id]);
             Some(
                 crate::rlv2::map::generate_rogue_3_portal_zone(&crate::rlv2::catalog::loaded(pkg)?.columns,
                     &detail,
@@ -1458,7 +1489,7 @@ fn apply_choice_plan(
         if theme == Topic::Rogue5.id() && cost_receipt.paid_hp > 0 {
             routes::record_copper_hp_cost(pkg, &mut current, cost_receipt.paid_hp);
         }
-        let trade_failed = trade_failed(choice, &data.description, now, &event_index)?;
+        let trade_failed = trade_failed(choice, &data.description, pick("trade") as i64, choice)?;
         if trade_failed || redeemed {
             additional_rewards.clear();
         }
@@ -1477,13 +1508,15 @@ fn apply_choice_plan(
             Vec::new()
         } else {
             choice_deterministic_items(
-                state, pkg, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now, pool_config.as_ref(),
+                state, pkg, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now,
+                root.derive(random::RngDomain::Reward, &[&theme, &visit, scene_id, choice, &ordinal.to_string(), "grant"]),
+                pool_config.as_ref(),
             )?
         };
         if theme == "rogue_2" {
             rewards::add_commission_rewards(state, pkg, &detail, &current, choice, now, &mut deterministic_items);
             if !previewed_rewards {
-                if let Some(relic) = rewards::encounter_relic(choice, now, &event_index) {
+                if let Some(relic) = rewards::encounter_relic(choice, pick("reward") as i64, choice) {
                     deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
                     add_choice_reward(&mut deterministic_items, relic.into(), 1);
                 }
@@ -1526,7 +1559,7 @@ fn apply_choice_plan(
                     None
                 };
                 if quiet_room && effect.contains("珍贵的加工品") {
-                    if let Some(item) = grid::rare_room_vehicle(pkg, &detail, now, &event_index) {
+                    if let Some(item) = grid::rare_room_vehicle(pkg, &detail, pick("vehicle") as i64, choice) {
                         add_choice_reward(&mut deterministic_items, item, 1);
                     }
                 } else if let Some(kind) = kind {
@@ -1539,8 +1572,8 @@ fn apply_choice_plan(
                         if let Some(item) = scrap::random_id(
                             pkg,
                             |ty| ty == kind,
-                            now,
-                            &format!("{choice}|{event_index}|{n}"),
+                            pick("scrap") as i64,
+                            &format!("{choice}|{n}"),
                         ) {
                             add_choice_reward(&mut deterministic_items, item, 1);
                         }
@@ -1573,7 +1606,7 @@ fn apply_choice_plan(
                 state, pkg, &detail, &current, &theme, "relic", now, rewards::PoolPhase::Support,
             )?;
             if !pool.is_empty() {
-                let mut rng = SeededRng::new(seed(now, &theme, &format!("support|{choice}")));
+                let mut rng = SeededRng::new(pick("support"));
                 let pick = rng_below(&mut rng, pool.len());
                 deterministic_items.push((pool[pick.min(pool.len() - 1)].clone(), 1));
             }
@@ -1624,7 +1657,7 @@ fn apply_choice_plan(
                     "recruitCostAdd": if rules.coin.is_some() { -2 } else { 0 }
                 }},
             }));
-            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq + 1)?);
+            events.push(continuation.publish(state, &current, &player, &data.next_scene, seq + 1)?);
             set_event_seq(state, seq + 2)?;
             next_state = "PENDING";
         }
@@ -1666,7 +1699,7 @@ fn apply_choice_plan(
         }
         _ if grid_payment => {
             let seq = next_event_index(state)?;
-            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq)?);
+            events.push(continuation.publish(state, &current, &player, &data.next_scene, seq)?);
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
@@ -1710,7 +1743,7 @@ fn apply_choice_plan(
                 super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, choice, now)?;
                 map_changed = true;
             } else if rogue_2_teleport {
-                let map_seed = seed(now, &theme, &format!("teleport|{choice}|{event_index}"));
+                let map_seed = root.derive(random::RngDomain::MapTopology, &[&theme, &visit, "teleport", choice]);
                 super::portal::enter_rogue_2(state, pkg, &detail, &mut current, &mut player, map_seed)?;
                 let sanity = current["module"]["san"]["sanity"].as_i64()
                     .unwrap_or(100);
@@ -1781,7 +1814,7 @@ fn apply_choice_plan(
         {
             coin::finalize_roster(state, pkg, &mut current, choice)?;
             let seq = next_event_index(state)?;
-            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq)?);
+            events.push(continuation.publish(state, &current, &player, &data.next_scene, seq)?);
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
@@ -1848,10 +1881,7 @@ fn apply_choice_plan(
                 "type": "DICE",
                 "content": dice,
             }));
-            events.push(chain_scene_event_native(pkg,
-                &detail,
-                &current,
-                &player,
+            events.push(continuation.publish(state, &current, &player,
                 &data.next_scene,
                 seq + 1,
             )?);
@@ -1866,14 +1896,14 @@ fn apply_choice_plan(
                 rogue_6_duel_stage
             };
             let rogue_5_stage = if theme == "rogue_5" {
-                coin::trial_battle(choice, now, &event_index)
-                    .or(coin::trial_choice_stage(pkg, choice, &current, now, &event_index)?)
+                coin::trial_battle(choice, chance, choice)
+                    .or(coin::trial_choice_stage(pkg, choice, &current, chance, choice)?)
             } else {
                 None
             };
             let rogue_3_stage = routes::omen_battle(choice)
                 .map(str::to_owned)
-                .or_else(|| routes::exchange_battle(&detail, choice, now));
+                .or_else(|| routes::exchange_battle(&detail, choice, chance));
             let event_stage = match choice {
                 "choice_ro2_liar2_3" => Some("ro2_ev_1"),
                 "choice_ro2_san1_4" => Some("ro2_ev_2"),
@@ -1916,7 +1946,7 @@ fn apply_choice_plan(
                     }
                 }
                 if let Some(stage) = (theme == "rogue_1")
-                    .then(|| routes::route_battle(pkg,&detail,choice,now,&event_index))
+                    .then(|| routes::route_battle(pkg,&detail,choice,chance,choice))
                     .transpose()?.flatten()
                 {
                     let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
@@ -1941,7 +1971,7 @@ fn apply_choice_plan(
                 }
                 let seq = next_event_index(state)?;
                 if theme == "rogue_6" && choice == "choice_ro6_normal2_2" {
-                    let stage=routes::route_battle(pkg,&detail,choice,now,&event_index)?
+                    let stage=routes::route_battle(pkg,&detail,choice,chance,choice)?
                         .or_bad_request("当前狩猎事件没有可用关卡")?;
                     let event = grid::queue_marked_hunt(state, &mut current, &detail, &stage, seq)?;
                     events.push(event);
@@ -1997,10 +2027,7 @@ fn apply_choice_plan(
                     "type": "DICE",
                     "content": dice,
                 }));
-                events.push(chain_scene_event_native(pkg,
-                    &detail,
-                    &current,
-                    &player,
+                events.push(continuation.publish(state, &current, &player,
                     next_scene,
                     seq + 1,
                 )?);
@@ -2013,10 +2040,7 @@ fn apply_choice_plan(
                         || choice.starts_with("choice_ro6_sacrifice")))
             {
                 let seq = next_event_index(state)?;
-                events.push(chain_scene_event_native(pkg,
-                    &detail,
-                    &current,
-                    &player,
+                events.push(continuation.publish(state, &current, &player,
                     &data.next_scene,
                     seq,
                 )?);
@@ -2072,7 +2096,7 @@ fn apply_choice_plan(
         grid.project_followup(state, pkg, &detail, &current, &mut events, now, false);
     }
     if rules.scene == SceneStyle::Commission {
-        routes::project_commission_followups(state, pkg, &current, &mut player, mission_before, &mut events, now);
+        routes::project_commission_followups(state, pkg, &current, &mut player, mission_before, &mut events, pick("follow-up"));
     }
     if let Some(coin) = rules.coin {
         coin.project_followups(state, pkg, &detail, &current, &player, &data, &mut events, pool_config.as_ref(), agent_box)?;

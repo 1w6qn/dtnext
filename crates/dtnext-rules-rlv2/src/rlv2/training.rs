@@ -15,21 +15,7 @@ fn operator(theme: &str) -> Option<&'static str> {
 
 pub(super) fn rogue_5_ending(pkg: &Package, stage: &str) -> Option<String> {
     let detail = pkg.rogue_detail("rogue_5")?;
-    let stages = detail.list("Stages")?;
-    let boss = (0..stages.len()).find_map(|i| {
-        let row = stages.table(i)?;
-        (row.str("Key") == Some(stage))
-            .then_some(row)?
-            .table("Value")?
-            .str("SpecialNodeId")
-    })?;
-    let endings = detail.list("Endings")?;
-    (0..endings.len()).find_map(|i| {
-        let row = endings.table(i)?;
-        (row.table("Value")?.str("BossIconId") == Some(boss))
-            .then(|| row.str("Key").map(str::to_owned))
-            .flatten()
-    })
+    super::map::stage_ending(&detail, stage)
 }
 
 pub fn training_progress(state: &mut PlayerState, operator_id: &str) -> Value {

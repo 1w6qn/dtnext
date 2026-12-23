@@ -555,7 +555,7 @@ pub(in crate::rlv2) mod rogue_4 {
     }
 
     fn reroll_candidate(
-        state: &mut PlayerState, pkg: &Package, now: i64, node_index: &str, theme: &str,
+        state: &mut PlayerState, pkg: &Package, _now: i64, node_index: &str, theme: &str,
     ) -> RuleResult<bool> {
         let detail = some_or!(pkg.rogue_detail(theme), return Ok(false));
         let current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
@@ -632,11 +632,11 @@ pub(in crate::rlv2) mod rogue_4 {
             }
         }
 
-        let mut rng = SeededRng::new(seed(
-            now,
-            theme,
-            &format!("reroll-node|{zone_id}|{node_index}|{used_count}"),
-        ));
+        let seed = crate::rlv2::random::RunRandom::load(state)?.derive(
+            crate::rlv2::random::RngDomain::MapContent,
+            &[theme, "reroll-node", zone_key, zone_id, node_index, &used_count.to_string()],
+        );
+        let mut rng = SeededRng::new(seed);
         let Some(mut next_type) = shop.map(|_| EV_BATTLE_SHOP)
             .or_else(|| rogue_4_story::forced_reroll(&current, zone_id))
             .or_else(|| rogue_4_refresh::pick(state, pkg, &detail, &current, zone_id, current_type, &mut rng))

@@ -10,6 +10,34 @@ use dtnext_rules_core::prelude::*;
 use super::runtime::{Decision, RunTxn, pending::PendingQueue};
 use super::*;
 
+/// A node visit is identified by the actual traversal, not by a wire event number or click time.
+pub(in crate::rlv2) fn visit_key(player: &Value, zone: i64, x: i64, y: i64, arriving: bool) -> String {
+    let same = |entry: &&Value| entry["zone"].as_i64() == Some(zone)
+        && entry["position"]["x"].as_i64() == Some(x) && entry["position"]["y"].as_i64() == Some(y);
+    let visits = player.field_array("trace").into_iter().flatten().filter(same).count();
+    format!("{zone}:{x}:{y}:{}", (visits + usize::from(arriving)).max(1))
+}
+
+pub(in crate::rlv2) fn cursor_visit_key(player: &Value) -> Option<String> {
+    let cursor = player.get("cursor")?;
+    let pos = map::NodeCoord::parse(cursor.get("position")?)?;
+    Some(visit_key(player, cursor.field_i64("zone")?, pos.x, pos.y, false))
+}
+
+pub(in crate::rlv2) fn complete_visit(state: &mut PlayerState, current: &Value, player: &Value) -> RuleResult {
+    let Some(key) = cursor_visit_key(player) else { return Ok(()) };
+    let cursor = &player["cursor"];
+    let Some(zone) = cursor.field_i64("zone") else { return Ok(()) };
+    let Some(node) = map::NodeCoord::parse(&cursor["position"]).and_then(|p| p.index()) else { return Ok(()) };
+    let path = ["rlv2", "run", "completedVisits", &key];
+    if let Some(kind) = current["map"]["zones"][zone.to_string()]["nodes"][node.to_string()].field_i64("type") {
+        if crate::ext::ext_get(state, &path).is_none() {
+            crate::ext::ext_set(state, &path, json!({"zone":zone,"node":node,"type":kind}))?;
+        }
+    }
+    Ok(())
+}
+
 /// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
 pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
     super::runtime::opening::finish(state, pkg, now)
@@ -21,8 +49,7 @@ pub(super) fn enter_first_main_floor(
 ) -> RuleResult<Vec<Value>> {
     let rules = policy::require(theme)?;
     let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
-    let mode_grade = current["game"]["modeGrade"].i64_or_zero();
-    let map_seed = seed(now, &theme, &mode_grade.to_string());
+    let map_seed = random::RunRandom::load(state)?.derive(random::RngDomain::MapTopology, &[theme, "main", "1"]);
     let retained = saved_floor_cursor(&current, &player, 1, false)?;
     if let Some(cursor) = retained.as_ref().filter(|cursor| cursor["position"].is_object()) {
         player["cursor"] = cursor.clone();
@@ -294,13 +321,19 @@ fn open_node_scene(visit: &mut policy::NodeVisit<'_, '_, '_>, rules: &policy::No
         policy::require(theme)?.portal.branch.as_ref()
             .and_then(|branch| (branch.scene)(visit.state, visit.landing.zone, &visit.landing.index))
     } else { None };
-    let player = visit.current.get("player").unwrap_or(&Value::Null);
+    let mut player = visit.current.get("player").cloned().unwrap_or(Value::Null);
+    let visit_id = visit_key(&player, visit.landing.zone, visit.landing.x, visit.landing.y, true);
+    player["cursor"] = json!({"zone":visit.landing.zone, "position":{"x":visit.landing.x,"y":visit.landing.y}});
+    let player = &player;
     let mut scene = if let Some(id) = pinned.as_ref().and_then(Value::as_str).or(special.as_deref()).or(portal.as_deref()) {
-        super::choice::pinned_scene_content_native(visit.pkg, visit.detail, visit.current, player, id)?
+        let mut scene = super::choice::pinned_scene_content_native(visit.pkg, visit.detail, visit.current, player, id)?;
+        let stream = random::RunRandom::load(visit.state)?.derive(random::RngDomain::Reward, &[theme, &visit_id, id, "preview"]);
+        encounter::lock_previews(visit.state, visit.pkg, visit.detail, visit.current, &mut scene, stream, visit.now, visit.pool);
+        scene
     } else {
         build_scene_content(
             visit.pkg, visit.state, visit.detail, theme, visit.landing.kind, visit.current,
-            player, visit.now, visit.index, visit.pool,
+            player, visit.now, &visit_id, visit.pool,
         )?
     };
     (rules.filter_scene)(visit, &mut scene)?;

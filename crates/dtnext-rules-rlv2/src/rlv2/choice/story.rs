@@ -380,14 +380,13 @@ pub(in crate::rlv2) mod routes {
 
     pub(in crate::rlv2) fn project_commission_followups(
         state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value,
-        before: Option<i64>, events: &mut [Value], now: i64,
+        before: Option<i64>, events: &mut [Value], publication_seed: u64,
     ) {
         engine::rogue_2_commission::resources(player, current, before);
         for event in events {
-            engine::rogue_2_commission::continue_reward(state, pkg, current, event, now);
-            let seq = event["index"].str_or_empty().to_owned();
+            engine::rogue_2_commission::continue_reward(state, pkg, current, event, publication_seed);
             if let Some(scene) = event.pointer_mut("/content/scene") {
-                engine::rogue_2_events::project_terminal(state, current, scene, &seq, now);
+                engine::rogue_2_events::project_terminal(state, current, scene, publication_seed);
             }
         }
     }

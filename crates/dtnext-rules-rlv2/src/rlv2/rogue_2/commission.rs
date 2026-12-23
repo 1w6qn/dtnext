@@ -453,13 +453,8 @@ pub(in crate::rlv2) fn continue_reward(
     pkg: &Package,
     current: &Value,
     event: &mut Value,
-    now: i64,
+    publication_seed: u64,
 ) {
-    let seq = event["index"]
-        .as_str()
-        .and_then(|id| id.strip_prefix("e_"))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_default();
     let scene = some_or!(event.pointer_mut("/content/scene"), return);
     if !scene["id"]
         .as_str()
@@ -478,7 +473,7 @@ pub(in crate::rlv2) fn continue_reward(
         });
     if let Some(reward) = scene["id"]
         .as_str()
-        .and_then(|id| reward_scene(id, now, seq, extra))
+        .and_then(|id| reward_scene(id, publication_seed as i64, 0, extra))
     {
         *scene = reward;
     }

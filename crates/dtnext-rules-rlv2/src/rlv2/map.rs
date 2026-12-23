@@ -69,7 +69,7 @@ mod graph {
 }
 mod stages;
 pub(super) use stages::stage_pool;
-pub(super) use stages::bind_boss_variants;
+pub(super) use stages::{bind_boss_variants, change_stage, stage_ending};
 pub(super) use graph::{NodeCoord, ZoneGraph};
 use stages::bosses;
 pub(super) use bosses::linked_ending;
@@ -524,31 +524,35 @@ impl Grid {
         self.columns[x][y].add_edge(tx, ty, key);
     }
 
-    fn build_edges(&mut self, cols: &ColumnMaps, full: bool, vertical: Vertical, rules: &FloorConfig) {
-        let full = full && rules.forward_edge_percent.is_none();
-        let forward = percent(rules.forward_edge_percent.unwrap_or(cols.edge_percent.default_forward));
+    fn build_edges(&mut self, cols: &ColumnMaps, fixed_full: bool, vertical: Vertical, rules: &FloorConfig) {
+        let fixed_full = fixed_full && rules.forward_edge_percent.is_none();
+        let branch = percent(rules.forward_edge_percent.unwrap_or(cols.edge_percent.default_forward));
         let zone = self.zone;
         for x in 0..self.columns.len().saturating_sub(1) {
-            let nxt = self.columns[x + 1].len();
-            let column = &mut self.columns[x];
-            let mut covered = vec![false; nxt];
-            for (y, node) in column.iter_mut().enumerate() {
-                let mut targets: Vec<_> = (0..nxt).collect();
-                if !full {
-                    let mut rng = Rng::new(self.seed, &format!("map|edge|{zone}|{zone}|{x}|{y}"));
-                    let take = if nxt >= 2 && rng.chance(forward) { 2 } else { 1 };
-                    targets.sort_by_key(|&ty| (y.abs_diff(ty), ty));
-                    targets.truncate(take);
+            let right = self.columns[x + 1].len();
+            let left = &mut self.columns[x];
+            if right == 0 || left.is_empty() { continue; }
+            if fixed_full {
+                for src in left {
+                    for dst in 0..right { src.add_edge(x + 1, dst, false); }
                 }
-                for ty in targets {
-                    node.add_edge(x + 1, ty, false);
-                    covered[ty] = true;
-                }
+                continue;
             }
-            for (ty, reached) in covered.into_iter().enumerate() {
-                if !reached {
-                    let y = ty.min(column.len().saturating_sub(1));
-                    column[y].add_edge(x + 1, ty, false);
+
+            // A monotone walk covers both ordered columns without crossing. Branch
+            // density is local configuration, not a fitted or official probability.
+            let mut rng = Rng::new(self.seed, &format!("map|column_edges|{zone}|{x}"));
+            let (mut i, mut j) = (0, 0);
+            loop {
+                left[i].add_edge(x + 1, j, false);
+                let (di, dj) = (left.len() - 1 - i, right - 1 - j);
+                match (di, dj) {
+                    (0, 0) => break,
+                    (0, _) => j += 1,
+                    (_, 0) => i += 1,
+                    _ if !rng.chance(branch) => { i += 1; j += 1; }
+                    _ if rng.below(di + dj) < di => i += 1,
+                    _ => j += 1,
                 }
             }
         }

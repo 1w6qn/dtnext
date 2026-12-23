@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::random::{pool_index, pool_pick_indices, rng_below};
-use super::{has_relic, development, portal, recruit, scrap, seed, training_effects};
+use super::{has_relic, development, portal, recruit, scrap, training_effects};
 use super::runtime::profile::choice::{self as selection, rewards, routes, SceneStyle};
 
 pub(super) use super::event_kind::{
@@ -23,6 +23,7 @@ pub(super) struct ChoiceRow {
     pub(super) next_scene: String,
     pub(super) func_icon: String,
     pub(super) item_id: String,
+    hidden: bool,
     pub(super) locked: String,
     pub(super) description: String,
 }
@@ -35,6 +36,7 @@ fn choice_row(id: &str, value: Record<'_>) -> ChoiceRow {
         next_scene: value.str("NextSceneId").unwrap_or_default().to_owned(),
         func_icon: display.and_then(|row| row.str("FuncIconId")).unwrap_or_default().to_owned(),
         item_id: display.and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
+        hidden: value.bool("IsHiddenChoice") == Some(true),
         locked: value.str("LockedCoverDesc").unwrap_or_default().to_owned(),
         description: value.str("Description").unwrap_or_default().to_owned(),
     }
@@ -165,6 +167,19 @@ pub(super) fn scene_choice_available_with_pkg(
     if let Some(allowed) = authored_choice_condition(current, detail, choice) {
         return allowed;
     }
+    if let Some(names) = required_items(&choice.locked) {
+        let mut matched = Vec::new();
+        for name in names {
+            let mut rows = dtnext_data::record::key_values(detail.list("Items"))
+                .filter(|(_, row)| row.str("Name") == Some(name));
+            let Some((id, _)) = rows.next() else { return false };
+            if rows.next().is_some() { return false; }
+            matched.push(id);
+        }
+        return matched.into_iter().all(|id| has_relic(current, id) || scrap::has_instance(current, id)
+            || current["inventory"]["consumable"][id].as_i64().is_some_and(|n| n > 0))
+            && choice_costs_affordable(current, player, &choice.description);
+    }
     if theme == "rogue_5" {
         if let Some(fee) = routes::garden_pacify_fee(choice) {
             return pkg.is_some_and(|pkg| routes::can_pacify_garden(pkg, current, player, fee));
@@ -235,6 +250,24 @@ pub(super) fn scene_choice_available_with_pkg(
         return available;
     }
     choice_costs_affordable(current, player, &choice.description)
+}
+
+/// Only bind a complete native "需要<标记>物名</>和…" phrase: prose mentioning
+/// a relic (or a resource amount) is not proof of either an item requirement or a cost.
+fn required_items(locked: &str) -> Option<Vec<&str>> {
+    let mut text = locked.strip_prefix('（').and_then(|s| s.strip_suffix('）')).unwrap_or(locked)
+        .strip_prefix("需要")?;
+    let mut names = Vec::new();
+    loop {
+        let (tag, tail) = text.strip_prefix("<@ro")?.split_once('>')?;
+        let (theme, kind) = tag.split_once('.')?;
+        if theme.is_empty() || !theme.bytes().all(|b| b.is_ascii_digit()) || kind != "get" { return None; }
+        let (name, rest) = tail.split_once("</>")?;
+        if name.is_empty() || name.contains(['<', '>']) || name.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        names.push(name);
+        if rest.is_empty() { return Some(names); }
+        text = rest.strip_prefix('和')?;
+    }
 }
 
 pub(super) fn available_hope(player: &Value) -> i64 {
@@ -563,11 +596,13 @@ pub(super) fn build_scene_content(
     current: &Value,
     player: &Value,
     now: i64,
-    event_index: i64,
+    visit_key: &str,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Value> {
     let rules = selection::for_theme(theme);
-    if let Some(offer) = rules.scene.commissioned(node_type, detail, player, now, event_index) {
+    let root = crate::rlv2::random::RunRandom::load(state)?;
+    let stream = |purpose: &str, id: &str| root.derive(crate::rlv2::random::RngDomain::Scene, &[theme, visit_key, purpose, id]);
+    if let Some(offer) = rules.scene.commissioned(node_type, detail, player, stream("commission", "") as i64, 0) {
         return Ok(offer);
     }
     let mut scenes = scene_pool(detail, theme, node_type);
@@ -593,14 +628,11 @@ pub(super) fn build_scene_content(
         });
     }
     RuleError::reject_if(scenes.is_empty(), "该主题没有可用的场景事件")?;
-    let mut rng = SeededRng::new(seed(
-        now,
-        theme,
-        &format!("scene|{node_type}|{event_index}"),
-    ));
-    let index = pool_index(&mut rng, &scenes, pool_config, PoolKind::Scene)
+    let mut lottery = SeededRng::new(stream("scene-pool", &node_type.to_string()));
+    let index = pool_index(&mut lottery, &scenes, pool_config, PoolKind::Scene)
         .or_bad_request("场景池没有启用的候选")?;
     let scene_id = scenes[index].clone();
+    let mut rng = SeededRng::new(stream("options", &scene_id));
     let stem = scene_id
         .strip_prefix("scene_")
         .unwrap_or(&scene_id)
@@ -649,7 +681,7 @@ pub(super) fn build_scene_content(
             .and_then(|n|usize::try_from(n).ok()).filter(|n|*n>0).or_internal("缺少有效的自定义场景选项上限")?;
         let family: Vec<_> = all_choices
             .iter()
-            .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
+            .filter(|choice| !choice.hidden && choice.id.starts_with(&family_prefix) && choice.ty != 1)
             // 梦中之会的 11–20 是第二轮交换，均通往醒来场景。
             .filter(|choice| scene_id != "scene_ro2_exchange_enter"
                 || choice.next_scene != "scene_ro2_exchange_10")
@@ -719,7 +751,7 @@ pub(super) fn build_scene_content(
                 &stem,
                 choice,
                 now,
-                event_index,
+                root.derive(crate::rlv2::random::RngDomain::Reward, &[theme, visit_key, &scene_id, &choice.id, "preview"]),
                 pool_config,
             )
         } else {
@@ -734,7 +766,9 @@ pub(super) fn build_scene_content(
         let has_ticket = recruit::stashed_ticket_count(current) > 0;
         menu.insert("choice_ro6_rest_7", has_ticket, Vec::new());
     }
-    Ok(menu.finish(&scene_id))
+    let mut scene = menu.finish(&scene_id);
+    encounter::supplement(pkg, detail, current, player, &mut scene);
+    Ok(scene)
 }
 
 /// 专属条件还会修改可选状态，必须在主题投影完成后检查。
@@ -767,13 +801,13 @@ fn roll_choice_rewards(
     stem: &str,
     choice: &ChoiceRow,
     now: i64,
-    event_index: i64,
+    reward_seed: u64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<Value> {
     if stem.contains("task") || (theme == "rogue_2" && !choice.item_id.is_empty()) {
         return Vec::new();
     }
-    if let Some(id) = rewards::encounter_relic(&choice.id, now, &event_index.to_string()) {
+    if let Some(id) = rewards::encounter_relic(&choice.id, reward_seed as i64, "preview") {
         return vec![json!({"id":id,"type":"ITEM","count":1})];
     }
     let kind = match choice.func_icon.as_str() {
@@ -804,11 +838,7 @@ fn roll_choice_rewards(
     if pool.is_empty() {
         return Vec::new();
     }
-    let mut rng = SeededRng::new(seed(
-        now,
-        theme,
-        &format!("reward|{event_index}|{}", choice.id),
-    ));
+    let mut rng = SeededRng::new(reward_seed);
     let count = if kind == "relic" {
         relic_reward_count(&choice.description)
     } else {
@@ -1033,7 +1063,7 @@ pub(in crate::rlv2) mod menu {
 pub(in crate::rlv2) mod encounter {
     use crate::rlv2::*;
     use crate::rlv2::runtime::profile::choice as selection;
-    use dtnext_rules_core::prelude::{RuleError, RuleOptionExt, RuleResult};
+    use dtnext_rules_core::prelude::{JsonFields, JsonValueExt, RuleError, RuleOptionExt, RuleResult};
 
     /// Projection written to the client and persisted on the scene event. Resolving
     /// a choice must use this snapshot, not rebuild the scene or sample its pool.
@@ -1060,6 +1090,47 @@ pub(in crate::rlv2) mod encounter {
         }
     }
 
+    pub(in crate::rlv2) fn supplement(
+        pkg: &Package, detail: &Record<'_>, current: &Value, player: &Value, scene: &mut Value,
+    ) {
+        let Some(id) = scene.field_str("id") else { return };
+        let phase = crate::rlv2::buffs::Phase::EnterNode;
+        let active = crate::rlv2::buffs::View::for_run(pkg, current).active(phase);
+        let additions = active.rows("force_add_choice").filter_map(|buff| {
+            buff.label_value("scene_ids")?.split(',').map(str::trim).any(|target| target == id)
+                .then(|| buff.label_value("choice_id")).flatten()
+        }).collect::<std::collections::BTreeSet<_>>();
+        for id in additions {
+            if scene["choices"].get(id).is_some() { continue; }
+            let Some(row) = super::find_choice(detail, id) else { continue };
+            let enabled = super::scene_choice_available_with_pkg(Some(pkg), current, player, detail, &row)
+                && !selection::rewards::dual_recruit_choice(current["game"]["theme"].str_or_empty(), &row);
+            scene["choices"][id] = json!(i64::from(enabled));
+            scene["choiceAdditional"][id] = json!({"rewards":[]});
+        }
+    }
+
+    /// Ordinary displayed trade rewards belong to the newly produced menu, even
+    /// when it follows another choice. Already-published additions always win.
+    pub(in crate::rlv2) fn lock_previews(
+        state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+        scene: &mut Value, stream: u64, now: i64, pools: Option<&RunPoolConfig>,
+    ) {
+        let Some(scene_id) = scene.field_str("id").map(str::to_owned) else { return };
+        let theme = current["game"]["theme"].str_or_empty();
+        let ids: Vec<_> = scene["choices"].as_object().into_iter().flatten()
+            .filter(|(_, flag)| flag.as_i64() == Some(1)).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            if scene["choiceAdditional"][&id]["rewards"].as_array().is_some_and(|items| !items.is_empty()) { continue; }
+            let Some(row) = super::find_choice(detail, &id) else { continue };
+            let stem = scene_id.strip_prefix("scene_").unwrap_or(&scene_id);
+            if row.ty != 10 || !row.item_id.is_empty() { continue; } // TRADE_PROB_SHOW, fixed native items need no preview
+            let seed = crate::rlv2::common::seed(stream as i64, theme, &id);
+            let preview = super::roll_choice_rewards(state, pkg, detail, theme, current, stem, &row, now, seed, pools);
+            if !preview.is_empty() { scene["choiceAdditional"][&id]["rewards"] = json!(preview); }
+        }
+    }
+
     pub(in crate::rlv2) struct ProjectedChoice {
         rewards: Vec<Value>,
     }
@@ -1069,7 +1140,7 @@ pub(in crate::rlv2) mod encounter {
             let choices = scene["choices"].as_object().or_bad_request("当前场景没有可选选项")?;
             let selected = choices.get(id).and_then(Value::as_i64)
                 .ok_or_else(|| RuleError::bad_request(format!("场景选项不存在：{id}")))?;
-            RuleError::reject_if(!authored_condition.unwrap_or(selected != 0), "该场景选项当前不可选择")?;
+            RuleError::reject_if(selected == 0 || authored_condition == Some(false), "该场景选项当前不可选择")?;
             let rewards = scene.get("choiceAdditional")
                 .and_then(|additional| additional.get(id))
                 .and_then(|choice| choice.get("rewards"))

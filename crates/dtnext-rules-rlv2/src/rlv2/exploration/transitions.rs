@@ -150,7 +150,8 @@ mod rogue_6 {
     ) -> RuleResult {
         rogue_6_mechanics::start_hunt(state, now, stage_id, Some(battle_id))?;
         mercenary::record_squad(state, squad)?;
-        rogue_6_battle::prepare(state, pkg, squad)
+        rogue_6_battle::prepare(state, pkg, squad)?;
+        crate::rlv2::battle::record_battle_squad(state, squad)
     }
 }
 

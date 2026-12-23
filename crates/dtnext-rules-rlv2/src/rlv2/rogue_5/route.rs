@@ -138,7 +138,7 @@ pub(super) fn generate(
             }
         }
     }
-    grid.build_edges(cols, true, Vertical::None, rules);
+    grid.build_edges(cols, false, Vertical::None, rules);
     if options.winding_paths || options.merchant_paths {
         for x in 0..last {
             for y in 1..grid.columns[x].len() {
