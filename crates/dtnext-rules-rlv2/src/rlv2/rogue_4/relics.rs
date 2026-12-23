@@ -101,7 +101,8 @@ pub(in crate::rlv2) fn on_gain(
         current["inventory"]["relic"][&slot]["layer"] = json!(init as i64);
     }
     super::super::training_effects::apply_granted_recruits(state, pkg, THEME, id, &mut current["troop"])?;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-gain|{slot}|{base}")));
+    let draw = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Reward, &[THEME, "relic-gain", &slot, base]);
+    let mut rng = SeededRng::new(draw);
     let mut pushes = Vec::new();
     for buff in buffs {
         if buff.key == "count_a_to_b" && buff.text("id_b").as_deref() == Some("rogue_4_shield") {
@@ -262,9 +263,9 @@ pub(in crate::rlv2) fn node_rewards(
     player: &mut Value,
     node_type: i64,
     now: i64,
-    event: i64,
+    draw: u64,
 ) -> RuleResult {
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("node|{event}")));
+    let mut rng = SeededRng::new(draw);
     let node = pkg
         .enum_name("enum__Torappu_RoguelikeEventType", node_type)
         .unwrap_or_default();
@@ -302,7 +303,8 @@ pub(in crate::rlv2) fn floor_rewards(
     now: i64,
 ) -> RuleResult {
     let zone = format!("zone_{floor}");
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("floor|{floor}")));
+    let draw = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Reward, &[THEME, "floor", &zone]);
+    let mut rng = SeededRng::new(draw);
     let (returns, ordinary): (Vec<_>, Vec<_>) = effects(pkg, current, "zone_into_reward")
         .into_iter()
         .filter(|(_, buff)| buff.text("zone").as_deref() == Some(zone.as_str()))
@@ -350,7 +352,9 @@ pub(in crate::rlv2) fn hidden_rewards(
 ) -> RuleResult {
     project_layers(pkg, detail, current, player);
     let zone = player["cursor"]["zone"].i64_or_zero();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("hidden|{zone}")));
+    let visit = crate::rlv2::exploration::cursor_visit_key(player).unwrap_or_else(|| zone.to_string());
+    let draw = crate::rlv2::random::RunRandom::load(state)?.derive(crate::rlv2::random::RngDomain::Reward, &[THEME, "hidden", &visit]);
+    let mut rng = SeededRng::new(draw);
     let buffs = effects(pkg, current, "secret_into_reward")
         .into_iter()
         .map(|(_, buff)| buff);
@@ -599,6 +603,7 @@ pub(in crate::rlv2) fn battle_finished(
     old_level: i64,
     new_level: i64,
     now: i64,
+    draw: i64,
 ) -> RuleResult {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
@@ -609,7 +614,7 @@ pub(in crate::rlv2) fn battle_finished(
             state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, stage));
+    let mut rng = SeededRng::new(seed(draw, THEME, stage));
     let node = pkg
         .enum_name("enum__Torappu_RoguelikeEventType", node_type)
         .unwrap_or_default();

@@ -370,10 +370,7 @@ pub(in crate::rlv2) fn ending_boss_choice(
 }
 
 pub(in crate::rlv2) fn change_ending(player: &mut Value, ending: &str) {
-    if player["toEnding"].as_str() != Some(ending) {
-        player["toEnding"] = json!(ending);
-        player["chgEnding"] = json!(true);
-    }
+    crate::rlv2::route::project_destination(player, ending);
 }
 
 pub(in crate::rlv2) fn on_story_relic(current: &Value, player: &mut Value, id: &str) {
@@ -480,6 +477,8 @@ pub(in crate::rlv2) fn settle_stele(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     detail: &Record<'_>,
+    player: &mut Value,
+    pushes: &mut Vec<Value>,
     fled_or_killed: bool,
     hp: Option<f64>,
     now: i64,
@@ -514,7 +513,8 @@ pub(in crate::rlv2) fn settle_stele(
         return Ok(());
     }
     crate::ext::ext_remove(state, BODY_HP)?;
-    gain_exploration_relic(state, pkg, &mut current, THEME, stele, now)?;
+    pushes.extend(RunRewards::new(pkg, THEME, detail, now)
+        .from_source(crate::rlv2::economy::RewardSource::Battle).give(state, player, &mut current, stele, 1)?);
     current["inventory"]["relic"]
         .as_object_mut()
         .unwrap()

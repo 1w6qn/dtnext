@@ -21,7 +21,7 @@ pub(in crate::rlv2) mod battle_start {
             player["property"] = current["player"]["property"].clone();
         }
         fn node_entry(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
-            relics::node_rewards(p.state, p.pkg, p.detail, p.current, p.player, p.kind, p.fight.now, p.event_index)?;
+            relics::node_rewards(p.state, p.pkg, p.detail, p.current, p.player, p.kind, p.fight.now, p.fight.scope.reward(p.fight.stage, "node"))?;
             challenge::after_node(p.state, p.pkg, p.current, p.player, p.kind, p.fight.now)
         }
         fn moved_loadout(&self, p: &mut MovePhase<'_, '_>, loadout: &mut Loadout) -> RuleResult {
@@ -73,7 +73,7 @@ pub(in crate::rlv2) mod battle_start {
     }
 
     fn boxes(pkg: &Package, detail: &Record<'_>, current: &Value, fight: &Start<'_>) -> RuleResult<Value> {
-        relics::battle_boxes(pkg, detail, current, fight.stage, seed(fight.now, mechanics::THEME, fight.id))
+        relics::battle_boxes(pkg, detail, current, fight.stage, fight.scope.battle(fight.stage, "chests"))
     }
 }
 
@@ -84,7 +84,10 @@ pub(in crate::rlv2) mod battle_finish {
 
     pub(in crate::rlv2) struct Rogue4;
     impl FinishRules for Rogue4 {
-        fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        fn scored_slot(&self, b: &FinishInput<'_>, r: &Resolution) -> Option<&'static str> {
+            b.cleared_slot(r, false)
+        }
+        fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &EncounterSetup<'_>) -> RuleResult<Verdict> {
             let ending = state.get(&["rlv2", "current"])
                 .and_then(|current| story::stage_ending(&current, b.zone, b.stage)).map(str::to_owned);
             let terminal_defeat = b.stage == rescue::TERMINAL_STAGE
@@ -99,7 +102,7 @@ pub(in crate::rlv2) mod battle_finish {
         fn early_damage(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution) -> RuleResult {
             let report = p.battle.outcome;
             if r.verdict.special != Encounter::ChallengeDuel && report.played_out() {
-                let life = Life::before(p.player);
+                let life = Life::at_start(p.battle.snapshot, p.player);
                 // HP encodes objective values; escaped enemies are separately recorded for missions.
                 let loss = report.hp_left.map_or_else(|| report.rogue_4().map_or(0, |f| f.exit_damage), |left| life.missing(left));
                 r.deduct(p.player, life, loss);
@@ -145,16 +148,16 @@ pub(in crate::rlv2) mod battle_finish {
             let b = p.battle;
             let mut current = mechanics::current(p.state)?;
             let level = p.player["property"]["level"].as_i64().unwrap_or(before);
-            let battle_id = b.snapshot["battleId"].str_or_empty();
+            let battle_id = b.reward_key();
             let draw = r.verdict.special.is_draw(b.outcome);
             let groups = if r.victory || draw {
                 let bonus = if perfect && !draw {
                     use crate::rlv2::development::effects::{self, Effect};
                     effects::run(p.state, p.pkg, b.theme, Effect::PerfectFragment)
                 } else { 0 };
-                mechanics::battle_rewards(p.pkg, &current, b.now, battle_id, b.kind, b.outcome, draw, perfect, bonus)?
+                mechanics::battle_rewards(p.pkg, &current, b.reward_seed(), battle_id, b.kind, b.outcome, draw, perfect, bonus)?
             } else { Vec::new() };
-            relics::battle_finished(p.state, p.pkg, detail, &mut current, p.player, b.stage, b.kind, r.victory, perfect, b.outcome, before, level, b.now)?;
+            relics::battle_finished(p.state, p.pkg, detail, &mut current, p.player, b.stage, b.kind, r.victory, perfect, b.outcome, before, level, b.now, b.reward_seed())?;
             mechanics::finish_battle(p.pkg, &mut current, before, level);
             // This is the continuing reward path, including a played-out rescued defeat.
             if b.outcome.played_out() {
@@ -199,7 +202,7 @@ pub(in crate::rlv2) mod battle_finish {
             let mut groups = p.extras.groups;
             let b = p.battle;
             crate::rlv2::battle_reward::append_recruit_ticket_rewards(
-                p.state, p.pkg, p.detail, b.theme, b.now, b.snapshot["battleId"].str_or_empty(), &mut groups,
+                p.state, p.pkg, p.detail, b.theme, b.reward_seed(), b.reward_key(), &mut groups,
             )?;
             Ok(groups)
         }

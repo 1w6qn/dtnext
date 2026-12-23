@@ -717,13 +717,14 @@ fn effects(pkg: &Package, current: &Value, keys: &[&str]) -> Vec<(String, RelicB
 }
 
 fn move_reward(
-    pkg: &Package, current: &Value, buff: &RelicBuff, salt: &str,
+    pkg: &Package, buff: &RelicBuff, draw: u64,
 ) -> Option<(String, i64)> {
     let weights = buff.text("weights")?.split(',')
         .map(|text| text.parse::<usize>().ok()).collect::<Option<Vec<_>>>()?;
     let total = weights.iter().sum::<usize>();
     if total == 0 { return None; }
-    let mut roll = rng_below(&mut rng_for(current, salt), total);
+    let mut rng = SeededRng::new(draw);
+    let mut roll = rng_below(&mut rng, total);
     let index = weights.iter().position(|weight| {
         if roll < *weight { return true; }
         roll -= *weight;
@@ -732,7 +733,7 @@ fn move_reward(
     let count = buff.text("counts")?.split(',').nth(index)?.parse().ok()?;
     let id = match buff.text("rewards")?.split(',').nth(index)? {
         "EMPTY" => return None,
-        "pool_all_totem" => random_totem(current, pkg, &format!("totem|{salt}"))?,
+        "pool_all_totem" => pick(&totem_options(pkg)?, &mut rng)?.to_string(),
         id => id.to_owned(),
     };
     Some((id, count))
@@ -740,7 +741,7 @@ fn move_reward(
 
 pub(in crate::rlv2) fn node_rewards(
     state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>, current: &mut Value,
-    node_type: i64, x: i64, now: i64, event: i64,
+    node_type: i64, x: i64, now: i64, draw: u64,
 ) -> RuleResult {
     let vision = exploration::vision_value(&current["module"]);
     let direction = current["player"]["cursor"]["position"]["x"].as_i64()
@@ -763,8 +764,7 @@ pub(in crate::rlv2) fn node_rewards(
         }
         if buff.key == "move_reward" {
             if direction.is_some() && buff.text("move_type").as_deref() == direction {
-                let salt = format!("move|{event}|{slot}");
-                grants.extend(move_reward(pkg, current, &buff, &salt));
+                grants.extend(move_reward(pkg, &buff, seed(draw as i64, THEME, &slot)));
             }
         } else if buff.text("node").is_some_and(|types| types.split(',').any(|ty| {
             ty == node || (ty == "NOBAT" && node_type != 0 && node_type & (7 | EV_BATTLE_SHOP | 134_217_728) == 0)
@@ -795,9 +795,9 @@ pub(in crate::rlv2) fn chaos_exp_bonus(pkg: &Package, current: &Value) -> i64 {
 /// A completed defeat can stack resources explicitly awarded after a battle,
 /// but it does not roll victory rewards or increment elite-victory counters.
 pub(in crate::rlv2) fn defeat_layers(
-    state: &mut PlayerState, pkg: &Package, current: &mut Value, battle_id: &str,
+    state: &mut PlayerState, pkg: &Package, current: &mut Value, draw: u64,
 ) -> RuleResult {
-    let mut rng = rng_for(current, &format!("battle-defeat-layer|{battle_id}"));
+    let mut rng = SeededRng::new(seed(draw as i64, THEME, "battle-defeat-layer"));
     if crate::rlv2::battle::layers::advance(pkg, current, THEME, "layer_after_battle_data", |_, buff| {
         if buff.text("suffix").is_some()
             || buff.num("is_success").is_some_and(|value| value != 0.0)
@@ -817,10 +817,10 @@ pub(in crate::rlv2) fn victory_effects(
     pkg: &Package,
     current: &mut Value,
     player: &mut Value,
-    battle_id: &str,
+    draw: u64,
     node_type: i64,
 ) -> RuleResult<i64> {
-    let mut rng = rng_for(current, &format!("victory|{battle_id}"));
+    let mut rng = SeededRng::new(seed(draw as i64, THEME, "victory"));
     let before = player["property"]["hp"]["current"].i64_or_zero();
     for (slot, buff) in effects(pkg, current, &["layer_after_battle_data", "battle_extra_reward"]) {
         if !rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0)) {
@@ -866,9 +866,9 @@ pub(in crate::rlv2) fn victory_effects(
 
 pub(in crate::rlv2) fn battle_boxes(
     rules: &crate::rlv2::battle::ChestRules,
-    detail: &Record<'_>, current: &Value, stage: &str, battle_id: &str,
+    detail: &Record<'_>, current: &Value, stage: &str, chest_seed: u64,
 ) -> RuleResult<Value> {
-    let mut rng = rng_for(current, &format!("boxes|{battle_id}"));
+    let mut rng = SeededRng::new(chest_seed);
     let guaranteed = rogue_3_modes::investigation(current) == Some(3);
     super::super::battle::roll_chests(rules, detail, stage, &mut rng, 1.0, guaranteed)
 }
@@ -914,9 +914,14 @@ pub(in crate::rlv2) fn battle_rewards(
     node_type: i64,
     zone: i64,
     salt: &str,
+    draw: i64,
     now: i64,
 ) -> RuleResult<Vec<Vec<Value>>> {
-    let mut rng = rng_for(current, salt);
+    let stream = |label: &str| SeededRng::new(seed(draw, THEME, label));
+    let select_totem = |label: &str| -> Option<String> {
+        pick(&totem_options(pkg)?, &mut stream(label)).map(|id| (*id).to_owned())
+    };
+    let mut rng = stream(salt);
     let boss = node_type & 4 != 0;
     let elite = node_type & 2 != 0;
     let gold = if boss {
@@ -929,7 +934,7 @@ pub(in crate::rlv2) fn battle_rewards(
     let mut groups = Vec::new();
     for (slot, buff) in effects(pkg, current, &["add_totem_drop"]) {
         if rng_chance(&mut rng, buff.num("rate").unwrap_or(0.0)) {
-            if let Some(id) = random_totem(current, pkg, &format!("extra|{salt}|{slot}")) {
+            if let Some(id) = select_totem(&format!("extra|{salt}|{slot}")) {
                 groups.push(vec![json!({"id":id,"count":1,"sub":0})]);
             }
         }
@@ -963,7 +968,7 @@ pub(in crate::rlv2) fn battle_rewards(
     };
     let mut totems = Vec::new();
     for n in 0..totem_count {
-        if let Some(id) = random_totem(current, pkg, &format!("battle|{salt}|{n}")) {
+        if let Some(id) = select_totem(&format!("battle|{salt}|{n}")) {
             totems.push(json!({"id":id,"count":1,"sub":n}));
         }
     }
@@ -974,7 +979,7 @@ pub(in crate::rlv2) fn battle_rewards(
         if extra > 0 {
             let mut remaining = totem_options(pkg).unwrap_or_default();
             remaining.retain(|id| !totems.iter().any(|item| item["id"].as_str() == Some(*id)));
-            let mut rng = rng_for(current, &format!("growth-totem-choice|{salt}"));
+            let mut rng = stream(&format!("growth-totem-choice|{salt}"));
             for _ in 0..extra {
                 if remaining.is_empty() { break; }
                 let Some(&id) = pick(&remaining, &mut rng) else { break; };
@@ -993,7 +998,7 @@ pub(in crate::rlv2) fn battle_rewards(
         let pool = relic_pool(state, detail, current, now);
         if let Some(id) = pick(&pool, &mut rng) {
             let mut items = vec![json!({"id":id,"count":1,"sub":0})];
-            let mut extras = rng_for(current, &format!("clover|{salt}"));
+            let mut extras = stream(&format!("clover|{salt}"));
             crate::rlv2::battle::extend_collectible_choices(
                 pkg, current, &mut items, pool.iter().map(String::as_str), None, &mut extras,
             );

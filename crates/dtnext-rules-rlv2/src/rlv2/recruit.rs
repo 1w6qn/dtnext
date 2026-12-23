@@ -386,13 +386,13 @@ pub struct RecruitOutcome {
 
 fn record_recruit(
     state: &mut PlayerState,
-    _pkg: &Package,
+    pkg: &Package,
     current: &Value,
     ticket: &Value,
     result: &Value,
     cost: i64,
 ) -> RuleResult {
-    super::settle::record_recruit(state, current, ticket, result, cost)?;
+    super::settle::record_recruit(state, pkg, current, ticket, result, cost)?;
     let upgrade = result["isUpgrade"] == true;
     if upgrade {
         run_counter_add(state, &["upgradeChar"], 1);

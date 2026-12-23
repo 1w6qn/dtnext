@@ -254,15 +254,18 @@ pub(in crate::rlv2) mod damage {
     /// extra loss or supply an authored per-enemy fallback; splitting always
     /// spends shields first and caps damage at the actual pre-hit balance.
     pub(in crate::rlv2) struct Life {
-        hp: i64,
-        shield: i64,
+        pub hp: i64,
+        pub max_hp: i64,
+        pub shield: i64,
     }
 
     impl Life {
-        pub(in crate::rlv2) fn before(player: &Value) -> Self {
+        pub(in crate::rlv2) fn at_start(snapshot: &Value, player: &Value) -> Self {
+            let property = snapshot.get("baseline").unwrap_or(&player["property"]);
+            let hp = property["hp"]["current"].i64_or_zero().max(0);
             Self {
-                hp: player["property"]["hp"]["current"].i64_or_zero().max(0),
-                shield: player["property"]["shield"].i64_or_zero().max(0),
+                hp, max_hp: property["hp"]["max"].as_i64().unwrap_or(hp),
+                shield: property["shield"].i64_or_zero().max(0),
             }
         }
 

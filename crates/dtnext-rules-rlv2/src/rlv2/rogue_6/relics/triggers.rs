@@ -451,7 +451,7 @@ pub(in crate::rlv2) fn battle_layers(
     current: &mut Value,
     player: &mut Value,
     stage: &str,
-    battle_id: &str,
+    draw: i64,
     victory: bool,
     perfect: bool,
     hunt: bool,
@@ -490,11 +490,11 @@ pub(in crate::rlv2) fn battle_layers(
         if !victory && positive(&effect, "is_success") > 0 {
             continue;
         }
-        let salt = format!("relic-stack|{id}|{battle_id}");
+        let salt = format!("relic-stack|{slot}|{id}");
         let delta = match effect.text("suffix").as_deref() {
             Some("rogue6Relic60KillCnt") => kills,
             None => i64::from(
-                SeededRng::new(seed(now, THEME, &salt)).next_f64()
+                SeededRng::new(seed(draw, THEME, &salt)).next_f64()
                     < effect.num("prob").unwrap_or(1.),
             ),
             _ => 0,
@@ -552,7 +552,7 @@ pub(in crate::rlv2) fn battle_drops(
     receipt: &str,
     rewards: &mut Vec<Value>,
 ) -> RuleResult {
-    let battle_id = snapshot["battleId"].str_or_empty();
+    let battle_id = crate::rlv2::battle::setup::reward_subject(snapshot);
     if !stage.starts_with("ro6_duel_") {
         let extra = buffs(pkg, current, "battle_extra_recruit_ticket")
             .iter()

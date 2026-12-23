@@ -156,10 +156,7 @@ pub(in crate::rlv2) fn update_route(current: &Value, player: &mut Value) {
     } else {
         ENDINGS[0]
     };
-    if player["toEnding"].as_str() != Some(ending) {
-        player["toEnding"] = json!(ending);
-        player["chgEnding"] = json!(true);
-    }
+    crate::rlv2::route::project_destination(player, ending);
 }
 
 pub(in crate::rlv2) fn stage_ending(current: &Value, zone: i64, stage: &str) -> Option<&'static str> {

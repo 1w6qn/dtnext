@@ -288,12 +288,7 @@ pub(crate) fn stage_ending(detail: &Record<'_>, current: &Value, zone: i64, stag
 
 fn preview_ending(detail: &Record<'_>, current: &Value, player: &mut Value) -> Option<Value> {
     let ending = deeper_ending(current).unwrap_or(ENDINGS[usize::from(knight_active(detail, current))]);
-    if player["toEnding"].as_str() == Some(ending) {
-        return None;
-    }
-    player["toEnding"] = json!(ending);
-    player["chgEnding"] = json!(true);
-    Some(push::change_ending())
+    crate::rlv2::route::notify_destination(player, ending)
 }
 
 pub(in crate::rlv2) fn relic_ending_preview(
@@ -336,9 +331,10 @@ pub(in crate::rlv2) fn after_battle(
     if !knight_active(&detail, &current) {
         return Ok(Vec::new());
     }
-    gain_exploration_relic(state, pkg, &mut current, THEME, reward, now)?;
+    let pushes = RunRewards::new(pkg, THEME, &detail, now)
+        .from_source(crate::rlv2::economy::RewardSource::Battle).give(state, player, &mut current, reward, 1)?;
     state.save_part("inventory", &current["inventory"])?;
-    Ok(preview_ending(&detail, &current, player).into_iter().collect())
+    Ok(pushes)
 }
 
 const RUBBLE_LEFT: u8 = 1;

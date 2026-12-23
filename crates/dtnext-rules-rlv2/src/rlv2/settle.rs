@@ -5,7 +5,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
-use super::common::{self, default_ending, mode_id};
+use super::common::{self, mode_id};
+use super::route::RunTermination;
 use super::runtime::{RunTxn, pending::PendingQueue, profile::Topic};
 pub(super) mod policy;
 use policy::{FloorScore, GrowthCurrency, RecordPhase, ScoreInput, SettlementPolicy};
@@ -370,6 +371,12 @@ fn local_score_breakdown(
     let elite = record_i64(record, "cntBattleElite");
     let boss = record_i64(record, "cntBattleBoss");
     let (steps, items, recruits) = rules.hooks.score_activity(state, pkg, &input, steps);
+    // The six original themes differ in what is scored; grid uses its own confirmed
+    // hire semantics and extra steps. Preserve its existing counters on old *and* new runs.
+    let items = crate::ext::ext_get_i64(state, &["rlv2", "run", "facts", "items"]).unwrap_or(items);
+    let recruits = if theme == "rogue_6" { recruits } else {
+        crate::ext::ext_get_i64(state, &["rlv2", "run", "facts", "scoredRecruits"]).unwrap_or(recruits)
+    };
     Ok(BaseScoring::breakdown(rules.floors, zones, [steps, normal, elite, boss, items, recruits]))
 }
 
@@ -387,10 +394,13 @@ fn build_score(
     outer: &Value,
     growth_score_cap: Option<i64>,
 ) -> RuleResult<Value> {
-    let detail = local_score_breakdown(state, pkg, theme, mode, record, brief, success, current)?;
-    let factor = score_factor(pkg, theme, mode, mode_grade)?;
-    let raw = detail.iter().fold(0i64, |sum, row| sum.saturating_add(row[1]));
-    let score = factor.apply(raw);
+    let frozen = match crate::ext::ext_read::<FrozenScore>(state, &["rlv2", "run", "terminalScore"])? {
+        Some(frozen) => frozen,
+        // The old GAME_SETTLE event has its own fixed record/brief but no private
+        // score snapshot. Use that record and the original compatibility path.
+        None => FrozenScore::capture(state, pkg, theme, mode, mode_grade, record, brief, success, current)?,
+    };
+    let FrozenScore { detail, factor, score } = frozen;
     let bp_from = outer_get_i64(outer, "bp", "point");
     let buff_score_before = outer_get_i64(outer, "buff", "score");
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
@@ -399,7 +409,7 @@ fn build_score(
     let accumulation_after = advance_buff_score(buff_score_before, score, growth_score_cap);
     Ok(json!({
         "detail": detail,
-        "scoreFactor": factor_json(factor.display),
+        "scoreFactor": factor_json(factor),
         "score": score,
         "buff": efficiency,
         "bp": { "cnt": bp_cnt, "from": bp_from, "to": bp_from },
@@ -407,6 +417,26 @@ fn build_score(
         "gpChange": [point_owned, point_owned],
         "accumulation": [buff_score_before, accumulation_after],
     }))
+}
+
+/// Native brief/record stay on the wire. The scored rows/factor are frozen in the
+/// same candidate as GAME_SETTLE so collection may still happen after reconnect.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FrozenScore {
+    detail: [[i64; 2]; 7],
+    factor: f64,
+    score: i64,
+}
+
+impl FrozenScore {
+    #[allow(clippy::too_many_arguments)]
+    fn capture(state: &mut PlayerState, pkg: &Package, theme: &str, mode: &str, grade: i64,
+               record: &Value, brief: &Value, success: i64, current: &Value) -> RuleResult<Self> {
+        let detail = local_score_breakdown(state, pkg, theme, mode, record, brief, success, current)?;
+        let factor = score_factor(pkg, theme, mode, grade)?;
+        let raw = detail.iter().fold(0i64, |sum, row| sum.saturating_add(row[1]));
+        Ok(Self { detail, score: factor.apply(raw), factor: factor.display })
+    }
 }
 
 struct ScoreFactor {
@@ -572,6 +602,14 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+/// Introduced only on createGame. Older runs retain their original counters.
+pub(super) fn start_run_facts(state: &mut PlayerState) -> RuleResult {
+    crate::ext::ext_set(state, &["rlv2", "run", "facts"], json!({
+        "items":0, "scoredRecruits":0
+    }))?;
+    Ok(())
+}
+
 pub(super) fn record_opening(state: &mut PlayerState, inventory: &Value, group: &str) -> RuleResult {
     let (_, relics) = relic_and_band(inventory);
     crate::ext::ext_set(state, &["rlv2", "run", "initialRecruitGroup"], json!(group))?;
@@ -580,12 +618,22 @@ pub(super) fn record_opening(state: &mut PlayerState, inventory: &Value, group: 
 }
 
 pub(super) fn record_recruit(
-    state: &mut PlayerState,
+    state: &mut PlayerState, pkg: &Package,
     current: &Value,
     ticket: &Value,
     result: &Value,
     cost: i64,
 ) -> RuleResult {
+    // A committed hire or promotion counts at the action that produced it,
+    // independently of whether the presentation adapter emits a history row.
+    let initial = ticket["from"] == "initial" || current["player"]["state"] == "INIT";
+    if result["isCure"] != true && !initial && current["player"]["cursor"]["zone"].as_i64().is_some_and(|z| z > 0)
+        && common::member_profession(pkg, result).is_some() {
+        let path = &["rlv2", "run", "facts", "scoredRecruits"];
+        if let Some(n) = crate::ext::ext_get_i64(state, path) {
+            crate::ext::ext_set_i64(state, path, n.saturating_add(1))?;
+        }
+    }
     if current["game"]["theme"].as_str().and_then(Topic::parse)
         .is_some_and(|topic| !topic.profile().settlement.summary.trace_recruit_record)
     {
@@ -597,7 +645,7 @@ pub(super) fn record_recruit(
         ("recruits", json!({"charId":result["charId"], "type":result["type"], "cost":cost}))
     };
     let index;
-    let path: &[&str] = if ticket["from"] == "initial" || current["player"]["state"] == "INIT" {
+    let path: &[&str] = if initial {
         &["rlv2", "run", "initial", key]
     } else {
         let Some(step) = current["player"]["trace"].as_array().and_then(|trace| trace.len().checked_sub(1)) else {
@@ -612,7 +660,7 @@ pub(super) fn record_recruit(
     Ok(())
 }
 
-/// detailStr 使用 zlib 未压缩块。只收录已采集的战斗与招募，场景和商店细项缺失。
+/// 原生 detailStr 使用 zlib；没有该次访问的业务收据就不补写细项。
 fn build_detail_str(
     state: &mut PlayerState,
     theme: &str,
@@ -649,6 +697,16 @@ fn build_detail_str(
         let end_zone = brief.field_str("endZoneId")
             .unwrap_or_default();
         let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
+        let purchases = crate::ext::ext_get(state, &["rlv2", "run", "endingDetails", "purchase"]).unwrap_or_default();
+        let completed = crate::ext::ext_get(state, &["rlv2", "run", "completedVisits"]).unwrap_or_default();
+        let mut ordinal = std::collections::BTreeMap::new();
+        let visits: Vec<_> = trace.iter().map(|step| {
+            let zone = step["zone"].i64_or_zero();
+            let (x,y) = (step["position"]["x"].i64_or_zero(), step["position"]["y"].i64_or_zero());
+            let n = ordinal.entry((zone,x,y)).or_insert(0_usize);
+            *n += 1;
+            format!("{zone}:{x}:{y}:{n}")
+        }).collect();
         let mut zones = Vec::new();
         for zone in trace_zone_order(trace) {
             let base = record_zone(map, zone);
@@ -668,10 +726,9 @@ fn build_detail_str(
                 .map(|(index, (trace_index, entry))| {
                     let x = entry["position"]["x"].i64_or_zero();
                     let y = entry["position"]["y"].i64_or_zero();
-                    let node_type = trace_node(map, entry)
-                        .and_then(|node| node.get("type"))
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0);
+                    let receipt = completed.get(&visits[trace_index]);
+                    let node_type = receipt.and_then(|r| r.field_i64("type"))
+                        .or_else(|| trace_node(map, entry).and_then(|node| node.field_i64("type"))).unwrap_or(0);
                     let failed_tail = success != 1
                         && !end_zone.is_empty()
                         && zone_id == end_zone
@@ -680,13 +737,22 @@ fn build_detail_str(
                         "index": format!("{}", x * 100 + y),
                         "position": { "x": x, "y": y },
                         "type": node_type,
-                        "pass": !failed_tail,
+                        "pass": receipt.is_some() || !failed_tail,
                     });
                     let detail = &history[trace_index.to_string()];
-                    for key in ["battle", "recruits", "upgrades"] {
+                    for key in ["battle", "recruits", "upgrades", "scenes", "shop", "got", "alchemy", "module"] {
                         if let Some(value) = detail.get(key) {
                             step[key] = value.clone();
                         }
+                    }
+                    let buys: Vec<_> = purchases[trace_index.to_string()].array_items().filter_map(|row| {
+                        let id = row.field_str("id")?;
+                        let cost = row.field_i64("paid")?;
+                        Some(json!({"id":id,"cost":cost}))
+                    }).collect();
+                    if !buys.is_empty() {
+                        if !step["shop"].is_object() { step["shop"] = json!({}); }
+                        step["shop"]["buys"] = Value::Array(buys);
                     }
                     step
                 })
@@ -796,6 +862,8 @@ pub struct SettleSummary {
     pub theme: String,
     pub brief: Value,
     pub record: Value,
+    frozen: FrozenScore,
+    cause: &'static str,
 }
 
 impl SettleSummary {
@@ -816,18 +884,21 @@ impl SettleSummary {
 
     /// 抓包 702 的 current.record.brief 与待结算事件使用同一份摘要。
     pub(crate) fn save_brief(self, state: &mut PlayerState) -> RuleResult {
+        crate::ext::ext_write(state, &["rlv2", "run", "terminalScore"], &self.frozen)?;
+        crate::ext::ext_set(state, &["rlv2", "run", "terminalCause"], json!(self.cause))?;
         state.save_part("record", json!({"brief": self.brief}))?;
         Ok(())
     }
 }
 
 /// 官服 702 从绀碧摇篮返回第五层终战，endZoneId 仍按首次到达顺序取末层 zone_7。
-pub fn build_summary(
+pub(in crate::rlv2) fn build_summary(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    success: i64,
+    outcome: RunTermination<'_>,
 ) -> RuleResult<SettleSummary> {
+    let success = outcome.success();
     common::require_current_settlement_policy(state, pkg)?;
     let current = state.get(&["rlv2", "current"]).ok_or_else(common::no_run)?;
     let theme = current_theme(&current).ok_or_else(invalid)?;
@@ -861,12 +932,11 @@ pub fn build_summary(
     let gold = property.field_i64("gold").unwrap_or(0);
     let population_cost = property["population"]["cost"].i64_or_zero();
     let population_max = property["population"]["max"].i64_or_zero();
-    // 六组抓包中有五组完美战数与 conPerfectBattle 不符，旧档缺失局内计数时只能近似。
+    // A streak is not a lifetime count. Legacy runs can only contribute their
+    // retained, completed battle facts; never invent a perfect from the final streak.
     let perfect_battle = crate::ext::ext_get_i64(state, &["rlv2", "run", "perfectBattle"])
-        .unwrap_or_else(|| {
-            property.field_i64("conPerfectBattle")
-                .unwrap_or(0)
-        });
+        .unwrap_or_else(|| crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default()
+            .object_values().filter(|s| s["battle"]["prefect"].as_i64() == Some(1)).count() as i64);
 
     let (band, relic_list) = relic_and_band(&inventory);
     let explore_tools = slot_id_list(inventory.get("exploreTool"));
@@ -913,12 +983,15 @@ pub fn build_summary(
         }
     }
 
-    let ending = if success == 1 {
-        rules.hooks.verified_ending(state, pkg, &current, battle_zone.unwrap_or_default())?
-            .or_else(|| player.field_str("toEnding").filter(|ending| !ending.is_empty()).map(str::to_owned))
-            .unwrap_or_else(|| default_ending(&theme))
-    } else {
-        String::new()
+    let ending = match outcome {
+        RunTermination::Victory(id) => {
+            if theme == "rogue_6" {
+                let detail = pkg.rogue_detail(&theme).or_internal("缺少结局主题定义")?;
+                RuleError::internal_if(detail.dict_record("Endings", id).is_none(), "本场实际结局不在当前主题原包")?;
+            }
+            id
+        }
+        _ => "",
     };
     let mode = game.field_str("mode")
         .unwrap_or("NORMAL")
@@ -1026,9 +1099,9 @@ pub fn build_summary(
     let record = Value::Object(record);
     let settlement_mode = game["mode"].as_str().or_bad_request("集成战略对局缺少模式")?;
     let brief = Value::Object(brief);
-    local_score_breakdown(state, pkg, &theme, settlement_mode, &record, &brief, success, &current)?;
-    score_factor(pkg, &theme, settlement_mode, game["modeGrade"].i64_or_zero())?;
-    Ok(SettleSummary { theme, brief, record })
+    let frozen = FrozenScore::capture(state, pkg, &theme, settlement_mode, game["modeGrade"].i64_or_zero(),
+        &record, &brief, success, &current)?;
+    Ok(SettleSummary { theme, brief, record, frozen, cause: outcome.cause() })
 }
 
 /// missionBp 只含委托新增收益，常规探索和实践者报酬分别列在 score 与 monthTeam。

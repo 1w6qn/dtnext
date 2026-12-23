@@ -151,7 +151,7 @@ mod rogue_6 {
         rogue_6_mechanics::start_hunt(state, now, stage_id, Some(battle_id))?;
         mercenary::record_squad(state, squad)?;
         rogue_6_battle::prepare(state, pkg, squad)?;
-        crate::rlv2::battle::record_battle_squad(state, squad)
+        crate::rlv2::battle::record_battle_squad(state, pkg, squad)
     }
 }
 
@@ -393,6 +393,11 @@ pub(super) struct NodeVisit<'a, 'p, 'd> {
     pub(super) index: i64,
 }
 impl NodeVisit<'_, '_, '_> {
+    pub(super) fn reward_seed(&mut self, theme: &str, purpose: &str) -> RuleResult<u64> {
+        let p = self.landing;
+        let visit = super::visit_key(&self.current["player"], p.zone, p.x, p.y, true);
+        Ok(crate::rlv2::random::RunRandom::load(self.state)?.derive(crate::rlv2::random::RngDomain::Reward, &[theme, &visit, purpose]))
+    }
     pub(super) fn first_visit(&self) -> bool {
         self.landing.node.get("fts").is_none()
     }

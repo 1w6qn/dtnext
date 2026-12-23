@@ -3,7 +3,7 @@ use crate::rlv2::runtime::profile::Topic;
 
 pub(in crate::rlv2) use super::rewards::claim;
 pub(in crate::rlv2) mod start {
-    pub(in crate::rlv2) use crate::rlv2::{battle::{chest_count, setup::{Loadout, Start}}, common::seed, monthly, training_effects};
+    pub(in crate::rlv2) use crate::rlv2::{battle::{chest_count, setup::{Loadout, Start}}, monthly, training_effects};
     pub(in crate::rlv2) use dtnext_rules_core::prelude::*;
 
     use crate::rlv2::rogue_1::battle_start as rogue_1;
@@ -23,7 +23,6 @@ pub(in crate::rlv2) mod start {
         pub map: &'a mut Value,
         pub fight: &'a Start<'a>,
         pub kind: i64,
-        pub event_index: i64,
         pub key_edge: bool,
         pub sky: bool,
         pub sky_battle: bool,
@@ -88,7 +87,7 @@ pub(in crate::rlv2) mod finish {
     use crate::rlv2::rogue_6::battle_finish as rogue_6;
     pub(in crate::rlv2) use {rogue_1::Rogue1, rogue_2::Rogue2, rogue_3::Rogue3, rogue_4::Rogue4, rogue_5::Rogue5, rogue_6::Rogue6};
 
-    #[derive(Clone, Copy, Default, PartialEq, Eq)]
+    #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     pub(in crate::rlv2) enum Encounter {
         #[default]
         Regular,
@@ -112,6 +111,16 @@ pub(in crate::rlv2) mod finish {
         }
     }
 
+    pub(in crate::rlv2) struct EncounterSetup<'a> {
+        pub stage: &'a str,
+        pub node_index: &'a str,
+        pub kind: i64,
+        pub zone: i64,
+        pub zone_end: bool,
+        pub hunt: bool,
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
     pub(in crate::rlv2) struct Verdict {
         pub ending: Option<String>,
         pub final_battle: bool,
@@ -152,8 +161,18 @@ pub(in crate::rlv2) mod finish {
     }
 
     impl FinishInput<'_> {
+        pub fn reward_seed(&self) -> i64 {
+            self.snapshot["rewardSeed"].as_u64().map(|n| n as i64)
+                .or_else(|| self.snapshot.field_i64("ts")).unwrap_or(self.now)
+        }
+        pub fn reward_key(&self) -> &str { super::super::setup::reward_subject(self.snapshot) }
         pub fn record_battle_type(&self, state: &mut PlayerState) {
             if let Some(slot) = self.battle_slot { run_counter_add(state, &["battles", slot], 1); }
+        }
+        pub fn cleared_slot(&self, r: &Resolution, story_on_loss: bool) -> Option<&'static str> {
+            if r.verdict.special != Encounter::Regular || !self.outcome.played_out() { return None; }
+            if self.kind == crate::rlv2::event_kind::INCIDENT && (r.victory || story_on_loss) { return Some("normal"); }
+            r.victory.then_some(self.battle_slot).flatten()
         }
         pub fn is_nonterminal(&self, result: &Resolution) -> bool {
             !result.verdict.final_battle && !self.zone_end && self.kind & 4 == 0
@@ -170,10 +189,16 @@ pub(in crate::rlv2) mod finish {
 
     impl BattlePhase<'_, '_, '_> {
         pub fn discard_shop_loot(&mut self) {
-            if matches!(self.battle.kind, EV_BATTLE_SHOP | EV_SHOP) {
-                if let Some(pending) = self.player["pending"].as_array_mut() {
-                    pending.retain(|event| event["type"] != "BATTLE_SHOP");
-                }
+            if let Some(pending) = self.player["pending"].as_array_mut() {
+                let parent = self.battle.snapshot.field_str("parentEvent");
+                let index = if let Some(parent) = parent {
+                    pending.iter().position(|ev| ev["type"] == "BATTLE_SHOP" && ev.field_str("index") == Some(parent))
+                } else if matches!(self.battle.kind, EV_BATTLE_SHOP | EV_SHOP) {
+                    // Legacy active battle: its unconsumed shelf immediately follows it.
+                    pending.iter().position(|ev| ev["type"] == "BATTLE" && ev.field_str("index") == self.battle.event)
+                        .and_then(|i| pending.get(i+1).filter(|e| e["type"] == "BATTLE_SHOP").map(|_| i+1))
+                } else { None };
+                if let Some(i) = index { pending.remove(i); }
             }
         }
 
@@ -252,9 +277,12 @@ pub(in crate::rlv2) mod finish {
     }
 
     pub(in crate::rlv2) trait FinishRules: Sync {
-        fn describe(&self, _state: &mut PlayerState, _pkg: &Package, _b: &FinishInput<'_>) -> RuleResult<Verdict> { Ok(Verdict::default()) }
+        fn describe(&self, _state: &mut PlayerState, _pkg: &Package, _b: &EncounterSetup<'_>) -> RuleResult<Verdict> { Ok(Verdict::default()) }
         fn early_damage(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution) -> RuleResult { Ok(()) }
-        fn counts_attempt(&self) -> bool { true }
+        /// Unknown score policies keep their evidenced accounting. A report is an
+        /// attempt independently of whether it earns a normal, elite or boss clear.
+        fn scored_slot(&self, b: &FinishInput<'_>, _r: &Resolution) -> Option<&'static str> { b.battle_slot }
+
         /// Returns true only if this ruleset completely handled a retreat and the shared queue must not be replaced.
         fn after_attempt(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution) -> RuleResult<bool> { Ok(false) }
         fn after_verdict(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution, _perfect: bool) -> RuleResult { Ok(()) }
@@ -281,7 +309,7 @@ pub(in crate::rlv2) mod finish {
 
     pub(in crate::rlv2) struct Legacy;
     impl FinishRules for Legacy {
-        fn describe(&self, _state: &mut PlayerState, _pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        fn describe(&self, _state: &mut PlayerState, _pkg: &Package, b: &EncounterSetup<'_>) -> RuleResult<Verdict> {
             Ok(Verdict {
                 final_battle: b.zone_end || b.kind & 4 != 0,
                 rule: VictoryRule::Reported { requires_played_out: false },

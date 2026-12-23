@@ -572,11 +572,11 @@ pub(in crate::rlv2) fn select(
                 set_node(nodes, &mut truth, &index, 4, Some(stage));
             }
             crate::ext::ext_set(state, &["rlv2", "truth", &key], truth)?;
-            pushes.extend(rogue_6_story::notify_ending(player, "ro3_ending_2"));
+            pushes.extend(crate::rlv2::route::notify_destination(player, "ro3_ending_2"));
             return Ok((true, pushes));
         }
         "choice_ro3_story3_1" => {
-            pushes.extend(rogue_6_story::notify_ending(player, "ro3_ending_3"))
+            pushes.extend(crate::rlv2::route::notify_destination(player, "ro3_ending_3"))
         }
         _ => {}
     }

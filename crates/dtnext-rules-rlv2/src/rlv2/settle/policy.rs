@@ -61,13 +61,6 @@ mod rogue_2 {
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, _mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, outer), true))
         }
-        fn verified_ending(&self, state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
-            let detail = pkg.rogue_detail(story::THEME).or_internal("水月与深蓝之树主题缺失")?;
-            let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-            let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(&detail, current, zone, stage))
-                .or_internal("水月与深蓝之树胜利结算没有结局关卡")?;
-            Ok(Some(ending.to_owned()))
-        }
         fn end_property(&self, current: &Value, fields: &mut Map<String, Value>) {
             fields.insert("san".into(), json!(combat::light(current)));
         }
@@ -87,7 +80,7 @@ mod rogue_2 {
 }
 mod rogue_3 {
     use super::*;
-    use crate::rlv2::rogue_3::{progress, story};
+    use crate::rlv2::rogue_3::progress;
 
     struct Rogue3;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
@@ -107,12 +100,6 @@ mod rogue_3 {
         }
         fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, _current: &Value, _outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(SampleMultiplier::percent(progress::sample_efficiency(state, pkg), mode == "NORMAL"))
-        }
-        fn verified_ending(&self, state: &mut PlayerState, _pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
-            let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-            let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(stage, zone, current))
-                .or_internal("萨米胜利结算没有结局关卡")?;
-            Ok(Some(ending.to_owned()))
         }
         fn end_property(&self, current: &Value, fields: &mut Map<String, Value>) {
             fields.insert("vision".into(), json!(current["module"]["vision"]["value"].i64_or_zero()));
@@ -281,10 +268,9 @@ mod rogue_5 {
 }
 mod rogue_6 {
     use super::*;
-    use crate::rlv2::content::RogueTables;
     use crate::rlv2::{
         development::{self, effects::{self as native_growth, Effect as Growth}},
-        rogue_6::{opening, progress, relic_archive, story},
+        rogue_6::{opening, progress, relic_archive},
         trader,
     };
 
@@ -322,15 +308,6 @@ mod rogue_6 {
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(SampleMultiplier::percent(development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
-        }
-        fn verified_ending(&self, state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
-            // The prediction can change; the finishing stage, not the prediction, decides the ending.
-            let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
-            let ending = stage.as_ref().and_then(Value::as_str).and_then(|stage| story::stage_ending(pkg, stage, zone, current))
-                .or_internal("黑流树海胜利结算没有结局关卡")?;
-            let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
-            RuleError::internal_if(detail.dict_record("Endings", ending).is_none(), "黑流树海结局不在内容包中")?;
-            Ok(Some(ending.to_owned()))
         }
         fn record_fields(&self, state: &mut PlayerState, _current: &Value, fields: &mut Map<String, Value>) {
             for (domain, key) in [("main", "cntWeatherMainGain"), ("sub", "cntWeatherSubGain"), ("clear", "cntWeatherMainClear")] {
@@ -444,7 +421,6 @@ pub(super) trait SettlementHooks: Sync {
         (steps, progress_items(state, input.current), progress_recruits(state, input.current))
     }
     fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier>;
-    fn verified_ending(&self, _state: &mut PlayerState, _pkg: &Package, _current: &Value, _zone: i64) -> RuleResult<Option<String>> { Ok(None) }
     fn failure_ending(&self, _state: &mut PlayerState) -> &'static str { "" }
     fn end_property(&self, _current: &Value, _fields: &mut Map<String, Value>) {}
     fn record_fields(&self, _state: &mut PlayerState, _current: &Value, _fields: &mut Map<String, Value>) {}

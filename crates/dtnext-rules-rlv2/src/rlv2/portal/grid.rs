@@ -1669,7 +1669,7 @@ fn execute_route(
         let pushes = finish_grid_route(candidate, pkg, &plan, now)?;
         if let Terminal::Battle { squad, .. } = terminal {
             crate::rlv2::rogue_6_battle::prepare(candidate, pkg, squad)?;
-            super::super::battle::record_battle_squad(candidate, squad)?;
+            super::super::battle::record_battle_squad(candidate, pkg, squad)?;
         }
         Ok(pushes)
     })

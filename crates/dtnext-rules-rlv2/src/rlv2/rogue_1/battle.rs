@@ -369,6 +369,7 @@ pub(in crate::rlv2) fn finish(
     state: &mut PlayerState,
     player: &mut Value,
     battle: &Value,
+    snapshot: &Value,
     outcome: &BattleOutcome,
     victory: bool,
 ) -> RuleResult<BattleEffects> {
@@ -384,9 +385,9 @@ pub(in crate::rlv2) fn finish(
         return Ok(effects);
     }
     if let Some(left) = outcome.hp_left {
-        let current_hp = player["property"]["hp"]["current"].i64_or_zero();
-        let shield = player["property"]["shield"].i64_or_zero().max(0);
-        let temp_hp = current["buff"]["tmpHP"].i64_or_zero().max(0);
+        let life = crate::rlv2::battle::damage::Life::at_start(snapshot, player);
+        let (current_hp, shield) = (life.hp, life.shield);
+        let temp_hp = snapshot["baseline"].get("temporary").unwrap_or(&current["buff"]["tmpHP"]).i64_or_zero().max(0);
         let permanent = current_hp.saturating_add(shield);
         if left < permanent.saturating_add(temp_hp) {
             let loss = permanent.saturating_sub(left).max(0);
@@ -487,7 +488,7 @@ pub(in crate::rlv2) fn battle_rewards(
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let stage = snapshot["stage"].str_or_empty();
-    let battle_id = snapshot["battleId"].str_or_empty();
+    let battle_id = crate::rlv2::battle::setup::reward_subject(snapshot);
     let zone = snapshot["zone"].as_i64().unwrap_or(1);
     let zone_key = zone.to_string();
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);

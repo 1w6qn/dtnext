@@ -17,11 +17,11 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn moved_loadout(&self, p: &mut MovePhase<'_, '_>, loadout: &mut Loadout) -> RuleResult {
             let zone_key = p.fight.zone.to_string();
-            loadout.boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, p.current, p.fight.stage, p.fight.id)?;
+            loadout.boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, p.current, p.fight.stage, p.fight.scope.battle(p.fight.stage, "chests"))?;
             if p.current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP") {
                 monthly::visit_node(p.state, p.pkg, p.kind);
             }
-            chaos::node_rewards(p.state, p.pkg, p.detail, p.current, p.kind, p.fight.x, p.fight.now, p.event_index)?;
+            chaos::node_rewards(p.state, p.pkg, p.detail, p.current, p.kind, p.fight.x, p.fight.now, p.fight.scope.reward(p.fight.stage, "node"))?;
             p.player["property"] = p.current["player"]["property"].clone();
             let (runes, chars) = loadout_effects(p.state, p.pkg, p.detail, p.current, p.map, p.fight);
             loadout.runes.extend(runes);
@@ -48,7 +48,7 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn queued_after_defaults(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
             let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            let boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, &current, p.fight.stage, p.fight.id)?;
+            let boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, &current, p.fight.stage, p.fight.scope.battle(p.fight.stage, "chests"))?;
             let node = p.map["zones"][p.fight.zone.to_string()]["nodes"].get(p.fight.node);
             let relic = FailureProtection::at(p.pkg, p.detail, &current, "rogue_3", p.fight.stage, node, true).is_some();
             if let Some(id) = modes::investigation(&current) {
@@ -78,7 +78,7 @@ pub(in crate::rlv2) mod battle_start {
         let mut chars = Vec::new();
         if let Some(node) = chaos::battle_node(state, map, &fight.zone.to_string(), fight.node) {
             runes.extend(totem::battle_runes(pkg, current, &node));
-            chars = totem::battle_temp_chars(pkg, current, &node, fight.now);
+            chars = totem::battle_temp_chars(pkg, current, &node, fight.scope.battle(fight.stage, "temporary") as i64);
         }
         (runes, chars)
     }
@@ -93,7 +93,10 @@ pub(in crate::rlv2) mod battle_finish {
 
     pub(in crate::rlv2) struct Rogue3;
     impl FinishRules for Rogue3 {
-        fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        fn scored_slot(&self, b: &FinishInput<'_>, r: &Resolution) -> Option<&'static str> {
+            b.cleared_slot(r, true)
+        }
+        fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &EncounterSetup<'_>) -> RuleResult<Verdict> {
             let current = state.get(&["rlv2", "current"]).or_internal("萨米对局状态缺失")?;
             let ending = story::stage_ending(b.stage, b.zone, &current).map(str::to_owned);
             let final_battle = ending.is_some() && story::next_floor(&current, b.zone).is_none();
@@ -109,7 +112,7 @@ pub(in crate::rlv2) mod battle_finish {
             }
             let mut current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
             if let Some(left) = report.hp_left {
-                let life = Life::before(p.player);
+                let life = Life::at_start(p.battle.snapshot, p.player);
                 let portal_leak = if story::portal_variation(&current, &b.zone.to_string()) == Some("variation_6") { report.leaked_enemies } else { 0 };
                 let loss = life.missing(left).saturating_add(portal_leak);
                 r.deduct(p.player, life, loss);
@@ -125,7 +128,7 @@ pub(in crate::rlv2) mod battle_finish {
             modes::record_battle(p.state, p.pkg, b.snapshot, report, r.victory, perfect);
             if !r.victory {
                 if report.played_out() {
-                    chaos::defeat_layers(p.state, p.pkg, &mut current, b.snapshot["battleId"].str_or_empty())?;
+                    chaos::defeat_layers(p.state, p.pkg, &mut current, b.reward_seed() as u64)?;
                 }
                 p.discard_shop_loot();
                 p.player["property"]["conPerfectBattle"] = json!(0);
@@ -138,9 +141,9 @@ pub(in crate::rlv2) mod battle_finish {
                     if levels > 0 {
                         let detail = p.pkg.rogue_detail(b.theme).or_internal("缺少萨米主题内容")?;
                         let mut groups = Vec::new();
-                        let battle_id = b.snapshot["battleId"].str_or_empty();
-                        modes::level_rewards(&detail, &current, battle_id, b.now, levels, &mut groups);
-                        let rewards = RunRewards::new(p.pkg, b.theme, &detail, b.now);
+                        let battle_id = b.reward_key();
+                        modes::level_rewards(&detail, &current, battle_id, b.reward_seed(), levels, &mut groups);
+                        let rewards = RunRewards::new(p.pkg, b.theme, &detail, b.now).from_level_up();
                         for group in groups {
                             p.pushes.extend(rewards.item(p.state, p.player, &mut current, &group["items"][0])?);
                         }
@@ -157,7 +160,7 @@ pub(in crate::rlv2) mod battle_finish {
                 }
             }
             if r.victory {
-                r.hp_gain = chaos::victory_effects(p.state, p.pkg, &mut current, p.player, b.snapshot["battleId"].str_or_empty(), b.kind)?;
+                r.hp_gain = chaos::victory_effects(p.state, p.pkg, &mut current, p.player, b.reward_seed() as u64, b.kind)?;
                 run_counter_add(p.state, &["wonStages", b.stage], 1);
                 if perfect { progress::perfect_battle(p.state, p.pkg, &current["game"], p.player); }
             }
@@ -220,7 +223,7 @@ pub(in crate::rlv2) mod battle_finish {
         fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             let b = p.battle;
             let (state, pkg, detail, snapshot, now, outcome, zone, node_type, node_index, theme) =
-                (p.state, p.pkg, p.detail, b.snapshot, b.now, b.outcome, b.zone, b.kind, b.node_index, b.theme);
+                (p.state, p.pkg, p.detail, b.snapshot, b.reward_seed(), b.outcome, b.zone, b.kind, b.node_index, b.theme);
             let (player, before_level) = (p.player, p.before_level);
             let mut rewards = Vec::new();
             if b.stage == "ro3_ev_8" {
@@ -229,7 +232,7 @@ pub(in crate::rlv2) mod battle_finish {
             let current = state
                 .get(&["rlv2", "current"])
                 .or_internal("对局状态缺失")?;
-            let battle_id = snapshot["battleId"].str_or_empty();
+            let battle_id = crate::rlv2::battle::setup::reward_subject(snapshot);
             let levels =
                 player["property"]["level"].as_i64().unwrap_or(before_level) - before_level;
             modes::level_rewards(
@@ -241,7 +244,7 @@ pub(in crate::rlv2) mod battle_finish {
                 &mut rewards,
             );
             for items in chaos::battle_rewards(
-                state, pkg, detail, &current, node_type, zone, battle_id, now,
+                state, pkg, detail, &current, node_type, zone, battle_id, now, b.now,
             )? {
                 rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
             }

@@ -1,10 +1,49 @@
 use super::super::*;
 use dtnext_rules_core::prelude::*;
 
+/// A local battle attempt is scoped to an actual visit. Event indices and wire battle
+/// IDs identify messages; neither can affect the board, dice, chest, or reward draws.
+pub(in crate::rlv2) struct InstanceKey {
+    random: crate::rlv2::random::RunRandom,
+    key: String,
+}
+
+impl InstanceKey {
+    pub(in crate::rlv2) fn reserve(state: &mut PlayerState, theme: &str, visit: &str) -> RuleResult<Self> {
+        let random = crate::rlv2::random::RunRandom::load(state)?;
+        let place = format!("{theme}/{visit}");
+        let path = &["rlv2", "run", "battleAttempts", place.as_str()];
+        let ordinal = crate::ext::ext_get_i64(state, path).unwrap_or(0).checked_add(1)
+            .or_internal("该访问的战斗序号已用尽")?;
+        crate::ext::ext_set_i64(state, path, ordinal)?;
+        Ok(Self { random, key: format!("{place}/{ordinal}") })
+    }
+    pub(in crate::rlv2) fn scope(&self) -> &str { &self.key }
+    pub(in crate::rlv2) fn battle(&self, stage: &str, draw: &str) -> u64 {
+        self.random.derive(crate::rlv2::random::RngDomain::Battle, &[&self.key, stage, draw])
+    }
+    pub(in crate::rlv2) fn reward(&self, stage: &str, draw: &str) -> u64 {
+        self.random.derive(crate::rlv2::random::RngDomain::Reward, &[&self.key, stage, draw])
+    }
+    pub(in crate::rlv2) fn dice(&self, stage: &str) -> i64 {
+        self.random.derive(crate::rlv2::random::RngDomain::Dice, &[&self.key, stage, "battle"]) as i64
+    }
+    pub(in crate::rlv2) fn install(&self, snapshot: &mut Value, stage: &str) {
+        snapshot["businessKey"] = json!(self.key);
+        snapshot["rewardSeed"] = json!(self.random.derive(crate::rlv2::random::RngDomain::Reward, &[&self.key, stage]));
+    }
+}
+
+pub(in crate::rlv2) fn reward_subject(snapshot: &Value) -> &str {
+    snapshot.field_str("businessKey").or_else(|| snapshot.field_str("battleId")).unwrap_or("")
+}
+
 /// One active battle record for moved, queued, and grid-started encounters.
 /// The optional queued hunt marker stays in its original private field.
 pub(in crate::rlv2) struct Start<'a> {
     pub id: &'a str,
+    pub scope: &'a InstanceKey,
+    pub event: &'a crate::rlv2::runtime::pending::EventId,
     pub stage: &'a str,
     pub zone: i64,
     pub node: &'a str,
@@ -19,6 +58,9 @@ impl Start<'_> {
             "battleId":self.id,"stage":self.stage,"zone":self.zone,
             "position":{"x":self.x,"y":self.y},"node":self.node,"ts":self.now,
         });
+        snapshot["eventId"] = json!(self.event.as_str());
+        snapshot["origin"] = json!(if hunt_mark.is_some() { "queued" } else { "map" });
+        self.scope.install(&mut snapshot, self.stage);
         if let Some(mark) = hunt_mark {
             snapshot["huntMark"] = json!(mark);
         }
@@ -107,7 +149,7 @@ impl FailureProtection {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(in crate::rlv2) enum VictoryRule {
     Reported {
         requires_played_out: bool,

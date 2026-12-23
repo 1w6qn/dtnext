@@ -863,7 +863,7 @@ pub(in crate::rlv2) fn duel_rewards(
 ) -> RuleResult<Vec<Value>> {
     let current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
     let stage = snapshot["stage"].str_or_empty();
-    let battle_id = snapshot["battleId"].str_or_empty();
+    let battle_id = crate::rlv2::battle::setup::reward_subject(snapshot);
     let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");
     let key = format!("duel|{battle_id}");
     let roll = seed(now, THEME, &key);

@@ -148,14 +148,14 @@ pub(in crate::rlv2) fn start_values(
     player: &mut Value,
     stage: &str,
     zone: i64,
-    now: i64,
-    seq: i64,
+    dice_seed: i64,
+    chest_seed: u64,
 ) -> RuleResult<(Value, Value)> {
     if variation(current, zone, 4) && player["property"]["hp"]["current"].i64_or_zero() > 1
     {
         add_hp(player, "current", -1);
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("combat|{stage}|{seq}")));
+    let mut rng = SeededRng::new(dice_seed as u64);
     let face = super::super::dice::dice_face_count(
         pkg,
         THEME,
@@ -165,7 +165,7 @@ pub(in crate::rlv2) fn start_values(
     let rolls = (0..count)
         .map(|_| json!(1 + rng_below(&mut rng, face.max(1) as usize)))
         .collect::<Vec<_>>();
-    let boxes = super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut rng, 1.0, false)?;
+    let boxes = super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut SeededRng::new(chest_seed), 1.0, false)?;
     Ok((json!(rolls), boxes))
 }
 
@@ -184,6 +184,7 @@ pub(in crate::rlv2) fn finish(
     pkg: &Package,
     current: &mut Value,
     player: &mut Value,
+    life: crate::rlv2::battle::damage::Life,
     zone: i64,
     outcome: &BattleOutcome,
     may_protect: bool,
@@ -191,10 +192,7 @@ pub(in crate::rlv2) fn finish(
     if outcome.interrupt || outcome.give_up {
         return Ok(PostBattle::default());
     }
-    let hp = player["property"]["hp"]["current"].i64_or_zero()
-        .max(0);
-    let shield = player["property"]["shield"].i64_or_zero().max(0);
-    let hp_max = player["property"]["hp"]["max"].as_i64().unwrap_or(hp);
+    let (hp, shield, hp_max) = (life.hp, life.shield, life.max_hp);
     let raw_loss = outcome
         .hp_left
         .map_or(0, |left| (hp + shield - left).max(0));
@@ -546,7 +544,7 @@ pub(in crate::rlv2) fn rewards(
     now: i64,
     outcome: &BattleOutcome,
 ) -> RuleResult<Vec<Value>> {
-    let battle_id = snapshot["battleId"].str_or_empty();
+    let battle_id = crate::rlv2::battle::setup::reward_subject(snapshot);
     let mut rng = SeededRng::new(seed(now, THEME, battle_id));
     let gold = if node & 4 != 0 {
         5 + rng_below(&mut rng, 2) as i64

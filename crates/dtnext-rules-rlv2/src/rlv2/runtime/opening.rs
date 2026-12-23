@@ -733,6 +733,7 @@ pub(in crate::rlv2) fn create(
             "theme": theme, "start": now, "modeGrade": args.mode_grade, "equivalentGrade": equivalent,
         });
         exploration::clear_run_context(state)?;
+        settle::start_run_facts(state)?;
         crate::rlv2::random::RunRandom::begin(state, &game, None)?;
         let pending = match recipe.queue {
             Queue::Standard(policy) => {
@@ -1004,7 +1005,7 @@ pub(in crate::rlv2) mod actions {
                 "当前原包未标明该主题准备阶段的取消规则；可继续本次探索",
             ));
         }
-        let summary = crate::rlv2::settle::build_summary(state, pkg, now, 0)?;
+        let summary = crate::rlv2::settle::build_summary(state, pkg, now, crate::rlv2::route::RunTermination::Abandoned)?;
         let event_index = next_event_index(state)?;
         let event = summary.event(state, event_index)?;
         state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;

@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::exploration::{LandingIntent, LandingPlan, RouteKeySpend, node_position_is, plan_landing};
 use super::*;
 use super::map::stage_pool;
-use super::runtime::{RunTxn, pending::PendingQueue};
+use super::runtime::{RunTxn, pending::{EventId, PendingQueue}};
 
 pub(in crate::rlv2) use crate::rlv2::inventory::layers;
 pub(super) use setup::chests::{chest_traps, roll_chests, ChestRules, decode_chests};
@@ -54,28 +54,98 @@ pub fn move_and_battle_start(
     RunTxn::apply(state, |candidate| {
         let id = start_battle_at_node(candidate, pkg, now, to)?;
         hooks.before_moved_squad(candidate, pkg, squad)?;
-        record_battle_squad(candidate, squad)?;
+        record_battle_squad(candidate, pkg, squad)?;
         hooks.after_moved_squad(candidate, pkg, squad)?;
         Ok(id)
     })
 }
 
-pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
-    let troop = state.get(&["rlv2", "current", "troop", "chars"]).unwrap_or_default();
-    let members: Vec<_> = squad["slots"].array_items().filter_map(|slot| {
-        let inst = &slot["charInstId"];
-        let id = inst.as_i64().or_else(|| inst.as_str()?.parse().ok())?;
-        let char = troop.get(id.to_string())?;
-        let mut member = json!({
-            "charId": char["charId"].as_str()?,
-            "phase": char["upgradePhase"].i64_or_zero(),
-        });
-        if let Some(form) = char["currentTmpl"].as_str().filter(|s| !s.is_empty()) {
-            member["currentTmpl"] = json!(form);
+fn trace_visit(player: &Value, zone: i64, position: &Value) -> Option<usize> {
+    player["trace"].as_array()?.iter().rposition(|step| step["zone"].as_i64() == Some(zone) && &step["position"] == position)
+}
+
+fn resolve_slot(pkg: &Package, troop: &Value, slot: &Value) -> Option<Value> {
+    let inst = &slot["charInstId"];
+    let key = inst.as_str().map(str::to_owned).or_else(|| inst.as_i64().map(|n| n.to_string()))?;
+    let member = troop.get(&key)?;
+    let character = member.field_str("charId")?;
+    let form = slot.field_str("currentTmpl").filter(|id| member["tmpl"].get(*id).is_some())
+        .or_else(|| member.field_str("currentTmpl")).filter(|s| !s.is_empty());
+    let request = slot.field_str("currentTmpl").and_then(|id| slot["tmpl"].get(id)).filter(|p| p.is_object()).unwrap_or(slot);
+    let profile = form.and_then(|id| member["tmpl"].get(id)).filter(|p| p.is_object()).unwrap_or(member);
+    let index = request.field_i64("skillIndex").or_else(|| profile.field_i64("defaultSkillIndex"));
+    let skill = index.and_then(|i| usize::try_from(i).ok()).and_then(|i| profile["skills"].get(i))
+        .filter(|s| s["unlock"].as_i64() != Some(0) && s["unlock"].as_bool() != Some(false));
+    let effective = (member["evolvePhase"].i64_or_zero(), member["level"].i64_or_zero());
+    let equip = request.get("currentEquip").unwrap_or(&profile["currentEquip"]).as_str().and_then(|id| {
+        let (native, _) = dtnext_rules_core::equipment::lookup(pkg, id)?;
+        let owned = profile["equip"].get(id).or_else(|| member["equip"].get(id))?;
+        (effective >= (native.unlock_phase, native.unlock_level)
+            && (native.template_id == form.unwrap_or(character) || native.char_id == character && form.is_none())
+            && owned["locked"].as_i64() != Some(1) && owned["locked"].as_bool() != Some(true))
+            .then(|| json!({"id":id,"level":owned["level"]}))
+    });
+    Some(json!({"instId":key,"charId":character,"currentTmpl":form,"phase":member["upgradePhase"].i64_or_zero(),
+        "evolvePhase":effective.0,"level":effective.1,"skillIndex":index,"skill":skill.map(|s| &s["skillId"]),
+        "skillLevel":member["mainSkillLvl"],"specializeLevel":skill.and_then(|s| s.field_i64("specializeLevel")),
+        "equip":equip}))
+}
+
+fn trace_squad(snapshot: &Value) -> Value {
+    if let Some(slots) = snapshot["squad"].as_array() {
+        return json!(slots.iter().map(|slot| {
+            let mut row = json!({"charId":slot["charId"],"phase":slot["phase"]});
+            if let Some(form) = slot.field_str("currentTmpl") { row["currentTmpl"] = json!(form); }
+            row
+        }).collect::<Vec<_>>());
+    }
+    snapshot.get("squadChars").cloned().unwrap_or_else(|| json!([]))
+}
+
+pub(super) fn record_battle_squad(state: &mut PlayerState, pkg: &Package, squad: &Value) -> RuleResult {
+    let current = common::require_current(state)?;
+    let player = &current["player"];
+    let troop = &current["troop"]["chars"];
+    let mut snapshot = crate::ext::ext_get(state, &["rlv2", "battle"]).or_internal("开战后缺少战斗上下文")?;
+    let zone = snapshot["zone"].i64_or_zero();
+    let visit = trace_visit(player, zone, &snapshot["position"]);
+    snapshot["visit"] = json!(visit);
+    let property = &player["property"];
+    snapshot["baseline"] = json!({"hp":property["hp"],"shield":property["shield"],"temporary":current["buff"]["tmpHP"]});
+    let node_id = snapshot.field_str("node").unwrap_or_default().to_owned();
+    let node = &current["map"]["zones"][zone.to_string()]["nodes"][&node_id];
+    if let Some(kind) = node.field_i64("type") { snapshot["kind"] = json!(kind); }
+    if let Some(end) = node.field_bool("zone_end") { snapshot["zoneEnd"] = json!(end); }
+    let queue = PendingQueue::view(player);
+    if let Some((index,event)) = queue.iter().enumerate().find(|(_,ev)| {
+        ev["type"] == "BATTLE" && ev["content"]["battle"]["state"] == 1 &&
+            snapshot.field_str("eventId").is_none_or(|id| ev.field_str("index") == Some(id))
+    }) {
+        snapshot["eventId"] = json!(EventId::read(event)?.as_str());
+        if let Some(parent) = queue.get(index+1).filter(|ev| ev["type"] == "BATTLE_SHOP") {
+            snapshot["parentEvent"] = json!(EventId::read(parent)?.as_str());
+            snapshot["origin"] = json!("merchant");
         }
-        Some(member)
-    }).collect();
-    crate::ext::ext_set(state, &["rlv2", "battle", "squadChars"], Value::Array(members))?;
+    }
+    if snapshot["hunt"] == true { snapshot["origin"] = json!("hunt"); }
+    if snapshot.field_str("businessKey").is_none() {
+        // Hunt can start on an existing grid event with an externally supplied opaque ID.
+        let theme = current["game"].field_str("theme").or_internal("缺少战斗主题")?;
+        let stage = snapshot.field_str("stage").unwrap_or_default().to_owned();
+        let place = crate::rlv2::exploration::visit_key(player, zone, snapshot["position"]["x"].i64_or_zero(), snapshot["position"]["y"].i64_or_zero(), false);
+        let scope = setup::InstanceKey::reserve(state, theme, &place)?;
+        scope.install(&mut snapshot, &stage);
+    }
+    let theme = current["game"].field_str("theme").or_internal("战斗缺少主题")?;
+    let encounter = policy::finish::EncounterSetup {
+        stage: snapshot.field_str("stage").or_internal("战斗缺少已选关卡")?, node_index: &node_id, zone,
+        kind: snapshot["kind"].i64_or_zero(), zone_end: snapshot.field_bool("zoneEnd") == Some(true),
+        hunt: snapshot.field_bool("hunt") == Some(true),
+    };
+    let rule = BattleRules::for_theme(theme).finish.describe(state, pkg, &encounter)?;
+    snapshot["encounter"] = serde_json::to_value(&rule)?;
+    snapshot["squad"] = Value::Array(squad["slots"].array_items().filter_map(|slot| resolve_slot(pkg,troop,slot)).collect());
+    crate::ext::ext_set(state, &["rlv2", "battle"], snapshot)?;
     Ok(())
 }
 
@@ -111,6 +181,8 @@ fn start_battle_for_landing(
     let (zone, x, y) = (landing.zone, landing.x, landing.y);
     let node_index = landing.index.as_str();
     let (node_type, public_type, stage_zone) = (landing.kind, landing.public_kind, landing.stage_zone);
+    let visit = crate::rlv2::exploration::visit_key(&player, zone, x, y, true);
+    let scope = setup::InstanceKey::reserve(state, theme, &visit)?;
     let detail = common::theme_detail(pkg, theme)?;
     let story_stage = hooks.stage_override(&detail, &current, zone, node_type)?;
     let stage_id = match story_stage.or_else(|| landing.public_stage.clone()).or_else(|| landing.truth_stage.clone()) {
@@ -126,10 +198,8 @@ fn start_battle_for_landing(
                 &detail,
                 theme,
                 stage_zone,
-                x,
-                y,
                 ty,
-                now,
+                scope.battle("", "stage"),
                 pool_config.as_ref(),
             )?
         }
@@ -159,11 +229,12 @@ fn start_battle_for_landing(
     } else {
         battle_id_for(now, theme, zone, x, y)
     };
-    let fight = setup::Start { id: &battle_id, stage: &stage_id, zone, node: node_index, x, y, now };
+    let event = EventId::sequence(event_index);
+    let fight = setup::Start { id: &battle_id, scope: &scope, event: &event, stage: &stage_id, zone, node: node_index, x, y, now };
     {
         let mut phase = MovePhase {
             state, pkg, detail: &detail, current: &mut current, player: &mut player, map: &mut map,
-            fight: &fight, kind: node_type, event_index, key_edge, sky: sky_zone, sky_battle,
+            fight: &fight, kind: node_type, key_edge, sky: sky_zone, sky_battle,
         };
         hooks.node_entry(&mut phase)?;
         let sanity = phase.state.get(&["rlv2", "current", "module", "san", "sanity"])
@@ -203,7 +274,7 @@ pub fn start_queued_battle(
         hooks.validate_squad(candidate, squad)?;
         let id = start_queued_battle_inner(candidate, pkg, now, stage_id, squad)?;
         hooks.queued_squad(candidate, pkg, squad)?;
-        record_battle_squad(candidate, squad)?;
+        record_battle_squad(candidate, pkg, squad)?;
         Ok(id)
     })
 }
@@ -225,7 +296,8 @@ fn start_queued_battle_inner(
     let mut pending = PendingQueue::from_player(&player);
     let (event_index, queued) = pending.find_kind("BATTLE").or_bad_request("当前没有待启动的战斗事件")?;
     RuleError::reject_if(event_index != 0, "当前还有未处理的事件")?;
-    let queued_id = queued.field_str("index");
+    let event = EventId::read(queued)?;
+    let queued_id = Some(event.as_str());
     let battle = queued
         .get("content").and_then(|content| content.get("battle")).or_bad_request("战斗事件数据无效")?;
     RuleError::reject_if(battle.field_i64("state") != Some(0), "当前战斗事件已启动")?;
@@ -292,13 +364,15 @@ fn start_queued_battle_inner(
     }
 
     RuleError::internal_if(marker.story && stage_missing, "命运节点缺少已选关卡")?;
+    let visit = crate::rlv2::exploration::visit_key(&player, zone, x, y, false);
+    let scope = setup::InstanceKey::reserve(state, &theme, &visit)?;
     let battle_id = battle_id_for(now, &theme, zone, x, y);
     let battle = pending.events_mut()[event_index]
         .get_mut("content")
         .and_then(|content| content.get_mut("battle"))
         .and_then(Value::as_object_mut).or_bad_request("战斗事件数据无效")?;
     battle.insert("state".to_string(), json!(1));
-    let fight = setup::Start { id: &battle_id, stage: &stage, zone, node: &node_index, x, y, now };
+    let fight = setup::Start { id: &battle_id, scope: &scope, event: &event, stage: &stage, zone, node: &node_index, x, y, now };
     {
         let mut phase = QueuePhase { state, pkg, detail: &detail, player: &mut player, map: &map, fight: &fight, theme: &theme };
         hooks.queued_authored(&mut phase, battle)?;
@@ -359,14 +433,17 @@ fn battle_finish_inner(
     let mut player = common::require_player(state)?;
     RuleError::reject_if(player.field_str("state") != Some("PENDING"), "当前没有进行中的集成战略战斗")?;
     let pending = PendingQueue::from_player(&player);
-    let (_, started) = pending.find_kind("BATTLE").or_bad_request("当前没有进行中的集成战略战斗")?;
-    let battle_event = started["index"].as_str();
     let snapshot = crate::ext::ext_get(state, &["rlv2", "battle"]).or_bad_request("战斗上下文已丢失")?;
+    let started = pending.as_slice().iter().find(|event| {
+        event["type"] == "BATTLE" && event["content"]["battle"]["state"] == 1 &&
+            snapshot.field_str("eventId").is_none_or(|id| event.field_str("index") == Some(id))
+    }).or_bad_request("当前没有进行中的集成战略战斗")?;
+    let battle_event = started["index"].as_str();
     let zone = snapshot.field_i64("zone").unwrap_or(0);
     let node_index = snapshot.field_str("node").unwrap_or_default();
     let node = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "nodes", node_index]);
-    let kind = node.as_ref().and_then(|node| node.field_i64("type")).unwrap_or(0);
-    let zone_end = node.as_ref().and_then(|node| node.field_bool("zone_end")).unwrap_or(false);
+    let kind = snapshot.field_i64("kind").or_else(|| node.as_ref().and_then(|n| n.field_i64("type"))).unwrap_or(0);
+    let zone_end = snapshot.field_bool("zoneEnd").or_else(|| node.as_ref().and_then(|n| n.field_bool("zone_end"))).unwrap_or(false);
     let stage = snapshot.field_str("stage").unwrap_or_default();
     let hunt = snapshot.field_bool("hunt") == Some(true);
     let hunt_boss = snapshot.field_bool("huntBoss") == Some(true);
@@ -380,17 +457,27 @@ fn battle_finish_inner(
         node_index, node: node.as_ref(), kind, zone, zone_end, hunt, hunt_boss, battle_slot, now,
     };
     let hooks = rules.finish;
-    let mut resolved = Resolution::new(hooks.describe(state, pkg, &battle)?, outcome);
+    let plan = if let Some(frozen) = snapshot.get("encounter") {
+        serde_json::from_value(frozen.clone())?
+    } else {
+        // Old, already-started battles did not store a plan. Interpret their actual
+        // stage, node and current run facts, never the displayed destination alone.
+        hooks.describe(state, pkg, &policy::finish::EncounterSetup { stage, node_index, kind, zone, zone_end, hunt })?
+    };
+    let mut resolved = Resolution::new(plan, outcome);
     let mut push_messages = Vec::new();
     let mut phase = BattlePhase { state, pkg, battle: &battle, player: &mut player, pushes: &mut push_messages };
     hooks.early_damage(&mut phase, &mut resolved)?;
-    if hooks.counts_attempt() { battle.record_battle_type(phase.state); }
+    run_counter_add(phase.state, &["facts", "battleAttempts"], 1);
     run_counter_add(phase.state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(phase.state)?;
     if hooks.after_attempt(&mut phase, &mut resolved)? {
         return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
     }
 
+    if let Some(category) = hooks.scored_slot(&battle, &resolved) {
+        run_counter_add(phase.state, &["battles", category], 1);
+    }
     // Perfect is a result of actual rule-applied damage, not a copy of client status.
     let perfect = resolved.perfect(outcome);
     hooks.after_verdict(&mut phase, &mut resolved, perfect)?;
@@ -408,10 +495,13 @@ fn battle_finish_inner(
     };
     phase.player["pending"].as_array().or_internal("战斗结算时待办队列缺失")?;
     let mut pending = PendingQueue::from_player(phase.player);
-    let position = pending.as_slice().iter().position(|event| {
-        event["type"].as_str() == Some("BATTLE") && event["index"].as_str() == battle_event
-    }).or_internal("战斗结算时待办事件缺失")?;
-    pending.replace_at(position, event);
+    let replaced = if let Some(id) = battle_event {
+        pending.replace(id, event)
+    } else {
+        pending.as_slice().iter().position(|row| row["type"] == "BATTLE" && row.field_str("index").is_none())
+            .is_some_and(|position| pending.replace_at(position, event))
+    };
+    if !replaced { return Err(RuleError::internal("战斗结算时原始事件缺失")); }
     pending.install(phase.player);
     phase.player["state"] = json!("PENDING");
     hooks.before_player_save(&mut phase, &resolved)?;
@@ -474,13 +564,20 @@ fn build_terminal_event(
     p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, hooks: &dyn FinishRules, perfect: bool, seq: i64,
 ) -> RuleResult<Value> {
     p.state.set_value(&["rlv2", "current", "player", "property"], &p.player["property"])?;
-    if r.victory {
-        if let Some(ending) = r.verdict.ending.as_deref() {
-            p.player["toEnding"] = json!(ending);
-            p.state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
-            hooks.ending_verified(p, ending)?;
-        }
-    }
+    let termination = if r.victory {
+        let ending = r.verdict.ending.as_deref().filter(|_| r.verdict.final_battle)
+            .or_internal("战斗已胜利，但没有终局裁决，不能记入默认结局")?;
+        hooks.ending_verified(p, ending)?;
+        let current = common::require_current(p.state)?;
+        super::exploration::complete_visit(p.state, &current, p.player)?;
+        super::route::RunTermination::Victory(ending)
+    } else if p.battle.outcome.give_up {
+        super::route::RunTermination::Retreated
+    } else if p.battle.outcome.interrupt {
+        super::route::RunTermination::Interrupted
+    } else {
+        super::route::RunTermination::Defeat
+    };
     hooks.before_summary(p, r)?;
     if hooks.record_trace() {
         record_step_battle(
@@ -491,7 +588,7 @@ fn build_terminal_event(
     if hooks.summary_mission(p, r)? && !p.player["innerMission"].is_null() {
         p.state.set_value(&["rlv2", "current", "player", "innerMission"], &p.player["innerMission"])?;
     }
-    let summary = super::settle::build_summary(p.state, p.pkg, p.battle.now, i64::from(r.victory))?;
+    let summary = super::settle::build_summary(p.state, p.pkg, p.battle.now, termination)?;
     let event = summary.event(p.state, seq)?;
     summary.save_brief(p.state)?;
     Ok(event)
@@ -509,15 +606,16 @@ fn record_step_battle(
     ending: Option<&str>,
 ) -> RuleResult {
     // 同一坐标可能被多次访问，战斗与之后的招募按全局轨迹序号关联。
-    let Some(index) = player["trace"].as_array().and_then(|trace| trace.iter().rposition(|entry| {
-        entry["zone"] == snapshot["zone"] && entry["position"] == snapshot["position"]
-    })) else {
+    let index = snapshot["visit"].as_u64().and_then(|i| usize::try_from(i).ok())
+        .filter(|&i| player["trace"].get(i).is_some_and(|e| e["zone"] == snapshot["zone"] && e["position"] == snapshot["position"]))
+        .or_else(|| trace_visit(player, snapshot["zone"].i64_or_zero(), &snapshot["position"]));
+    let Some(index) = index else {
         return Ok(());
     };
     let mut battle = json!({
         "stage": snapshot["stage"],
         "state": if victory { 3 } else { 2 },
-        "squadChars": snapshot["squadChars"].as_array().map(Vec::as_slice).unwrap_or_default(),
+        "squadChars": trace_squad(snapshot),
         "prefect": i64::from(perfect),
         "damage": hp_loss,
         "costHP": hp_loss,
@@ -631,15 +729,13 @@ pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
     out
 }
 
-/// 官服开战时才补齐节点关卡，选关规则未知。这里按时间、主题、层与坐标从对应前缀池抽取。
+/// Only a missing authored stage uses the configured local candidate pool; the visited node keeps the result.
 fn pick_battle_stage(
     detail: &Record<'_>,
     theme: &str,
     zone: i64,
-    x: i64,
-    y: i64,
     node_type: i64,
-    now: i64,
+    selection_seed: u64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<String> {
     let Some(num) = theme.strip_prefix("rogue_") else {
@@ -655,8 +751,7 @@ fn pick_battle_stage(
     let prefix = format!("ro{num}_{kind}_{zone}_");
     let pool = stage_pool(detail, &prefix);
     RuleError::reject_if(pool.is_empty(), "该节点没有可用的战斗关卡")?;
-    let rng_seed = seed(now, theme, &format!("battle-stage|{zone}|{x}|{y}"));
-    let mut rng = SeededRng::new(rng_seed);
+    let mut rng = SeededRng::new(selection_seed);
     let kind = match kind {
         "b" => PoolKind::StageBoss,
         "e" => PoolKind::StageElite,

@@ -21,7 +21,7 @@ pub(in crate::rlv2) trait RewardRules: Sync {
 fn ordinary(p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
     let mut groups = Vec::new();
     battle_reward::append_recruit_ticket_rewards(
-        p.state, p.pkg, p.detail, p.battle.theme, p.battle.now, p.battle.snapshot["battleId"].str_or_empty(), &mut groups,
+        p.state, p.pkg, p.detail, p.battle.theme, p.battle.reward_seed(), p.battle.reward_key(), &mut groups,
     )?;
     Ok(groups)
 }

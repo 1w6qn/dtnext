@@ -80,7 +80,7 @@ pub(in crate::rlv2) mod battle_finish {
 
     pub(in crate::rlv2) struct Rogue5;
     impl FinishRules for Rogue5 {
-        fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &EncounterSetup<'_>) -> RuleResult<Verdict> {
             let ending = training::rogue_5_ending(pkg, b.stage);
             let final_battle = b.zone_end && ending.is_some()
                 && state.get(&["rlv2", "current"]).is_none_or(|current| !mechanics::continues(&current, b.zone));
@@ -98,7 +98,7 @@ pub(in crate::rlv2) mod battle_finish {
             let report = p.battle.outcome;
             if !matches!(r.verdict.special, Encounter::CandleTrial | Encounter::GroupDuel | Encounter::Sky) && report.played_out() {
                 if let Some(left) = report.hp_left {
-                    let life = Life::before(p.player);
+                    let life = Life::at_start(p.battle.snapshot, p.player);
                     let loss = life.missing(left);
                     r.deduct(p.player, life, loss);
                 }
@@ -122,7 +122,7 @@ pub(in crate::rlv2) mod battle_finish {
                     let mut changed = combat::record_hp_cost(p.pkg, &mut current, r.damage.hp);
                     if r.victory {
                         changed |= combat::advance_winning_layers(p.pkg, &mut current,
-                            b.snapshot["battleId"].str_or_empty(), b.now);
+                            b.reward_key(), b.reward_seed());
                     } else if !r.protected && !r.verdict.final_battle && !r.verdict.special.reward_on_defeat() {
                         if let Some((slot, hp)) = combat::failure_protection(p.pkg, &current, b.stage, b.kind, b.zone_end) {
                             let before = p.player["property"]["hp"]["current"].i64_or_zero();
@@ -137,7 +137,7 @@ pub(in crate::rlv2) mod battle_finish {
                     if changed { p.state.save_part("inventory", &current["inventory"])?; }
                 }
                 if let Some(detail) = p.pkg.rogue_detail(b.theme) {
-                    mechanics::settle_stele(p.state, p.pkg, &detail,
+                    mechanics::settle_stele(p.state, p.pkg, &detail, p.player, p.pushes,
                         b.outcome.rogue_5().is_some_and(|f| f.body_defeated),
                         b.outcome.rogue_5().and_then(|f| f.body_hp), b.now)?;
                 }
@@ -204,7 +204,7 @@ pub(in crate::rlv2) mod battle_finish {
     impl RewardRules for Rogue5 {
         fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             let b = p.battle;
-            let (state, pkg, detail, stage, now, snapshot) = (p.state, p.pkg, p.detail, b.stage, b.now, b.snapshot);
+            let (state, pkg, detail, stage, now, snapshot) = (p.state, p.pkg, p.detail, b.stage, b.reward_seed(), b.snapshot);
             let (outcome, zone, node_type, theme) = (b.outcome, b.zone, b.kind, b.theme);
             let kind = p.result.verdict.special;
             let base_award = p.result.verdict.base_award;
@@ -220,7 +220,7 @@ pub(in crate::rlv2) mod battle_finish {
                     detail,
                     &current,
                     now,
-                    snapshot["battleId"].str_or_empty(),
+                    b.reward_key(),
                 )?;
                 combat::append_gold(
                     pkg,
@@ -259,7 +259,7 @@ pub(in crate::rlv2) mod battle_finish {
                 detail,
                 stage,
                 now,
-                snapshot["battleId"].str_or_empty(),
+                b.reward_key(),
                 rewards,
             );
             let ordinary = !group_duel && !candle_trial && !recall && stage != "ro5_dv_5";
@@ -270,10 +270,10 @@ pub(in crate::rlv2) mod battle_finish {
                     detail,
                     theme,
                     now,
-                    snapshot["battleId"].str_or_empty(),
+                    b.reward_key(),
                     &mut rewards,
                 )?;
-                let key = format!("battle-copper|{}", snapshot["battleId"]);
+                let key = format!("battle-copper|{}", b.reward_key());
                 let mut rng = SeededRng::new(seed(now, theme, &key));
                 let elite = node_type & 2 != 0;
                 if elite || (node_type & 1 != 0 && rng_chance(&mut rng, 0.3)) {
@@ -293,7 +293,7 @@ pub(in crate::rlv2) mod battle_finish {
                         pool_index(&mut rng, &pool, config.as_ref(), PoolKind::ItemRelic)
                     {
                         let mut items = vec![json!({"id":pool[index],"count":1,"sub":0})];
-                        let mut extras = SeededRng::new(seed(now, theme, &format!("clover|{}", snapshot["battleId"])));
+                        let mut extras = SeededRng::new(seed(now, theme, &format!("clover|{}", b.reward_key())));
                         crate::rlv2::battle::extend_collectible_choices(
                             pkg, &current, &mut items, pool.iter().map(String::as_str), config.as_ref(), &mut extras,
                         );
@@ -308,7 +308,7 @@ pub(in crate::rlv2) mod battle_finish {
             Ok(rewards)
         }
         fn drawn(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
-            let (state, pkg, detail, snapshot, outcome, now) = (p.state, p.pkg, p.detail, p.battle.snapshot, p.battle.outcome, p.battle.now);
+            let (state, pkg, detail, snapshot, outcome, now) = (p.state, p.pkg, p.detail, p.battle.snapshot, p.battle.outcome, p.battle.reward_seed());
             let base_award = p.result.verdict.base_award;
             let mut rewards = Vec::new();
             let copper_gift = if let Some(current) = state.get(&["rlv2", "current"]) {

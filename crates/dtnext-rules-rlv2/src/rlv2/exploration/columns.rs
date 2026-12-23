@@ -385,7 +385,8 @@ pub(in crate::rlv2) mod rogue_3 {
 
     fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
         if v.first_visit() {
-            rogue_3_chaos::node_rewards(v.state, v.pkg, v.detail, v.current, v.landing.kind, v.landing.x, v.now, v.index)?;
+            let draw = v.reward_seed("rogue_3", "node")?;
+            rogue_3_chaos::node_rewards(v.state, v.pkg, v.detail, v.current, v.landing.kind, v.landing.x, v.now, draw)?;
         }
         Ok(())
     }
@@ -719,7 +720,8 @@ pub(in crate::rlv2) mod rogue_4 {
     /// 战斗节点走 moveAndBattleStart，普通移动不能触发战斗。
 
     fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
-        rogue_4_mechanics::on_node(v.state, v.pkg, v.detail, v.current, v.landing.kind, v.now, v.index)?;
+        let draw = v.reward_seed("rogue_4", "node")?;
+        rogue_4_mechanics::on_node(v.state, v.pkg, v.detail, v.current, v.landing.kind, v.now, draw)?;
         if v.first_visit() {
             let node = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind);
             crate::rlv2::exploration::development::grant_node_growth(v.state, v.pkg, v.detail, v.current, node, v.now)?;

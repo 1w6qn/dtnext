@@ -329,10 +329,7 @@ pub(in crate::rlv2) fn handles_reward(choice: &str) -> bool {
 }
 
 fn set_destination(player: &mut Value, ending: &str) {
-    if player["toEnding"].as_str() != Some(ending) {
-        player["toEnding"] = json!(ending);
-        player["chgEnding"] = json!(true);
-    }
+    crate::rlv2::route::project_destination(player, ending);
 }
 
 pub(in crate::rlv2) fn apply_choice(

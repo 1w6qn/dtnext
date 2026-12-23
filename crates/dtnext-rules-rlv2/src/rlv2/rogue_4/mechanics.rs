@@ -941,11 +941,11 @@ pub(in crate::rlv2) fn on_node(
     current: &mut Value,
     node_type: i64,
     now: i64,
-    event: i64,
+    draw: u64,
 ) -> RuleResult {
     let mut player = current["player"].take();
     super::super::rogue_4_relics::node_rewards(
-        state, pkg, detail, current, &mut player, node_type, now, event,
+        state, pkg, detail, current, &mut player, node_type, now, draw,
     )?;
     super::super::rogue_4_challenge::after_node(state, pkg, current, &mut player, node_type, now)?;
     current["player"] = player;

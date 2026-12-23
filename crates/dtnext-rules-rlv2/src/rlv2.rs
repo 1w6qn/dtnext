@@ -144,6 +144,7 @@ use scene::{
     scene_choice_available_id,
 };
 
+mod route;
 mod battle;
 mod battle_pass;
 pub use battle_pass::sample_cap;

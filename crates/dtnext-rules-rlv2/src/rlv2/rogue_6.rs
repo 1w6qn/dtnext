@@ -59,7 +59,7 @@ pub(in crate::rlv2) mod battle_finish {
 
     pub(in crate::rlv2) struct Rogue6;
     impl FinishRules for Rogue6 {
-        fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &EncounterSetup<'_>) -> RuleResult<Verdict> {
             let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
             let ending = story::stage_ending(pkg, b.stage, b.zone, &current).map(str::to_owned);
             let island = !b.hunt && story::is_island(state, &b.zone.to_string(), b.node_index);
@@ -70,7 +70,7 @@ pub(in crate::rlv2) mod battle_finish {
             }
             Ok(v)
         }
-        fn counts_attempt(&self) -> bool { false }
+        fn scored_slot(&self, _: &FinishInput<'_>, _: &Resolution) -> Option<&'static str> { None }
         fn after_attempt(&self, p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution) -> RuleResult<bool> {
             let b = p.battle;
             let report = b.outcome;
@@ -88,7 +88,7 @@ pub(in crate::rlv2) mod battle_finish {
             let mut observed_hp_loss = None;
             if !duel && report.played_out() {
                 if let Some(left) = report.hp_left {
-                    let life = Life::before(p.player);
+                    let life = Life::at_start(p.battle.snapshot, p.player);
                     r.damage = life.split(life.missing(left));
                     r.damage.apply(p.player);
                     observed_hp_loss = Some(r.damage.hp);
@@ -226,7 +226,7 @@ pub(in crate::rlv2) mod battle_finish {
             let mut current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
             let before = current["inventory"].clone();
             p.pushes.extend(triggers::battle_layers(p.state, p.pkg, &mut current, p.player, b.stage,
-                b.snapshot["battleId"].str_or_empty(), r.victory, perfect, b.hunt,
+                b.reward_seed(), r.victory, perfect, b.hunt,
                 b.outcome.rogue_6().map_or(0, |f| f.artifact_kills), b.now)?);
             if current["inventory"] != before { p.state.save_part("inventory", current["inventory"].take())?; }
         }
@@ -236,7 +236,7 @@ pub(in crate::rlv2) mod battle_finish {
     impl RewardRules for Rogue6 {
         fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             let b = p.battle;
-            let (state, pkg, detail, stage, now, gold) = (p.state, p.pkg, p.detail, b.stage, b.now, p.extras.currency);
+            let (state, pkg, detail, stage, now, gold) = (p.state, p.pkg, p.detail, b.stage, b.reward_seed(), p.extras.currency);
             let (hunt, zone, node_type, snapshot, island) = (b.hunt, b.zone, b.kind, b.snapshot, p.result.verdict.island);
             let receipt = battle_receipt(b)?;
             let stage_source = format!("base-stage:{stage}");
@@ -261,7 +261,7 @@ pub(in crate::rlv2) mod battle_finish {
                 scrap_source.unwrap_or("battle_scrap_unclassified"), None,
             )?;
             let mut rewards = Vec::new();
-            let battle_id = snapshot["battleId"].str_or_empty();
+            let battle_id = b.reward_key();
             bands::ordinary_battle_rewards(
                 detail,
                 stage,

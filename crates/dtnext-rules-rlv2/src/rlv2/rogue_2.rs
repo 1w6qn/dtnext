@@ -45,7 +45,7 @@ pub(in crate::rlv2) mod battle_start {
             commission::runes(p.pkg, p.player, &mut loadout.runes)?;
             combat::variation_runes(p.current, p.fight.zone, &mut loadout.runes);
             (loadout.dice, loadout.boxes) = combat::start_values(
-                p.pkg, p.detail, p.current, p.player, p.fight.stage, p.fight.zone, p.fight.now, p.event_index,
+                p.pkg, p.detail, p.current, p.player, p.fight.stage, p.fight.zone, p.fight.scope.dice(p.fight.stage), p.fight.scope.battle(p.fight.stage, "chests"),
             )?;
             Ok(())
         }
@@ -58,7 +58,7 @@ pub(in crate::rlv2) mod battle_start {
             if combat::update_battle_layers(p.pkg, &mut current, None) {
                 p.state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
             }
-            let (dice, boxes) = combat::start_values(p.pkg, p.detail, &current, p.player, p.fight.stage, p.fight.zone, p.fight.now, 0)?;
+            let (dice, boxes) = combat::start_values(p.pkg, p.detail, &current, p.player, p.fight.stage, p.fight.zone, p.fight.scope.dice(p.fight.stage), p.fight.scope.battle(p.fight.stage, "chests"))?;
             let mut runes = training_effects::battle_runes(p.state, p.pkg, p.theme, p.fight.zone);
             commission::runes(p.pkg, p.player, &mut runes)?;
             combat::variation_runes(&current, p.fight.zone, &mut runes);
@@ -79,7 +79,7 @@ pub(in crate::rlv2) mod battle_finish {
 
     pub(in crate::rlv2) struct Rogue2;
     impl FinishRules for Rogue2 {
-        fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
+        fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &EncounterSetup<'_>) -> RuleResult<Verdict> {
             let ending = pkg.rogue_detail(story::THEME).and_then(|detail| {
                 let current = state.get(&["rlv2", "current"])?;
                 story::stage_ending(&detail, &current, b.zone, b.stage)
@@ -91,7 +91,8 @@ pub(in crate::rlv2) mod battle_finish {
             let mut current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
             let spent = commission::battle_dice(p.pkg, &mut current, p.player, b.started, b.outcome);
             crate::rlv2::monthly::note_item_use(p.state, p.pkg, &current["game"], "DICE_POINT", spent)?;
-            let fx = combat::finish(p.state, p.pkg, &mut current, p.player, b.zone, b.outcome, b.is_nonterminal(r))?;
+            let life = Life::at_start(b.snapshot, p.player);
+            let fx = combat::finish(p.state, p.pkg, &mut current, p.player, life, b.zone, b.outcome, b.is_nonterminal(r))?;
             r.damage = fx.damage.into();
             r.hp_gain = fx.hp;
             r.hope_gain = fx.hope;
@@ -150,8 +151,9 @@ pub(in crate::rlv2) mod battle_finish {
         fn before_summary(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult {
             if r.victory {
                 if let Some(current) = p.state.get(&["rlv2", "current"]) {
-                    let ending = p.player["toEnding"].str_or_empty().to_owned();
-                    modes::finish_investigation(p.pkg, &current, p.player, p.battle.snapshot, &ending);
+                    if let Some(ending) = r.verdict.ending.as_deref() {
+                        modes::finish_investigation(p.pkg, &current, p.player, p.battle.snapshot, ending);
+                    }
                     if !p.player["innerMission"].is_null() {
                         p.state.set_value(&["rlv2", "current", "player", "innerMission"], &p.player["innerMission"])?;
                     }
@@ -165,7 +167,7 @@ pub(in crate::rlv2) mod battle_finish {
         fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             let b = p.battle;
             let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            combat::rewards(p.state, p.pkg, p.detail, &current, b.snapshot, b.kind, b.zone, b.now, b.outcome)
+            combat::rewards(p.state, p.pkg, p.detail, &current, b.snapshot, b.kind, b.zone, b.reward_seed(), b.outcome)
         }
     }
 }

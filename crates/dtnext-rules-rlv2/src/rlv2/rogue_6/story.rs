@@ -489,12 +489,7 @@ fn continues(pkg: &Package, current: &Value) -> bool {
 }
 
 pub(in crate::rlv2) fn notify_ending(player: &mut Value, ending: &str) -> Option<Value> {
-    if player["toEnding"].as_str() == Some(ending) {
-        return None;
-    }
-    player["toEnding"] = json!(ending);
-    player["chgEnding"] = json!(true);
-    Some(push::change_ending())
+    crate::rlv2::route::notify_destination(player, ending)
 }
 
 fn explorer_available(state: &mut PlayerState, current: &Value) -> bool {
