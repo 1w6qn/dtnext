@@ -253,10 +253,9 @@ impl ActiveEffects {
     }
 
     pub(super) fn opening(&self) -> impl Iterator<Item = OpeningEffect<'_>> {
-        self.set.rows.iter().filter_map(|(phase, buff)| {
-            (self.phase == Phase::Opening && phase == Phase::Opening.name())
-                .then(|| OpeningEffect::read(buff))
-                .flatten()
+        self.set.rows.iter().filter_map(|row| {
+            (self.phase == Phase::Opening && row.phase == Phase::Opening.name())
+                .then(|| OpeningEffect::read(&row.effect)).flatten()
         })
     }
 
@@ -345,92 +344,79 @@ impl Rule {
     }
 }
 
-/// Preserves package ordering and repeated blackboard operations. Two different
-/// inventory slots may intentionally supply the very same effect.
+/// A source definition can occur twice, even with identical keys and blackboards.
+#[derive(Clone, Debug)]
+struct BoundEffect {
+    phase: String,
+    owner: Option<(String, usize)>,
+    effect: std::sync::Arc<super::RelicBuff>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct BuffSet {
-    rows: Vec<(String, super::RelicBuff)>,
+    rows: Vec<BoundEffect>,
+    by_key: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<usize>>>,
     dispatched: std::collections::BTreeSet<(String, String, usize)>,
 }
 
 impl BuffSet {
-    pub(super) fn push(&mut self, phase: &str, buff: super::RelicBuff) {
-        self.rows.push((phase.to_owned(), buff));
+    fn insert(&mut self, phase: &str, owner: Option<(&str, usize)>, effect: std::sync::Arc<super::RelicBuff>) {
+        if let Some((owner, ordinal)) = owner {
+            if !self.dispatched.insert((phase.to_owned(), owner.to_owned(), ordinal)) { return; }
+        }
+        let index = self.rows.len();
+        self.by_key.entry(phase.to_owned()).or_default().entry(effect.key.clone()).or_default().push(index);
+        self.rows.push(BoundEffect { phase: phase.to_owned(), owner: owner.map(|(id, n)| (id.to_owned(), n)), effect });
     }
 
-    pub(super) fn emit_once(
-        &mut self,
-        phase: &str,
-        owner: &str,
-        ordinal: usize,
-        buff: super::RelicBuff,
-    ) {
-        if self
-            .dispatched
-            .insert((phase.to_owned(), owner.to_owned(), ordinal))
-        {
-            self.push(phase, buff);
-        }
+    pub(super) fn push(&mut self, phase: &str, buff: super::RelicBuff) {
+        self.insert(phase, None, buff.into());
+    }
+
+    pub(super) fn emit_once(&mut self, phase: &str, owner: &str, ordinal: usize, buff: super::RelicBuff) {
+        self.insert(phase, Some((owner, ordinal)), buff.into());
     }
 
     pub(super) fn replace(&mut self, phase: &str, buff: super::RelicBuff) {
-        self.rows.retain(|(p, b)| p != phase || b.key != buff.key);
+        let old = std::mem::take(self);
+        for row in old.rows {
+            if row.phase != phase || row.effect.key != buff.key {
+                self.insert(&row.phase, row.owner.as_ref().map(|(id, n)| (id.as_str(), *n)), row.effect);
+            }
+        }
         self.push(phase, buff);
     }
 
-    pub(super) fn iter<'a>(
-        &'a self,
-        phase: &'a str,
-        key: &'a str,
-    ) -> impl Iterator<Item = &'a super::RelicBuff> + 'a {
-        self.rows
-            .iter()
-            .filter(move |(p, b)| p == phase && b.key == key)
-            .map(|(_, b)| b)
+    pub(super) fn iter<'a>(&'a self, phase: &str, key: &str)
+        -> impl Iterator<Item = &'a super::RelicBuff> + 'a {
+        self.by_key.get(phase).and_then(|index| index.get(key)).into_iter().flatten()
+            .map(|&index| self.rows[index].effect.as_ref())
     }
 
-    pub(super) fn amount(
-        &self,
-        phase: &str,
-        key: &str,
-        parameter: &str,
-        stack: Stack,
-    ) -> Option<f64> {
+    pub(super) fn amount(&self, phase: &str, key: &str, parameter: &str, stack: Stack) -> Option<f64> {
         self.query(phase, &EffectQuery::new(key, parameter, stack))
     }
 
     fn query(&self, phase: &str, query: &EffectQuery<'_>) -> Option<f64> {
         query.stack.reduce(self.iter(phase, query.key)
-            .filter(|buff| query.matches(buff))
-            .filter_map(|buff| buff.num(query.param)))
+            .filter(|buff| query.matches(buff)).filter_map(|buff| buff.num(query.param)))
     }
 
-    pub(super) fn extend_source(
-        &mut self,
-        phase: &str,
-        owner: &str,
-        buffs: impl IntoIterator<Item = super::RelicBuff>,
-    ) {
-        for (ordinal, buff) in buffs.into_iter().enumerate() {
-            self.emit_once(phase, owner, ordinal, buff);
+    pub(super) fn bind_native(&mut self, phase: &str, owner: &str,
+        buffs: &[std::sync::Arc<super::RelicBuff>]) {
+        for (ordinal, buff) in buffs.iter().enumerate() {
+            self.insert(phase, Some((owner, ordinal)), buff.clone());
         }
     }
 
-    /// Import the ordered rows of a virtual origin into an actual event.
-    /// Re-importing the same origin does not duplicate the event.
     pub(super) fn append_phase(&mut self, phase: &str, owner: &str, from: &BuffSet) {
-        self.extend_source(
-            phase,
-            owner,
-            from.rows
-                .iter()
-                .filter(|(p, _)| p == phase)
-                .map(|(_, b)| b.clone()),
-        );
+        for (ordinal, row) in from.rows.iter().enumerate().filter(|(_, row)| row.phase == phase) {
+            self.insert(phase, Some((owner, ordinal)), row.effect.clone());
+        }
     }
 
     pub(super) fn into_buffs(self) -> impl Iterator<Item = super::RelicBuff> {
-        self.rows.into_iter().map(|(_, b)| b)
+        self.rows.into_iter().map(|row| std::sync::Arc::unwrap_or_clone(row.effect))
     }
 }
 
@@ -444,6 +430,7 @@ pub(super) struct View<'a> {
     current: Option<&'a Value>,
     band: Option<&'a str>,
     package: Option<&'a Package>,
+    runtime: Option<&'a super::content::RequestEffects>,
 }
 
 impl<'a> View<'a> {
@@ -457,9 +444,10 @@ impl<'a> View<'a> {
             current: None,
             band: None,
             package: None,
+            runtime: None,
         }
     }
-    pub(super) fn for_run(package: &'a Package, current: &'a Value) -> Self {
+    pub(super) fn for_run(package: &'a impl super::content::EffectInput, current: &'a Value) -> Self {
         Self::new(current["game"]["theme"].as_str().unwrap_or_default())
             .with_package(package)
             .with_current(current)
@@ -497,16 +485,25 @@ impl<'a> View<'a> {
         self.band = Some(band);
         self
     }
-    pub(super) fn with_package(mut self, package: &'a Package) -> Self {
-        self.package = Some(package);
+    pub(super) fn with_package(mut self, package: &'a impl super::content::EffectInput) -> Self {
+        self.package = Some(package.package());
+        self.runtime = package.effects();
         self
+    }
+
+    fn snapshot(self, pkg: &Package, current: &Value, phase: &str, include_used: bool, bands_only: bool) -> BuffSet {
+        if let Some(runtime) = self.runtime {
+            runtime.project(pkg,current,self.theme,phase,include_used,bands_only)
+        } else {
+            super::content::dispatch_held(pkg,current,self.theme,phase,include_used,bands_only)
+        }
     }
 
     fn band_projection(self, phase: &str, include_used: bool) -> BuffSet {
         self.package
             .zip(self.current)
             .map(|(pkg, current)| {
-                super::content::dispatch_held(pkg, current, self.theme, phase, include_used, true)
+                self.snapshot(pkg, current, phase, include_used, true)
             })
             .unwrap_or_default()
     }
@@ -552,7 +549,7 @@ impl<'a> View<'a> {
 
     pub(super) fn held(self, phase: Phase, include_used: bool) -> ActiveEffects {
         let set = self.package.zip(self.current).map(|(pkg, current)| {
-            super::content::dispatch_held(pkg, current, self.theme, phase.name(), include_used, false)
+            self.snapshot(pkg, current, phase.name(), include_used, false)
         }).unwrap_or_default();
         ActiveEffects { phase, set }
     }
@@ -644,7 +641,7 @@ impl<'a> View<'a> {
             return BuffSet::default();
         };
         let mut into =
-            super::content::dispatch_held(pkg, current, self.theme, phase, include_used, false);
+            self.snapshot(pkg, current, phase, include_used, false);
         super::difficulty_effects::current(pkg, current).project_phase(phase, &mut into);
         self.append_growth(phase, true, &mut into);
         for (theme, p, key) in pkg.rule_input::<super::catalog::Catalog>().into_iter().flat_map(|catalog| catalog.buffs.keys()) {

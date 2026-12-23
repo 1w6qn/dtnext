@@ -524,6 +524,16 @@ fn lost_traded_relic_count(state: &mut PlayerState, pkg: &Package, current: &Val
         .count() as i64
 }
 
+pub(super) fn record_scored_items(state: &mut PlayerState, count: i64) -> RuleResult {
+    let path = &["rlv2", "run", "facts", "items"];
+    let Some(before) = crate::ext::ext_get_i64(state, path) else { return Ok(()); };
+    if count > 0 && state.get(&["rlv2", "current", "player"]).is_some_and(|player|
+        player["state"] != "INIT" && player["cursor"]["zone"].as_i64().is_some_and(|zone| zone > 0)) {
+        crate::ext::ext_set(state, path, json!(before.saturating_add(count)))?;
+    }
+    Ok(())
+}
+
 fn progress_items(state: &mut PlayerState, current: &Value) -> i64 {
     if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]) {
         return value;

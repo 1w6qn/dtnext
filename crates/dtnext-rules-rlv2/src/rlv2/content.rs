@@ -139,9 +139,39 @@ pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str 
         .unwrap_or(band)
 }
 
+#[derive(Default)]
+pub(super) struct EffectDefinitionSet {
+    effects: Vec<std::sync::Arc<RelicBuff>>,
+    by_key: std::collections::BTreeMap<String, Vec<usize>>,
+}
+
+impl EffectDefinitionSet {
+    fn read(row: &Record<'_>) -> Option<Self> {
+        let mut set = Self::default();
+        for definition in row.list("Buffs")?.records() {
+            let key = definition.str("Key")?.to_owned();
+            let entries = definition.records("Blackboard").filter_map(|pair| Some((
+                pair.str("Key")?.to_owned(), pair.f32("Value").map(f64::from),
+                pair.str("ValueStr").map(str::to_owned),
+            ))).collect();
+            set.by_key.entry(key.clone()).or_default().push(set.effects.len());
+            set.effects.push(std::sync::Arc::new(RelicBuff { key, entries }));
+        }
+        Some(set)
+    }
+
+    fn matching(&self, keys: &[&str]) -> impl Iterator<Item = (usize, &std::sync::Arc<RelicBuff>)> {
+        let mut ordinals: Vec<_> = keys.iter().filter_map(|key| self.by_key.get(*key))
+            .flatten().copied().collect();
+        ordinals.sort_unstable();
+        ordinals.dedup();
+        ordinals.into_iter().map(|n| (n, &self.effects[n]))
+    }
+}
+
 struct Slot {
     ordinal: usize,
-    buffs: std::sync::OnceLock<Option<Vec<RelicBuff>>>,
+    buffs: std::sync::OnceLock<Option<std::sync::Arc<EffectDefinitionSet>>>,
 }
 struct NativeTheme {
     bands: std::collections::HashSet<String>,
@@ -241,19 +271,71 @@ pub(in crate::rlv2) fn run_relic_buffs(pkg: &Package, current: &Value, theme: &s
     relic_buffs(pkg, theme, id)
 }
 
-/// Project native slots in save order. A used slot cannot re-enter a live
-/// phase unless that caller explicitly includes it (old saves use this for
-/// persistent passives). Virtual origins never enter the inventory.
+#[derive(PartialEq, Eq)]
+struct SourceState {
+    theme: String,
+    run_theme: Option<String>,
+    grade: Option<i64>,
+    slots: Vec<(String,String,bool)>,
+}
+
+impl SourceState {
+    fn read(theme: &str, current: &Value) -> Self {
+        let game = &current["game"];
+        Self {
+            theme: theme.to_owned(), run_theme: game.field_str("theme").map(str::to_owned),
+            grade: game.field_i64("equivalentGrade").or_else(||game.field_i64("modeGrade")),
+            slots: current["inventory"]["relic"].object_entries().filter_map(|(slot,row)|
+                Some((slot.clone(), row.field_str("id")?.to_owned(), row["used"] == true))).collect(),
+        }
+    }
+}
+
+struct SourceBinding {
+    slot: String, used: bool, band: bool, definitions: std::sync::Arc<EffectDefinitionSet>,
+}
+
+#[derive(Default)]
+pub(crate) struct RequestEffects {
+    bindings: std::cell::RefCell<Option<(SourceState, Vec<SourceBinding>)>>,
+}
+
+impl RequestEffects {
+    pub(super) fn project(&self, pkg: &Package, current: &Value, theme: &str, phase: &str,
+        include_used: bool, bands_only: bool) -> super::buffs::BuffSet {
+        let state = SourceState::read(theme,current);
+        let mut cache = self.bindings.borrow_mut();
+        if !cache.as_ref().is_some_and(|(old,_)| *old == state) {
+            let bindings = state.slots.iter().filter_map(|(slot,id,used)| {
+                let definitions = native_effects(pkg, theme, effective_relic_id(pkg,current,id))?;
+                Some(SourceBinding { slot:slot.clone(), used:*used, band:is_band(pkg,theme,id), definitions })
+            }).collect();
+            *cache = Some((state,bindings));
+        }
+        let mut result = super::buffs::BuffSet::default();
+        for source in &cache.as_ref().expect("current operation has a source binding").1 {
+            if source.used && !include_used || bands_only && !source.band { continue; }
+            result.bind_native(phase,&source.slot,&source.definitions.effects);
+        }
+        result
+    }
+}
+
+pub(super) trait EffectInput {
+    fn package(&self) -> &Package;
+    fn effects(&self) -> Option<&RequestEffects> { None }
+}
+
+impl EffectInput for Package { fn package(&self) -> &Package { self } }
+impl EffectInput for crate::Context<'_> {
+    fn package(&self) -> &Package { self.package }
+    fn effects(&self) -> Option<&RequestEffects> { Some(&self.reward_flow.effects) }
+}
+
+/// Package-only pure readers construct a phase view; action readers reuse the native bindings.
 pub(super) fn dispatch_held(pkg: &Package, current: &Value, theme: &str, phase: &str,
     include_used: bool, bands_only: bool) -> super::buffs::BuffSet {
-    let mut result = super::buffs::BuffSet::default();
-    for (slot,item) in current["inventory"]["relic"].object_entries() {
-        let Some(id) = item["id"].as_str() else { continue };
-        if !include_used && item["used"] == true || bands_only && !is_band(pkg,theme,id) { continue; }
-        let effective = effective_relic_id(pkg, current, id);
-        dispatch_relic(pkg, theme, effective, phase, slot, &mut result);
-    }
-    result
+    RequestEffects::default().project(pkg,current,theme,phase,include_used,bands_only)
 }
 
 pub(super) fn inventory_buffs(pkg: &Package, current: &Value, theme: &str, include_used: bool)
@@ -261,53 +343,66 @@ pub(super) fn inventory_buffs(pkg: &Package, current: &Value, theme: &str, inclu
     dispatch_held(pkg,current,theme,"held",include_used,false).into_buffs()
 }
 
-pub(super) fn slot_effects(
-    pkg: &Package, current: &Value, theme: &str, keys: &[&str],
-) -> Vec<(String, RelicBuff)> {
-    active_relic_buffs(pkg, current, theme).flat_map(|(slot, buffs)| {
-        buffs.into_iter()
-            .filter(|buff| keys.contains(&buff.key.as_str()))
-            .map(move |buff| (slot.clone(), buff))
-    }).collect()
+/// A phase freezes membership, not the source's mutable layer or use-state.
+pub(super) struct EffectRef {
+    pub slot: String,
+    item: String,
+    pub ordinal: usize,
+    pub definition: std::sync::Arc<RelicBuff>,
 }
 
-pub(super) fn active_relic_buffs<'a>(
-    pkg: &'a Package, current: &'a Value, theme: &'a str,
-) -> impl Iterator<Item = (&'a String, Vec<RelicBuff>)> {
-    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries().collect();
-    relics.sort_by(|left, right| left.0.cmp(right.0));
-    relics.into_iter()
-        .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
-        .filter_map(move |(slot, relic)| {
-            let mut set = super::buffs::BuffSet::default();
-            let id = effective_relic_id(pkg, current, relic["id"].as_str()?);
-            dispatch_relic(pkg, theme, id, "held", slot, &mut set)?;
-            Some((slot,set.into_buffs().collect()))
-        })
+impl EffectRef {
+    pub(super) fn live(&self, current: &Value) -> bool {
+        current["inventory"]["relic"].get(&self.slot)
+            .is_some_and(|row| row["id"].as_str() == Some(self.item.as_str()) && row["used"] != true)
+    }
+}
+
+pub(super) fn phase_sources(pkg: &Package, current: &Value, theme: &str, keys: &[&str]) -> Vec<EffectRef> {
+    let mut bindings = Vec::new();
+    for (slot, item) in current["inventory"]["relic"].object_entries() {
+        let Some(id) = item.field_str("id").filter(|_| item["used"] != true) else { continue };
+        let Some(group) = native_effects(pkg, theme, effective_relic_id(pkg, current, id)) else { continue };
+        for (ordinal, definition) in group.matching(keys) {
+            bindings.push(EffectRef { slot: slot.clone(), item: id.to_owned(), ordinal, definition: definition.clone() });
+        }
+    }
+    bindings.sort_by(|a,b| a.slot.cmp(&b.slot).then_with(|| a.ordinal.cmp(&b.ordinal)));
+    bindings
+}
+
+pub(super) fn slot_effects(pkg: &Package, current: &Value, theme: &str, keys: &[&str])
+    -> Vec<(String, RelicBuff)> {
+    phase_sources(pkg, current, theme, keys).into_iter()
+        .map(|entry| (entry.slot, (*entry.definition).clone())).collect()
+}
+
+pub(super) fn active_relic_buffs<'a>(pkg: &'a Package, current: &'a Value, theme: &'a str)
+    -> impl Iterator<Item = (&'a String, Vec<RelicBuff>)> {
+    let mut slots: Vec<_> = current["inventory"]["relic"].object_entries().collect();
+    slots.sort_by(|a,b| a.0.cmp(b.0));
+    slots.into_iter().filter(|(_, row)| row["used"] != true).filter_map(move |(slot, row)| {
+        let id = effective_relic_id(pkg, current, row.field_str("id")?);
+        Some((slot, relic_buffs(pkg,theme,id)?))
+    })
+}
+
+fn native_effects(pkg: &Package, theme: &str, id: &str) -> Option<std::sync::Arc<EffectDefinitionSet>> {
+    let index = native_index(pkg);
+    let slot = index.0.get(theme)?.relics.get(id)?;
+    slot.buffs.get_or_init(|| {
+        let row = pkg.rogue_detail(theme)?.list("Relics")?.table(slot.ordinal)?.table("Value")?;
+        Some(EffectDefinitionSet::read(&row)?.into())
+    }).clone()
 }
 
 pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBuff>> {
-    let mut set = super::buffs::BuffSet::default();
-    dispatch_relic(pkg,theme,relic_id,"collection",relic_id,&mut set)?;
-    Some(set.into_buffs().collect())
+    Some(native_effects(pkg,theme,relic_id)?.effects.iter().map(|row| (**row).clone()).collect())
 }
 
 pub(super) fn dispatch_relic(pkg: &Package, theme: &str, relic_id:&str, phase:&str, owner:&str,
     effects:&mut super::buffs::BuffSet) -> Option<()> {
-    let idx = native_index(pkg);
-    let slot = idx.0.get(theme)?.relics.get(relic_id)?;
-    let native = slot.buffs.get_or_init(|| {
-        let row = pkg.rogue_detail(theme)?.list("Relics")?.table(slot.ordinal)?.table("Value")?;
-        Some(row.list("Buffs")?.records().filter_map(|buff| {
-            let key = buff.str("Key")?.to_owned();
-            let entries = buff.records("Blackboard").filter_map(|pair| Some((
-                pair.str("Key")?.to_owned(), pair.f32("Value").map(f64::from),
-                pair.str("ValueStr").map(str::to_owned),
-            ))).collect();
-            Some(RelicBuff { key, entries })
-        }).collect())
-    }).as_ref()?;
-    effects.extend_source(phase,owner,native.iter().cloned());
+    effects.bind_native(phase, owner, &native_effects(pkg, theme, relic_id)?.effects);
     Some(())
 }
 

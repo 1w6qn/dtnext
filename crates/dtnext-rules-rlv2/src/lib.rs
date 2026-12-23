@@ -6,6 +6,13 @@ pub mod rlv2;
 pub struct Context<'a> {
     pub package: &'a Package,
     pub services: &'a Services,
+    pub(crate) reward_flow: rlv2::economy::RewardFlow,
+}
+
+impl<'a> Context<'a> {
+    pub fn new(package: &'a Package, services: &'a Services) -> Self {
+        Self { package, services, reward_flow: Default::default() }
+    }
 }
 
 impl std::ops::Deref for Context<'_> {

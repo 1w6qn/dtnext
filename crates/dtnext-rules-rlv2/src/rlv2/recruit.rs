@@ -307,6 +307,7 @@ fn retire_ticket(state: &mut PlayerState, current: &mut Value, id: &str) -> Rule
 }
 
 pub(super) enum TicketSource {
+    Buff,
     Shop,
     Battle,
     Stash,
@@ -319,6 +320,7 @@ pub(super) fn add_recruit_ticket_entry(
     source: TicketSource,
 ) -> RuleResult<String> {
     let (from, need_assist) = match source {
+        TicketSource::Buff => ("buff", false),
         TicketSource::Shop => ("shop", false),
         TicketSource::Battle => ("battle", false),
         TicketSource::Stash => ("stash", policy::require(ticket_theme(current)?)?.recruit.allow_stash_assist),
@@ -351,7 +353,14 @@ pub(super) fn gain_recruit_ticket(
     ticket_id: &str,
     now: i64,
 ) -> RuleResult {
-    let index = add_recruit_ticket_entry(current, ticket_id, now, TicketSource::Battle)?;
+    gain_ticket_from(state, pkg, player, current, ticket_id, now, TicketSource::Battle)
+}
+
+pub(super) fn gain_ticket_from(
+    state: &mut PlayerState, pkg: &Package, player: &mut Value, current: &mut Value,
+    ticket_id: &str, now: i64, source: TicketSource,
+) -> RuleResult {
+    let index = add_recruit_ticket_entry(current, ticket_id, now, source)?;
     ensure_recruit_pending(state, player, &index)?;
     current["player"] = player.clone();
     RuleError::internal_if(!activate_recruit_ticket_in_current(state, pkg, now, &index, current)?, "奖励招募券缺少候选配置")?;
