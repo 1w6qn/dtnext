@@ -27,8 +27,29 @@ pub(in crate::rlv2) fn register_visit(state:&mut PlayerState,theme:&str,site:&st
     Ok(anchor)
 }
 
-fn shelf_draw(state:&mut PlayerState,theme:&str,anchor:&str,generation:i64,purpose:&str)->RuleResult<u64>{
-    Ok(RunRandom::load(state)?.derive(RngDomain::Shop,&[theme,anchor,&generation.to_string(),purpose]))
+fn shelf_draws(state: &mut PlayerState, theme: &str, anchor: String, generation: i64)
+    -> RuleResult<impl Fn(&str) -> u64 + use<>>
+{
+    let root = RunRandom::load(state)?;
+    let theme = theme.to_owned();
+    let revision = generation.to_string();
+    Ok(move |purpose: &str| root.derive(RngDomain::Shop, &[&theme, &anchor, &revision, purpose]))
+}
+
+/// A shelf refresh advances its original visit even when the refresh is free.
+#[derive(Clone, Copy)]
+pub(in crate::rlv2) struct ShelfGeneration { pub(super) event: i64, pub(super) revision: i64 }
+
+impl ShelfGeneration {
+    pub(in crate::rlv2) fn opening(event: i64) -> Self { Self { event, revision: 0 } }
+    fn advance(state: &mut PlayerState, theme: &str, id: &EventId, event: i64) -> RuleResult<Self> {
+        Ok(Self { event, revision: next_shelf_revision(state, theme, id)? })
+    }
+
+    pub(in crate::rlv2) fn rolls(self, state: &mut PlayerState, theme: &str, site: &str) -> RuleResult<impl Fn(&str) -> u64 + use<>> {
+        let anchor = register_visit(state, theme, site, self.event)?;
+        shelf_draws(state, theme, anchor, self.revision)
+    }
 }
 
 fn next_shelf_revision(state: &mut PlayerState, theme: &str, visit: &EventId) -> RuleResult<i64> {
@@ -42,7 +63,7 @@ fn next_shelf_revision(state: &mut PlayerState, theme: &str, visit: &EventId) ->
 pub(in crate::rlv2) fn visit_draw(state:&mut PlayerState,current:&Value,theme:&str,event:i64,generation:i64,purpose:&str)->RuleResult<u64>{
     let site=cursor_node(current).map(|c|shop_site(c.zone,c.node)).unwrap_or_else(||"attached".into());
     let anchor=register_visit(state,theme,&site,event)?;
-    shelf_draw(state,theme,&anchor,generation,purpose)
+    Ok(shelf_draws(state, theme, anchor, generation)?(purpose))
 }
 
 #[derive(Clone,Copy)]
@@ -171,9 +192,7 @@ fn finish_graded_stock(view:StockView<'_,'_>,shop:&mut Value) {
 #[derive(Clone,Copy)]
 struct RegionalMarket {
     is_here: fn(&Value,&str,&str)->bool,
-    quote_refresh:fn(&mut PlayerState,&Package,&Value,&Value,bool)->Option<i64>,
-    next_generation:fn(&mut PlayerState)->i64,
-    stock:fn(&mut PlayerState,&Package,&Value,&Record<'_>,&str,&str,i64,bool,i64)->RuleResult<Value>,
+    stock:fn(&mut PlayerState,&Package,&Value,&Record<'_>,&str,&str,i64,ShelfGeneration,bool,i64)->RuleResult<Value>,
     save:fn(&mut PlayerState,&str,&str,&Value)->RuleResult,
     project:fn(&mut Value,&str,&str,&Value),
     on_purchase:fn(&Value,&mut Value),
@@ -181,8 +200,7 @@ struct RegionalMarket {
     refresh_currency:&'static str,
 }
 const SKY_MARKET:RegionalMarket=RegionalMarket {
-    is_here:super::rogue_5_mechanics::is_sky_shop,quote_refresh:super::rogue_5_mechanics::refresh_quote,
-    next_generation:super::rogue_5_mechanics::next_shop_generation,stock:super::rogue_5_mechanics::sky_shop_stock,
+    is_here:super::rogue_5_mechanics::is_sky_shop,stock:super::rogue_5_mechanics::sky_shop_stock,
     save:super::rogue_5_mechanics::save_sky_shop,project:super::rogue_5_mechanics::project_sky_shelf,
     on_purchase:super::rogue_5_mechanics::on_purchase,project_refresh:super::rogue_5_mechanics::project_refresh_cost,
     refresh_currency:"rogue_5_divinationkit",
@@ -597,7 +615,8 @@ pub(super) fn build_shop_content(
     };
     let half=merchant.half_stock(rules,current,node,zone,&id);
     let anchor=register_visit(state,theme,&shop_site(zone,node),event_index)?;
-    let mut rng=SeededRng::new(shelf_draw(state,theme,&anchor,refresh_generation,"stock")?);
+    let shelf_roll = shelf_draws(state, theme, anchor, refresh_generation)?;
+    let mut rng = SeededRng::new(shelf_roll("stock"));
     let locked=if !investigation && !matches!(merchant.archive,ShelfArchive::None) {
         let archive=state.get(&["rlv2","outer",theme,"collect","relic"]).unwrap_or_default();
         dtnext_data::record::key_values(detail.list("Items"))
@@ -743,7 +762,7 @@ pub(super) fn build_shop_content(
         }
     }
     if let Some(supplement)=merchant.supplement {
-        let copper_seed=shelf_draw(state,theme,&anchor,refresh_generation,"copper")?;
+        let copper_seed=shelf_roll("copper");
         supplement(ExtraStock{state,pkg,detail,current,node,rules,relic_pool:&relic_pool,pool_config,zone,copper_seed,refresh_generation,fixed_candle,discs},&mut specs,&locked,&mut rng);
     }
     let sale_slot = (sale_refresh && !half && !specs.is_empty()).then(|| rng_below(&mut rng, specs.len()));
@@ -825,7 +844,7 @@ pub(super) fn build_shop_content(
         "_done": false,
     });
     if let Some(finish)=merchant.finish_stock {
-        let invitation_seed=shelf_draw(state,theme,&anchor,refresh_generation,"invitation")?;
+        let invitation_seed=shelf_roll("invitation");
         finish(StockView{rules,state,pkg,detail,current,now,invitation_seed,half,refresh_count},&mut shop);
     }
     Ok(shop)
@@ -1238,6 +1257,11 @@ pub(super) fn shop_content(event: &Value) -> Option<Value> {
 
 pub(super) struct ShopVisit {pub(super) id:EventId,pub(super) shelf:Value,battle:bool}
 impl ShopVisit {
+    fn published_refresh(shelf: &Value) -> Option<i64> {
+        (shelf["refreshCnt"].as_i64()? > 0).then_some(())?;
+        shelf["refreshCost"].as_i64().filter(|price| *price >= 0)
+    }
+
     pub(super) fn front(player:&Value)->RuleResult<Option<Self>> {
         let pending=PendingQueue::view(player);
         if pending_has_battle(pending) || find_shop_event(pending)!=Some(0) {return Ok(None);}
@@ -1989,7 +2013,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         if let Some(CursorNode {zone_key:zone,index:node,..})=cursor_node(&current){
             if (venue.is_here)(&current,&zone,&node) {
                 let count = shop["refreshCnt"].i64_or_zero();
-                let Some(cost) = (venue.quote_refresh)(state,pkg,&current,&shop,true) else {
+                let Some(cost) = ShopVisit::published_refresh(&shop) else {
                     return Ok(false);
                 };
                 if !pay_shop_price(
@@ -1997,8 +2021,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
                 ) {
                     return Ok(false);
                 }
+                let shelf = ShelfGeneration::advance(state, &theme, &visit.id, event_index)?;
                 let shop = (venue.stock)(
-                    state, pkg, &current, &detail, &zone, &node, now, false, count - 1,
+                    state, pkg, &current, &detail, &zone, &node, now, shelf, false, count - 1,
                 )?;
                 (venue.save)(state,&zone,&node,&shop)?;
                 (venue.project)(&mut current,&zone,&node,&shop);
@@ -2075,12 +2100,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         return Ok(true);
     }
 
-    let (cost,generation)=if let Some(venue)=merchant.regional_market {
-        let cost=some_or!((venue.quote_refresh)(state,pkg,&current,&shop,false),return Ok(false));
-        (cost,(venue.next_generation)(state))
-    } else {
-        (1, next_shelf_revision(state, &theme, &visit.id)?)
-    };
+    let cost = if merchant.regional_market.is_some() {
+        some_or!(ShopVisit::published_refresh(&shop), return Ok(false))
+    } else { 1 };
+    let generation = ShelfGeneration::advance(state, &theme, &visit.id, event_index)?.revision;
     if let Some(cost_id) = NativeResource::ShopRefresh.id(&detail) {
         if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, cost_id, cost) {
             return Ok(false);

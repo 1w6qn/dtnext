@@ -619,22 +619,6 @@ pub(in crate::rlv2) fn on_purchase(current: &Value, shop: &mut Value) {
     }
 }
 
-pub(in crate::rlv2) fn refresh_quote(
-    state: &mut PlayerState, pkg: &Package, current: &Value, shop: &Value, sky: bool,
-) -> Option<i64> {
-    let count = shop["refreshCnt"].as_i64()?;
-    let free = shop["showRefresh"] == true && shop["refreshCost"] == 0 && sold_out(shop);
-    if count <= 0 || count > shop_refresh_limit(state, pkg, sky).ok()? + i64::from(free) {
-        return None;
-    }
-    if free { Some(0) } else { shop_refresh_cost(pkg, current, count, sky) }
-}
-
-pub(in crate::rlv2) fn next_shop_generation(state: &mut PlayerState) -> i64 {
-    // 免费补货不改变普通次数，货架代数独立递增。
-    crate::ext::ext_get_i64(state, &["rlv2", "run", "shopRefresh"]).unwrap_or(0).saturating_add(1)
-}
-
 pub(in crate::rlv2) fn shop_refresh_limit(state: &mut PlayerState, pkg: &Package, sky: bool) -> RuleResult<i64> {
     let effect = if sky { Growth::SkyRefresh } else { Growth::MerchantRefresh };
     Ok(if native_growth::run(state, pkg, THEME, effect) > 0 { refresh_fees(pkg)?.len() as i64 } else { 0 })
@@ -765,7 +749,9 @@ pub(in crate::rlv2) fn sky_shop(
     zone: &str,
     node: &str,
     now: i64,
+    event: i64,
 ) -> RuleResult<Value> {
+    super::super::shop::register_visit(state, THEME, &format!("{zone}:{node}"), event)?;
     if let Some(shop) = crate::ext::ext_get(state, &["rlv2", "run", "jiyuanShops", zone, node]) {
         return Ok(shop);
     }
@@ -774,7 +760,7 @@ pub(in crate::rlv2) fn sky_shop(
     crate::ext::ext_set_i64(state, &visited, 1)?;
     let refreshes = shop_refresh_limit(state, pkg, true)?;
     let shop = sky_shop_stock(
-        state, pkg, current, detail, zone, node, now, first, refreshes,
+        state, pkg, current, detail, zone, node, now, super::super::shop::ShelfGeneration::opening(event), first, refreshes,
     )?;
     save_sky_shop(state, zone, node, &shop)?;
     Ok(shop)
@@ -788,16 +774,11 @@ pub(in crate::rlv2) fn sky_shop_stock(
     zone: &str,
     node: &str,
     now: i64,
+    shelf: super::super::shop::ShelfGeneration,
     first: bool,
     refreshes: i64,
 ) -> RuleResult<Value> {
-    let event_index = next_event_index(state)?;
-    super::super::shop::register_visit(state,THEME,&format!("{zone}:{node}"),event_index)?;
-    let round = if crate::ext::ext_get(state, &["rlv2", "run", "jiyuanShops", zone, node]).is_some() {
-        next_shop_generation(state)
-    } else {
-        0
-    };
+    let draw = shelf.rolls(state, THEME, &format!("{zone}:{node}"))?;
     let pool_config = active_pool_config(state, THEME)?;
     let mut shop = build_shop_content(
         state,
@@ -809,8 +790,8 @@ pub(in crate::rlv2) fn sky_shop_stock(
         &Value::Null,
         &[],
         now,
-        event_index,
-        super::super::shop::ShopRound::Direct(round),
+        shelf.event,
+        super::super::shop::ShopRound::Direct(shelf.revision),
         pool_config.as_ref(),
     )?;
     let hp = detail.table("GameConst")
@@ -837,23 +818,22 @@ pub(in crate::rlv2) fn sky_shop_stock(
     {
         goods.push(good("g_relic", item, 3));
     }
-    let stock_seed = format!("sky-shop|{zone}|{node}|{}", round + 1);
-    let mut rng = SeededRng::new(seed(now, THEME, &stock_seed));
+    let mut ticket_rng = SeededRng::new(draw("sky/ticket"));
     let tickets = recruit::profession_tickets(detail, THEME);
-    if let Some(index) = pool_index(&mut rng, &tickets, pool_config.as_ref(), item_pool_kind("ticket")) {
+    if let Some(index) = pool_index(&mut ticket_rng, &tickets, pool_config.as_ref(), item_pool_kind("ticket")) {
         let ticket = super::super::battle_reward::recruit_ticket_variant(
             pkg, current, THEME, &tickets[index], "shop",
         );
         goods.push(good("g_ticket", &ticket, 2));
     }
-    if let Some((coin, _)) = super::super::rogue_5_copper::stock_coin(detail, now, &stock_seed, false) {
+    if let Some((coin, _)) = super::super::rogue_5_copper::stock_coin(detail, draw("sky/copper") as i64, "sky/copper", false) {
         goods.push(good("g_copper", &coin, 3));
     }
     // PRTS《岁的界园志异》只注明易与概率出售票券，690cf020 未提供概率。
-    if rng_chance(&mut rng, 0.5) {
+    if rng_chance(&mut SeededRng::new(draw("sky/coupon")), 0.5) {
         goods.push(good("g_coupon", "rogue_5_divinationkit", 2));
     }
-    discount_shop(pkg, detail, current, &mut goods, &mut rng);
+    discount_shop(pkg, detail, current, &mut goods, &mut SeededRng::new(draw("sky/discount")));
     shop["goods"] = json!(goods);
     shop["canBattle"] = json!(false);
     shop["hasBoss"] = json!(false);

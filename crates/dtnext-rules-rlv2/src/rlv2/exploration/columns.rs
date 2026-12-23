@@ -881,7 +881,7 @@ pub(in crate::rlv2) mod rogue_5 {
         if !rogue_5_mechanics::is_sky_shop(v.current, zone, node) {
             return Ok(None);
         }
-        let shop = rogue_5_mechanics::sky_shop(v.state, v.pkg, v.current, v.detail, zone, node, v.now)?;
+        let shop = rogue_5_mechanics::sky_shop(v.state, v.pkg, v.current, v.detail, zone, node, v.now, v.index)?;
         rogue_5_mechanics::project_sky_shelf(v.current, zone, node, &shop);
         Ok(Some(shop))
     }

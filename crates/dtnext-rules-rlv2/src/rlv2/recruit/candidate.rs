@@ -460,8 +460,10 @@ pub(in crate::rlv2) mod assist {
                     })?;
                     recruit["population"] = json!(cost.0);
                 }
-                project_capped_skills(pkg, &mut recruit);
+                mark_candle_ticket(&mut recruit, pkg, &theme, &ticket_id);
+                recruit["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
                 crate::rlv2::training_effects::project_char(state, &theme, char_id, &mut recruit);
+                project_capped_skills(pkg, &mut recruit);
                 let mut shown = orig.clone();
                 shown["assistSlotIndex"] = json!(slot);
                 // 原生候选卡片读取 orig 的对应槽位；实际招募使用同一形态的 recruit。
@@ -607,21 +609,9 @@ pub(in crate::rlv2) mod assist {
         {
             return Ok(RecruitOutcome::empty());
         }
-        // Reapply the deterministic ticket capability to the original assistance
-        // snapshot, not to the operator on this account, and keep the ASSIST origin.
-        if activation::native_ticket_direct_upgrade(pkg, &detail, &theme, ticket_id) {
-            let orig = &cached["orig"];
-            if let Some(source) = orig["assistSlotIndex"].as_u64()
-                .and_then(|slot| orig["assistCharList"].get(slot as usize))
-                .filter(|source| source["charId"] == assist_char_id)
-            {
-                project_direct_upgrade(source, &mut result);
-            }
-        }
-        let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
-        result["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
-        crate::rlv2::training_effects::project_char(state, &theme, assist_char_id, &mut result);
-        project_capped_skills(pkg, &mut result);
+        // The confirmed answer is the published ticket entry, including its selected form and training.
+        let candle = crate::rlv2::training::candle_buff_for_ticket(pkg, &theme, ticket_id)
+            .is_some_and(|buff| result["charBuff"].array_items().any(|v| v.as_str() == Some(buff)));
         let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
             prepare_recruit(&mut current, &result)?;
         let troop_index = next_troop_inst(state, &troop_chars)?;
