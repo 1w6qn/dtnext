@@ -2,11 +2,13 @@ use super::*;
 use std::collections::HashMap;
 
 mod editor;
+mod stronghold;
 include!("players/actions.rs");
 
 #[derive(Clone, PartialEq)]
 enum Tab {
     Partition(String),
+    Stronghold,
     Backups,
     Mail(u64),
 }
@@ -24,6 +26,7 @@ pub(super) struct Players {
     tab: Tab,
     data: Value,
     editor: Option<editor::Editor>,
+    stronghold: Option<stronghold::Stronghold>,
     show_more: bool,
     importing: bool,
     target: Entity<InputState>,
@@ -83,6 +86,7 @@ impl Players {
             tab: Tab::default(),
             data: Value::Null,
             editor: None,
+            stronghold: None,
             show_more: false,
             importing: false,
             target: field("目标私服 UID", w, cx),
@@ -105,12 +109,37 @@ impl Players {
     fn load(session: &Session, uid: &str, mut tab: Tab) -> Result<(Value, Tab, Value)> {
         let base = format!("players/{}", encode(uid));
         let meta = session.get(&base)?;
-        let data = match &mut tab {
-            Tab::Partition(key) => {
-                let keys = list(&meta["partitions"]);
-                if !keys.iter().any(|v| string(v) == key.as_str()) {
-                    *key = keys.first().map(string).unwrap_or_default().to_owned();
+        let keys = list(&meta["partitions"]);
+        if let Tab::Partition(key) = &mut tab {
+            if key != "rlv2" && !keys.iter().any(|v| string(v) == key.as_str()) {
+                *key = keys.first().map(string).unwrap_or_default().to_owned();
+            }
+            if key == "autochessPerm" {
+                tab = Tab::Stronghold;
+            }
+        }
+        let data = match &tab {
+            Tab::Stronghold => {
+                let view = session.get(&format!("{base}/stronghold/save"))?;
+                ensure!(
+                    view["uid"] == uid && view["seasons"].is_array(),
+                    "未收到该玩家的卫戍协议存档"
+                );
+                view
+            }
+            Tab::Partition(key) if key == "rlv2" => {
+                if keys.iter().any(|k| k == "rlv2") {
+                    let view = session.get(&format!("{base}/save/rlv2"))?;
+                    ensure!(
+                        view["uid"] == uid && view["key"] == "rlv2" && view["value"].is_object(),
+                        "未收到该玩家的集成战略存档"
+                    );
+                    view
+                } else {
+                    Value::Null
                 }
+            }
+            Tab::Partition(key) => {
                 if key.is_empty() {
                     Value::Null
                 } else {
@@ -142,6 +171,8 @@ impl Players {
             });
         }
         self.expanded = None;
+        self.stronghold =
+            (tab == Tab::Stronghold).then(|| stronghold::Stronghold::new(&data, w, cx));
         self.meta = meta;
         self.tab = tab;
         self.data = data;
@@ -310,6 +341,7 @@ impl Console {
         } else {
             let (index, body) = match &v.tab {
                 Tab::Partition(key) => (0, self.partitions(key, cx)),
+                Tab::Stronghold => (0, self.partitions("autochessPerm", cx)),
                 Tab::Backups => (1, self.backups(cx)),
                 Tab::Mail(offset) => (2, self.mailbox(*offset, cx)),
             };
@@ -399,6 +431,8 @@ impl Console {
             ("troop", "干员"),
             ("building", "基建"),
             ("dungeon", "关卡"),
+            ("rlv2", "集成战略"),
+            ("autochessPerm", "卫戍协议"),
         ];
         let mut tags = row().flex_wrap().gap(px(6.));
         let mut other = Vec::new();
@@ -410,12 +444,18 @@ impl Console {
         let more = !other.is_empty();
         for (i, (part, name)) in common
             .into_iter()
-            .filter(|(id, _)| keys.iter().any(|k| k == id))
+            .filter(|(id, _)| {
+                matches!(*id, "rlv2" | "autochessPerm") || keys.iter().any(|k| k == id)
+            })
             .chain(other.into_iter().filter(|_| v.show_more))
             .enumerate()
         {
             let selected = part == key;
-            let part = part.to_owned();
+            let tab = if part == "autochessPerm" {
+                Tab::Stronghold
+            } else {
+                Tab::Partition(part.to_owned())
+            };
             tags = tags.child(click(
                 ("partition", i),
                 row()
@@ -429,7 +469,7 @@ impl Console {
                         if selected { p.accent } else { p.muted },
                     )),
                 cx,
-                move |a, w, c| a.player_tab(Tab::Partition(part.clone()), w, c),
+                move |a, w, c| a.player_tab(tab.clone(), w, c),
             ));
         }
         if more {
@@ -449,15 +489,28 @@ impl Console {
                 |a, _, _| a.players.show_more = !a.players.show_more,
             ));
         }
-        if key.is_empty() {
-            return empty("暂无分区", p);
-        }
         let mut body = col().gap(px(14.)).child(tags);
+        match key {
+            "" => return body.child(empty("暂无分区", p)),
+            "autochessPerm" => return body.child(self.stronghold(cx)),
+            "rlv2" if v.data.is_null() => {
+                return body.child(empty("该玩家还没有集成战略存档，进入玩法后可刷新查看。", p));
+            }
+            _ => {}
+        }
         if !self.readonly() && key != "dnExt" {
             body = body.child(
                 row()
                     .gap(px(10.))
-                    .child(bold(key.to_owned(), 15., p.accent).flex_1().truncate())
+                    .child(
+                        bold(
+                            if key == "rlv2" { "集成战略" } else { key }.to_owned(),
+                            15.,
+                            p.accent,
+                        )
+                        .flex_1()
+                        .truncate(),
+                    )
                     .child(command(
                         "edit-save",
                         "edit",
@@ -468,6 +521,9 @@ impl Console {
                         Self::open_editor,
                     )),
             );
+        }
+        if key == "rlv2" {
+            return body.child(editor::rogue_overview(&v.data["value"], p));
         }
         let data = &v.data["json"];
         if key == "status"

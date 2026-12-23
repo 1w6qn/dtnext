@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, VecDeque};
 const JOURNEY_LIMIT: usize = 180;
 pub const JOURNEY: &[&str] = &["rlv2", "journey"];
 
+pub fn bank_limit(pkg: &Package, theme: &str) -> RuleResult<i64> {
+    super::trader::bank_capacity(&super::common::theme_detail(pkg, theme)?)
+}
+
 /// A bounded, typed list of *observed* actions, never unchosen options, RNG,
 /// battle reports, source-account details or the private map.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

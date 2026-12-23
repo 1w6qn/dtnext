@@ -255,6 +255,24 @@ fn game_settle_inner(
     })
 }
 
+fn limit_growth_balance(
+    policy: SettlementPolicy<'_>, detail: &Record<'_>, outer: &Value, remaining: i64,
+) -> RuleResult<i64> {
+    if !policy.normal_score_budget() {
+        return Ok(remaining);
+    }
+    let budget = detail.table("DetailConst").and_then(|c| c.i64("OuterBuffTokenSum"))
+        .filter(|&value| value > 0).or_bad_request("当前原包缺少本主题成长点总量")?;
+    let spent = outer_get_i64(outer, "buff", "pointCost");
+    Ok(remaining.min(budget.saturating_sub(spent).max(0)))
+}
+
+pub fn growth_balance_cap(pkg: &Package, theme: &str, outer: &Value, now: i64) -> RuleResult<i64> {
+    let remaining = super::development::remaining_growth_cost(pkg, theme, outer.pointer("/buff/unlocked"), now);
+    let policy = SettlementPolicy::new(theme, "NORMAL")?;
+    limit_growth_balance(policy, &common::theme_detail(pkg, theme)?, outer, remaining)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_growth(
     state: &mut PlayerState, pkg: &Package, policy: SettlementPolicy<'_>,
@@ -306,14 +324,8 @@ fn apply_growth(
             buff_score_after = buff_score_after.min(score_cap).max(buff_score_before);
             score["accumulation"] = json!([buff_score_before, buff_score_after]);
         }
-        let mut available = growth_left.saturating_sub(point_owned_before).max(0);
-        if policy.normal_score_budget() {
-            // 原表给的是成长点总量，不是累计积分显示上限。
-            let budget = detail.table("DetailConst").and_then(|c| c.i64("OuterBuffTokenSum"))
-                .filter(|&value| value > 0).or_bad_request("当前原包缺少本主题成长点总量")?;
-            let spent = outer_get_i64(outer, "buff", "pointCost");
-            available = available.min(budget.saturating_sub(spent).saturating_sub(point_owned_before).max(0));
-        }
+        let available = limit_growth_balance(policy, &detail, outer, growth_left)?
+            .saturating_sub(point_owned_before).max(0);
         let total = saved.saturating_add(score_i64.max(0));
         let earned = (total / ratio).min(available);
         let point_owned = point_owned_before.saturating_add(earned);

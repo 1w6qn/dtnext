@@ -55,7 +55,8 @@ impl ShardWorker {
             if !dtnext_json::fits_depth(&value, partition_wal::PARTITION_DEPTH) {
                 return Err(Invalid("分区内容嵌套过深".into()));
             }
-            dtnext_rules::save_edit::validate(self.resources.package.as_deref(), uid, key, &current, &value)
+            let player = &mut self.players.get_mut(uid).expect("loaded player").player;
+            dtnext_rules::save_edit::validate(self.resources.package.as_deref(), player, now, uid, key, &current, &value)
                 .map_err(|err| Invalid(format!("{err:#}")))?;
         }
         let revision = if changed && apply {

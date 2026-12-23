@@ -4,6 +4,8 @@ use dtnext_rules_core::{character, gamedata, item};
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::Value;
 
+mod rogue;
+
 const MAX_COUNT: i64 = i32::MAX as i64;
 
 // 已有字段只在本次变更时校验，保留老存档中与编辑无关的值和扩展字段。
@@ -70,7 +72,8 @@ fn operator(package: Option<&Package>, old: &Value, new: &Value) -> Result<()> {
 }
 
 pub fn validate(
-    package: Option<&Package>, uid: &str, key: &str, old: &Value, new: &Value,
+    package: Option<&Package>, player: &mut PlayerState, now: i64,
+    uid: &str, key: &str, old: &Value, new: &Value,
 ) -> Result<()> {
     let fields = new.as_object().context("存档分区必须是 JSON 对象")?;
     PlayerState::validate_restored_partition(key, new).context("背包数量和货币余额必须是整数")?;
@@ -78,6 +81,8 @@ pub fn validate(
         check_shape(key, old, new, schema)?;
     }
     match key {
+        "rlv2" => rogue::validate(package, player, now, old, new)?,
+        "autochessPerm" => anyhow::bail!("请通过卫戍协议专用入口修改赛季和暂停回合"),
         "status" => {
             ensure!(new["uid"].as_str() == Some(uid), "不能更改玩家 UID");
             let max = package.and_then(|p| gamedata::player_levels(p).as_ref().as_ref().map(|v| v.max()));

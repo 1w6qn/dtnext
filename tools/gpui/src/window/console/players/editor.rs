@@ -482,6 +482,7 @@ mod fields {
     }
 }
 mod json_editor;
+mod rogue;
 mod preview {
     use serde_json::Value;
 
@@ -561,6 +562,104 @@ mod preview {
 use fields::Fields;
 use json_editor::JsonEditor;
 
+pub(super) fn rogue_overview(value: &Value, p: Palette) -> Div {
+    let current = &value["current"];
+    let active = string(&current["game"]["theme"]);
+    let mut view = col().gap(px(10.));
+    let number = |v: &Value| {
+        v.as_i64()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "—".into())
+    };
+    if active.is_empty() {
+        view = view.child(label("暂无进行中的探索", 14., p.muted));
+    } else {
+        let property = &current["player"]["property"];
+        let state = if current["record"]["brief"].is_object() {
+            "待结算"
+        } else {
+            "当前探索"
+        };
+        let mut metrics = row().flex_wrap().gap(px(12.));
+        for (title, amount) in [
+            (
+                "生命",
+                format!(
+                    "{} / {}",
+                    number(&property["hp"]["current"]),
+                    number(&property["hp"]["max"])
+                ),
+            ),
+            ("护盾", number(&property["shield"])),
+            ("源石锭", number(&property["gold"])),
+            (
+                "希望已用",
+                format!(
+                    "{} / {}",
+                    number(&property["population"]["cost"]),
+                    number(&property["population"]["max"])
+                ),
+            ),
+        ] {
+            metrics = metrics.child(
+                col()
+                    .gap(px(3.))
+                    .min_w(px(68.))
+                    .child(label(title, 13., p.muted))
+                    .child(bold(amount, 16., p.text)),
+            );
+        }
+        view = view.child(
+            col()
+                .bg(p.surface)
+                .rounded(px(10.))
+                .p(px(13.))
+                .gap(px(10.))
+                .child(bold(
+                    format!("{state}  ·  {}", rogue::theme_name(active)),
+                    15.,
+                    p.accent,
+                ))
+                .child(metrics),
+        );
+    }
+    let Some(themes) = value["outer"].as_object().filter(|v| !v.is_empty()) else {
+        return view.child(label("暂无主题养成记录", 14., p.muted));
+    };
+    let line = |theme: String, points: String, growth: String, bank: String, color| {
+        row()
+            .gap(px(6.))
+            .min_h(px(33.))
+            .border_b_1()
+            .border_color(p.border.opacity(0.18))
+            .child(label(theme, 14., color).flex_1().truncate())
+            .children(
+                [points, growth, bank]
+                    .into_iter()
+                    .map(|n| label(n, 13., color).w(px(74.)).text_right()),
+            )
+    };
+    view.child(
+        col()
+            .child(line(
+                "主题".into(),
+                "里程碑积分".into(),
+                "可用成长点".into(),
+                "投资余额".into(),
+                p.muted,
+            ))
+            .children(themes.iter().map(|(id, data)| {
+                line(
+                    rogue::theme_name(id).to_owned(),
+                    number(&data["bp"]["point"]),
+                    number(&data["buff"]["pointOwned"]),
+                    number(&data["bank"]["current"]),
+                    p.text,
+                )
+            })),
+    )
+}
+
 pub(super) struct Editor {
     uid: String,
     key: String,
@@ -568,6 +667,7 @@ pub(super) struct Editor {
     original: Value,
     value: Value,
     fields: Option<Fields>,
+    rogue: Option<rogue::Rogue>,
     json: Option<JsonEditor>,
 }
 
@@ -581,7 +681,9 @@ impl Editor {
         cx: &mut Context<Console>,
     ) -> Self {
         let fields = Fields::new(&key, &value, w, cx);
-        let json = fields.is_none().then(|| JsonEditor::new("", &value, w, cx));
+        let rogue = (key == "rlv2").then(|| rogue::Rogue::new(&value, w, cx));
+        let json =
+            (fields.is_none() && rogue.is_none()).then(|| JsonEditor::new("", &value, w, cx));
         Self {
             uid,
             key,
@@ -589,6 +691,7 @@ impl Editor {
             original: value.clone(),
             value,
             fields,
+            rogue,
             json,
         }
     }
@@ -597,6 +700,8 @@ impl Editor {
         let mut value = self.value.clone();
         if let Some(json) = &self.json {
             json.apply(&mut value, cx)?;
+        } else if let Some(rogue) = &self.rogue {
+            rogue.apply(&mut value, cx)?;
         } else if let Some(fields) = &self.fields {
             fields.apply(&mut value, cx)?;
         }
@@ -616,10 +721,24 @@ impl Editor {
                 col()
                     .flex_1()
                     .min_w(px(130.))
-                    .child(bold(format!("编辑存档  ·  {}", self.key), 17., p.text).truncate())
+                    .child(
+                        bold(
+                            format!(
+                                "编辑存档  ·  {}",
+                                if self.rogue.is_some() {
+                                    "集成战略"
+                                } else {
+                                    &self.key
+                                }
+                            ),
+                            17.,
+                            p.text,
+                        )
+                        .truncate(),
+                    )
                     .child(label(format!("UID {}", self.uid), 13., p.muted).truncate()),
             );
-        if self.fields.is_some() {
+        if self.fields.is_some() || self.rogue.is_some() {
             header = header.child(command(
                 "switch-mode",
                 "",
@@ -653,9 +772,10 @@ impl Editor {
                 cx,
                 Console::preview_save,
             ));
-        let content = match (&self.json, &self.fields) {
-            (Some(json), _) => json.render(&self.value, p, cx),
-            (_, Some(fields)) => fields.render(&self.value, p, cx),
+        let content = match (&self.json, &self.fields, &self.rogue) {
+            (Some(json), _, _) => json.render(&self.value, p, cx),
+            (_, Some(fields), _) => fields.render(&self.value, p, cx),
+            (_, _, Some(rogue)) => rogue.render(&self.value, p, cx),
             _ => unreachable!(),
         };
         col().flex_shrink_0().gap(px(14.))
@@ -729,7 +849,10 @@ impl Console {
             Ok(value) => value,
             Err(err) => return self.notice(format!("{err:#}"), true, cx),
         };
-        if e.json.is_some() {
+        if e.json.is_some() && e.key == "rlv2" {
+            e.rogue = Some(rogue::Rogue::new(&value, w, cx));
+            e.json = None;
+        } else if e.json.is_some() {
             let Some(fields) = Fields::new(&e.key, &value, w, cx) else {
                 return self.notice("当前 JSON 结构无法使用表单编辑", true, cx);
             };
