@@ -3,6 +3,42 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/charRotation/setPresetRandom",
+      "request": "CharRotationSetPresetRandomizedRequest",
+      "response": "CharRotationSetPresetRandomizedResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "enabled",
+          "ty": "bool"
+        },
+        {
+          "name": "instId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "envelope": "delta",
+      "evidence": "PC 2.8.01 的随机主页预设请求与响应；既有协议的 enabled 和 instId 字段在 2.7.71 基准中不存在。"
+    },
+    {
+      "path": "/social/setCardShowMedal",
+      "request": "SetCardShowMedalRequest",
+      "request_fields": [
+        {
+          "name": "medalBoardList",
+          "ty": "List<SetCardShowMedalItemData>"
+        }
+      ],
+      "evidence": "PC 2.8.01 支持多套名片蚀刻章，现用请求传 medalBoardList，不再传旧版的 type/customIndex/templateGroup。"
+    },
+    {
       "path": "/shop/getCashGoodPurchaseResult",
       "envelope": "delta",
       "request": "ShopCashGoodPurchaseRequest",
@@ -7200,6 +7236,36 @@
       "request": "RoguelikeReadEndingChangeRequest",
       "response": "RoguelikeReadEndingChangeResponse",
       "evidence": "2.7.71 客户端 Torappu/RoguelikeReadEndingChangeRequest.cs 为空请求类，RoguelikeReadEndingChangeResponse.cs 继承 PlayerDeltaResponse；服务码路径与客户端类可精确对应但旧扫描未绑定。"
+    },
+    {
+      "path": "/rlv2/setSeed",
+      "request": "RoguelikeTopicSetSeedRequest",
+      "response": "RoguelikeTopicSetSeedResponse",
+      "request_fields": [
+        {
+          "name": "theme",
+          "ty": "string"
+        },
+        {
+          "name": "activityId",
+          "ty": "string"
+        },
+        {
+          "name": "seed",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "result",
+          "ty": "ResultCode"
+        }
+      ],
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic：RoguelikeTopicService.SET_SEED；同名请求、响应类及结果枚举。"
     },
     {
       "path": "/rlv2/setPinned",

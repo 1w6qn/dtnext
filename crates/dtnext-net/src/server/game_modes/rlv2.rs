@@ -9,7 +9,7 @@ crate::bindings::forward_commands! {
     rlv2;
     [Rlv2Command] {
         create_game, choose_initial_relic, choose_initial_explore_tool,
-        choose_initial_recruit_set, set_pinned, move_and_battle_start, move_to, select_choice,
+        choose_initial_recruit_set, set_pinned, set_seed, move_and_battle_start, move_to, select_choice,
         active_recruit_ticket, recruit_char, close_recruit_ticket, recruit_assist_char,
         stash_recruit_ticket, use_stashed_ticket, dice_choice, unlock_buff,
         refresh_month_mission, claim_samples, purchase_levels, bank_withdraw,

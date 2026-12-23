@@ -142,6 +142,7 @@ pub fn refresh_sync(
     crate::open_server::refresh_daily(state, pkg, now)?;
     crate::open_server::v3::refresh_daily(state, pkg, now)?;
     crate::campaign::refresh(state, pkg, now)?;
+    crate::rlv2::expire_seed_activity(state, pkg, now)?;
     if gate_allows_skip(state, now) {
         return Ok(SyncRefresh {
             medals: MedalRefresh::default(),
@@ -153,6 +154,7 @@ pub fn refresh_sync(
     crate::rlv2::sync_rogue_5(state, pkg, now)?;
     crate::rlv2::sync_rogue_4(state, pkg, now, &mut cache.rogue_4)?;
     crate::rlv2::sync_rogue_3(state, pkg, now)?;
+    crate::rlv2::sync_seed_activities(state, pkg, now)?;
     cache.refresh_missions(state, pkg, now)?;
     let medals = refresh_sync_medals(state, pkg, now, &mut cache.medals)?;
     // 必须取刷新后的版本号。写入门控自身还会使版本加一。

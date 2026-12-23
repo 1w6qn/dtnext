@@ -54,6 +54,28 @@ impl RunRandom {
         Ok(run)
     }
 
+    /// Local share tokens encode an already materialized v1 root, not an official seed.
+    pub(in crate::rlv2) fn share_current(state: &mut PlayerState, theme: &str, grade: i64) -> Option<String> {
+        let saved = crate::ext::ext_get(state, &["rlv2", "run", "randomRoot"])?;
+        if saved["version"].as_u64() != Some(1) { return None; }
+        let mut root = saved["value"].as_u64()?;
+        let alphabet = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let mut digits = [b'0'; 13];
+        for digit in digits.iter_mut().rev() {
+            *digit = alphabet[(root % 36) as usize];
+            root /= 36;
+        }
+        Some(format!("DTNX1{},{theme},{grade}", std::str::from_utf8(&digits).ok()?))
+    }
+
+    pub(in crate::rlv2) fn local_share_root(body: &str) -> Option<u64> {
+        let digits = body.strip_prefix("DTNX1")?;
+        if digits.len() != 13 || !digits.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()) {
+            return None;
+        }
+        u64::from_str_radix(digits, 36).ok()
+    }
+
     pub(in crate::rlv2) fn load(state: &mut PlayerState) -> RuleResult<Self> {
         if let Some(saved) = crate::ext::ext_get(state, &["rlv2", "run", "randomRoot"]) {
             RuleError::reject_if(saved["version"].as_u64() != Some(1), "未知本局随机规则版本")?;

@@ -52,6 +52,53 @@ fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
         .is_some_and(|start| now >= start)
 }
 
+/// Sami and Sarkaz record earned points and cumulative spending independently.
+#[derive(Clone, Copy)]
+pub(super) struct GrowthPoints {
+    earned: i64,
+    spent: i64,
+    cumulative_wire: bool,
+}
+
+impl GrowthPoints {
+    pub(super) fn cumulative(theme: &str) -> bool { matches!(theme, "rogue_3" | "rogue_4") }
+
+    pub(super) fn read(state: &mut PlayerState, pkg: &Package, theme: &str, buff: &Value) -> Self {
+        let wire = buff["pointOwned"].i64_or_zero();
+        let spent = buff["pointCost"].i64_or_zero();
+        let cumulative_wire = Self::cumulative(theme);
+        let credited = pkg.rogue_detail(theme).and_then(|d| d.table("GameConst")?.i64("GpScoreRatio"))
+            .filter(|&n| n > 0).map(|ratio| buff["score"].i64_or_zero() / ratio);
+        let native = crate::ext::ext_get_i64(state, &["rlv2","progress",theme,"cumulativeGrowthPoints"]) == Some(1);
+        // An older local ledger is recognizable when its visible field cannot
+        // be cumulative, or when adding the paid cost exactly recovers the score.
+        let remaining_wire = !cumulative_wire || !native && spent > 0
+            && (wire < spent || credited.is_some() && credited == wire.checked_add(spent));
+        Self { earned: if remaining_wire { wire.saturating_add(spent) } else { wire }, spent, cumulative_wire }
+    }
+
+    pub(super) fn available(self) -> i64 { self.earned.saturating_sub(self.spent).max(0) }
+
+    pub(super) fn owned(self) -> i64 { if self.cumulative_wire { self.earned } else { self.available() } }
+
+    fn spend(mut self, cost: i64) -> RuleResult<Self> {
+        self.spent = self.spent.checked_add(cost).or_internal("集成战略成长点累计消耗超出范围")?;
+        Ok(self)
+    }
+
+    pub(super) fn gain(mut self, gain: i64) -> RuleResult<Self> {
+        self.earned = self.earned.checked_add(gain).or_internal("集成战略成长点累计获得超出范围")?;
+        Ok(self)
+    }
+
+    pub(super) fn mark(self, state: &mut PlayerState, theme: &str) -> RuleResult {
+        if self.cumulative_wire {
+            crate::ext::ext_set_i64(state, &["rlv2","progress",theme,"cumulativeGrowthPoints"], 1)?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn remaining_growth_cost(pkg: &Package, theme: &str, unlocked: Option<&Value>, now: i64) -> i64 {
     theme_developments(pkg, theme)
         .into_iter()
@@ -88,7 +135,17 @@ pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option
         + effects::linked(pkg,THEME,unlocked,&current["game"],effects::Effect::GrowthPoints,None)
 }
 
+pub(in crate::rlv2) fn freeze_nodes(state: &mut PlayerState, theme: &str, nodes: Option<&Value>) -> RuleResult {
+    crate::ext::ext_set(state, &["rlv2", "run", "benefits", theme],
+        nodes.cloned().unwrap_or_else(|| json!({})))?;
+    Ok(())
+}
+
 pub(in crate::rlv2) fn run_nodes(state: &mut PlayerState, theme: &str) -> Option<Value> {
+    if let Some(frozen) = crate::ext::ext_get(state, &["rlv2", "run", "benefits", theme]) {
+        return Some(frozen);
+    }
+    // Runs already in flight retain their original per-theme source snapshot.
     let path: &[&str] = match theme {
         "rogue_1" | "rogue_5" => &["rlv2", "run", "growth", theme],
         "rogue_2" => &["rlv2", "run", "caerulaDevelopment"],
@@ -326,12 +383,14 @@ pub(super) fn seed_template_growth(
         for &(id, cost) in &ids {
             let buff = draft.get(&path).unwrap_or_default();
             if buff_unlocked(buff.get("unlocked"), id) { continue; }
-            let owned = buff["pointOwned"].i64_or_zero();
+            let points = GrowthPoints::read(&mut draft, pkg, theme, &buff);
             let mut attempt = draft.fork();
             // Top up only the cost of this node. A gated node never consumes
             // or leaves a balance; already-owned points are not discarded.
-            if owned < cost {
-                attempt.set_i64(&["rlv2", "outer", theme, "buff", "pointOwned"], cost)?;
+            if points.available() < cost {
+                let funded = points.gain(cost - points.available())?;
+                funded.mark(&mut attempt, theme)?;
+                attempt.set_i64(&["rlv2", "outer", theme, "buff", "pointOwned"], funded.owned())?;
             }
             if unlock_buff(&mut attempt, pkg, theme, id, now)? {
                 draft = attempt;
@@ -366,8 +425,8 @@ pub fn unlock_buff(
         .filter(|unlocked| unlocked.is_object())
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let owned = buff.field_i64("pointOwned").unwrap_or(0);
-    if buff_unlocked(Some(&unlocked), id) || owned < cost {
+    let points = GrowthPoints::read(state, pkg, theme, &buff);
+    if buff_unlocked(Some(&unlocked), id) || points.available() < cost {
         return Ok(false);
     }
     unlock_difficulty_links(list, &mut unlocked);
@@ -378,13 +437,13 @@ pub fn unlock_buff(
     if !front_reached(&node, &unlocked, true, require_all) {
         return Ok(false);
     }
-    let total_cost = buff.field_i64("pointCost")
-        .unwrap_or(0).checked_add(cost).or_internal("集成战略成长点累计消耗超出范围")?;
+    let paid = points.spend(cost)?;
     unlocked[id] = json!(1);
     unlock_difficulty_links(list, &mut unlocked);
-    buff["pointOwned"] = json!(owned - cost);
-    buff["pointCost"] = json!(total_cost);
+    buff["pointOwned"] = json!(paid.owned());
+    buff["pointCost"] = json!(paid.spent);
     buff["unlocked"] = unlocked.clone();
+    paid.mark(state, theme)?;
     state.set_value(&path, buff)?;
     if theme == "rogue_2" {
         super::rogue_2_progress::sync_upgraded_bands(state, pkg, &unlocked)?;

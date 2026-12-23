@@ -110,11 +110,7 @@ impl<'a> Archive<'a> {
     fn can_record(&self, game: &Value) -> bool {
         game["theme"].as_str() == Some(THEME)
             && game["mode"].as_str() == Some("NORMAL")
-            && self.detail.records("Difficulties").any(|row| {
-                row.i64("ModeDifficulty") == Some(super::super::mode_id("NORMAL"))
-                    && Some(row.i64_or_zero("Grade")) == game["modeGrade"].as_i64()
-                    && row.bool("CanUnlockItem") == Some(true)
-            })
+            && crate::rlv2::runtime::profile::ModePolicy::for_game(&self.detail,game).is_some_and(|policy|policy.unlock_items)
     }
 
     pub(super) fn sync_outer(

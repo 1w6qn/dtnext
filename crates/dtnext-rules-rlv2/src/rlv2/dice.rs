@@ -81,7 +81,7 @@ fn apply_dice_choice(
             let inventory_before = current.get("inventory").cloned();
             let buff_before = current.get("buff").cloned();
             let mut troop_changed = false;
-            let mut virtue_rewards = Vec::new();
+            let mut new_virtues = Vec::new();
             if let Some(mutation) = old_result.get("mutation") {
                 troop_changed = apply_dice_mutation(state, &mut current, mutation)?;
             }
@@ -96,19 +96,21 @@ fn apply_dice_choice(
                 for virtue in virtues.iter().filter_map(Value::as_str) {
                     if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
                         squad.push(json!(virtue));
-                        virtue_rewards.extend(hooks.virtue_rewards(
-                            state, pkg, &detail, virtue, &event_index,
-                        )?);
+                        new_virtues.push(virtue.to_owned());
                     }
                 }
                 buff["squadBuff"] = Value::Array(squad);
                 current["buff"] = buff;
             }
-            let mut rewards = old_result.field_array("reward").cloned().unwrap_or_default();
-            rewards.extend(virtue_rewards);
-            let pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
+            let rewards = old_result.field_array("reward").cloned().unwrap_or_default();
+            let mut pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
                 &RunRewards::new(pkg, &theme, &detail, now), state, &mut player, &mut current,
             )?;
+            if hooks.track_archive() && !new_virtues.is_empty() {
+                pushes.extend(super::rogue_2_modes::apply_virtue_effects(
+                    state, pkg, &detail, &mut current, &mut player, now, &event_index, &new_virtues, pool_config.as_ref(),
+                )?);
+            }
             hooks.after_grants(state, &mut player, &current, mission_before)?;
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
             let mut pending = PendingQueue::from_player(&player);
@@ -632,16 +634,6 @@ pub(in crate::rlv2) mod rolls {
                 engine::rogue_2_commission::rolled(pkg, player, highest);
             }
             Ok(engine::rogue_2_commission::resource(player, current))
-        }
-
-        pub(in crate::rlv2) fn virtue_rewards(
-            self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, virtue: &str, index: &str,
-        ) -> RuleResult<Vec<Value>> {
-            if self.track_archive() {
-                engine::rogue_2_modes::virtue_relics(state, pkg, detail, virtue, index)
-            } else {
-                Ok(Vec::new())
-            }
         }
 
         pub(in crate::rlv2) fn after_grants(

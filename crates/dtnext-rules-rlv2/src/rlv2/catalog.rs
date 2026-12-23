@@ -272,6 +272,8 @@ pub mod pools {
         BandVariant,
         DiceMutation,
         DiceVirtue,
+        VirtueRelic,
+        VirtueChallengeRelic,
         StartBuff,
     }
 
@@ -308,6 +310,11 @@ pub mod pools {
 
         pub fn weight(&self, pool: PoolKind, id: &str) -> Option<u8> {
             self.0.get(&pool)?.get(id).copied()
+        }
+
+        pub fn members(&self, pool: PoolKind) -> impl Iterator<Item=&str> {
+            self.0.get(&pool).into_iter().flat_map(|rows|rows.iter())
+                .filter(|(_,weight)| **weight > 0).map(|(id,_)|id.as_str())
         }
 
         pub fn has_pool(&self, pool: PoolKind) -> bool {

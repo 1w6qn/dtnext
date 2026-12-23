@@ -13,18 +13,8 @@ fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Option<Record<
     })
 }
 
-fn highest_clear(outer: &Value) -> Option<i64> {
-    let medals = outer["record"]["bandGrade"].as_object().into_iter().flat_map(|bands| {
-        bands.values().filter_map(Value::as_object).flat_map(|grades| {
-            grades.iter().filter_map(|(id, grade)| {
-                id.starts_with("ro5_ending_").then(|| grade.as_i64()).flatten()
-            })
-        })
-    });
-    let history = outer["record"]["history"].array_items()
-        .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
-        .filter_map(|row| row["modeGrade"].as_i64());
-    medals.chain(history).filter(|grade| *grade >= 0).max()
+fn highest_clear(state: &mut PlayerState, outer: &Value) -> Option<i64> {
+    runtime::opening::activity::eligible_grade(state, outer, THEME, "ro5_ending_")
 }
 
 fn played_normal(outer: &Value) -> bool {
@@ -71,7 +61,7 @@ pub(in crate::rlv2) fn check_entry(
     match mode {
         "NORMAL" if predefined.is_empty() => {
             if grade > 0 && saved(mode, grade) == 0
-                && highest_clear(&outer).is_none_or(|clear| grade > clear.saturating_add(1))
+                && highest_clear(state, &outer).is_none_or(|clear| grade > clear.saturating_add(1))
             {
                 return Err(RuleError::bad_request("请先通关上一级请君入园难度"));
             }
@@ -83,7 +73,7 @@ pub(in crate::rlv2) fn check_entry(
             return monthly::build_character(pkg, THEME, member).map(Some);
         }
         "CHALLENGE" if grade == 0 => {
-            if highest_clear(&outer).is_none() && saved(mode, grade) == 0
+            if highest_clear(state, &outer).is_none() && saved(mode, grade) == 0
                 && !super::super::rogue_5_mechanics::ended(state, "any")
             {
                 return Err(RuleError::bad_request("请先在常规行动完成一次结局"));
@@ -213,7 +203,11 @@ pub(crate) fn settle_normal(
     let band = brief["band"].str_or_empty();
     let ending = brief["ending"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
-    if success && !ending.is_empty() && !band.is_empty() {
+    let seeded = runtime::opening::activity::is_seeded(state);
+    if !seeded && success && detail.dict_record("Endings", ending).is_some() {
+        runtime::opening::activity::note_unrestricted_win(state, THEME, grade)?;
+    }
+    if !seeded && success && !ending.is_empty() && !band.is_empty() {
         let root = band_ref_rows(&detail).into_iter().find(|(id, _)| id == band)
             .map(|(_, row)| row.normal_band_id).filter(|id| !id.is_empty())
             .unwrap_or_else(|| band.to_owned());
@@ -239,7 +233,7 @@ pub(crate) fn settle_normal(
     if success {
         let mut bonus = native_growth::run(state, pkg, THEME, Growth::EndingInvestment);
         if let Some(current) = state.get(&["rlv2", "current"]) {
-            if detail.dict_record("Endings", ending).is_some() {
+            if detail.dict_record("Endings", ending).is_some() && (!seeded || runtime::opening::activity::ending_open(outer,ending)) {
                 crate::rlv2::endbook::project_clear(pkg, &detail, THEME, outer, &current, ending, now);
             }
             if let Some(effect) = content::inventory_buffs(pkg, &current, THEME, false)
@@ -260,7 +254,7 @@ pub(crate) fn settle_normal(
         }
         trader::credit_bank_bonus(outer, &detail, bonus)?;
     }
-    sync_modes(outer, &detail, now);
+    sync_modes(state, outer, &detail, now);
     Ok(())
 }
 
@@ -271,7 +265,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         return Ok(());
     }
     let before = outer.clone();
-    sync_modes(&mut outer, &detail, now);
+    sync_modes(state, &mut outer, &detail, now);
     super::super::growth_bands::for_package(pkg).sync_outer(THEME, &detail, &mut outer, now);
     if outer != before {
         state.set_value(OUTER, outer)?;
@@ -282,8 +276,8 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     Ok(())
 }
 
-fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
-    let cleared = highest_clear(outer);
+fn sync_modes(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) {
+    let cleared = highest_clear(state, outer);
     if let Some(difficulties) = detail.list("Difficulties") {
         for row in difficulties.records().filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now)) {
             let grade = row.i64_or_zero("Grade");

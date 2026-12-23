@@ -147,7 +147,7 @@ fn game_settle_inner(
     }
     let bp_from = outer_get_i64(&outer, "bp", "point");
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
-    let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
+    let points = super::development::GrowthPoints::read(state, pkg, &theme, &outer["buff"]);
 
     let growth_score_cap = buff_score_cap(pkg, &theme);
     let mut score = build_score(
@@ -173,7 +173,7 @@ fn game_settle_inner(
     }
     let buff_score_after = apply_growth(
         state, pkg, policy, &mut outer, &mut score, score_i64,
-        bp_from, bp_to, buff_score_before, point_owned_before, growth_score_cap, success, now,
+        bp_from, bp_to, buff_score_before, points, growth_score_cap, success, now,
     )?;
     let mut final_points = bp_to;
     let mut mission_samples = 0;
@@ -217,8 +217,10 @@ fn game_settle_inner(
     let settlement = crate::Settlement {
         theme: &theme, mode: &mode, success: success == 1, score: score_i64, record: &record,
     };
-    (pkg.services.medals)(state, pkg, now, &settlement)?;
-    rules.hooks.after_medals(state, &brief, policy.normal() && success == 1)?;
+    if super::runtime::opening::activity::allow_badges(state) {
+        (pkg.services.medals)(state, pkg, now, &settlement)?;
+        rules.hooks.after_medals(state, &brief, policy.normal() && success == 1)?;
+    }
     crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
     let sp_operator_info = (pkg.services.progress)(state, pkg, now, &settlement)?;
     crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
@@ -271,14 +273,19 @@ fn limit_growth_balance(
 pub fn growth_balance_cap(pkg: &Package, theme: &str, outer: &Value, now: i64) -> RuleResult<i64> {
     let remaining = super::development::remaining_growth_cost(pkg, theme, outer.pointer("/buff/unlocked"), now);
     let policy = SettlementPolicy::new(theme, "NORMAL")?;
-    limit_growth_balance(policy, &common::theme_detail(pkg, theme)?, outer, remaining)
+    let available = limit_growth_balance(policy, &common::theme_detail(pkg, theme)?, outer, remaining)?;
+    Ok(available.saturating_add(growth_wire_min(theme, outer)))
+}
+
+pub fn growth_wire_min(theme: &str, outer: &Value) -> i64 {
+    if super::development::GrowthPoints::cumulative(theme) { outer_get_i64(outer, "buff", "pointCost") } else { 0 }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn apply_growth(
     state: &mut PlayerState, pkg: &Package, policy: SettlementPolicy<'_>,
     outer: &mut Value, score: &mut Value, score_i64: i64, bp_from: i64, bp_to: i64,
-    buff_score_before: i64, point_owned_before: i64, growth_score_cap: Option<i64>, success: i64, now: i64,
+    buff_score_before: i64, points: super::development::GrowthPoints, growth_score_cap: Option<i64>, success: i64, now: i64,
 ) -> RuleResult<i64> {
     let theme = policy.topic.id();
     let mut buff_score_after = policy.accumulate(buff_score_before, score_i64, growth_score_cap);
@@ -296,14 +303,14 @@ fn apply_growth(
         let available = crate::rlv2::development::remaining_growth_cost(
             pkg, theme, outer.pointer("/buff/unlocked"), now,
         )
-        .saturating_sub(point_owned_before)
+        .saturating_sub(points.available())
         .max(0);
         let earned = (candles / ratio).min(available);
-        let after = point_owned_before.saturating_add(earned);
+        let after = points.gain(earned)?.owned();
         crate::ext::ext_set_i64(state, &path, candles % ratio)?;
         outer["buff"]["pointOwned"] = json!(after);
         score["gp"] = json!(earned);
-        score["gpChange"] = json!([point_owned_before, after]);
+        score["gpChange"] = json!([points.owned(), after]);
     }
 
     if policy.growth_currency() == GrowthCurrency::Score {
@@ -326,10 +333,12 @@ fn apply_growth(
             score["accumulation"] = json!([buff_score_before, buff_score_after]);
         }
         let available = limit_growth_balance(policy, &detail, outer, growth_left)?
-            .saturating_sub(point_owned_before).max(0);
+            .saturating_sub(points.available()).max(0);
         let total = saved.saturating_add(score_i64.max(0));
         let earned = (total / ratio).min(available);
-        let point_owned = point_owned_before.saturating_add(earned);
+        let next = points.gain(earned)?;
+        let point_owned = next.owned();
+        next.mark(state, theme)?;
         let remainder = if earned == available {
             0
         } else {
@@ -340,7 +349,7 @@ fn apply_growth(
         }
         outer["buff"]["pointOwned"] = json!(point_owned);
         score["gp"] = json!(earned);
-        score["gpChange"] = json!([point_owned_before, point_owned]);
+        score["gpChange"] = json!([points.owned(), point_owned]);
         if success == 1 {
             policy.rules().hooks.growth_bonus(state, pkg, outer, &detail)?;
         }
@@ -1034,9 +1043,17 @@ pub(in crate::rlv2) fn build_summary(
     brief.insert("startTs".into(), json!(start_ts));
     brief.insert("endTs".into(), json!(now));
     brief.insert("endZoneId".into(), json!(end_zone_id));
+    let shares = mode == "NORMAL" && super::runtime::opening::activity::supports_seeds(pkg, &theme);
+    let seed = if shares || rules.summary.seed_and_failure {
+        crate::ext::ext_get(state, &["rlv2","run","seed"]).filter(|v|v.as_str().is_some_and(|s|!s.is_empty()))
+            .or_else(|| if shares { super::random::RunRandom::share_current(state, &theme, mode_grade).map(Value::String) } else { None })
+    } else { None };
+    if let Some(token) = seed {
+        brief.insert("seed".into(), token);
+    } else if rules.summary.seed_and_failure {
+        brief.insert("seed".into(), json!(""));
+    }
     if rules.summary.seed_and_failure {
-        let seed = crate::ext::ext_get(state, &["rlv2","run","seed"]).unwrap_or_else(|| json!(""));
-        brief.insert("seed".into(), seed);
         let fail_ending = if success == 0 { rules.hooks.failure_ending(state) } else { "" };
         brief.insert("failEnding".into(), json!(fail_ending));
     }

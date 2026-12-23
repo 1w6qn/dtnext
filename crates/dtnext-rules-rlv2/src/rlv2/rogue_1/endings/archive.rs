@@ -101,13 +101,8 @@ mod observations {
     }
 
     pub(in crate::rlv2) fn enabled(detail: &Record<'_>, game: &Value) -> bool {
-        if game["theme"].as_str() != Some(THEME) { return false; }
-        let mode = crate::rlv2::mode_id(game["mode"].str_or_empty());
-        let grade = game["modeGrade"].i64_or_zero();
-        detail.records("Difficulties").any(|row| {
-            row.i64("ModeDifficulty") == Some(mode)
-                && row.i64_or_zero("Grade") == grade && row.bool("CanUnlockItem") == Some(true)
-        })
+        game["theme"].as_str() == Some(THEME)
+            && crate::rlv2::runtime::profile::ModePolicy::for_game(detail, game).is_some_and(|policy|policy.unlock_items)
     }
 
     pub(in crate::rlv2) fn note_roster(

@@ -17,16 +17,8 @@ fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
 
 /// Month objectives and collection unlocks have independent per-mode flags.
 pub(in crate::rlv2) fn mode_tracks_objectives(pkg: &Package, game: &Value) -> bool {
-    let (Some(theme), Some(mode), Some(grade)) = (
-        game["theme"].as_str(), game["mode"].as_str(), game["modeGrade"].as_i64(),
-    ) else { return false; };
-    let Some(mode) = super::runtime::profile::Mode::parse(mode) else { return false; };
-    let native_mode = super::mode_id(mode.id());
-    pkg.rogue_detail(theme).is_some_and(|detail| detail.records("Difficulties").any(|row| {
-        row.i64("ModeDifficulty") == Some(native_mode)
-            && row.i64_or_zero("Grade") == grade
-            && row.bool("DoMonthTask") == Some(true)
-    }))
+    let Some(detail) = game["theme"].as_str().and_then(|theme| pkg.rogue_detail(theme)) else { return false };
+    super::runtime::profile::ModePolicy::for_game(&detail, game).is_some_and(|policy| policy.month_tasks)
 }
 
 fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
@@ -42,16 +34,14 @@ pub(super) fn month_available(pkg: &Package, theme: &str, row: &Record<'_>, now:
     if now < topic_start {
         return false;
     }
-    if stored_at(pkg, theme).is_some_and(|end| now >= end) {
-        return true;
-    }
     // The first squad omits its zero-valued FlatBuffers StartTime.
     let start = row.i64("StartTime").or_else(|| {
         let field = pkg.class(row.class_name())?.field("StartTime")?;
         (row.pos() != 0 && matches!(field.kind, dtnext_data::schema::Kind::Int(_))).then_some(0)
     });
     start.is_some_and(|start| now >= topic_start.max(start))
-        && row.i64("EndTime").is_some_and(|end| now < end)
+        && (stored_at(pkg, theme).is_some_and(|end| now >= end)
+            || row.i64("EndTime").is_some_and(|end| now < end))
 }
 
 pub(super) fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -> Option<&'a str> {
@@ -118,7 +108,13 @@ fn initial_missions(detail: &Record<'_>, update: &str, rng: &mut SeededRng) -> R
     Ok(json!({"updateId":update,"refresh":0,"list":list}))
 }
 
+fn mission_rng(state: &mut PlayerState, theme: &str, period: &str, address: &str) -> SeededRng {
+    let account = state.get(&["status","uid"]).unwrap_or(Value::Null);
+    SeededRng::new(seed(0, theme, &format!("monthly|{period}|{account}|{address}")))
+}
+
 fn current_period(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     now: i64,
@@ -133,7 +129,7 @@ fn current_period(
     {
         return Ok(Some(mission.clone()));
     }
-    let mut rng = SeededRng::new(seed(now, theme, update));
+    let mut rng = mission_rng(state, theme, update, "initial");
     initial_missions(detail, update, &mut rng).map(Some)
 }
 
@@ -147,7 +143,7 @@ pub(super) fn initialise_theme_missions(
     let detail = some_or!(detail(pkg, theme), return Ok(()));
     let path = ["rlv2", "outer", theme, "mission"];
     let mission = state.get(&path).unwrap_or(Value::Null);
-    let updated = current_period(pkg, &detail, now, theme, &mission)?;
+    let updated = current_period(state, pkg, &detail, now, theme, &mission)?;
     if let Some(updated) = updated.or_else(|| (theme != ROGUE_4).then(|| json!({"updateId":"","refresh":0,"list":[]}))) {
         if updated != mission {
             state.set_value(&path, updated)?;
@@ -172,11 +168,12 @@ pub fn refresh_month_mission(
     let detail = some_or!(detail(pkg, theme), return Ok(false));
     let path = ["rlv2", "outer", theme, "mission"];
     let original = state.get(&path).unwrap_or(Value::Null);
-    let mut mission = some_or!(current_period(pkg, &detail, now, theme, &original)?, return Ok(false));
+    let mut mission = some_or!(current_period(state, pkg, &detail, now, theme, &original)?, return Ok(false));
     if original != mission {
         state.set_value(&path, mission)?;
         return Ok(true);
     }
+    let period = mission["updateId"].str_or_empty().to_owned();
     let refresh = mission["refresh"].i64_or_zero();
     let rows = some_or!(mission["list"].as_array_mut(), return Ok(false));
     let i = some_or!(usize::try_from(index).ok().filter(|&i| i < rows.len()), return Ok(false));
@@ -200,7 +197,7 @@ pub fn refresh_month_mission(
         .iter()
         .filter_map(|row| row["mission"]["id"].as_str().map(str::to_owned))
         .collect();
-    let mut rng = SeededRng::new(seed(now, theme, &format!("mission|{index}|{refresh}")));
+    let mut rng = mission_rng(state, theme, &period, &format!("refresh|{refresh}|{index}"));
     let slot = some_or!(draw_task(&detail, class, &excluded, &mut rng), return Ok(false));
     rows[i] = slot;
     mission["refresh"] = json!(refresh + 1);
@@ -312,6 +309,19 @@ fn task_progress(
     Some(run_count(state, counter))
 }
 
+pub(super) fn freeze_mission_period(state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, theme: &str, now: i64) -> RuleResult {
+    let period = update_id(pkg, detail, theme, now).unwrap_or("");
+    crate::ext::ext_set(state, &["rlv2","run","missionPeriod"], json!(period))?;
+    Ok(())
+}
+
+fn run_mission_period(state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, theme: &str, start: i64) -> Option<String> {
+    match crate::ext::ext_get(state, &["rlv2","run","missionPeriod"]) {
+        Some(frozen) => frozen.as_str().filter(|id| !id.is_empty()).map(str::to_owned),
+        None => update_id(pkg, detail, theme, start).map(str::to_owned),
+    }
+}
+
 pub(crate) fn settle_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -324,7 +334,7 @@ pub(crate) fn settle_missions(
     available: i64,
 ) -> RuleResult<i64> {
     let detail = some_or!(detail(pkg, theme), return Ok(0));
-    let Some(mut mission) = current_period(pkg, &detail, now, theme, &outer["mission"])? else {
+    let Some(mut mission) = current_period(state, pkg, &detail, now, theme, &outer["mission"])? else {
         if theme != ROGUE_4 {
             outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
         }
@@ -334,7 +344,7 @@ pub(crate) fn settle_missions(
         authored::terminal_floor(state, pkg, theme, now)?;
     }
     let mut earned = 0_i64;
-    if available > 0 && update_id(pkg, &detail, theme, start) == mission["updateId"].as_str() {
+    if run_mission_period(state, pkg, &detail, theme, start).as_deref() == mission["updateId"].as_str() {
         let rows: std::collections::BTreeMap<_, _> = tasks(&detail)
             .filter_map(|row| Some((row.str("Id")?, row)))
             .collect();
@@ -346,9 +356,7 @@ pub(crate) fn settle_missions(
             let row = some_or!(task["id"].as_str().and_then(|id| rows.get(id)), continue);
             let progress = some_or!(task_progress(state, row, theme, record, won).filter(|&n| n > 0), continue);
             let target = task["target"].as_i64().unwrap_or(i64::MAX);
-            let value = task["value"].i64_or_zero()
-                .saturating_add(progress)
-                .min(target);
+            let value = task["value"].i64_or_zero().saturating_add(progress);
             task["value"] = json!(value);
             if value >= target {
                 task["state"] = json!(if theme == ROGUE_4 { 1 } else { 2 });

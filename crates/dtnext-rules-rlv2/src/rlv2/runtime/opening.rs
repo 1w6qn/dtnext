@@ -6,37 +6,7 @@ use super::{
 use crate::rlv2::*;
 use dtnext_rules_core::prelude::*;
 
-mod activity {
-    //! Authored historical activities are not ordinary starts with an extra label.
-    use super::Mode;
-    use dtnext_rules_core::prelude::*;
-
-    pub(super) fn require_playable(
-        pkg: &Package, detail: &Record<'_>, id: Option<&str>, mode: Mode, now: i64,
-    ) -> RuleResult {
-        let Some(id) = id.filter(|id| !id.is_empty()) else { return Ok(()); };
-        let activity = detail.table("Activity").or_bad_request("当前主题没有该集成战略活动")?;
-        let row = activity.dict_record("BasicDatas", id)
-            .filter(|row| row.str("Id") == Some(id)).or_bad_request("当前主题没有该集成战略活动")?;
-        let start = row.i64("StartTime").filter(|&ts| ts > 0).or_internal("原包活动缺少开始时间")?;
-        let end = row.i64("EndTime").filter(|&ts| ts >= start).or_internal("原包活动缺少有效结束时间")?;
-        RuleError::reject_if(!(start..=end).contains(&now), "集成战略活动不在原包开放时段")?;
-        RuleError::reject_if(
-            row.i64("ValidMode") != Some(crate::rlv2::mode_id(mode.id())), "集成战略活动不支持该模式",
-        )?;
-        let kind = row.i64("Type").and_then(|raw| pkg.enum_name("enum__Torappu_RoguelikeActivityType", raw));
-        if kind == Some("SEED_MODE") && row.bool("IsPresentSeedMode") == Some(true) {
-            let native = activity.table("ActivityTable")
-                .and_then(|data| data.dict_record("SeedModeDict", id))
-                .and_then(|data| data.list("OfficialSeedDataList"));
-            RuleError::internal_if(native.is_none_or(|rows| rows.is_empty()), "原包缺少该活动预设目录")?;
-            // The display tokens and difficulty suffix do not specify native map
-            // construction. Never silently run the regular randomized opening.
-            return Err(RuleError::bad_request("该历史预设缺少已验证的种子输入和同图生成规则，不能以常规地图替代"));
-        }
-        Err(RuleError::bad_request("该原包活动类型尚无可验证的开局规则"))
-    }
-}
+pub(in crate::rlv2) mod activity;
 mod band;
 mod recipes {
     use super::*;
@@ -237,7 +207,7 @@ mod recipes {
             ..crate::rlv2::opening::ModuleHooks::NONE
         },
         player: Some(|state, e, game, unlocked, player| {
-            freeze_growth(state, e.theme(), unlocked)?;
+            development::freeze_nodes(state, e.theme(), unlocked)?;
             development::apply_rogue_5_initial(e.pkg, unlocked, game, player);
             Ok(())
         }),
@@ -280,11 +250,7 @@ mod recipes {
         after_snapshot: Some(|state, e, unlocked, current| {
             let relics = rogue_6_relic_archive::unlock_snapshot(state, e.pkg, e.now)?;
             crate::ext::ext_set(state, rogue_6_relics::UNLOCKS, json!(relics))?;
-            crate::ext::ext_set(
-                state,
-                &["rlv2", "run", "lifeGame"],
-                unlocked.cloned().unwrap_or_else(|| json!({})),
-            )?;
+            development::freeze_nodes(state, e.theme(), unlocked)?;
             scrap::initialise(
                 state,
                 e.pkg,
@@ -300,15 +266,6 @@ mod recipes {
         ..COMMON
     };
 
-    fn freeze_growth(state: &mut PlayerState, theme: &str, nodes: Option<&Value>) -> RuleResult {
-        crate::ext::ext_set(
-            state,
-            &["rlv2", "run", "growth", theme],
-            nodes.cloned().unwrap_or_else(|| json!({})),
-        )
-        .map(|_| ())
-    }
-
     fn prepare_rogue_1_player(
         state: &mut PlayerState,
         e: &Entry<'_, '_>,
@@ -316,7 +273,7 @@ mod recipes {
         unlocked: Option<&Value>,
         player: &mut Value,
     ) -> RuleResult {
-        freeze_growth(
+        development::freeze_nodes(
             state,
             e.theme(),
             if e.mode.preset() { None } else { unlocked },
@@ -685,7 +642,9 @@ pub(in crate::rlv2) fn create(
             .transpose()?;
         let mode = Mode::parse(&args.mode)
             .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
-        activity::require_playable(pkg, &detail, args.activity_id.as_deref(), mode, now)?;
+        let activity = activity::resolve(state, pkg, &detail, theme, args.activity_id.as_deref(), mode, now)?;
+        let preset = args.predefined_id.as_deref().filter(|id| !id.is_empty());
+        RuleError::reject_if(mode.preset() != preset.is_some(), "该模式与固定开局条目不匹配")?;
         let init = find_init_row(
             &detail,
             mode.id(),
@@ -734,7 +693,9 @@ pub(in crate::rlv2) fn create(
         });
         exploration::clear_run_context(state)?;
         settle::start_run_facts(state)?;
-        crate::rlv2::random::RunRandom::begin(state, &game, None)?;
+        crate::rlv2::monthly::freeze_mission_period(state, pkg, &e.detail, theme, now)?;
+        if let Some(active) = activity.as_ref() { active.bind(state, &mut game, theme)?; }
+        crate::rlv2::random::RunRandom::begin(state, &game, activity.as_ref().map(|active| active.seed.as_str()))?;
         let pending = match recipe.queue {
             Queue::Standard(policy) => {
                 standard_queue(state, &e, &mut game, mapped.as_ref(), policy)?
@@ -1005,13 +966,19 @@ pub(in crate::rlv2) mod actions {
                 "当前原包未标明该主题准备阶段的取消规则；可继续本次探索",
             ));
         }
-        let summary = crate::rlv2::settle::build_summary(state, pkg, now, crate::rlv2::route::RunTermination::Abandoned)?;
+        queue_termination(state, pkg, now, crate::rlv2::route::RunTermination::Abandoned)?;
+        Ok(GiveUpOutcome::Cleared)
+    }
+
+    pub(super) fn queue_termination(
+        state: &mut PlayerState, pkg: &Package, now: i64, cause: crate::rlv2::route::RunTermination<'_>,
+    ) -> RuleResult {
+        let summary = crate::rlv2::settle::build_summary(state, pkg, now, cause)?;
         let event_index = next_event_index(state)?;
         let event = summary.event(state, event_index)?;
         state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;
         state.set_value(&["rlv2", "current", "player", "state"], json!("PENDING"))?;
-        summary.save_brief(state)?;
-        Ok(GiveUpOutcome::Cleared)
+        summary.save_brief(state)
     }
 
     /// 置顶保存在全局 rlv2.pinned，取消时须写 JSON null。

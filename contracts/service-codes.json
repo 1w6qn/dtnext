@@ -4287,6 +4287,13 @@
    "refs": 0
   },
   {
+   "code": "SET_SEED",
+   "path": "/rlv2/setSeed",
+   "raw_path": "/rlv2/setSeed",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "ROGUELIKE_TOPIC_PIN",
    "path": "/rlv2/setPinned",
    "raw_path": "/rlv2/setPinned",

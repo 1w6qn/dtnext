@@ -50,6 +50,7 @@ pub(in crate::rlv2) mod profile {
     pub(in crate::rlv2) enum Mode {
         Easy,
         Normal,
+        Hard,
         Monthly,
         Challenge,
     }
@@ -59,6 +60,7 @@ pub(in crate::rlv2) mod profile {
             match input.trim().to_ascii_uppercase().as_str() {
                 "EASY" | "1" => Some(Self::Easy),
                 "NORMAL" | "2" => Some(Self::Normal),
+                "HARD" | "3" => Some(Self::Hard),
                 "MONTH_TEAM" | "5" => Some(Self::Monthly),
                 "CHALLENGE" | "6" => Some(Self::Challenge),
                 _ => None,
@@ -69,6 +71,7 @@ pub(in crate::rlv2) mod profile {
             match self {
                 Self::Easy => "EASY",
                 Self::Normal => "NORMAL",
+                Self::Hard => "HARD",
                 Self::Monthly => "MONTH_TEAM",
                 Self::Challenge => "CHALLENGE",
             }
@@ -76,6 +79,27 @@ pub(in crate::rlv2) mod profile {
 
         pub(in crate::rlv2) const fn preset(self) -> bool {
             matches!(self, Self::Monthly | Self::Challenge)
+        }
+    }
+
+    /// Base action mode and selected preset identify a run. Activity policy is
+    /// independent: selecting a seed does not create a seventh mode.
+    #[derive(Clone, Copy)]
+    pub(in crate::rlv2) struct ModePolicy {
+        pub month_tasks: bool,
+        pub unlock_items: bool,
+    }
+
+    impl ModePolicy {
+        pub(in crate::rlv2) fn from_row(detail: &Record<'_>, mode: Mode, grade: i64) -> Option<Self> {
+            let row = detail.records("Difficulties").find(|row| {
+                row.i64("ModeDifficulty") == Some(crate::rlv2::mode_id(mode.id()))
+                    && row.i64_or_zero("Grade") == grade
+            })?;
+            Some(Self { month_tasks: row.bool("DoMonthTask") == Some(true), unlock_items: row.bool("CanUnlockItem") == Some(true) })
+        }
+        pub(in crate::rlv2) fn for_game(detail:&Record<'_>, game:&Value) -> Option<Self> {
+            Self::from_row(detail, Mode::parse(game["mode"].as_str()?)?, game["modeGrade"].as_i64()?)
         }
     }
 

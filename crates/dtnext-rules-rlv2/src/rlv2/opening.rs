@@ -219,7 +219,7 @@ pub(super) fn find_init_row<'a>(
     let want = mode_id(mode);
     detail.records("Init").find(|row| {
         row.i64("ModeId") == Some(want)
-            && if matches!(want, 1 | 2) {
+            && if matches!(want, 1..=3) {
                 row.i64_or_zero("ModeGrade") == mode_grade
             } else {
                 row.str("PredefinedId").unwrap_or("") == predefined.unwrap_or("")
@@ -443,7 +443,8 @@ pub(super) fn grant_mode_relics(
         .ok_or_else(|| RuleError::internal(format!("缺少集成战略主题内容 {theme}")))?;
     let items = event["content"]["initModeRelic"]["items"].as_array().or_internal("开局藏品列表缺失")?;
     let mut pushes = Vec::new();
-    let rewards = RunRewards::new(pkg, theme, &detail, now);
+    let rewards = RunRewards::new(pkg, theme, &detail, now)
+        .from_source(crate::rlv2::economy::RewardSource::PresetInitial);
     for item in items {
         let id = item.as_str().filter(|id| !id.is_empty()).or_internal("开局藏品编号缺失")?;
         pushes.extend(rewards.give(state, player, current, id, 1)?);

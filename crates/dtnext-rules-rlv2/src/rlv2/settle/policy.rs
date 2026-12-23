@@ -26,8 +26,8 @@ mod rogue_1 {
                 .unwrap_or_else(|| progress_items(state, input.current));
             (steps, relics.saturating_add(collected), progress_recruits(state, input.current))
         }
-        fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
-            let percent = development::rogue_1_efficiency(pkg, outer.pointer("/buff/unlocked"));
+        fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, _current: &Value, _outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
+            let percent = development::rogue_1_efficiency(pkg, crate::rlv2::development::run_nodes(state, "rogue_1").as_ref());
             Ok(SampleMultiplier::percent(percent, matches!(mode, "NORMAL" | "EASY" | "HARD")))
         }
     }
@@ -58,8 +58,8 @@ mod rogue_2 {
             modes::sync_outer(p.pkg, p.outer, p.now);
             Ok(samples)
         }
-        fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, _mode: &str) -> RuleResult<SampleMultiplier> {
-            Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, outer), true))
+        fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, _current: &Value, _outer: &Value, _mode: &str) -> RuleResult<SampleMultiplier> {
+            Ok(SampleMultiplier::percent(progress::sample_efficiency(state, pkg), true))
         }
         fn end_property(&self, current: &Value, fields: &mut Map<String, Value>) {
             fields.insert("san".into(), json!(combat::light(current)));
@@ -136,8 +136,8 @@ mod rogue_4 {
                 (steps, progress_items(state, input.current), progress_recruits(state, input.current))
             }
         }
-        fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
-            Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
+        fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, current: &Value, _outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
+            Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, current, crate::rlv2::development::run_nodes(state, "rogue_4").as_ref()), mode == "NORMAL"))
         }
         fn failure_ending(&self, state: &mut PlayerState) -> &'static str { rescue::fail_ending(state) }
     }
@@ -172,9 +172,9 @@ mod rogue_5 {
                 (steps, progress_items(state, input.current), progress_recruits(state, input.current))
             }
         }
-        fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
+        fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, current: &Value, _outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(if mode == "NORMAL" {
-                let percent = development::rogue_5_settlement_percent(pkg, outer.pointer("/buff/unlocked"), &current["game"])?;
+                let percent = development::rogue_5_settlement_percent(pkg, development::run_nodes(state, "rogue_5").as_ref(), &current["game"])?;
                 SampleMultiplier::percent(percent, true)
             } else { SampleMultiplier::display_only(BaseScoring::ROGUE_5_SPECIAL_DISPLAY_EFFICIENCY) })
         }
@@ -306,8 +306,8 @@ mod rogue_6 {
             let get = |state: &mut PlayerState, key| crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0);
             (steps.saturating_add(get(state, "emptySteps")), get(state, "items"), get(state, "recruits"))
         }
-        fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
-            Ok(SampleMultiplier::percent(development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
+        fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, current: &Value, _outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
+            Ok(SampleMultiplier::percent(development::sample_efficiency(pkg, current, development::run_nodes(state, "rogue_6").as_ref()), mode == "NORMAL"))
         }
         fn record_fields(&self, state: &mut PlayerState, _current: &Value, fields: &mut Map<String, Value>) {
             for (domain, key) in [("main", "cntWeatherMainGain"), ("sub", "cntWeatherSubGain"), ("clear", "cntWeatherMainClear")] {
@@ -578,14 +578,10 @@ pub(in crate::rlv2) mod predefined {
                 }
             };
             let repeat = matches!(theme, "rogue_4" | "rogue_5");
-            let complete = (before && repeat) || (!tasks.is_empty() && tasks.iter().all(|task| {
-                let value = task["progress"][0].as_i64();
-                let target = task["progress"][1].as_i64();
-                match theme {
-                    "rogue_4" | "rogue_5" => value == target,
-                    _ => value.zip(target).is_some_and(|(v, t)| t > 0 && v >= t),
-                }
-            }));
+            let complete = !tasks.is_empty() && tasks.iter().all(|task| {
+                task["progress"][0].as_i64().zip(task["progress"][1].as_i64())
+                    .is_some_and(|(value, target)| target > 0 && value >= target)
+            });
             let mut items = Vec::new();
             if theme == "rogue_4" && complete {
                 outer["challenge"]["grade"][id] = json!(2);
@@ -593,7 +589,7 @@ pub(in crate::rlv2) mod predefined {
                     items = grant(state, pkg, theme, now, &row, "Rewards")?;
                     outer["challenge"]["reward"][id] = json!(1);
                 }
-                rogue_4_progress::sync_challenges(outer, &detail, now);
+                rogue_4_progress::sync_challenges(state, outer, &detail, now);
             } else if complete && !before {
                 items = grant(state, pkg, theme, now, &row, "Rewards")?;
                 if theme == "rogue_3" {

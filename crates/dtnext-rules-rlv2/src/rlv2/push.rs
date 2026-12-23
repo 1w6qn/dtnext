@@ -88,8 +88,14 @@ impl PushSnapshot {
             push.push(message("rlv2LoseCharBuff", json!({"charList":lost})));
         }
         // 同一请求可能给多人施加不同增益，专属提示只替代已通知的实例和标记。
+        let squad_before = strings(&before["buff"]["squadBuff"]);
+        let squad_after = strings(&after["buff"]["squadBuff"]);
+        let newly_added = squad_after.difference(&squad_before).copied().collect::<BTreeSet<_>>();
+        let recorded = if !newly_added.is_empty() || topic == "rogue_6" && !gained.is_empty() {
+            existing_pushes()?
+        } else { Vec::new() };
         if topic == "rogue_6" && !gained.is_empty() {
-            for event in existing_pushes()? {
+            for event in &recorded {
                 if event["path"] != RELIC_ASSIGNED {
                     continue;
                 }
@@ -112,9 +118,9 @@ impl PushSnapshot {
                 json!({"charList":chars,"buffId":buff_id}),
             ));
         }
-        let a = strings(&before["buff"]["squadBuff"]);
-        let b = strings(&after["buff"]["squadBuff"]);
-        let new: Vec<_> = b.difference(&a).copied().collect();
+        let announced: BTreeSet<&str> = recorded.iter().filter(|event| event["path"] == "rlv2GotSquadBuff")
+            .flat_map(|event| event["payload"]["idList"].array_items().filter_map(Value::as_str)).collect();
+        let new: Vec<_> = newly_added.difference(&announced).copied().collect();
         if !new.is_empty() {
             push.push(message("rlv2GotSquadBuff", json!({"idList":new})));
         }

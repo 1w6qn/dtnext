@@ -14,19 +14,19 @@ fn constant(pkg: &Package) -> Option<Record<'_>> {
         .table("Constant")
 }
 
-fn normal_cleared(outer: &Value) -> bool {
+fn normal_cleared(state: &mut PlayerState, outer: &Value) -> bool {
     outer["record"]["endingCnt"]["NORMAL"].as_object()
         .is_some_and(|rows| rows.values().any(|count| count.i64_or_zero() > 0))
-        || best_normal_grade(outer).is_some()
+        || best_normal_grade(state, outer).is_some()
 }
 
-pub fn best_normal_grade(outer: &Value) -> Option<i64> {
-    common::best_grade_with_history(outer, "ro4_ending_")
+pub fn best_normal_grade(state: &mut PlayerState, outer: &Value) -> Option<i64> {
+    runtime::opening::activity::eligible_grade(state, outer, THEME, "ro4_ending_")
 }
 
-fn has_explored(outer: &Value) -> bool {
+fn has_explored(state: &mut PlayerState, outer: &Value) -> bool {
     outer["record"]["modeCnt"]["NORMAL"].i64_or_zero() > 0
-        || normal_cleared(outer)
+        || normal_cleared(state, outer)
         || outer["collect"]["mode"]["MONTH_TEAM"]["state"].i64_or_zero()
             > 0
 }
@@ -35,9 +35,9 @@ fn challenge_rows<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
     detail.records("Challenges").filter_map(|row| row.table("Value"))
 }
 
-pub(in crate::rlv2) fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
+pub(in crate::rlv2) fn sync_challenges(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) {
     let has_saved_access = outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64() == Some(1);
-    if !(normal_cleared(outer) || has_saved_access)
+    if !(normal_cleared(state, outer) || has_saved_access)
         || !common::difficulty_open(detail, "CHALLENGE", 0, now)
     {
         return;
@@ -74,15 +74,15 @@ pub(in crate::rlv2) fn check_entry(
         "NORMAL" => {
             id.is_empty()
                 && (args.mode_grade == 0
-                    || best_normal_grade(&outer)
+                    || best_normal_grade(state, &outer)
                         .is_some_and(|best| args.mode_grade <= best.saturating_add(1))
                     || outer["collect"]["modeGrade"][mode][args.mode_grade.to_string()]["state"]
                         .i64_or_zero()
                         > 0)
         }
-        "MONTH_TEAM" => has_explored(&outer) && monthly::narrator(pkg, detail, id, now).is_some(),
+        "MONTH_TEAM" => has_explored(state, &outer) && monthly::narrator(pkg, detail, id, now).is_some(),
         "CHALLENGE" => {
-            sync_challenges(&mut outer, detail, now);
+            sync_challenges(state, &mut outer, detail, now);
             detail.dict_record("Challenges", id).is_some()
                 && outer["challenge"]["grade"][id].i64_or_zero() > 0
         }
@@ -101,10 +101,10 @@ pub(in crate::rlv2) fn check_entry(
     Ok(())
 }
 
-fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64) {
-    let completed = best_normal_grade(outer);
-    let month_open = has_explored(outer);
-    let challenge_open = normal_cleared(outer) && common::difficulty_open(detail, "CHALLENGE", 0, now);
+fn sync_unlocks(state: &mut PlayerState, outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64) {
+    let completed = best_normal_grade(state, outer);
+    let month_open = has_explored(state, outer);
+    let challenge_open = normal_cleared(state, outer) && common::difficulty_open(detail, "CHALLENGE", 0, now);
     outer["collect"]["mode"]["NORMAL"] = json!({"state":1,"progress":null});
     if month_open {
         let monthly_grade = &mut outer["collect"]["modeGrade"]["MONTH_TEAM"]["0"];
@@ -138,7 +138,7 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
         .filter(|id| monthly::narrator(pkg, detail, id, now).is_some())
         .collect::<Vec<_>>();
     outer["monthTeam"]["valid"] = json!(teams);
-    sync_challenges(outer, detail, now);
+    sync_challenges(state, outer, detail, now);
 }
 
 pub struct CheckedRogue4 {
@@ -218,7 +218,7 @@ pub(in crate::rlv2) fn initialise_outer(
             }
         }
     }
-    sync_unlocks(&mut outer, pkg, detail, now);
+    sync_unlocks(state, &mut outer, pkg, detail, now);
     // Old successful results can repair missing gallery keys. A previously
     // stored picture is neither evidence of a clear nor something to revoke.
     for (ending, _) in dtnext_data::record::key_values(detail.list("Endings")) {
@@ -268,10 +268,17 @@ pub(crate) fn settle(
         }
     }
     if success && detail.dict_record("Endings", ending).is_some() {
-        increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
-        crate::rlv2::endbook::project_clear(pkg, &detail, THEME, outer, current, ending, now);
-        crate::rlv2::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
-        if mode == "NORMAL" && !band.is_empty() {
+        let seeded = runtime::opening::activity::is_seeded(state);
+        let open = runtime::opening::activity::ending_open(outer, ending);
+        if !seeded {
+            increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
+            if mode == "NORMAL" { runtime::opening::activity::note_unrestricted_win(state, THEME, grade)?; }
+        }
+        if !seeded || open {
+            crate::rlv2::endbook::project_clear(pkg, &detail, THEME, outer, current, ending, now);
+            crate::rlv2::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
+        }
+        if !seeded && mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);
             common::record_band(outer, root, ending, grade, 0);
         }
@@ -299,7 +306,7 @@ pub(crate) fn settle(
         }
         common::record_history(outer, &detail, THEME, brief, success, now);
     }
-    sync_unlocks(outer, pkg, &detail, now);
+    sync_unlocks(state, outer, pkg, &detail, now);
     Ok(())
 }
 

@@ -7,7 +7,6 @@ use dtnext_rules_core::prelude::*;
 
 const THEME: &str = "rogue_3";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
-const SNAPSHOT: &[&str] = &["rlv2", "run", "samiCulture"];
 fn culture(state: &mut PlayerState) -> Option<Value> {
     development::run_nodes(state, THEME)
 }
@@ -46,7 +45,7 @@ pub(in crate::rlv2) fn prepare(
     let hp = culture_value(pkg, Some(&unlocked), "display_hp");
     super::super::add_hp(player, "max", hp);
     super::super::add_hp(player, "current", hp);
-    ext_set(state, SNAPSHOT, unlocked)?;
+    development::freeze_nodes(state, THEME, Some(&unlocked))?;
     let learned = culture(state);
     let gold = native_growth::linked(pkg,THEME,learned.as_ref(),game,Growth::OpeningGold,None);
     super::super::add_property_i64(player, "gold", gold);

@@ -288,7 +288,7 @@ fn tinman_carry_bonus(phase: i64, potential_rank: i64) -> i64 {
 }
 
 pub(in crate::rlv2) fn update_troop_weights(state: &mut PlayerState, pkg: &Package, current: &mut Value) {
-    let learned = crate::ext::ext_get(state, DEVELOPMENTS);
+    let learned = super::super::development::run_nodes(state, THEME);
     let carry_raises = crate::rlv2::development::effects::carry_raises(pkg, learned.as_ref(), &current["game"]);
     let weight_buffs: Vec<_> = buffs(pkg, current)
         .filter(|buff| buff.key == "char_weight_rarity")
@@ -847,8 +847,6 @@ pub fn alchemy_reward(
     Ok(pushes)
 }
 
-const DEVELOPMENTS: &[&str] = &["rlv2", "run", "sarkaz", "developments"];
-
 pub(in crate::rlv2) fn narrator(
     pkg: &Package,
     detail: &Record<'_>,
@@ -891,7 +889,8 @@ pub(in crate::rlv2) fn initialise(
 ) -> RuleResult {
     super::super::rogue_4_upgrade::initialise(state, pkg, current, now)?;
     let mode = current["game"]["mode"].str_or_empty();
-    if mode != "NORMAL" {
+    // 深入探索使用本账户已激活的历史重构；讲述者的固定月队不套用常规开局加成。
+    if !matches!(mode, "NORMAL" | "CHALLENGE") {
         return Ok(());
     }
     let active = unlocked.cloned().unwrap_or_else(|| json!({}));
@@ -913,12 +912,12 @@ pub(in crate::rlv2) fn initialise(
     for _ in 0..value("display_bat_conceive").max(0) {
         add_fragment(state, pkg, current, IDEA, now)?;
     }
-    crate::ext::ext_set(state, DEVELOPMENTS, active)?;
+    super::super::development::freeze_nodes(state, THEME, Some(&active))?;
     Ok(())
 }
 
 pub(in crate::rlv2) fn development_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
-    let unlocked = crate::ext::ext_get(state, DEVELOPMENTS);
+    let unlocked = super::super::development::run_nodes(state, THEME);
     super::super::development::rogue_4_battle_runes(pkg, unlocked.as_ref())
 }
 
@@ -971,7 +970,7 @@ pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_lev
 }
 
 pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value, node_type: i64) -> i64 {
-    let unlocked = crate::ext::ext_get(state, DEVELOPMENTS);
+    let unlocked = super::super::development::run_nodes(state, THEME);
     use crate::rlv2::buffs::{EffectQuery, Phase, Stack, View};
     let growth = View::for_run(pkg, current).with_unlocked(unlocked.as_ref()).paid_growth(Phase::AfterBattle);
     let history: i64 = growth.percentages(

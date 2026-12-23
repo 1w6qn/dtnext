@@ -5,7 +5,6 @@ use common::increment;
 
 pub(crate) const THEME: &str = "rogue_2";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
-const DEVELOPMENT: &[&str] = &["rlv2", "run", "caerulaDevelopment"];
 pub(crate) const COLLECTION_SAMPLES: i64 = 25;
 
 const SAN_ZONES: &[&str] = &["rlv2", "run", "caerulaSanZones"];
@@ -239,12 +238,7 @@ pub(in crate::rlv2) fn check_entry(
 }
 
 pub(in crate::rlv2) fn snapshot(state: &mut PlayerState, unlocked: Option<&Value>) -> RuleResult {
-    crate::ext::ext_set(
-        state,
-        DEVELOPMENT,
-        unlocked.cloned().unwrap_or_else(|| json!({})),
-    )?;
-    Ok(())
+    development::freeze_nodes(state, THEME, unlocked)
 }
 
 pub(in crate::rlv2) fn run_development(state: &mut PlayerState) -> Option<Value> {
@@ -255,8 +249,8 @@ pub(in crate::rlv2) fn display(pkg: &Package, unlocked: Option<&Value>, id: &str
     development::theme_display_total(pkg, THEME, unlocked, id)
 }
 
-pub(crate) fn sample_efficiency(pkg: &Package, outer: &Value) -> i64 {
-    100 + display(pkg, outer.pointer("/buff/unlocked"), "display_grow_point")
+pub(crate) fn sample_efficiency(state: &mut PlayerState, pkg: &Package) -> i64 {
+    100 + display(pkg, development::run_nodes(state, THEME).as_ref(), "display_grow_point")
 }
 
 pub(in crate::rlv2) fn perfect_battle_shield(

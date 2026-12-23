@@ -19,6 +19,7 @@ pub(in crate::rlv2) enum RunTermination<'a> {
     Interrupted,
     Retreated,
     Abandoned,
+    ActivityExpired,
 }
 
 impl RunTermination<'_> {
@@ -27,6 +28,7 @@ impl RunTermination<'_> {
         match self {
             Self::Victory(_) => "victory", Self::Defeat => "defeat", Self::Interrupted => "interrupt",
             Self::Retreated => "retreat", Self::Abandoned => "abandon",
+            Self::ActivityExpired => "activity_expired",
         }
     }
 }

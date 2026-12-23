@@ -22,7 +22,7 @@ pub(in crate::rlv2) mod difficulty {
             pushes.push(push::message("rlv2SanRangeChg", json!({"sanAfter":after,"sanBefore":before})));
         }
         let Some(relic) = difficulty.opening_relic() else { return Ok(pushes) };
-        gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
+        gain_difficulty_relic(state, pkg, current, relic, now)?;
         pushes.push(push::random_relic(relic));
         Ok(pushes)
     }
@@ -58,7 +58,7 @@ pub(in crate::rlv2) mod difficulty {
         }
         let mut pushes=Vec::new();
         for relic in gifts {
-            gain_exploration_relic(state,pkg,current,THEME,&relic,now)?;
+            gain_difficulty_relic(state, pkg, current, &relic, now)?;
             let relic_effects = View::new(THEME).with_package(pkg).definition(Phase::EnterFloor, &relic);
             let count = relic_effects.numbers(EffectQuery::new("immediate_mutation", "count", Stack::Sum))
                 .map(|n| n as i64).sum::<i64>();
@@ -73,6 +73,14 @@ pub(in crate::rlv2) mod difficulty {
             pushes.push(push::random_relic(&relic));
         }
         Ok(pushes)
+    }
+
+    fn gain_difficulty_relic(state: &mut PlayerState, pkg: &crate::Context<'_>, current: &mut Value, relic: &str, now: i64) -> RuleResult {
+        gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
+        let mut player = current["player"].take();
+        crate::rlv2::economy::RewardSource::Effect.record_challenge(pkg, current, &mut player, "RELIC", 1);
+        current["player"] = player;
+        Ok(())
     }
 
     /// Only the mandatory grant is native. Local pool membership, roll weights and
@@ -396,58 +404,67 @@ pub(crate) mod modes {
     }
 
     pub(in crate::rlv2) fn opening_virtues(
-        state: &mut PlayerState,
-        pkg: &crate::Context<'_>,
-        detail: &Record<'_>,
-        current: &mut Value,
-        now: i64,
-        _pool: Option<&RunPoolConfig>,
+        state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>,
+        current: &mut Value, now: i64, pool: Option<&RunPoolConfig>,
     ) -> RuleResult<Vec<Value>> {
-        match investigation(current) {
-            Some(6) => current["buff"]["squadBuff"] = json!(["rogue_2_virtue_12"]),
-            Some(7) => {
-                current["buff"]["squadBuff"] = json!(["rogue_2_virtue_13"]);
-                crate::rlv2::dice::grant_immediate_virtues(detail, current, now, "investigation-start", 1);
-            }
-            Some(8) => {
-                crate::rlv2::dice::grant_immediate_virtues(detail, current, now, "investigation-start", 4)
-            }
+        let (fixed, random) = match investigation(current) {
+            Some(6) => (Some("rogue_2_virtue_12"), 0),
+            Some(7) => (Some("rogue_2_virtue_13"), 1),
+            Some(8) => (None, 4),
             _ => return Ok(Vec::new()),
+        };
+        let before = current["buff"]["squadBuff"].array_items().filter_map(Value::as_str)
+            .map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+        if let Some(virtue) = fixed.filter(|id| !before.contains(*id)) {
+            if !current["buff"]["squadBuff"].is_array() { current["buff"]["squadBuff"] = json!([]); }
+            if let Some(rows) = current["buff"]["squadBuff"].as_array_mut() { rows.push(json!(virtue)); }
         }
-        let generosity = "rogue_2_virtue_14";
-        if !current["buff"]["squadBuff"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|id| id.as_str() == Some(generosity)))
-        {
-            return Ok(Vec::new());
+        if random > 0 {
+            let draw = crate::rlv2::random::RunRandom::load(state)?
+                .derive(crate::rlv2::random::RngDomain::Opening, &["initial-virtues"]) as i64;
+            crate::rlv2::dice::grant_immediate_virtues(detail, current, draw, "investigation-start", random);
         }
-        let mut pushes = Vec::new();
+        let virtues: Vec<String> = current["buff"]["squadBuff"].array_items()
+            .filter_map(Value::as_str).filter(|id| !before.contains(*id)).map(str::to_owned).collect();
         let mut player = current["player"].take();
-        for reward in virtue_relics(state, pkg, detail, generosity, "initial")? {
-            // 官服 268/270：开局启示发出的 4 件计入进度，确认模式固定藏品时不再计数。
-            progress(pkg, current, &mut player, "ITEM_GET", "RELIC", 1);
-            pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, current, &reward)?);
-        }
+        let pushes = apply_virtue_effects(state,pkg,detail,current,&mut player,now,"initial",&virtues,pool)?;
         current["player"] = player;
         Ok(pushes)
     }
 
-    pub(in crate::rlv2) fn virtue_relics(
-        state: &mut PlayerState,
-        pkg: &Package,
-        detail: &Record<'_>,
-        virtue: &str,
-        event: &str,
+    pub(in crate::rlv2) fn apply_virtue_effects(
+        state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>,
+        current: &mut Value, player: &mut Value, now: i64, event: &str,
+        virtues: &[String], pool: Option<&RunPoolConfig>,
+    ) -> RuleResult<Vec<Value>> {
+        let mut pushes = Vec::new();
+        let grant = RunRewards::new(pkg, THEME, detail, now).from_source(crate::rlv2::economy::RewardSource::Effect);
+        for virtue in virtues {
+            for reward in virtue_relics(state, pkg, detail, virtue, event, pool)? {
+                let Some(relic) = reward.field_str("id") else { continue };
+                let count = |v:&Value| v["inventory"]["relic"].object_values().filter(|r| r["id"].as_str()==Some(relic)).count();
+                let before = count(current);
+                let effects = grant.item(state, player, current, &reward)?;
+                for _ in 0..count(current).saturating_sub(before) {
+                    pushes.push(crate::rlv2::push::random_relic(relic));
+                }
+                pushes.extend(effects);
+            }
+            // Rewards of this virtue are presented before the virtue itself.
+            pushes.push(crate::rlv2::push::message("rlv2GotSquadBuff", json!({"idList":[virtue]})));
+        }
+        Ok(pushes)
+    }
+
+    fn virtue_relics(
+        state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, virtue: &str,
+        event: &str, pool: Option<&RunPoolConfig>,
     ) -> RuleResult<Vec<Value>> {
         let Some(buffs) = detail.dict_record("SquadBuffData", virtue).and_then(|row| row.list("Buffs"))
-        else {
-            return Ok(Vec::new());
-        };
+        else { return Ok(Vec::new()); };
         let mut rewards = Vec::new();
         for (ordinal, buff) in buffs.records().enumerate() {
-            if buff.str("Key") != Some("immediate_reward") {
-                continue;
-            }
+            if buff.str("Key") != Some("immediate_reward") { continue; }
             let field = |key: &str| buff.records("Blackboard").find(|row| row.str("Key") == Some(key));
             let Some(id) = field("id").and_then(|row| row.nonempty_str("ValueStr")) else { continue };
             let Some(count) = field("count").and_then(|row| row.f32("Value")).filter(|n| {
@@ -456,10 +473,42 @@ pub(crate) mod modes {
             let count = count as i64;
             if crate::rlv2::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("RELIC") {
                 rewards.push(json!({"id":id,"count":count}));
+                continue;
+            }
+            let ordinal = ordinal.to_string();
+            let saved = ["rlv2","run","virtueRewards",event,virtue,ordinal.as_str()];
+            if let Some(rows) = crate::ext::ext_get(state, &saved).and_then(|v| v.as_array().cloned()) {
+                rewards.extend(rows);
+                continue;
+            }
+            // Only the pool key/count are authored. Never infer membership or
+            // weights from the single observed payout or all known relics.
+            let kind = match id {
+                "pool_meide_challenge" => Some(PoolKind::VirtueChallengeRelic),
+                "pool_meide" => Some(PoolKind::VirtueRelic),
+                _ => None,
+            };
+            let mut actual = Vec::new();
+            if let Some((pool,kind)) = kind.and_then(|k| pool.filter(|p| p.has_pool(k)).map(|p| (p,k))) {
+                let candidates = pool.members(kind).map(str::to_owned).collect::<Vec<_>>();
+                RuleError::internal_if(candidates.iter().any(|candidate|
+                    detail.dict_record("Relics", candidate).is_none()
+                        || crate::rlv2::content::roguelike_item_type(pkg, detail, candidate).as_deref() != Some("RELIC")),
+                    "本地启示藏品池含有未在当前主题定义的藏品")?;
+                let root = crate::rlv2::random::RunRandom::load(state)?;
+                for i in 0..count {
+                    let copy = i.to_string();
+                    let draw = root.derive(crate::rlv2::random::RngDomain::Reward,
+                        &["virtue",event,virtue,&ordinal,&copy,id]);
+                    if let Some(relic) = pick_pool_n(draw,&candidates,1,Some(pool),kind).into_iter().next() {
+                        actual.push(json!({"id":relic,"count":1}));
+                    }
+                }
+            }
+            if !actual.is_empty() {
+                crate::ext::ext_set(state, &saved, json!(actual))?;
+                rewards.extend(actual);
             } else {
-                // Authored pool names and counts do not authorize a roll against
-                // the general collection. Keep the unresolved rows, not a grant.
-                let ordinal = ordinal.to_string();
                 crate::ext::ext_set(state, &["rlv2","run","deferredVirtueRewards",event,virtue,&ordinal],
                     json!({"id":id,"count":count}))?;
             }
