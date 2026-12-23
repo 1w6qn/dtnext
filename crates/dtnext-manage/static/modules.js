@@ -6,7 +6,7 @@ let bridgeRevision = 0;
 const catalogDate = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "short"});
 const catalogSchemas = {
   activities: ["名称", "活动 ID", "类型", "阶段", "开始", "结束", "领奖截止"],
-  pools: ["名称", "寻访 ID", "规则", "阶段", "开始", "结束"],
+  pools: ["名称", "寻访 ID", "规则", "阶段", "开始", "结束", "图片资源", "原包抽取详情"],
   items: ["名称", "物品 ID", "类型"],
 };
 
@@ -42,11 +42,17 @@ async function loadCatalog() {
       const values = [item.name || "—", item.id, item.kind || "—"];
       if (module !== "items") values.push(catalogPhase(item, data.serverTime), catalogTime(item.startsAt), catalogTime(item.endsAt));
       if (module === "activities") values.push(catalogTime(item.rewardsUntil));
+      if (module === "pools") {
+        const pool = item.poolData;
+        const images = [...(pool?.carousels || []).map(row => row.spriteId), ...(pool?.bundles || [])];
+        values.push(images.join(" · ") || "无已关联图片",
+          !pool ? "—" : pool.nativeDetailStatus === "validated" ? "已验证" : "缺少完整规则");
+      }
       return tableRow(...values.map((value, i) => cell(value, i === 1 ? "mono" : "")));
     });
     renderRows("catalogRows", rows, data.contentHash ? "没有符合条件的记录" : "服务端未加载内容包");
     const range = rows.length ? (offset + 1) + "–" + (offset + rows.length) + " / " + data.total : "0 条";
-    setText("catalogMeta", range + (data.contentHash ? " · 内容包 " + data.contentHash : ""));
+    setText("catalogMeta", range + (data.imageIndex?.resourceVersion ? " · 资源 " + data.imageIndex.resourceVersion : "") + (data.contentHash ? " · 内容包 " + data.contentHash : ""));
     $("catalogPrev").disabled = offset === 0;
     $("catalogNext").disabled = offset + limit >= data.total;
   } catch (error) {

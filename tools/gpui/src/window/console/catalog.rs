@@ -432,7 +432,20 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
                     .min_w_0()
                     .text_color(p.text)
                     .text_size(px(13.))
-                    .child(value_text(&v["kind"])),
+                    .child(value_text(&v["kind"]))
+                    .when(module == "pools" && v["poolData"].is_object(), |d| {
+                        let data = &v["poolData"];
+                        let image = data["carousels"][0]["spriteId"]
+                            .as_str()
+                            .or_else(|| data["bundles"][0].as_str())
+                            .unwrap_or("无已关联图片");
+                        let status = if data["nativeDetailStatus"] == "validated" {
+                            "原包详情已验证"
+                        } else {
+                            "原包规则不完整"
+                        };
+                        d.child(label(format!("{image} · {status}"), 12., p.muted))
+                    }),
             )
             .when(timed, |d| d.child(phase(v, now, p)))
             .when(timed && !compact, |d| d.child(times()))

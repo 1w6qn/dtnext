@@ -895,11 +895,15 @@ fn catalog<B: Backend>(
     });
     let total = matching.clone().count();
     let entries: Vec<_> = matching.skip(offset).take(limit).collect();
-    Ok(json_ok(rid, json!({
+    let mut page = json!({
         "contentHash": state.ctx.catalog.content_hash,
         "serverTime": state.ctx.clock.server_time_seconds(),
         "total": total, "offset": offset, "limit": limit, "entries": entries,
-    })))
+    });
+    if module == "pools" {
+        page["imageIndex"] = json!(state.ctx.catalog.pool_image_index);
+    }
+    Ok(json_ok(rid, page))
 }
 
 async fn config<B: Backend>(

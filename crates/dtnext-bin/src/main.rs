@@ -116,6 +116,11 @@ struct Args {
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
     #[arg(long)]
     package: Option<String>,
+    /// 从所选本机发行生成寻访目录和完整原包抽取详情 JSON；裸内容包仅能关联表内轮播图。
+    #[arg(long, requires = "package", conflicts_with_all = ["config", "listen", "seed_save",
+        "launcher_stdin", "history_activity", "history_list", "check_custom_content", "prepare_resources",
+        "resource_release", "check_asset_distribution", "inspect_stage_drops", "custom_content"])]
+    export_gacha_catalog: bool,
     /// 离线核对 data/drop.json 与指定已校验资源发行、关卡及业务时间。
     #[arg(long, requires_all = ["package", "drop_stage"], conflicts_with_all = [
         "config", "listen", "seed_save", "launcher_stdin", "history_activity", "history_list",
@@ -348,6 +353,11 @@ async fn run_server() -> anyhow::Result<()> {
         return Ok(());
     }
     let custom_content_path = args.custom_content.as_ref().or(cfg.custom_content_path.as_ref()).cloned();
+    if args.export_gacha_catalog {
+        let dir = args.package.as_deref().context("未指定内容包或发行目录")?;
+        let (package, release) = resources::open_history_source(dir)?;
+        return management::catalog::export_pools(&package, release.as_ref());
+    }
     if args.inspect_stage_drops {
         let dir = args.package.as_deref().context("未指定内容包或资源发行")?;
         let package = resources::with_custom_content(resources::open_history_source(dir)?.0, custom_content_path.as_deref())?;
@@ -826,7 +836,7 @@ async fn run_server() -> anyhow::Result<()> {
                 }
                 ctx.runtime_ap_regeneration = dtnext_rules::ap_regeneration_summary(manage_package.as_deref());
                 if let Some(package) = manage_package.as_deref() {
-                    ctx.catalog = management::catalog::from_package(package);
+                    ctx.catalog = management::catalog::from_package(package, resource_release.as_ref())?;
                     ctx.runtime_resources = Some(management::catalog::runtime_resources(package, cfg.custom_gameplay_inputs));
                 }
                 let (tx, rx) = tokio::sync::oneshot::channel();

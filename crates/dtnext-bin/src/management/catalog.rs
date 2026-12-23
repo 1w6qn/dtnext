@@ -1,3 +1,5 @@
+mod pools;
+
 use dtnext_data::{Package, Record};
 use dtnext_manage::{Catalog, CatalogEntry};
 use serde_json::{json, Value};
@@ -22,7 +24,32 @@ pub(crate) fn runtime_resources(package: &Package, custom_gameplay_inputs: bool)
     })
 }
 
-pub(crate) fn from_package(package: &Package) -> Catalog {
+pub(crate) fn export_pools(
+    package: &Package,
+    release: Option<&dtnext_data::resources::Release>,
+) -> anyhow::Result<()> {
+    let rules = dtnext_rules::GachaTables::native(package);
+    let (entries, images) = pools::build(package, release, &rules)?;
+    let details: serde_json::Map<_, _> = entries
+        .iter()
+        .filter_map(|row| {
+            rules
+                .detail(&row.id)
+                .map(|detail| (row.id.clone(), detail.clone()))
+        })
+        .collect();
+    println!(
+        "{}",
+        json!({"formatVersion":1,"contentHash":package.content_hash,"imageIndex":images,
+        "entries":entries, "details":details})
+    );
+    Ok(())
+}
+
+pub(crate) fn from_package(
+    package: &Package,
+    release: Option<&dtnext_data::resources::Release>,
+) -> anyhow::Result<Catalog> {
     let enum_name = |code: i64, schema: &str| {
         package.enum_name(schema, code).map_or_else(|| code.to_string(), str::to_owned)
     };
@@ -36,22 +63,9 @@ pub(crate) fn from_package(package: &Package) -> Catalog {
         activity.rewards_until = positive_time(&row, "RewardEndTime");
         activity
     });
-    let mut pools = collect(package, "gacha_table", "GachaPoolClient", |id, row| {
-        let kind = match row.i64("GachaRuleType") {
-            None | Some(0) => "NORMAL".to_owned(),
-            Some(code) => enum_name(code, dtnext_data::enums::GACHA_RULE_TYPE),
-        };
-        let mut pool = entry(id, row.str("GachaPoolName"), kind);
-        pool.starts_at = positive_time(&row, "OpenTime");
-        pool.ends_at = positive_time(&row, "EndTime");
-        pool
-    });
-    pools.extend(collect(package, "gacha_table", "NewbeeGachaPoolClient", |id, row| {
-        entry(id, row.str("GachaPoolName"), "NEWBEE".to_owned())
-    }));
-    for rows in [&mut activities, &mut pools] {
-        rows.sort_unstable_by(|a, b| b.starts_at.cmp(&a.starts_at).then_with(|| a.id.cmp(&b.id)));
-    }
+    let native_rules = dtnext_rules::GachaTables::native(package);
+    let (pools, image_index) = pools::build(package, release, &native_rules)?;
+    activities.sort_unstable_by(|a, b| b.starts_at.cmp(&a.starts_at).then_with(|| a.id.cmp(&b.id)));
     let mut items = collect(package, "item_table", "Items", |id, row| {
         let kind = row.i64("ItemType")
             .map(|code| enum_name(code, dtnext_data::enums::ITEM_TYPE))
@@ -59,12 +73,13 @@ pub(crate) fn from_package(package: &Package) -> Catalog {
         entry(id, row.str("Name"), kind)
     });
     items.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    Catalog {
+    Ok(Catalog {
+        pool_image_index: Some(image_index),
         content_hash: Some(package.content_hash.clone()),
         activities,
         pools,
         items,
-    }
+    })
 }
 
 fn collect(
@@ -92,6 +107,7 @@ fn entry(id: String, name: Option<&str>, kind: String) -> CatalogEntry {
         starts_at: None,
         ends_at: None,
         rewards_until: None,
+        pool_data: None,
     }
 }
 

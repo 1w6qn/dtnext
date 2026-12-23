@@ -230,13 +230,19 @@ impl ShardResources {
             Some(package) => {
                 let detail = content.get(GACHA_DETAIL).map(Vec::as_slice)
                     .map(dtnext_json::from_slice).transpose().context("解析寻访详情表")?;
-                let tables = dtnext_rules::GachaTables::load_with_detail(package, detail.as_ref());
+                let tables = match detail.as_ref() {
+                    Some(detail) => Arc::new(dtnext_rules::GachaTables::load_with_detail(
+                        package,
+                        Some(detail),
+                    )),
+                    None => dtnext_rules::GachaTables::native(package),
+                };
                 tracing::info!(
                     pools = tables.pool_count(),
                     details = tables.detail_count(),
                     "gacha static tables loaded"
                 );
-                Some(Arc::new(tables))
+                Some(tables)
             }
             _ => None,
         };

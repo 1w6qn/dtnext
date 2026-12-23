@@ -9,6 +9,7 @@ use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 mod details;
+mod native_text;
 mod pity;
 mod draw;
 
@@ -145,6 +146,10 @@ fn selection_ranks(
 }
 
 impl GachaTables {
+    pub fn native(package: &Package) -> std::sync::Arc<Self> {
+        package.cached_projection(|| Self::load_with_detail(package, None))
+    }
+
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
         let records = |container: &'static str| {
             package.keys(GACHA_TABLE, container).into_iter().flatten().filter_map(move |key| {
@@ -241,7 +246,15 @@ impl GachaTables {
             let detail = match authored {
                 Some(row) => row.clone(),
                 None if pool.rule_type == "NEWBEE" => {
-                    let Some(row) = generated_detail::from_newbee_text(package, id) else { continue };
+                    let Some(row) = native_text::from_newbee_text(package, id) else {
+                        continue;
+                    };
+                    row
+                }
+                None if pool.rule_type == "NORMAL" => {
+                    let Some(row) = native_text::from_standard_text(package, id) else {
+                        continue;
+                    };
                     row
                 }
                 None => continue,
