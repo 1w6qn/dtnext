@@ -2,17 +2,15 @@
 
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::medal::MedalRefresh;
-use dtnext_state::{ObjectStamp, PartitionStamp};
+use dtnext_state::{ClientStamp, ObjectStamp, PartitionStamp};
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 use crate::rlv2::CheckedRogue6;
 use crate::rlv2::CheckedRogue4;
-use crate::ext::{ext_get, ext_set};
+
 use crate::medal_progress::{refresh_sync_medals, SyncMedals};
 use crate::mission;
 use crate::{recal_rune, tower, RecalRuneTables};
-
-const GATE_PATH: &[&str] = &["sync", "refreshGate"];
 
 const GATE_TTL_SECS: i64 = 60;
 
@@ -32,6 +30,7 @@ pub struct SyncCache {
     missions: Option<Arc<RosterMissions>>,
     checked: Option<Arc<mission::CheckedMissions>>,
     permanent_deepsea: Option<Arc<crate::act17side::CheckedPermanentLayout>>,
+    gate: Option<Arc<RefreshGate>>,
 }
 
 /// 只复用相同内容和分区已经完成的检查。时间回拨时重新走完整刷新。
@@ -152,7 +151,11 @@ pub fn refresh_sync(
     crate::open_server::refresh_daily(state, pkg, now)?;
     crate::open_server::v3::refresh_daily(state, pkg, now)?;
     crate::campaign::refresh(state, pkg, now)?;
-    if gate_allows_skip(state, now) {
+    if cache
+        .gate
+        .as_ref()
+        .is_some_and(|gate| gate.matches(state, pkg, now))
+    {
         return Ok(SyncRefresh {
             medals: MedalRefresh::default(),
             skipped: true,
@@ -164,35 +167,54 @@ pub fn refresh_sync(
     crate::rlv2::sync_rogue_3(state, pkg, now)?;
     cache.refresh_missions(state, pkg, now)?;
     let medals = refresh_sync_medals(state, pkg, now, &mut cache.medals)?;
-    // 必须取刷新后的版本号。写入门控自身还会使版本加一。
-    let version = state.version() as i64;
-    ext_set(
-        state,
-        GATE_PATH,
-        json!({ "v": version, "ts": now, "day": crate::reset::game_day_key(now) }),
-    )?;
+    // The refresh gate is a resident-only proof, not player progress. Publishing
+    // it through the staged SyncCache avoids manufacturing a hidden WAL mutation
+    // when the full refresh did not change any business state.
+    cache.gate = Some(Arc::new(RefreshGate::capture(state, pkg, now)));
     Ok(SyncRefresh {
         medals,
         skipped: false,
     })
 }
 
-fn gate_allows_skip(state: &mut PlayerState, now: i64) -> bool {
-    let gate = some_or!(ext_get(state, GATE_PATH), return false);
-    let stored_version = gate
-        .get("v")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(-1);
-    let ts = gate
-        .get("ts")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
-    let day = gate
-        .get("day")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(i64::MIN);
-    state.version() as i64 == stored_version.saturating_add(1)
-        && day == crate::reset::game_day_key(now)
-        && now >= ts
-        && now - ts <= GATE_TTL_SECS
+/// 同一份已检查业务态、内容包与有效时间窗口才能复用。老档的 refreshGate
+/// 原样保留，但不再信任跨进程无意义的旧版本号。
+struct RefreshGate {
+    package: Weak<Package>,
+    client: ClientStamp,
+    extension: Option<PartitionStamp>,
+    version: u64,
+    checked_at: i64,
+    game_day: i64,
+}
+
+impl RefreshGate {
+    fn capture(state: &mut PlayerState, package: &Arc<Package>, now: i64) -> Self {
+        Self {
+            package: Arc::downgrade(package),
+            client: state.client_stamp(),
+            extension: state.partition_stamp(dtnext_state::EXT_PARTITION),
+            version: state.version(),
+            checked_at: now,
+            game_day: crate::reset::game_day_key(now),
+        }
+    }
+
+    fn matches(&self, state: &PlayerState, package: &Arc<Package>, now: i64) -> bool {
+        self.version == state.version()
+            && self.package.as_ptr() == Arc::as_ptr(package)
+            && self.client.matches(state)
+            && self.game_day == crate::reset::game_day_key(now)
+            && now
+                .checked_sub(self.checked_at)
+                .is_some_and(|elapsed| (0..=GATE_TTL_SECS).contains(&elapsed))
+            && match (
+                &self.extension,
+                state.partition_stamp(dtnext_state::EXT_PARTITION),
+            ) {
+                (Some(old), Some(current)) => old.matches(&current),
+                (None, None) => true,
+                _ => false,
+            }
+    }
 }

@@ -183,7 +183,7 @@ impl Partition {
     }
 }
 
-/// 只在生成客户端全量响应时创建，同一公开状态的候选态共享标记。
+/// 客户端全量响应及派生刷新证明共用的公开状态标记；同一公开状态的候选态共享。
 #[derive(Clone)]
 pub struct ClientStamp(Arc<()>);
 
