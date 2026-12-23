@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 695,
-    "both": 554,
+    "paths": 693,
+    "both": 552,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 136,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 418
+    "manual_overrides": 415
   },
   "ground_truth": [
     {
@@ -10795,8 +10795,8 @@
       "path": "/charRotation/setPresetRandom",
       "request": {
         "class": "CharRotationSetPresetRandomizedRequest",
-        "confidence": "manual-override",
-        "base": "Object",
+        "confidence": "exact",
+        "base": null,
         "fields": [
           {
             "name": "enabled",
@@ -10810,7 +10810,7 @@
       },
       "response": {
         "class": "CharRotationSetPresetRandomizedResponse",
-        "confidence": "manual-override",
+        "confidence": "exact",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -10819,8 +10819,7 @@
           }
         ]
       },
-      "envelope": "delta",
-      "evidence": "PC 2.8.01 的随机主页预设请求与响应；既有协议的 enabled 和 instId 字段在 2.7.71 基准中不存在。"
+      "envelope": "delta"
     },
     {
       "path": "/charRotation/updatePreset",
@@ -15115,45 +15114,6 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 客户端 Torappu/RoguelikePinTopicRequest.cs 的 id:string，RoguelikePinTopicResponse.cs 继承 PlayerDeltaResponse；路径 setPinned 与类名 PinTopic 不一致，启发式未命中。"
-    },
-    {
-      "path": "/rlv2/setSeed",
-      "request": {
-        "class": "RoguelikeTopicSetSeedRequest",
-        "confidence": "manual-override",
-        "base": null,
-        "fields": [
-          {
-            "name": "theme",
-            "ty": "string"
-          },
-          {
-            "name": "activityId",
-            "ty": "string"
-          },
-          {
-            "name": "seed",
-            "ty": "string"
-          }
-        ]
-      },
-      "response": {
-        "class": "RoguelikeTopicSetSeedResponse",
-        "confidence": "manual-override",
-        "base": "PlayerDeltaResponse",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "ty": "PlayerDataDelta"
-          },
-          {
-            "name": "result",
-            "ty": "ResultCode"
-          }
-        ]
-      },
-      "envelope": "delta",
-      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic：RoguelikeTopicService.SET_SEED；同名请求、响应类及结果枚举。"
     },
     {
       "path": "/rlv2/setTroopCarry",
@@ -20163,7 +20123,7 @@
       "path": "/social/setCardShowMedal",
       "request": {
         "class": "SetCardShowMedalRequest",
-        "confidence": "manual-override",
+        "confidence": "domain-stripped",
         "base": null,
         "fields": [
           {
@@ -20183,8 +20143,7 @@
           }
         ]
       },
-      "envelope": "delta",
-      "evidence": "PC 2.8.01 支持多套名片蚀刻章，现用请求传 medalBoardList，不再传旧版的 type/customIndex/templateGroup。"
+      "envelope": "delta"
     },
     {
       "path": "/social/setFriendAlias",

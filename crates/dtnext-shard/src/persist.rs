@@ -413,7 +413,5 @@ pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 pub const OP_SANDBOX_V2: u16 = 374;
 pub const OP_SANDBOX_V3: u16 = 375;
 pub const OP_ACT12D6: u16 = 376;
-pub const OP_RLV2_SET_SEED: u16 = 377;
-pub const OP_RLV2_EXPIRE_ACTIVITY: u16 = 378;
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 pub const OP_RLV2_USE_TOTEM: u16 = 361;

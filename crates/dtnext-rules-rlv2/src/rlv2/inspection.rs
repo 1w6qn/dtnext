@@ -1,359 +1,335 @@
-use super::outer;
-use dtnext_rules_core::{ext::*, prelude::*, tables::RLV2_TABLE};
+use dtnext_rules_core::prelude::*;
+use crate::rlv2::common::RunState;
+use super::event_kind as kind;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
 
+const JOURNEY_LIMIT: usize = 180;
 pub const JOURNEY: &[&str] = &["rlv2", "journey"];
-pub fn bank_limit(p: &Package, t: &str) -> RuleResult<i64> {
-    outer::detail(p, t)?
-        .table("GameConst")
-        .and_then(|r| r.i64("BankMaxGold"))
-        .or_internal("缺少投资上限")
+
+pub fn bank_limit(pkg: &Package, theme: &str) -> RuleResult<i64> {
+    super::trader::bank_capacity(&super::common::theme_detail(pkg, theme)?)
 }
 
-#[derive(Clone, Copy, serde::Serialize)]
+/// A bounded, typed list of *observed* actions, never unchosen options, RNG,
+/// battle reports, source-account details or the private map.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
-    Start,
-    Band,
-    RecruitSet,
-    Leave,
-    Event,
-    Move,
-    EnterBattle,
-    Victory,
-    Defeat,
-    Recruit,
-    Assist,
-    Shop,
-    Branch,
-    Dice,
-    Reward,
-    Zone,
-    Finish,
+    Start, Move, EnterBattle, Victory, Defeat, Reward, Event, Branch, Dice,
+    Shop, Zone, RecruitSet, Recruit, Temporary, Assist, Band, Relic, LostRelic,
+    Leave, Finish,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    number: u64,
+    at: i64,
+    kind: Action,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    point: Option<(i64, i64, i64)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Journey {
+    theme: String,
+    start: i64,
+    package: String,
+    #[serde(default)]
+    partial: bool,
+    #[serde(default)]
+    ended: bool,
+    entries: VecDeque<Entry>,
+}
+
+fn token(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 120 &&
+        id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+impl Journey {
+    fn belongs_to(&self, game: &Value) -> bool {
+        game["theme"].as_str() == Some(self.theme.as_str())
+            && game["start"].as_i64() == Some(self.start)
+    }
+}
+
+pub fn project_with_journey(current: &Value, stored: Option<Value>, package: Option<&str>) -> Value {
+    let mut view = project(current);
+    let Some(data) = stored else { return view; };
+    let Ok(mut log) = serde_json::from_value::<Journey>(data) else {
+        view["journeyStatus"] = json!("invalid");
+        return view;
+    };
+    let active = view["active"] == true;
+    if !token(&log.theme) || log.entries.len() > JOURNEY_LIMIT
+        || log.package.len() != 64 || !log.package.bytes().all(|b| b.is_ascii_hexdigit())
+        || (active && (!log.belongs_to(&current["game"]) || log.ended))
+        || (!active && !log.ended)
+    {
+        view["journeyStatus"] = json!("mismatch");
+        return view;
+    }
+    view["journeyStatus"] = json!(match package {
+        Some(hash) if hash != log.package => "versionMismatch",
+        Some(_) if !log.partial => "matched",
+        Some(_) => "partial",
+        None => "offline",
+    });
+    // Deserializing the fixed shape and serializing it again is intentional.
+    // Never splice an untrusted dnExt object into the public projection.
+    log.entries.retain(|entry| entry.item.as_deref().map_or(true, token));
+    view["journey"] = json!({
+        "theme":log.theme, "partial":log.partial, "ended":log.ended,
+        "package":&log.package[..12], "entries":log.entries,
+    });
+    if !serde_json::to_vec(&view).is_ok_and(|bytes| bytes.len() <= MAX_BYTES) {
+        view["journey"] = Value::Null;
+        view["journeyStatus"] = json!("tooLarge");
+    }
+    view
+}
+
+const MAX_BYTES: usize = 240 * 1024;
+
+type Point = (i64, i64, i64);
+fn point(row: &Value) -> Option<Point> {
+    let (x, y) = position(&row["position"])?;
+    Some((row["zone"].as_i64().filter(|z| *z > 0)?, x, y))
+}
+
+#[derive(Default)]
 pub struct Observation {
     game: Value,
-    cursor: Value,
-    property: Value,
-    pending: Value,
-    stage: Option<String>,
-    brief: Value,
+    at: Option<Point>,
+    trace: Vec<Point>,
+    relics: BTreeMap<String, String>,
+    operators: BTreeMap<String, (String, Action)>,
 }
+
 impl Observation {
-    pub fn capture(s: &mut PlayerState) -> Self {
-        let game = s.get(&["rlv2", "current", "game"]).unwrap_or_default();
-        let cursor = s
-            .get(&["rlv2", "current", "player", "cursor"])
-            .unwrap_or_default();
-        let property = s
-            .get(&["rlv2", "current", "player", "property"])
-            .unwrap_or_default();
-        let pending = s
-            .get(&["rlv2", "current", "player", "pending"])
-            .and_then(|v| {
-                v.get(0)
-                    .map(|e| json!({"index":e["index"],"type":e["type"]}))
-            })
-            .unwrap_or_default();
-        let stage = ext_get_str(s, &["rlv2", "battle", "stage"]);
-        let brief = s
-            .get(&["rlv2", "current", "record", "brief"])
-            .unwrap_or_default();
+    pub fn capture(state: &mut PlayerState) -> Self {
+        let game = state.run_part("game").unwrap_or_default();
+        if !game["theme"].is_string() { return Self::default(); }
+        let cursor = state.get(&["rlv2", "current", "player", "cursor"]).unwrap_or_default();
+        let trace = state.get(&["rlv2", "current", "player", "trace"]).unwrap_or_default();
+
         Self {
-            game,
-            cursor,
-            property,
-            pending,
-            stage,
-            brief,
+            game, at: point(&cursor),
+            trace: trace.array_items().filter_map(point).collect(),
+            relics: state.object_rows(&["rlv2", "current", "inventory", "relic"])
+                .into_iter().flatten().filter_map(|(key, row)| {
+                    let id = row.get_str("id").filter(|s| token(s))?;
+                    Some((key.to_string(), id.into_owned()))
+                }).collect(),
+            operators: state.object_rows(&["rlv2", "current", "troop", "chars"])
+                .into_iter().flatten().filter_map(|(key, row)| {
+                    let id = row.get_str("charId").filter(|s| token(s))?;
+                    let kind = match row.get_str("type").as_deref() {
+                        Some("FREE" | "THIRD" | "THIRD_LOW") => Action::Temporary,
+                        Some("ASSIST") => Action::Assist,
+                        _ => Action::Recruit,
+                    };
+                    Some((key.to_string(), (id.into_owned(), kind)))
+                }).collect(),
         }
     }
-    pub fn record(
-        self,
-        s: &mut PlayerState,
-        hash: &str,
-        now: i64,
-        action: Action,
-        selected: Option<&str>,
-    ) -> RuleResult {
-        let after = Self::capture(s);
-        let game = if after.game.is_object() {
-            &after.game
+
+    pub fn record(self, state: &mut PlayerState, package: &str, now: i64, action: Action,
+                  selected: Option<&str>) -> RuleResult {
+        let after = Self::capture(state);
+        let ended = !after.game["theme"].is_string();
+        let game = if ended { &self.game } else { &after.game };
+        let (Some(theme), Some(start)) = (game["theme"].as_str().filter(|v| token(v)),
+                                           game["start"].as_i64()) else { return Ok(()); };
+        let mut log = if action == Action::Start {
+            Journey::new(theme, start, package, false)
+        } else if let Some(stored) = crate::ext::ext_get(state, JOURNEY) {
+            // A read-only journal must never block a player from abandoning or
+            // settling a run after changing packages. Do not mix identities.
+            let Ok(log) = serde_json::from_value::<Journey>(stored) else { return Ok(()); };
+            if log.ended || log.package != package || !log.belongs_to(game) {
+                return Ok(());
+            }
+            log
         } else {
-            &self.game
+            // Backfill only the public trace for an older run. No invented
+            // acquisition times, events or seed provenance.
+            let mut log = Journey::new(theme, start, package, true);
+            for &p in self.trace.iter().rev().take(JOURNEY_LIMIT).rev() {
+                log.push(0, Action::Move, None, Some(p));
+            }
+            log
         };
-        let Some(t) = game.field_str("theme") else {
-            return Ok(());
-        };
-        let mut journey = ext_get(s, JOURNEY).unwrap_or_default();
-        if matches!(action, Action::Start)
-            || journey["theme"] != t
-            || journey["start"] != game["start"]
+        log.ended = ended;
+        let at = if ended { self.at } else { after.at };
+        let selected = selected.filter(|id| token(id));
+        let mut moved = false;
+        if !ended && after.trace.starts_with(&self.trace) {
+            for &p in after.trace.iter().skip(self.trace.len()) {
+                log.push(now, Action::Move, None, Some(p));
+                moved = true;
+            }
+        }
+        if !matches!(action, Action::Recruit | Action::Assist | Action::Band)
+            && !(moved && action == Action::Move)
         {
-            journey = json!({"theme":t,"mode":game["mode"],"modeGrade":game["modeGrade"],"start":game["start"],"contentHash":hash,"events":[]});
+            log.push(now, action, selected, at);
         }
-        let mut row = json!({"at":now,"action":action});
-        if let Some(choice) = selected {
-            row["selected"] = json!(choice);
-        }
-        if matches!(action, Action::Band) {
-            row["selected"] = json!(ext_get_str(s, &["rlv2", "run", "band"]));
-        }
-        if let Some(stage) = after.stage.or(self.stage) {
-            row["stage"] = json!(stage)
-        }
-        if self.pending != after.pending {
-            row["before"] = self.pending;
-            row["after"] = after.pending;
-        }
-        if after.cursor != self.cursor && !after.cursor.is_null() {
-            row["cursor"] = after.cursor;
-        }
-        if after.property.is_object() {
-            for (key, value) in after.property.object_entries() {
-                if self.property[key] != *value {
-                    row["property"][key] = value.clone();
+        if !ended {
+            for (slot, id) in &self.relics {
+                if after.relics.get(slot) != Some(id) {
+                    log.push(now, Action::LostRelic, Some(id), at);
+                }
+            }
+            for (slot, id) in &after.relics {
+                if self.relics.get(slot) != Some(id) {
+                    let kind = if action == Action::Band && id.contains("_band_") {
+                        Action::Band
+                    } else { Action::Relic };
+                    log.push(now, kind, Some(id), at);
+                }
+            }
+            for (slot, (id, kind)) in &after.operators {
+                if self.operators.get(slot).map(|(old, _)| old) != Some(id) {
+                    log.push(now, *kind, Some(id), at);
                 }
             }
         }
-        if after.brief.is_object() {
-            journey["brief"] = after.brief;
-        } else if self.brief.is_object() {
-            journey["brief"] = self.brief;
-        }
-        if !after.game.is_object() {
-            journey["end"] = json!(now);
-        }
-        if journey["contentHash"] != hash {
-            row["contentHash"] = json!(hash);
-        }
-        if !journey["events"].is_array() {
-            journey["events"] = json!([]);
-        }
-        let events = journey["events"]
-            .as_array_mut()
-            .or_internal("探索日志格式无效")?;
-        events.push(row);
-        let excess = events.len().saturating_sub(256);
-        events.drain(..excess);
-        ext_set(s, JOURNEY, journey)?;
+        crate::ext::ext_write(state, JOURNEY, &log)?;
         Ok(())
     }
 }
 
-pub fn project(current: &Value) -> Value {
-    project_with_journey(current, None, None)
-}
-pub fn project_with_journey(current: &Value, journey: Option<Value>, hash: Option<&str>) -> Value {
-    let game = &current["game"];
-    let player = &current["player"];
-    let active = game.field_str("theme").is_some_and(|v| !v.is_empty());
-    let pending: Vec<_> = player["pending"]
-        .array_items()
-        .map(|v| json!({"index":v["index"],"type":v["type"]}))
-        .collect();
-    let team:Vec<_>=current["troop"]["chars"].object_entries().map(|(id,v)|json!({"instId":id,"charId":v["charId"],"type":v["type"],"level":v["level"],"evolvePhase":v["evolvePhase"],"upgradePhase":v["upgradePhase"]})).collect();
-    let relics: Vec<_> = current["inventory"]["relic"]
-        .object_values()
-        .filter_map(|r| r.field_str("id"))
-        .collect();
-    let zone = &current["map"]["zones"][player["cursor"]["zone"].to_string()];
-    let valid =
-        journey.filter(|j| !active || j["theme"] == game["theme"] && j["start"] == game["start"]);
-    let matches = valid
-        .as_ref()
-        .and_then(|j| j.field_str("contentHash"))
-        .zip(hash)
-        .map(|(a, b)| a == b);
-    json!({"active":active,"theme":game["theme"],"mode":game["mode"],"modeGrade":game["modeGrade"],"predefined":game["predefined"],
-        "start":game["start"],"state":player["state"],"property":player["property"],"cursor":player["cursor"],"zone":zone["id"],
-        "trace":player["trace"],"pending":pending,"troop":team,"relics":relics,"brief":current["record"]["brief"],
-        "journey":valid,"contentMatches":matches})
-}
-pub fn newly_unlocked_challenge(t: &str, before: &Value, after: &Value) -> Option<Value> {
-    let mut ids: Vec<_> = after["challenge"]["grade"]
-        .object_entries()
-        .filter(|(id, state)| **state == 1 && before["challenge"]["grade"][*id].i64_or_zero() == 0)
-        .map(|(id, _)| id)
-        .collect();
-    ids.sort_unstable();
-    (!ids.is_empty()).then(
-        || json!({"path":"rlv2UnlockChallenge","payload":{"topicId":t,"unlockChallengesList":ids}}),
-    )
+impl Journey {
+    fn new(theme: &str, start: i64, package: &str, partial: bool) -> Self {
+        Self { theme: theme.to_owned(), start, package: package.to_owned(),
+               partial, ended: false, entries: VecDeque::new() }
+    }
+
+    fn push(&mut self, at: i64, kind: Action, item: Option<&str>, point: Option<Point>) {
+        let number = self.entries.back().map_or(1, |last| last.number.saturating_add(1));
+        self.entries.push_back(Entry { number, at, kind, item: item.map(str::to_owned), point });
+        while self.entries.len() > JOURNEY_LIMIT {
+            self.entries.pop_front();
+            self.partial = true;
+        }
+    }
 }
 
-pub struct PushSnapshot {
-    theme: String,
-    module: Value,
-    buffs: Value,
-    chars: Value,
+fn label(raw: &Value) -> Option<&str> {
+    raw.as_str().filter(|s| !s.is_empty() && s.len() <= 160)
 }
-impl PushSnapshot {
-    pub fn capture(s: &mut PlayerState) -> Option<Self> {
-        let theme = s.get_str(&["rlv2", "current", "game", "theme"])?;
-        let mut module = json!({});
-        for field in match theme.as_str() {
-            "rogue_2" => &["san"][..],
-            "rogue_3" => &["chaos"],
-            "rogue_4" => &["disaster", "fragment"],
-            "rogue_5" => &["wrath"],
-            _ => &[],
-        } {
-            module[*field] = s
-                .get(&["rlv2", "current", "module", field])
-                .unwrap_or_default();
-        }
-        let buffs = s
-            .get(&["rlv2", "current", "buff", "squadBuff"])
-            .unwrap_or_default();
-        let mut chars = json!({});
-        for (id, u) in s
-            .object_rows(&["rlv2", "current", "troop", "chars"])
-            .into_iter()
-            .flatten()
-        {
-            if let Some(v) = u.get_value("charBuff") {
-                chars[id.to_string()] = v;
-            }
-        }
-        Some(Self {
-            theme,
-            module,
-            buffs,
-            chars,
-        })
-    }
-    pub fn after(
-        self,
-        s: &mut PlayerState,
-        p: &Package,
-        existing: impl FnOnce() -> serde_json::Result<Vec<Value>>,
-    ) -> RuleResult<Vec<Value>> {
-        let Some(next) = Self::capture(s).filter(|n| n.theme == self.theme) else {
-            return Ok(vec![]);
-        };
-        let mut add = Vec::new();
-        let mut push =
-            |path: &str, payload: Value| add.push(json!({"path":path,"payload":payload}));
-        let gained: Vec<_> = next
-            .buffs
-            .array_items()
-            .filter(|v| !self.buffs.array_items().any(|b| b == *v))
+
+fn position(raw: &Value) -> Option<(i64, i64)> {
+    let x = raw["x"].as_i64()?;
+    let y = raw["y"].as_i64()?;
+    ((-512..=512).contains(&x) && (-512..=512).contains(&y)).then_some((x, y))
+}
+
+/// Returns only the public map, never the private truth map, pending event payloads or seeds.
+pub fn project(current: &Value) -> Value {
+    let game = &current["game"];
+    let Some(theme) = label(&game["theme"]) else {
+        return json!({"active": false});
+    };
+    let player = &current["player"];
+    let cursor = &player["cursor"];
+    let current_zone = cursor["zone"].as_i64().filter(|id| *id > 0);
+    let current_pos = position(&cursor["position"]);
+    let visited: std::collections::BTreeSet<_> = player["trace"].array_items()
+        .filter_map(|row| Some((row["zone"].as_i64()?, position(&row["position"])?)))
+        .collect();
+    let mut zones = Vec::new();
+    let mut node_count = 0;
+    let mut limited = false;
+    if let Some(map) = current["map"]["zones"].as_object() {
+        let mut stored: Vec<_> = map
+            .iter()
+            .filter_map(|(key, zone)| Some((key.parse::<i64>().ok()?, zone)))
             .collect();
-        if !gained.is_empty() {
-            push("rlv2GotSquadBuff", json!({"idList":gained}));
-        }
-        let mut lost = vec![];
-        for (id, v) in next.chars.object_entries() {
-            for b in v
-                .array_items()
-                .filter(|b| !self.chars[id].array_items().any(|a| a == *b))
-            {
-                push("rlv2GotCharBuff", json!({"charList":[id],"buffId":b}));
-            }
-            if self.chars[id]
-                .array_items()
-                .any(|b| !v.array_items().any(|a| a == b))
-            {
-                lost.push(id);
-            }
-        }
-        if !lost.is_empty() {
-            push("rlv2LoseCharBuff", json!({"charList":lost}));
-        }
-        let old = &self.module;
-        let new = &next.module;
-        match self.theme.as_str() {
-            "rogue_2" => {
-                let before = old["san"]["sanity"].i64_or_zero();
-                let after = new["san"]["sanity"].i64_or_zero();
-                if before > after
-                    && p.record(RLV2_TABLE, "Modules", &self.theme)
-                        .and_then(|m| m.table("SanCheck"))
-                        .is_some_and(|r| {
-                            r.records("SanRanges")
-                                .any(|v| (after..before).contains(&v.i64_or_zero("SanMax")))
+        // Preserve the current floor if a malformed/oversized save needs clipping.
+        stored.sort_by_key(|(key, _)| (Some(*key) != current_zone, *key));
+        limited |= stored.len() > 24;
+        for (key, zone) in stored.into_iter().take(24) {
+            let mut nodes = Vec::new();
+            if let Some(raw_nodes) = zone["nodes"].as_object() {
+                for node in raw_nodes.values() {
+                    if node_count == 768 {
+                        limited = true;
+                        break;
+                    }
+                    let (x, y) = some_or!(position(&node["pos"]), continue);
+                    let here = current_zone == Some(key) && current_pos == Some((x, y));
+                    let seen = here || visited.contains(&(key, (x, y)));
+                    let fog = node["visibility"].i64_or_zero();
+                    let raw_kind = node["type"].as_i64().unwrap_or(kind::UNKNOWN);
+                    let hidden = fog != 0 || raw_kind == kind::UNKNOWN;
+                    let edges = node["next"].array_items()
+                        .filter_map(|edge| {
+                            let (x, y) = position(edge)?;
+                            Some(json!({"x":x,"y":y,"key":edge["key"].as_bool().unwrap_or(false)}))
                         })
-                {
-                    push(
-                        "rlv2SanRangeChg",
-                        json!({"sanBefore":before,"sanAfter":after}),
-                    );
+                        .take(12)
+                        .collect::<Vec<_>>();
+                    let mut visible = json!({
+                        "x":x, "y":y, "kind":if hidden {kind::UNKNOWN} else {raw_kind},
+                        "stage":if hidden {None} else {label(&node["stage"])},
+                        "hidden":hidden, "battleFog":hidden && fog == 2,
+                        "end":!hidden && node["zone_end"].as_bool().unwrap_or(false),
+                        "current":here, "visited":seen,
+                    });
+                    visible["next"] = Value::Array(edges);
+                    nodes.push(visible);
+                    node_count += 1;
                 }
             }
-            "rogue_3" => {
-                let old = &old["chaos"];
-                let new = &new["chaos"];
-                if old["chaosList"] != new["chaosList"] {
-                    let upgrade = old["level"].i64_or_zero() < new["level"].i64_or_zero();
-                    let (from, to) = if upgrade { (old, new) } else { (new, old) };
-                    let changes: Vec<_> = to["chaosList"]
-                        .array_items()
-                        .filter(|v| !from["chaosList"].array_items().any(|a| a == *v))
-                        .collect();
-                    if !changes.is_empty() {
-                        push(
-                            "rlv2ChaosChange",
-                            json!({"upgrade":upgrade,"changeList":changes}),
-                        );
-                    }
-                }
-            }
-            "rogue_4" => {
-                let id = &new["disaster"]["curDisasterId"];
-                let prior = &old["disaster"]["curDisasterId"];
-                if prior != id {
-                    if prior.is_string() {
-                        push(
-                            "rlv2DisasterChange",
-                            json!({"gain":false,"disasterId":prior}),
-                        );
-                    }
-                    if id.is_string() {
-                        push("rlv2DisasterChange", json!({"gain":true,"disasterId":id}));
-                    }
-                }
-                let weight = |m: &Value| m["fragment"]["limitWeight"].i64_or_zero();
-                if weight(new) > weight(old) {
-                    push(
-                        "rlv2LevelUpMaxWeight",
-                        json!({"count":weight(new)-weight(old)}),
-                    );
-                }
-                let status = |m: &Value| {
-                    let n = m["fragment"]["totalWeight"].i64_or_zero();
-                    i64::from(n > weight(m))
-                        + i64::from(n > m["fragment"]["overWeight"].i64_or_zero())
-                };
-                if status(new) > status(old) {
-                    push("rlv2WeightWorse", json!({}));
-                }
-            }
-            "rogue_5" => {
-                let (was, now) = (&old["wrath"]["wrathId"], &new["wrath"]["wrathId"]);
-                if was != now {
-                    if now.is_string() {
-                        push("rlv2GotWrath", json!({"id":now}));
-                    } else if was.is_string() {
-                        push("rlv2PacifyWrath", json!({}));
-                    }
-                }
-            }
-            _ => {}
-        }
-        if !add.is_empty() {
-            let existing = existing()?;
-            add.retain(|msg| {
-                !existing.iter().any(|e| {
-                    e == msg
-                        || e["path"] == msg["path"]
-                            && matches!(
-                                msg["path"].as_str(),
-                                Some("rlv2GotCharBuff" | "rlv2GotSquadBuff" | "rlv2LoseCharBuff")
-                            )
-                })
+            let mut visible = json!({
+                "key":key, "id":label(&zone["id"]), "index":zone["index"].as_i64(),
+                "special":zone["type"].as_str()==Some("SP"),
             });
+            visible["nodes"] = Value::Array(nodes);
+            zones.push((key, visible));
         }
-        Ok(add)
+    }
+    zones.sort_by_key(|(key, _)| *key);
+    let zones: Vec<_> = zones.into_iter().map(|(_, zone)| zone).collect();
+    let property = &player["property"];
+    let hide_hp = property["hpShowState"]
+        .as_str()
+        .or_else(|| player["hpShowState"].as_str())
+        .is_some_and(|status| status != "NORMAL");
+    let state = if current["record"]["brief"].is_object() {
+        Some("ENDING")
+    } else {
+        label(&player["state"])
+    };
+    let mut projection = json!({
+        "active":true, "theme":theme, "mode":label(&game["mode"]),
+        "grade":game["modeGrade"].as_i64(), "state":state,
+        "currentZone":current_zone, "level":property["level"].as_i64(),
+        "atEntrance":current_zone.is_some() && cursor["position"].is_null(),
+        "canPlan":state == Some("WAIT_MOVE")
+            && player["pending"].as_array().is_some_and(Vec::is_empty),
+        "hp":if hide_hp {None} else {property["hp"]["current"].as_i64()},
+        "maxHp":if hide_hp {None} else {property["hp"]["max"].as_i64()},
+        "gold":property["gold"].as_i64(), "shield":property["shield"].as_i64(),
+        "hope":property["population"]["max"].as_i64(), "usedHope":property["population"]["cost"].as_i64(),
+        "capacity":property["capacity"].as_i64(),
+        "operators":current["troop"]["chars"].as_object().map(|rows| rows.len()),
+        "relics":current["inventory"]["relic"].as_object().map(|rows| rows.len()),
+        "steps":current["module"]["gridZone"]["stepRemain"].as_i64(),
+        "zones":null, "limited":limited,
+    });
+    projection["zones"] = Value::Array(zones);
+    if serde_json::to_vec(&projection).is_ok_and(|bytes| bytes.len() <= MAX_BYTES) {
+        projection
+    } else {
+        let mut info = projection;
+        info["zones"] = json!([]);
+        info["limited"] = json!(true);
+        info
     }
 }

@@ -2602,63 +2602,6 @@
     }
   },
   {
-    "service": "rlv2/setSeed",
-    "path": "/rlv2/setSeed",
-    "method": "POST",
-    "request": "RoguelikeTopicSetSeedRequest",
-    "response": "RoguelikeTopicSetSeedResponse",
-    "envelope": "delta",
-    "priority": 1,
-    "status": 200,
-    "state": "implemented",
-    "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "seed",
-          "wire": [
-            "seed"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
-    "handler": "rlv2::set_seed",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
-  },
-  {
     "service": "rlv2/setPinned",
     "path": "/rlv2/setPinned",
     "method": "POST",

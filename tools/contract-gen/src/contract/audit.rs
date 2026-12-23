@@ -856,8 +856,7 @@ mod validate {
                         // 这些客户端枚举没有 StringEnumConverter，线形为整数。
                         | "GachaDetailData.GachaObjGroupType"
                         | "Act24SideEatResponse.EndingAction"
-                    ) && !(response.class == "RoguelikeTopicSetSeedResponse"
-                        && field.wire == "result" && info.ty == "ResultCode") {
+                    ) {
                         bail!(
                         "response field {} in {} declares i64 but client class field type is {}",
                         field.name,

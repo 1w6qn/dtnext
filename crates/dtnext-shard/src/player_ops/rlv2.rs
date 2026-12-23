@@ -30,7 +30,6 @@ player_commands! {
     Rlv2Command [Ordinary] |worker, uid, now|
     prepare {
         worker.enable_rlv2_hope_pricing(uid, now)?;
-        worker.expire_rlv2_activity(uid, now)?;
     }
     {
         Copper(command: dtnext_rules::rlv2::CopperCommand) => rlv2_copper(command);
@@ -141,8 +140,8 @@ player_commands! {
                 Ok((outcome.changed, ShardReply::plain(response::rlv2_recruit_char_body(&chars, part.as_bytes(), pushes.as_deref()))))
             });
         CloseRecruitTicket { id: String } =>
-            commit_rogue_request(OP_RLV2_CLOSE_RECRUIT_TICKET, rogue_action! {
-                |package| changed = close_recruit_ticket(package, &id)
+            commit_user_request_checked(OP_RLV2_CLOSE_RECRUIT_TICKET, rogue_action! {
+                |_| changed = close_recruit_ticket(&id)
                 log(id, changed, "rlv2 closeRecruitTicket")
                 => rlv2_close_recruit_ticket_body
             });
@@ -222,11 +221,6 @@ player_commands! {
                 |_| changed = read_ending_change()
                 log(changed, "rlv2 readEndingChange")
                 => rlv2_read_ending_change_body
-            });
-        SetSeed { theme: String, activity_id: String, seed: String } =>
-            commit_rlv2_progression_request(OP_RLV2_SET_SEED, rogue_action! {
-                |package| result = set_activity_seed(package, now, &theme, &activity_id, &seed) watch(changed)
-                => rlv2_set_seed_body(result) transition(changed)
             });
         /// id 为空时取消置顶。
         SetPinned { id: Option<String> } =>
@@ -352,7 +346,6 @@ player_operation! {
     }
     [Ordinary -> Option<ShardReply>] |worker, uid, now| {
         worker.enable_rlv2_hope_pricing(uid, now)?;
-        worker.expire_rlv2_activity(uid, now)?;
         worker.commit_user_request_checked(uid, now, OP_RLV2_GET_TICKET_ASSIST_LIST, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载，无法处理集成战略请求"))?;
             let accepted = dtnext_rules::social::finish_ticket_assist_page(&mut player.player, &profession, page,

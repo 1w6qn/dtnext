@@ -62,7 +62,7 @@ fn theme(package: Option<&Package>, now: i64, id: &str, old: &Value, new: &Value
     }
     if old["buff"]["pointOwned"] != new["buff"]["pointOwned"] {
         let cap = rlv2::settle::growth_balance_cap(resources()?, id, new, now)?;
-        integer(&old["buff"], &new["buff"], "pointOwned", rlv2::settle::growth_wire_min(id, new), cap).context("成长点不在已消费点数与开放上限之间")?;
+        integer(&old["buff"], &new["buff"], "pointOwned", 0, cap).context("可用成长点无效")?;
     }
     integer(&old["buff"], &new["buff"], "score", 0, MAX_COUNT)?;
     let bank = &new["bank"];

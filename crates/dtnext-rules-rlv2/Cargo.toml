@@ -11,7 +11,6 @@ serde_json = { workspace = true }
 dtnext-data = { path = "../dtnext-data" }
 dtnext-state = { path = "../dtnext-state" }
 base64 = { workspace = true }
-flate2.workspace = true
 dtnext-rules-core = { path = "../dtnext-rules-core" }
 zip.workspace = true
 tracing.workspace = true

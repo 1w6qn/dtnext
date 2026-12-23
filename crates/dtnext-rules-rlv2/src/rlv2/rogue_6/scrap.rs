@@ -1,0 +1,1219 @@
+use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
+use dtnext_rules_core::prelude::*;
+use super::super::*;
+use std::collections::BTreeSet;
+
+const THEME: &str = "rogue_6";
+const SCRAP_PATH: &[&str] = &["rlv2", "current", "module", "scrap"];
+const SECRET_SHOP: i64 = 2_097_152;
+const BATTLE_MASK: i64 = 134_217_735;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::rlv2) enum Kind {
+    Move,
+    Goods,
+    Passive,
+}
+
+pub(in crate::rlv2) fn module_definition(pkg: &Package) -> Option<Record<'_>> {
+    pkg.rogue_module(THEME)?.table("Scrap")
+}
+
+fn entry<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
+    data.list(list)?.find_by_str("Key", id)
+}
+
+fn kind_from_entry(row: Record<'_>) -> Option<Kind> {
+    match row.i64("Value")? {
+        1 => Some(Kind::Move),
+        2 => Some(Kind::Goods),
+        3 => Some(Kind::Passive),
+        _ => None,
+    }
+}
+
+pub(in crate::rlv2) fn kind(pkg: &Package, id: &str) -> Option<Kind> {
+    kind_from_entry(entry(&module_definition(pkg)?, "ScrapItemToType", id)?)
+}
+
+pub(in crate::rlv2) fn move_definition<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
+    module_definition(pkg)?.dict_record("MoveScrapData", id)
+}
+
+pub(in crate::rlv2) fn seed_id(pkg: &Package) -> Option<&str> {
+    module_definition(pkg)?
+        .table("ModuleConsts")?
+        .str("IdentifyScrapId")
+}
+
+fn read_scrap(current: &Value) -> Option<&Value> {
+    current
+        .pointer("/module/scrap")
+        .filter(|value| value.is_object())
+}
+
+fn scrap_mut(current: &mut Value) -> RuleResult<&mut Value> {
+    current
+        .pointer_mut("/module/scrap").filter(|value| value.is_object()).or_bad_request("当前探索没有零件箱")
+}
+
+fn inventory(current: &Value) -> Option<&Map<String, Value>> {
+    read_scrap(current)?.get("inventory")?.as_object()
+}
+
+pub(in crate::rlv2) fn has_instance(current: &Value, id: &str) -> bool {
+    inventory(current).is_some_and(|rows| {
+        rows.values()
+            .any(|v| v.field_str("id") == Some(id))
+    })
+}
+
+pub(in crate::rlv2) fn count_by_prefix(current: &Value, prefix: &str) -> i64 {
+    inventory(current)
+        .into_iter()
+        .flat_map(|rows| rows.values())
+        .filter(|v| {
+            v.field_str("id")
+                .is_some_and(|id| id.starts_with(prefix))
+        })
+        .count() as i64
+}
+
+fn broke(id: &str) -> Value {
+    push::message("rlv2ScrapBreak", json!({"idList":[id]}))
+}
+
+fn vehicle_change() -> Value {
+    push::empty("rlv2VehicleChange")
+}
+
+fn base_value(data: &Record<'_>, id: &str, kind: Kind) -> i64 {
+    let table = match kind {
+        Kind::Move => "MoveScrapData",
+        Kind::Goods => "GoodsScrapData",
+        Kind::Passive => "PassiveScrapData",
+    };
+    data.dict_record(table, id)
+        .and_then(|row| row.i64("SellPrice"))
+        .unwrap_or(0)
+}
+
+fn relic_ids(current: &Value) -> impl Iterator<Item = &str> {
+    current["inventory"]["relic"].as_object()
+        .into_iter()
+        .flat_map(|rows| rows.values())
+        .filter_map(|v| v.get("id")?.as_str())
+}
+
+fn effective_buffs(pkg: &Package, current: &Value, key: &str) -> Vec<RelicBuff> {
+    let mut ids: BTreeSet<_> = relic_ids(current).collect();
+    if let Some(id) = current["game"]["relic"]["id"].as_str() {
+        ids.insert(id);
+    }
+    ids.into_iter()
+        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+        .filter(|buff| buff.key == key)
+        .collect()
+}
+
+pub(in crate::rlv2) fn has_relic_buff(pkg: &Package, current: &Value, key: &str) -> bool {
+    !effective_buffs(pkg, current, key).is_empty()
+}
+
+pub(in crate::rlv2) fn candidates(pkg: &Package, filter: impl Fn(Kind) -> bool) -> Vec<String> {
+    let list = some_or!(module_definition(pkg).and_then(|module| module.list("ScrapItemToType")), return Vec::new());
+    (0..list.len())
+        .filter_map(|i| {
+            let row = list.table(i)?;
+            filter(kind_from_entry(row)?).then(|| row.str("Key").unwrap_or_default().to_string())
+        })
+        .filter(|id| {
+            !id.is_empty()
+                && (kind(pkg, id) != Some(Kind::Move) || move_definition(pkg, id).is_some())
+        })
+        .collect()
+}
+
+pub(in crate::rlv2) fn random_id(
+    pkg: &Package,
+    filter: impl Fn(Kind) -> bool,
+    now: i64,
+    salt: &str,
+) -> Option<String> {
+    let ids = candidates(pkg, filter);
+    let mut rng = SeededRng::new(seed(now, THEME, salt));
+    ids.get(rng_below(&mut rng, ids.len())).cloned()
+}
+
+pub(in crate::rlv2) fn initialise(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    _detail: &Record<'_>,
+    mode: &str,
+    grade: i64,
+    now: i64,
+) -> RuleResult {
+    let seed = seed_id(pkg).or_internal("缺少黑流树海种子配置")?;
+    let capacity_delta = crate::rlv2::difficulty_effects::at(pkg,THEME,mode,grade).count("scrap.capacity");
+    adjust_limit(current, capacity_delta)?;
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
+    let bonus = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::SeedAtStart, None);
+    let base = crate::rlv2::training_effects::opening_count(pkg,current,"initial_scrap_seed_count")?;
+    let count = base.checked_add(bonus).and_then(|n|u16::try_from(n).ok())
+        .or_bad_request("黑流开局种子数量超过可枚举的实例范围")?;
+    for _ in 0..count {
+        gain(state, pkg, current, seed, now)?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn adjust_limit(current: &mut Value, delta: i64) -> RuleResult<Vec<Value>> {
+    let scrap = scrap_mut(current)?;
+    let before = scrap.field_i64("limit").unwrap_or(10);
+    let after = before.saturating_add(delta).max(0);
+    if before == after {
+        return Ok(Vec::new());
+    }
+    scrap["limit"] = json!(after);
+    // Fragment weight toasts belong to RL04; RL06 reads the capacity from delta.
+    Ok((after < before && overloaded(current))
+        .then(push::scrap_limit)
+        .into_iter()
+        .collect())
+}
+
+pub(in crate::rlv2) fn overloaded(current: &Value) -> bool {
+    read_scrap(current).is_some_and(|scrap| {
+        let limit = scrap.field_i64("limit")
+            .unwrap_or(10)
+            .max(0);
+        scrap.field_object("inventory")
+            .is_some_and(|items| items.len() as i64 > limit)
+    })
+}
+
+pub(in crate::rlv2) fn gain(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    id: &str,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let definition =
+        module_definition(pkg).or_internal("黑流树海零件定义缺失")?;
+    let kind = kind(pkg, id).or_bad_request("未知零件")?;
+    let extra_value = 0;
+    let mut pushes = Vec::new();
+    let bonus = if id == "rogue_6_scrap_G_07" { 3 } else { 0 };
+    for next in std::iter::once(id).chain(std::iter::repeat_n("rogue_6_scrap_G_08", bonus)) {
+        let candidate_kind = if next == id { kind } else { Kind::Goods };
+        let items = scrap_mut(current)?
+            .get_mut("inventory").and_then(Value::as_object_mut).or_internal("零件箱实例表缺失")?;
+        let seq_path = ["rlv2", "run", "scrapSeq"];
+        let mut slot = crate::ext::ext_get_i64(state, &seq_path)
+            .unwrap_or(1)
+            .max(1);
+        // 现有实例给出下界，已删除的编号由局内序号保留。
+        for key in items.keys() {
+            if let Some(n) = key.strip_prefix("s_").and_then(|n| n.parse::<i64>().ok()) {
+                slot = slot.max(n.saturating_add(1));
+            }
+        }
+        let inst = format!("s_{slot}");
+        RuleError::internal_if(items.contains_key(&inst), "零件实例编号已耗尽")?;
+        let value = base_value(&definition, next, candidate_kind).saturating_add(extra_value);
+        items.insert(
+            inst.clone(),
+            json!({"instId":inst,"id":next,"value":value,"useCnt":0,"ts":now}),
+        );
+        for item in items.values_mut() {
+            let delta = match item.field_str("id") {
+                Some("rogue_6_scrap_G_07") => 1,
+                Some("rogue_6_scrap_G_09") => 4,
+                _ => continue,
+            };
+            add_value(item, delta);
+        }
+        crate::ext::ext_set_i64(
+            state,
+            &seq_path,
+            slot.checked_add(1).or_internal("零件实例编号已耗尽")?,
+        )?;
+        crate::ext::ext_set_i64(state, &["rlv2", "run", "scrapDiscovered", next], 1)?;
+        count_exploration_item(state, THEME, 1);
+        pushes.push(push::message("rlv2GotRandScrap", json!({"idList":[next]})));
+    }
+    super::super::training::scraps_gained(state, current, pushes.len() as i64)?;
+    if overloaded(current) {
+        pushes.push(push::scrap_limit());
+    }
+    Ok(pushes)
+}
+
+fn add_value(item: &mut Value, delta: i64) {
+    let value = item.field_i64("value").unwrap_or(0);
+    item["value"] = json!(value.saturating_add(delta).max(0));
+}
+
+fn remove(current: &mut Value, inst: &str) -> RuleResult<(Value, bool)> {
+    let scrap = scrap_mut(current)?;
+    let active = scrap["activeVehicle"]["instId"].as_str()
+        == Some(inst);
+    let item = scrap
+        .get_mut("inventory")
+        .and_then(Value::as_object_mut)
+        .and_then(|items| items.remove(inst)).or_bad_request("零件实例不存在")?;
+    if active {
+        scrap["activeVehicle"] = json!({"isWalk":true});
+    }
+    Ok((item, active))
+}
+
+pub(in crate::rlv2) fn removal_delta(state: &mut PlayerState, current: &Value) -> RuleResult {
+    let new = some_or!(inventory(current), return Ok(()));
+    if let Some(Value::Object(old)) =
+        state.get(&["rlv2", "current", "module", "scrap", "inventory"])
+    {
+        for id in old.keys().filter(|id| !new.contains_key(*id)) {
+            state.remove_value_with_delta(&[
+                "rlv2",
+                "current",
+                "module",
+                "scrap",
+                "inventory",
+                id,
+            ])?;
+        }
+    }
+    let was_driving = state
+        .get(&[
+            "rlv2",
+            "current",
+            "module",
+            "scrap",
+            "activeVehicle",
+            "instId",
+        ])
+        .is_some();
+    if was_driving
+        && current
+            .pointer("/module/scrap/activeVehicle/instId")
+            .is_none()
+    {
+        state.remove_value_with_delta(&[
+            "rlv2",
+            "current",
+            "module",
+            "scrap",
+            "activeVehicle",
+            "instId",
+        ])?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn save(state: &mut PlayerState, current: &Value) -> RuleResult {
+    removal_delta(state, current)?;
+    state.set_value(
+        SCRAP_PATH,
+        read_scrap(current).cloned().or_internal("零件箱缺失")?,
+    )?;
+    Ok(())
+}
+
+fn live(state: &mut PlayerState) -> RuleResult<Value> {
+    let current = state.get(&["rlv2", "current"]).or_bad_request("没有进行中的探索")?;
+    if current["game"]["theme"].as_str() != Some(THEME)
+        || read_scrap(&current).is_none()
+    {
+        return Err(RuleError::bad_request("该操作仅适用于黑流树海"));
+    }
+    let status = current["player"]["state"].as_str();
+    let blocked = current["player"]["pending"].as_array()
+        .is_some_and(|p| {
+            p.iter().any(|v| {
+                matches!(
+                    v.get("type").and_then(Value::as_str),
+                    Some("BATTLE" | "GAME_SETTLE")
+                )
+            })
+        });
+    RuleError::reject_if(!matches!(status, Some("WAIT_MOVE" | "PENDING")) || blocked, "当前不能整理零件箱")?;
+    Ok(current)
+}
+
+pub fn scrap_change_vehicle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    inst_id: Option<&str>,
+) -> RuleResult<Vec<Value>> {
+    let mut current = live(state)?;
+    let target = if let Some(inst) = inst_id {
+        let item = inventory(&current).and_then(|items| items.get(inst)).or_bad_request("零件实例不存在")?;
+        let def = item.field_str("id")
+            .and_then(|id| move_definition(pkg, id)).or_bad_request("只有加工品可以搭载")?;
+        let used = item.field_i64("useCnt").unwrap_or(0);
+        RuleError::reject_if(used < 0 || used >= def.i64_or_zero("Count"), "加工品已耗尽")?;
+        json!({"instId":inst,"isWalk":false})
+    } else {
+        json!({"isWalk":true})
+    };
+    let scrap = scrap_mut(&mut current)?;
+    if scrap.get("activeVehicle") == Some(&target) {
+        return Ok(Vec::new());
+    }
+    scrap["activeVehicle"] = target;
+    save(state, &current)?;
+    Ok(vec![vehicle_change()])
+}
+
+fn at_shop(current: &Value) -> Option<(String, String, i64)> {
+    let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(current)?;
+    let node_type = map_node.field_i64("type")?;
+    let pending = current["player"]["pending"].as_array()?;
+    if !matches!(node_type, 8 | 4096 | SECRET_SHOP)
+        || pending.first().and_then(|event| event["type"].as_str()) != Some("BATTLE_SHOP")
+    {
+        return None;
+    }
+    Some((zone, node, node_type))
+}
+
+pub(in crate::rlv2) fn sell(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    inst_id: &str,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let price = inventory(current)
+        .and_then(|items| items.get(inst_id))
+        .and_then(|item| item.get("value"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let price = super::super::rogue_6_mechanics::scrap_sale_value(pkg, current, price);
+    let (item, active) = remove(current, inst_id)?;
+    let mut pushes = Vec::new();
+    let id = item.field_str("id").unwrap_or_default();
+    add_property_i64(player, "gold", price);
+    if active {
+        pushes.push(broke(id));
+        pushes.push(vehicle_change());
+    }
+    if price >= 50 && kind(pkg, id) == Some(Kind::Goods) {
+        if let Some(passive) = first_instance(current, "rogue_6_scrap_P_08") {
+            let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+            use super::super::rogue_6_relics::{base_id, gain, random_pool};
+            let mut families = BTreeSet::new();
+            let pool = random_pool(state, &detail, current)
+                .into_iter()
+                .filter(|id| detail.dict_record("Items", id).and_then(|r| r.i64("Rarity")) == Some(4))
+                .filter(|id| families.insert(base_id(id).to_owned()))
+                .collect::<Vec<_>>();
+            if pool.len() >= 2 {
+                let selected = pick_n(seed(now, THEME, &format!("premium-sale|{inst_id}")), &pool, 2);
+                remove(current, &passive)?;
+                pushes.push(broke("rogue_6_scrap_P_08"));
+                for id in selected {
+                    pushes.extend(gain(state, pkg, &detail, current, player, &id, now)?);
+                }
+            }
+        }
+    }
+    if let Some((zone, node, _)) = at_shop(current) {
+        let path = [
+            "rlv2",
+            "run",
+            "scrapSoldAtShop",
+            zone.as_str(),
+            node.as_str(),
+        ];
+        let count = crate::ext::ext_get_i64(state, &path)
+            .unwrap_or(0)
+            .saturating_add(1);
+        for buff in effective_buffs(pkg, current, "shop_recycle_reward") {
+            let threshold = buff.num("sell_count").unwrap_or(3.) as i64;
+            if count == threshold {
+                add_property_i64(player, "gold", buff.num("count").unwrap_or(8.) as i64);
+            }
+        }
+        crate::ext::ext_set_i64(state, &path, count)?;
+        run_counter_add(state, &["soldScraps"], 1);
+    }
+    Ok(pushes)
+}
+
+pub(in crate::rlv2) fn consume_named(current: &mut Value, id: &str) -> RuleResult {
+    let inst =
+        first_instance(current, id).or_bad_request("持有的零件不足")?;
+    remove(current, &inst)?;
+    Ok(())
+}
+
+fn first_instance(current: &Value, id: &str) -> Option<String> {
+    inventory(current)?.iter().find_map(|(inst, item)| {
+        (item.field_str("id") == Some(id)).then(|| inst.clone())
+    })
+}
+
+pub(in crate::rlv2) fn sale_refreshes_shop(current: &Value, inst: &str) -> bool {
+    at_shop(current).is_some_and(|(_, _, ty)| matches!(ty, 8 | 4096))
+        && inventory(current)
+            .and_then(|rows| rows.get(inst))
+            .and_then(|v| v.get("id"))
+            .and_then(Value::as_str)
+            == Some("rogue_6_scrap_G_18")
+}
+
+pub fn scrap_discard(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    inst_id: &str,
+) -> RuleResult<Vec<Value>> {
+    let mut current = live(state)?;
+    let mut player = current["player"].clone();
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
+    let shop = at_shop(&current).filter(|(_, _, ty)| {
+        *ty == SECRET_SHOP || native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::SellScrap, None) > 0
+    });
+    if shop.as_ref().is_some_and(|(_, _, ty)| *ty != SECRET_SHOP)
+        && player["pending"][0]["content"]["battleShop"]["hasBoss"] != true
+    {
+        return Err(RuleError::bad_request("行商已停业，无法出售零件"));
+    }
+    let refresh = shop.is_some() && sale_refreshes_shop(&current, inst_id);
+    let mut pushes = if shop.is_some() {
+        sell(state, pkg, &mut current, &mut player, inst_id, now)?
+    } else {
+        let (item, active) = remove(&mut current, inst_id)?;
+        let value = item["value"].i64_or_zero().max(0);
+        for buff in super::super::rogue_6_relics::buffs(pkg, &current, "scrap_discard_reward") {
+            if buff.text("id").as_deref() == Some("rogue_6_gold") {
+                add_property_i64(&mut player, "gold", (value as f64 * buff.num("ratio_value").unwrap_or(0.)).ceil() as i64);
+            }
+        }
+        if active {
+            vec![
+                broke(item.get("id").and_then(Value::as_str).unwrap_or_default()),
+                vehicle_change(),
+            ]
+        } else {
+            Vec::new()
+        }
+    };
+    if let Some((zone, node, _)) = shop {
+        let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+        if let Some(pending) = player.get_mut("pending").and_then(Value::as_array_mut) {
+            if let Some(index) = super::super::shop::find_shop_event(pending) {
+                let seq = pending[index].field_str("index")
+                    .and_then(|s| s.strip_prefix("e_"))
+                    .and_then(|s| s.parse().ok());
+                if let Some(shop) = pending[index].pointer_mut("/content/battleShop") {
+                    if refresh {
+                        let seq = seq.or_internal("商店事件缺少 index")?;
+                        if super::super::shop::refresh_rogue_6_shelf(
+                            state, pkg, &current, &detail, shop, now, seq,
+                        )? {
+                            super::super::shop::project_rogue_6_shelf(&mut current, &zone, &node, shop);
+                            state.set_value(
+                                &["rlv2", "current", "module", "gridZone"],
+                                &current["module"]["gridZone"],
+                            )?;
+                        }
+                    }
+                    super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
+                }
+            }
+        }
+    }
+    if overloaded(&current) {
+        pushes.push(push::scrap_limit());
+    }
+    save(state, &current)?;
+    if player != current["player"] {
+        state.save_part("player", player)?;
+    }
+    if current["inventory"].is_object() {
+        state.save_part("inventory", &current["inventory"])?;
+    }
+    Ok(pushes)
+}
+
+#[derive(Default)]
+pub struct ScrapIdentifyOutcome {
+    pub scrap: Vec<Value>,
+    pub legacy: Vec<Value>,
+    pub push_messages: Vec<Value>,
+}
+
+pub fn scrap_identify(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    count: i64,
+) -> RuleResult<ScrapIdentifyOutcome> {
+    let mut current = live(state)?;
+    RuleError::reject_if(at_shop(&current).is_none_or(|(_, _, kind)| kind != SECRET_SHOP), "仅可在秘境行商培育种子")?;
+    RuleError::reject_if(!(1..=3).contains(&count), "每次只能培育 1 至 3 枚种子")?;
+    let seed_item = seed_id(pkg).or_internal("种子配置缺失")?;
+    let mut seeds = inventory(&current)
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .filter(|(_, item)| item.field_str("id") == Some(seed_item))
+        .map(|(inst, item)| {
+            (
+                item.field_i64("ts").unwrap_or(0),
+                inst.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    seeds.sort_unstable();
+    RuleError::reject_if(seeds.len() < count as usize, "种子不足")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海内容缺失")?;
+    let mut pool = candidates(pkg, |_| true)
+        .into_iter()
+        .filter(|id| id != seed_item)
+        .map(|id| (id, false))
+        .collect::<Vec<_>>();
+    if let Some(rows) = detail.list("LegacyItems") {
+        for row in rows.records() {
+            let (Some(id), Some(data)) = (row.str("Key"), row.table("Value")) else {
+                continue;
+            };
+            if data.bool("HideLegacyItem") != Some(true) && find_relic(pkg, THEME, id).is_some() {
+                pool.push((id.to_string(), true));
+            }
+        }
+    }
+    RuleError::internal_if(pool.is_empty(), "种子培育奖池为空")?;
+    let mut result = ScrapIdentifyOutcome::default();
+    let mut player = current["player"].clone();
+    let unlocked = crate::rlv2::development::run_nodes(state, THEME);
+    let gold = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::LegacyGold, None);
+    let mut rng = SeededRng::new(seed(
+        now,
+        THEME,
+        &format!("scrap-identify|{:?}", &seeds[..count as usize]),
+    ));
+    for (_, inst_id) in seeds.into_iter().take(count as usize) {
+        remove(&mut current, &inst_id)?;
+        let (id, is_legacy) = &pool[rng_below(&mut rng, pool.len())];
+        if *is_legacy {
+            if !relic_ids(&current).any(|owned| owned == id) {
+                add_inventory_relic(&mut current, id, now);
+            }
+            if gold > 0 {
+                add_property_i64(&mut player, "gold", gold);
+            }
+            result.legacy.push(json!({"id":id,"count":1}));
+        } else {
+            result
+                .push_messages
+                .extend(gain(state, pkg, &mut current, id, now)?);
+            result.scrap.push(json!({"id":id,"count":1}));
+        }
+    }
+    run_counter_add(state, &["seedsGrown"], count);
+    save(state, &current)?;
+    if !result.legacy.is_empty() {
+        state.set_value(
+            &["rlv2", "current", "inventory", "relic"],
+            &current["inventory"]["relic"],
+        )?;
+    }
+    if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {
+        super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
+    }
+    if player != current["player"] {
+        state.save_part("player", player)?;
+    }
+    Ok(result)
+}
+
+pub(in crate::rlv2) fn consume_by_kind(
+    pkg: &Package,
+    current: &mut Value,
+    required: Kind,
+    count: usize,
+    now: i64,
+    salt: Option<&str>,
+) -> RuleResult<Option<Value>> {
+    let mut ids = inventory(current)
+        .into_iter()
+        .flat_map(|rows| rows.iter())
+        .filter(|(_, row)| {
+            row.field_str("id")
+                .and_then(|id| kind(pkg, id))
+                == Some(required)
+        })
+        .map(|(inst, row)| {
+            (
+                row.field_i64("value").unwrap_or(0),
+                inst.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    RuleError::reject_if(ids.len() < count, "可用零件不足")?;
+    ids.sort_unstable();
+    if let Some(salt) = salt {
+        let mut rng = SeededRng::new(seed(now, THEME, salt));
+        for i in 0..count {
+            let j = i + rng_below(&mut rng, ids.len() - i);
+            ids.swap(i, j);
+        }
+    }
+    let mut active_removed = false;
+    for (_, inst) in ids.into_iter().take(count) {
+        active_removed |= remove(current, &inst)?.1;
+    }
+    Ok(active_removed.then(vehicle_change))
+}
+
+pub(in crate::rlv2) fn apply_leak_penalty(current: &Value, player: &mut Value, leaked: i64) -> (i64, i64) {
+    let copies = inventory(current)
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_17"))
+        .count() as i64;
+    let extra = leaked.max(0).saturating_mul(copies);
+    let shield = extra.min(
+        player["property"]["shield"].i64_or_zero()
+            .max(0),
+    );
+    let hp = (extra - shield).min(
+        player["property"]["hp"]["current"].i64_or_zero()
+            .max(0),
+    );
+    if shield > 0 {
+        add_property_i64(player, "shield", -shield);
+    }
+    if hp > 0 {
+        add_hp(player, "current", -hp);
+    }
+    (shield, hp)
+}
+
+pub(in crate::rlv2) fn appreciate_natural(pkg: &Package, current: &mut Value, amount: i64) -> RuleResult {
+    if amount == 0 { return Ok(()); }
+    if let Some(items) = scrap_mut(current)?.get_mut("inventory").and_then(Value::as_object_mut) {
+        for item in items.values_mut() {
+            let natural = item.field_str("id").and_then(|id| kind(pkg, id)) == Some(Kind::Goods);
+            if natural { add_value(item, amount); }
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn on_battle(pkg: &Package, current: &mut Value, perfect: bool) -> RuleResult<Vec<Value>> {
+    let crystallized = module_definition(pkg)
+        .and_then(|data| data.dict_record("GoodsScrapData", "rogue_6_scrap_G_06"))
+        .and_then(|row| {
+            let desc = row.str("ScrapDesc")?;
+            let amount = desc.strip_prefix("每次完美作战后估价+")?
+                .strip_suffix("，非完美作战后自身损坏")?;
+            positive_valuation(amount)
+        });
+    let mut destroyed = Vec::new();
+    if let Some(items) = scrap_mut(current)?
+        .get_mut("inventory")
+        .and_then(Value::as_object_mut)
+    {
+        for (inst, item) in items {
+            match item.field_str("id") {
+                Some("rogue_6_scrap_G_02") => add_value(item, 2),
+                Some("rogue_6_scrap_G_17") => add_value(item, 6),
+                Some("rogue_6_scrap_G_06") => {
+                    if let Some(amount) = crystallized {
+                        if perfect {
+                            add_value(item, amount);
+                        } else {
+                            destroyed.push(inst.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut pushes = Vec::new();
+    for inst in destroyed {
+        remove(current, &inst)?;
+        pushes.push(broke("rogue_6_scrap_G_06"));
+    }
+    Ok(pushes)
+}
+
+pub(in crate::rlv2) fn on_recruit(state: &mut PlayerState) -> RuleResult {
+    let mut current = match state.get(&["rlv2", "current"]) {
+        Some(value) if read_scrap(&value).is_some() => value,
+        _ => return Ok(()),
+    };
+    if let Some(items) = scrap_mut(&mut current)?
+        .get_mut("inventory")
+        .and_then(Value::as_object_mut)
+    {
+        for item in items
+            .values_mut()
+            .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_04"))
+        {
+            add_value(item, 3);
+        }
+    }
+    save(state, &current)
+}
+
+pub(in crate::rlv2) fn on_new_floor(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let expired = inventory(current)
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .filter_map(|(inst, item)| {
+            let id = item.get("id")?.as_str()?;
+            let def = move_definition(pkg, id)?;
+            def.str("ScrapDesc")?
+                .contains("无法被携带至下一区域")
+                .then(|| inst.clone())
+        })
+        .collect::<Vec<_>>();
+    let seeds = inventory(current)
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_19"))
+        .count();
+    let mut pushes = Vec::new();
+    for inst in expired {
+        let (item, active) = remove(current, &inst)?;
+        if let Some(id) = item.field_str("id") {
+            pushes.push(broke(id));
+        }
+        if active {
+            pushes.push(vehicle_change());
+        }
+    }
+    if let Some(id) = seed_id(pkg) {
+        for _ in 0..seeds {
+            pushes.extend(gain(state, pkg, current, id, now)?);
+        }
+    }
+    Ok(pushes)
+}
+
+fn matches_node(filter: i64, kind: i64) -> bool {
+    // EVENTS excludes combat; the content enum includes multiple higher bits.
+    match filter {
+        536_739_583 => true,
+        402_521_848 => kind & BATTLE_MASK == 0,
+        mask => mask & kind != 0,
+    }
+}
+
+fn positive_valuation(text: &str) -> Option<i64> {
+    if !text.bytes().all(|c| c.is_ascii_digit()) { return None; }
+    text.parse::<i64>().ok().filter(|&value| value > 0)
+}
+
+pub(in crate::rlv2) fn movement_effects(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    now: i64,
+    node_kind: i64,
+    distance: i64,
+    reveals: i64,
+    vehicle: Option<&str>,
+) -> RuleResult<Vec<Value>> {
+    let data = module_definition(pkg).or_internal("零件定义缺失")?;
+    let life_death = data.dict_record("GoodsScrapData", "rogue_6_scrap_G_14")
+        .and_then(|row| {
+            let desc = row.str("ScrapDesc")?.strip_prefix("初始估价较低，每次移动后，消耗")?;
+            let (cost, gain) = desc.strip_suffix("估价")?.split_once("源石锭，获得")?;
+            Some((positive_valuation(cost)?, positive_valuation(gain)?))
+        });
+    let mut pushes = Vec::new();
+    let mut rng = SeededRng::new(seed(
+        now,
+        THEME,
+        &format!(
+            "scrap-move|{distance}|{node_kind}|{}",
+            player
+                .get("trace")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        ),
+    ));
+    let battling = node_kind & BATTLE_MASK != 0;
+    if let Some(items) = scrap_mut(current)?
+        .get_mut("inventory")
+        .and_then(Value::as_object_mut)
+    {
+        for item in items.values_mut() {
+            let delta = match item.field_str("id") {
+                Some("rogue_6_scrap_G_03") => reveals,
+                Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
+                Some("rogue_6_scrap_G_10") if distance > 0 => -2,
+                Some("rogue_6_scrap_G_14") if distance > 0 => {
+                    let Some((cost, gain)) = life_death else { continue };
+                    if player["property"]["gold"].i64_or_zero() < cost { continue; }
+                    add_property_i64(player, "gold", -cost);
+                    run_counter_add(state, &["goldSpent"], cost);
+                    gain
+                }
+                Some("rogue_6_scrap_G_15") if !battling => 2,
+                Some("rogue_6_scrap_G_16") => distance,
+                Some("rogue_6_scrap_G_18") if matches!(node_kind, 8 | 4096 | SECRET_SHOP) => 10,
+                _ => continue,
+            };
+            add_value(item, delta);
+        }
+    }
+    if matches!(node_kind, 8 | 4096 | SECRET_SHOP) {
+        for buff in effective_buffs(pkg, current, "node_into_reward") {
+            if buff.text("node").as_deref() == Some("BATTLE_SHOP,SCRAP_SHOP") {
+                if let Some(id) = buff.text("id").filter(|id| kind(pkg, id).is_some()) {
+                    pushes.extend(gain(state, pkg, current, &id, now)?);
+                }
+            }
+        }
+    }
+    let inst = some_or!(vehicle, return Ok(pushes));
+    let active = inventory(current).and_then(|items| items.get(inst)).or_bad_request("所选加工品已不存在")?;
+    let id = active.field_str("id").or_internal("加工品实例缺少 id")?
+        .to_string();
+    let def =
+        move_definition(pkg, &id).or_bad_request("加工品定义不存在")?;
+    let used = active.field_i64("useCnt").unwrap_or(0);
+    let count = def.i64_or_zero("Count");
+    RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
+    match id.as_str() {
+        "rogue_6_scrap_M_09" => {
+            let max = player["property"]["population"]["max"].i64_or_zero();
+            player["property"]["population"]["max"] = json!(max.saturating_add(2));
+        }
+        "rogue_6_scrap_M_10" => add_property_i64(player, "gold", 4),
+        "rogue_6_scrap_M_12" => {
+            let remaining = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
+            current["module"]["gridZone"]["stepRemain"] = json!(remaining.saturating_add(3));
+        }
+        _ => {}
+    }
+    if used + 1 == count || has_relic_buff(pkg, current, "scrap_broken_on_use") {
+        remove(current, inst)?;
+        pushes.push(broke(&id));
+        pushes.push(vehicle_change());
+        for effect in effective_buffs(pkg, current, "immediate_reward_on_vehicle_broken") {
+            let pool_id = some_or!(effect.text("id"), continue);
+            for _ in 0..(effect.num("count").unwrap_or(1.) as i64).clamp(0, 32) {
+                let reward = if kind(pkg, &pool_id).is_some() {
+                    Some(pool_id.clone())
+                } else if pool_id.starts_with("pool_scrap_") {
+                    return Err(super::reward_pools::missing(&pool_id));
+                } else {
+                    None
+                };
+                if let Some(reward) = reward {
+                    pushes.extend(gain(state, pkg, current, &reward, now)?);
+                }
+            }
+        }
+    } else {
+        scrap_mut(current)?["inventory"][inst]["useCnt"] = json!(used + 1);
+    }
+    run_counter_add(state, &["scrapMoves"], 1);
+    if node_kind == 67_108_864 {
+        if let Some(passive) = first_instance(current, "rogue_6_scrap_P_07") {
+            remove(current, &passive)?;
+            let zone = player["cursor"]["zone"].i64_or_zero();
+            let mut revealed = Vec::new();
+            if let Some(nodes) = current
+                .pointer_mut(&format!("/map/zones/{zone}/nodes"))
+                .and_then(Value::as_object_mut)
+            {
+                for (id, node) in nodes {
+                    if node.field_i64("visibility") != Some(0) {
+                        node["visibility"] = json!(0);
+                        revealed.push(id.clone());
+                    }
+                }
+            }
+            if let Some(items) = scrap_mut(current)?
+                .get_mut("inventory")
+                .and_then(Value::as_object_mut)
+            {
+                for item in items.values_mut().filter(|item| {
+                    item.field_str("id") == Some("rogue_6_scrap_G_03")
+                }) {
+                    add_value(item, revealed.len() as i64);
+                }
+            }
+            pushes.push(broke("rogue_6_scrap_P_07"));
+        }
+    }
+    if node_kind == EV_REST && first_instance(current, "rogue_6_scrap_P_09").is_some() {
+        return Err(super::reward_pools::missing("pool_scrap_3"));
+    }
+    let mut activated = BTreeSet::new();
+    let mut effects = Vec::new();
+    let mut expire = Vec::new();
+    for (inst, item) in inventory(current)
+        .into_iter()
+        .flat_map(|items| items.iter())
+    {
+        let id = some_or!(item.field_str("id"), continue);
+        let def = some_or!(data.dict_record("PassiveScrapData", id), continue);
+        let filter = def.i64_or_zero("Node");
+        if !matches_node(filter, node_kind) || !activated.insert(id.to_string()) {
+            continue;
+        }
+        let feature = id.replacen("rogue_6_scrap_", "rogue_6_feature_scrap_", 1);
+        let buffs = some_or!(relic_buffs(pkg, THEME, &feature), continue);
+        effects.extend(buffs.into_iter().map(|buff| (feature.clone(), buff)));
+        if matches!(
+            id,
+            "rogue_6_scrap_P_01" | "rogue_6_scrap_P_02" | "rogue_6_scrap_P_03"
+        ) {
+            expire.push((inst.clone(), id.to_string()));
+        }
+    }
+    for (inst, id) in expire {
+        remove(current, &inst)?;
+        pushes.push(broke(&id));
+    }
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+    for (feature, buff) in effects {
+        match buff.key.as_str() {
+            "immediate_reward" => {
+                if let Some(id) = buff.text("id") {
+                    let count = buff.num("count").unwrap_or(1.) as i64;
+                    pushes.extend(super::super::rogue_6_relics::grant_effect(
+                        state, pkg, &detail, current, player, &id, count, now, &format!("passive|{inst}|{feature}"),
+                    )?);
+                }
+            }
+            "battle_extra_drop" if battling => {
+                crate::ext::ext_set_i64(
+                    state,
+                    &["rlv2", "battle", "scrapExtraRelics"],
+                    buff.num("count").unwrap_or(1.) as i64,
+                )?;
+            }
+            "char_attribute_add" if battling => {
+                if let Some(atk) = buff.num("attack_speed") {
+                    if let Some(pending) = player
+                        .get_mut("pending")
+                        .and_then(Value::as_array_mut)
+                        .and_then(|p| {
+                            p.iter_mut()
+                                .find(|e| e.field_str("type") == Some("BATTLE"))
+                        })
+                    {
+                        if let Some(list) = pending
+                            .pointer_mut("/content/battle/unKeepBuff")
+                            .and_then(Value::as_array_mut)
+                        {
+                            list.push(json!({
+                                "key":"char_attribute_add",
+                                "blackboard":[{"key":"attack_speed","value":atk}],
+                            }));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(pushes)
+}
+
+pub(in crate::rlv2) fn apply_band(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    band: &str,
+    effects: &crate::rlv2::buffs::ActiveEffects,
+    now: i64,
+) -> RuleResult<Vec<Value>> {
+    let mut pushes = Vec::new();
+    for (effect, buff) in effects.rows("immediate_reward").enumerate() {
+        let reward = some_or!(buff.text("id"), continue);
+        let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 32);
+        if reward == "rogue_6_max_weight" {
+            pushes.extend(adjust_limit(current, count)?);
+        } else if reward.starts_with("pool_scrap_") {
+            super::reward_pools::defer(state, "band", band, &effect.to_string(), &reward, Some(count))?;
+        } else if kind(pkg, &reward).is_some() {
+            for _ in 0..count {
+                pushes.extend(gain(state, pkg, current, &reward, now)?);
+            }
+        }
+    }
+    Ok(pushes)
+}
+
+pub(in crate::rlv2) fn apply_legacy_choices(
+    pkg: &Package,
+    ids: &[String],
+    choices: &mut Value,
+    detail: &Record<'_>,
+) -> i64 {
+    let choices = some_or!(choices.as_object_mut(), return 0);
+    let mut extra = 0_i64;
+    for id in ids {
+        for buff in relic_buffs(pkg, THEME, id).unwrap_or_default() {
+            match buff.key.as_str() {
+                "force_add_choice" => {
+                    if let Some(id) = buff
+                        .text("choice_id")
+                        .filter(|id| entry(detail, "Choices", id).is_some())
+                    {
+                        choices.insert(id, json!(1));
+                    }
+                }
+                "init_support_multi_chance" => {
+                    extra = extra.saturating_add(buff.num("add").unwrap_or(0.) as i64)
+                }
+                _ => {}
+            }
+        }
+    }
+    extra.clamp(0, (choices.len() as i64 - 1).max(0))
+}
+
+pub(in crate::rlv2) fn legacy_mode_gifts(
+    pkg: &Package,
+    ids: &[String],
+    mode: &str,
+    grade: i64,
+) -> Vec<Value> {
+    ids.iter()
+        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+        .filter_map(|buff| {
+            if buff.key != "init_mode_relic"
+                || buff.text("cond_mode").as_deref() != Some(mode)
+                || !buff
+                    .text("cond_mode_grade")?
+                    .split(',')
+                    .any(|n| n.parse::<i64>().ok() == Some(grade))
+            {
+                return None;
+            }
+            Some(json!({"id":buff.text("id")?,"count":1}))
+        })
+        .collect()
+}
+
+/// Winning yields a scrap draw. Neither the source-specific pool nor a
+/// fallback distribution is in the package; don't finish the battle for zero items.
+pub fn scrap_sacrifice_choice(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    choice: Option<&str>,
+    leave: bool,
+) -> RuleResult<Vec<Value>> {
+    match current_theme(state).as_deref() {
+        Some(super::super::rogue_4_mechanics::THEME) => return super::super::rogue_4_mechanics::resolve_exchange(state, pkg, now, choice, leave),
+        Some("rogue_5") => return super::super::rogue_5_copper::relic_exchange::resolve(state, pkg, now, choice, leave),
+        Some("rogue_2") => return super::super::rogue_2_events::resolve_exchange(state, pkg, now, choice, leave),
+        Some(super::super::rogue_3_story::THEME) => return super::super::rogue_3_exchange::resolve(state, pkg, now, choice, leave),
+        _ => {}
+    }
+    let mut current = live(state)?;
+    let mut player = current["player"].clone();
+    let pending = player.field_array("pending").or_bad_request("当前不在失与得")?;
+    let index = pending
+        .iter()
+        .position(|e| {
+            e.field_str("type") == Some("SACRIFICE")
+                && (super::super::rogue_6_relic_exchange::is_relic(e)
+                    || e.pointer("/content/sacrifice/type")
+                        .is_some_and(|t| t.as_i64() == Some(3) || t.as_str() == Some("SCRAP")))
+        }).or_bad_request("当前没有可结算的失与得交换")?;
+    if super::super::rogue_6_relic_exchange::is_relic(&pending[index]) {
+        return super::super::rogue_6_relic_exchange::resolve(
+            state, pkg, &current, index, choice, leave,
+        );
+    }
+    let mut pending = pending.clone();
+    let event_id = pending[index].field_str("index").or_internal("零件交换事件缺少编号")?
+        .to_string();
+    let exchanges = ["rlv2", "run", "scrapExchangeRemaining", event_id.as_str()];
+    if leave {
+        let mut pushes = Vec::new();
+        crate::ext::ext_remove(state, &exchanges)?;
+        pending.remove(index);
+        player["state"] = json!(if pending.is_empty() {
+            "WAIT_MOVE"
+        } else {
+            "PENDING"
+        });
+        player["pending"] = Value::Array(pending);
+        if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
+            state.save_part("module", current["module"].take())?;
+            state.save_part("map", current["map"].take())?;
+        }
+        state.save_part("player", player)?;
+        return Ok(pushes);
+    }
+    let inst = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的零件")?;
+    let remaining = crate::ext::ext_get_i64(state, &exchanges).unwrap_or(0);
+    RuleError::reject_if(remaining <= 0, "本次交换次数已耗尽")?;
+    let owned = inventory(&current)
+        .and_then(|rows| rows.get(inst))
+        .and_then(|v| v.get("id")).and_then(Value::as_str).or_bad_request("待交换零件不存在")?;
+    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+    let rarity = detail.dict_record("Items", owned)
+        .and_then(|v| v.i64("Rarity")).or_bad_request("待交换零件没有稀有度")?;
+    // 引擎配件目录的禁止产出与高稀有度专属产出；稀有度本身从 Items 读取。
+    let pool = candidates(pkg, |_| true)
+        .into_iter()
+        .filter(|id| match id.as_str() {
+            "rogue_6_scrap_G_01" | "rogue_6_scrap_G_08" | "rogue_6_scrap_G_12" => false,
+            "rogue_6_scrap_M_08" | "rogue_6_scrap_P_04" | "rogue_6_scrap_P_05"
+            | "rogue_6_scrap_P_06" => rarity == 4,
+            _ if owned == "rogue_6_scrap_G_13" => {
+                kind(pkg, id) == Some(Kind::Goods)
+                    && detail.dict_record("Items", id)
+                        .and_then(|v| v.i64("Rarity"))
+                        .is_some_and(|r| r > rarity)
+            }
+            _ => detail.dict_record("Items", id).and_then(|v| v.i64("Rarity")) == Some(rarity),
+        })
+        .collect::<Vec<_>>();
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("sacrifice-scrap|{inst}")));
+    let reward = pool.get(rng_below(&mut rng, pool.len())).or_bad_request("本稀有度没有可交换的零件")?;
+    let (_, active) = remove(&mut current, inst)?;
+    let mut pushes = gain(state, pkg, &mut current, reward, now)?;
+    if active {
+        pushes.push(vehicle_change());
+    }
+    if remaining == 1 {
+        crate::ext::ext_remove(state, &exchanges)?;
+    } else {
+        crate::ext::ext_set_i64(state, &exchanges, remaining - 1)?;
+    }
+    save(state, &current)?;
+    if remaining == 1 {
+        pending.remove(index);
+        player["state"] = json!(if pending.is_empty() {
+            "WAIT_MOVE"
+        } else {
+            "PENDING"
+        });
+        player["pending"] = Value::Array(pending);
+        if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
+            state.save_part("module", current["module"].take())?;
+            state.save_part("map", current["map"].take())?;
+        }
+        state.save_part("player", player)?;
+    }
+    run_counter_add(state, &["scrapExchanges"], 1);
+    Ok(pushes)
+}

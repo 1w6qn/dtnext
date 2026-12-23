@@ -43,18 +43,6 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn expire_rlv2_activity(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !dtnext_rules::rlv2::seed_expiry_due(&mut player.player, now)
-            && !player.package.as_deref().is_some_and(|p| dtnext_rules::rlv2::seed_needs_recovery(&mut player.player, p))
-        { return Ok(()); }
-        self.commit_user_request_checked(uid, now, OP_RLV2_EXPIRE_ACTIVITY, |player, pkg| {
-            let pkg = pkg.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
-            dtnext_rules::rlv2::expire_seed_activity(&mut player.player, pkg, now)?;
-            Ok(())
-        })
-    }
-
     pub(super) fn enable_rlv2_hope_pricing(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         if dtnext_rules::ext::ext_get_i64(state, &["rlv2", "hopePricingRevision"]).unwrap_or(0) >= 3 {

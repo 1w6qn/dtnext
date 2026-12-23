@@ -1,64 +1,118 @@
-use dtnext_rules_core::{
-    ext,
-    prelude::*,
-    random::{fnv1a_add, mix64},
-};
+use dtnext_rules_core::prelude::*;
+use crate::rlv2::pools::{PoolKind, RunPoolConfig};
+use dtnext_rules_core::random::{SeededRng, RandomSource};
 
-fn part(h: &mut u64, text: &str) {
-    fnv1a_add(h, &(text.len() as u64).to_le_bytes());
-    fnv1a_add(h, text.as_bytes());
-}
-
-pub(super) fn bind(
-    s: &mut PlayerState,
-    theme: &str,
-    mode: &str,
-    grade: i64,
-    now: i64,
-    predefined: Option<&str>,
-) -> RuleResult {
-    let mut root = 0xcbf29ce484222325;
-    part(&mut root, "dtnext/run/v1");
-    part(&mut root, theme);
-    if let Some(code) = ext::ext_get_str(s, &["rlv2", "run", "seed"]) {
-        part(&mut root, &code);
+pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
+    if n <= 1 {
+        0
     } else {
-        let uid = s.get(&["status", "uid"]).or_internal("缺失玩家标识")?;
-        part(&mut root, &uid.to_string());
-        part(&mut root, mode);
-        part(&mut root, predefined.unwrap_or_default());
-        fnv1a_add(&mut root, &grade.to_le_bytes());
-        fnv1a_add(&mut root, &now.to_le_bytes());
+        (rng.next_f64() * n as f64) as usize
     }
-    ext::ext_set(
-        s,
-        &["rlv2", "run", "randomRoot"],
-        json!({"version":1,"value":root}),
-    )?;
-    Ok(())
 }
-pub(super) fn below(
-    s: &mut PlayerState,
-    domain: &str,
-    address: &str,
-    upper: usize,
-) -> RuleResult<usize> {
-    RuleError::internal_if(upper == 0, "抽取池为空")?;
-    let root = ext::ext_get(s, &["rlv2", "run", "randomRoot"]).or_internal("单局随机根缺失")?;
-    RuleError::internal_if(root["version"] != 1, "未知随机规则版本")?;
-    let mut h = root["value"].as_u64().or_internal("单局随机根无效")?;
-    let path = ["rlv2", "run", "randomStreams", domain, address];
-    let mut cursor = ext::ext_get_i64(s, &path).unwrap_or(0);
-    part(&mut h, domain);
-    part(&mut h, address);
-    let range = upper as u64;
-    let threshold = range.wrapping_neg() % range;
-    loop {
-        let value = mix64(h.wrapping_add((cursor as u64).wrapping_mul(0x9e3779b97f4a7c15)));
-        cursor = cursor.checked_add(1).or_internal("随机序列耗尽")?;
-        if value >= threshold {
-            ext::ext_set_i64(s, &path, cursor)?;
-            return Ok((value % range) as usize);
-        }
+
+pub(super) fn active_pool_config(
+    state: &mut PlayerState,
+    theme: &str,
+) -> RuleResult<Option<RunPoolConfig>> {
+    crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
+        .as_ref()
+        .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
+        .transpose()
+}
+
+pub(super) fn pool_index(
+    rng: &mut SeededRng,
+    ids: &[String],
+    config: Option<&RunPoolConfig>,
+    kind: PoolKind,
+) -> Option<usize> {
+    if ids.is_empty() {
+        return None;
     }
+    let weighted =
+        config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
+    if !weighted {
+        return Some(rng_below(rng, ids.len()));
+    }
+    let total: usize = ids
+        .iter()
+        .map(|id| usize::from(config.and_then(|value| value.weight(kind, id)).unwrap_or(1)))
+        .sum();
+    if total == 0 {
+        return None;
+    }
+    let mut selected = rng_below(rng, total);
+    for (index, id) in ids.iter().enumerate() {
+        let weight = usize::from(config.and_then(|value| value.weight(kind, id)).unwrap_or(1));
+        if selected < weight {
+            return Some(index);
+        }
+        selected -= weight;
+    }
+    None
+}
+
+pub(super) fn pool_pick_indices(
+    rng: &mut SeededRng,
+    ids: &[String],
+    count: usize,
+    config: Option<&RunPoolConfig>,
+    kind: PoolKind,
+) -> Vec<usize> {
+    if ids.is_empty() || count == 0 {
+        return Vec::new();
+    }
+    let weighted =
+        config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
+    if !weighted {
+        let mut indices: Vec<usize> = (0..ids.len()).collect();
+        for i in (1..indices.len()).rev() {
+            let j = rng_below(rng, i + 1);
+            indices.swap(i, j);
+        }
+        indices.truncate(count.min(indices.len()));
+        indices.sort_unstable();
+        return indices;
+    }
+    let mut remaining: Vec<usize> = (0..ids.len()).collect();
+    let mut picked = Vec::new();
+    for _ in 0..count.min(ids.len()) {
+        let candidates: Vec<String> = remaining.iter().map(|&index| ids[index].clone()).collect();
+        let position = some_or!(pool_index(rng, &candidates, config, kind), break);
+        picked.push(remaining.remove(position));
+    }
+    picked.sort_unstable();
+    picked
+}
+
+pub(super) fn pick_pool_n(
+    rng_seed: u64,
+    ids: &[String],
+    count: usize,
+    config: Option<&RunPoolConfig>,
+    kind: PoolKind,
+) -> Vec<String> {
+    let mut rng = SeededRng::new(rng_seed);
+    pool_pick_indices(&mut rng, ids, count, config, kind)
+        .into_iter()
+        .filter_map(|index| ids.get(index).cloned())
+        .collect()
+}
+
+pub(super) fn rng_chance(rng: &mut SeededRng, probability: f64) -> bool {
+    rng.next_f64() < probability
+}
+
+pub(super) fn pick_n(rng_seed: u64, candidates: &[String], n: usize) -> Vec<String> {
+    if candidates.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let mut pool = candidates.to_vec();
+    let mut rng = SeededRng::new(rng_seed);
+    for i in (1..pool.len()).rev() {
+        let j = (rng.next_f64() * (i + 1) as f64) as usize;
+        pool.swap(i, j.min(i));
+    }
+    pool.truncate(n.min(pool.len()));
+    pool
 }

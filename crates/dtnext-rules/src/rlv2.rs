@@ -5,7 +5,7 @@ use dtnext_rules_rlv2::{Context, Services};
 use crate::{medal_progress, mission_progress, special_operator};
 
 pub fn context(package: &Package) -> Context<'_> {
-    Context::new(package, &SERVICES)
+    Context { package, services: &SERVICES }
 }
 
 static SERVICES: Services = Services {
