@@ -212,9 +212,11 @@ struct DeletedValue {
 /// 同一客户端会话跨驻留淘汰时暂存尚未投递的删除。
 pub struct PendingDeletes(Vec<DeletedValue>);
 
-impl PendingDeletes {
-    pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let rows: Vec<(Vec<String>, Option<String>)> = dtnext_json::from_slice(bytes)?;
+type PendingDeletionRow = (Vec<String>, Option<String>);
+
+impl PlayerState {
+    pub fn restore_pending_delta(&mut self, bytes: &[u8]) -> Result<()> {
+        let (modified, rows): (Option<String>, Vec<PendingDeletionRow>) = dtnext_json::from_slice(bytes)?;
         let mut values = Vec::with_capacity(rows.len());
         for (path, old) in rows {
             anyhow::ensure!(path.len() >= 2, "invalid pending deletion path");
@@ -223,17 +225,26 @@ impl PendingDeletes {
                 .transpose()?.map(Arc::new);
             values.push(DeletedValue { path, object });
         }
-        Ok(Self(values))
+        if let Some(key) = modified {
+            anyhow::ensure!(key != EXT_PARTITION, "invalid pending delta partition");
+            let &idx = self.index.get(&key).ok_or_else(|| anyhow!("missing pending delta partition {key}"))?;
+            // 快照已保存终态，恢复客户端投递标记不应再次触发落库。
+            self.parts[idx].dirty = true;
+            self.parts[idx].whole = true;
+        }
+        self.deleted.extend(values);
+        Ok(())
     }
-}
 
-impl PlayerState {
     pub fn has_pending_deletes(&self) -> bool {
         !self.deleted.is_empty()
     }
 
-    pub fn encode_pending_deletes(&self) -> Result<Option<Vec<u8>>> {
-        if self.deleted.is_empty() {
+    pub fn encode_pending_delta(&self, partition: &str) -> Result<Option<Vec<u8>>> {
+        let modified = self.index.get(partition)
+            .is_some_and(|&idx| self.parts[idx].dirty)
+            .then_some(partition);
+        if modified.is_none() && self.deleted.is_empty() {
             return Ok(None);
         }
         let rows: Vec<_> = self.deleted.iter().map(|removed| {
@@ -244,7 +255,7 @@ impl PlayerState {
             });
             (&removed.path, old)
         }).collect();
-        Ok(Some(serde_json::to_vec(&rows)?))
+        Ok(Some(serde_json::to_vec(&(modified, rows))?))
     }
 
     pub fn take_pending_deletes(&mut self) -> Option<PendingDeletes> {

@@ -66,7 +66,7 @@ pub(super) struct ShardStore {
     dirty: HashSet<String>,
     /// 需要写入完整基线的玩家，包括新账号和整档导入。
     full_save: HashSet<String>,
-    delete_epoch: [u8; 16],
+    delta_epoch: [u8; 16],
 }
 
 impl ShardStore {
@@ -180,7 +180,7 @@ impl PreparedStore {
             snapshot_cycle: None,
             dirty: HashSet::new(),
             full_save: HashSet::new(),
-            delete_epoch: rand::random(),
+            delta_epoch: rand::random(),
         })
     }
 }
@@ -400,14 +400,14 @@ impl ShardStore {
     }
 
     fn save_evicted(&mut self, uid: &str, state: &mut PlayerState) -> Result<()> {
-        let pending = state.encode_pending_deletes()?;
+        let pending = state.encode_pending_delta("rlv2")?;
         if pending.is_none() && !self.dirty.contains(uid) && !self.full_save.contains(uid)
             && state.persist_dirty_partitions().is_empty()
         {
             return Ok(());
         }
         let rows = pending.map(|body| {
-            let mut row = self.delete_epoch.to_vec();
+            let mut row = self.delta_epoch.to_vec();
             row.extend(body);
             (format!("pending-delta:{uid}"), row)
         });
@@ -421,13 +421,13 @@ impl ShardStore {
     }
 
     // The row is a handoff for this service run, not a delta for a later login.
-    fn take_evicted_deletes(&self, uid: &str, mut database: Option<&mut Phase>) -> Result<Option<dtnext_state::PendingDeletes>> {
+    fn restore_evicted_delta(&self, uid: &str, state: &mut PlayerState, mut database: Option<&mut Phase>) -> Result<()> {
         let key = format!("pending-delta:{uid}");
-        let Some(row) = Phase::observe(database.as_deref_mut(), || self.db.aux_get(&key))? else { return Ok(None) };
-        let deletes = row.strip_prefix(self.delete_epoch.as_slice())
-            .map(dtnext_state::PendingDeletes::decode).transpose()?;
-        Phase::observe(database, || self.db.aux_apply_durable(&[], &[key]))?;
-        Ok(deletes)
+        let Some(row) = Phase::observe(database.as_deref_mut(), || self.db.aux_get(&key))? else { return Ok(()) };
+        if let Some(body) = row.strip_prefix(self.delta_epoch.as_slice()) {
+            state.restore_pending_delta(body)?;
+        }
+        Phase::observe(database, || self.db.aux_apply_durable(&[], &[key]))
     }
 
     fn prepare_snapshot(&mut self, uid: &str, state: &PlayerState, replace: bool) -> Result<PlayerSnapshot> {
@@ -595,9 +595,7 @@ impl ShardStore {
                 state
             }
         };
-        if let Some(deletes) = self.take_evicted_deletes(uid, database)? {
-            state.restore_pending_deletes(deletes);
-        }
+        self.restore_evicted_delta(uid, &mut state, database)?;
         self.pending.remove(uid);
         Ok(state)
     }

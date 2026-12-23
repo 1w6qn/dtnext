@@ -139,13 +139,13 @@ mod live {
         Ok(dtnext_json::from_slice(&data)?)
     }
 
-    fn state(cli: &Path) -> Result<Value> {
-        let token = format!("audit-{}", uuid::Uuid::new_v4().simple());
+    pub(super) fn automation(cli: &Path, command: &str, params: Value) -> Result<Value> {
+        let token = format!("gpui-{}", uuid::Uuid::new_v4().simple());
         let start = Instant::now();
         let mut reply = query(
             cli,
             json!({"op":"automation","name":"submit","args":[{
-                "command":"game_state","params":{},"timeoutMs":2000,"clientToken":token
+                "command":command,"params":params,"timeoutMs":2000,"clientToken":token
             }]}),
         )?;
         while matches!(reply["state"].as_str(), Some("pending" | "running")) {
@@ -157,7 +157,11 @@ mod live {
             )?;
         }
         ensure!(reply["state"] == "completed", "实时状态不可用");
-        let state = &reply["result"];
+        Ok(reply["result"].take())
+    }
+
+    fn state(cli: &Path) -> Result<Value> {
+        let state = automation(cli, "game_state", json!({}))?;
         let local = &state["localService"];
         let connection = local.is_object().then(|| {
         let endpoint = local["endpoint"].as_str().filter(|s|
@@ -294,6 +298,31 @@ mod live {
 mod plugins;
 
 pub(super) use bridge::{bridge_status, bridge_status_at, resolve};
+
+pub(crate) fn sync_roguelike(
+    repo: &Path,
+    service: &crate::service::Service,
+    uid: &str,
+) -> Result<bool> {
+    let processes = os::processes("Arknights");
+    let [pid] = processes.as_slice() else {
+        ensure!(processes.is_empty(), "多个游戏进程，无法确定同步目标");
+        return Ok(false);
+    };
+    let exe = os::process_path(*pid).context("无法确认游戏路径")?;
+    let dir = exe
+        .parent()
+        .and_then(|path| directory(&path_text(path)))
+        .context("无法确认客户端安装目录")?;
+    let (cli, _) = resolve(repo, &dir, "runtime")?;
+    ensure!(os::listening(service.game, service.pid), "游戏服务已停止");
+    let result = live::automation(
+        &cli,
+        "sync_roguelike",
+        json!({"uid":uid,"port":service.game}),
+    )?;
+    result["requested"].as_bool().context("未收到同步回执")
+}
 
 pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
     match op {

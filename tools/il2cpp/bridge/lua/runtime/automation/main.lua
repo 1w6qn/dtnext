@@ -1534,6 +1534,30 @@ handlers.alert_state=function(p)
     canCheckIn=get(checkIn,'canCheckIn')==true,
     recruit={slots=total,locked=locked,idle=idle,busy=busy,ready=ready}}
 end
+handlers.sync_roguelike=function(p)
+  fields(p,{uid=true,port=true})
+  local uid=stringValue(p.uid,'uid',64)
+  local endpoint='http://127.0.0.1:'..integer(p.port,1024,65535,'port')
+  local service=manager():Instance('local-service')
+  if not service or not service.enabled or not service.ready or not service.synced
+    or service.remote or service.endpoint~=endpoint or (DTNEXT_SERVER_SWITCH and DTNEXT_SERVER_SWITCH.pending) then
+    return {requested=false}
+  end
+  local net=service:network()
+  if not net or net~=service.owner or get(net,'uid')~=uid or get(get(net,'networkConfig'),'gameServerUrl')~=endpoint then
+    return {requested=false}
+  end
+  -- 让游戏的请求队列接收并应用 playerDataDelta，避免控制台先消费增量。
+  local sender=CS.Torappu.Lua.LuaSender
+  local options=sender.Options()
+  options.serviceCode='/account/syncStatus'
+  options.body='{}'
+  options.useInvisibleMask=true
+  options.concurrentType=CS.Torappu.UI.UISender.ConcurrentType.ENQUEUE
+  local id=sender.SendRequest(options)
+  if not id or id=='' then fail('游戏未接受同步请求') end
+  return {requested=true}
+end
 handlers.game_state=function(p)
   fields(p,{})
   local result={battle=handlers.battle_state({}),overlay=handlers.overlay_state({}),pluginsReady=DTNEXT_MANAGER~=nil}
