@@ -54,8 +54,7 @@ pub(in crate::rlv2) fn scene(
     current: &Value,
     node: &Value,
     zone: i64,
-    node_index: &str,
-    now: i64,
+    draw:u64,
 ) -> Option<&'static str> {
     const BOUNDARY: [&str; 6] = [
         "scene_ro4_nportal1_enter",
@@ -109,7 +108,7 @@ pub(in crate::rlv2) fn scene(
     if kind != 32 {
         return None;
     }
-    let roll = seed(now, THEME, &format!("story|{zone}|{node_index}")) % 4;
+    let roll = draw % 4;
     if roll != 0 {
         return None;
     }

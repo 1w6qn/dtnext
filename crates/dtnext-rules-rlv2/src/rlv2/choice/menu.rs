@@ -167,18 +167,8 @@ pub(super) fn scene_choice_available_with_pkg(
     if let Some(allowed) = authored_choice_condition(current, detail, choice) {
         return allowed;
     }
-    if let Some(names) = required_items(&choice.locked) {
-        let mut matched = Vec::new();
-        for name in names {
-            let mut rows = dtnext_data::record::key_values(detail.list("Items"))
-                .filter(|(_, row)| row.str("Name") == Some(name));
-            let Some((id, _)) = rows.next() else { return false };
-            if rows.next().is_some() { return false; }
-            matched.push(id);
-        }
-        return matched.into_iter().all(|id| has_relic(current, id) || scrap::has_instance(current, id)
-            || current["inventory"]["consumable"][id].as_i64().is_some_and(|n| n > 0))
-            && choice_costs_affordable(current, player, &choice.description);
+    if let Some(allowed) = bound_item_requirement(pkg,detail,current,choice) {
+        return allowed && choice_costs_affordable(current,player,&choice.description);
     }
     if theme == "rogue_5" {
         if let Some(fee) = routes::garden_pacify_fee(choice) {
@@ -268,6 +258,74 @@ fn required_items(locked: &str) -> Option<Vec<&str>> {
         if rest.is_empty() { return Some(names); }
         text = rest.strip_prefix('和')?;
     }
+}
+
+/// Only the original text is bound. The index belongs to this exact Package;
+/// different resource versions never share names or the decision that a name is ambiguous.
+type RequiredNames = std::collections::BTreeMap<String,Option<Vec<String>>>;
+struct BoundSceneRequirements {
+    held: std::collections::BTreeMap<String,RequiredNames>,
+    chances: std::collections::BTreeMap<String,std::collections::BTreeMap<String,usize>>,
+}
+fn explicit_success_percent(desc:&str)->Option<usize> {
+    let mut hits=desc.match_indices("%</>概率").filter_map(|(position,marker)|{
+        let following=desc[position+marker.len()..].split(['，','。','；','<']).next()?;
+        if !following.contains("成功") { return None }
+        let (before,number)=desc[..position].rsplit_once('>')?;
+        let (theme,tag)=before.rsplit_once("<@ro")?.1.split_once('.')?;
+        if !matches!(tag,"get"|"lose") || !theme.bytes().all(|c|c.is_ascii_digit())
+            || number.is_empty() || !number.bytes().all(|c|c.is_ascii_digit()) {return None}
+        number.parse::<usize>().ok().filter(|&n|n<=100)
+    });
+    let one=hits.next()?; hits.next().is_none().then_some(one)
+}
+fn scene_bindings(pkg:&Package)->std::sync::Arc<BoundSceneRequirements> {
+    use crate::rlv2::content::RogueTables;
+    pkg.cached_projection(|| {
+        let mut held=std::collections::BTreeMap::new();
+        let mut chances=std::collections::BTreeMap::new();
+        if let Some(root)=pkg.rogue_root() {
+            for (theme,detail) in dtnext_data::record::key_values(root.list("Details")) {
+                held.insert(theme.to_owned(),bind_items(&detail));
+                let values=dtnext_data::record::key_values(detail.list("Choices")).filter_map(|(id,row)|
+                    Some((id.to_owned(),explicit_success_percent(row.nonempty_str("Description")?)?))).collect();
+                chances.insert(theme.to_owned(),values);
+            }
+        }
+        BoundSceneRequirements{held,chances}
+    })
+}
+pub(super) fn bound_percent(pkg:&Package,theme:&str,choice:&str)->Option<usize> {
+    scene_bindings(pkg).chances.get(theme)?.get(choice).copied()
+}
+fn bind_items(detail:&Record<'_>) -> RequiredNames {
+    use std::collections::BTreeMap;
+    let mut by_name=BTreeMap::<&str,Option<&str>>::new();
+    for (id,item) in dtnext_data::record::key_values(detail.list("Items")) {
+        if let Some(name)=item.nonempty_str("Name") {
+            by_name.entry(name).and_modify(|id|*id=None).or_insert(Some(id));
+        }
+    }
+    dtnext_data::record::key_values(detail.list("Choices")).filter_map(|(id,row)| {
+        let names=required_items(row.nonempty_str("LockedCoverDesc")?)?;
+        let ids=names.into_iter().map(|name| by_name.get(name).copied().flatten().map(str::to_owned)).collect();
+        Some((id.to_owned(),ids))
+    }).collect()
+}
+
+pub(super) fn bound_item_requirement(pkg:Option<&Package>,detail:&Record<'_>,current:&Value,choice:&ChoiceRow)->Option<bool> {
+    if choice.locked.is_empty() { return None; }
+    let held=|ids:&Option<Vec<String>>| ids.as_ref().is_some_and(|ids| ids.iter().all(|id| {
+        has_relic(current,id) || scrap::has_instance(current,id)
+            || current["inventory"]["consumable"][id].as_i64().is_some_and(|n|n>0)
+    }));
+    if let Some(pkg)=pkg {
+        let index=scene_bindings(pkg);
+        let theme=current["game"]["theme"].as_str()?;
+        return index.held.get(theme)?.get(&choice.id).map(held);
+    }
+    required_items(&choice.locked)?;
+    bind_items(detail).get(&choice.id).map(held)
 }
 
 pub(super) fn available_hope(player: &Value) -> i64 {

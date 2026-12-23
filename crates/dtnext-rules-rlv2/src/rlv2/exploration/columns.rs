@@ -102,7 +102,8 @@ pub(in crate::rlv2) mod rogue_1 {
         )
     }
     fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
-        let scene = rogue_1_endings::scene(v.state, v.pkg, v.current, v.landing.zone, v.landing.kind, &v.landing.index, v.pool)?;
+        let draw=v.scene_seed("rogue_1","route")?;
+        let scene = rogue_1_endings::scene(v.state, v.pkg, v.current, v.landing.zone, v.landing.kind, draw, v.pool)?;
         Ok(scene.map(str::to_owned))
     }
     fn before_save_player(v: &mut NodeVisit<'_, '_, '_>, player: &mut Value) -> RuleResult {
@@ -351,7 +352,7 @@ pub(in crate::rlv2) mod rogue_3 {
         rogue_3_chaos::growth_reward(f.state, f.pkg, f.current, f.player, before);
         rogue_3_progress::enter_zone(f.state, f.pkg, f.current, zone);
         rogue_3_chaos::record_changes(f.state, f.pkg, f.current, f.now)?;
-        rogue_3_story::prepare_expedition_return(f.state, f.pkg, f.current, zone, f.now)?;
+        rogue_3_story::prepare_expedition_return(f.state, f.pkg, f.current, zone)?;
         f.state.save_part("module", &f.current["module"])?;
         run_counter_add(f.state, &["passedZones"], 1);
         let seq = next_event_index(f.state)?;
@@ -391,11 +392,13 @@ pub(in crate::rlv2) mod rogue_3 {
         Ok(())
     }
     fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
+        let draw=v.scene_seed("rogue_3","entry")?;
         Ok(rogue_3_story::scene(v.state, v.detail, v.current, &v.landing.zone_key, &v.landing.index,
-            &v.landing.node, v.landing.kind, v.now))
+            &v.landing.node, v.landing.kind, draw))
     }
     fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
-        rogue_3_story::filter_scene(v.state, v.current, scene);
+        let draw=v.scene_seed("rogue_3","portal-options")?;
+        rogue_3_story::filter_scene(v.state, v.current, scene, draw);
         Ok(())
     }
     fn after_queue(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
@@ -743,13 +746,15 @@ pub(in crate::rlv2) mod rogue_4 {
         Ok(Some(event))
     }
     fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
-        Ok(rogue_4_story::scene(v.state, v.current, &v.landing.node, v.landing.zone, &v.landing.index, v.now)
+        let draw=v.scene_seed("rogue_4","route")?;
+        Ok(rogue_4_story::scene(v.state, v.current, &v.landing.node, v.landing.zone, draw)
             .map(str::to_owned))
     }
     fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
         rogue_4_story::filter_options(v.state, v.current, scene);
         if v.landing.kind == EV_WISH {
-            rogue_4_wish::configure(v.pkg, v.detail, v.current, &v.current["player"], scene, v.now, v.index)?;
+            let draw=v.reward_seed("rogue_4","wish")?;
+            rogue_4_wish::configure(v.pkg, v.detail, v.current, &v.current["player"], scene, draw)?;
         }
         Ok(())
     }
@@ -855,12 +860,14 @@ pub(in crate::rlv2) mod rogue_5 {
     }
 
     fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
-        crate::rlv2::rogue_5_combat::wrath_on_nonbattle_entry(v.pkg, v.current, v.now, v.index);
+        let wrath = v.reward_seed("rogue_5","node-wrath")?;
+        crate::rlv2::rogue_5_combat::wrath_on_nonbattle_entry(v.pkg, v.current, wrath);
         rogue_5_mechanics::on_enter(v.state, v.pkg, v.current, v.landing.zone, v.landing.kind)?;
         if v.first_visit() {
             rogue_5_copper::grant_nonbattle_rewards(v.state, v.pkg, v.detail, v.current, v.now)?;
+            let agent_rewards = v.reward_seed("rogue_5","agent-node-rewards")?;
             rogue_5_copper::agent::grant_node_rewards(
-                v.state, v.pkg, v.detail, v.current, v.landing.zone, &v.landing.index, v.landing.kind, v.index, v.now,
+                v.state, v.pkg, v.detail, v.current, v.landing.zone, &v.landing.index, v.landing.kind, agent_rewards, v.now,
             )?;
             if !portal::is_sky_zone(v.current, v.landing.zone) {
                 let node = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind);

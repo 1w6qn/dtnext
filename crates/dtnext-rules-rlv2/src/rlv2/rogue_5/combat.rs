@@ -693,7 +693,7 @@ fn wrath_runes(pkg: &Package, current: &Value) -> Vec<Value> {
 
 /// Fires on accepted scene landings, not on preview, option selection or replay.
 pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
-    pkg: &Package, current: &mut Value, now: i64, sequence: i64,
+    pkg: &Package, current: &mut Value, landing_seed: u64,
 ) {
     let mut effects = buffs::BuffSet::default();
     let phase = buffs::Phase::Map.name();
@@ -713,7 +713,7 @@ pub(in crate::rlv2) fn wrath_on_nonbattle_entry(
         }
         effects.emit_once(phase, "rogue_5_wrath_4", 0, buff);
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("wrath|scene|{sequence}")));
+    let mut rng = SeededRng::new(landing_seed);
     for buff in effects.iter(phase, "node_entry_resource_cost") {
         if !buff.num("prob").is_some_and(|prob| rng_chance(&mut rng, prob)) {
             continue;

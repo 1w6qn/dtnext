@@ -192,22 +192,6 @@ pub(in crate::rlv2) fn confirm_story_dice(state: &mut PlayerState, index: &str, 
     Ok(())
 }
 
-pub(in crate::rlv2) fn feeding_branch(
-    menus: crate::rlv2::catalog::SceneMenus<'_>,
-    detail: &Record<'_>, scene: &Value, row: &scene::ChoiceRow, now: i64, index: &str,
-) -> RuleResult<Option<String>> {
-    if row.id != "choice_ro2_8_3" { return Ok(None); }
-    RuleError::reject_if(row.ty != 3 || scene["id"] != "scene_ro2_8_2", "当前不在设身处地的继续喂食阶段")?;
-    let chance: usize = row.description.strip_prefix("消耗<@ro2.lose>2</>目标生命，只有<@ro2.lose>")
-        .and_then(|copy| copy.strip_suffix("%</>概率喂食成功"))
-        .and_then(|text| text.parse().ok()).filter(|n| (1..=100).contains(n))
-        .or_bad_request("原包缺少继续喂食的概率")?;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("feed|{index}")));
-    let next = if rng_below(&mut rng, 100) < chance { "scene_ro2_8_1" } else { "scene_ro2_8_4" };
-    scene_options(menus, detail, next).or_bad_request("原包缺少喂食所需续幕")?;
-    Ok(Some(next.into()))
-}
-
 const SAFE_HOUSE_TITLE: &str = "安全屋";
 const SAFE_HOUSE_EXTRA: &str = "活用安全屋";
 const SAFE_HOUSE_REWARD_SCENE: &str = "scene_ro2_rest_7";

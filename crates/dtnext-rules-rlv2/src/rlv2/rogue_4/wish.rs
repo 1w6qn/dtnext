@@ -141,8 +141,7 @@ pub(in crate::rlv2) fn configure(
     current: &Value,
     player: &Value,
     scene: &mut Value,
-    now: i64,
-    event: i64,
+    draw: u64,
 ) -> RuleResult {
     if !matches!(
         scene["id"].as_str(),
@@ -161,7 +160,7 @@ pub(in crate::rlv2) fn configure(
     let mut extra = Map::new();
     let mut all = Vec::new();
     let mut offered = std::collections::BTreeSet::new();
-    let mut rng = SeededRng::new(seed(now, super::super::rogue_4_mechanics::THEME, &format!("wish|{event}")));
+    let mut rng = SeededRng::new(draw);
 
     let specific = yearning
         .then(|| specific_reward(pkg, current, player))

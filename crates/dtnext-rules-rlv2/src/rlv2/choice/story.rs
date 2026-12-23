@@ -45,7 +45,7 @@ pub(in crate::rlv2) mod grid {
         pub(in crate::rlv2) fn resolve_story(
             self, state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>, current: &mut Value,
             player: &mut Value, now: i64, choice: &ChoiceRow, saved_preview: Option<&str>,
-            scene: &Value, event: &str,
+            scene: &Value, event: &str, reward_seed:u64,
         ) -> RuleResult<StoryFollowup> {
             if story::apply_wish_upgrade(state, detail, current, player, scene, &choice.id, event)? {
                 engine::portal::resolve_scene_node(current);
@@ -57,7 +57,8 @@ pub(in crate::rlv2) mod grid {
             } else { saved_preview };
             engine::portal::resolve_scene_node(current);
             let change = story::resolve(
-                state, pkg, detail, current, player, now, &choice.id, &choice.next_scene, &choice.item_id, saved_preview,
+                state, pkg, detail, current, player, now, &choice.id, &choice.next_scene, &choice.item_id, saved_preview, reward_seed,
+                scene["choiceAdditional"][&choice.id]["costs"].as_array().map(Vec::as_slice).unwrap_or(&[]),
             )?;
             Ok(StoryFollowup { events: change.events, pushes: change.pushes, map_changed: change.map_changed })
         }
@@ -310,12 +311,8 @@ pub(in crate::rlv2) mod routes {
     }
 
     pub(in crate::rlv2) fn authored_chance_destination(
-        menus: crate::rlv2::catalog::SceneMenus<'_>,
-        detail: &Record<'_>, theme: &str, scene: &Value, row: &ChoiceRow, now: i64, index: &str,
+        detail: &Record<'_>, theme: &str, scene: &Value, row: &ChoiceRow, sampled: i64, scope: &str,
     ) -> RuleResult<Option<String>> {
-        if theme == "rogue_2" {
-            return engine::rogue_2_events::feeding_branch(menus, detail, scene, row, now, index);
-        }
         if theme != "rogue_1" || !matches!(row.id.as_str(),
             "choice_3_1" | "choice_3_2" | "choice_3_3" | "choice_3_4" | "choice_3_5") {
             return Ok(None);
@@ -323,18 +320,18 @@ pub(in crate::rlv2) mod routes {
         let (round, chance) = music_round(row).or_bad_request("原包缺少音乐挑战本轮的明确概率")?;
         let origin = if round == 1 { "scene_3_enter".to_owned() } else { format!("scene_3_{}", round - 1) };
         RuleError::reject_if(scene["id"].as_str() != Some(origin.as_str()), "音乐挑战选项不属于当前轮")?;
-        let mut rng = engine::SeededRng::new(engine::seed(now, theme, &format!("music|{index}|{round}")));
+        let mut rng = engine::SeededRng::new(engine::seed(sampled, theme, &format!("music|{scope}|{round}")));
         let next = if engine::rng_below(&mut rng, 100) < chance { 5 } else { round };
         let next = format!("scene_3_{next}");
         RuleError::reject_if(castle_music_menu(detail, &next).is_none(), "原包缺少音乐挑战对应的续幕")?;
         Ok(Some(next))
     }
 
-    pub(in crate::rlv2) fn project_destination(theme: &str, now: i64, index: &str, row: &mut ChoiceRow) {
+    pub(in crate::rlv2) fn project_destination(theme: &str, sampled: i64, scope: &str, row: &mut ChoiceRow) {
         if row.id == "choice_ro3_ex3_1" {
-            let mut rng = engine::SeededRng::new(engine::seed(now, theme, index));
+            let mut rng = engine::SeededRng::new(engine::seed(sampled, theme, scope));
             row.next_scene = format!("scene_ro3_ex3_{}", 1 + engine::rng_below(&mut rng, 5));
-        } else if let Some(scene) = engine::rogue_4_story::auction_result(&row.id, now, index) {
+        } else if let Some(scene) = engine::rogue_4_story::auction_result(&row.id, sampled, scope) {
             row.next_scene = scene;
         }
     }

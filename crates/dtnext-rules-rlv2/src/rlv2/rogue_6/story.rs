@@ -651,7 +651,8 @@ pub(in crate::rlv2) fn prepare_clues(
             if effect.zone != zone
                 || detail.dict_record("Items", effect.marker).is_none()
                 || effect.not_hold_relic.is_some_and(|id| has_relic(current, id))
-                || effect.not_hold_feature.is_some_and(|id| has_relic(current, id))
+                || effect.not_hold_feature.is_some_and(|id| has_relic(current,id)
+                    || current["inventory"]["consumable"][id].as_i64().is_some_and(|count|count>0))
                 || effect.stage.is_some_and(|stage| detail.dict_record("Stages", stage).is_none())
             {
                 continue;
@@ -799,6 +800,8 @@ pub(in crate::rlv2) fn resolve(
     next: &str,
     reward: &str,
     preview: Option<&str>,
+    reward_seed:u64,
+    shown_costs:&[Value],
 ) -> RuleResult<StoryChange> {
     RuleError::reject_if(!allowed(current, choice), "不满足命运节点的选项条件")?;
     let mut out = StoryChange {
@@ -863,7 +866,7 @@ pub(in crate::rlv2) fn resolve(
                 out.pushes.extend(super::super::rogue_6_relics::gain(state, pkg, detail, current, player, reward, now)?);
             }
             "choice_ro6_sacrifice2_20" => {
-                out.pushes.extend(scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, now, Some(choice))?);
+                out.pushes.extend(scrap::pay_scene_instances(pkg, current, scrap::Kind::Goods, 2, reward_seed as i64, Some(choice), shown_costs)?);
                 scrap::removal_delta(state, current)?;
             }
             "choice_ro6_sacrifice2_21" | "choice_ro6_end5_3" => {
@@ -905,7 +908,7 @@ pub(in crate::rlv2) fn resolve(
             }
             "choice_ro6_bomb1_2" => {
                 if let Some(id) =
-                    scrap::random_id(pkg, |kind| kind == scrap::Kind::Move, now, choice)
+                    scrap::random_id(pkg, |kind| kind == scrap::Kind::Move, reward_seed as i64, choice)
                 {
                     out.pushes
                         .extend(scrap::gain(state, pkg, current, &id, now)?);

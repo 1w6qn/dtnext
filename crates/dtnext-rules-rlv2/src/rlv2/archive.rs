@@ -352,9 +352,16 @@ pub(in crate::rlv2) mod ending_details {
     }
 
     pub(in crate::rlv2) fn note_scene_choice(
-        state: &mut PlayerState, pkg: &Package, current: &Value, scene_id: &str, choice_id: &str, now: i64,
+        state: &mut PlayerState, pkg: &Package, current: &Value, scene: &Value, choice_id: &str, now: i64,
     ) -> RuleResult {
         let Some(index) = current_step(current) else { return Ok(()); };
+        let Some(scene_id) = scene["id"].as_str() else { return Ok(()); };
+        let mut shown=serde_json::Map::new();
+        for key in ["id","choices","choiceAdditional"] {
+            if let Some(value)=scene.get(key) { shown.insert(key.to_owned(),value.clone()); }
+        }
+        shown.insert("choice".to_owned(),json!(choice_id));
+        append(state,&["rlv2","run","steps",&index.to_string(),"scenes","list"],Value::Object(shown))?;
         let Some(theme) = current["game"]["theme"].as_str() else { return Ok(()); };
         let Some(detail) = pkg.rogue_detail(theme) else { return Ok(()); };
         if detail.dict_record("ChoiceScenes", scene_id).is_none()

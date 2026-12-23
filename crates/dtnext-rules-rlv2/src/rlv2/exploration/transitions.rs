@@ -398,6 +398,10 @@ impl NodeVisit<'_, '_, '_> {
         let visit = super::visit_key(&self.current["player"], p.zone, p.x, p.y, true);
         Ok(crate::rlv2::random::RunRandom::load(self.state)?.derive(crate::rlv2::random::RngDomain::Reward, &[theme, &visit, purpose]))
     }
+    pub(super) fn scene_seed(&mut self, theme:&str, purpose:&str)->RuleResult<u64> {
+        let visit=crate::rlv2::exploration::visit_key(&self.current["player"],self.landing.zone,self.landing.x,self.landing.y,true);
+        Ok(crate::rlv2::random::RunRandom::load(self.state)?.derive(crate::rlv2::random::RngDomain::Scene,&[theme,&visit,purpose]))
+    }
     pub(super) fn first_visit(&self) -> bool {
         self.landing.node.get("fts").is_none()
     }

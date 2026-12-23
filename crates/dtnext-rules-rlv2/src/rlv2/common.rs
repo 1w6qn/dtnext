@@ -142,6 +142,33 @@ pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
         .filter_map(|(ending, grade)| Some((ending.as_str(), grade.as_i64()?)))
 }
 
+pub(super) fn cleared_normal_ending(state: &mut PlayerState, theme: &str, ending: &str) -> bool {
+    if state
+        .get_i64_or_zero(&[
+            "rlv2",
+            "outer",
+            theme,
+            "record",
+            "endingCnt",
+            "NORMAL",
+            ending,
+        ])
+        > 0
+    {
+        return true;
+    }
+    state
+        .get(&["rlv2", "outer", theme, "record", "bandCnt"])
+        .and_then(|rows| {
+            rows.as_object().map(|bands| {
+                bands
+                    .values()
+                    .any(|band| band[ending].i64_or_zero() > 0)
+            })
+        })
+        .unwrap_or(false)
+}
+
 pub(super) fn best_grade_with_history(outer: &Value, ending_prefix: &str) -> Option<i64> {
     let bands = band_grades(outer)
         .filter(|(ending, _)| ending.starts_with(ending_prefix))

@@ -7,6 +7,19 @@ use super::runtime::profile::{choice as selection, Topic};
 use selection::{flow, grid, menu, rewards, rolls, routes, SceneStyle};
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OrdinaryAction { Leave, Next, NextProb, Trade, TradeProb, TradeProbShow }
+impl OrdinaryAction {
+    fn read(pkg:&Package, ty:i64)->Option<Self> {
+        Some(match pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType",ty)? {
+            "LEAVE"=>Self::Leave, "NEXT"=>Self::Next, "NEXT_PROB"=>Self::NextProb,
+            "TRADE"=>Self::Trade, "TRADE_PROB"=>Self::TradeProb, "TRADE_PROB_SHOW"=>Self::TradeProbShow,
+            _=>return None,
+        })
+    }
+    fn branches(self)->bool { matches!(self,Self::NextProb|Self::TradeProb|Self::TradeProbShow) }
+}
+
 const CHOICE_LEAVE: i64 = 1;
 const CHOICE_TELEPORT: i64 = 7;
 const CHOICE_EXPEDITION: i64 = 8;
@@ -307,6 +320,14 @@ struct ChoiceCostReceipt {
     collapse_growth_already_rewarded: bool,
 }
 
+fn note_gold_payment(state:&mut PlayerState,pkg:&Package,current:&Value,player:&mut Value,theme:&str,paid:i64)->RuleResult {
+    if paid<=0 { return Ok(()) }
+    if matches!(theme,"rogue_2"|"rogue_3") { super::monthly::note_gold_spent(state,pkg,&current["game"],paid)?; }
+    if theme=="rogue_2" { routes::commission_gold_spent(player,paid); }
+    if matches!(theme,"rogue_1"|"rogue_4"|"rogue_5"|"rogue_6") { run_counter_add(state,&["goldSpent"],paid); }
+    Ok(())
+}
+
 fn apply_choice_cost(
     cost: Option<DescribedCost<'_>>,
     state: &mut PlayerState,
@@ -315,7 +336,8 @@ fn apply_choice_cost(
     current: &mut Value,
     player: &mut Value,
     choice: &ChoiceRow,
-    now: i64,
+    cost_seed:i64,
+    shown_costs:&[Value],
     pushes: &mut Vec<Value>,
     receipt: &mut ChoiceCostReceipt,
 ) -> RuleResult {
@@ -365,24 +387,24 @@ fn apply_choice_cost(
             return Ok(());
         }
         if resource.contains("加工品") && choice.description.contains("消耗随机") {
-            pushes.extend(scrap::consume_by_kind(
+            pushes.extend(scrap::pay_scene_instances(
                 pkg,
                 current,
                 scrap::Kind::Move,
                 amount.max(1) as usize,
-                now,
-                Some(&choice.description),
+                cost_seed,
+                Some(&choice.description), shown_costs,
             )?);
             return Ok(());
         }
         if resource.contains("自然物") && choice.description.contains("消耗随机") {
-            pushes.extend(scrap::consume_by_kind(
+            pushes.extend(scrap::pay_scene_instances(
                 pkg,
                 current,
                 scrap::Kind::Goods,
                 amount.max(1) as usize,
-                now,
-                Some(&choice.description),
+                cost_seed,
+                Some(&choice.description), shown_costs,
             )?);
             return Ok(());
         }
@@ -416,7 +438,7 @@ fn apply_choice_cost(
             }
             let before = player["property"]["hp"]["current"].i64_or_zero();
             quote.pay_parts(player, current).map_err(|_| RuleError::bad_request("目标生命上限不足"))?;
-            receipt.paid_hp = before.saturating_sub(player["property"]["hp"]["current"].i64_or_zero()).max(0);
+            receipt.paid_hp = receipt.paid_hp.saturating_add(before.saturating_sub(player["property"]["hp"]["current"].i64_or_zero()).max(0));
             run_counter_add(state, &["hpSpent"], amount);
             return Ok(());
         }
@@ -439,15 +461,7 @@ fn apply_choice_cost(
         let paid = gold.saturating_sub(player["property"]["gold"].i64_or_zero()).max(0);
         receipt.paid_gold = receipt.paid_gold.saturating_add(paid);
         receipt.paid_gold_or_hope |= paid > 0;
-        if matches!(theme, "rogue_2" | "rogue_3") {
-            super::monthly::note_gold_spent(state, pkg, &current["game"], paid)?;
-        }
-        if theme == "rogue_2" {
-            routes::commission_gold_spent(player, cost);
-        }
-        if matches!(theme, "rogue_1" | "rogue_4" | "rogue_5" | "rogue_6") {
-            run_counter_add(state, &["goldSpent"], cost);
-        }
+        note_gold_payment(state,pkg,current,player,theme,paid)?;
         return Ok(());
     }
     if resource.contains("目标生命值上限") && theme == "rogue_6" {
@@ -467,7 +481,7 @@ fn apply_choice_cost(
         let keep_one = theme == "rogue_1" || choice.description.contains("至少保留");
         RuleError::reject_if(current_hp.saturating_sub(cost) < i64::from(keep_one), "目标生命不足")?;
         pay_choice_resource(player, current, SpendKind::Hp { keep_one }, cost, "目标生命不足")?;
-        receipt.paid_hp = current_hp.saturating_sub(player["property"]["hp"]["current"].i64_or_zero()).max(0);
+        receipt.paid_hp = receipt.paid_hp.saturating_add(current_hp.saturating_sub(player["property"]["hp"]["current"].i64_or_zero()).max(0));
         if theme == "rogue_5" {
             run_counter_add(state, &["hpSpent"], cost);
         }
@@ -761,6 +775,7 @@ struct ContinuationMenu<'a, 'd> {
 impl ContinuationMenu<'_, '_> {
     fn publish(&self, state: &mut PlayerState, current: &Value, player: &Value, destination: &str, seq: i64) -> RuleResult<Value> {
         let mut scene = pinned_scene_content_native(self.package, self.detail, current, player, destination)?;
+        crate::rlv2::catalog::loaded(self.package)?.ordinary_choices.project(state,self.package,self.detail,current,player,&mut scene);
         encounter::lock_previews(state, self.package, self.detail, current, &mut scene,
             self.reward_stream, self.now, self.pools);
         Ok(pending_event("SCENE", seq, json!({"scene":scene})))
@@ -1148,19 +1163,44 @@ fn apply_choice_plan(
             || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
     let visit = exploration::cursor_visit_key(&player).unwrap_or_else(|| "opening".into());
     let scene_id = scene.field_str("id").unwrap_or_default();
+    let shown_costs=scene["choiceAdditional"][choice]["costs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let path = ["rlv2", "run", "sceneOutcomes", &visit, scene_id, choice];
     let ordinal = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
     let next = ordinal.checked_add(1).or_internal("场景选项次数溢出")?;
     crate::ext::ext_set_i64(state, &path, next)?;
     let root = random::RunRandom::load(state)?;
-    let pick = |purpose: &str| root.derive(random::RngDomain::Scene, &[&theme, &visit, scene_id, choice, &ordinal.to_string(), purpose]);
+    let scope=ordinal.to_string();
+    let stream=|domain,purpose:&str| root.derive(domain,&[&theme,&visit,scene_id,choice,&scope,purpose]);
+    let pick=|purpose:&str| stream(random::RngDomain::Scene,purpose);
+    let payoff=|purpose:&str| stream(random::RngDomain::Reward,purpose);
     let chance = pick("outcome") as i64;
     let continuation = ContinuationMenu { package:pkg, detail:&detail, pools:pool_config.as_ref(), now,
-        reward_stream:root.derive(random::RngDomain::Reward, &[&theme, &visit, scene_id, choice, &ordinal.to_string(), "next-menu"]) };
+        reward_stream:payoff("next-menu") };
     routes::project_destination(&theme, chance, choice, &mut data);
-    let authored_chance = routes::authored_chance_destination(crate::rlv2::catalog::loaded(pkg)?.menus(),
+    let authored_chance = routes::authored_chance_destination(
         &detail, &theme, scene, &data, chance, choice,
     )?;
+    let scripted = if event_type == "SCENE" {
+        crate::rlv2::catalog::loaded(pkg)?.ordinary_choices.get(&theme,scene_id,choice)
+            .map(|script| {
+                let action=OrdinaryAction::read(pkg,data.ty).or_bad_request("该选项属于专用机制，不能由普通剧情规则接管")?;
+                let plan = script.resolve(pkg,&detail,&current,&player,choice,scene_id,pick("script-branch"))?;
+                RuleError::reject_if(plan.has_local_cost && (incident_has_cost(&data.description)
+                    || DescribedCost::read(&theme,&data.description).is_some()),
+                    "本地费用不能重复原包已声明的费用")?;
+                RuleError::reject_if(plan.fixed.is_some() && !data.item_id.is_empty(),"本地奖励不能替换原包配置的物品")?;
+                if plan.next.is_some() {
+                    let native=detail.dict_record("Choices",choice).and_then(|row|row.nonempty_str("NextSceneId"));
+                    // A probabilistic native choice can specify its success destination;
+                    // the other declared outcomes must not be collapsed into that one.
+                    RuleError::reject_if(!action.branches() || native.is_some_and(|fixed|!script.includes_destination(fixed)),
+                        "固定原包后继不接受本地随机分支")?;
+                }
+                Ok::<_,RuleError>(plan)
+            }).transpose()?
+    } else { None };
+    // Native explicit destinations are not overridden by synthetic defaults.
+    let authored_chance = scripted.as_ref().and_then(|script|script.next.clone()).or(authored_chance);
     if let Some(next) = &authored_chance {
         data.next_scene.clone_from(next);
     }
@@ -1180,9 +1220,15 @@ fn apply_choice_plan(
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
+    // Capture the menu the player actually accepted before a dedicated continuation
+    // can replace it. A later failed validation rolls this receipt back with the choice.
+    if event_type == "SCENE" {
+        super::ending_details::note_scene_choice(state, pkg, &current, scene, choice, now)?;
+    }
     let agent_box = if let Some(coin) = rules.coin {
         match coin.before_choice(
-            state, pkg, &detail, &current, &player, scene, &event, &mut data, pos, &event_index, now,
+            state, pkg, &detail, &current, &player, scene, &event, &mut data, pos,
+            pick("copper-branch"), payoff("copper-draw"),
         )? {
             coin::CoinPrompt::Completed => return Ok(SelectChoiceOutcome::default()),
             coin::CoinPrompt::Continue(continuation) => continuation,
@@ -1192,7 +1238,7 @@ fn apply_choice_plan(
                 let mut push_messages = Vec::new();
                 let cost = DescribedCost::read(&theme, &data.description);
                 apply_choice_cost(
-                    cost, state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages,
+                    cost, state, pkg, &theme, &mut current, &mut player, &data, pick("payment") as i64, shown_costs, &mut push_messages,
                     &mut ChoiceCostReceipt::default(),
                 )?;
                 replace_choice_at(&mut player, pos, draw);
@@ -1210,14 +1256,6 @@ fn apply_choice_plan(
     } else {
         None
     };
-    // This is an accepted scene, not a preview/coin sub-menu. Record against the
-    // original cursor before a continuation can advance it. Later errors roll this
-    // private receipt back with the rest of the selection.
-    if event_type == "SCENE" {
-        if let Some(scene_id) = scene["id"].as_str() {
-            super::ending_details::note_scene_choice(state, pkg, &current, scene_id, choice, now)?;
-        }
-    }
     if grid_quest {
         let mut current = current;
         let mut player = player;
@@ -1243,7 +1281,7 @@ fn apply_choice_plan(
         let mut player = player;
         let mut change = grid.resolve_story(
             state, pkg, &detail, &mut current, &mut player, now, &data, projected.first_reward_id(),
-            scene, &event_index,
+            scene, &event_index, payoff("grid-selection"),
         )?;
         let mut pending = PendingQueue::from_player(&player);
         pending.position(&event_index).or_internal("黑流树海场景事件缺失")?;
@@ -1343,6 +1381,19 @@ fn apply_choice_plan(
     let mut cost_receipt = ChoiceCostReceipt::default();
     let mut current = current;
     let mut player = player;
+    if let Some(script) = scripted.as_ref() {
+        let gold=player["property"]["gold"].i64_or_zero();
+        let hp=player["property"]["hp"]["current"].i64_or_zero();
+        let hope=super::economy::available_hope(&player);
+        script.price.pay_parts(&mut player,&mut current)?;
+        cost_receipt.paid_gold=gold.saturating_sub(player["property"]["gold"].i64_or_zero());
+        cost_receipt.paid_hp=hp.saturating_sub(player["property"]["hp"]["current"].i64_or_zero());
+        let hope_paid=hope.saturating_sub(super::economy::available_hope(&player));
+        cost_receipt.paid_gold_or_hope=cost_receipt.paid_gold>0 || hope_paid>0;
+        note_gold_payment(state,pkg,&current,&mut player,&theme,cost_receipt.paid_gold)?;
+        if theme=="rogue_5" && cost_receipt.paid_hp>0 { run_counter_add(state,&["hpSpent"],cost_receipt.paid_hp); }
+        if theme=="rogue_1" && hope_paid>0 { run_counter_add(state,&["hopeSpent"],hope_paid); }
+    }
     let mission_before = if theme == "rogue_2" {
         routes::accept_commission(&detail, &mut player, scene, choice)?;
         routes::commission_resource(&player, &current)
@@ -1402,7 +1453,8 @@ fn apply_choice_plan(
     let carnival = (rogue_1_node == 128 && routes::carnival_active(state, &current))
         .then(|| player["property"].clone());
     let divine_applied = theme == "rogue_5" && coin::resolve_trial(
-        state, pkg, &detail, &mut current, &mut player, choice, now, &event_index, &mut push_messages,
+        state, pkg, &detail, &mut current, &mut player, choice, now,
+        payoff("divine"), &mut push_messages,
     )?;
     if divine_applied {
         additional_rewards.clear();
@@ -1451,14 +1503,14 @@ fn apply_choice_plan(
                 || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10"))))
         {
             if grid_payment {
-                push_messages.extend(scrap::consume_by_kind(
-                    pkg, &mut current, scrap::Kind::Move, 1, now, None,
+                push_messages.extend(scrap::pay_scene_instances(
+                    pkg, &mut current, scrap::Kind::Move, 1, pick("payment") as i64, None, shown_costs,
                 )?);
             } else if !grid_entry
                 && !routes::archive_choice_cost(state, pkg, &mut current, &mut player, choice)?
                 && !routes::uses_idea_instead(choice) && !(rogue_1_node == 128 && routes::theater_act(&current) == 13) {
                 apply_choice_cost(
-                    described_cost, state, pkg, &theme, &mut current, &mut player, &data, now,
+                    described_cost, state, pkg, &theme, &mut current, &mut player, &data, pick("payment") as i64, shown_costs,
                     &mut push_messages, &mut cost_receipt,
                 )?;
             }
@@ -1496,8 +1548,9 @@ fn apply_choice_plan(
         let mut deterministic_items = if divine_applied || trade_failed || redeemed || royal_choice || story_dice {
             Vec::new()
         } else if let Some(rewards) = safe_house
+            .or_else(|| scripted.as_ref().and_then(|rule|rule.fixed.clone()))
             .or_else(|| rewards::encounter_fixed_rewards(choice))
-            .or_else(|| rewards::exchange_reward(state, &detail, &current, choice, now))
+            .or_else(|| rewards::exchange_reward(state, &detail, &current, choice, now, payoff("exchange")))
         {
             rewards
         } else if let Some(rewards) = coin::story_rewards(choice) {
@@ -1508,14 +1561,17 @@ fn apply_choice_plan(
         } else {
             choice_deterministic_items(
                 state, pkg, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now,
-                root.derive(random::RngDomain::Reward, &[&theme, &visit, scene_id, choice, &ordinal.to_string(), "grant"]),
+                payoff("grant"),
                 pool_config.as_ref(),
             )?
         };
+        if let Some(script) = scripted.as_ref().filter(|_|!trade_failed) {
+            for (id,count) in &script.bonus { add_choice_reward(&mut deterministic_items,id.clone(),*count); }
+        }
         if theme == "rogue_2" {
             rewards::add_commission_rewards(state, pkg, &detail, &current, choice, now, &mut deterministic_items);
             if !previewed_rewards {
-                if let Some(relic) = rewards::encounter_relic(choice, pick("reward") as i64, choice) {
+                if let Some(relic) = rewards::encounter_relic(choice, payoff("reward") as i64, choice) {
                     deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
                     add_choice_reward(&mut deterministic_items, relic.into(), 1);
                 }
@@ -1558,7 +1614,7 @@ fn apply_choice_plan(
                     None
                 };
                 if quiet_room && effect.contains("珍贵的加工品") {
-                    if let Some(item) = grid::rare_room_vehicle(pkg, &detail, pick("vehicle") as i64, choice) {
+                    if let Some(item) = grid::rare_room_vehicle(pkg, &detail, payoff("vehicle") as i64, choice) {
                         add_choice_reward(&mut deterministic_items, item, 1);
                     }
                 } else if let Some(kind) = kind {
@@ -1571,7 +1627,7 @@ fn apply_choice_plan(
                         if let Some(item) = scrap::random_id(
                             pkg,
                             |ty| ty == kind,
-                            pick("scrap") as i64,
+                            payoff("scrap") as i64,
                             &format!("{choice}|{n}"),
                         ) {
                             add_choice_reward(&mut deterministic_items, item, 1);
@@ -1605,7 +1661,7 @@ fn apply_choice_plan(
                 state, pkg, &detail, &current, &theme, "relic", now, rewards::PoolPhase::Support,
             )?;
             if !pool.is_empty() {
-                let mut rng = SeededRng::new(pick("support"));
+                let mut rng = SeededRng::new(payoff("support"));
                 let pick = rng_below(&mut rng, pool.len());
                 deterministic_items.push((pool[pick.min(pool.len() - 1)].clone(), 1));
             }

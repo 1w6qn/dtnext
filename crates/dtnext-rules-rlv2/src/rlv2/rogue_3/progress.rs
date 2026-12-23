@@ -231,30 +231,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
 }
 
 pub(in crate::rlv2) fn has_clear(state: &mut PlayerState, ending: &str) -> bool {
-    if state
-        .get_i64_or_zero(&[
-            "rlv2",
-            "outer",
-            THEME,
-            "record",
-            "endingCnt",
-            "NORMAL",
-            ending,
-        ])
-        > 0
-    {
-        return true;
-    }
-    state
-        .get(&["rlv2", "outer", THEME, "record", "bandCnt"])
-        .and_then(|rows| {
-            rows.as_object().map(|bands| {
-                bands
-                    .values()
-                    .any(|band| band[ending].i64_or_zero() > 0)
-            })
-        })
-        .unwrap_or(false)
+    super::super::common::cleared_normal_ending(state,THEME,ending)
 }
 
 pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) -> bool {

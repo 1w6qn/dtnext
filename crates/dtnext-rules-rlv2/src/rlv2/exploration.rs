@@ -337,6 +337,7 @@ fn open_node_scene(visit: &mut policy::NodeVisit<'_, '_, '_>, rules: &policy::No
         )?
     };
     (rules.filter_scene)(visit, &mut scene)?;
+    super::catalog::loaded(visit.pkg)?.ordinary_choices.project(visit.state, visit.pkg, visit.detail, visit.current, player, &mut scene);
     super::scene::ensure_exit(&mut scene);
     Ok(json!({"index":format!("e_{}",visit.index),"type":"SCENE","content":{"scene":scene}}))
 }

@@ -7551,6 +7551,30 @@
       }
     },
     "sceneSelection": {
+      "ordinaryChoices": {
+        "version": 1,
+        "rules": [
+          {
+            "theme": "rogue_2",
+            "choices": ["choice_ro2_8_3"], "scenes": ["scene_ro2_8_2"],
+            "rule": {"nativePercent": {"from": "scene_ro2_8_2", "success": "scene_ro2_8_1", "failure": "scene_ro2_8_4"}}
+          },
+          {
+            "theme": "rogue_3",
+            "choices": ["choice_ro3_sacrifice1_14", "choice_ro3_sacrifice1a_14", "choice_ro3_sacrifice2_14"],
+            "rule": {
+              "visibleIf": [
+                {"kind":"completedEnding","id":"ro3_ending_1"},
+                {"kind":"outsidePreset","mode":"CHALLENGE","numberedPrefix":"rogue_3_challenge_"}
+              ],
+              "fixedGrants": [
+                {"id": "rogue_3_totem_boss2_a", "count": 1},
+                {"id": "rogue_3_totem_boss2_b", "count": 1}
+              ]
+            }
+          }
+        ]
+      },
       "customFamilyChoiceCap": 4,
       "eventBattles": {
         "choice_bat1_3": [

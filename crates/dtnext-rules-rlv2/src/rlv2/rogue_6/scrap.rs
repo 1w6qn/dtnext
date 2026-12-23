@@ -633,6 +633,26 @@ pub fn scrap_identify(
     Ok(result)
 }
 
+/// ChoiceAddition.Cost identifies the actual offered instance, not only its item type.
+pub(in crate::rlv2) fn pay_scene_instances(pkg:&Package,current:&mut Value,required:Kind,count:usize,seed:i64,salt:Option<&str>,costs:&[Value])->RuleResult<Option<Value>> {
+    let mut bound=BTreeSet::new();
+    for cost in costs {
+        let ty=cost["type"].as_str().or_else(||cost["type"].as_i64()
+            .and_then(|ty|pkg.enum_name("enum__Torappu_RoguelikeGameItemType",ty)));
+        if ty!=Some("SCRAP") { continue; }
+        let slot=cost.field_str("instId").filter(|s|!s.is_empty()).or_bad_request("已展示的零件费用缺少实例")?;
+        let actual=inventory(current).and_then(|map|map.get(slot)).and_then(|row|row.field_str("id"))
+            .or_bad_request("已展示的费用零件不再持有")?;
+        RuleError::reject_if(cost.field_str("id").filter(|s|!s.is_empty()).is_some_and(|id|id!=actual) || kind(pkg,actual)!=Some(required)
+            || !bound.insert(slot),"已展示的费用零件与本次消耗不符")?;
+    }
+    if bound.is_empty() {return consume_by_kind(pkg,current,required,count,seed,salt)}
+    RuleError::reject_if(bound.len()!=count,"已展示的费用零件数量与原包不符")?;
+    let mut changed=false;
+    for slot in bound { changed |= remove(current,slot)?.1; }
+    Ok(changed.then(vehicle_change))
+}
+
 pub(in crate::rlv2) fn consume_by_kind(
     pkg: &Package,
     current: &mut Value,

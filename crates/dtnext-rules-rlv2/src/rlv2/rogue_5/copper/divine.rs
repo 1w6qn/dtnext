@@ -31,6 +31,8 @@ struct Outcome {
     rare: bool,
     coins: usize,
     tickets: usize,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    reward_seed: Option<u64>,
 }
 
 impl Outcome {
@@ -529,13 +531,18 @@ pub(in crate::rlv2) fn project_options(
         .filter(|id| options.get(id).and_then(Value::as_i64) == Some(1))
         .collect();
     let pool = rogue_5_mechanics::relic_pool(state, detail, current, false);
-    let start = current["game"]["start"].i64_or_zero();
-    let random_seed = seed(start, THEME, &format!("chest|{}", player["cursor"]));
+    let Some(visit)=exploration::cursor_visit_key(player) else {return};
+    let Ok(run)=random::RunRandom::load(state) else {return};
+    let random_seed=run.derive(random::RngDomain::Reward,&[THEME,&visit,"chest-exhibition"]);
     for (id, relic) in active
         .into_iter()
         .zip(pick_pool_n(random_seed, &pool, 3, config, PoolKind::ItemRelic))
     {
-        scene["choiceAdditional"][id]["rewards"] = json!([{"id":relic,"count":1,"type":"ITEM"}]);
+        // Reopening the same menu must not replace a reward already shown.
+        let frozen=&mut scene["choiceAdditional"][id]["rewards"];
+        if frozen.is_null() || frozen.as_array().is_some_and(Vec::is_empty) {
+            *frozen=json!([{"id":relic,"count":1,"type":"ITEM"}]);
+        }
     }
 }
 
@@ -580,7 +587,8 @@ pub(in crate::rlv2) fn begin(
     scene: &Value,
     choice: &str,
     next_scene: &str,
-    now: i64,
+    random_seed: u64,
+    reward_seed: u64,
 ) -> RuleResult<Option<Value>> {
     let (family, id) = some_or!(selector(choice), return Ok(None));
     if let Some((flower, minimum)) = held_suit_limit(detail, choice) {
@@ -590,8 +598,6 @@ pub(in crate::rlv2) fn begin(
     let coins = records(&module, "CopperData");
     let bag = current["module"]["copper"]["bag"]
         .as_object().filter(|bag| !bag.is_empty()).or_bad_request("钱盒里没有通宝")?;
-    let seq = next_event_index(state)?;
-    let random_seed = seed(now, THEME, &format!("divine|{choice}|{seq}"));
     let indexes: Vec<_> = bag.iter()
         .filter(|(_, coin)| drawable(detail, coin))
         .map(|(index, _)| index.clone())
@@ -605,6 +611,7 @@ pub(in crate::rlv2) fn begin(
     let counts = coin_counts(pkg, &coins, bag, &copper)?;
     let mut outcome = Outcome {
         scene: next_scene.into(),
+        reward_seed: Some(reward_seed),
         ..Default::default()
     };
     let number = result(&counts, family, id, &mut outcome);
@@ -652,8 +659,7 @@ pub(super) fn pending(state: &mut PlayerState, event: &Value) -> bool {
         .is_some_and(|index| crate::ext::ext_get(state, &[PATH, &[index]].concat()).is_some())
 }
 
-pub(in crate::rlv2) fn next_scene(choice: &str, now: i64, event: &str) -> Option<&'static str> {
-    let draw = seed(now, THEME, &format!("divine-scene|{choice}|{event}"));
+pub(in crate::rlv2) fn next_scene(choice: &str, draw: u64) -> Option<&'static str> {
     let succeeds = rng_chance(&mut SeededRng::new(draw), 0.5);
     Some(match choice {
         "choice_ro5_chest_3" if succeeds => "scene_ro5_chest_2",
@@ -699,13 +705,23 @@ pub(super) fn confirm(
     let detail = pkg.rogue_detail(THEME).or_internal("界园内容缺失")?;
     let mut player = current["player"].take();
     let existing = player["pending"].as_array().map_or(0, Vec::len);
+    let reward_seed = match outcome.reward_seed {
+        Some(seed) => seed,
+        None => {
+            // An old unresolved draw had no reward seed. Keep its saved outcome;
+            // if an unpublished coin/ticket still needs choosing, bind it to this
+            // visit and the accepted scene, never the confirmation time/event number.
+            let visit = exploration::cursor_visit_key(&player).unwrap_or_else(||"opening".into());
+            random::RunRandom::load(state)?.derive(random::RngDomain::Reward,&[THEME,&visit,"pending-divine",&outcome.scene])
+        }
+    };
     for (id, count) in outcome.items {
         grant(state, pkg, &detail, current, &mut player, &id, count, now)?;
     }
     if outcome.coins > 0 {
         let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
         let coins = records(&module, "CopperData");
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-coin|{index}")));
+        let mut rng = SeededRng::new(seed(reward_seed as i64,THEME,"divine-coins"));
         for _ in 0..outcome.coins {
             let id = random_coin(pkg, &coins, "", "", &mut rng).or_internal("投钱检定的随机通宝内容缺失")?;
             offer_coin(state, pkg, current, &mut player, id, now)?;
@@ -718,7 +734,7 @@ pub(super) fn confirm(
         current,
         &mut player,
         now,
-        index,
+        reward_seed,
         outcome.tickets,
     )?;
     let options = if outcome.options.is_empty() {
@@ -755,7 +771,7 @@ fn grant_ticket(
     current: &mut Value,
     player: &mut Value,
     now: i64,
-    event: &str,
+    reward: u64,
     professions: usize,
 ) -> RuleResult {
     if professions == 0 {
@@ -766,7 +782,7 @@ fn grant_ticket(
     } else {
         &["pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special"]
     };
-    let suffix = suffixes[rng_below(&mut SeededRng::new(seed(now, THEME, event)), suffixes.len())];
+    let suffix = suffixes[rng_below(&mut SeededRng::new(seed(reward as i64,THEME,"divine-ticket")), suffixes.len())];
     let id = format!("rogue_5_recruit_ticket_{suffix}");
     grant(state, pkg, detail, current, player, &id, 1, now)
 }
@@ -816,7 +832,7 @@ pub(in crate::rlv2) fn followup(
     player: &mut Value,
     choice: &str,
     now: i64,
-    event: &str,
+    reward: u64,
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
     RuleError::reject_if(choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current), "需要招募至少四名炎国阵营干员")?;
@@ -842,7 +858,7 @@ pub(in crate::rlv2) fn followup(
             return Ok(true);
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-reward|{choice}|{event}")));
+    let mut rng = SeededRng::new(reward);
     let relics = match choice {
         "choice_ro5_spband_1" | "choice_ro5_spband1_1" | "choice_ro5_lokk56_20" => 1,
         "choice_ro5_lokk16_2"
@@ -904,7 +920,7 @@ pub(in crate::rlv2) fn followup(
             )));
         }
         "choice_ro5_spband_2" | "choice_ro5_spband1_2" => {
-            grant_ticket(state, pkg, detail, current, player, now, event, 1)?;
+            grant_ticket(state, pkg, detail, current, player, now, reward, 1)?;
         }
         "choice_ro5_spband_49" | "choice_ro5_spband1_37" => {
             for id in rogue_5_mechanics::pick_relics(state, detail, current, false, rng.next_f64().to_bits(), 3)? {
@@ -937,7 +953,7 @@ pub(in crate::rlv2) fn followup(
             let inventory = &mut current["inventory"];
             let limit = inventory["stashRecruitLimit"].i64_or_zero();
             inventory["stashRecruitLimit"] = json!(limit.saturating_add(1).min(max));
-            grant_ticket(state, pkg, detail, current, player, now, event, 1)?;
+            grant_ticket(state, pkg, detail, current, player, now, reward, 1)?;
         }
         "choice_ro5_ticket_4"
         | "choice_ro5_spband_13"
@@ -965,7 +981,7 @@ pub(in crate::rlv2) fn followup(
         }
         "choice_ro5_ticket_8" | "choice_ro5_spband_16" | "choice_ro5_spband1_15" => {
             grant(state, pkg, detail, current, player, GOLD, 4, now)?;
-            grant_ticket(state, pkg, detail, current, player, now, event, 1)?;
+            grant_ticket(state, pkg, detail, current, player, now, reward, 1)?;
         }
         "choice_ro5_heaven5_8" => {
             grant(state, pkg, detail, current, player, GOLD, 10, now)?;

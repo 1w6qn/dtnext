@@ -65,7 +65,7 @@ pub(in crate::rlv2) fn scene(
     current: &Value,
     zone: i64,
     node_type: i64,
-    node_index: &str,
+    draw: u64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Option<&'static str>> {
     if node_type != 32 || !(1..=5).contains(&zone) {
@@ -110,8 +110,7 @@ pub(in crate::rlv2) fn scene(
     if candidates.is_empty() {
         return Ok(None);
     }
-    let start = current["game"]["start"].i64_or_zero();
-    let mut rng = SeededRng::new(seed(start, THEME, &format!("route|{zone}|{node_index}")));
+    let mut rng=SeededRng::new(draw);
     let ordinary = profile["baseIncidentWeight"].as_u64().or_internal("缺少古堡普通事件权重")?;
     let ordinary=usize::try_from(ordinary).map_err(|_|RuleError::internal("古堡普通事件权重过大"))?;
     let pick = rng_below(&mut rng, cumulative.checked_add(ordinary).or_internal("古堡事件总权重溢出")?);

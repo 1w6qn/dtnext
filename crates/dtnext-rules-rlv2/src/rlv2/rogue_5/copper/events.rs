@@ -67,7 +67,7 @@ pub(in crate::rlv2) mod agent {
         zone: i64,
         node: &str,
         node_type: i64,
-        event: i64,
+        landing_seed: u64,
         now: i64,
     ) -> RuleResult {
         let sky = crate::rlv2::portal::is_sky_zone(current, zone);
@@ -85,7 +85,7 @@ pub(in crate::rlv2) mod agent {
         };
         let phase = "enterNode";
         let held = View::new(THEME).with_package(pkg).with_current(current).phase(phase);
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("agent-node|{event}")));
+        let mut rng = SeededRng::new(landing_seed);
         let mut rewards = Vec::new();
         for buff in held.iter(phase, "node_into_reward") {
             let applies = buff.text(field).is_some_and(|masks| masks.split(',').map(str::trim).any(|mask| {
@@ -170,8 +170,7 @@ pub(in crate::rlv2) mod agent {
         pkg: &'p Package,
         detail: &Record<'_>,
         choice: &str,
-        event: &str,
-        now: i64,
+        branch: u64,
     ) -> RuleResult<Option<BoxOutcome<'p>>> {
         let Some(rows) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.boxes.get(choice) else {return Ok(None);};
         RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义代理人宝盒的候选分组及权重")?;
@@ -187,7 +186,7 @@ pub(in crate::rlv2) mod agent {
         }
         let scene_id = target.filter(|id| detail.dict_record("ChoiceScenes", id).is_some())
             .or_bad_request("当前内容包缺少代理人宝盒结果场景")?;
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("agent-box|{event}")));
+        let mut rng = SeededRng::new(branch);
         let choice_id = weighted(rows, &mut rng).or_internal("代理人宝盒缺少有效自定义候选")?;
         Ok(Some(BoxOutcome {scene_id:scene_id.to_owned(),choice_id}))
     }
@@ -252,8 +251,7 @@ pub(in crate::rlv2) mod agent {
         player: &Value,
         choice: &str,
         position: usize,
-        event: &str,
-        now: i64,
+        branch: u64,
     ) -> RuleResult<bool> {
         let Some(menu) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.menus.get(choice) else {return Ok(false);};
         let origin = player["pending"][position]["content"]["scene"]["id"].str_or_empty();
@@ -265,7 +263,7 @@ pub(in crate::rlv2) mod agent {
             .any(|id|detail.dict_record("Choices",id).is_none()) {
             return Err(RuleError::bad_request("当前内容包缺少代理人额外菜单选项"));
         }
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("agent|{event}")));
+        let mut rng = SeededRng::new(branch);
         let extra = weighted(&menu.extra, &mut rng).or_internal("代理人额外菜单缺少有效自定义候选")?;
         let mut scene = json!({
             "id": menu.scene,

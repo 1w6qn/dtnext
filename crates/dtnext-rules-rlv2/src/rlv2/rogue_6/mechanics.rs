@@ -18,7 +18,7 @@ pub(in crate::rlv2) fn hunt_waiting(state: &mut PlayerState) -> bool {
     crate::ext::ext_get(state, HUNT).is_some()
 }
 
-fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, now: i64) -> Option<(String, bool)> {
+fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, random: u64) -> Option<(String, bool)> {
     let stages = detail.list("Stages")?;
     let ids = (0..stages.len())
         .filter_map(|index| stages.table(index)?.str("Key"))
@@ -59,7 +59,7 @@ fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, now: i64) -> Opti
         .copied()
         .filter(|id| ids.contains(id))
         .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("hunt|{zone}")));
+    let mut rng = SeededRng::new(random);
     candidates
         .get(rng_below(&mut rng, candidates.len()))
         .map(|id| (id.to_string(), false))
@@ -111,7 +111,9 @@ pub(in crate::rlv2) fn after_action(
         return Ok(returned || map_changed);
     }
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-    let (stage, boss) = hunt_stage(&detail, current, zone, now).or_internal("当前区域缺少追猎关卡")?;
+    let visit = exploration::cursor_visit_key(player).or_internal("追猎缺少当前位置")?;
+    let random = random::RunRandom::load(state)?.derive(random::RngDomain::Battle,&[THEME,"hunt",&visit]);
+    let (stage, boss) = hunt_stage(&detail, current, zone, random).or_internal("当前区域缺少追猎关卡")?;
     let position = &player["cursor"]["position"];
     let x = position.field_i64("x").or_internal("追猎缺少当前位置")?;
     let y = position.field_i64("y").or_internal("追猎缺少当前位置")?;
@@ -455,7 +457,7 @@ pub(in crate::rlv2) fn enter_floor(
         nodes,
         floor,
         difficulty.weather_grade(),
-        seed(now, THEME, &format!("weather|{map_seed}")),
+        random::RunRandom::load(state)?.derive(random::RngDomain::Mechanism,&[THEME,"floor-weather",&key,&map_seed.to_string()]),
         request.roll(),
     );
     if weather.is_some() {

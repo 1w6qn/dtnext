@@ -34,6 +34,7 @@ pub struct Catalog {
     pub(super) rogue_6_map: super::map::rogue_6::LayoutRules,
     pub(super) chests: super::battle::ChestRules,
     pub(super) difficulty: super::difficulty_effects::LocalTables,
+    pub(super) ordinary_choices: ChoiceScripts,
     pub(super) agent_menus: super::rogue_5_copper::agent::Menus,
     pub(super) shelf: super::shop::ShelfRules,
     pub(super) hiring: super::mercenary::HiringTerms,
@@ -135,6 +136,7 @@ impl Catalog {
             rogue_6_map,
             chests: super::battle::decode_chests(&doc.tables["battleChests"])?,
             difficulty: super::difficulty_effects::parse_tables(&doc.tables["localDifficultyRunes"], &doc.tables["rogue_2.localDifficultyCursePool"])?,
+            ordinary_choices: ChoiceScripts::decode(&doc.tables["sceneSelection"]["ordinaryChoices"])?,
             agent_menus: super::rogue_5_copper::agent::decode_agent_menus(&doc.tables["rogue_5.agentMenus"])?,
             shelf: super::shop::decode_shelf(&doc.tables["merchantShelf"])?,
             hiring: super::mercenary::decode_hiring(&doc.tables["rogue_6.hiring"])?,
@@ -223,6 +225,254 @@ pub(super) fn loaded(pkg: &Package) -> RuleResult<&Catalog> {
     pkg.rule_input::<Catalog>().or_internal("该内容包未装配 data/rlv2.json")
 }
 
+
+/// Supplementary scene relations not present in the native tables. The script
+/// cannot call a module or write JSON paths: all debits and grants use the normal
+/// progression services on the candidate transaction.
+type SceneRules = BTreeMap<String,std::sync::Arc<OrdinaryChoice>>;
+pub(super) struct ChoiceScripts(BTreeMap<String,BTreeMap<String,SceneRules>>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptFile { version: u32, rules: Vec<ScriptGroup> }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptGroup {
+    theme:String, choices:Vec<String>,
+    #[serde(default)] scenes:Vec<String>,
+    rule:OrdinaryChoice,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct OrdinaryChoice {
+    #[serde(default)] visible_if: Vec<SceneVisibility>,
+    #[serde(default)] requires: Vec<SceneCondition>,
+    #[serde(default)] costs: Vec<SceneAmount>,
+    fixed_grants: Option<Vec<ItemGrant>>,
+    #[serde(default)] grants: Vec<ItemGrant>,
+    #[serde(default)] branches: Vec<SceneBranch>,
+    native_percent: Option<PercentBranch>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag="kind",rename_all="camelCase",rename_all_fields="camelCase",deny_unknown_fields)]
+enum SceneVisibility {
+    CompletedEnding { id:String },
+    OutsidePreset { mode:String, numbered_prefix:String },
+}
+impl SceneVisibility {
+    fn valid(&self)->bool { match self {
+        Self::CompletedEnding{id}=>!id.is_empty(),
+        Self::OutsidePreset{mode,numbered_prefix}=>!mode.is_empty() && !numbered_prefix.is_empty(),
+    } }
+    fn passes(&self,state:&mut PlayerState,current:&Value,theme:&str)->bool { match self {
+        Self::CompletedEnding{id}=>super::common::cleared_normal_ending(state,theme,id),
+        Self::OutsidePreset{mode,numbered_prefix}=>current["game"]["mode"].as_str()!=Some(mode.as_str())
+            || current["game"]["predefined"].as_str().and_then(|p|p.strip_prefix(numbered_prefix.as_str()))
+                .and_then(|suffix|suffix.parse::<u8>().ok()).is_none(),
+    } }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum SceneCondition { Owns { id: String }, Available { amount: SceneAmount } }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneAmount { asset: SceneAsset, count: u32 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SceneAsset { Gold, Shield, Hope, Life, Reroll, Sanity, Vision, GridSteps, Consumable(String) }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemGrant { id: String, count: u32 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneBranch {
+    weight: u32,
+    next: String,
+    #[serde(default)] costs: Vec<SceneAmount>,
+    #[serde(default)] requires: Vec<SceneCondition>,
+    #[serde(default)] grants: Vec<ItemGrant>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PercentBranch { from: String, success: String, failure: String }
+
+pub(super) struct ChoiceResolution {
+    pub(super) next: Option<String>,
+    pub(super) fixed: Option<Vec<(String, i64)>>,
+    pub(super) bonus: Vec<(String, i64)>,
+    pub(super) price: super::economy::ResourceQuote,
+    pub(super) has_local_cost: bool,
+}
+
+impl SceneAmount {
+    fn add(&self, quote: &mut super::economy::ResourceQuote, detail: &Record<'_>) -> RuleResult {
+        use super::economy::SpendKind;
+        let kind = match &self.asset {
+            SceneAsset::Gold => SpendKind::Gold,
+            SceneAsset::Shield => SpendKind::Shield,
+            SceneAsset::Hope => SpendKind::Hope { reduce_max:false },
+            SceneAsset::Life => SpendKind::Hp { keep_one:true },
+            SceneAsset::Reroll => SpendKind::Reroll,
+            SceneAsset::Sanity => SpendKind::Sanity,
+            SceneAsset::Vision => SpendKind::Vision,
+            SceneAsset::GridSteps => SpendKind::GridSteps,
+            SceneAsset::Consumable(id) => {
+                RuleError::reject_if(detail.dict_record("Items",id).is_none(),"内容包缺少剧情消耗品")?;
+                SpendKind::Consumable(id.clone())
+            }
+        };
+        quote.add(kind,i64::from(self.count))
+    }
+
+    fn valid(&self) -> bool {
+        self.count > 0 && !matches!(&self.asset, SceneAsset::Consumable(id) if id.is_empty())
+    }
+}
+impl SceneCondition {
+    fn valid(&self) -> bool {
+        match self { Self::Owns { id } => !id.is_empty(), Self::Available { amount } => amount.valid() }
+    }
+    fn passes(&self, detail:&Record<'_>, current:&Value, player:&Value) -> bool {
+        match self {
+            Self::Owns { id } => detail.dict_record("Items",id).is_some() && (super::has_relic(current,id)
+                || super::scrap::has_instance(current,id) || current["inventory"]["consumable"][id].as_i64().is_some_and(|v|v>0)),
+            Self::Available { amount } => {
+                let mut q=super::economy::ResourceQuote::default();
+                amount.add(&mut q,detail).is_ok() && q.can_pay_parts(player,current)
+            }
+        }
+    }
+}
+impl ChoiceScripts {
+    fn decode(value:&Value) -> RuleResult<Self> {
+        let file:ScriptFile=serde_json::from_value(value.clone())
+            .map_err(|e|RuleError::internal(format!("普通场景规则：{e}")))?;
+        RuleError::internal_if(file.version!=1,"未知的普通场景规则版本")?;
+        let mut book=BTreeMap::<String,BTreeMap<String,SceneRules>>::new();
+        for group in file.rules {
+            let rule=group.rule;
+            let valid_grant=|row:&ItemGrant| !row.id.is_empty() && row.count>0;
+            RuleError::internal_if(super::runtime::profile::Topic::parse(&group.theme).is_none()
+                || group.choices.is_empty() || !rule.visible_if.iter().all(SceneVisibility::valid) || !rule.requires.iter().all(SceneCondition::valid)
+                || !rule.costs.iter().all(SceneAmount::valid)
+                || !rule.fixed_grants.iter().flatten().all(valid_grant) || !rule.grants.iter().all(valid_grant)
+                || rule.native_percent.as_ref().is_some_and(|b|b.from.is_empty() || b.success.is_empty() || b.failure.is_empty() || b.success==b.failure || !rule.branches.is_empty())
+                || !rule.branches.iter().all(|b|b.weight>0 && !b.next.is_empty() && b.requires.iter().all(SceneCondition::valid)
+                   && b.costs.iter().all(SceneAmount::valid) && b.grants.iter().all(valid_grant))
+                || rule.branches.iter().try_fold(0u32,|sum,b|sum.checked_add(b.weight)).is_none(),"普通场景规则参数无效")?;
+            let rule=std::sync::Arc::new(rule);
+            let index=book.entry(group.theme).or_default();
+            let global=group.scenes.is_empty();
+            RuleError::internal_if(group.scenes.iter().any(String::is_empty),"普通剧情缺少场景编号")?;
+            for id in group.choices {
+                RuleError::internal_if(id.is_empty(),"普通剧情缺少选项编号")?;
+                let slots=index.entry(id).or_default();
+                RuleError::internal_if(slots.contains_key("") || global && !slots.is_empty(),"普通剧情选项的适用范围重叠")?;
+                if global { slots.insert(String::new(),rule.clone()); } else {
+                    for scene in &group.scenes {
+                        RuleError::internal_if(slots.insert(scene.clone(),rule.clone()).is_some(),"普通剧情选项的场景重复")?;
+                    }
+                }
+            }
+        }
+        Ok(Self(book))
+    }
+
+    pub(super) fn project(&self,state:&mut PlayerState,pkg:&Package,detail:&Record<'_>,current:&Value,player:&Value,scene:&mut Value) {
+        let Some(theme)=current["game"]["theme"].as_str() else {return};
+        let Some(id)=scene["id"].as_str() else {return};
+        let Some(choices)=scene["choices"].as_object() else {return};
+        let decisions:Vec<_>=choices.iter().filter_map(|(choice,enabled)| {
+            let script=self.get(theme,id,choice)?;
+            let visible=script.visible_if.iter().all(|r|r.passes(state,current,theme));
+            let allowed=visible && *enabled!=0 && script.available(pkg,detail,current,player,choice);
+            (!allowed).then(||(choice.to_owned(),visible))
+        }).collect();
+        for (choice,visible) in decisions {
+            if visible {
+                scene["choices"][&choice]=json!(0);
+            } else {
+                for field in ["choices","choiceAdditional"] {
+                    if let Some(entries)=scene[field].as_object_mut() { entries.remove(&choice); }
+                }
+            }
+        }
+    }
+
+    pub(super) fn get(&self,theme:&str,scene:&str,id:&str)->Option<&OrdinaryChoice> {
+        let slots=self.0.get(theme)?.get(id)?;
+        Some(slots.get(scene).or_else(||slots.get(""))?.as_ref())
+    }
+}
+
+impl OrdinaryChoice {
+    pub(super) fn includes_destination(&self,id:&str)->bool {
+        self.branches.iter().any(|b|b.next==id) || self.native_percent.as_ref().is_some_and(|b|b.success==id || b.failure==id)
+    }
+
+    fn quote(&self, detail:&Record<'_>) -> RuleResult<super::economy::ResourceQuote> {
+        let mut q=super::economy::ResourceQuote::default();
+        for entry in &self.costs { entry.add(&mut q,detail)?; }
+        Ok(q)
+    }
+
+    pub(super) fn available(&self, pkg:&Package, detail:&Record<'_>,current:&Value,player:&Value,choice:&str) -> bool {
+        let theme=current["game"]["theme"].as_str().unwrap_or_default();
+        self.native_percent.as_ref().is_none_or(|b|super::scene::bound_percent(pkg,theme,choice).is_some()
+            && [&b.from,&b.success,&b.failure].into_iter().all(|id|detail.dict_record("ChoiceScenes",id).is_some()))
+            && self.fixed_grants.iter().flatten().chain(&self.grants).all(|g|detail.dict_record("Items",&g.id).is_some())
+            && self.requires.iter().all(|c|c.passes(detail,current,player))
+            && self.quote(detail).is_ok_and(|q|q.can_pay_parts(player,current))
+            && (self.branches.is_empty() || self.branches.iter().any(|b|
+                b.requires.iter().all(|c|c.passes(detail,current,player)))
+                && self.branches.iter().filter(|b|b.requires.iter().all(|c|c.passes(detail,current,player)))
+                    .all(|b|detail.dict_record("ChoiceScenes",&b.next).is_some() && b.grants.iter().all(|g|detail.dict_record("Items",&g.id).is_some())
+                        && self.quote(detail).is_ok_and(|mut q|b.costs.iter().all(|c|c.add(&mut q,detail).is_ok()) && q.can_pay_parts(player,current))))
+    }
+
+    pub(super) fn resolve(&self, pkg:&Package, detail:&Record<'_>,current:&Value,player:&Value,choice:&str,scene:&str,seed:u64) -> RuleResult<ChoiceResolution> {
+        RuleError::reject_if(!self.available(pkg,detail,current,player,choice),"剧情条件或费用不满足")?;
+        let grants=|items:&[ItemGrant]|->RuleResult<Vec<(String,i64)>>{
+            items.iter().map(|r| {
+                RuleError::reject_if(detail.dict_record("Items",&r.id).is_none(),"内容包缺少剧情奖励")?;
+                Ok((r.id.clone(),i64::from(r.count)))
+            }).collect()
+        };
+        let fixed=self.fixed_grants.as_deref().map(grants).transpose()?;
+        let mut plan=ChoiceResolution{next:None,fixed,bonus:grants(&self.grants)?,price:self.quote(detail)?,has_local_cost:!self.costs.is_empty()};
+        if let Some(branch)=&self.native_percent {
+            RuleError::reject_if(branch.from!=scene
+                || detail.dict_record("ChoiceScenes",&branch.success).is_none() || detail.dict_record("ChoiceScenes",&branch.failure).is_none(),
+                "原包中的概率剧情阶段或后继不符")?;
+            let chance=super::scene::bound_percent(pkg,current["game"]["theme"].as_str().unwrap_or_default(),choice).or_bad_request("原包没有唯一可解析的成功概率")?;
+            let roll=super::random::rng_below(&mut dtnext_rules_core::random::SeededRng::new(seed),100);
+            plan.next=Some((if roll<chance {&branch.success} else {&branch.failure}).clone());
+        } else if !self.branches.is_empty() {
+            let choices:Vec<_>=self.branches.iter().filter(|b|b.requires.iter().all(|c|c.passes(detail,current,player))).collect();
+            // Missing original content cannot turn a partial local pool into an apparently valid weighted draw.
+            RuleError::reject_if(choices.iter().any(|b|detail.dict_record("ChoiceScenes",&b.next).is_none()
+                || b.grants.iter().any(|g|detail.dict_record("Items",&g.id).is_none())), "内容包缺少剧情分支或奖励")?;
+            let total:usize=choices.iter().map(|b| b.weight as usize).sum();
+            let roll=super::random::rng_below(&mut dtnext_rules_core::random::SeededRng::new(seed),total);
+            let selected=choices.into_iter().scan(0usize,|sum,b|{*sum+=b.weight as usize;Some((*sum,b))})
+                .find(|(sum,_)|roll<*sum).map(|(_,b)|b).or_internal("没有可执行的剧情分支")?;
+            plan.next=Some(selected.next.clone());
+            for cost in &selected.costs { cost.add(&mut plan.price,detail)?; }
+            plan.has_local_cost |= !selected.costs.is_empty();
+            plan.bonus.extend(grants(&selected.grants)?);
+        }
+        Ok(plan)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct SceneMenus<'a>(&'a Value);

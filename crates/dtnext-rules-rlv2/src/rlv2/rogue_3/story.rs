@@ -275,7 +275,7 @@ pub(in crate::rlv2) fn scene(
     node: &str,
     target: &Value,
     ty: i64,
-    now: i64,
+    draw: u64,
 ) -> Option<String> {
     if target["attach"]
         .as_array()
@@ -303,7 +303,7 @@ pub(in crate::rlv2) fn scene(
             "scene_ro3_sacrifice1a_enter",
             "scene_ro3_sacrifice2_enter",
         ];
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("sacrifice|{zone}|{node}")));
+        let mut rng = SeededRng::new(seed(draw as i64, THEME, "sacrifice"));
         return Some(scenes[rng_below(&mut rng, scenes.len())].into());
     }
     if ty == EV_PORTAL {
@@ -316,7 +316,7 @@ pub(in crate::rlv2) fn scene(
         .filter(|id| detail.dict_record("ChoiceScenes", id).is_some())
         .collect();
         if !options.is_empty() {
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("portal|{zone}|{node}")));
+            let mut rng = SeededRng::new(seed(draw as i64, THEME, "portal"));
             return Some(options[rng_below(&mut rng, options.len())].clone());
         }
     }
@@ -402,7 +402,7 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option
     })
 }
 
-pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, scene: &mut Value) {
+pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, scene: &mut Value, draw:u64) {
     if let Some(family) = scene["id"].as_str()
         .and_then(|id| id.strip_prefix("scene_ro3_portal"))
         .and_then(|id| id.strip_suffix("_enter"))
@@ -412,9 +412,7 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
             .filter(|id| scene["choices"].get(id).is_some())
             .collect();
         if candidates.len() > 1 {
-            let start = current["game"]["start"].i64_or_zero();
-            let key = format!("portal|{family}|{}", current["player"]["cursor"]);
-            let mut rng = SeededRng::new(seed(start, THEME, &key));
+            let mut rng=SeededRng::new(draw);
             let selected = rng_below(&mut rng, candidates.len());
             for (index, id) in candidates.iter().enumerate() {
                 if index != selected {
@@ -434,15 +432,6 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
             || has_relic(current, ROAD))
     {
         choices.remove("choice_ro3_scout_3");
-    }
-    if investigation || !super::super::rogue_3_progress::has_clear(state, "ro3_ending_1") {
-        for id in [
-            "choice_ro3_sacrifice1_14",
-            "choice_ro3_sacrifice1a_14",
-            "choice_ro3_sacrifice2_14",
-        ] {
-            choices.remove(id);
-        }
     }
 }
 
@@ -524,9 +513,6 @@ pub(in crate::rlv2) fn consume_relic(
 
 pub(in crate::rlv2) fn choice_rewards(choice: &str) -> Option<Vec<(String, i64)>> {
     let rewards: &[(&str, i64)] = match choice {
-        "choice_ro3_sacrifice1_14" | "choice_ro3_sacrifice1a_14" | "choice_ro3_sacrifice2_14" => {
-            &[("rogue_3_totem_boss2_a", 1), ("rogue_3_totem_boss2_b", 1)]
-        }
         "choice_ro3_ex3_3" => &[("rogue_3_upgrade_ticket_all", 2)],
         "choice_ro3_ex3_4" => &[("rogue_3_recruit_ticket_all", 1)],
         "choice_ro3_story1_2" => &[],
@@ -654,7 +640,6 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     pkg: &Package,
     current: &mut Value,
     zone: i64,
-    now: i64,
 ) -> RuleResult {
     if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
         return Ok(());
@@ -673,7 +658,8 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     let mut rewards = vec![json!({"id":"rogue_3_vision","count":1,"instId":inst})];
     let learned = crate::rlv2::development::run_nodes(state, THEME);
     if let Some((low, high)) = crate::rlv2::development::effects::scout_gold(pkg, learned.as_ref(), &current["game"]) {
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("scout|{zone}|{inst}")));
+        let seed=random::RunRandom::load(state)?.derive(random::RngDomain::Reward,&[THEME,"expedition-return",&zone.to_string(),&inst]);
+        let mut rng = SeededRng::new(seed);
         let range=high.saturating_sub(low).saturating_add(1);
         rewards.push(json!({"id":"rogue_3_gold","count":low+rng_below(&mut rng,range as usize) as i64,"instId":inst}));
     }
@@ -930,9 +916,10 @@ pub(in crate::rlv2) mod exchange {
         current: &Value,
         choice: &str,
         now: i64,
+        reward_seed: u64,
     ) -> Option<Vec<(String, i64)>> {
         let (family, step) = exchange_step(choice, "choice_")?;
-        let mut rng = SeededRng::new(seed(now, THEME, choice));
+        let mut rng = SeededRng::new(reward_seed);
         if family == "ro3_sacrifice1a" {
             if matches!(step, "3" | "7" | "10") {
                 let pair = hp_pair(detail, choice)?;
