@@ -1,121 +1,213 @@
-use super::{battle, common, content::RogueTables, rogue_3_chaos, rogue_4_mechanics, scrap};
-use dtnext_rules_core::prelude::*;
-use dtnext_state::EXT_PARTITION;
-
-mod items;
+use super::{effect, event, map, outer, recruit, resource, runtime, topic};
+use dtnext_data::record::key_values;
+use dtnext_rules_core::{character::*, ext::*, prelude::*, tables::RLV2_TABLE};
 mod operators;
 mod route;
 
-pub fn catalog(state: &mut PlayerState, pkg: &Package, theme: &str, now: i64) -> Value {
-    if state.contains(&[EXT_PARTITION, "rlv2", "battle"]) {
-        return json!({"battle":true});
-    }
-    json!({
-        "operators": operators::catalog(state, pkg, theme),
-        "items": items::catalog(pkg, theme),
-        "route": route::catalog(state, pkg, theme, now),
+fn editable(s: &mut PlayerState) -> RuleResult {
+    RuleError::reject_if(
+        s.contains(&[EXT, "rlv2", "battle"])
+            || matches!(event::phase(s)?, event::Phase::Settle | event::Phase::NoRun),
+        "战中或待结算时无法编辑探索",
+    )
+}
+fn section(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "RELIC" => "relic",
+        "RECRUIT_TICKET" | "UPGRADE_TICKET" | "CUSTOM_TICKET" => "recruit",
+        "ACTIVE_TOOL" => "trap",
+        "EXPLORE_TOOL" => "exploreTool",
+        "KEY_POINT" | "DIVINATION_KIT" => "consumable",
+        "COPPER" => "copper",
+        _ => return None,
     })
 }
-
-pub fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &Value) -> RuleResult {
-    RuleError::reject_if(state.contains(&[EXT_PARTITION, "rlv2", "battle"]), "请结束战斗后再编辑")?;
-    common::ensure_active(&common::require_player(state)?)?;
-    RuleError::reject_if(
-        state.get(&["rlv2", "current", "record", "brief"]).is_some_and(|v| v.is_object()),
-        "当前探索已结束，请先结算",
-    )?;
-    match action["kind"].as_str() {
-        Some("operators") => operators::apply(state, pkg, now, action),
-        Some("items") => items::apply(state, pkg, now, action),
-        Some("route") => route::apply(state, pkg, now, action),
-        _ => Err(RuleError::bad_request("未知的局内编辑操作")),
+pub fn catalog(s: &mut PlayerState, p: &Package, t: &str, now: i64) -> Value {
+    let mut out =
+        json!({"battle":s.contains(&[EXT,"rlv2","battle"]),"items":{},"operators":{},"route":{}});
+    let Ok(d) = outer::detail(p, t) else {
+        return out;
+    };
+    for (id, item) in key_values(d.list("Items")) {
+        let Some(key) = resource::item_type(d, id).ok().and_then(section) else {
+            continue;
+        };
+        out["items"][key][id] = json!(item.str("Name").unwrap_or(id));
     }
-}
-
-fn command_level(pkg: &Package, theme: &str, old: &Value, property: &mut Value) -> RuleResult {
-    let before = old["level"].as_i64().or_bad_request("缺少指挥等级")?;
-    let target = property["level"].as_i64().or_bad_request("指挥等级必须为整数")?;
-    let exp = property["exp"].as_i64().or_bad_request("指挥经验必须为整数")?;
-    let cap = old["maxLevel"].as_i64().or_bad_request("缺少指挥等级上限")?;
-    RuleError::reject_if(
-        !(1..=cap).contains(&target) || !(0..=i32::MAX as i64).contains(&exp),
-        "指挥等级或经验超出范围",
-    )?;
-    let rows = battle::player_level_table(&common::theme_detail(pkg, theme)?);
-    RuleError::reject_if(rows.is_empty(), "缺少当前主题的指挥等级表")?;
-    let (level, remaining) = battle::advance_levels(&rows, target, cap, exp, |_| {});
-    property["level"] = json!(level);
-    property["exp"] = json!(remaining);
-    let mut stats = old.clone();
-    for n in before.min(level) + 1..=before.max(level) {
-        let row = rows.iter().find(|r| r.level == n).or_bad_request("缺少对应的指挥等级数据")?;
-        row.apply_stats(&mut stats, if level > before { i64::saturating_add } else { i64::saturating_sub });
-    }
-    for path in ["/population/max", "/capacity", "/hp/max", "/hp/current"] {
-        if property.pointer(path) == old.pointer(path) {
-            if let (Some(to), Some(from)) = (property.pointer_mut(path), stats.pointer(path)) {
-                *to = from.clone();
-            }
+    if let Some(copper) = p
+        .record(RLV2_TABLE, "Modules", t)
+        .and_then(|m| m.table("Copper"))
+    {
+        for (id, row) in key_values(copper.list("CopperData")) {
+            out["items"]["copper"][id] = json!(row.str("Name").unwrap_or(id));
         }
     }
-    Ok(())
+    out["operators"] = operators::catalog(s, p);
+    out["route"] = route::catalog(s, d, t, now);
+    out
 }
 
-pub fn normalize(state: &mut PlayerState, pkg: &Package, old: &Value, current: &mut Value) -> RuleResult {
-    let theme = old["game"]["theme"].as_str().or_bad_request("缺少探索主题")?;
-    let before = &old["player"]["property"];
-    let after = &mut current["player"]["property"];
-    if before["level"] != after["level"] || before["exp"] != after["exp"] {
-        command_level(pkg, theme, before, after)?;
-    }
-    for path in [
-        "/san/sanity",
-        "/dice/count",
-        "/vision/value",
-        "/chaos/value",
-        "/fragment/limitWeight",
-        "/disaster/disperseStep",
-        "/gridZone/stepRemain",
-        "/scrap/limit",
+pub fn normalize(s: &mut PlayerState, p: &Package, old: &Value, new: &mut Value) -> RuleResult {
+    editable(s)?;
+    let mut allowed = old.clone();
+    for key in [
+        "/player/property/level",
+        "/player/property/exp",
+        "/player/property/hp/current",
+        "/player/property/hp/max",
+        "/player/property/shield",
+        "/player/property/gold",
+        "/player/property/population/max",
+        "/player/property/capacity",
+        "/module/san/sanity",
+        "/module/dice/count",
+        "/module/vision/value",
+        "/module/chaos/value",
+        "/module/fragment/limitWeight",
+        "/module/disaster/disperseStep",
+        "/module/gridZone/stepRemain",
+        "/module/scrap/limit",
     ] {
-        let old_value = old["module"].pointer(path);
-        let new_value = current["module"].pointer(path);
-        if old_value == new_value {
+        if old.pointer(key) == new.pointer(key) {
             continue;
         }
-        let initial = old_value.and_then(Value::as_i64).or_bad_request("当前主题没有该资源")?;
-        let value = new_value
+        let value = new
+            .pointer(key)
             .and_then(Value::as_i64)
-            .filter(|n| (0..=i32::MAX as i64).contains(n))
-            .or_bad_request("主题资源必须是非负整数且不超过 2147483647")?;
-        match path {
-            "/san/sanity" => {
-                let max = pkg
-                    .rogue_module(theme)
-                    .and_then(|m| m.table("SanCheck"))
-                    .and_then(|san| san.records("SanRanges").filter_map(|row| row.i64("SanMax")).max())
-                    .or_bad_request("未找到灯火上限")?;
-                RuleError::reject_if(value > max, "超过当前主题的灯火上限")?;
-            }
-            "/vision/value" => {
-                let max = rogue_3_chaos::effective_vision_max(pkg, &current["inventory"]);
-                RuleError::reject_if(value > max, "超过本局视野上限")?;
-                rogue_3_chaos::sync_vision_cap(current, pkg);
-                super::exploration::refresh_cursor_fog(state, pkg, current)?;
-            }
-            "/chaos/value" => {
-                current["module"]["chaos"]["value"] = json!(initial);
-                rogue_3_chaos::change(current, pkg, value.saturating_sub(initial));
-                RuleError::reject_if(current["module"]["chaos"]["value"] != value, "无法计算当前难度的坍缩值")?;
-            }
-            "/fragment/limitWeight" => rogue_4_mechanics::limit_bonus(current, 0),
-            "/scrap/limit" => RuleError::reject_if(scrap::overloaded(current), "容量不能低于已持有零件数量")?,
-            "/gridZone/stepRemain" => {
-                RuleError::reject_if(value == 0, "行动步数耗尽会触发离开区域，请至少保留一步")?;
-                current["module"]["gridZone"]["needConfirmStepZero"] = json!(false);
-            }
-            _ => {}
+            .filter(|v| (0..=i32::MAX as i64).contains(v))
+            .or_bad_request("局内资源超出有效范围")?;
+        *allowed.pointer_mut(key).or_bad_request("本局没有该资源")? = json!(value);
+    }
+    RuleError::reject_if(allowed != *new, "请通过局内操作编辑物品、干员和地图")?;
+    let modules = &mut new["module"];
+    for (key, field, kind) in [
+        ("san", "sanity", "SAN_POINT"),
+        ("vision", "value", "VISION"),
+        ("chaos", "value", "CHAOS"),
+    ] {
+        let before = old["module"][key][field].i64_or_zero();
+        let after = modules[key][field].i64_or_zero();
+        if before == after {
+            continue;
         }
+        topic::grant(s, p, 0, kind, "", after - before, &mut vec![])?;
+        modules[key] = s
+            .get(&["rlv2", "current", "module", key])
+            .or_internal("资源模块缺失")?;
+        RuleError::reject_if(modules[key][field] != after, "超出本局资源上限")?;
+    }
+    if modules["fragment"]["limitWeight"] != old["module"]["fragment"]["limitWeight"] {
+        let frag = &mut modules["fragment"];
+        frag["overWeight"] = json!(frag["limitWeight"].i64_or_zero() * 3 / 2);
+    }
+    if modules["gridZone"]["stepRemain"] != old["module"]["gridZone"]["stepRemain"] {
+        modules["gridZone"]["needConfirmStepZero"] = json!(modules["gridZone"]["stepRemain"] == 0);
+    }
+    if modules["vision"] != old["module"]["vision"] {
+        new["map"] = s
+            .get(&["rlv2", "current", "map"])
+            .or_internal("缺少本局地图")?;
     }
     Ok(())
+}
+pub fn apply(s: &mut PlayerState, p: &Package, now: i64, a: &Value) -> RuleResult {
+    editable(s)?;
+    let op = a.field_str("op").or_bad_request("缺少局内操作类型")?;
+    match a.field_str("kind") {
+        Some("operators") => operators::apply(s, p, a, op),
+        Some("route") => route::apply(s, p, now, a, op),
+        Some("items") => items(s, p, now, a, op),
+        _ => Err(RuleError::bad_request("不支持的局内操作")),
+    }
+}
+fn items(s: &mut PlayerState, p: &Package, now: i64, a: &Value, op: &str) -> RuleResult {
+    let id = a["id"].str_or_empty();
+    let key = a["section"].str_or_empty();
+    let slot = a["slot"].str_or_empty();
+    let t = runtime::theme(s)?;
+    let d = outer::detail(p, &t)?;
+    if key == "copper" && op == "replace" {
+        let path = ["rlv2", "current", "module", "copper", "bag", slot];
+        let mut coin = s.get(&path).or_bad_request("钱盒中没有该通宝")?;
+        p.record(RLV2_TABLE, "Modules", &t)
+            .and_then(|m| m.table("Copper"))
+            .and_then(|r| r.dict_record("CopperData", id))
+            .or_bad_request("通宝不存在")?;
+        RuleError::reject_if(coin["isDrawn"] == true, "已投出的通宝不能替换")?;
+        coin["id"] = json!(id);
+        coin["layer"] = json!(0);
+        coin["countDown"] = json!(0);
+        coin["ts"] = json!(now);
+        s.set_value(&path, coin)?;
+        return Ok(());
+    }
+    RuleError::reject_if(
+        section(resource::item_type(d, id)?) != Some(key),
+        "物品与所属分类不符",
+    )?;
+    let path = ["rlv2", "current", "inventory", key, slot];
+    if op == "remove" {
+        if key == "trap" {
+            RuleError::reject_if(
+                s.get_str(&["rlv2", "current", "inventory", "trap", "id"])
+                    .as_deref()
+                    != Some(id),
+                "战术道具不匹配",
+            )?;
+            s.set_value(&["rlv2", "current", "inventory", "trap"], Value::Null)?;
+            return Ok(());
+        }
+        let item = s.get(&path).or_bad_request("物品实例不存在")?;
+        RuleError::reject_if(
+            if key == "consumable" {
+                slot != id
+            } else {
+                item["id"] != id
+            },
+            "物品实例已变化",
+        )?;
+        if key == "recruit" {
+            if item["state"] == 1 {
+                recruit::close_recruit_ticket(s, p, slot)?;
+            } else {
+                RuleError::reject_if(item["state"] != 0, "招募券已结束")?;
+                s.set_i64(&["rlv2", "current", "inventory", key, slot, "state"], 2)?;
+                if let Some(mut q) = ext_get(s, &["rlv2", "run", "queuedTickets"]) {
+                    if let Some(list) = q.as_array_mut() {
+                        list.retain(|v| v != slot);
+                    }
+                    ext_set(s, &["rlv2", "run", "queuedTickets"], q)?;
+                }
+            }
+        } else {
+            s.remove_value_with_delta(&path)?;
+            if key == "relic" {
+                effect::refresh_layers(s, p)?;
+            }
+        }
+        return Ok(());
+    }
+    if matches!(key, "exploreTool" | "consumable") && matches!(op, "add" | "set") {
+        let count = a
+            .field_i64("count")
+            .filter(|v| (1..=i32::MAX as i64).contains(v))
+            .or_bad_request("持有数量无效")?;
+        if key == "consumable" {
+            s.set_i64(&["rlv2", "current", "inventory", key, id], count)?;
+        } else {
+            let index = if op == "add" {
+                resource::next_instance(s, "tool")?
+            } else {
+                RuleError::reject_if(s.get(&path).is_none_or(|v| v["id"] != id), "探索工具已变化")?;
+                slot.to_owned()
+            };
+            s.set_value(
+                &["rlv2", "current", "inventory", key, &index],
+                json!({"id":id,"ts":now,"count":count}),
+            )?;
+        }
+        return Ok(());
+    }
+    RuleError::reject_if(op != "add" || key == "copper", "不支持的物品操作")?;
+    resource::grant(s, p, now, id, 1, "operator", &mut vec![])
 }

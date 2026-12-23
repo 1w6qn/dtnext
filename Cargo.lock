@@ -837,6 +837,7 @@ dependencies = [
  "dtnext-json",
  "dtnext-rules-core",
  "dtnext-state",
+ "flate2",
  "serde",
  "serde_json",
  "tracing",
