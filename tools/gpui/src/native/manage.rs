@@ -422,7 +422,8 @@ impl Session {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(3))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(None)
             .build()?;
         Ok(Self {
             client,
@@ -445,13 +446,14 @@ impl Session {
     fn send(&self, route: &str, body: Option<Vec<u8>>) -> Result<(StatusCode, Vec<u8>)> {
         ensure!(self.ready(), "本窗口的服务已停止。");
         let url = format!("http://127.0.0.1:{}/admin/v1/{route}", self.port);
+        let writing = body.is_some();
         let request = match body {
             Some(body) => self
                 .client
                 .post(url)
                 .header(CONTENT_TYPE, "application/json")
                 .body(body),
-            None => self.client.get(url),
+            None => self.client.get(url).timeout(Duration::from_secs(3)),
         };
         let request = if let Some((id, _)) = &self.trace
             && route.starts_with("players/1/partitions/")
@@ -460,14 +462,23 @@ impl Session {
         } else {
             request
         };
-        let response = request.bearer_auth(&self.token).send()?;
+        let response = request.bearer_auth(&self.token).send().map_err(|err| {
+            if writing && !err.is_connect() {
+                anyhow::Error::new(err).context(WRITE_UNCONFIRMED)
+            } else {
+                anyhow::Error::new(err)
+            }
+        })?;
         let code = response.status();
-        let bytes = response.bytes()?;
-        ensure!(self.ready(), "请求期间服务已停止。");
+        let bytes = response.bytes().map_err(|err| {
+            if writing { anyhow::Error::new(err).context(WRITE_UNCONFIRMED) } else { anyhow::Error::new(err) }
+        })?;
+        ensure!(self.ready(), "{}", if writing { WRITE_UNCONFIRMED } else { "请求期间服务已停止。" });
         Ok((code, bytes.to_vec()))
     }
 
     fn request(&self, route: &str, body: Option<Vec<u8>>) -> Result<Value> {
+        let writing = body.is_some();
         let (code, bytes) = self.send(route, body)?;
         if !code.is_success() {
             let failure = anyhow::Error::new(HttpError(code));
@@ -476,10 +487,11 @@ impl Session {
             {
                 return Err(failure.context(message.to_owned()));
             }
-            return Err(failure);
+            return if writing { Err(failure.context(WRITE_UNCONFIRMED)) } else { Err(failure) };
         }
         let started = Instant::now();
-        let mut envelope: Value = dtnext_json::from_slice(&bytes)?;
+        let mut envelope: Value = dtnext_json::from_slice(&bytes)
+            .context(if writing { WRITE_UNCONFIRMED } else { "管理查询没有返回有效结果。" })?;
         if let Some((id, trace)) = &self.trace
             && let Some(key) = route.strip_prefix("players/1/partitions/")
         {
@@ -493,7 +505,7 @@ impl Session {
         }
         ensure!(
             envelope["ok"] == true && envelope.get("data").is_some(),
-            "管理查询没有返回有效结果。"
+            "{}", if writing { WRITE_UNCONFIRMED } else { "管理查询没有返回有效结果。" }
         );
         Ok(envelope["data"].take())
     }
@@ -525,6 +537,8 @@ impl Session {
         Ok(row["json"].take())
     }
 }
+
+const WRITE_UNCONFIRMED: &str = "未收到最终写入回执，结果未知；请刷新核对，不要重复提交。";
 
 fn identifier(s: &str, max: usize) -> bool {
     (1..=max).contains(&s.len())
@@ -601,7 +615,7 @@ fn friends(session: &Session, args: &Args) -> Result<Value> {
             std::str::from_utf8(&bytes)?.encode_utf16().count() <= 16384,
             "好友操作回执格式异常。"
         );
-        let body: Value = dtnext_json::from_slice(&bytes)?;
+        let body: Value = dtnext_json::from_slice(&bytes).context(WRITE_UNCONFIRMED)?;
         if !code.is_success() || body["ok"] != true || body["data"]["saved"] != true {
             if let Some(msg) = body["error"]["msg"]
                 .as_str()
@@ -609,7 +623,7 @@ fn friends(session: &Session, args: &Args) -> Result<Value> {
             {
                 bail!("{msg}");
             }
-            bail!("好友操作失败：HTTP {}。", code.as_u16());
+            bail!("{WRITE_UNCONFIRMED}（HTTP {}）", code.as_u16());
         }
     }
     let snapshot = match session.get(&route) {

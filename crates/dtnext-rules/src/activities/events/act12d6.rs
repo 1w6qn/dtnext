@@ -1,6 +1,6 @@
 //! 首期集成战略使用独立于 rlv2 的局内状态与结算契约。
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -157,16 +157,13 @@ impl Run<'_> {
     }
 }
 
-fn content(package: &Package) -> RuleResult<Arc<Value>> {
-    type Tables = std::collections::BTreeMap<String, Arc<Value>>;
-    static CACHE: OnceLock<Mutex<Tables>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(Mutex::default)
-        .lock()
-        .map_err(|_| RuleError::internal("灰蕈迷境内容索引不可用"))?;
-    if let Some(table) = cache.get(&package.content_hash) {
-        return Ok(table.clone());
-    }
+struct LegacyContent(RuleResult<Value>);
+
+fn content(package: &Package) -> Arc<LegacyContent> {
+    package.cached_projection(|| LegacyContent(parse_content(package)))
+}
+
+fn parse_content(package: &Package) -> RuleResult<Value> {
     let bytes = package
         .tables
         .get("roguelike_table").and_then(|table| table.json()).or_internal("缺少 roguelike_table")?;
@@ -185,8 +182,6 @@ fn content(package: &Package) -> RuleResult<Arc<Value>> {
             return Err(RuleError::internal(format!("roguelike_table 缺少 {field}")));
         }
     }
-    let table = Arc::new(table);
-    cache.insert(package.content_hash.clone(), table.clone());
     Ok(table)
 }
 
@@ -280,11 +275,12 @@ pub fn execute(
         _ => {}
     }
     RuleError::reject_if(!config.playing(now) || !config.entered(state, now), "灰蕈迷境冒险未开放或前置关卡未通关")?;
-    let table = content(package)?;
+    let table = content(package);
+    let content = table.0.as_ref().map_err(Clone::clone)?;
     let prior = state.get(CURRENT).unwrap_or(Value::Null);
     let stable = state.get(STABLE).unwrap_or(Value::Null);
     let mut run = Run {
-        content: &table,
+        content,
         now,
         current: prior
             .as_object()

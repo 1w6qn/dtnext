@@ -292,7 +292,7 @@ impl From<LauncherTemplate> for dtnext_rules::SaveTemplate {
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
     if args.inspect_rlv2_data {
-        println!("{}", dtnext_rules::rlv2::catalog::load()?.inspect());
+        println!("{}", dtnext_shard::RuleCatalogs::load_rlv2()?.inspect());
         return Ok(());
     }
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
@@ -319,6 +319,7 @@ async fn run_server() -> anyhow::Result<()> {
         return save_overview::print_display_catalog(path);
     }
     if let Some(path) = &args.preview_maxed_save {
+        dtnext_shard::RuleCatalogs::load_rlv2()?;
         return save_overview::print_maxed_template(path);
     }
     if let Some(path) = &args.inspect_save_snapshot {
@@ -351,7 +352,7 @@ async fn run_server() -> anyhow::Result<()> {
     if args.inspect_stage_drops {
         let dir = args.package.as_deref().context("未指定内容包或资源发行")?;
         let package = resources::with_custom_content(resources::open_history_source(dir)?.0, custom_content_path.as_deref())?;
-        let patterns = dtnext_rules::battle::drop_patterns::load()?;
+        let patterns = dtnext_shard::RuleCatalogs::load_drops()?;
         let now = Clock::new(args.frozen_time).server_time_seconds();
         let stages: Vec<_> = args.drop_stage.iter().map(|id| if id == "*" {
             dtnext_rules::battle::drop_patterns::audit(patterns,&package,now)
@@ -538,8 +539,7 @@ async fn run_server() -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    dtnext_rules::battle::drop_patterns::load()?;
-    let rlv2_rules = dtnext_rules::rlv2::catalog::load()?;
+    let rule_catalogs = dtnext_shard::RuleCatalogs::load()?;
     let package = match &history_package {
         Some(package) => Some(Arc::clone(package)),
         None => resources::load_runtime_package(
@@ -547,7 +547,7 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.package.as_deref(),
             &mut opened_release,
             custom_content_path.as_deref(),
-            cfg.custom_gameplay_inputs && rlv2_rules.custom_enabled,
+            cfg.custom_gameplay_inputs && rule_catalogs.rlv2.custom_enabled,
         )?,
     };
     let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));
@@ -608,15 +608,14 @@ async fn run_server() -> anyhow::Result<()> {
     let mut seed = match &seed_save {
         Some(path) => {
             let bytes = std::fs::read(path).with_context(|| format!("read seed save: {path}"))?;
-            // 启动即校验，避免每个玩家首次登录才暴露坏存档。
-            dtnext_state::PlayerState::from_save_json(&bytes)
+            let seed = dtnext_shard::PlayerSeed::from_save_json(&bytes)
                 .with_context(|| format!("import seed save: {path}"))?;
             tracing::info!(path = %path, bytes = bytes.len(), "player seed loaded");
-            dtnext_shard::PlayerSeed::Json(Arc::new(bytes))
+            seed
         }
         None => {
             tracing::info!("no seed_save configured; using minimal player state");
-            dtnext_shard::PlayerSeed::Minimal
+            dtnext_shard::PlayerSeed::starter()?
         }
     };
     let log_dir = cfg.log_dir.clone().map(std::path::PathBuf::from);
@@ -636,8 +635,8 @@ async fn run_server() -> anyhow::Result<()> {
         let package = history_package.as_deref().context("history package required")?;
         let slot = history.prepare_slot(&config_store, args.history_roster.as_deref(), package)?;
         let time = slot.time;
-        if let dtnext_shard::PlayerSeed::Json(bytes) = &seed {
-            let mut player = dtnext_state::PlayerState::from_save_json(bytes)?;
+        if seed_save.is_some() {
+            let mut player = seed.instantiate();
             let future = player.get_i64(&["status", "lastRefreshTs"]).is_some_and(|ts| ts > time);
             anyhow::ensure!(!future, "种子存档晚于所选历史时间；请用当期存档或省略 --seed-save");
         }
@@ -659,7 +658,7 @@ async fn run_server() -> anyhow::Result<()> {
             tracing::info!(%activity, version = %distribution.active, "historical assets ready");
             assets = Some(Arc::new(distribution));
         }
-        if let Some(roster_seed) = slot.player_seed() {
+        if let Some(roster_seed) = slot.player_seed()? {
             seed = roster_seed;
         }
         frozen = Some(time);
@@ -692,6 +691,7 @@ async fn run_server() -> anyhow::Result<()> {
         autochess_season_path: cfg.autochess_season_path.as_ref().map(std::path::PathBuf::from),
         autochess_regulation_path: cfg.autochess_regulation_path.as_ref().map(std::path::PathBuf::from),
         package,
+        rule_catalogs: Some(rule_catalogs),
         config: Some(config_store.clone()),
         content_configs,
         custom_gameplay_inputs: cfg.custom_gameplay_inputs,

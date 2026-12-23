@@ -424,7 +424,7 @@ pub(super) fn investment_suspended(theme: &str, current: &Value) -> bool {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ShelfRules {
+pub(in crate::rlv2) struct ShelfRules {
     ticket_price: i64,
     relic_price: i64,
     premium_price: i64,
@@ -467,39 +467,29 @@ fn local_shelf(pkg: &Package) -> RuleResult<&'static ShelfRules> {
     }
     local_shelf_data()
 }
-pub(crate) fn validate_catalog() -> RuleResult {
-    local_shelf_data()?;
-    super::mercenary::validate_catalog()?;
-    super::trader::validate_catalog()?;
-    super::rogue_4_weights::validate_catalog()?;
-    let support = crate::rlv2::catalog::table("openingSupport");
-    RuleError::internal_if(support.as_object().is_none_or(|m| m.len() != 1)
-        || support["offerCount"].as_u64().and_then(|n| usize::try_from(n).ok()).is_none_or(|n| n == 0),
-        "data/rlv2.json: openingSupport.offerCount 需要为正整数")?;
-    Ok(())
+
+pub(in crate::rlv2) fn decode_shelf(row: &serde_json::Value) -> RuleResult<ShelfRules> {
+    let data: ShelfRules = serde_json::from_value(row.clone())
+        .map_err(|e| RuleError::internal(format!("data/rlv2.json: merchantShelf: {e}")))?;
+    let prices = [data.ticket_price, data.relic_price, data.premium_price, data.rogue_3_extra_relic_price,
+        data.rogue_3_vision_price, data.rogue_3_totem_price, data.double_ticket_price, data.rogue_4_temp_ticket_price,
+        data.rarity_price_step, data.rogue_5_whistle_price, data.rogue_3_invitation_price];
+    let chances = [data.preferred_ticket_chance, data.sale_ratio, data.rogue_3_invitation_chance,
+        data.rogue_2_refresh_relic_chance, data.rogue_2_base_roll_rate];
+    RuleError::internal_if(prices.iter().any(|&n| n < 0) || data.rarity_price_step <= 0
+        || chances.iter().any(|q| !q.is_finite() || !(0.0..=1.0).contains(q))
+        || data.rogue_3_target[1].checked_sub(data.rogue_3_target[0]).and_then(|n| n.checked_add(1)).is_none()
+        || data.rogue_5_disc_span[0] > data.rogue_5_disc_span[1] || data.rogue_5_shelf_zones[0] > data.rogue_5_shelf_zones[1]
+        || data.normal_slots.is_empty() || data.rogue_4_slots.is_empty() || data.rogue_4_repeat_tiers.is_empty()
+        || data.normal_slots.iter().chain(&data.rogue_4_slots).any(|(kind, price)| !matches!(kind.as_str(), "relic"|"tool") || *price < 0)
+        || data.first_floor_jobs.is_empty()
+        || data.rogue_2_bank_cost_multipliers.iter().any(|(id, q)| id.is_empty() || !q.is_finite() || *q <= 0.0),
+        "data/rlv2.json: merchantShelf 的货位、价格、抽取范围或比例无效")?;
+    Ok(data)
 }
 
 fn local_shelf_data() -> RuleResult<&'static ShelfRules> {
-    static DATA: std::sync::OnceLock<RuleResult<ShelfRules>> = std::sync::OnceLock::new();
-    DATA.get_or_init(|| {
-        let data: ShelfRules = serde_json::from_value(crate::rlv2::catalog::table("merchantShelf").clone())
-            .map_err(|e| RuleError::internal(format!("data/rlv2.json: merchantShelf: {e}")))?;
-        let prices = [data.ticket_price, data.relic_price, data.premium_price, data.rogue_3_extra_relic_price,
-            data.rogue_3_vision_price, data.rogue_3_totem_price, data.double_ticket_price, data.rogue_4_temp_ticket_price,
-            data.rarity_price_step, data.rogue_5_whistle_price, data.rogue_3_invitation_price];
-        let chances = [data.preferred_ticket_chance, data.sale_ratio, data.rogue_3_invitation_chance,
-            data.rogue_2_refresh_relic_chance, data.rogue_2_base_roll_rate];
-        RuleError::internal_if(prices.iter().any(|&n| n < 0) || data.rarity_price_step <= 0
-            || chances.iter().any(|q| !q.is_finite() || !(0.0..=1.0).contains(q))
-            || data.rogue_3_target[1].checked_sub(data.rogue_3_target[0]).and_then(|n| n.checked_add(1)).is_none()
-            || data.rogue_5_disc_span[0] > data.rogue_5_disc_span[1] || data.rogue_5_shelf_zones[0] > data.rogue_5_shelf_zones[1]
-            || data.normal_slots.is_empty() || data.rogue_4_slots.is_empty() || data.rogue_4_repeat_tiers.is_empty()
-            || data.normal_slots.iter().chain(&data.rogue_4_slots).any(|(kind, price)| !matches!(kind.as_str(), "relic"|"tool") || *price < 0)
-            || data.first_floor_jobs.is_empty()
-            || data.rogue_2_bank_cost_multipliers.iter().any(|(id, q)| id.is_empty() || !q.is_finite() || *q <= 0.0),
-            "data/rlv2.json: merchantShelf 的货位、价格、抽取范围或比例无效")?;
-        Ok(data)
-    }).as_ref().map_err(Clone::clone)
+    Ok(&crate::rlv2::catalog::loaded()?.shelf)
 }
 
 fn supplement_copper_stock(stock:ExtraStock<'_,'_>,specs:&mut Vec<(String,i64)>,locked:&std::collections::BTreeSet<&str>,rng:&mut SeededRng){

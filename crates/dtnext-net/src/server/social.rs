@@ -538,7 +538,7 @@ async fn edit_friend(ctx: &PostContext<'_>, edit: FriendEdit) -> Result<EditOutc
     ctx.state.social.edit(&ctx.uid, edit, now, take_delta).await.map_err(|error| match error {
         EditError::Rejected(reason) => social_bad_request(&reason.message()),
         EditError::Shard(err) => shard_reply(Some(Err(err)), 200),
-        EditError::Unavailable => service_unavailable(),
+        EditError::Unavailable | EditError::WriteUnconfirmed => service_unavailable(),
     })
 }
 

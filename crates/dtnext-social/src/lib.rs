@@ -78,6 +78,7 @@ pub enum EditError {
     Rejected(SocialReject),
     Shard(ShardError),
     Unavailable,
+    WriteUnconfirmed,
 }
 
 #[derive(Default)]
@@ -157,7 +158,7 @@ impl SocialStore {
             .await
             .map_err(|error| {
                 tracing::error!(uid, %error, "persist friend edit failed");
-                EditError::Unavailable
+                EditError::WriteUnconfirmed
             })?
             .map_err(EditError::Rejected)?;
         let mut outcome = committed.outcome;

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use dtnext_manage::backend::{ControlError, ControlReply};
 use dtnext_manage::{
     Backend, BackendError, CaptureIngest, PartitionRead, PlayerList, PlayerMeta, SaveImport,
     SaveImportError, SaveImportMode, ShardStat,
@@ -48,6 +49,21 @@ async fn control<T>(
     .map_err(|_| BackendError("shard control timeout".into()))?
 }
 
+async fn control_command<T>(
+    handle: &ControlHandle, writes: bool,
+    make: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> ControlRequest,
+) -> ControlReply<T> {
+    if !writes {
+        return control(handle, make).await.map_err(|_| ControlError::Unavailable);
+    }
+    let (reply, response) = tokio::sync::oneshot::channel();
+    // Only admission may time out. Once accepted the owner may commit after the UI disconnects.
+    tokio::time::timeout(CONTROL_TIMEOUT, handle.send(make(reply))).await
+        .map_err(|_| ControlError::NotAdmitted)?
+        .map_err(|_| ControlError::NotAdmitted)?;
+    response.await.map_err(|_| ControlError::OutcomeUnknown)
+}
+
 async fn query<T>(
     handle: &ControlHandle,
     make: impl FnOnce(tokio::sync::oneshot::Sender<ControlResult<T>>) -> ControlRequest,
@@ -70,11 +86,11 @@ async fn read_partition_control(
 }
 
 macro_rules! route_edits {
-    ($($name:ident($($arg:ident: $ty:ty),+) -> $result:ty => $variant:ident, $failure:path;)+) => {
-        $(async fn $name(&self, uid: &str, $($arg: $ty),+) -> $result {
-            control(self.controls.handle_for(uid), |reply| ControlRequest::$variant {
+    ($($name:ident($($arg:ident: $ty:ty),+) -> $result:ty => $variant:ident, $writes:expr;)+) => {
+        $(async fn $name(&self, uid: &str, $($arg: $ty),+) -> ControlReply<$result> {
+            control_command(self.controls.handle_for(uid), $writes, |reply| ControlRequest::$variant {
                 uid: uid.to_owned(), $($arg: $arg.into(),)+ reply,
-            }).await.map_err(|_| $failure)?
+            }).await
         })+
     };
 }
@@ -142,13 +158,12 @@ impl Backend for RouterBackend {
         &self,
         now: i64,
         command: dtnext_ops::stronghold::Command,
-    ) -> dtnext_ops::stronghold::Result {
-        use dtnext_ops::stronghold::Error;
+    ) -> ControlReply<dtnext_ops::stronghold::Result> {
+        let writes = matches!(&command, dtnext_ops::stronghold::Command::Close { .. });
         // Cross-shard cooperative rooms share one durable journal. A single control
         // lane avoids redundant disk scans and keeps the same bounded queue.
-        control(self.controls.handle_for("stronghold-admin"),
+        control_command(self.controls.handle_for("stronghold-admin"), writes,
             |reply| ControlRequest::StrongholdAdmin { now, command, reply }).await
-            .map_err(|_| Error::Unavailable)?
     }
 
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError> {
@@ -158,8 +173,8 @@ impl Backend for RouterBackend {
 
     async fn friend_edit(
         &self, uid: &str, clock: dtnext_config::clock::Clock, operation: &serde_json::Value,
-    ) -> Result<Result<(), String>, BackendError> {
-        if self.player_meta(uid).await?.is_none() { return Ok(Err("本机存档尚无此玩家".into())); }
+    ) -> ControlReply<Result<(), String>> {
+        if self.player_meta(uid).await.map_err(|_| ControlError::NotAdmitted)?.is_none() { return Ok(Err("本机存档尚无此玩家".into())); }
         let command = match friends::parse_edit(uid, operation) {
             Ok(command) => command,
             Err(message) => return Ok(Err(message.to_owned())),
@@ -167,7 +182,8 @@ impl Backend for RouterBackend {
         match self.social.edit(uid, command, clock.server_time_seconds(), false).await {
             Ok(_) => Ok(Ok(())),
             Err(EditError::Rejected(reason)) => Ok(Err(reason.message())),
-            Err(EditError::Shard(_) | EditError::Unavailable) => Err(BackendError("好友服务暂不可用".into())),
+            Err(EditError::Shard(_) | EditError::Unavailable) => Err(ControlError::NotAdmitted),
+            Err(EditError::WriteUnconfirmed) => Err(ControlError::OutcomeUnknown),
         }
     }
 
@@ -180,32 +196,34 @@ impl Backend for RouterBackend {
     async fn stronghold_save(
         &self, uid: &str, now: i64, phase_now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
-    ) -> dtnext_ops::stronghold::SaveResult {
+    ) -> ControlReply<dtnext_ops::stronghold::SaveResult> {
         use dtnext_ops::stronghold::SaveError;
         let can_edit_round = self.local_round_editor && uid == "1";
         if !can_edit_round && edit.as_ref().is_some_and(|edit| edit.edits_round()) {
-            return Err(SaveError::Unavailable);
+            return Ok(Err(SaveError::Unavailable));
         }
-        let mut view = control(self.controls.handle_for(uid), |reply| ControlRequest::StrongholdSave {
+        let view = control_command(self.controls.handle_for(uid), edit.is_some(), |reply| ControlRequest::StrongholdSave {
             uid: uid.to_owned(), now, phase_now, edit, request_id: request_id.to_owned(), reply,
-        }).await.map_err(|_| SaveError::Unavailable)??;
-        if !can_edit_round {
-            view.as_object_mut().map(|view| view.remove("roundEditor"));
-        }
-        Ok(view)
+        }).await?;
+        Ok(view.map(|mut view| {
+            if !can_edit_round {
+                view.as_object_mut().map(|view| view.remove("roundEditor"));
+            }
+            view
+        }))
     }
 
     async fn earned_progress(
         &self, uid: &str, now: i64, input: Option<dtnext_ops::earned_progress::Claim>,
-    ) -> dtnext_ops::earned_progress::Result {
+    ) -> ControlReply<dtnext_ops::earned_progress::Result> {
         use dtnext_ops::earned_progress::Error;
         // Same DesktopHost and selected local player gate as maintenance edits.
         if !self.local_round_editor || uid != "1" {
-            return Err(Error::Unavailable);
+            return Ok(Err(Error::Unavailable));
         }
-        control(self.controls.handle_for(uid), |reply| ControlRequest::EarnedProgress {
+        control_command(self.controls.handle_for(uid), input.is_some(), |reply| ControlRequest::EarnedProgress {
             uid: uid.to_owned(), now, input, reply,
-        }).await.map_err(|_| Error::Unavailable)?
+        }).await
     }
 
     async fn import_save(

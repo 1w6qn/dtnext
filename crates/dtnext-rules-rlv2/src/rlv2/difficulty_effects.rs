@@ -693,12 +693,12 @@ pub(super) struct CurseSlot {
     pub(super) enroll: Option<String>,
 }
 
-struct LocalTables {
+pub(in crate::rlv2) struct LocalTables {
     runes: Vec<ConditionalRune>,
     curses: Vec<CurseSlot>,
 }
 
-fn parse_tables(runes: &Value, curses: &Value) -> RuleResult<LocalTables> {
+pub(super) fn parse_tables(runes: &Value, curses: &Value) -> RuleResult<LocalTables> {
     let runes: Vec<ConditionalRune> = serde_json::from_value(runes.clone()).map_err(|e| {
         RuleError::internal(format!("data/rlv2.json 的 localDifficultyRunes 无效：{e}"))
     })?;
@@ -734,20 +734,7 @@ fn parse_tables(runes: &Value, curses: &Value) -> RuleResult<LocalTables> {
 }
 
 fn local_tables() -> RuleResult<&'static LocalTables> {
-    static LOCAL: std::sync::OnceLock<RuleResult<LocalTables>> = std::sync::OnceLock::new();
-    LOCAL
-        .get_or_init(|| {
-            parse_tables(
-                super::catalog::table("localDifficultyRunes"),
-                super::catalog::try_table("rogue_2.localDifficultyCursePool")?,
-            )
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-pub(super) fn validate_catalog() -> RuleResult {
-    local_tables().map(|_| ())
+    Ok(&super::catalog::loaded()?.difficulty)
 }
 
 pub(super) fn curse_pool() -> RuleResult<&'static [CurseSlot]> {

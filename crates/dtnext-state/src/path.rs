@@ -11,7 +11,7 @@ fn ensure_unowned_write(path: &[&str]) -> Result<()> {
 }
 
 /// 对象成员的只读视图。非对象成员保留键，各字段按缺失处理。
-pub struct ObjectRow<'a>(&'a Val);
+pub struct ObjectRow<'a>(pub(super) &'a Val);
 
 impl ObjectRow<'_> {
     pub fn to_value(&self) -> Value {
@@ -63,6 +63,11 @@ impl ObjectRow<'_> {
 
     pub fn get_f64(&self, name: &str) -> Option<f64> {
         self.field(name)?.as_f64()
+    }
+
+    /// 数值缺失与存档中存在非数值的字段含义不同。
+    pub fn try_f64(&self, name: &str) -> Result<Option<f64>> {
+        self.0.as_object().map_or(Ok(None), |row| row.leaf_f64(name))
     }
 
     pub fn get_str(&self, name: &str) -> Option<std::borrow::Cow<'_, str>> {

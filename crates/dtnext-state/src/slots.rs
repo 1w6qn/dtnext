@@ -492,12 +492,6 @@ impl Obj {
         Some(value)
     }
 
-    pub(crate) fn entries_mut(&mut self) -> impl Iterator<Item = (&str, &mut Val)> {
-        self.entries
-            .iter_mut()
-            .map(|entry| (entry.key.as_ref(), &mut entry.val))
-    }
-
     pub(crate) fn leaf_f64(&self, key: &str) -> Result<Option<f64>> {
         self.get(key).map(|value| {
             value.as_f64().filter(|v| v.is_finite())
@@ -505,17 +499,9 @@ impl Obj {
         }).transpose()
     }
 
-    pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> Result<bool> {
+    pub(crate) fn changed_f64(&self, key: &str, value: f64) -> Result<Option<Val>> {
         let next = Val::from_f64(value)?;
-        if let Some(old) = self.get_mut(key) {
-            if old.matches_write(&next) {
-                return Ok(false);
-            }
-            *old = next;
-        } else {
-            self.append(Arc::from(key), entry_head(key), next);
-        }
-        Ok(true)
+        Ok((!self.get(key).is_some_and(|old| old.matches_write(&next))).then_some(next))
     }
 
     pub(crate) fn remove_at(&mut self, segments: &[&str]) -> Option<Val> {

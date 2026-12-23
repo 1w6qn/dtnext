@@ -182,11 +182,11 @@ pub(super) fn build(
         platform
     };
     let dir = repo.join("target/release-ci").join(cache);
-    let tmp = dir.join("tmp");
-    fs::create_dir_all(&tmp)?;
+    let scratch = crate::scratch_dir("release-build-")?;
+    let tmp = scratch.path();
     let command = |program: &str| -> Result<Command> {
         let mut cmd = rust_command(program, toolchain, installed, gpui)?;
-        cmd.env("TMP", &tmp).env("TEMP", &tmp).env("TMPDIR", &tmp);
+        cmd.env("TMP", tmp).env("TEMP", tmp).env("TMPDIR", tmp);
         if offline {
             cmd.env("CARGO_NET_OFFLINE", "true");
         }
@@ -246,7 +246,7 @@ pub(super) fn build(
             "tools/xtask/desktop/launcher.rs",
         ]);
         if check {
-            launcher.arg("--emit=metadata").arg("--out-dir").arg(&tmp);
+            launcher.arg("--emit=metadata").arg("--out-dir").arg(tmp);
         } else {
             let root = dir.join(target).join(profile);
             fs::create_dir_all(&root)?;

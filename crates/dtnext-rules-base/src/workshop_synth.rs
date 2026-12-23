@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::random::{fnv1a_add, RandomSource};
@@ -221,7 +221,7 @@ fn collect_cost_rules(
     ctx: &WorkshopProbContext,
     fixed: bool,
 ) -> Vec<CostRule> {
-    let mut by_group: HashMap<String, CostRule> = HashMap::new();
+    let mut by_group: BTreeMap<String, CostRule> = BTreeMap::new();
     for buff in buffs {
         if !workshop_skill_matches_formula(buff, formula, fixed) || !cost_targets_match(buff, formula) {
             continue;
@@ -241,11 +241,7 @@ fn collect_cost_rules(
             by_group.insert(rule.group.clone(), rule);
         }
     }
-    let mut rules: Vec<_> = by_group.into_values().collect();
-    if fixed {
-        rules.sort_by(|left, right| left.group.cmp(&right.group));
-    }
-    rules
+    by_group.into_values().collect()
 }
 
 pub fn effective_ap_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
@@ -691,7 +687,7 @@ fn extra_outcome_multiplier_with_fix(
     fixed: bool,
 ) -> f64 {
     let formula_type = formula_type(formula);
-    let mut best: HashMap<String, f64> = HashMap::new();
+    let mut best: BTreeMap<String, f64> = BTreeMap::new();
     for buff in buffs {
         if !workshop_skill_matches_formula(buff, formula, fixed) {
             continue;

@@ -42,7 +42,7 @@ pub(super) fn write_room_ap_cost(
             state.get_str(&["building", "rooms", room_type, slot_id, "formulaId"])
                 .and_then(|id| crate::room_speed::formula_buff_type(package, &id))
         });
-        let mut target: HashMap<i64, i64> = HashMap::new();
+        let mut target: BTreeMap<i64, i64> = BTreeMap::new();
         for inst in members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
                 continue;

@@ -1,7 +1,6 @@
 use crate::{prelude::*, stage::StandardBattleStage};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -69,16 +68,14 @@ pub struct DropCoverage {
     pub incompatible: u64,
 }
 
-pub fn load() -> RuleResult<&'static DropPatterns> {
-    static RULES: OnceLock<RuleResult<DropPatterns>> = OnceLock::new();
-    RULES
-        .get_or_init(|| {
-            let bytes = dtnext_data::resources::drop_catalog_bytes()
-                .map_err(|e| RuleError::internal(format!("data/drop.json: {e:#}")))?;
-            DropPatterns::from_json(&bytes)
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+static CATALOG: crate::RuleCatalog<DropPatterns> = crate::RuleCatalog::new("data/drop.json");
+
+pub fn install(bytes: Vec<u8>) -> RuleResult<&'static DropPatterns> {
+    CATALOG.install(bytes, DropPatterns::from_json)
+}
+
+pub fn active() -> RuleResult<&'static DropPatterns> {
+    CATALOG.get()
 }
 
 fn ident(s: &str) -> bool {
@@ -345,7 +342,7 @@ pub fn fixed(
     first: bool,
     item: &str,
 ) -> Option<i64> {
-    let p = load().ok()?;
+    let p = active().ok()?;
     p.same_release(pkg)
         .then(|| p.fixed_count(edition, stage, rank, first, item))
         .flatten()
@@ -356,7 +353,7 @@ pub fn mode_pool(
     mode: &str,
     edition: &str,
 ) -> Option<&'static [(u64, Option<String>, i64)]> {
-    let p = load().ok()?;
+    let p = active().ok()?;
     p.same_release(pkg)
         .then(|| p.modes.get(mode)?.get(edition).map(Vec::as_slice))
         .flatten()
@@ -367,14 +364,14 @@ pub fn bundle_pool(
     mode: &str,
     key: &str,
 ) -> Option<&'static [(u64, Vec<(String, i64)>)]> {
-    let p = load().ok()?;
+    let p = active().ok()?;
     p.same_release(pkg)
         .then(|| p.bundles.get(mode)?.get(key).map(Vec::as_slice))
         .flatten()
 }
 
 pub fn lacks_weights(pkg: &Package, mode: &str, key: &str) -> bool {
-    load().is_ok_and(|p| {
+    active().is_ok_and(|p| {
         p.same_release(pkg)
             && p.unweighted
                 .get(mode)

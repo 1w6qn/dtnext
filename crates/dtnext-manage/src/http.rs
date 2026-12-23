@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use crate::auth;
-use crate::backend::{Backend, BackendError, SaveImportError, SaveImportMode};
+use crate::backend::{Backend, BackendError, ControlError, SaveImportError, SaveImportMode};
 use crate::session::{Role, Session};
 use crate::token::rand_hex;
 use crate::ManageContext;
@@ -191,7 +191,7 @@ async fn route<B: Backend>(
                 let body = read_body(incoming, SAVE_BODY_LIMIT).await?;
                 Some(parse_input(&body, "存档编辑需要分区内容、原版本和提交标记")?)
             };
-            let result = state.ctx.backend.edit_save(uid, state.ctx.clock.server_time_seconds(), key, edit, rid).await
+            let result = state.ctx.backend.edit_save(uid, state.ctx.clock.server_time_seconds(), key, edit, rid).await.map_err(ApiError::delivery)?
                 .map_err(|err| match err {
                     EditError::Invalid(message) => ApiError::invalid_param(message),
                     EditError::Missing => ApiError::not_found("玩家或存档分区不存在"),
@@ -364,7 +364,7 @@ async fn route<B: Backend>(
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可编辑好友"));
                 }
                 let operation: serde_json::Value = parse_input(&body, "好友操作 JSON 无效")?;
-                backend_call(state.ctx.backend.friend_edit(uid, state.ctx.clock, &operation)).await?
+                state.ctx.backend.friend_edit(uid, state.ctx.clock, &operation).await.map_err(ApiError::delivery)?
                     .map_err(ApiError::invalid_param)?;
                 Ok(json_ok(rid, json!({"saved": true})))
             }
@@ -383,9 +383,9 @@ async fn route<B: Backend>(
                         StatusCode::FORBIDDEN, "ADMIN_EARNED_LOCAL_ONLY", "仅本机管理员可结算已达成进度",
                     ));
                 }
-                let result = timed(state.ctx.backend.earned_progress(
+                let result = state.ctx.backend.earned_progress(
                     uid, state.ctx.clock.server_time_seconds(), input,
-                )).await?.map_err(|err| match err {
+                ).await.map_err(ApiError::delivery)?.map_err(|err| match err {
                     Error::Missing => ApiError::not_found("当前本机玩家不存在"),
                     Error::Conflict => ApiError::new(
                         StatusCode::CONFLICT, "ADMIN_EARNED_STALE", "存档已更新，请重新预览",
@@ -414,9 +414,9 @@ async fn route<B: Backend>(
                 let squad_id = d.parse::<i32>().ok().filter(|id| *id >= 0)
                     .ok_or_else(|| ApiError::invalid_param("编队编号无效"))?;
                 let edit = parse_input(&body, "slots 必须由空槽或干员实例编号组成")?;
-                let result = timed(state.ctx.backend.edit_squad(
+                let result = state.ctx.backend.edit_squad(
                     uid, state.ctx.clock.server_time_seconds(), i64::from(squad_id), edit,
-                )).await?.map_err(|err| match err {
+                ).await.map_err(ApiError::delivery)?.map_err(|err| match err {
                     EditError::Missing => ApiError::not_found("玩家或编队不存在"),
                     EditError::Conflict => ApiError::new(
                         StatusCode::CONFLICT, "ADMIN_SQUAD_STALE", "编队已变更，请重新加载后再编辑",
@@ -446,10 +446,10 @@ async fn route<B: Backend>(
                     }
                     Some(parse_input(&body, "无效的卫戍协议存档操作")?)
                 };
-                let result = timed(state.ctx.backend.stronghold_save(
+                let result = state.ctx.backend.stronghold_save(
                     uid, state.ctx.clock.server_time_seconds(),
                     state.ctx.clock.phase_time_seconds(), edit, rid,
-                )).await?.map_err(|error| match error {
+                ).await.map_err(ApiError::delivery)?.map_err(|error| match error {
                     SaveError::Missing => ApiError::not_found("未找到玩家存档"),
                     SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
                     SaveError::Busy => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_BUSY",
@@ -470,9 +470,9 @@ async fn route<B: Backend>(
                         "仅本机管理端的管理员可调整基建"));
                 }
                 let edit = parse_input(&body, "基建操作或房间状态无效")?;
-                let result = timed(state.ctx.backend.edit_building_room(
+                let result = state.ctx.backend.edit_building_room(
                     uid, state.ctx.clock.server_time_seconds(), edit,
-                )).await?.map_err(|error| match error {
+                ).await.map_err(ApiError::delivery)?.map_err(|error| match error {
                     EditError::Missing => ApiError::not_found("玩家尚未建立基建"),
                     EditError::Invalid => ApiError::invalid_param("当前房间不支持此操作"),
                     EditError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_ROOM_STALE",
@@ -555,7 +555,7 @@ async fn use_gold_grant<B: Backend>(
     }
     let preview = edit.expected.is_none();
     let new_gold = edit.gold;
-    let result = state.ctx.backend.operator_gold(uid, edit, rid).await.map_err(|error| match error {
+    let result = state.ctx.backend.operator_gold(uid, edit, rid).await.map_err(ApiError::delivery)?.map_err(|error| match error {
         GoldError::Invalid => ApiError::invalid_param("无效的余额或玩家存档"),
         GoldError::Missing => ApiError::not_found("目标玩家不存在"),
         GoldError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_GOLD_CONFLICT", "当前余额已变更，请重新授权并预览"),
@@ -610,7 +610,7 @@ async fn stronghold<B: Backend>(
         _ => return Err(ApiError::not_found("unknown Stronghold admin endpoint")),
     };
     let phase_now = state.ctx.clock.phase_time_seconds();
-    let value = timed(state.ctx.backend.stronghold_admin(phase_now, command)).await?
+    let value = state.ctx.backend.stronghold_admin(phase_now, command).await.map_err(ApiError::delivery)?
         .map_err(|error| match error {
             Error::Missing => ApiError::not_found("Stronghold room not found"),
             Error::StaleRevision => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_STALE_REVISION", "room changed; inspect it again"),
@@ -626,7 +626,7 @@ async fn building_fast_forward<B: Backend>(
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     use dtnext_ops::building::FastForwardError;
     let result = state.ctx.backend.building_fast_forward(uid, state.ctx.clock.server_time_seconds(), edit)
-        .await.map_err(|err| match err {
+        .await.map_err(ApiError::delivery)?.map_err(|err| match err {
             FastForwardError::Invalid => ApiError::invalid_param("deltaTime 必须为 1–86400 整数秒，expectedSerial 必须为非负整数"),
             FastForwardError::Missing => ApiError::not_found("目标玩家或基建存档不存在"),
             FastForwardError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_BUILDING_FAST_FORWARD_CONFLICT",
@@ -640,7 +640,7 @@ async fn building_fast_forward<B: Backend>(
 async fn operator_backup<B: Backend>(
     state: &State<B>, uid: &str, operation: BackupOperation, rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    let result = state.ctx.backend.operator_backup(uid, state.ctx.clock.server_time_seconds(), operation, rid).await
+    let result = state.ctx.backend.operator_backup(uid, state.ctx.clock.server_time_seconds(), operation, rid).await.map_err(ApiError::delivery)?
         .map_err(|err| match err {
             BackupError::Invalid(message) => ApiError::invalid_param(message),
             BackupError::Missing(message) => ApiError::not_found(message),
@@ -668,7 +668,7 @@ struct OperatorMailTarget {
 async fn operator_mail<B: Backend>(
     state: &State<B>, uid: &str, operation: MailOperation, rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    let result = state.ctx.backend.operator_mail(uid, state.ctx.clock.server_time_seconds(), operation, rid).await
+    let result = state.ctx.backend.operator_mail(uid, state.ctx.clock.server_time_seconds(), operation, rid).await.map_err(ApiError::delivery)?
         .map_err(|err| match err {
             MailError::Invalid(message) => ApiError::invalid_param(message),
             MailError::MissingPlayer => ApiError::not_found("目标玩家不存在"),
@@ -1380,6 +1380,19 @@ impl ApiError {
             "ADMIN_TIMEOUT",
             "分片读请求超时",
         )
+    }
+
+    fn delivery(error: ControlError) -> Self {
+        match error {
+            ControlError::Unavailable => Self::shard_unavailable(),
+            ControlError::NotAdmitted => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE, "ADMIN_WRITE_NOT_SENT", "写入未提交，控制通道暂不可用。",
+            ),
+            ControlError::OutcomeUnknown => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE, "ADMIN_WRITE_OUTCOME_UNKNOWN",
+                "未收到最终写入回执，结果未知；请刷新核对，不要重复提交。",
+            ),
+        }
     }
 
     fn shard_unavailable() -> Self {

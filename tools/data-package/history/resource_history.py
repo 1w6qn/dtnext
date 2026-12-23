@@ -98,7 +98,9 @@ class Source:
         # but every reachable side commit is also indexed using its own parent.
         payload = "".join(f"{sha} {parents.split()[0]}\n" if parents else f"{sha}\n"
                           for sha, _, parents, _, _, _ in rows).encode()
-        with tempfile.TemporaryFile() as request:
+        scratch = Path(__file__).resolve().parents[3] / "tmp"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryFile(dir=scratch) as request:
             request.write(payload)
             request.seek(0)
             with subprocess.Popen([*self.cmd, "diff-tree", "--stdin", "--root", "--always", "-r", "--raw",

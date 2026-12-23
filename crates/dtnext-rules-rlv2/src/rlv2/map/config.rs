@@ -55,11 +55,13 @@ enum NodeKind {
 }
 
 impl MapConfig {
-    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
-        let config: Self = dtnext_json::from_slice(bytes)
+    pub(in crate::rlv2) fn decode(
+        row: &serde_json::Value, columns: &ColumnMaps, rogue_6: &rogue_6::LayoutRules,
+    ) -> RuleResult<Self> {
+        let config = Self::deserialize(row)
             .map_err(|err| RuleError::internal(format!("集成战略地图配置 JSON：{err}")))?;
         for (theme, run) in &config.0 {
-            run.validate(theme)?;
+            run.validate_with(theme, columns, rogue_6)?;
         }
         Ok(config)
     }
@@ -78,7 +80,13 @@ impl RunMapConfig {
     }
 
     pub(crate) fn validate(&self, theme: &str) -> RuleResult {
-        listed::validate()?;
+        let catalog = crate::rlv2::catalog::loaded()?;
+        self.validate_with(theme, &catalog.columns, &catalog.rogue_6_map)
+    }
+
+    fn validate_with(
+        &self, theme: &str, columns: &ColumnMaps, rogue_6: &rogue_6::LayoutRules,
+    ) -> RuleResult {
         let max = max_zone(theme)
             .ok_or_else(|| RuleError::internal(format!("地图配置包含未知集成战略主题：{theme}")))?;
         for (&zone, rules) in &self.0 {
@@ -117,7 +125,7 @@ impl RunMapConfig {
                 ));
             }
             for (&kind, &weight) in &rules.node_weight_multipliers {
-                if !(1..=100).contains(&weight) || !can_draw(theme, zone, kind as i64) {
+                if !(1..=100).contains(&weight) || !can_draw(columns, rogue_6, theme, zone, kind as i64) {
                     return Err(invalid(&format!(
                         "节点 {kind:?} 不在此层的随机池中，或其倍率不在 1..=100 内"
                     )));
@@ -148,13 +156,15 @@ impl FloorConfig {
     }
 }
 
-fn can_draw(theme: &str, zone: i64, ty: i64) -> bool {
+fn can_draw(
+    columns: &ColumnMaps, rogue_6: &rogue_6::LayoutRules, theme: &str, zone: i64, ty: i64,
+) -> bool {
     match (theme, zone) {
-        ("rogue_4", 2..) => rogue_4::permits_random_node(zone, ty),
-        ("rogue_6", _) => rogue_6_types(zone).iter().any(|&(kind, _, _)| {
+        ("rogue_4", 2..) => rogue_4::permits_random_node(columns, zone, ty),
+        ("rogue_6", _) => rogue_6_types(rogue_6, zone).iter().any(|&(kind, _, _)| {
             kind == ty || (zone == 1 && ty == SHOP && kind == BATTLE_SHOP)
         }),
-        _ => column_weights(theme, zone)
+        _ => columns.weights(theme, zone)
             .iter()
             .any(|&(kind, _)| kind == ty),
     }
@@ -163,9 +173,9 @@ fn can_draw(theme: &str, zone: i64, ty: i64) -> bool {
 pub(in crate::rlv2) mod listed {
     //! Server-side sample parameters. Used only by the explicit custom map generator;
     //! the selected package remains the sole source of stage membership and content.
-    use dtnext_rules_core::prelude::{RuleError, RuleResult};
+    use dtnext_rules_core::prelude::{RuleOptionExt, RuleResult};
     use serde::Deserialize;
-    use std::{collections::BTreeMap, sync::LazyLock};
+    use std::collections::BTreeMap;
 
     type Weights = Vec<(i64, i64)>;
     pub(in crate::rlv2) type Floor = (usize, usize, Vec<i64>);
@@ -302,19 +312,23 @@ pub(in crate::rlv2) mod listed {
                     .all(|(c, b, t)| (2..=50).contains(c) && (1..=50).contains(b) && !t.is_empty())
         }
 
+        pub fn weights(&self, theme: &str, zone: i64) -> &[(i64, i64)] {
+            self.base_weights.get(theme).map_or(&[], |group| group[usize::from(zone != 1)].as_slice())
+        }
+
         pub fn draw_floor(&self, theme: &str, zone: i64) -> &Floor {
             let floors = &self.draw_floors[theme];
             floors.get(&zone.to_string()).unwrap_or(&floors["other"])
         }
     }
 
+    pub(in crate::rlv2) fn decode_columns(row: &serde_json::Value) -> RuleResult<ColumnMaps> {
+        ColumnMaps::deserialize(row).ok().filter(ColumnMaps::valid)
+            .or_internal("集成战略自定义列地图配置无效")
+    }
+
     pub(in crate::rlv2) fn try_rules() -> Option<&'static ColumnMaps> {
-        static RULES: LazyLock<Option<ColumnMaps>> = LazyLock::new(|| {
-            ColumnMaps::deserialize(crate::rlv2::catalog::table("columnMaps"))
-                .ok()
-                .filter(ColumnMaps::valid)
-        });
-        RULES.as_ref()
+        Some(&crate::rlv2::catalog::loaded().ok()?.columns)
     }
 
     /// Private generation entry points have already validated this catalog along with
@@ -323,7 +337,4 @@ pub(in crate::rlv2) mod listed {
         try_rules().expect("validated explicit custom column map catalog")
     }
 
-    pub(in crate::rlv2) fn validate() -> RuleResult {
-        RuleError::internal_if(try_rules().is_none(), "集成战略自定义列地图配置无效")
-    }
 }

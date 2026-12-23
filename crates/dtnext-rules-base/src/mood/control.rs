@@ -58,7 +58,7 @@ pub(super) fn control_room_mood_penalty(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     target: i64,
 ) -> i64 {
-    let mut rates: HashMap<&str, f64> = HashMap::new();
+    let mut rates: BTreeMap<&str, f64> = BTreeMap::new();
     for (holder, _) in members {
         let buffs = some_or!(active.get(holder), continue);
         for buff in buffs {
@@ -666,8 +666,8 @@ pub(super) fn control_projection_from_active(
     };
     for (inst, _char_id) in members {
         let buffs = some_or!(active.get(inst), continue);
-        let mut best: HashMap<String, f64> = HashMap::new();
-        let mut expandable_best: HashMap<&str, f64> = HashMap::new();
+        let mut best: BTreeMap<String, f64> = BTreeMap::new();
+        let mut expandable_best: BTreeMap<&str, f64> = BTreeMap::new();
         for buff in buffs {
             let id = buff.buff_id.as_str();
             let desc = buff.description.as_str();
@@ -778,7 +778,7 @@ pub(super) fn control_projection_from_active(
         let points = other_facility.max(partial + if lonely { expanded } else { 0.0 });
         room_ap_costs.push((room, points_to_scale(points)));
     }
-    let mut prod_best: HashMap<&'static str, HashMap<String, f64>> = HashMap::new();
+    let mut prod_best: BTreeMap<&'static str, BTreeMap<String, f64>> = BTreeMap::new();
     let mut hire_threshold_bonus: Option<(f64, f64)> = None;
     let mut extra_power_facilities = 0_i64;
     let mut abyssal_manufacture: Option<(f64, f64)> = None;

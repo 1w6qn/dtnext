@@ -5,7 +5,7 @@ use super::map::stage_pool;
 use super::runtime::{RunTxn, pending::PendingQueue};
 
 pub(in crate::rlv2) use crate::rlv2::inventory::layers;
-pub(super) use setup::chests::{chest_traps, roll_chests, validate_catalog};
+pub(super) use setup::chests::{chest_traps, roll_chests, ChestRules, decode_chests};
 
 pub(in crate::rlv2) fn chest_count(boxes: &Value) -> i64 {
     boxes.object_values().filter_map(Value::as_i64).sum()

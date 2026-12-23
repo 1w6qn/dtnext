@@ -55,7 +55,7 @@ const SHARD_BITS: u32 = 12;
 
 impl ShardWorker {
     pub(super) fn recover_arkhub_exchanges(&mut self, shard_id: usize, shards: usize) {
-        if let Some(journal) = self.resources.arkhub_exchanges.clone().filter(|j| j.enabled) {
+        if let Some(journal) = self.resources.arkhub_exchanges.clone() {
             for uid in journal.players() {
                 if super::router::shard_id_for(&uid, shards) == shard_id {
                     if let Err(error) = self.arkhub_recover_exchange(&uid, &journal) {
@@ -75,7 +75,7 @@ impl ShardWorker {
         if let ArkhubCommand::Exchange { action, args } = &command {
             return self.arkhub_exchange(uid, now, action, args);
         }
-        if let Some(journal) = self.resources.arkhub_exchanges.clone().filter(|j| j.enabled) {
+        if let Some(journal) = self.resources.arkhub_exchanges.clone() {
             if journal.preparing(uid) {
                 return Err(ShardError::unavailable("奇象交换正在提交"));
             }
@@ -331,7 +331,7 @@ impl ShardWorker {
         self.store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("画像存储需要分片持久化"))?
-            .save_player_and_aux_durable(uid, &mut state, &[(format!("{PIXELS}{id}"), encode(row)?)])
+            .commit_player_aux(uid, &mut self.players.get_mut(uid).expect("prepared player").player, &mut state, &[(format!("{PIXELS}{id}"), encode(row)?)])
             .map_err(anyhow_to_shard)?;
         self.players
             .get_mut(uid)

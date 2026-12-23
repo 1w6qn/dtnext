@@ -134,16 +134,24 @@ if ([IO.Directory]::Exists($parent)) {
         }
     }
 }
-$LogDir = Join-Path $parent ("run-" + [Guid]::NewGuid().ToString('N'))
-$playerDir = Join-Path $LogDir 'players'
-$null = [IO.Directory]::CreateDirectory($playerDir)
-$configPath = Join-Path $LogDir 'bench-multi.toml'
-function Toml-Path([string]$Path) {
-    return ConvertTo-Json -InputObject ([IO.Path]::GetFullPath($Path,$root).Replace('\','/')) -Compress
+$runId = [Guid]::NewGuid().ToString('N')
+$LogDir = [IO.Directory]::CreateDirectory((Join-Path $parent "run-$runId")).FullName
+$workRoot = [IO.Directory]::CreateDirectory((Join-Path $root 'tmp')).FullName
+if (([IO.File]::GetAttributes($workRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw 'The benchmark scratch root must be a directory inside this worktree.'
 }
-$frozenLine = if ($RealTime) { '' } else { 'frozen_time = 1700000000' }
-$packageLine = if ($Package) { 'package = ' + (Toml-Path $pkg) } else { '' }
-$config = @"
+$workDir = (New-Item -Path (Join-Path $workRoot "bench-$runId") -ItemType Directory -ErrorAction Stop).FullName
+$proc = $null
+try {
+    $playerDir = Join-Path $workDir 'players'
+    $null = [IO.Directory]::CreateDirectory($playerDir)
+    $configPath = Join-Path $workDir 'bench-multi.toml'
+    function Toml-Path([string]$Path) {
+        return ConvertTo-Json -InputObject ([IO.Path]::GetFullPath($Path,$root).Replace('\','/')) -Compress
+    }
+    $frozenLine = if ($RealTime) { '' } else { 'frozen_time = 1700000000' }
+    $packageLine = if ($Package) { 'package = ' + (Toml-Path $pkg) } else { '' }
+    $config = @"
 listen = "127.0.0.1:$Port"
 arkhub_listen = "127.0.0.1:0"
 autochess_listen = "127.0.0.1:0"
@@ -159,37 +167,36 @@ $frozenLine
 $packageLine
 max_players_per_shard = $MaxPlayersPerShard
 log_dir = $(Toml-Path $playerDir)
-config_path = $(Toml-Path (Join-Path $LogDir 'config.redb'))
-social_path = $(Toml-Path (Join-Path $LogDir 'social.redb'))
+config_path = $(Toml-Path (Join-Path $workDir 'config.redb'))
+social_path = $(Toml-Path (Join-Path $workDir 'social.redb'))
 seed_save = $(Toml-Path $SeedSave)
 snapshot_interval_ms = 0
 [capture]
 capacity = 0
 "@
-[IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
 
-$modeText = if ($RealTime) { "real-time (passive accrual on, caches expire per second)" } else { "frozen (cache-hit gate)" }
-Write-Output "> exe: $Exe"
-Write-Output "> mode: $modeText"
-Write-Output "> players: $Players  connections: $Connections  warmup: $($Warmup)s  duration: $($Duration)s"
-Write-Output "> mix: $Mix  seed: $SeedSave"
-if ($Rate -gt 0) { Write-Output "> rate: $Rate req/s" }
+    $modeText = if ($RealTime) { "real-time (passive accrual on, caches expire per second)" } else { "frozen (cache-hit gate)" }
+    Write-Output "> exe: $Exe"
+    Write-Output "> mode: $modeText"
+    Write-Output "> players: $Players  connections: $Connections  warmup: $($Warmup)s  duration: $($Duration)s"
+    Write-Output "> mix: $Mix  seed: $SeedSave"
+    if ($Rate -gt 0) { Write-Output "> rate: $Rate req/s" }
 
-Write-Output "> isolated report: $LogDir"
-$start = @{
-    FilePath = [IO.Path]::GetFullPath($Exe,$root)
-    WorkingDirectory = $LogDir
-    ArgumentList = @('--config', ('"{0}"' -f $configPath))
-    RedirectStandardOutput = Join-Path $LogDir 'server.out'
-    RedirectStandardError = Join-Path $LogDir 'server.err'
-    PassThru = $true
-}
-if ($IsWindows) { $start.WindowStyle = 'Hidden' }
-$guard = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
-try { $guard.Start() } catch { throw 'Selected HTTP port is occupied. No request was sent.' } finally { $guard.Stop() }
-$boot = [Diagnostics.Stopwatch]::StartNew()
-$proc = Start-Process @start
-try {
+    Write-Output "> isolated report: $LogDir"
+    $start = @{
+        FilePath = [IO.Path]::GetFullPath($Exe,$root)
+        WorkingDirectory = $workDir
+        ArgumentList = @('--config', ('"{0}"' -f $configPath))
+        RedirectStandardOutput = Join-Path $LogDir 'server.out'
+        RedirectStandardError = Join-Path $LogDir 'server.err'
+        PassThru = $true
+    }
+    if ($IsWindows) { $start.WindowStyle = 'Hidden' }
+    $guard = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+    try { $guard.Start() } catch { throw 'Selected HTTP port is occupied. No request was sent.' } finally { $guard.Stop() }
+    $boot = [Diagnostics.Stopwatch]::StartNew()
+    $proc = Start-Process @start
     $ready = $false
     $url = "http://127.0.0.1:$Port/general/v1/server_time"
     $deadline = (Get-Date).AddSeconds(20)
@@ -315,8 +322,16 @@ try {
         Write-Output "BENCH-MULTI OK: $summary"
     }
 } finally {
-    if ($proc -and -not $proc.HasExited) {
-        Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 300
+    if ($proc) {
+        if (-not $proc.HasExited) { Stop-Process -InputObject $proc -Force -ErrorAction SilentlyContinue }
+        if (-not $proc.WaitForExit(10000)) { throw "Benchmark still running; scratch retained: $workDir" }
+        $proc.Dispose()
     }
+    $owned = Get-Item -LiteralPath $workDir -Force
+    if ($owned.Parent.FullName -ne $workRoot -or $owned.Name -cne "bench-$runId" -or
+        ([IO.File]::GetAttributes($workRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        ($owned.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing to clean an unexpected scratch path: $workDir"
+    }
+    Remove-Item -LiteralPath $owned.FullName -Recurse -Force
 }

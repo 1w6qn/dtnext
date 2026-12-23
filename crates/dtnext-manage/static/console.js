@@ -26,13 +26,21 @@ async function request(path, options = {}) {
   const headers = new Headers(options.headers);
   if (options.method === "POST" && state.csrf) headers.set("X-CSRF-Token", state.csrf);
   const signal = state.requests.signal;
-  const response = await fetch("/admin/v1" + path, {
-    ...options, headers, credentials: "same-origin", signal,
-  });
+  const writes = options.method === "POST" && !path.startsWith("/session/");
+  const unknown = "未收到最终写入回执，结果未知；请刷新核对，不要重复提交。";
+  let response;
+  try {
+    response = await fetch("/admin/v1" + path, {
+      ...options, headers, credentials: "same-origin", signal,
+    });
+  } catch (error) {
+    if (writes && !signal.aborted) throw new Error(unknown);
+    throw error;
+  }
   const payload = await response.json().catch(() => null);
   signal.throwIfAborted();
   if (response.ok && payload?.ok) return payload.data;
-  const error = new Error(payload?.error?.msg || "请求失败（HTTP " + response.status + "）");
+  const error = new Error(payload?.error?.msg || (writes ? unknown : "请求失败（HTTP " + response.status + "）"));
   error.code = payload?.error?.code;
   error.auth = response.status === 401 || payload?.error?.code === "ADMIN_FORBIDDEN_CSRF";
   throw error;

@@ -96,13 +96,8 @@ pub(crate) use rogue_1::{generate_rogue_1_zone, mask_rogue_1_zone, refresh_rogue
 use config::FloorConfig;
 pub use config::{MapConfig, RunMapConfig};
 
-/// Validate the explicit custom templates before a server accepts runs. No state
-/// is opened or mutated, and validation never opts an original-package run in.
-pub(crate) fn validate_catalog() -> RuleResult {
-    listed::validate()?;
-    rogue_3_investigation::validate_catalog()?;
-    rogue_6::validate_catalog()
-}
+pub(super) use listed::{ColumnMaps, decode_columns};
+pub(super) use rogue_3_investigation::{Routes as InvestigationRoutes, decode_investigation};
 
 /// The selected package must register the destination for a new portal map.
 /// Some native special zones (e.g. the sky's link branch) are not portals in this list.
@@ -122,7 +117,6 @@ pub(super) fn custom_floor_config(
     if !pkg.allows_custom_rlv2_layouts() {
         return Err(missing_layout(theme, floor, kind));
     }
-    listed::validate()?;
     if pkg.rogue_detail(theme).and_then(|detail| detail.dict_record("Zones", &format!("zone_{floor}"))).is_none() {
         return Err(missing_layout(theme, floor, kind));
     }
@@ -630,8 +624,7 @@ fn pick_uniform(rng: &mut Rng, types: &[i64], rules: &FloorConfig) -> i64 {
 }
 
 fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
-    listed::try_rules().and_then(|data| data.base_weights.get(theme))
-        .map_or(&[], |group| group[usize::from(zone != 1)].as_slice())
+    listed::try_rules().map_or(&[], |columns| columns.weights(theme, zone))
 }
 
 fn hidden_kind_of(ty: i64) -> i64 {

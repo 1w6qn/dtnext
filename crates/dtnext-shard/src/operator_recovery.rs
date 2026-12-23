@@ -122,9 +122,10 @@ mod operator_backup {
                         },
                     );
                     self.store
-                        .as_ref()
+                        .as_mut()
                         .ok_or(BackupError::Storage)?
-                        .aux_apply_durable(
+                        .commit_aux_only(
+                            uid,
                             &[(index_key, encode(&index)?), (snapshot_key(&id), raw)],
                             &[],
                         )
@@ -138,8 +139,8 @@ mod operator_backup {
                         return Err(Missing("备份不存在"));
                     };
                     index.remove(pos);
-                    store
-                        .aux_apply_durable(&[(index_key, encode(&index)?)], &[snapshot_key(&id)])
+                    self.store.as_mut().ok_or(BackupError::Storage)?
+                        .commit_aux_only(uid, &[(index_key, encode(&index)?)], &[snapshot_key(&id)])
                         .map_err(storage)?;
                     tracing::info!(uid, backup_id = id, request_id, "operator backup deleted");
                     Ok(json!({"id":id}))

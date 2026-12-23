@@ -17,7 +17,7 @@ const ROGUE_1_BANK_BROKEN: &[&str] = &["rlv2", "run", "bankBroken"];
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BankTerms {
+pub(in crate::rlv2) struct BankTerms {
     rogue_1_open_chance: f64, rogue_1_stop_chance: f64, rogue_1_withdraw_fees: Vec<i64>,
     withdraw_fee_cap: i64, rogue_4_base_limit: i64, rogue_4_upgraded_limit: i64,
     rogue_4_fee_cap: i64, rogue_4_upgraded_fee_cap: i64,
@@ -127,22 +127,20 @@ fn local_terms(pkg: &Package) -> RuleResult<&'static BankTerms> {
     }
     local_terms_data()
 }
-pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
-    local_terms_data().map(|_| ())
+
+pub(in crate::rlv2) fn decode_bank(row: &serde_json::Value) -> RuleResult<BankTerms> {
+    let data: BankTerms = serde_json::from_value(row.clone())
+        .map_err(|e| RuleError::internal(format!("data/rlv2.json: bankTerms: {e}")))?;
+    RuleError::internal_if(!(0.0..=1.0).contains(&data.rogue_1_open_chance)
+        || !(0.0..=1.0).contains(&data.rogue_1_stop_chance) || data.rogue_1_withdraw_fees.is_empty()
+        || data.rogue_1_withdraw_fees.iter().any(|fee| *fee < 1) || data.withdraw_fee_cap < 1
+        || data.rogue_4_base_limit < 1 || data.rogue_4_upgraded_limit < 1 || data.rogue_4_fee_cap < 1
+        || data.rogue_4_upgraded_fee_cap < 1, "data/rlv2.json: bankTerms 有无效概率、费率或上限")?;
+    Ok(data)
 }
 
 fn local_terms_data() -> RuleResult<&'static BankTerms> {
-    static DATA: std::sync::OnceLock<RuleResult<BankTerms>> = std::sync::OnceLock::new();
-    DATA.get_or_init(|| {
-        let data: BankTerms = serde_json::from_value(crate::rlv2::catalog::table("bankTerms").clone())
-            .map_err(|e| RuleError::internal(format!("data/rlv2.json: bankTerms: {e}")))?;
-        RuleError::internal_if(!(0.0..=1.0).contains(&data.rogue_1_open_chance)
-            || !(0.0..=1.0).contains(&data.rogue_1_stop_chance) || data.rogue_1_withdraw_fees.is_empty()
-            || data.rogue_1_withdraw_fees.iter().any(|fee| *fee < 1) || data.withdraw_fee_cap < 1
-            || data.rogue_4_base_limit < 1 || data.rogue_4_upgraded_limit < 1 || data.rogue_4_fee_cap < 1
-            || data.rogue_4_upgraded_fee_cap < 1, "data/rlv2.json: bankTerms 有无效概率、费率或上限")?;
-        Ok(data)
-    }).as_ref().map_err(Clone::clone)
+    Ok(&crate::rlv2::catalog::loaded()?.bank)
 }
 
 pub(super) fn has_bank_effect(

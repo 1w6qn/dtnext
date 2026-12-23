@@ -3,10 +3,8 @@
 pub(in crate::rlv2) mod agent {
     use crate::rlv2::rogue_5::copper::*;
     use crate::rlv2::buffs::View;
-    use std::sync::OnceLock;
 
     const USED_DRAW: &[&str] = &["rlv2", "run", "agentDrawUsed"];
-    const AGENT_MENUS: &str = "rogue_5.agentMenus";
 
     #[derive(Deserialize)]
     struct WeightedChoice(String, usize);
@@ -22,7 +20,7 @@ pub(in crate::rlv2) mod agent {
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Menus {
+    pub(in crate::rlv2) struct Menus {
         menus: BTreeMap<String, Menu>,
         boxes: BTreeMap<String, Vec<WeightedChoice>>,
     }
@@ -35,29 +33,27 @@ pub(in crate::rlv2) mod agent {
         }).filter(|n| *n > 0)
     }
 
-    fn menu_data() -> RuleResult<&'static Menus> {
-        static DATA: OnceLock<RuleResult<Menus>> = OnceLock::new();
-        DATA.get_or_init(|| {
-            let result: Menus = serde_json::from_value(catalog::table(AGENT_MENUS).clone())
-                .map_err(|e| RuleError::internal(format!("代理人额外菜单格式无效：{e}")))?;
-            RuleError::internal_if(result.menus.is_empty() || result.boxes.is_empty(), "代理人额外菜单缺少分组")?;
-            for (entry, menu) in &result.menus {
-                let mut choices = BTreeSet::new();
-                let valid = !entry.is_empty() && !menu.scene.is_empty() && !menu.fixed.is_empty()
-                    && total(&menu.extra).is_some()
-                    && menu.fixed.iter().chain([&menu.once]).chain(menu.extra.iter().map(|e| &e.0))
-                        .all(|id| !id.is_empty() && choices.insert(id.as_str()));
-                RuleError::internal_if(!valid, "代理人自定义菜单的选项或权重无效")?;
-            }
-            RuleError::internal_if(result.boxes.iter().any(|(entry, options)| entry.is_empty() || total(options).is_none()),
-                "代理人自定义宝盒的选项或权重无效")?;
-            Ok(result)
-        }).as_ref().map_err(Clone::clone)
+    pub(in crate::rlv2) fn decode_agent_menus(row: &serde_json::Value) -> RuleResult<Menus> {
+        let result: Menus = serde_json::from_value(row.clone())
+            .map_err(|e| RuleError::internal(format!("代理人额外菜单格式无效：{e}")))?;
+        RuleError::internal_if(result.menus.is_empty() || result.boxes.is_empty(), "代理人额外菜单缺少分组")?;
+        for (entry, menu) in &result.menus {
+            let mut choices = BTreeSet::new();
+            let valid = !entry.is_empty() && !menu.scene.is_empty() && !menu.fixed.is_empty()
+                && total(&menu.extra).is_some()
+                && menu.fixed.iter().chain([&menu.once]).chain(menu.extra.iter().map(|e| &e.0))
+                    .all(|id| !id.is_empty() && choices.insert(id.as_str()));
+            RuleError::internal_if(!valid, "代理人自定义菜单的选项或权重无效")?;
+        }
+        RuleError::internal_if(result.boxes.iter().any(|(entry, options)| entry.is_empty() || total(options).is_none()),
+            "代理人自定义宝盒的选项或权重无效")?;
+        Ok(result)
     }
 
-    pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
-        menu_data().map(|_| ())
+    fn menu_data() -> RuleResult<&'static Menus> {
+        Ok(&crate::rlv2::catalog::loaded()?.agent_menus)
     }
+
 
     fn weighted<'a>(rows: &'a [WeightedChoice], rng: &mut SeededRng) -> Option<&'a str> {
         let mut roll = rng_below(rng, total(rows)?);

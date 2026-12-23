@@ -10,7 +10,7 @@ use std::{
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
-use tempfile::{NamedTempFile, tempdir_in};
+use tempfile::NamedTempFile;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
@@ -92,10 +92,8 @@ pub(super) fn write(
     stage_files: impl FnOnce(&Path, &mut Value) -> Result<()>,
 ) -> Result<()> {
     let out = std::env::current_dir()?.join("target/release-out");
-    let staging = Path::new("target/release-staging");
     fs::create_dir_all(&out)?;
-    fs::create_dir_all(staging)?;
-    let stage = tempdir_in(staging)?;
+    let stage = crate::scratch_dir("release-stage-")?;
     let root = stage.path();
     stage_files(root, manifest)?;
     let platform = manifest["platform"].as_str().context("缺少发布平台")?;

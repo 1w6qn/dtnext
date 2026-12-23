@@ -322,17 +322,7 @@ fn combined_costs<'a>(
             "TKT_GACHA_10" | "CLASSIC_TKT_GACHA_10" | "LINKAGE_TKT_GACHA_10"
             | "EXCLUSIVE_TKT_GACHA_10" | "LIMITED_TKT_GACHA_10" => {
                 if cost.ty == "LIMITED_TKT_GACHA_10" {
-                    let Some(&end) = tables.limit_ten.get(id) else {
-                        return Err(RuleError::bad_request(format!("限定寻访凭证不存在：{id}")));
-                    };
-                    if now > end {
-                        return Err(RuleError::bad_request(format!("限定寻访凭证已过期：{id}")));
-                    }
-                    if tables.limited_ten_ticket(pool, now) != Some(id) {
-                        return Err(RuleError::bad_request(format!(
-                            "限定寻访凭证与当前卡池不匹配：{id}"
-                        )));
-                    }
+                    tables.check_limited_ticket(pool, id, now)?;
                 }
                 tickets = tickets.saturating_add(count.saturating_mul(10));
             }
@@ -433,15 +423,23 @@ fn pay_draw(
         // 自动十连优先用一张本池限定券，未指定实例且无可用限定券时再扣普通十连券。
         let auto_ten = use_tkt == gacha_type::TEN_TICKET;
         let ticket = if auto_ten {
-            tables.limited_ten_ticket(pool, now)
+            let mut held = None;
+            for item in tables.limited_ten_tickets(pool, now) {
+                let instances = valid_tickets(state, item, now)?;
+                if !instances.is_empty() {
+                    held = Some((item, instances));
+                    break;
+                }
+            }
+            held
         } else if is_consumable_type(cost.ty) {
-            Some(cost.id)
+            Some((cost.id, valid_tickets(state, cost.id, now)?))
         } else {
             None
         };
-        if let Some(item) = ticket {
+        if let Some((item, instances)) = ticket {
             let mut remaining = cost.count;
-            for instance in valid_tickets(state, item, now)? {
+            for instance in instances {
                 let take = instance.count.min(remaining);
                 plan.push(Debit::Ticket {
                     item,

@@ -121,7 +121,7 @@ fn check(args: &Args, server: &Path) -> Result<Value> {
     } else if args.flag("Rewards") {
         cmd.arg("--history-rewards");
     }
-    let mut out = tempfile::tempfile()?;
+    let mut out = tempfile::tempfile_in(backend::subdirs(args.repo(), &["tmp"])?)?;
     let mut proc = cmd.stdout(out.try_clone()?).stdin(Stdio::null()).spawn()?;
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {

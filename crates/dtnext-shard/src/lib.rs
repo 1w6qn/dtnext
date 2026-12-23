@@ -72,7 +72,7 @@ pub use persist::{
     OP_SHOP_BUY_HIGH_GOOD, OP_SHOP_BUY_LMTGS_GOOD, OP_SHOP_BUY_LOW_GOOD, OP_SHOP_BUY_REP_GOOD,
     OP_SHOP_BUY_SKIN_GOOD, OP_SHOP_BUY_SOCIAL_GOOD,
 };
-pub use resources::{import_startup_configs, load_standalone_content_configs};
+pub use resources::{import_startup_configs, load_standalone_content_configs, RuleCatalogs};
 pub use update::{PlayerUpdate, UpdatePolicy};
 mod server_notice;
 use crate::persist::{
@@ -119,22 +119,20 @@ pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
 pub const DEFAULT_SNAPSHOT_INTERVAL_MS: u64 = 60_000;
 
 #[derive(Clone)]
-pub enum PlayerSeed {
-    Minimal,
-    Json(Arc<Vec<u8>>),
-}
+pub struct PlayerSeed(Arc<PlayerState>);
 
 impl PlayerSeed {
-    pub fn load(&self) -> Result<PlayerState> {
-        match self {
-            PlayerSeed::Minimal => Ok(dtnext_rules::save_template(
-                dtnext_rules::SaveTemplate::NewPlayer,
-                None,
-                0,
-            )?),
-            // 分区字节与种子缓冲共享（零拷贝）：每个玩家只解析自己碰到的分区。
-            PlayerSeed::Json(bytes) => PlayerState::from_save_shared(Arc::clone(bytes)),
-        }
+    pub fn starter() -> Result<Self> {
+        let state = dtnext_rules::save_template(dtnext_rules::SaveTemplate::NewPlayer, None, 0)?;
+        Ok(Self(Arc::new(state)))
+    }
+
+    pub fn from_save_json(bytes: &[u8]) -> Result<Self> {
+        Ok(Self(Arc::new(PlayerState::from_save_json(bytes)?)))
+    }
+
+    pub fn instantiate(&self) -> PlayerState {
+        self.0.fork()
     }
 }
 
@@ -150,6 +148,7 @@ pub struct ShardOptions {
     pub autochess_season_path: Option<PathBuf>,
     pub autochess_regulation_path: Option<PathBuf>,
     pub package: Option<Arc<Package>>,
+    pub rule_catalogs: Option<RuleCatalogs>,
     /// 本机系统配置库；不用于读取玩法内容。
     pub config: Option<Arc<dtnext_store::ConfigStore>>,
     pub content_configs: dtnext_rules::ConfigBlobs,
@@ -180,6 +179,7 @@ impl Default for ShardOptions {
             autochess_season_path: None,
             autochess_regulation_path: None,
             package: None,
+            rule_catalogs: None,
             config: None,
             content_configs: Default::default(),
             custom_gameplay_inputs: false,
@@ -303,10 +303,11 @@ impl ShardWorker {
         seed: PlayerSeed,
         resources: Arc<resources::ShardResources>,
         settings: resources::ShardSettings,
-        store: Option<ShardStore>,
+        mut store: Option<ShardStore>,
         social_directory: Arc<SocialDirectory>,
     ) -> Self {
-        if let Some(store) = store.as_ref() {
+        if let Some(store) = store.as_mut() {
+            store.exchange_guard = resources.arkhub_exchanges.clone();
             if let Err(error) = resources.checkin_totals.load(shard_id, store) {
                 tracing::error!(shard_id, %error, "load check-in activity counters failed");
             }

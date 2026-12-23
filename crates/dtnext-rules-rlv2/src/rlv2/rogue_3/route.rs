@@ -220,7 +220,7 @@ pub(in crate::rlv2) mod investigation {
 
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Routes {
+    pub(in crate::rlv2) struct Routes {
         scope: String,
         routes: std::collections::BTreeMap<u8, std::collections::BTreeMap<i64, Vec<Slot>>>,
         combat_multiplier: i64,
@@ -242,18 +242,15 @@ pub(in crate::rlv2) mod investigation {
         }
     }
 
-    fn routes() -> Option<&'static Routes> {
-        static DATA: std::sync::LazyLock<Option<Routes>> = std::sync::LazyLock::new(|| {
-            let r: Routes = serde::Deserialize::deserialize(crate::rlv2::catalog::table("rogue_3.investigationMap")).ok()?;
-            (r.scope == "explicit-custom-layouts" && (1..=10000).contains(&r.combat_multiplier)
-                && (1..=10000).contains(&r.elite_multiplier) && r.other_floor_percent <= 100
-                && r.routes.values().flat_map(|floors| floors.values()).all(|l| !l.is_empty())).then_some(r)
-        });
-        DATA.as_ref()
+    pub(in crate::rlv2) fn decode_investigation(row: &serde_json::Value) -> RuleResult<Routes> {
+        let r: Routes = serde::Deserialize::deserialize(row).map_err(|e| RuleError::internal(format!("萨米自定义调查路线配置无效：{e}")))?;
+        (r.scope == "explicit-custom-layouts" && (1..=10000).contains(&r.combat_multiplier)
+            && (1..=10000).contains(&r.elite_multiplier) && r.other_floor_percent <= 100
+            && r.routes.values().flat_map(|floors| floors.values()).all(|l| !l.is_empty())).then_some(r).or_internal("萨米自定义调查路线配置无效")
     }
 
-    pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
-        RuleError::internal_if(routes().is_none(), "萨米自定义调查路线配置无效")
+    fn routes() -> Option<&'static Routes> {
+        Some(&crate::rlv2::catalog::loaded().ok()?.investigation)
     }
 
     fn columns(routes: &Routes, id: u8, floor: i64, seed: u64, rules: &FloorConfig) -> Vec<(Slot, usize)> {

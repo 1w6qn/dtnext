@@ -247,8 +247,9 @@ impl ShardWorker {
         self.store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("支付订单存储需要分片持久化"))?
-            .save_player_and_aux_durable(
+            .commit_player_aux(
                 uid,
+                &mut self.players.get_mut(uid).expect("prepared player").player,
                 &mut staged.player,
                 &[(PAY_ORDERS_KEY.to_string(), orders)],
             )

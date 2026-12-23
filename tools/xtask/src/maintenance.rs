@@ -33,6 +33,7 @@ struct Bench {
     /// 显式指定请求组合；不自动选择配置或真实输入。
     #[arg(long)]
     mix: PathBuf,
+    /// 仅存放报告和服务端日志；测试存档和数据库在仓库 tmp 中按次隔离。
     #[arg(long, default_value = "tmp/logs-bench-multi")]
     log_dir: PathBuf,
     #[arg(long, default_value_t = 19130)]
@@ -112,7 +113,7 @@ pub(crate) fn bench_multi(args: &[String]) -> Result<()> {
 
     // 每次从空存档目录启动，不能递归清空调用方指定的日志目录。
     fs::create_dir_all(&opts.log_dir)?;
-    let state = tempfile::tempdir_in(&opts.log_dir)?;
+    let state = crate::scratch_dir("bench-")?;
     let config = state.path().join("bench-multi.toml");
     let frozen = if opts.real_time {
         ""
@@ -123,6 +124,11 @@ pub(crate) fn bench_multi(args: &[String]) -> Result<()> {
         &config,
         format!(
             r#"listen = "{addr}"
+arkhub_listen = "127.0.0.1:0"
+autochess_listen = "127.0.0.1:0"
+enemy_duel_listen = "127.0.0.1:0"
+multiplay_listen = "127.0.0.1:0"
+multiplay_v3_listen = "127.0.0.1:0"
 shards = {}
 auth_mode = "dev"
 server_uid = "1"
@@ -131,12 +137,16 @@ major_version = "446"
 {frozen}
 max_players_per_shard = {}
 log_dir = {}
+config_path = {}
+social_path = {}
 seed_save = {}
 snapshot_interval_ms = 0
 "#,
             opts.shards,
             opts.max_players_per_shard,
             json!(state.path().join("players")),
+            json!(state.path().join("config.redb")),
+            json!(state.path().join("social.redb")),
             json!(opts.seed_save)
         ),
     )?;

@@ -9,7 +9,7 @@ mod dex;
 mod invitation;
 mod npc_pixel;
 
-pub use dex::{apply_exchange, prepare_exchange};
+pub use dex::{apply_exchange, prepare_exchange, DuelLineup};
 pub use npc_pixel::grant_npc_duel_pixel;
 
 pub const ACTIVITY_ID: &str = "act1arkhub";

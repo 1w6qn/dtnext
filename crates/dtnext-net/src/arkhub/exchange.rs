@@ -238,38 +238,36 @@ async fn inspect_pair(
 async fn settle(context: &Context, offer: &Offer) -> io::Result<bool> {
     let uid = &offer.from;
     let id = &offer.id;
-    let mut identity = json!({"id": id, "from": uid, "to": offer.to});
+    let identity = json!({"id": id, "from": uid, "to": offer.to});
     if !shard(context, uid, "reserve", identity.clone())
         .await
         .is_some_and(|reply| reply["reserved"] == true)
     {
         return Ok(false);
     }
-    if let Some(sides) = validate(context, offer).await {
-        identity["sides"] = sides;
-        if commit(context, uid, identity).await? {
-            return Ok(true);
-        }
+    if validate(context, offer).await.is_some() && commit(context, uid, identity).await? {
+        return Ok(true);
     }
     let _ = shard(context, uid, "abort", json!({"id": id})).await;
     Ok(false)
 }
 
-async fn validate(context: &Context, offer: &Offer) -> Option<Value> {
+async fn validate(context: &Context, offer: &Offer) -> Option<()> {
     let uid = &offer.from;
     let other = &offer.to;
     let outgoing = offer.from_creature["uniqueId"].as_u64()?;
     let incoming = offer.to_creature["uniqueId"].as_u64()?;
     let (from, to) = inspect_pair(context, uid, other, outgoing, incoming).await?;
-    let left = json!({"incoming": to, "outgoing": outgoing, "sourceUid": other});
-    let right = json!({"incoming": from, "outgoing": incoming, "sourceUid": uid});
+    let at = context.clock.server_time_seconds();
+    let left = json!({"id": offer.id, "at": at, "incoming": to, "outgoing": outgoing, "sourceUid": other});
+    let right = json!({"id": offer.id, "at": at, "incoming": from, "outgoing": incoming, "sourceUid": uid});
     let (left_valid, right_valid) = tokio::join!(
-        shard(context, uid, "validate", left.clone()),
-        shard(context, other, "validate", right.clone())
+        shard(context, uid, "validate", left),
+        shard(context, other, "validate", right)
     );
     left_valid?;
     right_valid?;
-    Some(json!([left, right]))
+    Some(())
 }
 
 async fn commit(context: &Context, uid: &str, args: Value) -> io::Result<bool> {

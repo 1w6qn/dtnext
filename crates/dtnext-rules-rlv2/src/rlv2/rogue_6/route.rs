@@ -16,7 +16,6 @@ mod data {
     use super::{Rogue6Construction, SunsetConstruction, VISIBLE_END};
     use serde::Deserialize;
     use std::collections::BTreeSet;
-    use std::sync::LazyLock;
 
     type Rule = (i64, usize, usize);
     type RawRange = (i64, usize, Option<usize>);
@@ -62,16 +61,16 @@ mod data {
         rows: Vec<String>,
     }
 
-    pub(super) struct Rules {
-        pub floors: Vec<Vec<Rogue6Construction>>,
-        pub blindness: Rogue6Construction,
-        pub portals: Vec<Rogue6Construction>,
-        pub sunset: Vec<Vec<SunsetConstruction>>,
-        pub distances: [Vec<Rule>; 6],
-        pub blindness_distances: Vec<Rule>,
-        pub counts: [Vec<Rule>; 5],
-        pub sunset_types: [Vec<i64>; 3],
-        pub initial_action_points: [i64; 6],
+    pub(in crate::rlv2) struct Rules {
+        pub(super) floors: Vec<Vec<Rogue6Construction>>,
+        pub(super) blindness: Rogue6Construction,
+        pub(super) portals: Vec<Rogue6Construction>,
+        pub(super) sunset: Vec<Vec<SunsetConstruction>>,
+        pub(super) distances: [Vec<Rule>; 6],
+        pub(super) blindness_distances: Vec<Rule>,
+        pub(super) counts: [Vec<Rule>; 5],
+        pub(super) sunset_types: [Vec<i64>; 3],
+        pub(super) initial_action_points: [i64; 6],
     }
 
     struct Grid {
@@ -248,13 +247,12 @@ mod data {
         }
     }
 
+    pub(in crate::rlv2) fn decode_layout(row: &serde_json::Value) -> Option<Rules> {
+        Source::deserialize(row).ok()?.decode()
+    }
+
     pub(super) fn rules() -> Option<&'static Rules> {
-        static RULES: LazyLock<Option<Rules>> = LazyLock::new(|| {
-            Source::deserialize(crate::rlv2::catalog::table("rogue_6.map"))
-                .ok()?
-                .decode()
-        });
-        RULES.as_ref()
+        Some(&crate::rlv2::catalog::loaded().ok()?.rogue_6_map)
     }
 }
 
@@ -353,9 +351,7 @@ pub fn rogue_6_portal_templates(family: u8) -> impl Iterator<Item = &'static Rog
         .filter(move |template| template.portal_families.contains(&family))
 }
 
-pub(super) fn validate_catalog() -> RuleResult {
-    RuleError::internal_if(data::rules().is_none(), "黑流树海自定义地图配置无效")
-}
+pub(in crate::rlv2) use data::{Rules as LayoutRules, decode_layout};
 
 pub fn generate_rogue_6_floor(
     pkg: &Package,
@@ -397,8 +393,8 @@ pub fn generate_rogue_6_floor(
     build_floor(&detail, ix, zone_id, seed, rules, options, template)
 }
 
-pub(super) fn rogue_6_types(floor: i64) -> &'static [(i64, usize, usize)] {
-    data::rules().and_then(|d| d.distances.get((floor - 1) as usize)).map(Vec::as_slice).unwrap_or_default()
+pub(super) fn rogue_6_types(data: &LayoutRules, floor: i64) -> &[(i64, usize, usize)] {
+    data.distances.get((floor - 1) as usize).map(Vec::as_slice).unwrap_or_default()
 }
 
 pub(crate) fn position(node: u16) -> (usize, usize) {

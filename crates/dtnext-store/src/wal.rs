@@ -37,6 +37,8 @@ enum PendingPayload {
 }
 
 impl PendingRecord {
+    pub fn operation(&self) -> u16 { self.op }
+
     pub fn owned(seq: u64, op: u16, payload: Vec<u8>) -> Self {
         Self {
             seq,
@@ -52,8 +54,18 @@ pub fn pending_records<'a>(
     records: &'a [PendingRecord],
     base: u64,
 ) -> impl Iterator<Item = Result<Record>> + 'a {
+    selected_records(uid, records, base, |_| true)
+}
+
+/// Select a result category by its framing before reading or decompressing any player data.
+pub fn selected_records<'a>(
+    uid: &'a str,
+    records: &'a [PendingRecord],
+    base: u64,
+    include: fn(u16) -> bool,
+) -> impl Iterator<Item = Result<Record>> + 'a {
     let mut current_file: Option<(&'a Path, File, u64)> = None;
-    records.iter().filter(move |record| record.seq >= base).map(move |record| {
+    records.iter().filter(move |record| record.seq >= base && include(record.op)).map(move |record| {
         let payload = match &record.payload {
             PendingPayload::Owned(payload) => payload.clone(),
             PendingPayload::Wal { path, offset, len, crc } => {
@@ -646,8 +658,8 @@ impl RecoveryPlan {
         Ok(plan)
     }
 
-    pub fn pending_uids(&self) -> impl Iterator<Item = &String> {
-        self.pending.keys()
+    pub fn pending_uids(&self, include: fn(u16) -> bool) -> impl Iterator<Item = &String> {
+        self.pending.iter().filter_map(move |(uid, rows)| rows.iter().any(|r| include(r.op)).then_some(uid))
     }
 
     pub fn activate(self) -> Result<Recovery> {

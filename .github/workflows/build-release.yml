@@ -123,14 +123,14 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: dtnext-windows-x64-*
-          path: release-parts
+          path: tmp/release-parts
           merge-multiple: true
       - name: Combine verified Windows packages with the desktop runtime
         shell: bash
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
-          cargo +"$RUST_VERSION" xtask release desktop --directory release-parts
-          cargo +"$RUST_VERSION" xtask release desktop --directory release-parts --management-only --from-core
+          cargo +"$RUST_VERSION" xtask release desktop --directory tmp/release-parts
+          cargo +"$RUST_VERSION" xtask release desktop --directory tmp/release-parts --management-only --from-core
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dtnext-windows-x64-desktop
@@ -168,14 +168,14 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: dtnext-*
-          path: release-assets
+          path: tmp/release-assets
           merge-multiple: true
       - name: Validate release assets
         shell: bash
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           cargo +"$RUST_VERSION" xtask release verify-assets \
-            --directory release-assets --tag "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)"
+            --directory tmp/release-assets --tag "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)"
       - name: Create and publish GitHub release
         shell: bash
         env:
@@ -184,12 +184,12 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           notes=$(cargo +"$RUST_VERSION" xtask release notes --repository "$GH_REPO" --tag "$tag")
-          sums=release-assets/SHA256SUMS.txt
+          sums=tmp/release-assets/SHA256SUMS.txt
           files=()
           while read -r digest file extra; do
             [[ "$digest" =~ ^[0-9a-f]{64}$ && "$file" =~ ^dtnext-[A-Za-z0-9._-]+[.](zip|tar[.]gz)$ ]]
-            [[ "$file" == "dtnext-$tag-"* && -z "$extra" && -f "release-assets/$file" ]]
-            files+=("release-assets/$file")
+            [[ "$file" == "dtnext-$tag-"* && -z "$extra" && -f "tmp/release-assets/$file" ]]
+            files+=("tmp/release-assets/$file")
           done < "$sums"
           test "${#files[@]}" -gt 0
           gh release create "$tag" "${files[@]}" "$sums" \

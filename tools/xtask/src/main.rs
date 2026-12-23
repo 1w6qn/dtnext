@@ -248,6 +248,12 @@ fn cargo() -> Result<Command> {
     Ok(cmd)
 }
 
+fn scratch_dir(prefix: &str) -> Result<tempfile::TempDir> {
+    let root = env::current_dir()?.join("tmp");
+    fs::create_dir_all(&root)?;
+    Ok(tempfile::Builder::new().prefix(prefix).tempdir_in(root)?)
+}
+
 fn execute(cmd: &mut Command, plan: bool) -> Result<()> {
     if plan {
         let program = Path::new(cmd.get_program());
@@ -270,7 +276,7 @@ fn execute(cmd: &mut Command, plan: bool) -> Result<()> {
         .status()
         .with_context(|| format!("无法启动 {}", cmd.get_program().to_string_lossy()))?;
     if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+        return Err(anyhow::Error::msg(status));
     }
     Ok(())
 }
@@ -470,6 +476,16 @@ fn client_plugins(args: &[String]) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    let result = dispatch();
+    if let Err(error) = &result
+        && let Some(status) = error.downcast_ref::<std::process::ExitStatus>()
+    {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    result
+}
+
+fn dispatch() -> Result<()> {
     env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
     if Workspace::discover(&env::current_dir()?).local {
         fs::create_dir_all("tmp/temp")?;

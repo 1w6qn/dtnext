@@ -34,48 +34,52 @@ pub async fn request(
         "admin address must be a loopback IP and nonzero port"
     );
     let token = read_token(token_file)?;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let socket = TcpStream::connect(addr)
-            .await
-            .context("connect to local admin server")?;
-        let (mut sender, conn) =
-            hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
-        let connection = tokio::spawn(conn);
-        let result = async {
-            let method = Method::from_bytes(method.as_bytes())?;
-            let mut req = Request::builder()
-                .method(method)
-                .uri(path)
-                .header(header::HOST, addr.to_string())
-                .header(header::CONNECTION, "close");
-            let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))
-                .map_err(|_| anyhow::anyhow!("invalid authorization token"))?;
-            auth.set_sensitive(true);
-            req = req.header(header::AUTHORIZATION, auth);
-            if body.is_some() {
-                req = req.header(header::CONTENT_TYPE, "application/json");
-            }
-            let bytes = body.map(|v| Bytes::from(v.to_string())).unwrap_or_default();
-            let response = sender.send_request(req.body(Full::new(bytes))?).await?;
-            let status = response.status();
-            let data = Limited::new(response.into_body(), 256 * 1024)
-                .collect()
-                .await
-                .map_err(|_| anyhow::anyhow!("admin response too large or incomplete"))?
-                .to_bytes();
-            let value: Value = dtnext_json::from_slice(&data).with_context(|| {
-                format!("admin server returned {status} without a valid JSON response")
-            })?;
-            ensure!(
-                status.is_success() && value["ok"] == true,
-                "admin request failed ({status}): {value}"
-            );
-            Ok(value)
-        }
-        .await;
-        connection.abort();
-        result
-    })
-    .await
-    .context("admin request timed out; inspect current room state before retrying writes")?
+    let method = Method::from_bytes(method.as_bytes())?;
+    let read = matches!(method, Method::GET | Method::HEAD);
+    let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))
+        .map_err(|_| anyhow::anyhow!("invalid authorization token"))?;
+    auth.set_sensitive(true);
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, addr.to_string())
+        .header(header::CONNECTION, "close")
+        .header(header::AUTHORIZATION, auth);
+    if body.is_some() {
+        req = req.header(header::CONTENT_TYPE, "application/json");
+    }
+    let bytes = body.map(|v| Bytes::from(v.to_string())).unwrap_or_default();
+    let request = req.body(Full::new(bytes))?;
+    const TIMEOUT: Duration = Duration::from_secs(5);
+    let (mut sender, conn) = tokio::time::timeout(TIMEOUT, async {
+        let socket = TcpStream::connect(addr).await.context("connect to local admin server")?;
+        hyper::client::conn::http1::handshake(TokioIo::new(socket))
+            .await.context("handshake with local admin server")
+    }).await.context("admin connection timed out before request was sent")??;
+    let connection = tokio::spawn(conn);
+    let receive = async {
+        let response = sender.send_request(request).await?;
+        let status = response.status();
+        let data = Limited::new(response.into_body(), 256 * 1024)
+            .collect().await
+            .map_err(|_| anyhow::anyhow!("admin response too large or incomplete"))?
+            .to_bytes();
+        let value: Value = dtnext_json::from_slice(&data)
+            .with_context(|| format!("admin server returned {status} without a valid JSON response"))?;
+        ensure!(value["ok"].is_boolean(), "missing admin receipt");
+        Ok::<_, anyhow::Error>((status, value))
+    };
+    let receipt = if read {
+        tokio::time::timeout(TIMEOUT, receive).await
+            .context("admin read timed out").and_then(|result| result)
+    } else {
+        receive.await.context("admin write outcome unknown; inspect state before retrying")
+    };
+    connection.abort();
+    let (status, value) = receipt?;
+    if value["error"]["code"] == "ADMIN_WRITE_OUTCOME_UNKNOWN" || value["error"]["code"] == "ADMIN_SAVE_OUTCOME_UNKNOWN" {
+        anyhow::bail!("admin write outcome unknown; inspect state before retrying: {value}");
+    }
+    ensure!(status.is_success() && value["ok"] == true, "admin request failed ({status}): {value}");
+    Ok(value)
 }

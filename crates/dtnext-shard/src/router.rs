@@ -165,8 +165,6 @@ impl ShardRouter {
         let requested = if options.log_dir.is_none() { shards.max(1) } else { shards };
         let layout = layout::Layout::inspect(options.log_dir.as_deref(), requested)?;
         let shards = layout.count;
-        // 启动前验证种子可加载，避免运行期才暴露坏存档。
-        seed.load().context("validate player seed")?;
         // 先检查所有分片，避免旧档被当成空档或因降级而进入无持久化模式。
         if let Some(root) = options.log_dir.as_deref() {
             for id in 0..shards {

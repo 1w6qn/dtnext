@@ -32,8 +32,7 @@ impl ShardWorker {
                     .materialize(&self.seed, self.resources.package.as_deref(), uid, database)
                     .with_context(|| format!("load player state for uid {uid}"))?,
                 None => {
-                    let mut state = self.seed.load()
-                        .with_context(|| format!("load player state for uid {uid}"))?;
+                    let mut state = self.seed.instantiate();
                     let repair = dtnext_rules::save_repair::prepare(
                         &mut state, self.resources.package.as_deref(), uid,
                     )?;

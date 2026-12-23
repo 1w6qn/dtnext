@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use dtnext_rules::arkhub::DuelLineup;
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -62,61 +62,30 @@ impl DuelStage {
 }
 
 #[derive(Clone)]
-pub(super) struct Lineup {
-    available: BTreeSet<u64>,
-    used: BTreeSet<u64>,
-    deployed: Vec<(u64, u64, u64)>,
-    limit: usize,
-}
+pub(super) struct Lineup(DuelLineup);
 
 impl Lineup {
     pub(super) fn from_player(player: &serde_json::Value, limit: usize) -> Self {
-        let available = player["creatures"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|creature| creature["uniqueId"].as_u64())
-            .collect();
-        Self {
-            available,
-            used: BTreeSet::new(),
-            deployed: Vec::new(),
-            limit,
-        }
+        let available = player["creatures"].as_array().into_iter().flatten()
+            .filter_map(|creature| creature["uniqueId"].as_u64());
+        Self(DuelLineup::new(available, limit))
     }
 
     pub(super) fn prepare(&mut self, request: &Fields<'_>) -> io::Result<bool> {
-        let mut deployed = Vec::new();
-        for bytes in request.messages(3) {
+        self.0.prepare(request.messages(3).map(|bytes| {
             let slot = fields(bytes)?;
-            let id = slot.num(1).unwrap_or_default();
-            let row = slot.num(2).unwrap_or_default();
-            let column = slot.num(3).unwrap_or_default();
-            if deployed.len() >= self.limit
-                || !self.available.contains(&id)
-                || self.used.contains(&id)
-                || row > i32::MAX as u64
-                || column > i32::MAX as u64
-                || deployed
-                    .iter()
-                    .any(|&(other, r, c)| id == other || (row, column) == (r, c))
-            {
-                return Ok(false);
-            }
-            deployed.push((id, row, column));
-        }
-        self.deployed = deployed;
-        Ok(true)
+            Ok((slot.num(1).unwrap_or_default(), slot.num(2).unwrap_or_default(), slot.num(3).unwrap_or_default()))
+        }))
     }
 
     pub(super) fn battle_entry(&self, uid: &str) -> ProtoBuilder {
         let mut lineup = ProtoBuilder::new();
-        for &(id, row, column) in &self.deployed {
+        for &(id, row, column) in self.0.deployed() {
             let mut slot = ProtoBuilder::new();
             slot.varint(1, id).varint(2, row).varint(3, column);
             lineup.bytes(1, slot.as_slice());
         }
-        lineup.packed_varints(2, self.used.iter().copied());
+        lineup.packed_varints(2, self.0.used());
         let mut entry = ProtoBuilder::new();
         entry.string(1, uid).bytes(2, lineup.as_slice());
         entry
@@ -125,13 +94,12 @@ impl Lineup {
     fn snapshot(&self, uid: &str) -> ProtoBuilder {
         let mut snapshot = ProtoBuilder::new();
         snapshot.string(1, uid);
-        snapshot.packed_varints(2, self.deployed.iter().map(|&(id, _, _)| id));
+        snapshot.packed_varints(2, self.0.deployed().iter().map(|&(id, _, _)| id));
         snapshot
     }
 
     pub(super) fn next_round(&mut self) {
-        self.used
-            .extend(self.deployed.drain(..).map(|(id, _, _)| id));
+        self.0.next_round();
     }
 }
 

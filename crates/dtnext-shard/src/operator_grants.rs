@@ -48,8 +48,9 @@ mod operator_gold {
                 self.store
                     .as_mut()
                     .ok_or(GoldError::Storage)?
-                    .save_player_and_aux_durable(
+                    .commit_player_aux(
                         uid,
+                        &mut self.players.get_mut(uid).expect("prepared player").player,
                         &mut candidate,
                         &[(format!("ops-gold:{request_id}"), audit)],
                     )

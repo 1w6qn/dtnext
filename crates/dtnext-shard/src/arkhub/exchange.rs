@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
@@ -12,6 +14,121 @@ pub(super) struct ExchangeReceipt {
     result: serde_json::Map<String, Value>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldResult {
+    path: Vec<String>,
+    object_parents: usize,
+    before: FieldValue,
+    after: FieldValue,
+}
+
+// Absent and JSON null are different gameplay values.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+enum FieldValue { Absent, Present(Value) }
+
+impl FieldValue {
+    fn from_ref(value: Option<&Value>) -> Self {
+        value.cloned().map_or(Self::Absent, Self::Present)
+    }
+    fn matches(&self, value: Option<&Value>) -> bool {
+        match self { Self::Absent => value.is_none(), Self::Present(expected) => Some(expected) == value }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreparedSide {
+    fields: Vec<FieldResult>,
+    result: serde_json::Map<String, Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    players: [String; 2],
+    sides: [PreparedSide; 2],
+}
+
+impl PreparedSide {
+    fn capture(current: &mut PlayerState, next: &mut PlayerState, result: serde_json::Map<String, Value>) -> anyhow::Result<Self> {
+        fn diff(path: &mut Vec<String>, old: Option<&Value>, new: Option<&Value>, object_parents: usize, out: &mut Vec<FieldResult>) {
+            if old == new { return; }
+            // For a newly created object, preserve siblings written by unrelated requests.
+            if let Some(Value::Object(b)) = new {
+                let a = old.and_then(Value::as_object);
+                if a.is_some() || (old.is_none() && !b.is_empty()) {
+                    let parents = object_parents + usize::from(a.is_some());
+                    for (key, child) in b {
+                        path.push(key.clone()); diff(path, a.and_then(|a| a.get(key)), Some(child), parents, out); path.pop();
+                    }
+                    if let Some(a) = a {
+                        for (key, child) in a.iter().filter(|(key, _)| !b.contains_key(*key)) {
+                            path.push(key.clone()); diff(path, Some(child), None, parents, out); path.pop();
+                        }
+                    }
+                    return;
+                }
+            }
+            out.push(FieldResult { path: path.clone(), object_parents, before: FieldValue::from_ref(old), after: FieldValue::from_ref(new) });
+        }
+        let parts = next.changed_partitions(current, crate::partition_wal::PARTITION_DEPTH)?;
+        let mut raw = Vec::new();
+        parts.append_json(&mut raw, &mut Default::default())?;
+        let actual: serde_json::Map<String, Value> = dtnext_json::from_slice(&raw)?;
+        let mut fields = Vec::new();
+        for (key, value) in actual {
+            let old = current.get(&[&key]);
+            diff(&mut vec![key], old.as_ref(), Some(&value), 0, &mut fields);
+        }
+        Ok(Self { fields, result })
+    }
+
+    fn compatible(&self, changes: &serde_json::Map<String, Value>, full: bool) -> bool {
+        self.fields.iter().all(|field| {
+            let mut node = changes.get(&field.path[0]);
+            if node.is_none() && !full { return true; }
+            for (depth, key) in field.path[1..].iter().enumerate() {
+                node = match node {
+                    Some(Value::Object(map)) => map.get(key),
+                    Some(_) => return false,
+                    None if depth < field.object_parents => return false,
+                    None => None,
+                };
+            }
+            field.before.matches(node)
+        })
+    }
+
+    fn install(&self, player: &mut PlayerState) -> anyhow::Result<()> {
+        let mut current = serde_json::Map::new();
+        for field in &self.fields {
+            let key = &field.path[0];
+            if !current.contains_key(key) {
+                if let Some(value) = player.get(&[key]) { current.insert(key.clone(), value); }
+            }
+        }
+        anyhow::ensure!(self.compatible(&current, true), "committed ArkHub exchange fields no longer match player baseline");
+        for field in &self.fields {
+            let path: Vec<_> = field.path.iter().map(String::as_str).collect();
+            match &field.after {
+                FieldValue::Present(value) => { player.set_value(&path, value)?; }
+                FieldValue::Absent => { player.remove_value_with_delta(&path)?; }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        for field in &self.fields {
+            anyhow::ensure!(!field.path.is_empty() && field.object_parents < field.path.len() && field.path.len() <= crate::partition_wal::PARTITION_DEPTH
+                && field.path.iter().all(|key| !key.is_empty() && !key.chars().any(char::is_control))
+                && field.before != field.after, "invalid ArkHub exchange result field");
+        }
+        Ok(())
+    }
+}
+
 fn valid_exchange_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -19,6 +136,7 @@ fn valid_exchange_id(id: &str) -> bool {
 pub(crate) struct ExchangeJournal {
     store: dtnext_store::AuxStore,
     state: Mutex<JournalState>,
+    guarded: AtomicBool,
     pub(super) enabled: bool,
 }
 
@@ -42,7 +160,8 @@ impl Drop for SaveReplacement<'_> {
 struct Exchange {
     players: [String; 2],
     expires: Instant,
-    committed: Option<Value>,
+    prepared: [Option<PreparedSide>; 2],
+    committed: bool,
     writing: bool,
     applied: BTreeSet<String>,
 }
@@ -53,7 +172,7 @@ impl Exchange {
     }
 
     fn active(&self, now: Instant) -> bool {
-        self.committed.is_some() || self.writing || self.expires > now
+        self.committed || self.writing || self.expires > now
     }
 }
 
@@ -63,7 +182,7 @@ impl ExchangeJournal {
     }
 
     pub(crate) fn open(path: &Path, enabled: bool) -> Result<Option<Self>> {
-        // 换包后仍须保护旧交换所需的存档，直到可用的内容包恢复。
+        // 已经落定的交换与当前包或活动开放状态无关。
         if !enabled && !path.try_exists()? {
             return Ok(None);
         }
@@ -72,15 +191,18 @@ impl ExchangeJournal {
         for (key, bytes) in store.aux_scan(PREFIX)? {
             let id = &key[PREFIX.len()..];
             anyhow::ensure!(valid_exchange_id(id), "invalid ArkHub exchange key {key}");
-            let value: Value = dtnext_json::from_slice(&bytes)?;
-            let players = exchange_players(&value)
-                .map_err(|_| anyhow::anyhow!("invalid ArkHub exchange {key}"))?;
+            let decision: Decision = dtnext_json::from_slice(&bytes).with_context(|| format!(
+                "unusable in-flight ArkHub exchange {id}: durable player results are required; original decision retained, no business replay"))?;
+            let Decision { players, sides: [left, right] } = decision;
+            anyhow::ensure!(players[0] != players[1] && players.iter().all(|p| !p.is_empty() && p.len() <= 64), "invalid ArkHub participants {key}");
+            left.validate()?; right.validate()?;
             pending.insert(
                 id.to_owned(),
                 Exchange {
                     players,
                     expires: Instant::now(),
-                    committed: Some(value),
+                    prepared: [Some(left), Some(right)],
+                    committed: true,
                     writing: false,
                     applied: BTreeSet::new(),
                 },
@@ -88,6 +210,7 @@ impl ExchangeJournal {
         }
         Ok(Some(Self {
             store,
+            guarded: AtomicBool::new(!pending.is_empty()),
             state: Mutex::new(JournalState { pending, replacing: BTreeSet::new() }),
             enabled,
         }))
@@ -125,7 +248,8 @@ impl ExchangeJournal {
             Exchange {
                 players,
                 expires: now + Duration::from_secs(90),
-                committed: None,
+                prepared: [None, None],
+                committed: false,
                 writing: false,
                 applied: BTreeSet::new(),
             },
@@ -134,11 +258,10 @@ impl ExchangeJournal {
     }
 
     fn abort(&self, id: &str, uid: &str) {
-        let pending = &mut self.lock().pending;
-        if pending.get(id).is_some_and(|row| {
-            row.committed.is_none() && !row.writing && row.involves(uid)
-        }) {
-            pending.remove(id);
+        let mut state = self.lock();
+        if state.pending.get(id).is_some_and(|row| !row.committed && !row.writing && row.involves(uid)) {
+            state.pending.remove(id);
+            self.refresh_guard(&state);
         }
     }
 
@@ -147,44 +270,98 @@ impl ExchangeJournal {
         let now = Instant::now();
         state.pending
             .values()
-            .any(|row| row.committed.is_none() && row.active(now) && row.involves(uid))
+            .any(|row| !row.committed && row.active(now) && row.involves(uid))
     }
 
-    fn commit(&self, id: &str, now: i64, args: &Value) -> Result<(), ShardError> {
-        let players = exchange_players(args)?;
-        let mut decision = args.clone();
-        decision["now"] = json!(now);
-        let bytes = encode(&decision)?;
-        {
-            let pending = &mut self.lock().pending;
-            let row = pending.get_mut(id).filter(|row| {
-                row.players == players && row.expires > Instant::now()
-                    && row.committed.is_none() && !row.writing
-            }).ok_or_else(exchange_invalid)?;
-            row.writing = true;
-        }
-        let saved = self.store.aux_set_durable(&format!("{PREFIX}{id}"), &bytes);
-        let pending = &mut self.lock().pending;
-        let row = pending.get_mut(id).expect("exchange writer retains its reservation");
-        row.writing = false;
-        saved.map_err(anyhow_to_shard)?;
-        row.committed = Some(decision);
+    fn prepare(&self, id: &str, uid: &str, prepared: PreparedSide) -> Result<(), ShardError> {
+        let mut state = self.lock();
+        let row = state.pending.get_mut(id).filter(|r| r.expires > Instant::now() && !r.committed && !r.writing)
+            .ok_or_else(exchange_invalid)?;
+        let side = row.players.iter().position(|p| p == uid).ok_or_else(exchange_invalid)?;
+        if row.prepared[side].is_some() { return Err(exchange_invalid()); }
+        row.prepared[side] = Some(prepared);
+        self.guarded.store(true, Ordering::Release);
         Ok(())
     }
 
-    fn decision(&self, uid: &str) -> Option<(String, Value, usize)> {
-        self.lock().pending
-            .iter()
-            .find_map(|(id, row)| {
-                let player = row.players.iter().position(|player| player == uid)?;
-                Some((id.clone(), row.committed.as_ref()?.clone(), player))
-            })
+    pub(crate) fn guards_player(&self, uid: &str) -> bool {
+        self.guarded.load(Ordering::Acquire) && self.lock().pending.values().any(|row| {
+            row.active(Instant::now()) && !row.applied.contains(uid)
+                && row.players.iter().position(|p| p == uid).is_some_and(|s| row.prepared[s].is_some())
+        })
+    }
+
+    pub(crate) fn admit_player_write(&self, uid: &str, changes: &serde_json::Map<String, Value>, full: bool) -> anyhow::Result<()> {
+        // This is a read-only admission check. A failed/rolled-back competing write
+        // must never cancel someone else's still-valid reservation.
+        let state = self.lock();
+        let conflict = state.pending.values().any(|row| {
+            if row.applied.contains(uid) || !row.active(Instant::now()) { return false; }
+            row.players.iter().position(|p| p == uid).and_then(|i| row.prepared[i].as_ref())
+                .is_some_and(|side| !side.compatible(changes, full))
+        });
+        anyhow::ensure!(!conflict, "overlapping ArkHub exchange is committing; retry after publication");
+        Ok(())
+    }
+
+    fn refresh_guard(&self, state: &JournalState) {
+        self.guarded.store(state.pending.values().any(|row| row.prepared.iter().any(Option::is_some)), Ordering::Release);
+    }
+
+    fn commit(&self, id: &str, args: &Value) -> Result<(), ShardError> {
+        let players = exchange_players(args)?;
+        let decision = {
+            let mut state = self.lock();
+            let row = state.pending.get_mut(id).filter(|row| row.players == players && row.expires > Instant::now()
+                && !row.committed && !row.writing).ok_or_else(exchange_invalid)?;
+            let [Some(left), Some(right)] = &row.prepared else { return Err(exchange_invalid()); };
+            let decision = Decision { players, sides: [left.clone(), right.clone()] };
+            row.writing = true;
+            decision
+        };
+        let key = format!("{PREFIX}{id}");
+        let bytes = (|| -> anyhow::Result<Vec<u8>> {
+            let bytes = encode(&decision)?;
+            // The recorded shape, including its nesting, must be loadable without any gameplay data.
+            dtnext_json::from_slice::<Decision>(&bytes)?;
+            Ok(bytes)
+        })();
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.lock().pending.get_mut(id).expect("reserved exchange").writing = false;
+                return Err(anyhow_to_shard(error));
+            }
+        };
+        if let Err(error) = self.store.aux_set_durable(&key, &bytes) {
+            match self.store.aux_get(&key) {
+                Ok(Some(observed)) if observed == bytes => {}
+                Ok(None) => {
+                    self.lock().pending.get_mut(id).expect("reserved exchange").writing = false;
+                    return Err(anyhow_to_shard(error));
+                }
+                _ => return Err(anyhow_to_shard(error.context("ArkHub decision outcome unknown; reservation retained until recovery"))),
+            }
+        }
+        let mut state = self.lock();
+        let row = state.pending.get_mut(id).expect("exchange writer retains its reservation");
+        row.writing = false;
+        row.committed = true;
+        Ok(())
+    }
+
+    fn decision(&self, uid: &str) -> Option<(String, PreparedSide)> {
+        self.lock().pending.iter().find_map(|(id, row)| {
+            let side = row.players.iter().position(|p| p == uid)?;
+            if !row.committed { return None; }
+            Some((id.clone(), row.prepared[side].as_ref()?.clone()))
+        })
     }
 
     pub(crate) fn players(&self) -> Vec<String> {
         self.lock().pending
             .values()
-            .filter(|row| row.committed.is_some())
+            .filter(|row| row.committed)
             .flat_map(|row| {
                 row.players
                     .iter()
@@ -208,9 +385,10 @@ impl ExchangeJournal {
             row.writing = true;
         }
         let removed = self.store.aux_remove_durable(&format!("{PREFIX}{id}"));
-        let pending = &mut self.lock().pending;
+        let mut state = self.lock();
+        let pending = &mut state.pending;
         match removed {
-            Ok(()) => { pending.remove(id); }
+            Ok(()) => { pending.remove(id); self.refresh_guard(&state); }
             Err(error) => {
                 pending.get_mut(id).expect("exchange cleanup retains its decision").writing = false;
                 return Err(anyhow_to_shard(error));
@@ -224,7 +402,7 @@ impl ShardWorker {
     pub(in crate::arkhub) fn arkhub_exchange(
         &mut self,
         uid: &str,
-        now: i64,
+        _now: i64,
         action: &str,
         args: &Value,
     ) -> ShardResult {
@@ -246,7 +424,12 @@ impl ShardWorker {
                 let mut state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
                 let package = self.resources.package.as_deref();
                 if action == "validate" {
-                    arkhub::apply_exchange(&mut state, package, now, args)?
+                    let at = args["at"].as_i64().ok_or_else(exchange_invalid)?;
+                    let Value::Object(result) = arkhub::apply_exchange(&mut state, package, at, args)? else { return Err(exchange_invalid()); };
+                    let current = &mut self.players.get_mut(uid).expect("exchange player prepared").player;
+                    let prepared = PreparedSide::capture(current, &mut state, result.clone()).map_err(anyhow_to_shard)?;
+                    journal.prepare(id()?, uid, prepared)?;
+                    Value::Object(result)
                 } else {
                     arkhub::prepare_exchange(&mut state, package, args)?
                 }
@@ -257,7 +440,7 @@ impl ShardWorker {
                 json!({})
             }
             "commit" => {
-                journal.commit(id()?, now, args)?;
+                journal.commit(id()?, args)?;
                 json!({"committed": true})
             }
             "apply" => {
@@ -295,28 +478,25 @@ impl ShardWorker {
         uid: &str,
         journal: &ExchangeJournal,
     ) -> ShardResult<Option<ExchangeReceipt>> {
-        let Some((id, decision, side)) = journal.decision(uid) else {
+        let Some((id, decision)) = journal.decision(uid) else {
             return Ok(None);
         };
         if let Some(receipt) = self.exchange_receipt(uid)?.filter(|receipt| receipt.id == id) {
             journal.applied(&id, uid)?;
             return Ok(Some(receipt));
         }
+        if !self.known_player(uid).map_err(anyhow_to_shard)? {
+            return Err(ShardError::internal("committed ArkHub exchange has no player baseline"));
+        }
         let mut state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let Value::Object(result) = arkhub::apply_exchange(
-            &mut state,
-            self.resources.package.as_deref(),
-            decision["now"].as_i64().ok_or_else(exchange_invalid)?,
-            &decision["sides"][side],
-        )? else {
-            return Err(ShardError::internal("奇象交换结果不是对象"));
-        };
-        let receipt = ExchangeReceipt { id, result };
+        decision.install(&mut state).map_err(anyhow_to_shard)?;
+        let receipt = ExchangeReceipt { id, result: decision.result };
         self.store
             .as_mut()
             .expect("exchange requires a store")
-            .save_player_and_aux_durable(
-                uid,
+            .commit_player_aux_for(
+                uid, crate::persist::OP_ARKHUB_EXCHANGE_APPLY,
+                &mut self.players.get_mut(uid).expect("prepared player").player,
                 &mut state,
                 &[(format!("arkhub:exchange:{uid}"), encode(&receipt)?)],
             )

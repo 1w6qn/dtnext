@@ -35,6 +35,28 @@ fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
     Ok(releases)
 }
 
+#[derive(Clone, Copy)]
+pub struct RuleCatalogs {
+    drops: &'static dtnext_rules::battle::drop_patterns::DropPatterns,
+    pub rlv2: &'static dtnext_rules::rlv2::catalog::Catalog,
+}
+
+impl RuleCatalogs {
+    pub fn load_drops() -> anyhow::Result<&'static dtnext_rules::battle::drop_patterns::DropPatterns> {
+        let bytes = dtnext_data::resources::drop_catalog_bytes().context("读取 data/drop.json")?;
+        Ok(dtnext_rules::battle::drop_patterns::install(bytes)?)
+    }
+
+    pub fn load_rlv2() -> anyhow::Result<&'static dtnext_rules::rlv2::catalog::Catalog> {
+        let bytes = dtnext_data::resources::rlv2_catalog_bytes().context("读取 data/rlv2.json")?;
+        Ok(dtnext_rules::rlv2::catalog::install(bytes)?)
+    }
+
+    pub fn load() -> anyhow::Result<Self> {
+        Ok(Self { drops: Self::load_drops()?, rlv2: Self::load_rlv2()? })
+    }
+}
+
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
@@ -114,11 +136,14 @@ impl ShardResources {
             && options.autochess_season_path.is_none() && options.autochess_regulation_path.is_none()
             && options.custom_rune_catalog_path.is_none() && options.rune_archive_day.is_none()),
             "original-package mode cannot load external gameplay inputs");
-        let stage_drop_patterns = options.package.as_ref().map(|_| dtnext_rules::battle::drop_patterns::load())
-            .transpose().context("读取 data/drop.json")?;
-        let rlv2_custom = if options.package.as_deref().is_some_and(Package::allows_custom_rlv2_rules) {
-            Some(dtnext_rules::rlv2::catalog::load()?.custom_inputs()?)
-        } else { None };
+        let catalogs = match (&options.package, options.rule_catalogs) {
+            (None, _) => None,
+            (Some(_), Some(catalogs)) => Some(catalogs),
+            (Some(_), None) => Some(RuleCatalogs::load()?),
+        };
+        let stage_drop_patterns = catalogs.map(|rules| rules.drops);
+        let rlv2_custom = catalogs.filter(|_| options.package.as_deref().is_some_and(Package::allows_custom_rlv2_rules))
+            .map(|rules| rules.rlv2.custom_inputs());
         let config_store = options.config.as_deref();
         let content = &options.content_configs;
         let load_blobs = |prefix: &str| -> ConfigBlobs {

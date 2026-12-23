@@ -218,6 +218,7 @@ impl PendingDeletes {
         let mut values = Vec::with_capacity(rows.len());
         for (path, old) in rows {
             anyhow::ensure!(path.len() >= 2, "invalid pending deletion path");
+            if path[0] == EXT_PARTITION { continue; }
             let object = old.as_deref().map(|old| Obj::parse_object(old.as_bytes()))
                 .transpose()?.map(Arc::new);
             values.push(DeletedValue { path, object });
@@ -360,109 +361,90 @@ impl PlayerState {
         }
     }
 
-    /// 返回推进 lastApAddTime 的人数和实际恢复 AP 的人数，二者在满 AP 时不同。
-    pub fn advance_char_ap(&mut self, ts: f64, max_ap: f64) -> Result<(usize, usize)> {
-        let Some(&idx) = self.index.get("building") else {
-            return Ok((0, 0));
+    /// 规则给出各行的新计时和可选心情值；所有行准备成功后才更新槽树。
+    pub fn update_building_char_ap(
+        &mut self,
+        mut project: impl FnMut(ObjectRow<'_>) -> Result<Option<(f64, Option<f64>)>>,
+    ) -> Result<usize> {
+        let Some(&idx) = self.index.get("building") else { return Ok(0) };
+        let part = &mut self.parts[idx];
+        let Some(chars) = part.tree_ref()?.get("chars").and_then(Val::as_object) else {
+            return Ok(0);
         };
-        let mut advanced = 0usize;
-        let mut recovered = 0usize;
-        let whole;
-        // 非 whole 时记录脏路径（普通端点调用也会进这里，不能丢 delta）。
-        let mut dirty: Vec<Vec<String>> = Vec::new();
-        {
-            let part = &mut self.parts[idx];
-            whole = part.whole;
-            let tree = part.tree_mut()?;
-            let Some(chars) = tree.child_mut("chars") else {
-                return Ok((0, 0));
+        let mut pending = Vec::new();
+        for (inst, value) in chars.shared_entries() {
+            let Some(row) = value.as_object() else { continue };
+            let Some((time, ap)) = project(ObjectRow(value))? else { continue };
+            let time = row.changed_f64("lastApAddTime", time)?;
+            let ap = match ap {
+                Some(ap) => row.changed_f64("ap", ap)?,
+                None => None,
             };
-            for (inst, val) in chars.entries_mut() {
-                let Val::Obj(ch) = val else {
-                    continue;
-                };
-                let last = ch.leaf_f64("lastApAddTime")?.unwrap_or(ts);
-                let elapsed = ts - last;
-                if elapsed <= 0.0 {
-                    continue;
-                }
-                let ch = Arc::make_mut(ch);
-                if ch.set_leaf_f64("lastApAddTime", ts)? {
-                    advanced += 1;
+            if time.is_some() || ap.is_some() {
+                pending.push((Arc::clone(inst), time, ap));
+            }
+        }
+        if pending.is_empty() { return Ok(0); }
+
+        let whole = part.whole;
+        let chars = part.tree_mut()?.child_mut("chars").expect("prepared building chars");
+        let mut dirty = Vec::new();
+        let mut advanced = 0;
+        for (inst, time, ap) in pending {
+            advanced += usize::from(time.is_some());
+            let row = chars.child_mut(&inst).expect("prepared building character");
+            for (field, value) in [("lastApAddTime", time), ("ap", ap)] {
+                if let Some(value) = value {
+                    row.set(field, value);
                     if !whole {
-                        dirty.push(vec![
-                            String::from("chars"),
-                            String::from(inst),
-                            String::from("lastApAddTime"),
-                        ]);
+                        dirty.push(vec!["chars".into(), inst.to_string(), field.into()]);
                     }
-                }
-                let scale = ch.leaf_f64("changeScale")?.unwrap_or(0.0);
-                if scale == 0.0 {
-                    continue;
-                }
-                let before = ch.leaf_f64("ap")?.unwrap_or(0.0);
-                let after = (before + elapsed * scale).clamp(0.0, max_ap);
-                if after > before {
-                    recovered += 1;
-                }
-                if after != before && ch.set_leaf_f64("ap", after)? && !whole {
-                    dirty.push(vec![
-                        String::from("chars"),
-                        String::from(inst),
-                        String::from("ap"),
-                    ]);
                 }
             }
         }
-        if advanced > 0 || recovered > 0 {
-            let part = &mut self.parts[idx];
-            part.dirty = true;
-            part.persist_dirty = true;
-            part.paths.append(&mut dirty);
-            self.invalidate_public();
-            self.version += 1;
-        }
-        Ok((advanced, recovered))
+        part.paths.extend(dirty);
+        part.dirty = true;
+        part.persist_dirty = true;
+        self.invalidate_public();
+        self.version += 1;
+        Ok(advanced)
     }
 
     /// 干员实例和同组干员的信赖值须同步结算。
     pub fn add_favor_point(&mut self, inst: &str, char_id: &str, gain: f64) -> Result<f64> {
         let &idx = self.index.get("troop").ok_or_else(|| anyhow!("missing troop partition"))?;
         let part = &mut self.parts[idx];
-        let whole = part.whole;
-        let tree = part.tree_mut()?;
-        let ch = tree.child_mut("chars").and_then(|chars| chars.child_mut(inst))
+        let tree = part.tree_ref()?;
+        let ch = tree.get_at(&["chars", inst]).and_then(Val::as_object)
             .ok_or_else(|| anyhow!("missing troop character {inst}"))?;
         let favor = ch.leaf_f64("favorPoint")?.unwrap_or(0.0);
-        let mut changed = ch.set_leaf_f64("favorPoint", favor + gain)?;
-        let mut group_changed = false;
-        if let Some(group) = tree.child_mut("charGroup").and_then(|groups| groups.child_mut(char_id)) {
-            let group_favor = group.leaf_f64("favorPoint")?.unwrap_or(0.0);
-            group_changed = group.set_leaf_f64("favorPoint", group_favor + gain)?;
-            changed |= group_changed;
-        }
-        if changed {
-            let part = &mut self.parts[idx];
-            part.dirty = true;
-            part.persist_dirty = true;
-            if !whole {
-                part.paths.push(vec![
-                    String::from("chars"),
-                    String::from(inst),
-                    String::from("favorPoint"),
-                ]);
-                if group_changed {
-                    part.paths.push(vec![
-                        String::from("charGroup"),
-                        String::from(char_id),
-                        String::from("favorPoint"),
-                    ]);
+        let ch_value = ch.changed_f64("favorPoint", favor + gain)?;
+        let group_value = match tree.get_at(&["charGroup", char_id]).and_then(Val::as_object) {
+            Some(group) => {
+                let before = group.leaf_f64("favorPoint")?.unwrap_or(0.0);
+                group.changed_f64("favorPoint", before + gain)?
+            }
+            None => None,
+        };
+        if ch_value.is_none() && group_value.is_none() { return Ok(favor); }
+
+        let whole = part.whole;
+        let tree = part.tree_mut()?;
+        let mut dirty = Vec::new();
+        for (section, id, value) in [("chars", inst, ch_value), ("charGroup", char_id, group_value)] {
+            if let Some(value) = value {
+                tree.child_mut(section).and_then(|rows| rows.child_mut(id))
+                    .expect("prepared favor row").set("favorPoint", value);
+                if !whole {
+                    dirty.push(vec![section.into(), id.into(), "favorPoint".into()]);
                 }
             }
-            self.invalidate_public();
-            self.version += 1;
         }
+        part.paths.extend(dirty);
+        part.dirty = true;
+        part.persist_dirty = true;
+        self.invalidate_public();
+        self.version += 1;
         Ok(favor)
     }
 

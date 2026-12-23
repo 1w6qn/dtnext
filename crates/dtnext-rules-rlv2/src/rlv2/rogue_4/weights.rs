@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Observations {
+pub(in crate::rlv2) struct Observations {
     shop_fragments: Vec<(String, i64, usize)>,
     shop_relic_tiers: Vec<(i64, usize)>,
     battle_groups: BTreeMap<String, Vec<((usize, bool, Vec<i64>), usize)>>,
@@ -21,26 +21,24 @@ fn data(pkg: &Package) -> RuleResult<&'static Observations> {
     }
     observations()
 }
-pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
-    observations().map(|_| ())
+
+pub(in crate::rlv2) fn decode_observations(row: &serde_json::Value) -> RuleResult<Observations> {
+    let data: Observations = Observations::deserialize(row)
+        .map_err(|e| RuleError::internal(format!("萨卡兹商店/掉落目录：{e}")))?;
+    let valid = |weights: Vec<usize>| weights.into_iter().try_fold(0usize, usize::checked_add).is_some_and(|n| n > 0);
+    RuleError::internal_if(data.eligible_prior == 0
+        || !valid(data.shop_fragments.iter().map(|e| e.2).collect())
+        || data.shop_fragments.iter().any(|(id, cost, _)| id.is_empty() || *cost < 0)
+        || !valid(data.shop_relic_tiers.iter().map(|e| e.1).collect())
+        || !valid(data.battle_fragments.iter().map(|e| e.1).collect())
+        || ["normal","elite","boss","story","duel","duel_draw"].iter().any(|key|
+            data.battle_groups.get(*key).is_none_or(|rows| !valid(rows.iter().map(|e| e.1).collect()))),
+        "萨卡兹商店或掉落目录缺少有效权重或奖励组")?;
+    Ok(data)
 }
 
 fn observations() -> RuleResult<&'static Observations> {
-    static DATA: std::sync::OnceLock<RuleResult<Observations>> = std::sync::OnceLock::new();
-    DATA.get_or_init(|| {
-        let data: Observations = Observations::deserialize(crate::rlv2::catalog::try_table("rogue_4.observedPools")?)
-            .map_err(|e| RuleError::internal(format!("萨卡兹商店/掉落目录：{e}")))?;
-        let valid = |weights: Vec<usize>| weights.into_iter().try_fold(0usize, usize::checked_add).is_some_and(|n| n > 0);
-        RuleError::internal_if(data.eligible_prior == 0
-            || !valid(data.shop_fragments.iter().map(|e| e.2).collect())
-            || data.shop_fragments.iter().any(|(id, cost, _)| id.is_empty() || *cost < 0)
-            || !valid(data.shop_relic_tiers.iter().map(|e| e.1).collect())
-            || !valid(data.battle_fragments.iter().map(|e| e.1).collect())
-            || ["normal","elite","boss","story","duel","duel_draw"].iter().any(|key|
-                data.battle_groups.get(*key).is_none_or(|rows| !valid(rows.iter().map(|e| e.1).collect()))),
-            "萨卡兹商店或掉落目录缺少有效权重或奖励组")?;
-        Ok(data)
-    }).as_ref().map_err(Clone::clone)
+    Ok(&crate::rlv2::catalog::loaded()?.observations)
 }
 
 pub(in crate::rlv2) fn shop_fragment(pkg: &Package, rng: &mut SeededRng) -> Option<(&'static str, i64)> {

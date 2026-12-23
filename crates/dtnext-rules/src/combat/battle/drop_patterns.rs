@@ -1,5 +1,5 @@
 use super::{StageDropEntry, StandardBattleStage, seeded_stage_drop};
-pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns, load};
+pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns, install};
 pub(crate) use dtnext_rules_core::drop_catalog::{Window, fixed, mode_pool};
 use dtnext_rules_core::prelude::*;
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -307,7 +307,7 @@ pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &
     let Some(stage) = super::resolve_stage_at(pkg, stage_id, now) else {
         return false;
     };
-    let Ok(p) = load() else { return false };
+    let Ok(p) = dtnext_rules_core::drop_catalog::active() else { return false };
     let Ok(w) = sample_window(p, pkg, &stage, now) else {
         return false;
     };

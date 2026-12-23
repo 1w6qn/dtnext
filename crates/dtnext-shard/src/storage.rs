@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::Mutex;
 
 use std::time::{Duration, Instant};
 use dtnext_ops::read_timing::Phase;
@@ -11,15 +12,46 @@ use dtnext_store::PlayerStore as PlayerDb;
 
 use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
 
-use crate::partition_wal::{self, EncodedSnapshot, PendingState, SeedTemplate, OP_APPLIED};
+use crate::partition_wal::{self, EncodedSnapshot, PendingState, SeedTemplate, AuxRows, AUX_NEXT, OP_APPLIED, OP_APPLIED_AUX, OP_AUX_ONLY};
 use crate::persist;
 use crate::{PlayerSeed, PlayerWorker, ShardWorker};
+
+// The WAL commits both halves. An optional DB projection can be retried without
+// exposing a partially applied grant or re-running any game rule.
+#[derive(Default)]
+struct AuxProjection {
+    rows: AuxRows,
+    next: u64,
+}
+
+impl AuxProjection {
+    fn recover(db: &PlayerDb, pending: &HashMap<String, Vec<PendingRecord>>) -> Result<Self> {
+        let base = dtnext_store::decode_seq(db.aux_get(AUX_NEXT)?.as_deref())?.unwrap_or(0);
+        let mut latest = std::collections::BTreeMap::<String, (u64, Option<Vec<u8>>)>::new();
+        let mut next = base;
+        for (uid, pending) in pending {
+            for record in wal::selected_records(uid, pending, base, |op| matches!(op, OP_APPLIED_AUX | OP_AUX_ONLY)) {
+                let record = record?;
+                for (key, value) in partition_wal::auxiliary(&record)? {
+                    // Shared indices may be updated by different players on this shard.
+                    if latest.get(&key).is_none_or(|(seq, _)| *seq < record.seq) {
+                        latest.insert(key, (record.seq, value));
+                    }
+                }
+                next = next.max(record.seq.checked_add(1).context("WAL sequence overflow")?);
+            }
+        }
+        Ok(Self { rows: latest.into_iter().map(|(k, (_, v))| (k, v)).collect(), next })
+    }
+}
 
 pub(super) struct ShardStore {
     // 分片生命周期内种子和内容包固定；只供无存档且无 WAL 的新账号使用。
     seed_template: Option<SeedTemplate>,
+    pub(super) exchange_guard: Option<std::sync::Arc<crate::arkhub::ExchangeJournal>>,
     shard_id: u32,
     db: PlayerDb,
+    aux: Mutex<AuxProjection>,
     /// 快照之后、尚未物化进 players 的 WAL 记录位置（按 uid 分组）。
     pending: HashMap<String, Vec<PendingRecord>>,
     wal: WalWriter,
@@ -107,27 +139,36 @@ impl PreparedStore {
             .context("read shard snapshot sequence")?
             .unwrap_or(0);
         let max_player_seq = db.max_player_seq().context("read player baseline sequences")?;
-        let plan = wal::RecoveryPlan::scan(&dir, snapshot_seq, max_player_seq)?;
+        let aux_seq = dtnext_store::decode_seq(db.aux_get(AUX_NEXT)?.as_deref())?.unwrap_or(0);
+        let plan = wal::RecoveryPlan::scan(&dir, snapshot_seq, max_player_seq.max(aux_seq))?;
         Ok(Self { db, shard_id: shard_id as u32, snapshot_seq, plan })
     }
 
     pub(super) fn player_ids(&self) -> Result<Vec<String>> {
         let mut ids = self.db.player_ids()?;
-        ids.extend(self.plan.pending_uids().cloned());
+        ids.extend(self.plan.pending_uids(|op| op != OP_AUX_ONLY).cloned());
         Ok(ids)
     }
 
     pub(super) fn activate(self) -> Result<ShardStore> {
         let Self { db, shard_id, snapshot_seq, plan } = self;
-        let recovery = plan.activate().with_context(|| format!("activate WAL for shard {shard_id}"))?;
+        let mut recovery = plan.activate().with_context(|| format!("activate WAL for shard {shard_id}"))?;
         tracing::info!(
             shard = shard_id,
             snapshot_seq,
             next_seq = recovery.wal.seq(),
             "recovered shard state"
         );
+        let aux = AuxProjection::recover(&db, &recovery.pending)?;
+        // The UID routes a mailbox/backup command; it does not create an account.
+        recovery.pending.retain(|_, records| {
+            records.retain(|record| record.operation() != OP_AUX_ONLY);
+            !records.is_empty()
+        });
         Ok(ShardStore {
+            aux: Mutex::new(aux),
             seed_template: None,
+            exchange_guard: None,
             shard_id,
             db,
             pending: recovery.pending,
@@ -172,15 +213,36 @@ impl ShardStore {
     }
 
     pub(super) fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        let projection = self.aux.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(value) = projection.rows.get(key) { return Ok(value.clone()); }
         self.db.aux_get(key)
     }
 
     pub(super) fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
-        self.db.aux_set_durable(key, value)
+        self.aux_apply_durable(&[(key.to_owned(), value.to_vec())], &[])
     }
 
     pub(super) fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> {
-        self.db.aux_apply_durable(upserts, removals)
+        anyhow::ensure!(!upserts.iter().any(|(key, _)| key == AUX_NEXT) && !removals.iter().any(|k| k == AUX_NEXT),
+            "reserved shard auxiliary watermark");
+        let mut projection = self.aux.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if projection.rows.is_empty() {
+            return if upserts.is_empty() && removals.is_empty() { Ok(()) } else { self.db.aux_apply_durable(upserts, removals) };
+        }
+        // Commit pending WAL projections and this newer AUX-only write together so
+        // recovery cannot overwrite the latter after a crash.
+        let mut merged = projection.rows.clone();
+        for key in removals { merged.insert(key.clone(), None); }
+        // Both backends delete first, then upsert, including when a key is in both lists.
+        merged.extend(upserts.iter().map(|(key, value)| (key.clone(), Some(value.clone()))));
+        let mut puts = vec![(AUX_NEXT.to_owned(), projection.next.to_le_bytes().to_vec())];
+        let mut deletes = Vec::new();
+        for (key, value) in merged {
+            match value { Some(value) => puts.push((key, value)), None => deletes.push(key) }
+        }
+        self.db.aux_apply_durable(&puts, &deletes)?;
+        projection.rows.clear();
+        Ok(())
     }
 
     /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
@@ -192,7 +254,7 @@ impl ShardStore {
         partitions: ChangedPartitions,
         durability: AppendDurability,
     ) -> Result<()> {
-        self.append_applied(ts, uid, op, PendingState::Partitions { partitions }, durability)?;
+        self.append_applied(ts, uid, op, PendingState::Partitions { partitions }, durability, &AuxRows::new())?;
         Ok(())
     }
 
@@ -203,19 +265,31 @@ impl ShardStore {
         op: u16,
         state: PendingState,
         durability: AppendDurability,
+        aux: &AuxRows,
     ) -> Result<&[u8]> {
         if self.wal_failed {
             anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
         }
-        let frame = self.encoder.encode_frame(wal::frame_prefix_len(uid)?, op, state)?;
-        let payload = match self.wal.append_frame(ts, uid, OP_APPLIED, frame, durability) {
+        if op != persist::OP_ARKHUB_EXCHANGE_APPLY && !matches!(&state, PendingState::Auxiliary) {
+            if let Some(journal) = self.exchange_guard.as_ref().filter(|j| j.guards_player(uid)) {
+                let (full, changes) = state.guarded_values()?;
+                journal.admit_player_write(uid, &changes, full)?;
+            }
+        }
+        let kind = match &state {
+            PendingState::Auxiliary => OP_AUX_ONLY,
+            _ if aux.is_empty() => OP_APPLIED,
+            _ => OP_APPLIED_AUX,
+        };
+        let frame = self.encoder.encode_frame(wal::frame_prefix_len(uid)?, op, state, aux)?;
+        let payload = match self.wal.append_frame(ts, uid, kind, frame, durability) {
             Ok(payload) => payload,
             Err(err) => {
                 self.wal_failed = true;
                 return Err(err);
             }
         };
-        self.dirty.insert(uid.to_string());
+        if kind != OP_AUX_ONLY { self.dirty.insert(uid.to_string()); }
         Ok(payload)
     }
 
@@ -239,7 +313,7 @@ impl ShardStore {
         durability: AppendDurability,
     ) -> Result<()> {
         let seq = self.wal.seq();
-        let payload = self.append_applied(0, uid, op, PendingState::Snapshot { snapshot }, durability)?;
+        let payload = self.append_applied(0, uid, op, PendingState::Snapshot { snapshot }, durability, &AuxRows::new())?;
         if resident {
             self.full_save.insert(uid.to_owned());
         } else {
@@ -264,37 +338,64 @@ impl ShardStore {
             .collect())
     }
 
-    /// 已物化的候选态包含 seq < next_seq 的操作；基线和辅助行在同一事务提交。
-    pub(super) fn save_player_and_aux_durable(
-        &mut self,
-        uid: &str,
-        state: &mut PlayerState,
+    pub(super) fn commit_player_aux(
+        &mut self, uid: &str, current: &mut PlayerState, candidate: &mut PlayerState,
         rows: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        self.commit_player_snapshot(uid, state, rows, false)
+        self.commit_player_aux_for(uid, persist::OP_PLAYER_AUX, current, candidate, rows)
+    }
+
+    pub(super) fn commit_player_aux_for(
+        &mut self, uid: &str, operation: u16, current: &mut PlayerState, candidate: &mut PlayerState,
+        rows: &[(String, Vec<u8>)],
+    ) -> Result<()> {
+        let partitions = candidate.changed_partitions(current, partition_wal::PARTITION_DEPTH)?;
+        let rows = self.changed_aux(rows, &[])?;
+        if partitions.is_empty() && rows.is_empty() { return Ok(()); }
+        self.commit_joint(uid, operation, PendingState::Partitions { partitions }, rows)
     }
 
     pub(super) fn restore_operator_backup(
-        &mut self,
-        uid: &str,
-        candidate: &mut PlayerState,
-        aux: &[(String, Vec<u8>)],
+        &mut self, uid: &str, replacement: &mut PlayerState, rows: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        self.commit_player_snapshot(uid, candidate, aux, true)
+        let snapshot = EncodedSnapshot::new(dtnext_json::from_slice(&replacement.storage_bytes())?)?;
+        let rows = self.changed_aux(rows, &[])?;
+        self.commit_joint(uid, persist::OP_SAVE_IMPORT, PendingState::Snapshot { snapshot }, rows)?;
+        self.full_save.insert(uid.to_owned());
+        Ok(())
     }
 
-    fn commit_player_snapshot(
-        &mut self,
-        uid: &str,
-        state: &mut PlayerState,
-        rows: &[(String, Vec<u8>)],
-        replace: bool,
-    ) -> Result<()> {
-        let snapshot = self.prepare_snapshot(uid, state, replace)?;
-        self.db.save_player_and_aux_durable(uid, self.wal.seq(), &snapshot.parts, &snapshot.removed, rows)?;
-        state.acknowledge_snapshot();
-        self.dirty.remove(uid);
-        self.full_save.remove(uid);
+    pub(super) fn commit_aux_only(&mut self, uid: &str, rows: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> {
+        let changed = self.changed_aux(rows, removals)?;
+        if changed.is_empty() { return Ok(()); }
+        self.commit_joint(uid, persist::OP_PLAYER_AUX, PendingState::Auxiliary, changed)
+    }
+
+    fn changed_aux(&self, rows: &[(String, Vec<u8>)], removals: &[String]) -> Result<AuxRows> {
+        let mut requested = std::collections::BTreeMap::new();
+        for key in removals { requested.insert(key, None); }
+        for (key, value) in rows { requested.insert(key, Some(value)); }
+        let mut changed = AuxRows::new();
+        for (key, value) in requested {
+            anyhow::ensure!(!key.is_empty() && key != AUX_NEXT, "invalid joint WAL auxiliary key");
+            if self.aux_get(key)?.as_ref() != value {
+                changed.insert(key.clone(), value.cloned());
+            }
+        }
+        Ok(changed)
+    }
+
+    fn commit_joint(&mut self, uid: &str, operation: u16, state: PendingState, rows: AuxRows) -> Result<()> {
+        self.append_applied(0, uid, operation, state, AppendDurability::Sync, &rows)?;
+        if !rows.is_empty() {
+            let projection = self.aux.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+            projection.next = self.wal.seq();
+            projection.rows.extend(rows);
+            // Already committed. If the secondary projection fails, reads still see the WAL result.
+            if let Err(error) = self.aux_apply_durable(&[], &[]) {
+                tracing::warn!(shard = self.shard_id, %error, "deferred committed WAL auxiliary projection");
+            }
+        }
         Ok(())
     }
 
@@ -310,7 +411,13 @@ impl ShardStore {
             row.extend(body);
             (format!("pending-delta:{uid}"), row)
         });
-        self.save_player_and_aux_durable(uid, state, rows.as_slice())
+        // Eviction is a checkpoint of already committed records, not a player mutation.
+        let snapshot = self.prepare_snapshot(uid, state, false)?;
+        self.db.save_player_and_aux_durable(uid, self.wal.seq(), &snapshot.parts, &snapshot.removed, rows.as_slice())?;
+        state.acknowledge_snapshot();
+        self.dirty.remove(uid);
+        self.full_save.remove(uid);
+        Ok(())
     }
 
     // The row is a handoff for this service run, not a delta for a later login.
@@ -411,6 +518,7 @@ impl ShardStore {
         // 新写入留在下一轮，不能按当前 WAL 尾部回收日志。
         let seq = cycle.cutoff;
         self.sync_wal()?;
+        self.aux_apply_durable(&[], &[])?;
         self.db.flush_durable(seq)?;
         self.wal.checkpoint(seq)?;
         self.snapshot_seq = seq;
@@ -505,7 +613,7 @@ impl ShardStore {
                 return Ok(snapshot);
             }
         }
-        let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
+        let mut initial = seed.instantiate();
         let repaired = dtnext_rules::save_repair::initial_snapshot(
             &mut initial, package, uid,
         )?;

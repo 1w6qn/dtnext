@@ -32,25 +32,25 @@ pub(super) fn opening(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Gr
 /// 层尾依据抓包。第六层缺少样本，暂按第七层处理。
 type R4Column = Option<Vec<i64>>;
 
-fn rogue_4_layout(zone: i64) -> &'static [R4Column] {
-    let d = listed::rules();
+fn rogue_4_layout(d: &listed::ColumnMaps, zone: i64) -> &[R4Column] {
     let key = zone.to_string();
     let key = d.rogue_4_layout_alias.get(&key).unwrap_or(&key);
     d.rogue_4_layouts.get(key).unwrap_or(&d.rogue_4_layouts["other"])
 }
 
-fn rogue_4_allowed(zone: i64, ty: i64) -> bool {
-    listed::rules().rogue_4_draw_kinds.contains(&ty) && !matches!((zone, ty), (2, DUEL | PORTAL) | (6 | 7, PORTAL))
+fn rogue_4_allowed(d: &listed::ColumnMaps, zone: i64, ty: i64) -> bool {
+    d.rogue_4_draw_kinds.contains(&ty) && !matches!((zone, ty), (2, DUEL | PORTAL) | (6 | 7, PORTAL))
 }
 
-pub(super) fn permits_random_node(zone: i64, ty: i64) -> bool {
-    rogue_4_allowed(zone, ty) && rogue_4_layout(zone).iter().any(Option::is_none)
+pub(super) fn permits_random_node(d: &listed::ColumnMaps, zone: i64, ty: i64) -> bool {
+    rogue_4_allowed(d, zone, ty) && rogue_4_layout(d, zone).iter().any(Option::is_none)
 }
 
 fn grid_rogue_4_zone_inner(
     detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, travel: bool,
 ) -> Option<Grid> {
-    let columns = rogue_4_layout(zone);
+    let d = listed::rules();
+    let columns = rogue_4_layout(d, zone);
     let rows = |column: &R4Column| column.as_ref().map_or(listed::rules().rogue_4_draw_height, Vec::len);
     let heights = columns.iter().map(rows).collect();
     let mut grid = Grid::new(seed, zone, heights);
@@ -76,7 +76,7 @@ fn grid_rogue_4_zone_inner(
     });
     for (x, column) in columns.iter().enumerate() {
         let pool: Vec<_> = listed::rules().rogue_4_draw_kinds.iter().copied()
-            .filter(|&ty| rogue_4_allowed(zone, ty) && !(travel && ty == PORTAL))
+            .filter(|&ty| rogue_4_allowed(d, zone, ty) && !(travel && ty == PORTAL))
             .filter(|&ty| battle_column.is_none_or(|battle| {
                 matches!(ty, BATTLE_NORMAL | BATTLE_ELITE) == (x == battle)
             }))

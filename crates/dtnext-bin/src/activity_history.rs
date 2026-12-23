@@ -281,8 +281,9 @@ pub(crate) struct SlotStart {
 }
 
 impl SlotStart {
-    pub(crate) fn player_seed(&self) -> Option<dtnext_shard::PlayerSeed> {
-        self.seed.clone().map(dtnext_shard::PlayerSeed::Json)
+    pub(crate) fn player_seed(&self) -> Result<Option<dtnext_shard::PlayerSeed>> {
+        self.seed.as_ref().map(|bytes| dtnext_shard::PlayerSeed::from_save_json(bytes))
+            .transpose().context("读取漫游初始阵容")
     }
 
     pub(crate) fn commit(&self, store: &ConfigStore) -> Result<()> {

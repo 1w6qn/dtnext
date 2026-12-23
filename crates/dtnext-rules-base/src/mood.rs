@@ -704,7 +704,7 @@ fn project_mood(
 }
 
 fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 {
-    let mut best: HashMap<&str, (f64, i64, i64)> = HashMap::new();
+    let mut best: BTreeMap<&str, (f64, i64, i64)> = BTreeMap::new();
     for buff in active {
         let Some(points) = parse_mood_cost_points(&buff.description) else {
             continue;

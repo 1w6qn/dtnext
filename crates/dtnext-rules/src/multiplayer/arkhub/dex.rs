@@ -47,6 +47,46 @@ struct Dex {
     protected_unlocked: bool,
 }
 
+/// Both duel modes use the same eligibility and cross-round exhaustion rules.
+#[derive(Clone)]
+pub struct DuelLineup {
+    available: BTreeSet<u64>,
+    used: BTreeSet<u64>,
+    deployed: Vec<(u64, u64, u64)>,
+    limit: usize,
+}
+
+impl DuelLineup {
+    pub fn new(available: impl IntoIterator<Item = u64>, limit: usize) -> Self {
+        Self { available: available.into_iter().collect(), used: BTreeSet::new(), deployed: Vec::new(), limit }
+    }
+
+    pub fn prepare<E>(
+        &mut self, slots: impl IntoIterator<Item = Result<(u64, u64, u64), E>>,
+    ) -> Result<bool, E> {
+        let mut deployed = Vec::new();
+        for slot in slots {
+            let (id, row, column) = slot?;
+            if deployed.len() >= self.limit || !self.available.contains(&id) || self.used.contains(&id)
+                || row > i32::MAX as u64 || column > i32::MAX as u64
+                || deployed.iter().any(|&(other, r, c)| id == other || (row, column) == (r, c))
+            {
+                return Ok(false);
+            }
+            deployed.push((id, row, column));
+        }
+        self.deployed = deployed;
+        Ok(true)
+    }
+
+    pub fn deployed(&self) -> &[(u64, u64, u64)] { &self.deployed }
+    pub fn used(&self) -> impl Iterator<Item = u64> + '_ { self.used.iter().copied() }
+
+    pub fn next_round(&mut self) {
+        self.used.extend(self.deployed.drain(..).map(|(id, _, _)| id));
+    }
+}
+
 impl Dex {
     fn next_capture_id(&mut self) -> RuleResult<u64> {
         let id = INSTANCE_BASE

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
@@ -101,9 +101,9 @@ impl FreeEntry {
 }
 
 pub struct GachaTables {
-    pools: HashMap<String, PoolInfo>,
+    pools: BTreeMap<String, PoolInfo>,
     free: HashMap<String, FreeEntry>,
-    limit_ten: HashMap<String, i64>,
+    limit_ten: Vec<(String, i64)>,
     bound_tickets: HashMap<String, BoundTicket>,
     /// 精确限定商店档期：(卡池, 契约币) → EndTime；0 表示配置冲突。
     limited_coin_end: HashMap<(String, String), i64>,
@@ -158,7 +158,7 @@ impl GachaTables {
             .collect();
         let standard_price = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
             .and_then(|row| row.i64("AdvancedGachaCrystalCost")).filter(|v| *v > 0);
-        let mut pools = HashMap::new();
+        let mut pools = BTreeMap::new();
         let mut selections = HashMap::new();
         for (pool_id, rec) in records("GachaPoolClient") {
             let rule_type = some_or!(package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")), continue);
@@ -205,9 +205,14 @@ impl GachaTables {
             end_time: rec.i64_or_zero("EndTime"),
             count: rec.i64_or_zero("FreeCount"),
         })).collect();
-        let limit_ten = records("LimitTenGachaItem").map(|(id, rec)| {
+        let mut limit_ten: Vec<(String, i64)> = records("LimitTenGachaItem").map(|(id, rec)| {
             (rec.nonempty_str("ItemId").map(str::to_owned).unwrap_or(id), rec.i64_or_zero("EndTime"))
         }).collect();
+        // 重复 ItemId 沿用原来的末行覆盖；不同券按内容包行序尝试。
+        let mut seen = HashSet::new();
+        limit_ten.reverse();
+        limit_ten.retain(|(id, _)| seen.insert(id.clone()));
+        limit_ten.reverse();
         let bound_tickets = ["LinkageGachaItem", "NormalGachaItem"].into_iter().flat_map(records)
             .map(|(id, rec)| (id, BoundTicket {
                 pool_id: rec.str("GachaPoolId").unwrap_or_default().to_owned(),
@@ -280,6 +285,7 @@ impl GachaTables {
             .values()
             .filter(|pool| pool.rule_type == "LIMITED")
             .collect();
+        // Package indexes enumerate pool IDs in key order; retain that order for simultaneous starts.
         pools.sort_by_key(|pool| pool.open_time);
         pools
     }
@@ -314,18 +320,22 @@ impl GachaTables {
         self.pools.len()
     }
 
-    pub fn limited_ten_ticket(&self, pool: &PoolInfo, now: i64) -> Option<&str> {
-        if pool.rule_type != "LIMITED" {
-            return None;
-        }
-        let coin = pool.lmtgsid.strip_prefix("LMTGS_COIN_")?;
-        if coin.is_empty() {
-            return None;
-        }
-        self.limit_ten.iter().find_map(|(item_id, end_time)| {
-            let suffix = item_id.rsplit('_').next()?;
-            (suffix == coin && now <= *end_time).then_some(item_id.as_str())
-        })
+    fn accepts_limited_ticket(pool: &PoolInfo, item: &str) -> bool {
+        pool.rule_type == "LIMITED" && pool.lmtgsid.strip_prefix("LMTGS_COIN_")
+            .is_some_and(|coin| !coin.is_empty() && item.rsplit('_').next() == Some(coin))
+    }
+
+    fn check_limited_ticket(&self, pool: &PoolInfo, item: &str, now: i64) -> RuleResult {
+        let (_, end) = self.limit_ten.iter().find(|(id, _)| id == item)
+            .ok_or_else(|| RuleError::bad_request(format!("限定寻访凭证不存在：{item}")))?;
+        RuleError::reject_if(now > *end, &format!("限定寻访凭证已过期：{item}"))?;
+        RuleError::reject_if(!Self::accepts_limited_ticket(pool, item),
+            &format!("限定寻访凭证与当前卡池不匹配：{item}"))
+    }
+
+    fn limited_ten_tickets<'a>(&'a self, pool: &'a PoolInfo, now: i64) -> impl Iterator<Item = &'a str> + 'a {
+        self.limit_ten.iter().filter(move |(id, end)| now <= *end && Self::accepts_limited_ticket(pool, id))
+            .map(|(id, _)| id.as_str())
     }
 
     pub fn detail_count(&self) -> usize {

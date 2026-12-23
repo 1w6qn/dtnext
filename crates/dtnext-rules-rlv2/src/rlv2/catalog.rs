@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::collections::BTreeMap;
 
 use super::{buffs::Rule, map::MapConfig, pools::PoolConfig};
 
@@ -28,8 +28,17 @@ pub struct CustomInputs {
 
 pub struct Catalog {
     pub custom_enabled: bool,
-    profile: Custom,
-    custom_inputs: OnceLock<RuleResult<CustomInputs>>,
+    custom_inputs: CustomInputs,
+    pub(super) columns: super::map::ColumnMaps,
+    pub(super) investigation: super::map::InvestigationRoutes,
+    pub(super) rogue_6_map: super::map::rogue_6::LayoutRules,
+    pub(super) chests: super::battle::ChestRules,
+    pub(super) difficulty: super::difficulty_effects::LocalTables,
+    pub(super) agent_menus: super::rogue_5_copper::agent::Menus,
+    pub(super) shelf: super::shop::ShelfRules,
+    pub(super) hiring: super::mercenary::HiringTerms,
+    pub(super) bank: super::trader::BankTerms,
+    pub(super) observations: super::rogue_4_weights::Observations,
     pub(super) buffs: BTreeMap<(String, String, String), Vec<Rule>>,
     tables: BTreeMap<String, Value>,
 }
@@ -61,6 +70,33 @@ impl Catalog {
                 doc.schema_version
             )));
         }
+        for key in [
+            "rogue_6.map",
+            "columnMaps",
+            "rogue_3.investigationMap",
+            "rogue_6.surprise",
+            "localDifficultyRunes",
+            "rogue_2.localDifficultyCursePool",
+            "rogue_6.localDifficultyWeatherByPhase",
+            "rogue_4.localDifficultyEra",
+            "openingSupport",
+            "rogue_4.observedPools",
+            "merchantShelf",
+            "rogue_6.hiring",
+            "bankTerms",
+            "rogue_5.shopRefresh",
+            "rogue_5.localDifficultyCopper",
+            "rogue_1.opening",
+            "themeMenus",
+            "sceneSelection",
+            "battleChests",
+            "rogue_5.agentMenus",
+        ] {
+            if !doc.tables.contains_key(key) {
+                return Err(RuleError::internal(format!("data/rlv2.json 缺少 {key}")));
+            }
+        }
+        Self::validate_misc(&doc.tables)?;
         let mut buffs = BTreeMap::<_, Vec<Rule>>::new();
         for rule in doc.buffs {
             rule.validate()?;
@@ -85,28 +121,35 @@ impl Catalog {
             }
             rules.push(rule);
         }
+        let columns = super::map::decode_columns(&doc.tables["columnMaps"])?;
+        let rogue_6_map = super::map::rogue_6::decode_layout(&doc.tables["rogue_6.map"])
+            .or_internal("黑流树海自定义地图配置无效")?;
         Ok(Self {
             custom_enabled: doc.custom.enabled,
-            profile: doc.custom,
-            custom_inputs: OnceLock::new(),
+            custom_inputs: CustomInputs {
+                maps: MapConfig::decode(&doc.custom.maps, &columns, &rogue_6_map)?,
+                pools: PoolConfig::from_json(&serde_json::to_vec(&doc.custom.pools)?)?,
+            },
+            columns,
+            investigation: super::map::decode_investigation(&doc.tables["rogue_3.investigationMap"])?,
+            rogue_6_map,
+            chests: super::battle::decode_chests(&doc.tables["battleChests"])?,
+            difficulty: super::difficulty_effects::parse_tables(&doc.tables["localDifficultyRunes"], &doc.tables["rogue_2.localDifficultyCursePool"])?,
+            agent_menus: super::rogue_5_copper::agent::decode_agent_menus(&doc.tables["rogue_5.agentMenus"])?,
+            shelf: super::shop::decode_shelf(&doc.tables["merchantShelf"])?,
+            hiring: super::mercenary::decode_hiring(&doc.tables["rogue_6.hiring"])?,
+            bank: super::trader::decode_bank(&doc.tables["bankTerms"])?,
+            observations: super::rogue_4_weights::decode_observations(&doc.tables["rogue_4.observedPools"])?,
             buffs,
             tables: doc.tables,
         })
     }
 
-    pub fn custom_inputs(&self) -> RuleResult<&CustomInputs> {
-        self.custom_inputs
-            .get_or_init(|| {
-                Ok(CustomInputs {
-                    maps: MapConfig::from_json(&serde_json::to_vec(&self.profile.maps)?)?,
-                    pools: PoolConfig::from_json(&serde_json::to_vec(&self.profile.pools)?)?,
-                })
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+    pub fn custom_inputs(&self) -> &CustomInputs {
+        &self.custom_inputs
     }
 
-    fn validate_misc(&self) -> RuleResult {
+    fn validate_misc(tables: &BTreeMap<String, Value>) -> RuleResult {
         fn ids(row: &Value) -> bool {
             row.as_array().is_some_and(|items| {
                 !items.is_empty()
@@ -126,12 +169,12 @@ impl Catalog {
                 !items.is_empty() && items.iter().all(|(key, v)| !key.is_empty() && accept(v))
             })
         }
-        RuleError::internal_if(!fields(&self.tables["themeMenus"],ids),"data/rlv2.json 的场景菜单无效")?;
-        let routing=&self.tables["sceneSelection"];
+        RuleError::internal_if(!fields(&tables["themeMenus"],ids),"data/rlv2.json 的场景菜单无效")?;
+        let routing=&tables["sceneSelection"];
         RuleError::internal_if(!fields(&routing["eventBattles"],ids) ||
             !routing["customFamilyChoiceCap"].as_u64().is_some_and(|n|n>0 && usize::try_from(n).is_ok()),
             "data/rlv2.json 的事件作战绑定或自定义菜单上限无效")?;
-        let surprise = &self.tables["rogue_6.surprise"];
+        let surprise = &tables["rogue_6.surprise"];
         RuleError::internal_if(
             !surprise["oneIn"]
                 .as_u64()
@@ -139,7 +182,7 @@ impl Catalog {
                 || !fields(&surprise["branches"], ids),
             "data/rlv2.json 的小八界概率或分支无效",
         )?;
-        let opening = &self.tables["rogue_1.opening"];
+        let opening = &tables["rogue_1.opening"];
         RuleError::internal_if(
             !opening["positiveRarities"]
                 .as_array()
@@ -157,7 +200,11 @@ impl Catalog {
                 }),
             "data/rlv2.json 的古堡开局或事件配置无效",
         )?;
-        let shop = &self.tables["rogue_5.shopRefresh"];
+        let support = &tables["openingSupport"];
+        RuleError::internal_if(support.as_object().is_none_or(|m| m.len() != 1)
+            || support["offerCount"].as_u64().and_then(|n| usize::try_from(n).ok()).is_none_or(|n| n == 0),
+            "data/rlv2.json: openingSupport.offerCount 需要为正整数")?;
+        let shop = &tables["rogue_5.shopRefresh"];
         RuleError::internal_if(
             !shop["fees"].as_array().is_some_and(|fees| {
                 !fees.is_empty() && fees.iter().all(|v| v.as_i64().is_some_and(|n| n >= 0))
@@ -172,71 +219,24 @@ impl Catalog {
     }
 }
 
-// The service validates the one file before it opens an account or starts listening.
-// Other consumers only load it if they actually use the RLV2 rules.
-fn parsed() -> RuleResult<&'static Catalog> {
-    static RULES: OnceLock<RuleResult<Catalog>> = OnceLock::new();
-    RULES
-        .get_or_init(|| {
-            let bytes = dtnext_data::resources::rlv2_catalog_bytes()
-                .map_err(|e| RuleError::internal(format!("{e:#}")))?;
-            Catalog::parse(&bytes)
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+static CATALOG: dtnext_rules_core::RuleCatalog<Catalog> = dtnext_rules_core::RuleCatalog::new("data/rlv2.json");
+
+pub fn install(bytes: Vec<u8>) -> RuleResult<&'static Catalog> {
+    CATALOG.install(bytes, Catalog::parse)
 }
 
-pub fn load() -> RuleResult<&'static Catalog> {
-    let catalog = parsed()?;
-    for key in [
-        "rogue_6.map",
-        "columnMaps",
-        "rogue_3.investigationMap",
-        "rogue_6.surprise",
-        "localDifficultyRunes",
-        "rogue_2.localDifficultyCursePool",
-        "rogue_6.localDifficultyWeatherByPhase",
-        "rogue_4.localDifficultyEra",
-        "openingSupport",
-        "rogue_4.observedPools",
-        "merchantShelf",
-        "rogue_6.hiring",
-        "bankTerms",
-        "rogue_5.shopRefresh",
-        "rogue_5.localDifficultyCopper",
-        "rogue_1.opening",
-        "themeMenus",
-        "sceneSelection",
-        "battleChests",
-        "rogue_5.agentMenus",
-    ] {
-        if !catalog.tables.contains_key(key) {
-            return Err(RuleError::internal(format!("data/rlv2.json 缺少 {key}")));
-        }
-    }
-    catalog.validate_misc()?;
-    super::map::validate_catalog()?;
-    super::battle::validate_catalog()?;
-    super::difficulty_effects::validate_catalog()?;
-    super::rogue_5_copper::agent::validate_catalog()?;
-    super::shop::validate_catalog()?;
-    catalog.custom_inputs()?;
-    Ok(catalog)
+pub(super) fn loaded() -> RuleResult<&'static Catalog> {
+    CATALOG.get()
 }
 
 pub(super) fn active() -> &'static Catalog {
-    parsed().expect("必须先校验同一份 data/rlv2.json，再进入集成战略规则")
+    loaded().expect("服务启动时必须装配 RLV2 目录")
 }
 
 /// Explicit local menu membership only. Ownership, cost and conditional
 /// actions continue to be evaluated by the current package and run.
 pub(super) fn menu(scene:&str)->Option<Vec<String>> {
     table("themeMenus").get(scene)?.as_array()?.iter().map(|v|v.as_str().map(str::to_owned)).collect()
-}
-
-pub(super) fn try_table(key: &str) -> RuleResult<&'static Value> {
-    parsed()?.tables.get(key)
-        .ok_or_else(|| RuleError::internal(format!("data/rlv2.json 缺少集成战略数据 {key}")))
 }
 
 pub(super) fn table(key: &str) -> &'static Value {

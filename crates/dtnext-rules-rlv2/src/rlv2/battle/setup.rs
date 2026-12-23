@@ -144,7 +144,6 @@ impl VictoryRule {
 pub(in crate::rlv2) mod chests {
     use crate::rlv2::*;
     use dtnext_rules_core::prelude::*;
-    use std::sync::OnceLock;
 
     const TYPE_FIELDS: [&str; 3] = ["NormBoxTrapId", "RareBoxTrapId", "BadBoxTrapId"];
 
@@ -155,33 +154,27 @@ pub(in crate::rlv2) mod chests {
 
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct ChestRules {
+    pub(in crate::rlv2) struct ChestRules {
         type_weights: [usize; 3],
         guaranteed_count: usize,
     }
 
-    fn rules() -> RuleResult<&'static ChestRules> {
-        static RULES: OnceLock<RuleResult<ChestRules>> = OnceLock::new();
-        RULES
-            .get_or_init(|| {
-                let rules: ChestRules = serde_json::from_value(catalog::table("battleChests").clone())
-                    .map_err(|e| RuleError::internal(format!("集成战略本地宝箱配置无效：{e}")))?;
-                let total = rules
-                    .type_weights
-                    .into_iter()
-                    .try_fold(0usize, usize::checked_add);
-                RuleError::internal_if(
-                    total.is_none_or(|sum| sum == 0) || !(1..=32).contains(&rules.guaranteed_count),
-                    "集成战略本地宝箱数量或权重无效",
-                )?;
-                Ok(rules)
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+    pub(in crate::rlv2) fn decode_chests(row: &serde_json::Value) -> RuleResult<ChestRules> {
+        let rules: ChestRules = serde_json::from_value(row.clone())
+            .map_err(|e| RuleError::internal(format!("集成战略本地宝箱配置无效：{e}")))?;
+        let total = rules
+            .type_weights
+            .into_iter()
+            .try_fold(0usize, usize::checked_add);
+        RuleError::internal_if(
+            total.is_none_or(|sum| sum == 0) || !(1..=32).contains(&rules.guaranteed_count),
+            "集成战略本地宝箱数量或权重无效",
+        )?;
+        Ok(rules)
     }
 
-    pub(in crate::rlv2) fn validate_catalog() -> RuleResult {
-        rules().map(|_| ())
+    fn rules() -> RuleResult<&'static ChestRules> {
+        Ok(&crate::rlv2::catalog::loaded()?.chests)
     }
 
     pub(in crate::rlv2) fn roll_chests(

@@ -340,7 +340,7 @@ fn split_dorm_buffs(
 
 /// 同组取最高后求和（官方「同种效果取最高」；分组基线为该组首个值，保留负值语义）。
 pub fn sum_by_group_max(entries: &[DormBuffEntry]) -> f64 {
-    let mut best: HashMap<&str, f64> = HashMap::new();
+    let mut best: BTreeMap<&str, f64> = BTreeMap::new();
     for entry in entries {
         let prev = best.get(entry.group.as_str()).copied();
         let value = match prev {
@@ -672,7 +672,7 @@ pub(super) fn dorm_bonuses(
     census: DormCensus<'_>,
     resource_pool: &HashMap<String, i64>,
     extra_recruit_slots: i64,
-) -> RuleResult<HashMap<String, DormInfo>> {
+) -> RuleResult<BTreeMap<String, DormInfo>> {
     let DormCensus {
         slots, char_ids, active, highest_per_slot,
         stationed, room_counts, mut entity_counts, mut meta_cache,
@@ -682,7 +682,7 @@ pub(super) fn dorm_bonuses(
     let dorm_measure_scope = DORM_MEASURE_SCOPE.enabled_at(state).is_some_and(|at| now >= at);
     let dorm_self_count_fix = DORM_SELF_COUNT_FIX.enabled_at(state).is_some_and(|at| now >= at);
 
-    let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
+    let mut dorm_info: BTreeMap<String, DormInfo> = BTreeMap::new();
     for (slot_id, info) in slots.iter() {
         if info.room_type != "DORMITORY" {
             continue;
@@ -753,7 +753,7 @@ pub(super) fn dorm_bonuses(
             }
         }
         // 同种效果取最高：固定式技能与条件式技能同组时按折算后的总值比较，不叠加。
-        let mut best_by_group: HashMap<String, f64> = HashMap::new();
+        let mut best_by_group: BTreeMap<String, f64> = BTreeMap::new();
         for entry in all_entries.iter() {
             let slot = best_by_group.entry(entry.group.clone()).or_insert(f64::MIN);
             if entry.value > *slot {
