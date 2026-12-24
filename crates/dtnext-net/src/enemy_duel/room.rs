@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+pub(super) use dtnext_config::clock::wall_seconds as wire_now;
 use dtnext_match::random_token;
 use dtnext_rules::enemy_duel::live::{Standing, Wager};
 use dtnext_rules::enemy_duel::{Mode, ModeKind};
@@ -1237,13 +1238,6 @@ fn str_field(value: &Value, key: &str) -> String {
 
 fn seconds(value: i64) -> Duration {
     Duration::from_secs(value.clamp(1, 3600) as u64)
-}
-
-pub(super) fn wire_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 fn wire_deadline(deadline: Instant) -> u64 {

@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -132,10 +132,7 @@ fn save_log(root: &Path, uid: &str, activity: &str, scene: &str, data: &str) -> 
             .write(true)
             .create_new(true)
             .open(&pending)?;
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let seconds = dtnext_config::clock::wall_seconds();
         serde_json::to_writer(
             &mut file,
             &json!({

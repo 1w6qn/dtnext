@@ -1555,13 +1555,6 @@ fn clear_cookie_header() -> HeaderValue {
     .expect("valid clear cookie")
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn player_limit(query: &str) -> Result<usize, ApiError> {
     let Some(raw) = query_param(query, "limit") else {
         return Ok(DEFAULT_PLAYER_LIMIT);

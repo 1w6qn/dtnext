@@ -1,4 +1,4 @@
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Clock {
@@ -42,9 +42,19 @@ impl Clock {
     }
 }
 
+// 账号、支付和诊断时间戳使用真实时间，不受业务时钟冻结影响。
+fn wall_time() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+pub fn wall_seconds() -> u64 {
+    wall_time().as_secs()
+}
+
+pub fn wall_millis() -> u64 {
+    wall_time().as_millis() as u64
+}
+
 fn unix_seconds() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0)
+    wall_seconds() as i64
 }

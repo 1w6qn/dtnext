@@ -23,7 +23,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use subtle::ConstantTimeEq;
 use url::Url;
@@ -103,9 +103,7 @@ fn load_keys(private_path: &str, public_path: &str) -> Result<Keys, PayError> {
 }
 
 fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    dtnext_config::clock::wall_seconds() as i64
 }
 
 fn random_hex<const N: usize>() -> String {

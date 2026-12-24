@@ -4,7 +4,7 @@ use hyper::{header::HeaderMap, Method, Response};
 use serde_json::json;
 
 use super::{
-    json_ok, now_ms, only_get, only_post, query_param, require_read, timed, verify_csrf, ApiError,
+    json_ok, only_get, only_post, query_param, require_read, timed, verify_csrf, ApiError,
     State,
 };
 use crate::backend::{Backend, CaptureIngest};
@@ -136,7 +136,7 @@ async fn export<B: Backend>(
     require_read(state, headers)?;
     let page = timed(state.ctx.backend.capture_export()).await?;
     Ok(json_ok(rid, json!({
-        "exportedAtMs": now_ms(),
+        "exportedAtMs": dtnext_config::clock::wall_millis(),
         "stats": page.stats,
         "items": page.items,
     })))

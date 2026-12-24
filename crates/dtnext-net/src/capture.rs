@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use dtnext_config::clock::wall_millis;
 use dtnext_ops::capture::{CaptureIngest, CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
 
 /// 需要脱敏的字段名（大小写不敏感；JSON key 与 urlencoded 字段共用）。
@@ -204,7 +204,7 @@ impl Capture {
         CaptureDraft::new(
             seq,
             source,
-            now_ms(),
+            wall_millis(),
             method,
             path,
             query,
@@ -323,7 +323,7 @@ impl Capture {
                     } else {
                         item.source
                     },
-                    at_ms: item.at_ms.unwrap_or_else(now_ms),
+                    at_ms: item.at_ms.unwrap_or_else(wall_millis),
                     method: item.method,
                     path: item.path,
                     query: item.query,
@@ -567,11 +567,4 @@ fn redact_form(text: &str) -> String {
 fn is_sensitive(key: &str) -> bool {
     let lower = key.trim().to_ascii_lowercase();
     SENSITIVE_KEYS.iter().any(|k| lower == *k)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
 }

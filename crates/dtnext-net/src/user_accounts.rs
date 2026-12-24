@@ -1,8 +1,8 @@
 //! Managed local accounts. The operator's gateway sends SMS and verifies identity;
 //! it never receives passwords, session tokens or player state.
 use anyhow::{ensure, Context, Result};
+use dtnext_config::{clock::wall_seconds as now, UserAccountsConfig};
 use dtnext_contract::{handler::Sdk, request};
-use dtnext_config::UserAccountsConfig;
 use dtnext_store::AuxStore;
 use rand::{rngs::OsRng, Rng, RngCore};
 use ring::{digest, hmac, pbkdf2};
@@ -17,7 +17,7 @@ use std::{
         atomic::{AtomicI64, Ordering},
         Arc, Mutex, MutexGuard,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -70,9 +70,12 @@ impl GameSession {
         self.active_at(now())
     }
 
-    fn active_at(&self, at: u64) -> bool {
+    fn unexpired_at(&self, at: u64) -> bool {
         at.saturating_sub(self.issued) < SESSION_TTL
-            && self.game_on.load(Ordering::Acquire) <= china_day(at)
+    }
+
+    fn active_at(&self, at: u64) -> bool {
+        self.unexpired_at(at) && self.game_on.load(Ordering::Acquire) <= china_day(at)
     }
 
     fn set_game_on(&self, day: Option<i64>) {
@@ -102,12 +105,6 @@ struct Account {
 struct Verdict {
     verified: bool,
     is_minor: Option<bool>,
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 fn phone_format(s: &str) -> bool {
@@ -454,15 +451,15 @@ impl Accounts {
         let session = inner
             .sessions
             .get(key)
-            .filter(|s| at.saturating_sub(s.game.issued) < SESSION_TTL)
+            .filter(|s| s.game.unexpired_at(at))
             .ok_or_else(|| anyhow::anyhow!("invalid local session"))?;
         self.account(&session.uid)?.context("local account missing")
     }
 
-    fn fields(&self, account: &Account) -> Value {
+    fn fields(&self, account: &Account, at: u64) -> Value {
         json!({
             "uid": account.uid, "isAuthenticate": account.adult_on.is_some(),
-            "isMinor": account.adult_on.is_some_and(|day| day > china_day(now())),
+            "isMinor": account.adult_on.is_some_and(|day| day > china_day(at)),
             "needAuthenticate": self.require_identity && account.adult_on.is_none(),
             "isLatestUserAgreement": account.agreement == self.agreement,
             "localOnly": true
@@ -470,9 +467,7 @@ impl Accounts {
     }
 
     fn session_available(inner: &mut Inner, at: u64) -> Result<()> {
-        inner
-            .sessions
-            .retain(|_, s| at.saturating_sub(s.game.issued) < SESSION_TTL);
+        inner.sessions.retain(|_, s| s.game.unexpired_at(at));
         ensure!(
             inner.sessions.len() < MAX_TRANSIENT,
             "too many active sessions"
@@ -492,7 +487,7 @@ impl Accounts {
                 }),
             },
         );
-        let mut fields = self.fields(account);
+        let mut fields = self.fields(account, at);
         fields["result"] = 0.into();
         fields["role"] = 1.into();
         fields["token"] = token.into();
@@ -646,12 +641,13 @@ impl Accounts {
     }
 
     fn commit_identity(&self, key: Key, identity: String, adult_on: i64) -> Result<Value> {
-        let minor = adult_on > china_day(now());
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-        let mut account = self.session_account(&inner, &key, now())?;
+        let at = now();
+        let mut account = self.session_account(&inner, &key, at)?;
+        let minor = adult_on > china_day(at);
         ensure!(
             account.adult_on.is_none() && self.db.aux_get(&identity)?.is_none(),
             "identity has already been bound"
@@ -827,8 +823,9 @@ impl Accounts {
     }
 
     pub(crate) fn auth(&self, req: request::UserAuthRequest) -> Result<Value> {
-        let (_inner, account, _) = self.authenticated_account(req.token, now())?;
-        Ok(self.fields(&account))
+        let at = now();
+        let (_inner, account, _) = self.authenticated_account(req.token, at)?;
+        Ok(self.fields(&account, at))
     }
 
     pub(crate) fn check_id_card(&self, req: request::UserCheckIdCardRequest) -> Result<Value> {
