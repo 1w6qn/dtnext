@@ -215,7 +215,7 @@ mod resources {
             .context("资源不在本地库中")?;
         ensure!(
             release.superseded_by.is_none(),
-            "该发布已有经过原生类型重建的同源修正版，请选择修正版"
+            "此资源已有修复版，请选择修复版资源"
         );
         REGISTRY.update(repo, |registry: &mut Registry| {
             let root = registry.root(repo)?;

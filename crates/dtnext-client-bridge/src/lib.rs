@@ -66,12 +66,24 @@ fn hex64(value: &str) -> Option<String> {
         .then(|| value.to_ascii_lowercase())
 }
 
+#[cfg(windows)]
+fn local_disk_path(path: &Path) -> bool {
+    use std::path::Prefix;
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)
+                if matches!(drive, b'D'..=b'Z' | b'd'..=b'z')))
+}
+#[cfg(not(windows))]
+fn local_disk_path(path: &Path) -> bool {
+    matches!(
+        path.as_os_str().as_encoded_bytes(),
+        [b'D'..=b'Z' | b'd'..=b'z', b':', b'\\' | b'/', ..]
+    )
+}
 fn plain_metadata(path: &Path, directory: bool) -> Result<Metadata> {
     ensure!(
-        matches!(
-            path.as_os_str().as_encoded_bytes(),
-            [b'D'..=b'Z' | b'd'..=b'z', b':', b'\\' | b'/', ..]
-        ) && !path.components().any(|c| c == Component::ParentDir),
+        local_disk_path(path) && !path.components().any(|c| c == Component::ParentDir),
         "只接受非 C 盘的本机绝对路径，且不能包含上级目录"
     );
     for part in path.ancestors().skip(1) {
@@ -681,8 +693,10 @@ pub fn update(game_dir: &Path, bridge_dll: &Path, state_path: &Path) -> Result<O
         let game = game_dir;
         plain_metadata(game, true)?;
         let state_path = std::path::absolute(state_path)?;
-        plain_metadata(&state_path, false).context("安装记录不可用")?;
-        let existing = read_state(&state_path)?.context("安装记录不可用")?;
+        plain_metadata(&state_path, false)
+            .context("无法读取已有客户端桥登记，请检查本地文件权限和安装目录")?;
+        let existing =
+            read_state(&state_path)?.context("未找到已有客户端桥登记，请在客户端页核对安装状态")?;
         let record = record_values(&existing)?;
         ensure!(
             same_path(&record.game_dir, game),

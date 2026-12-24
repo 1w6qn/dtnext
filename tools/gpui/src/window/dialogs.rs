@@ -368,10 +368,7 @@ impl Desktop {
                             let effective = lib
                                 .effective_release(target)
                                 .context("确认的资源已经不可用，请刷新")?;
-                            ensure!(
-                                target == effective.id,
-                                "这份发布已有同源修正版，请刷新后确认应用"
-                            );
+                            ensure!(target == effective.id, "此资源已有修复版，请刷新后选择");
                             let restarted = s.restart(repo, &lib, target)?;
                             Ok((Some(restarted), Some(lib)))
                         } else {
@@ -635,7 +632,7 @@ impl Desktop {
             Dialog::Release(r) => {
                 let dir = self.library.root.join("releases").join(&r.id);
                 body = body
-                    .child(format!("资源版本    {}", r.version))
+                    .child(format!("资源日期    {}", resource_date(&r.version)))
                     .child(format!("客户端    {}", r.client))
                     .child(click(
                         "release-path",
@@ -749,11 +746,8 @@ impl Desktop {
                 "插件管理"
             }
             Dialog::Bridge(update) => {
-                if *update {
-                    body = body.child("本地 DLL 与已安装文件不同，无法仅凭文件差异判断版本新旧。");
-                }
                 body = body
-                    .child("请先退出游戏。确认后将使用本地组件修改以下游戏目录。")
+                    .child("请先退出游戏。确认后将更改以下游戏目录的客户端桥。")
                     .child(self.game_path().to_owned());
                 submit = Some(if *update { "更新" } else { "安装" });
                 "客户端桥"
@@ -766,17 +760,22 @@ impl Desktop {
                 if *restart {
                     let target = target.as_deref().unwrap_or(&s.release);
                     if target != s.release {
-                        body = body.child(format!(
-                            "资源发布 {} → {}；同一存档重启。",
-                            &s.release[..s.release.len().min(8)],
-                            &target[..target.len().min(8)]
-                        ));
+                        let date = |id: &str| {
+                            self.library
+                                .releases
+                                .iter()
+                                .find(|r| r.id == id)
+                                .map(|r| resource_date(&r.version))
+                        };
+                        body = body.child(match (date(&s.release), date(target)) {
+                            (Some(old), Some(new)) if old != new => {
+                                format!("资源 {} → {}；同一存档重启。", old, new)
+                            }
+                            _ => "应用所选资源；同一存档重启。".into(),
+                        });
                         submit = Some("应用资源并重启");
                     } else {
-                        body = body.child(format!(
-                            "保持运行版本 {}，不会自动切换其他已选资源。",
-                            &s.release[..s.release.len().min(8)]
-                        ));
+                        body = body.child("保持当前资源，不切换其他版本。");
                         submit = Some("重启服务");
                     }
                 } else {

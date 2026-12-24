@@ -32,6 +32,31 @@ use crate::{
 use controls::*;
 use dialogs::Dialog;
 
+fn resource_date(version: &str) -> String {
+    let parts: Vec<_> = version.split('-').collect();
+    if parts.len() == 7
+        && parts[..6]
+            .iter()
+            .all(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()))
+        && parts[6].bytes().all(|b| b.is_ascii_digit())
+    {
+        let parsed = || -> Option<chrono::NaiveDateTime> {
+            let y = 2000 + parts[0].parse::<i32>().ok()?;
+            let date =
+                chrono::NaiveDate::from_ymd_opt(y, parts[1].parse().ok()?, parts[2].parse().ok()?)?;
+            date.and_hms_opt(
+                parts[3].parse().ok()?,
+                parts[4].parse().ok()?,
+                parts[5].parse().ok()?,
+            )
+        };
+        if let Some(date) = parsed() {
+            return date.format("%Y-%m-%d %H:%M:%S").to_string();
+        }
+    }
+    "资源时间未知".to_owned()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Page {
@@ -128,6 +153,9 @@ impl Desktop {
         };
         desktop.record("启动器", "启动器已就绪".into(), false);
         desktop.refresh(window, cx);
+        if desktop.page == Page::OfficialObservation {
+            desktop.observation_check(cx);
+        }
         cx.spawn_in(window, async move |this, cx| {
             let mut ticks = 0;
             loop {
@@ -163,6 +191,9 @@ impl Desktop {
         self.page = page;
         if page == Page::Logs {
             self.refresh_logs(cx);
+        }
+        if page == Page::OfficialObservation {
+            self.observation_check(cx);
         }
         cx.notify();
     }

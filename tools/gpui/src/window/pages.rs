@@ -133,9 +133,12 @@ impl Desktop {
         let version = if self.official {
             self.client["resourceVersion"]
                 .as_str()
-                .unwrap_or("未检测到")
+                .map(resource_date)
+                .unwrap_or_else(|| "未检测到".into())
         } else {
-            self.release().map_or("获取资源包", |r| &r.version)
+            self.release()
+                .map(|r| resource_date(&r.version))
+                .unwrap_or_else(|| "获取资源包".into())
         };
         let addr = if self.official {
             "官方服务器".to_owned()
@@ -306,8 +309,8 @@ impl Desktop {
                 .child(summary(
                     "当前资源",
                     rgb(0x87f1c4).into(),
-                    r.version.clone(),
-                    format!("适用客户端    {}", r.client),
+                    resource_date(&r.version),
+                    format!("客户端 {}", r.client),
                     compact,
                 ))
                 .child(click(
@@ -331,6 +334,11 @@ impl Desktop {
         let mut list = panel(p);
         let mut count = 0;
         for (i, r) in self.library.releases.iter().enumerate() {
+            // Only releases with a unique, proven original-equivalent repair are hidden.
+            // Keep their files and identities for existing running instances.
+            if r.superseded_by.is_some() {
+                continue;
+            }
             let selected = Some(&r.id) == self.library.selected_release.as_ref();
             if self.history && selected {
                 continue;
@@ -352,32 +360,14 @@ impl Desktop {
                         .min_w_0()
                         .flex_1()
                         .gap(px(5.))
-                        .child(bold(r.version.clone(), 21., p.text).truncate())
-                        .child(label(
-                            format!("客户端 {} · 发布 {}", r.client, &r.id[..r.id.len().min(8)]),
-                            16.,
-                            p.muted,
-                        )),
+                        .child(bold(resource_date(&r.version), 21., p.text).truncate())
+                        .child(label(format!("客户端 {}", r.client), 16., p.muted)),
                 );
             let id = r.id.clone();
-            if let Some(replacement) = r.superseded_by.as_deref() {
-                item = item.child(label(
-                    format!("同源修正版 {}", &replacement[..replacement.len().min(8)]),
-                    15.,
-                    p.warning,
-                ));
-            } else if mismatch {
+            if mismatch {
                 item = item.child(label("客户端版本不符", 15., p.warning));
             } else if selected {
-                item = item.child(ghost(
-                    "check",
-                    if r.native_schema_rebuilt {
-                        "已选修正版"
-                    } else {
-                        "已选择"
-                    },
-                    p.good,
-                ));
+                item = item.child(ghost("check", "已选择", p.good));
             } else {
                 item = item.child(click(
                     ("select-version", i),
@@ -761,9 +751,9 @@ impl Desktop {
                     secondary(
                         "",
                         if install {
-                            "安装组件"
+                            "安装桥"
                         } else if update {
-                            "使用本地构建"
+                            "更新桥"
                         } else {
                             "检查更新"
                         },
@@ -1004,7 +994,9 @@ impl Desktop {
                     .child(click(
                         "server-res",
                         line("layers", "资源版本", true, p).child(detail(
-                            release.map_or("未选择", |v| &v.version).to_owned(),
+                            release
+                                .map(|v| resource_date(&v.version))
+                                .unwrap_or_else(|| "未选择".into()),
                             "right",
                             p,
                         )),

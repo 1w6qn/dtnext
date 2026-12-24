@@ -10,6 +10,49 @@ use std::{
 const LIMIT: u64 = 8 << 20;
 const FILES: usize = 5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Block {
+    UpdateBridge,
+    LaunchOfficial,
+    VerifyClient,
+    BridgeUnavailable,
+    EnableMonitor,
+    SessionActive,
+    Unsupported,
+}
+impl Block {
+    pub(crate) const fn message(self) -> &'static str {
+        match self {
+            Self::UpdateBridge => "先退出游戏，再更新客户端桥。",
+            Self::LaunchOfficial => "请先启动官服 PC 客户端。",
+            Self::VerifyClient => "无法核对当前官服进程。",
+            Self::BridgeUnavailable => "安全观察桥未连接。",
+            Self::EnableMonitor => "请启用网络监控的安全观察模式。",
+            Self::SessionActive => "已有记录会话，请等待结束。",
+            Self::Unsupported => "当前适配器不支持实时记录。",
+        }
+    }
+    pub(crate) const fn button(self) -> Option<&'static str> {
+        match self {
+            Self::UpdateBridge => Some("更新桥"),
+            Self::LaunchOfficial => Some("启动官服"),
+            Self::VerifyClient | Self::BridgeUnavailable => Some("客户端"),
+            Self::EnableMonitor => Some("插件管理"),
+            _ => None,
+        }
+    }
+}
+impl std::fmt::Display for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+impl std::error::Error for Block {}
+/// Read-only setup check. Never calls the connected process or starts a producer.
+pub(crate) fn preflight(repo: &Path) -> Result<()> {
+    client::official_observation_target(repo).map(|_| ())
+}
+
 #[derive(Clone)]
 pub(crate) struct Live {
     pub(crate) cli: PathBuf,
@@ -26,12 +69,17 @@ impl Live {
             session: 0,
             since: 0,
         };
-        let status = this.call("status")?;
-        ensure!(
-            status.supported && status.producer_ready && !status.active,
-            "安全观察生产者未启用、版本不兼容或已有会话；请检查既有安全观察插件。"
-        );
-        let page = this.call("start")?;
+        let status = this.call("status").map_err(|_| Block::BridgeUnavailable)?;
+        if !status.supported {
+            return Err(Block::Unsupported.into());
+        }
+        if status.active {
+            return Err(Block::SessionActive.into());
+        }
+        if !status.producer_ready {
+            return Err(Block::EnableMonitor.into());
+        }
+        let page = this.call("start").map_err(|_| Block::BridgeUnavailable)?;
         ensure!(
             page.active && page.session != 0 && page.producer_ready,
             "无法建立安全观察租约"

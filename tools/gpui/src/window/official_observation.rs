@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 pub(super) struct Observation {
     live: Option<obs::Live>,
     polling: bool,
+    working: bool,
+    block: Option<obs::Block>,
     stop: bool,
     export: Option<Arc<Mutex<obs::Export>>>,
     rows: BTreeMap<u64, SafeRecord>,
@@ -25,6 +27,13 @@ pub(super) struct Observation {
     message: String,
 }
 impl Observation {
+    fn error(&mut self, error: anyhow::Error) {
+        self.block = error.downcast_ref::<obs::Block>().copied();
+        self.message = self
+            .block
+            .map(|b| b.message().to_owned())
+            .unwrap_or_else(|| error.to_string());
+    }
     fn add(&mut self, r: SafeRecord) {
         if r.source == Source::LiveOfficial {
             if let Some((_, old)) = self
@@ -105,32 +114,89 @@ impl Observation {
     }
 }
 fn msg(s: impl Into<SharedString>, p: Palette) -> Div {
-    div().text_size(px(14.)).text_color(p.text).child(s.into())
+    div().text_size(px(16.)).text_color(p.text).child(s.into())
 }
 
 impl Desktop {
-    fn observation_start(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.observation.live.is_some() || self.observation.polling {
+    pub(super) fn observation_check(&mut self, cx: &mut Context<Self>) {
+        let o = &mut self.observation;
+        if o.live.is_some() || o.working || o.polling {
             return;
         }
-        self.observation.message = "正在验证 PC 官服客户端与安全桥…".into();
-        self.run(
-            "验证安全观察",
-            obs::Live::start,
-            |app, (live, page), _, _| {
-                // Sequence numbers reset per producer session; preserve existing display as a separate history.
-                app.observation
-                    .rows
-                    .retain(|_, r| r.source != Source::LiveOfficial);
-                app.observation.live = Some(live);
-                app.observation.stop = false;
-                app.observation.page(page);
-                app.observation.message =
-                    "实时安全观察已启用；离开页面也会继续，停止按钮可终止。".into();
-            },
-            w,
-            cx,
-        )
+        o.working = true;
+        o.block = None;
+        o.message = "检查中…".into();
+        let repo = self.repo.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { obs::preflight(&repo) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                let o = &mut app.observation;
+                o.working = false;
+                match result {
+                    Ok(()) => o.message = "可以开始记录".into(),
+                    Err(err) => o.error(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn observation_start(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
+        let o = &mut self.observation;
+        if o.live.is_some() || o.working || o.polling {
+            return;
+        }
+        o.working = true;
+        o.block = None;
+        o.message = "连接中…".into();
+        let repo = self.repo.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { obs::Live::start(&repo) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                let o = &mut app.observation;
+                o.working = false;
+                match result {
+                    Ok((live, page)) => {
+                        o.rows.retain(|_, r| r.source != Source::LiveOfficial);
+                        o.live = Some(live);
+                        o.stop = false;
+                        o.page(page);
+                        o.message = "记录中".into();
+                    }
+                    Err(err) => o.error(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn observation_action(&mut self, block: obs::Block, w: &mut Window, cx: &mut Context<Self>) {
+        match block {
+            obs::Block::LaunchOfficial => {
+                self.official = true;
+                self.go(Page::Home, cx);
+            }
+            obs::Block::EnableMonitor => {
+                self.go(Page::Client, cx);
+                if self.client["bridgeStatus"] == "registered"
+                    && !self.client["pluginToolIssue"].is_string()
+                {
+                    self.plugins(None, w, cx);
+                } else {
+                    self.refresh(w, cx);
+                }
+            }
+            _ => {
+                self.go(Page::Client, cx);
+                self.refresh(w, cx);
+            }
+        }
     }
     pub(super) fn observation_tick(&mut self, cx: &mut Context<Self>) {
         let o = &mut self.observation;
@@ -219,8 +285,7 @@ impl Desktop {
                         for r in records {
                             app.observation.add(r);
                         }
-                        app.observation.message =
-                            format!("已导入 {count} 条安全记录；未知/敏感数据未显示。");
+                        app.observation.message = format!("已导入 {count} 条安全记录");
                     },
                     w,
                     cx,
@@ -245,7 +310,7 @@ impl Desktop {
             "导出安全日志",
             move |repo| obs::manual(repo, &records),
             |app, path, _, _| {
-                app.observation.message = format!("已导出当前筛选的完成记录：{}", path_text(&path));
+                app.observation.message = format!("已导出：{}", path_text(&path));
             },
             w,
             cx,
@@ -254,8 +319,7 @@ impl Desktop {
     fn observation_auto(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.observation.export.is_some() {
             self.observation.export = None;
-            self.observation.message =
-                "自动导出已暂停，可能完成一个已在途的批次，已写日志保留。".into();
+            self.observation.message = "自动导出已暂停".into();
             return;
         }
         let Some(origin) = self
@@ -264,7 +328,7 @@ impl Desktop {
             .as_ref()
             .map(|live| (live.pid, live.session))
         else {
-            self.observation.message = "请先开启实时观察；自动导出只记录启用后的完成记录。".into();
+            self.observation.message = "先开始记录".into();
             return;
         };
         self.run(
@@ -279,10 +343,7 @@ impl Desktop {
                     && app.observation.export.is_none()
                     && !app.observation.stop
                 {
-                    app.observation.message = format!(
-                        "自动导出已启用：{}。8 MiB × 5 轮转。",
-                        path_text(export.path())
-                    );
+                    app.observation.message = format!("自动导出：{}", path_text(export.path()));
                     app.observation.export = Some(Arc::new(Mutex::new(export)));
                 }
             },
@@ -295,28 +356,107 @@ impl Desktop {
         let o = &self.observation;
         let live = o.live.is_some();
         let auto = o.export.is_some();
-        let controls=panel(p).p(px(14.)).gap(px(9.))
-            .child(msg("仅限你拥有并授权的 PC 官服客户端；默认不观察、不读取官服凭据，不依赖本地服，不安装桥。Android 实时观察不可用。",p))
-            .child(row().flex_wrap().gap(px(8.))
-                .child(click("obs-start",primary("",if live{"观察中"}else{"开始实时观察"},p),cx,|a,w,c|a.observation_start(w,c)))
-                .child(click("obs-stop",secondary("","停止观察",p),cx,|a,_,_|{a.observation.stop=a.observation.live.is_some();}))
-                .child(click("obs-import",secondary("","导入选定日志",p),cx,|a,w,c|a.observation_import(w,c)))
-                .child(click("obs-export",secondary("","导出筛选结果",p),cx,|a,w,c|a.observation_manual(w,c)))
-                .child(click("obs-auto",secondary("",if auto{"暂停自动导出"}else{"启用自动导出"},p),cx,|a,w,c|a.observation_auto(w,c)))
-                .child(click("obs-clear",secondary("","清空当前显示",p),cx,|a,_,_|{a.observation.rows.clear();a.observation.selected=None;a.observation.offset=0;})))
-            .child(msg(if o.message.is_empty(){"未启用。可以先导入明确授权的安全日志。"}else{&o.message}.to_owned(),p))
-            .child(msg(format!("{} 条缓存记录 · 实时缓冲丢弃 {} · 自动导出 {}",o.rows.len(),o.dropped,if auto{"开启"}else{"关闭"}),p));
-        let controls = controls.child(msg(
-            if live {
-                format!(
-                    "已验证的可用适配器：{}；未列出的协议不可实时观察。",
-                    o.adapters.join("、")
-                )
+        let mut status_row = row().flex_wrap().gap(px(10.)).child(msg(
+            if o.message.is_empty() {
+                "未记录"
             } else {
-                "实时适配器未连接；已导入日志仍可查看及导出。".into()
-            },
+                &o.message
+            }
+            .to_owned(),
             p,
         ));
+        if let Some(block) = o.block {
+            if let Some(button) = block.button() {
+                status_row = status_row.child(click(
+                    "obs-setup",
+                    secondary("", button, p),
+                    cx,
+                    move |a, w, c| a.observation_action(block, w, c),
+                ));
+            }
+        }
+        if live {
+            status_row = status_row.child(msg(o.adapters.join(" · "), p));
+        }
+        if o.dropped > 0 {
+            status_row = status_row.child(msg(format!("缓冲丢弃 {}", o.dropped), p));
+        }
+        let controls = panel(p)
+            .p(px(12.))
+            .gap(px(8.))
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(click(
+                        "obs-start",
+                        primary(
+                            "",
+                            if o.working {
+                                "检查中"
+                            } else if live {
+                                "记录中"
+                            } else {
+                                "开始记录"
+                            },
+                            p,
+                        ),
+                        cx,
+                        |a, w, c| a.observation_start(w, c),
+                    ))
+                    .child(click(
+                        "obs-stop",
+                        secondary("", "停止记录", p),
+                        cx,
+                        |a, _, _| {
+                            if a.observation.live.is_some() {
+                                a.observation.stop = true;
+                                a.observation.message = "停止中…".into();
+                            }
+                        },
+                    ))
+                    .child(click(
+                        "obs-import",
+                        secondary("", "导入", p),
+                        cx,
+                        |a, w, c| a.observation_import(w, c),
+                    ))
+                    .child(click(
+                        "obs-export",
+                        secondary("", "导出", p),
+                        cx,
+                        |a, w, c| a.observation_manual(w, c),
+                    ))
+                    .child(click(
+                        "obs-auto",
+                        secondary(
+                            "",
+                            if auto {
+                                "自动导出 ✓"
+                            } else {
+                                "自动导出 ○"
+                            },
+                            p,
+                        ),
+                        cx,
+                        |a, w, c| a.observation_auto(w, c),
+                    ))
+                    .child(click(
+                        "obs-clear",
+                        ghost("", "清空", p.text),
+                        cx,
+                        |a, _, _| {
+                            a.observation.rows.clear();
+                            a.observation.selected = None;
+                            a.observation.offset = 0;
+                        },
+                    )),
+            )
+            .child(status_row)
+            .child(msg(
+                "仅记录已授权 PC 官服的安全字段。Android 实时不支持。",
+                p,
+            ));
         let filters = row()
             .flex_wrap()
             .gap(px(8.))
@@ -452,13 +592,13 @@ impl Desktop {
                     .child(bold("安全详情", 18., p.text))
                     .child(msg(
                         format!(
-                            "请求：{}；响应：{}。缺失或元数据限定不代表空正文。",
+                            "请求：{} · 响应：{}",
                             r.request.availability.label(),
                             r.response.availability.label()
                         ),
                         p,
                     ))
-                    .child(div().text_size(px(12.)).child(json)),
+                    .child(div().text_size(px(14.)).child(json)),
             );
         }
         body.child(list)

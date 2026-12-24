@@ -552,43 +552,51 @@ fn create_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub(super) fn official_observation_pid(repo: &Path, pid: u32) -> Result<PathBuf> {
+    use super::official_observation::Block;
     let file = repo.join("run/native-gpui/client-switch/switch.state.json");
-    ensure!(
-        os::plain(&file),
-        "未找到明确的 PC 官服启动记录；Android 不支持实时观察。"
-    );
+    if !os::plain(&file) {
+        return Err(Block::LaunchOfficial.into());
+    }
     let doc = bridge::record(&file);
-    ensure!(
-        doc["mode"] == "Official"
-            && doc["status"] == "game-started-awaiting-client-verification"
-            && doc["gamePid"].as_u64() == Some(pid as u64),
-        "当前不是经启动器明确选择的官服 PC 会话"
-    );
-    let exe = PathBuf::from(doc["gameExe"].as_str().context("缺少客户端路径")?);
-    let game = exe.parent().context("客户端路径无效")?.to_owned();
-    ensure!(
-        os::plain(&exe) && os::processes("Arknights") == vec![pid] && matches_game(pid, &game),
-        "官服客户端进程已退出、变化或不唯一"
-    );
+    if doc["mode"] != "Official"
+        || doc["status"] != "game-started-awaiting-client-verification"
+        || doc["gamePid"].as_u64() != Some(pid as u64)
+    {
+        return Err(Block::LaunchOfficial.into());
+    }
+    let exe = PathBuf::from(doc["gameExe"].as_str().ok_or(Block::VerifyClient)?);
+    let game = exe.parent().ok_or(Block::VerifyClient)?.to_owned();
+    if !os::plain(&exe) || os::processes("Arknights") != vec![pid] || !matches_game(pid, &game) {
+        return Err(Block::VerifyClient.into());
+    }
     Ok(game)
 }
+
 pub(super) fn official_observation_target(repo: &Path) -> Result<(PathBuf, u32)> {
+    use super::official_observation::Block;
+    // Static installation evidence is checked first. An old receipt cannot be
+    // mistaken for an active producer, even if a game process is running.
+    let receipt = bridge::record(&repo.join("tools/il2cpp/bridge/loader/install.state.json"));
+    if receipt["clientVersion"].as_str().is_none()
+        || receipt["safeObservationCapability"].as_u64()
+            != Some(dtnext_ops::official_observation::CAPABILITY as u64)
+    {
+        return Err(Block::UpdateBridge.into());
+    }
     let pids = os::processes("Arknights");
     let [pid] = pids.as_slice() else {
-        bail!("请先明确启动唯一的官服 PC 客户端；Android 不支持实时观察。")
+        return Err(Block::LaunchOfficial.into());
     };
     let game = official_observation_pid(repo, *pid)?;
-    let receipt = bridge::record(&repo.join("tools/il2cpp/bridge/loader/install.state.json"));
-    let version = version(&game)?;
-    ensure!(
-        receipt["clientVersion"].as_str() == Some(version.as_str())
-            && receipt["safeObservationCapability"].as_u64()
-                == Some(dtnext_ops::official_observation::CAPABILITY as u64),
-        "现有桥登记缺少当前客户端版本及安全观察能力证明；实时不可用，仍可导入日志。"
-    );
-    let (cli, _) = bridge::resolve(repo, &game, "official-observation")?;
+    let version = version(&game).map_err(|_| Block::VerifyClient)?;
+    if receipt["clientVersion"].as_str() != Some(version.as_str()) {
+        return Err(Block::UpdateBridge.into());
+    }
+    let (cli, _) =
+        bridge::resolve(repo, &game, "official-observation").map_err(|_| Block::UpdateBridge)?;
     Ok((cli, *pid))
 }
+
 pub(super) fn official_observation_output(cli: &Path, args: &[&str]) -> Result<Vec<u8>> {
     use std::{
         io::Read,
