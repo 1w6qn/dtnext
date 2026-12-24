@@ -624,24 +624,50 @@ fn check_complete_package(package: &Path) -> Result<()> {
     Ok(())
 }
 
+fn excel_inputs_match(
+    root: &Path,
+    manifest: &Manifest,
+    fingerprint: &str,
+    installed: bool,
+) -> bool {
+    if manifest.files.get("excel-input.json").map(String::as_str) == Some(fingerprint) {
+        return true;
+    }
+    // A verified reindex has the same bundle and generic inputs with one extra
+    // native schema fingerprint. It can be reused on installed-client imports.
+    if !installed || !manifest.files.contains_key("excel-input.json") {
+        return false;
+    }
+    let Ok(bytes) = fs::read(root.join("excel-input.json")) else {
+        return false;
+    };
+    let Ok(mut value) = dtnext_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let Some(obj) = value.as_object_mut() else {
+        return false;
+    };
+    obj.remove("native_rules_schema").is_some()
+        && serde_json::to_vec(&value).is_ok_and(|bytes| resources::sha256(&bytes) == fingerprint)
+}
+
 fn reuse_excel(
     previous: Option<&resources::Release>,
     stage: &Path,
     fingerprint: &str,
     manifest: &mut Manifest,
+    installed: bool,
 ) -> Result<bool> {
     let Some(previous) = previous else {
         return Ok(false);
     };
-    if previous
-        .manifest
-        .files
-        .get("excel-input.json")
-        .map(String::as_str)
-        == Some(fingerprint)
-    {
+    if excel_inputs_match(&previous.root, &previous.manifest, fingerprint, installed) {
         if let Some(package) = &previous.manifest.package {
             copy_tree(&previous.root.join(package), &stage.join(package))?;
+            fs::copy(
+                previous.root.join("excel-input.json"),
+                stage.join("excel-input.json"),
+            )?;
             let prefix = format!("{package}/");
             manifest.files.extend(
                 previous

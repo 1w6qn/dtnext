@@ -114,6 +114,10 @@ pub(crate) mod installed {
     }
 
     impl Installed {
+        pub(super) fn game_root(&self) -> &Path {
+            &self.paths.root
+        }
+
         pub(super) fn open(
             game: &Path,
             client: &str,

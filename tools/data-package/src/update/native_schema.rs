@@ -356,29 +356,96 @@ struct SchemaFile {
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
+fn package_replacements(from: &Path, game: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut desc = dtnext_data::manifest::PackageManifest::load(from)?;
+    let sf = desc.schema_file().to_owned();
+    let mut schema: SchemaFile = dtnext_json::from_slice(&std::fs::read(from.join(&sf))?)?;
+    ensure!(schema.version == 1, "unsupported schema version");
+    resolve(&mut schema.classes, &mut schema.enums, game)?;
+    schema
+        .enums
+        .retain(|name, rows| dtnext_data::enums::retain_enum(name, rows));
+    let info = desc
+        .schema
+        .as_mut()
+        .context("missing package schema metadata")?;
+    info.classes = Some(schema.classes.len());
+    info.enums = Some(schema.enums.len());
+    let mut indexed = serde_json::to_value(desc)?;
+    indexed.sort_all_objects();
+    Ok(BTreeMap::from([
+        (sf, serde_json::to_vec(&schema)?),
+        ("manifest.json".into(), serde_json::to_vec_pretty(&indexed)?),
+    ]))
+}
+
+// An installed build must not publish an edition with native Stronghold data
+// that its generated generic schema cannot decode.
+pub(super) fn ensure_installed_catalog(
+    package: &Path,
+    game: &Path,
+    client: Option<&str>,
+) -> Result<bool> {
+    {
+        let pkg = dtnext_data::Package::open_tables(package, &["activity_table"])?;
+        if dtnext_rules::autochess::AutoChessData::load(&pkg).is_some() {
+            return Ok(false);
+        }
+        let has_catalog = pkg
+            .root_record("activity_table", "clz_Torappu_ActivityTable")
+            .is_some_and(|root| {
+                root.has("AutoChessData")
+                    && root
+                        .table("Activity")
+                        .is_some_and(|activity| activity.has("DefaultAutoChessData"))
+            });
+        if !has_catalog {
+            return Ok(false);
+        }
+    }
+    verify_client(game, client)?;
+    for (file, bytes) in package_replacements(package, game)? {
+        super::write_atomic(&package.join(file), &bytes)?;
+    }
+    verify_catalog(package)?;
+    Ok(true)
+}
+
+fn verify_catalog(package: &Path) -> Result<()> {
+    let pkg = dtnext_data::Package::open_tables(package, &["activity_table"])?;
+    dtnext_rules::autochess::AutoChessData::load(&pkg)
+        .context("native Stronghold catalogue cannot be decoded with the reconstructed schema")?;
+    Ok(())
+}
+
+fn verify_client(game: &Path, expected: Option<&str>) -> Result<()> {
+    let pc =
+        super::installed::read_file(&game.join("Arknights_Data/globalgamemanagers"), 16 << 20)?;
+    let pattern = regex::bytes::Regex::new(
+        r"(?-u)\x01\x00\x01\x01\x01\x00\x00\x00([\x05-\x10])\x00\x00\x00([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5})\x00*\x01\x00\x00\x00",
+    )?;
+    let versions: std::collections::BTreeSet<_> = pattern
+        .captures_iter(&pc)
+        .filter(|c| usize::from(c[1][0]) == c[2].len())
+        .map(|c| std::str::from_utf8(&c[2]).unwrap().to_owned())
+        .collect();
+    ensure!(
+        versions.len() == 1 && versions.first().map(String::as_str) == expected,
+        "installed client version does not match content package"
+    );
+    Ok(())
+}
+
 pub(crate) fn reindex(root: &Path, id: &str, game: &Path) -> Result<()> {
     use dtnext_data::{manifest::PackageManifest, resources};
-    use std::{collections::BTreeSet, fs};
+    use std::fs;
     let game = game.canonicalize()?;
     let root = root.canonicalize()?;
     super::installed::ensure_output_outside(&game, &root)?;
     let _lock = super::lock_directory(&root, "资源库正在使用，未更改发布")?;
     let source = resources::load_release(&root, id)?;
     let mut manifest = source.manifest;
-    let pc =
-        super::installed::read_file(&game.join("Arknights_Data/globalgamemanagers"), 16 << 20)?;
-    let pattern = regex::bytes::Regex::new(
-        r"(?-u)\x01\x00\x01\x01\x01\x00\x00\x00([\x05-\x10])\x00\x00\x00([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5})\x00*\x01\x00\x00\x00",
-    )?;
-    let versions: BTreeSet<_> = pattern
-        .captures_iter(&pc)
-        .filter(|c| usize::from(c[1][0]) == c[2].len())
-        .map(|c| String::from_utf8_lossy(&c[2]).into_owned())
-        .collect();
-    ensure!(
-        versions.len() == 1 && versions.first() == manifest.client_version.as_ref(),
-        "客户端版本与源发布不匹配"
-    );
+    verify_client(&game, manifest.client_version.as_deref())?;
     // Read gameplay from this immutable release, not from the installation's active hot update.
     ensure!(
         manifest.files.contains_key("version.json"),
@@ -397,28 +464,11 @@ pub(crate) fn reindex(root: &Path, id: &str, game: &Path) -> Result<()> {
         .context("源发布没有内容包")?
         .to_owned();
     let from = source.root.join(&pkg);
-    let mut desc = PackageManifest::load(&from)?;
-    let sf = desc.schema_file().to_owned();
-    let mut schema: SchemaFile = dtnext_json::from_slice(&fs::read(from.join(&sf))?)?;
-    ensure!(schema.version == 1, "unsupported schema version");
-    resolve(&mut schema.classes, &mut schema.enums, &game)?;
-    schema
-        .enums
-        .retain(|name, rows| dtnext_data::enums::retain_enum(name, rows));
-    let info = desc
-        .schema
-        .as_mut()
-        .context("missing package schema metadata")?;
-    info.classes = Some(schema.classes.len());
-    info.enums = Some(schema.enums.len());
-    let mut replacements = BTreeMap::new();
-    replacements.insert(format!("{pkg}/{sf}"), serde_json::to_vec(&schema)?);
-    let mut indexed = serde_json::to_value(desc)?;
-    indexed.sort_all_objects();
-    replacements.insert(
-        format!("{pkg}/manifest.json"),
-        serde_json::to_vec_pretty(&indexed)?,
-    );
+    let sf = PackageManifest::load(&from)?.schema_file().to_owned();
+    let mut replacements = package_replacements(&from, &game)?
+        .into_iter()
+        .map(|(name, bytes)| (format!("{pkg}/{name}"), bytes))
+        .collect::<BTreeMap<_, _>>();
     if manifest.files.contains_key("excel-input.json") {
         let mut inputs: serde_json::Value =
             dtnext_json::from_slice(&fs::read(source.root.join("excel-input.json"))?)?;
@@ -451,11 +501,8 @@ pub(crate) fn reindex(root: &Path, id: &str, game: &Path) -> Result<()> {
         replacements.is_empty(),
         "source manifest is missing schema files"
     );
-    let pkg_check =
-        dtnext_data::Package::open_tables(staging.path().join(&pkg), &["activity_table"])?;
-    dtnext_rules::autochess::AutoChessData::load(&pkg_check)
-        .context("新 schema 不能加载为卫戍协议规则目录；保留原发布")?;
-    drop(pkg_check);
+    let package = staging.path().join(&pkg);
+    verify_catalog(&package)?;
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     let replacement = resources::sha256(&bytes);
     fs::write(staging.path().join("release.json"), bytes)?;
