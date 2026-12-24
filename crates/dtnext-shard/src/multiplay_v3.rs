@@ -15,13 +15,13 @@ impl ShardWorker {
         action: Action,
         args: &Value,
     ) -> ShardResult {
-        let durability = if action == Action::SettleLike {
-            if !self.store.as_ref().is_some_and(super::ShardStore::wal_usable) {
-                return Err(ShardError::unavailable("促融共竞点赞需要可用的玩家日志"));
-            }
-            AppendDurability::Sync
-        } else {
-            AppendDurability::Flush
+        if action == Action::SettleLike && !self.store.as_ref().is_some_and(super::ShardStore::wal_usable) {
+            return Err(ShardError::unavailable("促融共竞点赞需要可用的玩家日志"));
+        }
+        // 前台结算和后台投递共享回执，后到的一方可能只读缓存，不再追加 WAL。
+        let durability = match action {
+            Action::SettleLike | Action::BattleFinish | Action::RecordOutcome => AppendDurability::Sync,
+            _ => AppendDurability::Flush,
         };
         self.commit_staged_request(uid, |player, package| {
             let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;

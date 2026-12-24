@@ -1,4 +1,5 @@
 use dtnext_rules::multiplay_verify2::{self, Action};
+use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
 use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
@@ -29,10 +30,12 @@ impl ShardWorker {
                     ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
                 }
             };
-        if action == Action::ClaimMilestone {
-            self.commit_event_request(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply)
-        } else {
-            self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply)
+        match action {
+            Action::ClaimMilestone => self.commit_event_request(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply),
+            Action::BattleFinish | Action::RecordOutcome => self.commit_user_partitions(
+                uid, now, persist::OP_MULTIPLAY_VERIFY2, AppendDurability::Sync, apply,
+            ),
+            _ => self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply),
         }
     }
 }
