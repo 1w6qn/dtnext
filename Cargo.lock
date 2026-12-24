@@ -460,6 +460,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",
+ "dtnext-ops",
  "dtnext-rules",
  "dtnext-unityfs",
  "fs2",
@@ -476,6 +477,7 @@ dependencies = [
  "tempfile",
  "toml",
  "windows-sys 0.61.2",
+ "zeroize",
  "zip",
 ]
 

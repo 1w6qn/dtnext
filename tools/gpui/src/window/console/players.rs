@@ -294,6 +294,17 @@ impl Console {
                 )
                 .p(px(14.)),
             );
+        if self.service.managed() {
+            sidebar = sidebar.child(col().px(px(12.)).pb(px(6.)).child(command(
+                "official-account-import",
+                "upload",
+                "官服账号导入",
+                true,
+                p,
+                cx,
+                Self::open_official_import,
+            )));
+        }
         if !self.readonly() {
             sidebar = sidebar.child(col().px(px(12.)).pb(px(12.)).child(command(
                 "import",
@@ -301,7 +312,7 @@ impl Console {
                 if v.importing {
                     "取消导入"
                 } else {
-                    "导入官服存档"
+                    "从 JSON 导入存档"
                 },
                 false,
                 p,
@@ -312,21 +323,27 @@ impl Console {
         let mut main = col().gap(px(16.)).min_w_0().when(!compact, |d| d.flex_1());
         if !self.readonly() && v.importing {
             main = main.child(
-                card("导入官服存档", p).child(
-                    row()
-                        .gap(px(8.))
-                        .p(px(16.))
-                        .child(edit(&v.target))
-                        .child(command(
-                            "pick-save",
-                            "",
-                            "选取 JSON 并预览",
-                            true,
-                            p,
-                            cx,
-                            Self::pick_save,
-                        )),
-                ),
+                card("导入存档", p)
+                    .child(row().p(px(12.)).child(label(
+                        "手机号密码登录：请到启动台 → 存档管理 → 官服账号导入。",
+                        13.,
+                        p.muted,
+                    )))
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .p(px(16.))
+                            .child(edit(&v.target))
+                            .child(command(
+                                "pick-save",
+                                "",
+                                "选取 JSON 并预览",
+                                true,
+                                p,
+                                cx,
+                                Self::pick_save,
+                            )),
+                    ),
             );
         }
         if v.uid().is_empty() {

@@ -451,19 +451,28 @@ mod saves {
                                 preview["level"],
                                 path.display()
                             );
-                            Ok((exists, detail, route, uid, data))
+                            let apply_route = if exists {
+                                let guard = preview["guard"]
+                                    .as_str()
+                                    .filter(|guard| backend::hex64(guard))
+                                    .context("未提供存档预览凭据，请更新本地服务")?;
+                                format!("{route}replace&guard={guard}")
+                            } else {
+                                format!("{route}create")
+                            };
+                            Ok((exists, detail, apply_route, uid, data))
                         },
                         |a, (exists, detail, route, uid, data), _, _| {
-                            let (action, mode) = if exists {
-                                ("覆盖存档", "replace")
+                            let action = if exists {
+                                "覆盖存档"
                             } else {
-                                ("创建存档", "create")
+                                "创建存档"
                             };
                             a.confirm(format!("确认{action}"), detail, action, move |a, w, c| {
                                 a.run(
                                     "正在导入存档",
                                     move |s| {
-                                        let result = s.post(&format!("{route}{mode}"), &data)?;
+                                        let result = s.post(&route, &data)?;
                                         ensure!(
                                             result["uid"] == uid && result["applied"] == true,
                                             "未确认导入结果，请刷新核对"
@@ -540,11 +549,7 @@ mod saves {
                                 },
                                 move |a, sync, w, c| {
                                     a.player_tab(Tab::Partition("building".into()), w, c);
-                                    a.notice(
-                                        format!("基建已快进 {seconds} 秒，{sync}"),
-                                        false,
-                                        c,
-                                    );
+                                    a.notice(format!("基建已快进 {seconds} 秒，{sync}"), false, c);
                                 },
                                 w,
                                 c,

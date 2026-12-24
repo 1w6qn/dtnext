@@ -4,6 +4,7 @@ mod history;
 mod launch;
 mod manage;
 pub(crate) use manage::Session;
+pub(crate) mod official;
 pub(crate) mod os;
 mod update;
 pub(crate) mod versions;

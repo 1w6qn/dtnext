@@ -2,7 +2,9 @@ use super::*;
 use tasks::Pick;
 
 fn chapter(s: &library::Slot) -> String {
-    if let Some(id) = &s.chapter {
+    if let Some(source) = &s.official_source {
+        format!("官服导入 · UID {}（本地可游玩档）", source.uid)
+    } else if let Some(id) = &s.chapter {
         let progress = id.strip_prefix("st_").unwrap_or(id);
         let progress = progress
             .split_once('-')
@@ -599,12 +601,21 @@ impl Desktop {
         }
         col()
             .flex_shrink_0()
-            .child(heading("存档管理", p).child(click(
-                "new-slot",
-                primary("plus", "新建存档", p),
-                cx,
-                |a, w, c| a.slot_dialog(None, w, c),
-            )))
+            .child(
+                heading("存档管理", p)
+                    .child(click(
+                        "official-login-import",
+                        secondary("upload", "官服账号导入", p),
+                        cx,
+                        Self::official_import,
+                    ))
+                    .child(click(
+                        "new-slot",
+                        primary("plus", "新建存档", p),
+                        cx,
+                        |a, w, c| a.slot_dialog(None, w, c),
+                    )),
+            )
             .child(hero)
             .child(tabs(
                 ["全部存档", "备份记录"],

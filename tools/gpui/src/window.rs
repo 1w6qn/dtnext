@@ -3,6 +3,7 @@ mod console;
 mod controls;
 mod dialogs;
 mod logs;
+mod official_import;
 mod pages;
 mod tasks;
 

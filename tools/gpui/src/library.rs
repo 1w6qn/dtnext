@@ -363,6 +363,12 @@ pub(crate) struct Slot {
     pub template: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chapter: Option<String>,
+    #[serde(
+        default,
+        rename = "officialSource",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub official_source: Option<dtnext_ops::control::OfficialSource>,
 }
 
 #[derive(Clone, Debug)]
@@ -493,6 +499,12 @@ impl Saves {
                     && ids.insert(id),
                 "存档编号或模板无效"
             );
+            ensure!(
+                slot.official_source
+                    .as_ref()
+                    .is_none_or(|source| slot.template == "normal" && source.valid()),
+                "存档官服来源信息无效"
+            );
             let name = &slot.name;
             ensure!(
                 name.trim() == name
@@ -548,22 +560,105 @@ pub fn trial_package(repo: &Path, id: &str) -> Result<Option<String>> {
         .transpose()
 }
 
+fn draft_slot(repo: &Path, name: &str, maxed: bool) -> Result<Slot> {
+    let id = format!("slot-{:016x}", uuid::Uuid::new_v4().as_u128() as u64);
+    let path = repo.join("run/native-gpui/service/shared").join(&id);
+    ensure!(!path.try_exists()?, "存档目录已存在，未覆盖");
+    let name = name.trim();
+    ensure!(
+        (1..=32).contains(&name.chars().count()) && !name.chars().any(char::is_control),
+        "请输入 1–32 个字符的存档名"
+    );
+    Ok(Slot {
+        id,
+        name: name.into(),
+        template: if maxed { "maxed" } else { "normal" }.into(),
+        chapter: None,
+        official_source: None,
+    })
+}
+
 pub fn create_slot(repo: &Path, name: &str, maxed: bool) -> Result<()> {
     Saves::edit(repo, |saves| {
-        let id = format!("slot-{:016x}", uuid::Uuid::new_v4().as_u128() as u64);
-        let path = repo.join("run/native-gpui/service/shared").join(&id);
-        ensure!(!path.try_exists()?, "存档目录已存在，未覆盖");
-        saves.selected = id.clone();
+        let slot = draft_slot(repo, name, maxed)?;
+        saves.selected = slot.id.clone();
         saves.slots.push(Entry {
-            slot: Slot {
-                id,
-                name: name.trim().into(),
-                template: if maxed { "maxed" } else { "normal" }.into(),
-                chapter: None,
-            },
+            slot,
             removed: false,
             metadata: BTreeMap::new(),
         });
+        Ok(())
+    })
+}
+
+/// An imported slot is only registered after a native import receipt and graceful
+/// shutdown. It is never a template and cannot replace an existing directory.
+pub(crate) fn draft_official_slot(
+    repo: &Path,
+    name: &str,
+    source: &dtnext_ops::control::OfficialSource,
+) -> Result<Slot> {
+    ensure!(source.valid(), "官服来源无效");
+    let saves: Saves = SAVES.read(repo)?;
+    ensure!(saves.slots.len() < 128, "存档库已达到 128 个条目");
+    let mut slot = draft_slot(repo, name, false)?;
+    ensure!(
+        !saves.slots.iter().any(|entry| entry.slot.id == slot.id),
+        "存档编号已存在"
+    );
+    slot.official_source = Some(source.clone());
+    Ok(slot)
+}
+
+pub(crate) fn register_official_slot(repo: &Path, slot: Slot) -> Result<()> {
+    let dir = repo.join("run/native-gpui/service/shared").join(&slot.id);
+    let db = dir.join("state/logs/shard-0/state.redb");
+    ensure!(
+        dir.canonicalize()? == dir && db.is_file() && db.canonicalize()? == db,
+        "没有已保存的新官服导入档"
+    );
+    ensure!(
+        slot.official_source.as_ref().is_some_and(|s| s.valid()) && slot.template == "normal",
+        "官服导入槽信息无效"
+    );
+    Saves::edit(repo, |saves| {
+        ensure!(
+            !saves.slots.iter().any(|entry| entry.slot.id == slot.id),
+            "新档编号已占用"
+        );
+        if saves.selected.is_empty() {
+            saves.selected = slot.id.clone();
+        }
+        saves.slots.push(Entry {
+            slot,
+            removed: false,
+            metadata: BTreeMap::new(),
+        });
+        Ok(())
+    })
+}
+
+pub(crate) fn mark_official_slot(
+    repo: &Path,
+    id: &str,
+    source: &dtnext_ops::control::OfficialSource,
+) -> Result<()> {
+    Saves::edit(repo, |saves| {
+        let entry = saves
+            .slots
+            .iter_mut()
+            .find(|entry| !entry.removed && entry.slot.id == id)
+            .context("目标档已不在本机存档列表中")?;
+        ensure!(
+            entry.slot.template == "normal"
+                && entry
+                    .slot
+                    .official_source
+                    .as_ref()
+                    .is_none_or(|previous| previous.uid == source.uid),
+            "目标档不是可更新的同账号普通存档"
+        );
+        entry.slot.official_source = Some(source.clone());
         Ok(())
     })
 }

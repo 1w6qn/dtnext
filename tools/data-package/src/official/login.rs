@@ -2,18 +2,21 @@
 //! 随后读取一次 `/account/syncData`，写出会话与账号数据并打印只读摘要。
 
 use std::fs;
+use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use dtnext_data::Package;
+use dtnext_ops::control::OfficialSource;
 use md5::{Digest as _, Md5};
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use sha1::Sha1;
+use zeroize::Zeroizing;
 
 use super::{
-    APP_CODE, AUTH_API, CHANNEL_ID, GAME_API, NETWORK_VERSION, PLATFORM, SUB_CHANNEL, Session,
-    U8_SIGN_KEY, VERSION_URL, WORLD_ID, client, read_json, request,
+    client, read_json, request, Session, APP_CODE, AUTH_API, CHANNEL_ID, GAME_API, NETWORK_VERSION,
+    PLATFORM, SUB_CHANNEL, U8_SIGN_KEY, VERSION_URL, WORLD_ID,
 };
 
 pub(crate) struct Login {
@@ -26,44 +29,13 @@ pub(crate) struct Login {
 /// 登录并抓取一次账号数据；返回给界面展示的摘要。
 pub(crate) fn run(login: &Login) -> Result<Value> {
     let phone = login.phone.trim();
-    if phone.len() < 6 || phone.len() > 20 || !phone.bytes().all(|b| b.is_ascii_digit()) {
-        bail!("手机号须为 6–20 位数字");
-    }
-    if login.password.is_empty() || login.password.len() > 128 {
-        bail!("密码不能为空且不超过 128 个字符");
-    }
+    validate_credentials(phone, &login.password)?;
     fs::create_dir_all(&login.directory).context("创建官服账号目录失败")?;
     let package = open_package(login.package.as_deref())?;
     let client = client(Duration::from_secs(30))?;
 
-    eprintln!("DTNEXT-PHASE 正在读取官服版本…");
-    let version = fetch_version(&client)?;
-
-    eprintln!("DTNEXT-PHASE 正在用手机号密码换取账号 token…");
-    let account_token = account_token(&client, phone, &login.password)?;
-
-    eprintln!("DTNEXT-PHASE 正在授权游戏登录…");
-    let code = oauth_code(&client, &account_token)?;
-    let devices = device_ids(phone);
-    let (uid, token) = game_token(&client, &code, &devices)?;
-
-    eprintln!("DTNEXT-PHASE 正在登录游戏服…");
-    let (secret, seqnum) = account_login(&client, &uid, &token, &version, &devices)?;
-
-    let logged_in_at = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
+    let (document, _) = authenticate(&client, &OFFICIAL, phone, &login.password)?;
     let session_path = login.directory.join("session.json");
-    let document = json!({
-        "uid": uid,
-        "secret": secret,
-        "seqnum": seqnum,
-        "base_url": GAME_API,
-        "res_version": version.res_version,
-        "client_version": version.client_version,
-        "device_id": devices.0,
-        "device_id2": devices.1,
-        "device_id3": devices.2,
-        "logged_in_at": logged_in_at,
-    });
     let mut session = Session::new_login(&session_path, document)?;
     let path = login.directory.join("syncData.json");
     let (user, summary) = fetch_account(
@@ -76,6 +48,202 @@ pub(crate) fn run(login: &Login) -> Result<Value> {
     )?;
     super::storage::publish_account(&path, &user, &mut session)?;
     Ok(summary)
+}
+
+struct Endpoints<'a> {
+    auth: &'a str,
+    game: &'a str,
+    android_version: &'a str,
+    windows_version: &'a str,
+}
+
+const OFFICIAL: Endpoints<'static> = Endpoints {
+    auth: AUTH_API,
+    game: GAME_API,
+    android_version: VERSION_URL,
+    windows_version: "https://ak-conf.hypergryph.com/config/prod/official/Windows/version",
+};
+
+fn now() -> Result<i64> {
+    Ok(i64::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+    )?)
+}
+
+fn validate_credentials(phone: &str, password: &str) -> Result<()> {
+    anyhow::ensure!(
+        (6..=20).contains(&phone.len()) && phone.bytes().all(|b| b.is_ascii_digit()),
+        "手机号须为 6–20 位数字"
+    );
+    anyhow::ensure!(
+        !password.is_empty() && password.len() <= 128,
+        "密码不能为空且不超过 128 字节"
+    );
+    Ok(())
+}
+
+fn authenticate(
+    client: &reqwest::blocking::Client,
+    endpoints: &Endpoints<'_>,
+    phone: &str,
+    password: &str,
+) -> Result<(Value, [Zeroizing<String>; 3])> {
+    eprintln!("DTNEXT-PHASE 正在读取官服版本…");
+    let version = fetch_version(client, endpoints.android_version)?;
+    eprintln!("DTNEXT-PHASE 正在用手机号密码换取账号 token…");
+    let account_token = Zeroizing::new(account_token(client, endpoints.auth, phone, password)?);
+    eprintln!("DTNEXT-PHASE 正在授权游戏登录…");
+    let code = Zeroizing::new(oauth_code(client, endpoints.auth, &account_token)?);
+    let devices = device_ids(phone);
+    let (uid, token) = game_token(client, endpoints.auth, &code, &devices)?;
+    let token = Zeroizing::new(token);
+    eprintln!("DTNEXT-PHASE 正在登录游戏服…");
+    let (secret, seqnum) = account_login(client, endpoints.game, &uid, &token, &version, &devices)?;
+    let document = json!({
+        "uid": uid,
+        "secret": secret,
+        "seqnum": seqnum,
+        "base_url": endpoints.game,
+        "res_version": version.res_version,
+        "client_version": version.client_version,
+        "device_id": devices.0,
+        "device_id2": devices.1,
+        "device_id3": devices.2,
+        "logged_in_at": now()?,
+    });
+    Ok((document, [account_token, code, token]))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SnapshotInput {
+    phone: String,
+    password: String,
+    client_version: String,
+    res_version: String,
+}
+
+impl Drop for SnapshotInput {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.phone.zeroize();
+        self.password.zeroize();
+    }
+}
+
+fn snapshot_error(code: &str) -> Value {
+    json!({"ok":false,"code":code})
+}
+
+/// The UI never sends credentials in command-line arguments or environment variables.
+/// There is deliberately no output directory and no persistent reusable session.
+pub(crate) fn snapshot_stdio() -> Result<()> {
+    anyhow::ensure!(
+        !std::io::stdin().is_terminal() && !std::io::stdout().is_terminal(),
+        "一次性官服读取必须使用本机启动器的匿名管道"
+    );
+    let mut bytes = Zeroizing::new(Vec::new());
+    let input = std::io::stdin()
+        .lock()
+        .take(4097)
+        .read_to_end(&mut bytes)
+        .ok()
+        .filter(|&count| count <= 4096)
+        .and_then(|_| serde_json::from_slice::<SnapshotInput>(&bytes).ok());
+    drop(bytes);
+    // No server response text, password or token is ever an error message here.
+    let output = if let Some(input) = input {
+        let client = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .no_proxy()
+            .https_only(true)
+            .timeout(Duration::from_secs(30))
+            .user_agent(super::USER_AGENT)
+            .build();
+        match client {
+            Ok(client) => snapshot(&client, &OFFICIAL, &input, true),
+            Err(_) => snapshot_error("connection"),
+        }
+    } else {
+        snapshot_error("input")
+    };
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, &output).context("无法写入一次性读取管道")?;
+    out.write_all(b"\n")?;
+    Ok(())
+}
+
+fn snapshot(
+    client: &reqwest::blocking::Client,
+    endpoints: &Endpoints<'_>,
+    input: &SnapshotInput,
+    production: bool,
+) -> Value {
+    let phone = input.phone.trim();
+    if validate_credentials(phone, &input.password).is_err() {
+        return snapshot_error("input");
+    }
+    // Windows and Android versions are different contracts. Authenticate using the
+    // proven Android protocol, while comparing the import target with Windows.
+    let Ok(windows) = fetch_version(client, endpoints.windows_version) else {
+        return snapshot_error("version");
+    };
+    if windows.client_version != input.client_version || windows.res_version != input.res_version {
+        return json!({"ok":false,"code":"version-mismatch",
+            "clientVersion":windows.client_version,"resVersion":windows.res_version});
+    }
+    let Ok((document, temporary_tokens)) = authenticate(client, endpoints, phone, &input.password)
+    else {
+        return snapshot_error("authentication");
+    };
+    let uid = super::summary::id_text(&document, "uid");
+    let Ok(mut session) = Session::transient(document) else {
+        return snapshot_error("authentication");
+    };
+    if production && session.require_official_identity(&uid).is_err() {
+        return snapshot_error("authentication");
+    }
+    let Ok(user) = fetch_user(client, &mut session) else {
+        return snapshot_error("sync");
+    };
+    let origin = OfficialSource {
+        uid,
+        captured_at: now().unwrap_or_default(),
+        client_version: windows.client_version,
+        res_version: windows.res_version,
+    };
+    if !origin.valid() {
+        return snapshot_error("sync");
+    }
+    // The game payload should never contain the authentication material. Do not
+    // publish a malformed/echoed response to the local import path.
+    let contains = |needle: &str| {
+        fn matches(value: &Value, needle: &str) -> bool {
+            match value {
+                Value::String(text) => text.contains(needle),
+                Value::Array(items) => items.iter().any(|item| matches(item, needle)),
+                Value::Object(fields) => fields
+                    .iter()
+                    .any(|(key, item)| key.contains(needle) || matches(item, needle)),
+                _ => false,
+            }
+        }
+        !needle.is_empty() && matches(&user, needle)
+    };
+    if contains(phone)
+        || contains(&input.password)
+        || temporary_tokens.iter().any(|token| contains(token))
+        || session.document()["secret"].as_str().is_some_and(contains)
+    {
+        return snapshot_error("sync");
+    }
+    let data = json!({"ok":true,"officialSnapshot":origin,"user":user});
+    if serde_json::to_vec(&data).is_ok_and(|bytes| bytes.len() <= 8 * 1024 * 1024) {
+        data
+    } else {
+        snapshot_error("size")
+    }
 }
 
 /// 用已有会话重新读取账号数据，不需要密码。
@@ -120,18 +288,8 @@ fn fetch_account(
     package: Option<&Package>,
     kind: &str,
 ) -> Result<(Value, Value)> {
-    eprintln!("DTNEXT-PHASE 正在读取官服账号数据…");
-    let sync = session.post(client, "/account/syncData", json!({ "platform": PLATFORM }))?;
-    let user = sync
-        .get("user")
-        .filter(|user| user.is_object())
-        .cloned()
-        .context("官服没有返回账号数据")?;
+    let user = fetch_user(client, session)?;
     let meta = session.document();
-    let uid = super::summary::id_text(meta, "uid");
-    if uid.is_empty() || super::summary::id_text(&user["status"], "uid") != uid {
-        bail!("官服存档 UID 与会话不一致，未更新本机存档");
-    }
     let mut summary = super::summary::summarize(&user, package);
     summary["kind"] = json!(kind);
     summary["loggedInAt"] = json!(meta["logged_in_at"].as_i64().unwrap_or(0));
@@ -142,14 +300,35 @@ fn fetch_account(
     Ok((user, summary))
 }
 
+fn fetch_user(client: &reqwest::blocking::Client, session: &mut Session) -> Result<Value> {
+    eprintln!("DTNEXT-PHASE 正在读取官服账号数据…");
+    let sync = session.post(client, "/account/syncData", json!({ "platform": PLATFORM }))?;
+    if sync
+        .get("result")
+        .is_some_and(|result| super::nonnegative_integer(result) != Some(0))
+    {
+        bail!("官服账号读取未成功");
+    }
+    let user = sync
+        .get("user")
+        .filter(|user| user.is_object())
+        .cloned()
+        .context("官服没有返回账号数据")?;
+    let uid = super::summary::id_text(session.document(), "uid");
+    if uid.is_empty() || super::summary::id_text(&user["status"], "uid") != uid {
+        bail!("官服存档 UID 与会话不一致，未更新本机存档");
+    }
+    Ok(user)
+}
+
 struct Version {
     res_version: String,
     client_version: String,
 }
 
-fn fetch_version(client: &reqwest::blocking::Client) -> Result<Version> {
+fn fetch_version(client: &reqwest::blocking::Client, url: &str) -> Result<Version> {
     let response = client
-        .get(VERSION_URL)
+        .get(url)
         .header("Accept", "*/*")
         .header("X-Unity-Version", super::UNITY_VERSION)
         .send()
@@ -163,10 +342,24 @@ fn fetch_version(client: &reqwest::blocking::Client) -> Result<Version> {
             .map(str::to_owned)
             .with_context(|| format!("版本接口缺少 {name}"))
     };
-    Ok(Version {
+    let version = Version {
         res_version: field("resVersion")?,
         client_version: field("clientVersion")?,
-    })
+    };
+    anyhow::ensure!(
+        version.res_version.len() <= 80
+            && version
+                .res_version
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'-')
+            && version.client_version.len() <= 80
+            && version
+                .client_version
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'.'),
+        "官服版本号格式无效"
+    );
+    Ok(version)
 }
 
 /// 账号服务的业务错误是 HTTP 200 + `{status, msg}`；只把原因转成可读错误，不回显正文。
@@ -190,11 +383,12 @@ fn auth_payload(value: &Value, label: &str) -> Result<Value> {
 
 fn post_auth(
     client: &reqwest::blocking::Client,
+    auth_api: &str,
     path: &str,
     body: &Value,
     label: &str,
 ) -> Result<Value> {
-    let url = format!("{AUTH_API}{path}");
+    let url = format!("{auth_api}{path}");
     let response = request(client, &url)
         .body(serde_json::to_vec(body)?)
         .send()
@@ -205,11 +399,13 @@ fn post_auth(
 
 fn account_token(
     client: &reqwest::blocking::Client,
+    auth_api: &str,
     phone: &str,
     password: &str,
 ) -> Result<String> {
     let data = post_auth(
         client,
+        auth_api,
         "/user/auth/v1/token_by_phone_password",
         &json!({ "phone": phone, "password": password }),
         "手机号密码登录",
@@ -221,9 +417,10 @@ fn account_token(
         .context("手机号密码登录没有返回 token")
 }
 
-fn oauth_code(client: &reqwest::blocking::Client, token: &str) -> Result<String> {
+fn oauth_code(client: &reqwest::blocking::Client, auth_api: &str, token: &str) -> Result<String> {
     let data = post_auth(
         client,
+        auth_api,
         "/user/oauth2/v2/grant",
         &json!({ "token": token, "appCode": APP_CODE, "type": 1 }),
         "OAuth 授权",
@@ -237,6 +434,7 @@ fn oauth_code(client: &reqwest::blocking::Client, token: &str) -> Result<String>
 
 fn game_token(
     client: &reqwest::blocking::Client,
+    auth_api: &str,
     code: &str,
     devices: &(String, String, String),
 ) -> Result<(String, String)> {
@@ -273,6 +471,7 @@ fn game_token(
     body.insert("sign".to_owned(), json!(sign));
     let data = post_auth(
         client,
+        auth_api,
         "/u8/user/v1/getToken",
         &Value::Object(body),
         "换取游戏 token",
@@ -303,12 +502,13 @@ fn parse_game_token(data: &Value) -> Result<(String, String)> {
 
 fn account_login(
     client: &reqwest::blocking::Client,
+    game_api: &str,
     uid: &str,
     token: &str,
     version: &Version,
     devices: &(String, String, String),
 ) -> Result<(String, u64)> {
-    let url = format!("{GAME_API}/account/login");
+    let url = format!("{game_api}/account/login");
     let response = request(client, &url)
         // 官方客户端的 /account/login 自带 seqnum:0。
         .header("seqnum", "0")

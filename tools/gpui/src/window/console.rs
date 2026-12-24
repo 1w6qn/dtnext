@@ -39,6 +39,7 @@ struct Console {
     repo: PathBuf,
     service: Service,
     launcher: WeakEntity<Desktop>,
+    launcher_window: AnyWindowHandle,
     theme: Appearance,
     art: Arc<RenderImage>,
     token: Entity<InputState>,
@@ -57,7 +58,7 @@ struct Console {
 }
 
 impl Desktop {
-    pub(super) fn open_console(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(service) = self.service.clone() else {
             return;
         };
@@ -68,6 +69,7 @@ impl Desktop {
             return;
         }
         let launcher = cx.entity();
+        let launcher_window = window.window_handle();
         let art = match art::console(cx) {
             Ok(art) => art,
             Err(e) => return self.notice(format!("无法加载控制台插画 · {e:#}"), true, cx),
@@ -97,7 +99,9 @@ impl Desktop {
         match cx.open_window(options, move |w, cx| {
             #[cfg(windows)]
             crate::window_motion::install(w);
-            let view = cx.new(|cx| Console::new(repo, service, launcher, theme, art, w, cx));
+            let view = cx.new(|cx| {
+                Console::new(repo, service, launcher, launcher_window, theme, art, w, cx)
+            });
             cx.new(|cx| Root::new(view, w, cx))
         }) {
             Ok(handle) => {
@@ -117,6 +121,7 @@ impl Console {
         repo: PathBuf,
         service: Service,
         launcher: Entity<Desktop>,
+        launcher_window: AnyWindowHandle,
         theme: Appearance,
         art: Arc<RenderImage>,
         w: &mut Window,
@@ -134,6 +139,7 @@ impl Console {
             repo,
             service,
             launcher: launcher.downgrade(),
+            launcher_window,
             theme,
             art,
             token: Self::token_input(w, cx),
@@ -306,6 +312,29 @@ impl Console {
             return;
         };
         self.task(title, move || work(&session), done, w, cx)
+    }
+
+    fn open_official_import(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(launcher) = self.launcher.upgrade() else {
+            return self.notice("请回到本机启动台", true, cx);
+        };
+        if self
+            .launcher_window
+            .update(cx, |_, window, app| {
+                window.activate_window();
+                launcher.update(app, |desktop, ctx| {
+                    if desktop.busy.is_some() {
+                        desktop.notice("启动台正在执行其他操作，请稍后再导入", true, ctx);
+                        return;
+                    }
+                    desktop.go(Page::Saves, ctx);
+                    desktop.official_import(window, ctx);
+                });
+            })
+            .is_err()
+        {
+            self.notice("请从本机启动台的存档管理打开官服导入", true, cx);
+        }
     }
 
     fn readonly(&self) -> bool {

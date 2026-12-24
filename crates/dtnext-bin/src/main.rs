@@ -64,6 +64,9 @@ struct Args {
     /// 桌面私有命令：只读已提交分区、创建备份或写入全新测试副本。不会覆盖任何已有档。
     #[arg(long, hide = true, exclusive = true)]
     desktop_snapshot: Option<String>,
+    /// Read a fresh-slot import preview from stdin without opening any player store.
+    #[arg(long, exclusive = true)]
+    preview_player_import: Option<std::path::PathBuf>,
     /// 只读指定 redb 快照中的玩家概览；不启动服务或重放 WAL。
     #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     inspect_save_snapshot: Option<std::path::PathBuf>,
@@ -206,6 +209,9 @@ struct Args {
     /// Materialize the selected local template only if this numbered player has no saved data.
     #[arg(long, value_enum, requires = "launcher_slot")]
     launcher_template: Option<LauncherTemplate>,
+    /// A provisional desktop import host exits gracefully if its owning GUI pipe closes.
+    #[arg(long, requires = "launcher_slot", conflicts_with = "launcher_template")]
+    launcher_import_parent: bool,
     /// Explicitly claim earned Record Restoration rewards on an existing local maxed slot.
     #[arg(long, requires = "launcher_template")]
     claim_earned_record_restoration: bool,
@@ -293,6 +299,38 @@ impl From<LauncherTemplate> for dtnext_rules::SaveTemplate {
     }
 }
 
+fn preview_player_import(path: &std::path::Path) -> anyhow::Result<()> {
+    use dtnext_shard::SaveImportError;
+    use std::io::Read as _;
+    let path = path.canonicalize()?;
+    let id = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("无效的本地资源发行")?
+        .to_owned();
+    let opened = dtnext_data::resources::OpenedRelease::verify_dir(path, &id)?;
+    let package = opened.package.as_ref().context("本地发行缺少内容包")?;
+    let mut bytes = Vec::new();
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    std::io::stdin()
+        .lock()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() as u64 <= LIMIT, "存档超过 8 MiB");
+    let result =
+        dtnext_shard::preview_new_import(package, &bytes).map_err(|error| match error {
+            SaveImportError::Invalid(message) | SaveImportError::Conflict(message) => {
+                anyhow::anyhow!(message)
+            }
+            _ => anyhow::anyhow!("无法验证导入存档"),
+        })?;
+    let mut result = serde_json::to_value(result)?;
+    result["uid"] = serde_json::json!("1");
+    result["applied"] = serde_json::json!(false);
+    println!("{}", result);
+    Ok(())
+}
+
 #[tokio::main]
 async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -301,6 +339,9 @@ async fn run_server() -> anyhow::Result<()> {
         return Ok(());
     }
     if let Some(request) = args.desktop_snapshot.as_deref() { return desktop_recovery::run(request); }
+    if let Some(path) = args.preview_player_import.as_deref() {
+        return preview_player_import(path);
+    }
     let desktop_host = args.launcher_slot.as_deref().map(|slot| -> anyhow::Result<_> {
         launcher_host::Host::start(slot,
             args.config.as_deref().context("missing desktop config")?.as_ref(),
@@ -463,7 +504,7 @@ async fn run_server() -> anyhow::Result<()> {
         anyhow::ensure!(matches!(args.launcher_template, Some(LauncherTemplate::Maxed)),
             "Record Restoration catch-up requires an existing local maxed slot");
     }
-    if args.launcher_template.is_some() {
+    if args.launcher_template.is_some() || args.launcher_import_parent {
         let slot = args.launcher_slot.as_deref().context("Missing desktop slot")?;
         let work = std::env::current_dir()?.canonicalize()?;
         let listen: std::net::SocketAddr = listen.parse().context("Invalid local template listener")?;
@@ -562,8 +603,8 @@ async fn run_server() -> anyhow::Result<()> {
     };
     if let Some(package) = package.as_deref() { rule_catalogs.bind(package)?; }
     let resource_release = history_release.or_else(|| opened_release.map(|value| value.release));
-    if args.launcher_template.is_some() {
-        let release = resource_release.as_ref().context("Missing verified resource release for local template")?;
+    if args.launcher_template.is_some() || args.launcher_import_parent {
+        let release = resource_release.as_ref().context("Missing verified resource release for local template/import")?;
         let resource = release.manifest.res_version.as_deref().filter(|v| !v.is_empty())
             .context("Local template release missing res_version")?;
         anyhow::ensure!(release.manifest.package.is_some()
@@ -896,7 +937,7 @@ async fn run_server() -> anyhow::Result<()> {
             tracing::info!("confirmed desktop shutdown");
             Ok(())
         }
-        _ = launcher_input_closed(args.history_parent_stdin || args.launcher_stdin) => {
+        _ = launcher_input_closed(args.history_parent_stdin || args.launcher_stdin || args.launcher_import_parent) => {
             tracing::info!("launcher closed its input pipe");
             Ok(())
         }

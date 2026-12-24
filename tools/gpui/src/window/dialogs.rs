@@ -7,6 +7,7 @@ pub(super) enum Dialog {
     Services,
     StartPage,
     Slot(Option<String>, Entity<InputState>, bool),
+    OfficialImport(official_import::Draft),
     Colors([Entity<InputState>; 4]),
     Acquire(Option<PathBuf>),
     Release(library::Release),
@@ -510,6 +511,10 @@ impl Desktop {
                 } else {
                     "新建存档"
                 }
+            }
+            Dialog::OfficialImport(draft) => {
+                body = body.child(self.official_import_body(draft, cx));
+                "官服只读导入"
             }
             Dialog::Colors(inputs) => {
                 for (name, input) in ["背景", "面板", "文字", "强调色"].into_iter().zip(inputs)

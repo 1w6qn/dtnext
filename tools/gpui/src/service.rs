@@ -24,6 +24,7 @@ pub struct Service {
     pub log: PathBuf,
     work: Option<PathBuf>,
     portal_enabled: bool,
+    _import_parent: Option<std::sync::Arc<std::process::ChildStdin>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -92,9 +93,13 @@ pub fn discover(repo: &Path) -> Result<Vec<Service>> {
             log: PathBuf::new(),
             work: None,
             portal_enabled: false,
+            _import_parent: None,
         };
         if let Some(run) = listener.run {
             let dir = repo.join("run/native-gpui/reports").join(run);
+            if os::plain(&dir.join("provisional-import")) {
+                continue;
+            }
             let work = repo
                 .join("run/native-gpui/service/shared")
                 .join(&service.slot);
@@ -120,7 +125,7 @@ pub fn start(repo: &Path, library: &Library, game: u16, manage: u16) -> Result<S
         .selected_release
         .as_deref()
         .context("请先选择资源版本")?;
-    start_instance(repo, library, slot, release, game, manage, None)
+    start_instance(repo, library, slot, release, game, manage, None, false)
 }
 
 fn start_instance(
@@ -131,6 +136,7 @@ fn start_instance(
     game: u16,
     manage: u16,
     replace: Option<&Service>,
+    provisional_import: bool,
 ) -> Result<Service> {
     let slot = library
         .slots
@@ -142,7 +148,12 @@ fn start_instance(
         .iter()
         .find(|r| r.id == release_id)
         .context("资源版本不在当前资源库中")?;
-    if let Some(package) = crate::library::trial_package(repo, id)? {
+    if provisional_import {
+        ensure!(
+            slot.template == "normal" && id.starts_with("slot-") && replace.is_none(),
+            "官服新档只能使用独立的普通候选槽"
+        );
+    } else if let Some(package) = crate::library::trial_package(repo, id)? {
         ensure!(release.package == package, "恢复副本只能使用原内容包启动");
     }
     ensure!(
@@ -160,7 +171,13 @@ fn start_instance(
     let quote = |path: &Path| serde_json::to_string(&path_text(path));
     let accounts = work.join("accounts");
     let account_db = accounts.join("players/shard-0/state.redb");
-    let account_config = if slot.template == "maxed" && account_db.try_exists()? {
+    let account_config = if provisional_import {
+        ensure!(
+            fs::read_dir(&work)?.next().is_none(),
+            "导入候选目录已存在数据，未覆盖"
+        );
+        String::new()
+    } else if slot.template == "maxed" && account_db.try_exists()? {
         ensure!(
             account_db.is_file() && os::plain(&account_db),
             "测试账号存档路径异常"
@@ -201,24 +218,41 @@ fn start_instance(
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let run = reports.join(format!("service-{stamp}-{}", std::process::id()));
     fs::create_dir(&run)?;
+    if provisional_import {
+        File::create_new(run.join("provisional-import"))?.sync_all()?;
+        server.arg("--launcher-import-parent");
+    }
     let config = run.join("server.toml");
     let log = run.join("service.log");
     let root = quote(&library.root)?;
     // The same local-only capability opens any confirmed WebPortal business.
-    let portal_enabled = true;
-    let opener = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let mut file = tempfile::NamedTempFile::new_in(&run)?;
-    file.write_all(opener.as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(run.join("channel.opener"))
-        .map_err(|error| error.error)?;
-    server.env("DTNEXT_CHANNEL_OPENER", opener);
+    let portal_enabled = !provisional_import;
+    if portal_enabled {
+        let opener = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let mut file = tempfile::NamedTempFile::new_in(&run)?;
+        file.write_all(opener.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(run.join("channel.opener"))
+            .map_err(|error| error.error)?;
+        server.env("DTNEXT_CHANNEL_OPENER", opener);
+    }
     let channel_dir = repo.join("data/resource-cache/rhodes-channel");
     let channel_config = format!("communication_channel_dir = {}", quote(&channel_dir)?);
+    // The import host is not a playable session. Do not reserve the usual
+    // multiplayer ports of another running desktop instance.
+    let import_listeners = if provisional_import {
+        r#"arkhub_listen = "127.0.0.1:0"
+autochess_listen = "127.0.0.1:0"
+enemy_duel_listen = "127.0.0.1:0"
+multiplay_listen = "127.0.0.1:0"
+multiplay_v3_listen = "127.0.0.1:0""#
+    } else {
+        ""
+    };
     fs::write(
         &config,
         format!(
@@ -231,6 +265,7 @@ config_path = "state/config.redb"
 social_path = "state/social.redb"
 {account_config}
 {channel_config}
+{import_listeners}
 [storage]
 require_shard_storage_on_start = true
 [resource_update]
@@ -252,7 +287,11 @@ token_file = "state/admin-token"
         .arg("--config")
         .arg(config)
         .args(["--resource-release", release_id, "--launcher-slot", id])
-        .stdin(Stdio::null())
+        .stdin(if provisional_import {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(output.try_clone()?)
         .stderr(output)
         .spawn()
@@ -266,6 +305,7 @@ token_file = "state/admin-token"
         log,
         work: Some(work),
         portal_enabled,
+        _import_parent: child.stdin.take().map(std::sync::Arc::new),
     };
     let started = Instant::now();
     loop {
@@ -276,7 +316,13 @@ token_file = "state/admin-token"
             );
         }
         if os::listening(game, service.pid) && os::listening(manage, service.pid) {
-            service.receipt()?;
+            if let Err(error) = service.receipt() {
+                if provisional_import {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Err(error);
+            }
             return Ok(service);
         }
         if started.elapsed() >= Duration::from_secs(300) {
@@ -291,6 +337,103 @@ token_file = "state/admin-token"
         }
         sleep(Duration::from_millis(250));
     }
+}
+
+/// Allocate two isolated loopback ports. They are checked again by start_instance;
+/// no existing running service or game is stopped or switched.
+fn import_ports() -> Result<(u16, u16)> {
+    let game = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let manage = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    Ok((game.local_addr()?.port(), manage.local_addr()?.port()))
+}
+
+fn discard_import_slot(dir: &Path, parent: &Path, id: &str) -> Result<()> {
+    ensure!(
+        dir.parent() == Some(parent)
+            && dir.file_name().and_then(|s| s.to_str()) == Some(id)
+            && id.starts_with("slot-")
+            && dir.canonicalize()? == dir
+            && parent.canonicalize()? == parent,
+        "候选槽目录不符合清理范围"
+    );
+    let lock = dir.join("host.lock");
+    if lock.try_exists()? {
+        ensure!(os::plain(&lock), "候选槽锁位置异常");
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true).write(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut opts, 0);
+        let file = opts.open(lock).context("候选服务仍在运行")?;
+        file.try_lock().context("候选服务仍持有存档")?;
+        drop(file);
+    }
+    fs::remove_dir_all(dir).context("无法清理未登记的候选槽")
+}
+
+pub(crate) fn import_new_slot(
+    repo: &Path,
+    library: &Library,
+    release: &crate::library::Release,
+    name: &str,
+    snapshot: &crate::native::official::Snapshot,
+    preview: &Value,
+) -> Result<()> {
+    snapshot.check_release(release)?;
+    snapshot.verify_receipt(preview, false, false)?;
+    let slot = crate::library::draft_official_slot(repo, name, &snapshot.source)?;
+    let parent = backend::subdirs(repo, &["run", "native-gpui", "service", "shared"])?;
+    ensure!(
+        parent == repo.join("run/native-gpui/service/shared"),
+        "本地存档目录已重定向"
+    );
+    let dir = parent.join(&slot.id);
+    fs::create_dir(&dir).context("新档目录已存在，未覆盖")?;
+    let mut candidate_library = library.clone();
+    candidate_library.slots.push(slot.clone());
+    let result = (|| {
+        let (game, manage) = import_ports()?;
+        let service = start_instance(
+            repo,
+            &candidate_library,
+            &slot.id,
+            &release.id,
+            game,
+            manage,
+            None,
+            true,
+        )?;
+        let imported = (|| {
+            let session = crate::native::Session::console(repo, &service, None)?;
+            snapshot.create(&session, preview)
+        })();
+        // Close and durably save before making this slot visible; do not register
+        // a partially imported player or retry a write with an unknown outcome.
+        service
+            .stop()
+            .context("候选服务未确认正常停服，未登记新档")?;
+        if let Some(run) = service.log.parent() {
+            let reports = repo.join("run/native-gpui/reports");
+            if run.parent() == Some(reports.as_path())
+                && run.canonicalize().is_ok_and(|path| path == run)
+                && os::plain(&run.join("provisional-import"))
+            {
+                let _ = fs::remove_dir_all(run);
+            }
+        }
+        imported?;
+        crate::library::register_official_slot(repo, slot.clone())?;
+        Ok::<_, anyhow::Error>(())
+    })();
+    if let Err(err) = result {
+        return match discard_import_slot(&dir, &parent, &slot.id) {
+            Ok(()) => Err(err),
+            Err(cleanup) => Err(err.context(format!(
+                "未登记新档；独立候选 {} 未清理：{cleanup}",
+                slot.id
+            ))),
+        };
+    }
+    Ok(())
 }
 
 impl Service {
@@ -463,6 +606,7 @@ impl Service {
             self.game,
             self.manage,
             Some(self),
+            false,
         )
     }
 

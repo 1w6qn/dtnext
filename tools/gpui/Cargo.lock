@@ -1503,6 +1503,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",
+ "dtnext-ops",
  "embed-resource",
  "gpui",
  "gpui-component",
@@ -1521,6 +1522,7 @@ dependencies = [
  "webview2-com",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+ "zeroize",
  "zip",
 ]
 
@@ -1543,6 +1545,14 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "dtnext-ops"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

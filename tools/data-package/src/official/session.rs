@@ -8,14 +8,14 @@ use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-use reqwest::Url;
+use anyhow::{bail, Context, Result};
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderValue, USER_AGENT as USER_AGENT_HEADER};
-use serde_json::{Value, json};
+use reqwest::Url;
+use serde_json::{json, Value};
 
 use super::{
-    GAME_API, MAX_RESPONSE_BYTES, MAX_SESSION_BYTES, USER_AGENT, nonnegative_integer, request,
+    nonnegative_integer, request, GAME_API, MAX_RESPONSE_BYTES, MAX_SESSION_BYTES, USER_AGENT,
 };
 
 struct SessionLock {
@@ -23,14 +23,25 @@ struct SessionLock {
 }
 
 pub(crate) struct Session {
-    path: PathBuf,
+    path: Option<PathBuf>,
     document: Value,
     base_url: Url,
     uid: HeaderValue,
     secret: HeaderValue,
     seqnum: u64,
-    _lock: SessionLock,
+    _lock: Option<SessionLock>,
     published: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.path.is_none() {
+            use zeroize::Zeroize;
+            if let Some(Value::String(secret)) = self.document.get_mut("secret") {
+                secret.zeroize();
+            }
+        }
+    }
 }
 
 impl Session {
@@ -65,17 +76,22 @@ impl Session {
             bail!("官服会话文件超过 64 KiB");
         }
         let document: Value = dtnext_json::from_slice(&bytes).context("官服会话不是有效 JSON")?;
-        Self::from_document(path, document, lock, true)
+        Self::from_document(Some(path), document, Some(lock), true)
     }
 
     pub(crate) fn new_login(path: &Path, document: Value) -> Result<Self> {
-        Self::from_document(path, document, Self::lock(path)?, false)
+        Self::from_document(Some(path), document, Some(Self::lock(path)?), false)
+    }
+
+    /// One read-only login snapshot needs no filesystem lease or session file.
+    pub(crate) fn transient(document: Value) -> Result<Self> {
+        Self::from_document(None, document, None, false)
     }
 
     fn from_document(
-        path: &Path,
+        path: Option<&Path>,
         document: Value,
-        lock: SessionLock,
+        lock: Option<SessionLock>,
         published: bool,
     ) -> Result<Self> {
         let object = document.as_object().context("官服会话必须是 JSON 对象")?;
@@ -122,7 +138,7 @@ impl Session {
         uid.set_sensitive(true);
         secret.set_sensitive(true);
         Ok(Self {
-            path: path.to_path_buf(),
+            path: path.map(Path::to_path_buf),
             document,
             base_url,
             uid,
@@ -151,7 +167,8 @@ impl Session {
     }
 
     pub(crate) fn publish(&mut self) -> Result<()> {
-        super::storage::write_json(&self.path, &self.document).context("写入官服会话失败")?;
+        let path = self.path.as_deref().context("一次性会话禁止持久化")?;
+        super::storage::write_json(path, &self.document).context("写入官服会话失败")?;
         self.published = true;
         Ok(())
     }
@@ -159,7 +176,8 @@ impl Session {
     fn save(&self) -> Result<()> {
         // 未启用的新会话在失败时直接丢弃，不会被其他命令打开或重放。
         if self.published {
-            super::storage::write_json(&self.path, &self.document).context("持久化官服序号失败")?;
+            let path = self.path.as_deref().context("会话缺少持久化路径")?;
+            super::storage::write_json(path, &self.document).context("持久化官服序号失败")?;
         }
         Ok(())
     }
@@ -223,8 +241,8 @@ impl Session {
         if bytes.len() as u64 > MAX_RESPONSE_BYTES {
             bail!("官服响应超过 32 MiB：{path}");
         }
-        let value: Value =
-            dtnext_json::from_slice(&bytes).with_context(|| format!("官服响应不是 JSON：{path}"))?;
+        let value: Value = dtnext_json::from_slice(&bytes)
+            .with_context(|| format!("官服响应不是 JSON：{path}"))?;
         let object = value
             .as_object()
             .with_context(|| format!("官服响应必须是对象：{path}"))?;

@@ -168,7 +168,11 @@ async fn route<B: Backend>(
             let mode = match query_param(query, "mode").as_deref() {
                 Some("preview") => SaveImportMode::Preview,
                 Some("create") => SaveImportMode::Create,
-                Some("replace") => SaveImportMode::Replace,
+                Some("replace") => match query_param(query, "guard") {
+                    Some(guard) => SaveImportMode::guarded_replace(&guard)
+                        .ok_or_else(|| ApiError::invalid_param("存档预览凭据无效"))?,
+                    None => SaveImportMode::Replace,
+                },
                 _ => {
                     return Err(ApiError::invalid_param(
                         "mode 必须为 preview、create 或 replace",
@@ -717,6 +721,9 @@ async fn import_save<B: Backend>(
             "nickname": imported.nickname,
             "level": imported.level,
             "existed": imported.existed,
+            "origin": imported.origin,
+            "guard": imported.guard,
+            "preview": imported.preview,
             "applied": mode != SaveImportMode::Preview,
         }),
     ))

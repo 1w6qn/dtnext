@@ -90,7 +90,7 @@ pub use router::{
     ControlError, ControlHandle, ControlRequest, ControlResult, ControlRouter, ShardDispatchError,
     ShardHandle, ShardRouter,
 };
-pub use save_import::SaveImportError;
+pub use save_import::{preview_new_import, SaveImportError};
 use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;

@@ -35,6 +35,8 @@ pub(crate) enum Command {
         #[arg(long)]
         package: Option<PathBuf>,
     },
+    /// 本机 GUI 专用：匿名管道输入一次性凭据，只返回账号快照，不保存会话。
+    LoginSnapshot,
     /// 用已有会话重新读取账号数据（不需要密码）
     Sync {
         #[arg(long)]
@@ -89,6 +91,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 package,
             })?
         }
+        Command::LoginSnapshot => return login::snapshot_stdio(),
         Command::Sync {
             session,
             expected_uid,
