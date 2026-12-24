@@ -230,10 +230,23 @@ impl Scene {
     }
 
     pub fn expired(&self) -> bool {
-        self.closed.is_some_and(|(when, _, _)| {
-            when.elapsed() >= IDLE_TIMEOUT
-                && (when.elapsed() >= DELIVER_TIMEOUT || self.delivered_all())
-        })
+        let Some((when, _, _)) = self.closed else { return false };
+        let elapsed = when.elapsed();
+        if elapsed < IDLE_TIMEOUT {
+            return false;
+        }
+        if self.delivered_all() {
+            return true;
+        }
+        if elapsed < DELIVER_TIMEOUT || self.players.values().any(|p| matches!(p.delivery, Delivery::Sending)) {
+            return false;
+        }
+        for (uid, player) in &self.players {
+            if matches!(player.delivery, Delivery::Waiting(_)) {
+                tracing::warn!(scene = %self.id, uid, "Multiplay outcome expired without shard confirmation");
+            }
+        }
+        true
     }
 
     pub fn delivered_all(&self) -> bool {

@@ -243,12 +243,13 @@ impl Gateway {
         activity: &str,
         scene: &str,
     ) -> Option<BattleStart> {
-        self.rooms().values().find_map(|room| {
-            let scene = room.scenes.iter().find(|entry| entry.id == scene)?;
-            (room.activity == activity)
-                .then(|| scene.battle(uid))
-                .flatten()
-        })
+        // 保留的历史对局只用于投递和读取回执，不再签发新的开战记录。
+        self.rooms()
+            .values()
+            .filter(|room| room.activity == activity && room.members.contains_key(uid))
+            .filter_map(Room::active_scene)
+            .find(|entry| entry.id == scene)?
+            .battle(uid)
     }
 
     pub(crate) fn finish_battle(&self, uid: &str, activity: &str) -> Option<BattleFinish> {
@@ -375,7 +376,8 @@ fn seat_token(verify2: bool) -> String {
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
     let clients = Arc::new(Semaphore::new(512));
-    let commits = Arc::new(Semaphore::new(64));
+    const MAX_COMMITS: usize = 64;
+    let mut commits = tokio::task::JoinSet::new();
     let mut tick = time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut tasks = tokio::task::JoinSet::new();
@@ -396,14 +398,10 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
             _ = tick.tick() => {
                 let gateway = &state.multiplay_v3;
                 gateway.tick(clock.server_time_seconds());
-                for outcome in gateway.outcomes(commits.available_permits()) {
-                    let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
-                        gateway.outcome_delivered(&outcome, false);
-                        continue;
-                    };
+                while commits.try_join_next().is_some() {}
+                for outcome in gateway.outcomes(MAX_COMMITS - commits.len()) {
                     let state = Arc::clone(&state);
-                    tasks.spawn(async move {
-                        let _permit = permit;
+                    commits.spawn(async move {
                         let recorded = persist_outcome(&state, &outcome).await;
                         state.multiplay_v3.outcome_delivered(&outcome, recorded);
                     });

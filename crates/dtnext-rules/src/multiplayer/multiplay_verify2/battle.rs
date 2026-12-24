@@ -26,6 +26,13 @@ pub(super) fn start(
         (GUIDE_PENDING, "", "")
     } else {
         let scene = string(args, "sceneId")?;
+        if args.get("stageId").is_none() {
+            // 会话已结束时网关只传对局 ID，允许取回原战斗号，不再创建战斗。
+            return match ext_get(state, &[EXT, MULTI_PENDING]).filter(|row| row["sceneId"] == scene) {
+                Some(row) => Ok(json!({"result":0,"battleId":string(&row, "battleId")?})),
+                None => Ok(blocked()),
+            };
+        }
         let partner = string(args, "partnerUid")?;
         if partner == uid {
             return Ok(blocked());
