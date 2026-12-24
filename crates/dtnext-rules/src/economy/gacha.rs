@@ -1,32 +1,37 @@
+use crate::char_grant::{CharGetOutcome, grant_char};
+use crate::ext::{ext_get_i64, ext_set_i64};
+use dtnext_rules_core::character::{
+    CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE,
+};
+use dtnext_rules_core::item::consumable::{self, GrantSource};
+use dtnext_rules_core::item::{ITEM_TYPE_ENUM, Resource, is_consumable_type};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::tables::{
+    ITEM_TABLE, ITEMS_CONTAINER, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE, GAME_DATA_CLASS};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
-use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
-use crate::char_grant::{grant_char, CharGetOutcome};
-use crate::ext::{ext_get_i64, ext_set_i64};
 
 mod details;
 mod draw;
+mod history;
 mod native_text;
 mod pity;
 mod published;
 
 use details::{generated_detail, kernel_target};
+pub use draw::{Draw, draw};
+use draw::{Rng, incomplete_pool_detail, validate_pool_window};
 use pity::guarantee;
-pub use pity::shared::{gacha_pity_scope, initialize_fresh_gacha_pity};
 pub(crate) use pity::shared::reset_return_pity;
 use pity::shared::{
-    advance_pity_v3, fresh_origin_v3, live_gacha_pity_scope, prepare_pity_v3, read_pity,
-    read_pity_record_v3, store_pity_record, write_pity, GachaPityRecord,
+    GachaPityRecord, advance_pity_v3, fresh_origin_v3, live_gacha_pity_scope, prepare_pity_v3,
+    read_pity, read_pity_record_v3, store_pity_record, write_pity,
 };
-pub use draw::{draw, Draw};
-use draw::{incomplete_pool_detail, validate_pool_window, Rng};
+pub use pity::shared::{gacha_pity_scope, initialize_fresh_gacha_pity};
 
-pub use dtnext_rules_core::tables::GACHA_TABLE;
 pub use dtnext_data::enums::GACHA_RULE_TYPE as RULE_TYPE_ENUM;
+pub use dtnext_rules_core::tables::GACHA_TABLE;
 const SPECIFIED_SIX: &str = "GACHAWITHSPECIFIED6";
 
 const DIAMOND_SHARD_ID: &str = "4003";
@@ -111,8 +116,8 @@ pub struct GachaTables {
     limited_coin_end: HashMap<(String, String), i64>,
     selections: HashMap<String, Vec<SelectionRank>>,
     details: Map<String, Value>,
-    edition: Option<published::Edition>,
     published: HashMap<String, published::Published>,
+    timed_details: HashMap<String, BTreeMap<i64, Value>>,
     six_star_rules: HashMap<String, SixStarRule>,
     kernel_target_rules: HashMap<String, kernel_target::Rule>,
 }
@@ -129,23 +134,47 @@ impl fmt::Debug for GachaTables {
 }
 
 fn selection_ranks(
-    package: &Package, rule: &str, meta: &Value, percents: &HashMap<i64, f64>,
+    package: &Package,
+    rule: &str,
+    meta: &Value,
+    percents: &HashMap<i64, f64>,
 ) -> Option<Vec<SelectionRank>> {
     selection_container(rule)?;
-    [FIVE_STAR, SIX_STAR].into_iter().map(|rank| {
-        let tier = format!("TIER_{}", rank + 1);
-        let candidates: Vec<_> = string_list(meta["rarityPickCharDict"].get(&tier))
-            .into_iter().filter(|id| char_rarity(package, id) == Some(rank)).collect();
-        // 中坚甄选选两个六星、三个五星，定向与归航各选三个。
-        let count = if rule == "FESCLASSIC" && rank == SIX_STAR { 2 } else { 3 };
-        let percent = match rule {
-            "BACKFLOW" => if rank == SIX_STAR { 1.0 } else { 0.6 },
-            "FESCLASSIC" => meta["pickUpPerCharPercent"][&tier].as_f64()? * count as f64,
-            _ => *percents.get(&rank)?,
-        };
-        (candidates.len() >= count && percent > 0.0 && percent <= 1.0)
-            .then_some(SelectionRank { rank, candidates, count, percent })
-    }).collect()
+    [FIVE_STAR, SIX_STAR]
+        .into_iter()
+        .map(|rank| {
+            let tier = format!("TIER_{}", rank + 1);
+            let candidates: Vec<_> = string_list(meta["rarityPickCharDict"].get(&tier))
+                .into_iter()
+                .filter(|id| char_rarity(package, id) == Some(rank))
+                .collect();
+            // 中坚甄选选两个六星、三个五星，定向与归航各选三个。
+            let count = if rule == "FESCLASSIC" && rank == SIX_STAR {
+                2
+            } else {
+                3
+            };
+            let percent = match rule {
+                "BACKFLOW" => {
+                    if rank == SIX_STAR {
+                        1.0
+                    } else {
+                        0.6
+                    }
+                }
+                "FESCLASSIC" => meta["pickUpPerCharPercent"][&tier].as_f64()? * count as f64,
+                _ => *percents.get(&rank)?,
+            };
+            (candidates.len() >= count && percent > 0.0 && percent <= 1.0).then_some(
+                SelectionRank {
+                    rank,
+                    candidates,
+                    count,
+                    percent,
+                },
+            )
+        })
+        .collect()
 }
 
 impl GachaTables {
@@ -155,92 +184,140 @@ impl GachaTables {
 
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
         let records = |container: &'static str| {
-            package.keys(GACHA_TABLE, container).into_iter().flatten().filter_map(move |key| {
-                let rec = package.record(GACHA_TABLE, container, &key)?;
-                Some((key, rec))
-            })
+            package
+                .keys(GACHA_TABLE, container)
+                .into_iter()
+                .flatten()
+                .filter_map(move |key| {
+                    let rec = package.record(GACHA_TABLE, container, &key)?;
+                    Some((key, rec))
+                })
         };
-        let special_percents = package.root_record(GACHA_TABLE, "clz_Torappu_GachaData")
-            .into_iter().flat_map(|root| root.records("SpecialGachaPercentDict"))
+        let special_percents = package
+            .root_record(GACHA_TABLE, "clz_Torappu_GachaData")
+            .into_iter()
+            .flat_map(|root| root.records("SpecialGachaPercentDict"))
             .filter_map(|entry| Some((entry.i64("Key")?, f64::from(entry.f32("Value")?))))
             .collect();
-        let standard_price = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-            .and_then(|row| row.i64("AdvancedGachaCrystalCost")).filter(|v| *v > 0);
+        let standard_price = package
+            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .and_then(|row| row.i64("AdvancedGachaCrystalCost"))
+            .filter(|v| *v > 0);
         let mut pools = BTreeMap::new();
         let mut selections = HashMap::new();
         for (pool_id, rec) in records("GachaPoolClient") {
-            let rule_type = some_or!(package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")), continue);
+            let rule_type = some_or!(
+                package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")),
+                continue
+            );
             let limit = dynamic_value(&rec, "LimitParam").unwrap_or_default();
             let linkage = dynamic_value(&rec, "LinkageParam").unwrap_or_default();
             let meta = dynamic_value(&rec, "DynMeta").unwrap_or_default();
             if let Some(ranks) = selection_ranks(package, rule_type, &meta, &special_percents) {
                 selections.insert(pool_id.clone(), ranks);
             }
-            pools.insert(pool_id.clone(), PoolInfo {
-                pool_id,
-                rule_type: rule_type.to_owned(),
-                price: standard_price,
-                open_time: rec.i64_or_zero("OpenTime"),
-                end_time: rec.i64_or_zero("EndTime"),
-                lmtgsid: rec.str("LMTGSID").unwrap_or_default().to_owned(),
-                has_free_char: limit["hasFreeChar"].as_bool().unwrap_or_default(),
-                free_count: limit["freeCount"].i64_or_zero(),
-                limited_char_id: limit["limitedCharId"].str_or_empty().to_owned(),
-                linkage_rule_id: rec.str("LinkageRuleId").unwrap_or_default().to_owned(),
-                guarantee_target_6_count: linkage["guaranteeTarget6Count"].i64_or_zero(),
-                loop_target_6_count: linkage["loopTarget6Count"].i64_or_zero(),
-                guarantee_target_6_char: linkage["guaranteeTarget6Char"].str_or_empty().to_owned(),
-                main_6_rarity_char_id: meta["main6RarityCharId"].str_or_empty().to_owned(),
-                sub_6_rarity_char_id: meta["sub6RarityCharId"].str_or_empty().to_owned(),
-                attain_rare_6_num: meta["attainRare6Num"].i64_or_zero(),
-                guarantee_name: rec.str("GuaranteeName").unwrap_or_default().to_owned(),
-                guarantee_five: rec.i64_or_zero("Guarantee5Avail") != 0,
-                guarantee_five_count: rec.i64("Guarantee5Count").filter(|n| *n > 0),
-                ..Default::default()
-            });
+            pools.insert(
+                pool_id.clone(),
+                PoolInfo {
+                    pool_id,
+                    rule_type: rule_type.to_owned(),
+                    price: standard_price,
+                    open_time: rec.i64_or_zero("OpenTime"),
+                    end_time: rec.i64_or_zero("EndTime"),
+                    lmtgsid: rec.str("LMTGSID").unwrap_or_default().to_owned(),
+                    has_free_char: limit["hasFreeChar"].as_bool().unwrap_or_default(),
+                    free_count: limit["freeCount"].i64_or_zero(),
+                    limited_char_id: limit["limitedCharId"].str_or_empty().to_owned(),
+                    linkage_rule_id: rec.str("LinkageRuleId").unwrap_or_default().to_owned(),
+                    guarantee_target_6_count: linkage["guaranteeTarget6Count"].i64_or_zero(),
+                    loop_target_6_count: linkage["loopTarget6Count"].i64_or_zero(),
+                    guarantee_target_6_char: linkage["guaranteeTarget6Char"]
+                        .str_or_empty()
+                        .to_owned(),
+                    main_6_rarity_char_id: meta["main6RarityCharId"].str_or_empty().to_owned(),
+                    sub_6_rarity_char_id: meta["sub6RarityCharId"].str_or_empty().to_owned(),
+                    attain_rare_6_num: meta["attainRare6Num"].i64_or_zero(),
+                    guarantee_name: rec.str("GuaranteeName").unwrap_or_default().to_owned(),
+                    guarantee_five: rec.i64_or_zero("Guarantee5Avail") != 0,
+                    guarantee_five_count: rec.i64("Guarantee5Count").filter(|n| *n > 0),
+                    ..Default::default()
+                },
+            );
         }
         for (pool_id, rec) in records("NewbeeGachaPoolClient") {
-            pools.insert(pool_id.clone(), PoolInfo {
-                pool_id,
-                rule_type: "NEWBEE".to_owned(),
-                price: rec.i64("GachaPrice").filter(|v| *v > 0),
-                times: rec.i64("GachaTimes").filter(|v| *v > 0),
-                ..Default::default()
-            });
+            pools.insert(
+                pool_id.clone(),
+                PoolInfo {
+                    pool_id,
+                    rule_type: "NEWBEE".to_owned(),
+                    price: rec.i64("GachaPrice").filter(|v| *v > 0),
+                    times: rec.i64("GachaTimes").filter(|v| *v > 0),
+                    ..Default::default()
+                },
+            );
         }
-        let free = records("FreeGacha").map(|(id, rec)| (id, FreeEntry {
-            open_time: rec.i64_or_zero("OpenTime"),
-            end_time: rec.i64_or_zero("EndTime"),
-            count: rec.i64_or_zero("FreeCount"),
-        })).collect();
-        let mut limit_ten: Vec<(String, i64)> = records("LimitTenGachaItem").map(|(id, rec)| {
-            (rec.nonempty_str("ItemId").map(str::to_owned).unwrap_or(id), rec.i64_or_zero("EndTime"))
-        }).collect();
+        let free = records("FreeGacha")
+            .map(|(id, rec)| {
+                (
+                    id,
+                    FreeEntry {
+                        open_time: rec.i64_or_zero("OpenTime"),
+                        end_time: rec.i64_or_zero("EndTime"),
+                        count: rec.i64_or_zero("FreeCount"),
+                    },
+                )
+            })
+            .collect();
+        let mut limit_ten: Vec<(String, i64)> = records("LimitTenGachaItem")
+            .map(|(id, rec)| {
+                (
+                    rec.nonempty_str("ItemId").map(str::to_owned).unwrap_or(id),
+                    rec.i64_or_zero("EndTime"),
+                )
+            })
+            .collect();
         // 重复 ItemId 沿用原来的末行覆盖；不同券按内容包行序尝试。
         let mut seen = HashSet::new();
         limit_ten.reverse();
         limit_ten.retain(|(id, _)| seen.insert(id.clone()));
         limit_ten.reverse();
-        let bound_tickets = ["LinkageGachaItem", "NormalGachaItem"].into_iter().flat_map(records)
-            .map(|(id, rec)| (id, BoundTicket {
-                pool_id: rec.str("GachaPoolId").unwrap_or_default().to_owned(),
-                end_time: rec.i64_or_zero("EndTime"),
-                ten: rec.bool("IsTen").unwrap_or(false),
-            })).collect();
+        let bound_tickets = ["LinkageGachaItem", "NormalGachaItem"]
+            .into_iter()
+            .flat_map(records)
+            .map(|(id, rec)| {
+                (
+                    id,
+                    BoundTicket {
+                        pool_id: rec.str("GachaPoolId").unwrap_or_default().to_owned(),
+                        end_time: rec.i64_or_zero("EndTime"),
+                        ten: rec.bool("IsTen").unwrap_or(false),
+                    },
+                )
+            })
+            .collect();
         let mut limited_coin_end = HashMap::new();
         if let Some(root) = package.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS) {
             for rec in root.records("LimitedShopSchedule") {
-                let (Some(pool), Some(item), Some(end)) =
-                    (rec.str("GachaPoolId"), rec.str("LMTGSId"), rec.i64("EndTime")) else { continue };
-                limited_coin_end.entry((pool.to_owned(), item.to_owned()))
+                let (Some(pool), Some(item), Some(end)) = (
+                    rec.str("GachaPoolId"),
+                    rec.str("LMTGSId"),
+                    rec.i64("EndTime"),
+                ) else {
+                    continue;
+                };
+                limited_coin_end
+                    .entry((pool.to_owned(), item.to_owned()))
                     .and_modify(|previous| {
-                        if *previous != end { *previous = 0; }
+                        if *previous != end {
+                            *previous = 0;
+                        }
                     })
                     .or_insert(end);
             }
         }
         let edition = published::Edition::read(package, &pools);
         let mut published = HashMap::new();
+        let mut timed_details = HashMap::new();
         let mut details = Map::new();
         let mut six_star_rules = HashMap::new();
         let mut kernel_target_rules = HashMap::new();
@@ -249,24 +326,24 @@ impl GachaTables {
             let id = &pool.pool_id;
             let authored = sources.and_then(|rows| rows.get(id));
             let mut audited = None;
+            let authored = authored.cloned().or_else(|| {
+                (pool.rule_type == "NORMAL")
+                    .then(|| native_text::from_standard_text(package, id))
+                    .flatten()
+            });
             let detail = match authored {
-                Some(row) => row.clone(),
+                Some(row) => row,
                 None if pool.rule_type == "NEWBEE" => {
                     let Some(row) = native_text::from_newbee_text(package, id) else {
                         continue;
                     };
                     row
                 }
-                None if pool.rule_type == "NORMAL" => {
-                    let Some(row) = native_text::from_standard_text(package, id) else {
-                        continue;
-                    };
-                    row
-                }
+
                 None => {
                     let Some((row, facts)) = edition
                         .as_ref()
-                        .and_then(|edition| edition.detail(package, pool))
+                        .and_then(|edition| edition.detail(package, pool, pool.open_time))
                     else {
                         continue;
                     };
@@ -312,6 +389,41 @@ impl GachaTables {
                 kernel_target_rules.insert(id.clone(), rule);
             }
             if let Some(facts) = audited {
+                if selection_container(&pool.rule_type).is_some()
+                    && !selections.get(id).is_some_and(|rows| {
+                        rows.iter().all(|r| {
+                            let available = avail_chars(&detail, r.rank);
+                            r.candidates.iter().all(|c| available.contains(c))
+                        })
+                    })
+                {
+                    continue;
+                }
+                if pool.rule_type == "LIMITED"
+                    && (pool.lmtgsid.is_empty()
+                        || !limited_coin_end
+                            .get(&(id.clone(), pool.lmtgsid.clone()))
+                            .is_some_and(|v| *v > 0))
+                {
+                    continue;
+                }
+                if let Some(e) = edition.as_ref() {
+                    let Some(periods) = e
+                        .changes(pool)
+                        .into_iter()
+                        .map(|t| {
+                            let (row, _) = e.detail(package, pool, t)?;
+                            validate_detail(package, pool, &row)?;
+                            Some((t, row))
+                        })
+                        .collect::<Option<BTreeMap<_, _>>>()
+                    else {
+                        continue;
+                    };
+                    if !periods.is_empty() {
+                        timed_details.insert(id.clone(), periods);
+                    }
+                }
                 published.insert(id.clone(), facts);
             }
             details.insert(id.clone(), detail);
@@ -324,8 +436,8 @@ impl GachaTables {
             bound_tickets,
             limited_coin_end,
             selections,
-            edition,
             published,
+            timed_details,
             details,
             six_star_rules,
             kernel_target_rules,
@@ -361,8 +473,10 @@ impl GachaTables {
 
     /// 限定兑换商店的到期与寻访池关闭时间不同；价格币与排期必须精确匹配。
     pub(crate) fn limited_shop_end(&self, pool: &PoolInfo) -> Option<i64> {
-        self.limited_coin_end.get(&(pool.pool_id.clone(), pool.lmtgsid.clone()))
-            .copied().filter(|end| *end > 0)
+        self.limited_coin_end
+            .get(&(pool.pool_id.clone(), pool.lmtgsid.clone()))
+            .copied()
+            .filter(|end| *end > 0)
     }
 
     pub fn pool(&self, pool_id: &str) -> Option<&PoolInfo> {
@@ -374,33 +488,40 @@ impl GachaTables {
     }
 
     fn accepts_limited_ticket(pool: &PoolInfo, item: &str) -> bool {
-        pool.rule_type == "LIMITED" && pool.lmtgsid.strip_prefix("LMTGS_COIN_")
-            .is_some_and(|coin| !coin.is_empty() && item.rsplit('_').next() == Some(coin))
+        pool.rule_type == "LIMITED"
+            && pool
+                .lmtgsid
+                .strip_prefix("LMTGS_COIN_")
+                .is_some_and(|coin| !coin.is_empty() && item.rsplit('_').next() == Some(coin))
     }
 
     fn check_limited_ticket(&self, pool: &PoolInfo, item: &str, now: i64) -> RuleResult {
-        let (_, end) = self.limit_ten.iter().find(|(id, _)| id == item)
+        let (_, end) = self
+            .limit_ten
+            .iter()
+            .find(|(id, _)| id == item)
             .ok_or_else(|| RuleError::bad_request(format!("限定寻访凭证不存在：{item}")))?;
         RuleError::reject_if(now > *end, &format!("限定寻访凭证已过期：{item}"))?;
-        RuleError::reject_if(!Self::accepts_limited_ticket(pool, item),
-            &format!("限定寻访凭证与当前卡池不匹配：{item}"))
+        RuleError::reject_if(
+            !Self::accepts_limited_ticket(pool, item),
+            &format!("限定寻访凭证与当前卡池不匹配：{item}"),
+        )
     }
 
-    fn limited_ten_tickets<'a>(&'a self, pool: &'a PoolInfo, now: i64) -> impl Iterator<Item = &'a str> + 'a {
-        self.limit_ten.iter().filter(move |(id, end)| now <= *end && Self::accepts_limited_ticket(pool, id))
+    fn limited_ten_tickets<'a>(
+        &'a self,
+        pool: &'a PoolInfo,
+        now: i64,
+    ) -> impl Iterator<Item = &'a str> + 'a {
+        self.limit_ten
+            .iter()
+            .filter(move |(id, end)| now <= *end && Self::accepts_limited_ticket(pool, id))
             .map(|(id, _)| id.as_str())
     }
 
     /// Cross-checked derivations are not a literal detail supplied by the client package.
     pub fn uses_published_rules(&self, id: &str) -> bool {
         self.published.contains_key(id)
-    }
-
-    pub fn partial_published_rules(&self, id: &str) -> Option<Value> {
-        if self.detail(id).is_some() {
-            return None;
-        }
-        self.edition.as_ref()?.partial(self.pool(id)?)
     }
 
     /// Partial native facts remain useful to the catalog even when they cannot authorize a draw.
@@ -435,6 +556,13 @@ impl GachaTables {
         self.details.len()
     }
 
+    pub fn detail_at(&self, pool_id: &str, now: i64) -> Option<&Value> {
+        self.timed_details
+            .get(pool_id)
+            .and_then(|v| v.range(..=now).next_back())
+            .map(|(_, v)| v)
+            .or_else(|| self.detail(pool_id))
+    }
     pub fn detail(&self, pool_id: &str) -> Option<&Value> {
         self.details.get(pool_id)
     }
@@ -445,29 +573,42 @@ fn validate_detail(package: &Package, pool: &PoolInfo, detail: &Value) -> Option
     let mut probability_sum = 0.0;
     let mut six_star = None;
     for row in detail.pointer("/availCharInfo/perAvailList")?.as_array()? {
-        let rank = row.field_i64("rarityRank").filter(|n| (0..=SIX_STAR).contains(n))?;
-        let weight = row["totalPercent"].as_f64().filter(|n| (0.0..=1.0).contains(n))?;
+        let rank = row
+            .field_i64("rarityRank")
+            .filter(|n| (0..=SIX_STAR).contains(n))?;
+        let weight = row["totalPercent"]
+            .as_f64()
+            .filter(|n| (0.0..=1.0).contains(n))?;
         let list = row.field_array("charIdList")?;
-        let ids: HashSet<_> = list.iter().map(|id| {
-            id.as_str().filter(|id| char_rarity(package, id) == Some(rank))
-        }).collect::<Option<_>>()?;
-        if ids.is_empty() || ids.len() != list.len()
-            || candidates.insert(rank, ids).is_some()
-        {
+        let ids: HashSet<_> = list
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .filter(|id| char_rarity(package, id) == Some(rank))
+            })
+            .collect::<Option<_>>()?;
+        if ids.is_empty() || ids.len() != list.len() || candidates.insert(rank, ids).is_some() {
             return None;
         }
-        if rank == SIX_STAR { six_star = Some(weight) }
+        if rank == SIX_STAR {
+            six_star = Some(weight)
+        }
         probability_sum += weight;
     }
     let base = six_star?;
-    if (probability_sum - 1.0).abs() > 1e-6 || base <= 0.0
-        || (pool.guarantee_five && (pool.guarantee_five_count.is_none() || !candidates.contains_key(&FIVE_STAR)))
+    if (probability_sum - 1.0).abs() > 1e-6
+        || base <= 0.0
+        || (pool.guarantee_five
+            && (pool.guarantee_five_count.is_none() || !candidates.contains_key(&FIVE_STAR)))
     {
         return None;
     }
 
     let mut up_ranks = HashSet::new();
-    let ups = match detail.pointer("/upCharInfo/perCharList").filter(|v| !v.is_null()) {
+    let ups = match detail
+        .pointer("/upCharInfo/perCharList")
+        .filter(|v| !v.is_null())
+    {
         Some(rows) => rows.as_array()?.as_slice(),
         None => &[],
     };
@@ -477,23 +618,38 @@ fn validate_detail(package: &Package, pool: &PoolInfo, detail: &Value) -> Option
         let percent = row["percent"].as_f64().filter(|n| *n > 0.0)?;
         let count = usize::try_from(row.field_i64("count")?).ok()?;
         let ids = row.field_array("charIdList")?;
-        let featured: HashSet<_> = ids.iter().map(|id| id.as_str().filter(|id| available.contains(id))).collect::<Option<_>>()?;
+        let featured: HashSet<_> = ids
+            .iter()
+            .map(|id| id.as_str().filter(|id| available.contains(id)))
+            .collect::<Option<_>>()?;
         let total = percent * count as f64;
-        if !up_ranks.insert(rank) || count == 0 || count != ids.len() || count != featured.len()
-            || total > 1.000_001 || (total < 1.0 - 1e-12 && count == available.len())
+        if !up_ranks.insert(rank)
+            || count == 0
+            || count != ids.len()
+            || count != featured.len()
+            || total > 1.000_001
+            || (total < 1.0 - 1e-12 && count == available.len())
         {
             return None;
         }
     }
     let mut weight_ids = HashSet::new();
-    for row in detail.field_array("weightUpCharInfoList").into_iter().flatten() {
+    for row in detail
+        .field_array("weightUpCharInfoList")
+        .into_iter()
+        .flatten()
+    {
         let rank = row.field_i64("rarityRank")?;
         let id = row.field_str("charId")?;
         row.field_i64("weight").filter(|weight| *weight > 0)?;
-        if !candidates.get(&rank)?.contains(id) || !weight_ids.insert((rank,id)) { return None }
+        if !candidates.get(&rank)?.contains(id) || !weight_ids.insert((rank, id)) {
+            return None;
+        }
     }
     for id in detail.field_array("limitedChar").into_iter().flatten() {
-        if !candidates.get(&SIX_STAR)?.contains(id.as_str()?) { return None }
+        if !candidates.get(&SIX_STAR)?.contains(id.as_str()?) {
+            return None;
+        }
     }
     Some(base)
 }
@@ -511,8 +667,13 @@ pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
-    value.into_iter().flat_map(Value::array_items).filter_map(Value::as_str)
-        .filter(|id| !id.is_empty()).map(str::to_owned).collect()
+    value
+        .into_iter()
+        .flat_map(Value::array_items)
+        .filter_map(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn avail_ranks(detail: &Value) -> std::slice::Iter<'_, Value> {
@@ -524,7 +685,8 @@ fn avail_entry(detail: &Value, rank: i64) -> Option<&Value> {
 }
 
 fn per_char_entry(detail: &Value, rank: i64) -> Option<&Value> {
-    detail["upCharInfo"]["perCharList"].array_items()
+    detail["upCharInfo"]["perCharList"]
+        .array_items()
         .find(|entry| entry.field_i64("rarityRank") == Some(rank))
 }
 
@@ -558,21 +720,31 @@ impl SixStarRule {
         let mut text = String::new();
         guarantee::plain_text(detail.get("gachaObjList")?, &mut text);
         let text = text.replace("六星", "6星");
-        let mut rates = text.lines().filter(|line| line.contains("达") && line.contains("100%") && line.contains("必定获得6星干员"))
+        let mut rates = text
+            .lines()
+            .filter(|line| {
+                line.contains("达") && line.contains("100%") && line.contains("必定获得6星干员")
+            })
             .filter_map(|line| {
                 let misses = guarantee::number_between(line, "如果连续", "次没有获得6星干员")?;
-                let initial = percentage_before(line.split_once("概率将从原本")?.1.trim_start_matches('的'))?;
+                let initial =
+                    percentage_before(line.split_once("概率将从原本")?.1.trim_start_matches('的'))?;
                 let first = percentage_before(line.split_once("提升至")?.1)?;
                 let step = percentage_before(line.split_once("每次提高")?.1)?;
                 ((initial - base).abs() < 1e-6 && (first - base - step).abs() < 1e-6 && step > 0.0)
                     .then_some((misses, step))
             });
         let ramp = rates.next()?;
-        rates.all(|next| next == ramp).then_some(Self { base, ramp: Some(ramp) })
+        rates.all(|next| next == ramp).then_some(Self {
+            base,
+            ramp: Some(ramp),
+        })
     }
 
     fn rate(self, misses: i64) -> f64 {
-        let extra = self.ramp.filter(|(start, _)| misses >= *start)
+        let extra = self
+            .ramp
+            .filter(|(start, _)| misses >= *start)
             .map_or(0.0, |(start, step)| (misses - start + 1) as f64 * step);
         (self.base + extra).min(1.0)
     }
@@ -600,7 +772,10 @@ fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
     let map = some_or!(up.as_object(), return false);
     map.len() == ranks.len()
         && ranks.iter().all(|entry| {
-            let list = some_or!(map.get(&entry.rank.to_string()).and_then(Value::as_array), return false);
+            let list = some_or!(
+                map.get(&entry.rank.to_string()).and_then(Value::as_array),
+                return false
+            );
             list.len() == entry.count
                 && list.iter().enumerate().all(|(index, value)| {
                     let id = some_or!(value.as_str(), return false);
@@ -611,10 +786,16 @@ fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
 }
 
 /// 只使用该池有官方候选表、档位及数量全部合法的已确认选择；旧档越界值不参与出货或详情。
-pub(crate) fn selected_up(tables: &GachaTables, state: &mut PlayerState, pool: &PoolInfo) -> Option<Value> {
+pub(crate) fn selected_up(
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+) -> Option<Value> {
     let ranks = tables.selections.get(&pool.pool_id)?;
     let container = selection_container(&pool.rule_type)?;
-    state.get(&["gacha", container, &pool.pool_id, "upChar"]).filter(|up| selection_matches(ranks, up))
+    state
+        .get(&["gacha", container, &pool.pool_id, "upChar"])
+        .filter(|up| selection_matches(ranks, up))
 }
 
 fn static_up_list(tables: &GachaTables, pool_id: &str, rank: i64) -> Vec<String> {
@@ -634,7 +815,10 @@ pub fn up_for_rank(up: &Value, rank: i64) -> Vec<String> {
 
 fn up_all_chars(up: &Value) -> Vec<String> {
     match up {
-        Value::Object(map) => map.values().flat_map(|value| string_list(Some(value))).collect(),
+        Value::Object(map) => map
+            .values()
+            .flat_map(|value| string_list(Some(value)))
+            .collect(),
         _ => string_list(Some(up)),
     }
 }
@@ -661,7 +845,9 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
         }
         let has_rule = list.iter().any(|entry| {
             entry.field_str("gachaObject") == Some("TEXT")
-                && entry.field_str("param").is_some_and(|text| text.contains("寻访"))
+                && entry
+                    .field_str("param")
+                    .is_some_and(|text| text.contains("寻访"))
         });
         if has_rule {
             return;
@@ -694,17 +880,33 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
 
 /// 中坚甄选客户端还按索引读取展示分组。
 fn ensure_kernel_selection_display(detail: &mut Value, ranks: &[SelectionRank]) {
-    let Some(detail) = detail.as_object_mut() else { return };
-    if detail.field_array("gachaObjList").is_some_and(|rows| !rows.is_empty()) {
+    let Some(detail) = detail.as_object_mut() else {
+        return;
+    };
+    if detail
+        .field_array("gachaObjList")
+        .is_some_and(|rows| !rows.is_empty())
+    {
         return;
     }
-    let selection = |rank| ranks.iter().find(|row| row.rank == rank).map(|row| row.count);
-    let (Some(six), Some(five)) = (selection(SIX_STAR), selection(FIVE_STAR)) else { return };
-    let text = |ty, content: &str| json!({"gachaObject":"TEXT","type":ty,"imageType":0,"param":content});
+    let selection = |rank| {
+        ranks
+            .iter()
+            .find(|row| row.rank == rank)
+            .map(|row| row.count)
+    };
+    let (Some(six), Some(five)) = (selection(SIX_STAR), selection(FIVE_STAR)) else {
+        return;
+    };
+    let text =
+        |ty, content: &str| json!({"gachaObject":"TEXT","type":ty,"imageType":0,"param":content});
     let render = |kind, param| json!({"gachaObject":kind,"type":0,"imageType":0,"param":param});
     let mut objects = vec![
         text(0, "中坚甄选卡池介绍"),
-        text(5, &format!("本期可选择并锁定 {six} 名六星干员及 {five} 名五星干员作为出率提升干员。")),
+        text(
+            5,
+            &format!("本期可选择并锁定 {six} 名六星干员及 {five} 名五星干员作为出率提升干员。"),
+        ),
         text(1, "本期可选干员列表"),
         render("FES_CLASSIC_CHAR", Value::Null),
     ];
@@ -718,10 +920,13 @@ fn ensure_kernel_selection_display(detail: &mut Value, ranks: &[SelectionRank]) 
         render("AVAIL_CHAR", Value::Null),
         text(5, "本池的六星保底计数与中坚寻访共享。"),
     ]);
-    detail.insert("gachaObjGroups".into(), json!([
-        {"groupType":1,"startIndex":0,"endIndex":chosen_index},
-        {"groupType":2,"startIndex":chosen_index,"endIndex":objects.len()}
-    ]));
+    detail.insert(
+        "gachaObjGroups".into(),
+        json!([
+            {"groupType":1,"startIndex":0,"endIndex":chosen_index},
+            {"groupType":2,"startIndex":chosen_index,"endIndex":objects.len()}
+        ]),
+    );
     detail.insert("gachaObjList".into(), json!(objects));
 }
 
@@ -734,13 +939,14 @@ pub fn pool_detail(
     tables: Option<&GachaTables>,
     state: &mut PlayerState,
     pool_id: &str,
+    now: i64,
 ) -> RuleResult<PoolDetail> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let detail = tables
-        .detail(pool_id)
+        .detail_at(pool_id, now)
         .ok_or_else(|| incomplete_pool_detail(pool_id))?;
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     let mut out = detail.clone();
@@ -755,15 +961,22 @@ pub fn pool_detail(
     let up = selected_up(tables, state, pool);
     // 未锁定时展示可选范围，锁定后只显示实际可抽的六星。
     if matches!(pool.rule_type.as_str(), "BACKFLOW" | "SPECIAL") {
-        let six = selections.and_then(|ranks| ranks.iter()
-            .find(|entry| entry.rank == SIX_STAR && entry.percent == 1.0));
-        let rows = object.get_mut("availCharInfo")
+        let six = selections.and_then(|ranks| {
+            ranks
+                .iter()
+                .find(|entry| entry.rank == SIX_STAR && entry.percent == 1.0)
+        });
+        let rows = object
+            .get_mut("availCharInfo")
             .and_then(|info| info.get_mut("perAvailList"))
             .and_then(Value::as_array_mut);
         if let (Some(six), Some(rows)) = (six, rows) {
             let ids = up.as_ref().map(|up| up_for_rank(up, SIX_STAR));
             let candidates = ids.as_ref().unwrap_or(&six.candidates);
-            for row in rows.iter_mut().filter(|row| row["rarityRank"].as_i64() == Some(SIX_STAR)) {
+            for row in rows
+                .iter_mut()
+                .filter(|row| row["rarityRank"].as_i64() == Some(SIX_STAR))
+            {
                 row["charIdList"] = json!(candidates);
             }
         }
@@ -774,12 +987,17 @@ pub fn pool_detail(
         if info.is_null() {
             *info = json!({});
         }
-        let per = info.as_object_mut().or_internal("卡池 upCharInfo 格式异常")?
-            .entry("perCharList").or_insert(Value::Null);
+        let per = info
+            .as_object_mut()
+            .or_internal("卡池 upCharInfo 格式异常")?
+            .entry("perCharList")
+            .or_insert(Value::Null);
         if per.is_null() {
             *per = json!([]);
         }
-        let per = per.as_array_mut().or_internal("卡池 perCharList 格式异常")?;
+        let per = per
+            .as_array_mut()
+            .or_internal("卡池 perCharList 格式异常")?;
         let ranks: Vec<i64> = match &up {
             Value::Object(map) => map
                 .keys()
@@ -796,15 +1014,18 @@ pub fn pool_detail(
             if list.is_empty() {
                 continue;
             }
-            let Some(selection) = selections
-                .and_then(|entries| entries.iter().find(|entry| entry.rank == rank))
+            let Some(selection) =
+                selections.and_then(|entries| entries.iter().find(|entry| entry.rank == rank))
             else {
                 continue;
             };
-            let index = per.iter().position(|entry| entry["rarityRank"] == rank).unwrap_or_else(|| {
-                per.push(json!({"rarityRank": rank}));
-                per.len() - 1
-            });
+            let index = per
+                .iter()
+                .position(|entry| entry["rarityRank"] == rank)
+                .unwrap_or_else(|| {
+                    per.push(json!({"rarityRank": rank}));
+                    per.len() - 1
+                });
             let entry = &mut per[index];
             entry["charIdList"] = json!(list);
             entry["count"] = json!(selection.count);
@@ -815,7 +1036,10 @@ pub fn pool_detail(
     let non_hit = read_pity_record_v3(state, scope, pool_id)?
         .and_then(|record| record.non_hit_before)
         .unwrap_or_else(|| read_pity(state, pool).non_hit);
-    let six_star = tables.six_star_rules.get(pool_id).or_internal("当期寻访缺少六星概率")?;
+    let six_star = tables
+        .six_star_rules
+        .get(pool_id)
+        .or_internal("当期寻访缺少六星概率")?;
     Ok(PoolDetail {
         detail: out,
         has_rate_up: six_star.rate(non_hit) > six_star.base,
@@ -825,7 +1049,8 @@ pub fn pool_detail(
 fn char_rarity_in_detail(detail: &Value, char_id: &str) -> Option<i64> {
     avail_ranks(detail)
         .find(|entry| {
-            entry.field_array("charIdList")
+            entry
+                .field_array("charIdList")
                 .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
         })
         .and_then(|entry| entry.field_i64("rarityRank"))
@@ -845,7 +1070,9 @@ pub fn choose_pool_up(
         return Ok(false);
     }
     let container = some_or!(selection_container(&pool.rule_type), return Ok(false));
-    tables.detail(pool_id).ok_or_else(|| incomplete_pool_detail(pool_id))?;
+    tables
+        .detail(pool_id)
+        .ok_or_else(|| incomplete_pool_detail(pool_id))?;
     let ranks = some_or!(tables.selections.get(pool_id), return Ok(false));
     if !selection_matches(ranks, choose_char) || selected_up(tables, state, pool).is_some() {
         return Ok(false);
@@ -856,10 +1083,7 @@ pub fn choose_pool_up(
     {
         return Ok(false);
     }
-    state.set_value(
-        &["gacha", container, pool_id, "upChar"],
-        choose_char,
-    )?;
+    state.set_value(&["gacha", container, pool_id, "upChar"], choose_char)?;
     Ok(true)
 }
 

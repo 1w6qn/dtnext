@@ -143,7 +143,7 @@ pub(super) fn build(
             let published = rules.uses_published_rules(&id);
             let text = row.nonempty_str("GachaPoolDetail").map(str::trim);
             let resolution = match (valid, published, text) {
-                (true, true, _) => "edition-and-public-rules",
+                (true, true, _) => "prts-derived",
                 (true, false, _) => "native-text",
                 (false, _, None | Some("")) => "absent-text",
                 (false, _, Some("-")) => "placeholder-text",
@@ -155,17 +155,7 @@ pub(super) fn build(
                 .entry(resolution.to_owned())
                 .or_default() += 1;
             let evidence = rules.native_evidence(package, &id);
-            let checked = rules.partial_published_rules(&id);
-            let missing = if valid {
-                Vec::new()
-            } else if checked
-                .as_ref()
-                .is_some_and(|v| v.get("perAvailList").is_some())
-            {
-                vec!["datedFeaturedGroupShares"]
-            } else {
-                unresolved(&rule)
-            };
+            let missing = if valid { Vec::new() } else { unresolved(&rule) };
             let mut item = entry(id.clone(), row.str("GachaPoolName"), rule);
             item.starts_at = positive_time(&row, "OpenTime");
             item.ends_at = positive_time(&row, "EndTime");
@@ -179,7 +169,7 @@ pub(super) fn build(
                 "knownSecondary6":rules.pool(&id).and_then(|p| (!p.sub_6_rarity_char_id.is_empty()).then_some(&p.sub_6_rarity_char_id)),
                 "carousels":carousels, "bundles":[],
                 "nativeDetailStatus": if valid {"validated"} else {"incomplete"},
-                "resolution":resolution, "missing":missing, "nativeFields":evidence, "partialRules":checked,
+                "resolution":resolution, "missing":missing, "nativeFields":evidence,
             }));
             ensure!(
                 ids.insert(id.to_ascii_lowercase(), rows.len()).is_none(),

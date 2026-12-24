@@ -1,27 +1,78 @@
-//! Public rules apply only to audited original-edition windows, never by banner image or family alone.
+//! Reconstruct period rosters from introductions, the four native kernel cohorts, and pool-specific featured IDs.
+//! These are local historical projections, not a recovered server probability table.
+use super::history::{FEATURED, INTRODUCTIONS};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EDITION: &str = "c170d2febda6eda7b8fbac26772cd9a3ba0747b71266ce4ba956d823e891f0b3";
 type Members = BTreeMap<i64, Vec<String>>;
-
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Standard,
+    Classic,
+    Pool,
+}
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    Plain,
+    Single,
+    Double,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Published {
+    pub scope: Scope,
+    pub kind: Kind,
+}
 pub(super) struct Edition {
-    core: [Option<Members>; 4],
-    standard: Option<Members>,
+    core: [Members; 4],
+    introductions: Vec<(i64, i64, i64, String)>,
+    limited: Vec<(i64, String)>,
 }
-
-fn complete(mut members: Members, sizes: [usize; 4]) -> Option<Members> {
-    for (i, n) in sizes.into_iter().enumerate() {
-        let ids = members.get_mut(&(2 + i as i64))?;
-        ids.sort_unstable();
-        ids.dedup();
-        if ids.len() != n {
-            return None;
-        }
+fn join(m: &mut Members, rank: i64, id: &str) {
+    let ids = m.entry(rank).or_default();
+    if !ids.iter().any(|x| x == id) {
+        ids.push(id.to_owned());
     }
-    Some(members)
 }
-
+fn normal_date(ts: i64) -> (i64, i64, i64) {
+    dtnext_rules_core::calendar::civil_from_days((ts + 28800).div_euclid(86400))
+}
+fn core_stage(ts: i64) -> Option<usize> {
+    match ts {
+        1680753600..=1713383999 => Some(0),
+        1713384000..=1744833599 => Some(1),
+        1744833600..=1776283199 => Some(2),
+        1776283200.. => Some(3),
+        _ => None,
+    }
+}
+fn standard_removed(ts: i64) -> Option<usize> {
+    match ts {
+        ..=1680119999 => None,
+        ..=1712779199 => Some(0),
+        ..=1743019199 => Some(1),
+        ..=1774468799 => Some(2),
+        _ => Some(3),
+    }
+}
+fn season(ts: i64) -> i64 {
+    match normal_date(ts).1 {
+        1 | 2 => 0,
+        8 => 1,
+        _ => 2,
+    }
+}
+fn unlimit(ts: i64) -> i64 {
+    let (year, month, _) = normal_date(ts);
+    let month = match month {
+        1 | 2 => 1,
+        8 => 7,
+        5 => 4,
+        11 => 10,
+        _ => month,
+    };
+    dtnext_rules_core::calendar::days_from_civil(year + 1, month, 1) * 86400 - 28800
+}
 impl Edition {
     pub(super) fn read(package: &Package, pools: &BTreeMap<String, PoolInfo>) -> Option<Self> {
         let release = package.release.as_ref()?;
@@ -32,13 +83,7 @@ impl Edition {
         {
             return None;
         }
-        let limited: BTreeSet<_> = pools
-            .values()
-            .filter(|p| p.rule_type == "LIMITED")
-            .map(|p| p.limited_char_id.as_str())
-            .collect();
         let mut core: [Members; 4] = std::array::from_fn(|_| Members::new());
-        let mut standard = Members::new();
         for id in package.keys(CHARACTER_TABLE, CHARS_CONTAINER)? {
             let c = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id)?;
             let rank = c.i64_or_zero("Rarity");
@@ -48,244 +93,414 @@ impl Edition {
             {
                 continue;
             }
-            let token = c.nonempty_str("ClassicPotentialItemId");
-            if let Some(token) = token {
-                let item = package.record(ITEM_TABLE, ITEMS_CONTAINER, token)?;
-                // The four selections were compared with every published member in the pinned
-                // edition. Never use these token ranges on a different package or a different era.
+            if let Some(token) = c.nonempty_str("ClassicPotentialItemId") {
+                let order = package
+                    .record(ITEM_TABLE, ITEMS_CONTAINER, token)?
+                    .i64("SortId")?;
                 let upper = [
                     [1_500_017, 1_400_052, 1_300_048, 1_200_022],
                     [1_500_017, 1_400_053, 1_300_064, 1_200_034],
                     [1_500_017, 1_400_053, 1_300_071, 1_200_042],
                 ];
-                let order = item.i64("SortId")?;
-                for (i, cutoffs) in upper.iter().enumerate() {
-                    if order > 0 && order <= cutoffs[(rank - 2) as usize] {
-                        core[i].entry(rank).or_default().push(id.clone());
+                for (i, cut) in upper.iter().enumerate() {
+                    if order > 0 && order <= cut[(rank - 2) as usize] {
+                        join(&mut core[i], rank, &id);
                     }
                 }
-                core[3].entry(rank).or_default().push(id.clone());
-            }
-            // ItemObtainApproach covers recruitment and collaborations as well as standard draws.
-            if c.str("ItemObtainApproach")
-                .is_some_and(|s| s.starts_with("招募寻访"))
-                && (rank <= 3 || token.is_none())
-                && !limited.contains(id.as_str())
-                && !exclusive(&id, &c)
-            {
-                standard.entry(rank).or_default().push(id);
+                join(&mut core[3], rank, &id);
             }
         }
-        let [a, b, c, d] = core;
+        let expected = [
+            [16, 44, 38, 21],
+            [16, 45, 54, 33],
+            [16, 45, 61, 41],
+            [16, 46, 68, 48],
+        ];
+        for (i, groups) in core.iter_mut().enumerate() {
+            for j in 0..4 {
+                let ids = groups.get_mut(&(j as i64 + 2))?;
+                ids.sort_unstable();
+                if ids.len() != expected[i][j] {
+                    return None;
+                }
+            }
+        }
+        let mut introductions = Vec::new();
+        let mut seen = BTreeSet::new();
+        for &(debut, admitted, ids) in INTRODUCTIONS {
+            for id in ids {
+                let rank = char_rarity(package, id)?;
+                if !(2..=5).contains(&rank) || !seen.insert(*id) {
+                    return None;
+                }
+                introductions.push((debut, admitted, rank, (*id).to_owned()));
+            }
+        }
+        let mut limited: Vec<_> = pools
+            .values()
+            .filter(|p| p.rule_type == "LIMITED" && !p.limited_char_id.is_empty())
+            .map(|p| (p.open_time, p.limited_char_id.clone()))
+            .collect();
+        if let Some(first) = pools.get("NORM_6_0_4") {
+            limited.push((first.open_time, "char_2014_nian".to_owned()));
+        }
+        limited.sort();
+        let mut limited_seen = BTreeSet::new();
+        limited.retain(|(_, c)| limited_seen.insert(c.clone()));
         Some(Self {
-            core: [
-                complete(a, [16, 44, 38, 21]),
-                complete(b, [16, 45, 54, 33]),
-                complete(c, [16, 45, 61, 41]),
-                complete(d, [16, 46, 68, 48]),
-            ],
-            standard: complete(standard, [16, 48, 47, 47]),
+            core,
+            introductions,
+            limited,
         })
     }
-
-    fn cohort(&self, pool: &PoolInfo) -> Option<&Members> {
-        let i = match pool.open_time {
-            1680753600..=1713383999 => 0,
-            1713384000..=1744833599 => 1,
-            1744833600..=1776283199 => 2,
-            1776283200..=1796846400 => 3,
-            _ => return None,
-        };
-        self.core[i].as_ref()
-    }
-
-    pub(super) fn partial(&self, pool: &PoolInfo) -> Option<Value> {
-        match pool.rule_type.as_str() {
-            "CLASSIC" | "CLASSIC_DOUBLE" => Some(json!({
-                "perAvailList":tier_rows(self.cohort(pool)?),"pityScope":"classic","sixStarRamp":{"afterMisses":50,"increment":0.02},
-                "transferThresholds":(pool.rule_type=="CLASSIC_DOUBLE"&&pool.guarantee_name=="中坚选调").then_some([150,300])
-            })),
-            "CLASSIC_ATTAIN"
-                if pool.attain_rare_6_num == 1
-                    && matches!(
-                        pool.pool_id.as_str(),
-                        "CLASSIC_ATTAIN_45_0_2" | "CLASSIC_ATTAIN_57_0_2" | "CLASSIC_ATTAIN_68_0_2"
-                    ) =>
+    // The current standard retentions are checked by core token groups, not by present-day labels alone.
+    fn standard(&self, ts: i64, admission: bool) -> Members {
+        let removed = standard_removed(ts).map(|i| &self.core[i]);
+        let mut m = Members::new();
+        for (debut, admitted, rank, id) in &self.introductions {
+            if ts < if admission { *admitted } else { *debut }
+                || (*rank >= 4
+                    && removed.is_some_and(|c| c.get(rank).is_some_and(|ids| ids.contains(id))))
             {
-                Some(json!({
-                    "firstSix":"preferUnownedFromAttainRare6CharList", "pityScope":"pool",
-                    "unlistedTierMembership":"notEstablished"
-                }))
+                continue;
             }
-            "FESCLASSIC" if matches!(pool.open_time, 1778702400 | 1787169600 | 1794427200) => {
-                Some(json!({
-                    "baseSix":0.02,"baseFive":0.08,"pityScope":"classic"
-                }))
-            }
-            "BACKFLOW" if pool.pool_id == "RETURN_71_0_1" => Some(
-                json!({"pityScope":"pool","sixStarRoster":"selectedOnly","minimumDaysAbsent":180}),
-            ),
-            _ => None,
+            join(&mut m, *rank, id);
         }
+        m
     }
-
-    pub(super) fn detail(&self, package: &Package, pool: &PoolInfo) -> Option<(Value, Published)> {
-        if !verified_window(pool)
-            || pool.open_time <= 0
-            || pool.end_time < pool.open_time
-            || !pool.guarantee_five
-            || pool.guarantee_five_count != Some(10)
-        {
+    fn cohort(&self, ts: i64) -> Option<&Members> {
+        self.core.get(core_stage(ts)?)
+    }
+    pub(super) fn changes(&self, pool: &PoolInfo) -> Vec<i64> {
+        if !matches!(
+            pool.rule_type.as_str(),
+            "NORMAL"
+                | "SINGLE"
+                | "DOUBLE"
+                | "SPECIAL"
+                | "LINKAGE"
+                | "LIMITED"
+                | "BACKFLOW"
+                | SPECIFIED_SIX
+        ) {
+            return Vec::new();
+        }
+        let mut times: Vec<_> = self
+            .introductions
+            .iter()
+            .map(|x| x.1)
+            .chain([1680120000, 1712779200, 1743019200, 1774468800])
+            .filter(|t| *t > pool.open_time && *t <= pool.end_time)
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        times
+    }
+    pub(super) fn detail(
+        &self,
+        package: &Package,
+        pool: &PoolInfo,
+        ts: i64,
+    ) -> Option<(Value, Published)> {
+        if pool.open_time <= 0 || pool.end_time < pool.open_time {
             return None;
         }
-        let classic = matches!(pool.rule_type.as_str(), "CLASSIC" | "CLASSIC_DOUBLE");
         let native = package.record(GACHA_TABLE, "GachaPoolClient", &pool.pool_id)?;
-        let (members, up6, up5) = if classic {
-            if (pool.rule_type == "CLASSIC" && !pool.guarantee_name.is_empty())
-                || (pool.rule_type == "CLASSIC_DOUBLE" && pool.guarantee_name != "中坚选调")
-            {
-                return None;
-            }
-            let meta = dynamic_value(&native, "DynMeta")?;
-            let six = vec![
-                meta.field_str("main6RarityCharId")?.to_owned(),
-                meta.field_str("sub6RarityCharId")?.to_owned(),
-            ];
-            let five = string_list(meta.get("rare5CharList"));
-            if five.len() != 3 {
-                return None;
-            }
-            (self.cohort(pool)?, six, five)
+        let meta = dynamic_value(&native, "DynMeta").unwrap_or_default();
+        let mut scope = Scope::Standard;
+        let mut kind = Kind::Plain;
+        let mut members = self.standard(ts, true);
+        let mut ups = Vec::new();
+        let mut weights = Vec::new();
+        let mut limited = Vec::new();
+        let mut texts = Vec::new();
+        let id = pool.pool_id.as_str();
+        let f = FEATURED.iter().find(|x| x.0 == id);
+        let mut featured = if let Some((_, a, b, c)) = f {
+            vec![a.to_vec(), b.to_vec(), c.to_vec()]
         } else {
-            let (six, five): (&[&str], &[&str]) = match pool.pool_id.as_str() {
-                "SINGLE_80_0_1" => (
-                    &["char_4152_morphs"],
-                    &["char_4240_roland", "char_4105_almond"],
-                ),
-                "SINGLE_80_0_3" => (
-                    &["char_4212_nasti"],
-                    &["char_4214_cairn", "char_4237_jcinta"],
-                ),
-                "DOUBLE_80_0_2" => (
-                    &["char_1043_leizi2", "char_4082_qiubai"],
-                    &["char_4178_alanna", "char_4081_warmy", "char_4191_tippi"],
-                ),
-                "DOUBLE_80_0_4" => (
-                    &["char_4132_ascln", "char_1019_siege2"],
-                    &["char_497_ctable", "char_493_firwhl", "char_4014_lunacu"],
-                ),
-                _ => return None,
-            };
-            if !matches!(
-                (
-                    pool.rule_type.as_str(),
-                    pool.guarantee_name.as_str(),
-                    six.len()
-                ),
-                ("SINGLE", "定向选调", 1) | ("DOUBLE", "标准选调", 2)
-            ) {
+            vec![Vec::new(); 3]
+        };
+        let mut shares = [0.5, 0.5, 0.2];
+        let mut strict = [false; 3];
+        match pool.rule_type.as_str() {
+            "CLASSIC" | "CLASSIC_DOUBLE" => {
+                scope = Scope::Classic;
+                members = self.cohort(pool.open_time)?.clone();
+                featured = vec![
+                    vec![
+                        pool.main_6_rarity_char_id.as_str(),
+                        pool.sub_6_rarity_char_id.as_str(),
+                    ],
+                    vec![],
+                    vec![],
+                ];
+                let five = string_list(meta.get("rare5CharList"));
+                if five.len() != 3 || featured[0].iter().any(|x| x.is_empty()) {
+                    return None;
+                }
+                // Kernel metadata supplies the exact rate-up members; the historical regular rule is 50% per rank.
+                ups.push(up(FIVE_STAR, &five, 0.5)?);
+                if pool.rule_type == "CLASSIC_DOUBLE" {
+                    if pool.guarantee_name != "中坚选调" {
+                        return None;
+                    }
+                    kind = Kind::Double;
+                }
+                for (i, ids) in featured.iter().enumerate() {
+                    if !ids.is_empty() {
+                        ups.push(up(
+                            5 - i as i64,
+                            &ids.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>(),
+                            shares[i],
+                        )?);
+                    }
+                }
+            }
+            "FESCLASSIC" => {
+                scope = Scope::Classic;
+                members = self.cohort(pool.open_time)?.clone();
+                for rank in [4, 5] {
+                    let list =
+                        string_list(meta["rarityPickCharDict"].get(format!("TIER_{}", rank + 1)));
+                    if list.len() < if rank == 5 { 2 } else { 3 }
+                        || list
+                            .iter()
+                            .any(|id| !members.get(&rank).is_some_and(|m| m.contains(id)))
+                    {
+                        return None;
+                    }
+                }
+                texts.push(native_text::text(
+                    5,
+                    "先选定两名六星和三名五星；选定后本期不变。",
+                ));
+            }
+            "SPECIAL" | "BACKFLOW" => {
+                if pool.rule_type == "BACKFLOW" {
+                    scope = Scope::Pool;
+                }
+                let m6 = string_list(meta["rarityPickCharDict"].get("TIER_6"));
+                let m5 = string_list(meta["rarityPickCharDict"].get("TIER_5"));
+                if m6.len() < 3 || m5.len() < 3 {
+                    return None;
+                }
+                members.insert(5, m6);
+                for id in m5 {
+                    join(&mut members, 4, &id);
+                }
+                texts.push(native_text::text(
+                    5,
+                    "先锁定三名六星和三名五星；六星仅出锁定目标，锁定五星合计占五星出率60%。",
+                ));
+            }
+            "ATTAIN" | "CLASSIC_ATTAIN" => {
+                let six = string_list(meta.get("attainRare6CharList"));
+                if pool.attain_rare_6_num != 1 || six.is_empty() {
+                    return None;
+                }
+                scope = Scope::Pool;
+                members = if pool.rule_type == "CLASSIC_ATTAIN" {
+                    self.cohort(pool.open_time)?.clone()
+                } else {
+                    let cutoff = self
+                        .introductions
+                        .iter()
+                        .filter(|x| six.contains(&x.3))
+                        .map(|x| x.0)
+                        .max()?;
+                    let mut m = self.standard(cutoff, false);
+                    // Retirements apply at this celebration's actual date, not its content cutoff.
+                    if let Some(i) = standard_removed(pool.open_time) {
+                        for r in [4, 5] {
+                            m.get_mut(&r)?
+                                .retain(|x| !self.core[i].get(&r).is_some_and(|v| v.contains(x)));
+                        }
+                    }
+                    m
+                };
+                members.insert(5, six);
+                texts.push(native_text::text(
+                    5,
+                    "首次六星优先本池尚未获得的六星；全已拥有时从本池六星中随机获得。",
+                ));
+            }
+            SPECIFIED_SIX => {
+                let six = string_list(meta.get("charIdList"));
+                if six.len() != 10 {
+                    return None;
+                }
+                members.insert(5, six);
+            }
+            "NORMAL" | "SINGLE" | "DOUBLE" | "LIMITED" | "LINKAGE" => {
+                f?;
+                if pool.rule_type == "NORMAL" && featured[0].len() == 4 && featured[1].len() == 6 {
+                    strict = [true, true, false];
+                    shares = [1.0, 1.0, 0.2];
+                } else if pool.rule_type == "NORMAL"
+                    && featured[0].len() == 3
+                    && featured[1].len() == 3
+                    && featured[2].len() == 3
+                {
+                    strict = [true, false, false];
+                    shares = [1.0, 0.6, 0.45];
+                }
+                if pool.rule_type == "SINGLE" {
+                    if featured[0].len() != 1 || pool.guarantee_name != "定向选调" {
+                        return None;
+                    }
+                    kind = Kind::Single;
+                }
+                if pool.rule_type == "DOUBLE" {
+                    if featured[0].len() != 2 || pool.guarantee_name != "标准选调" {
+                        return None;
+                    }
+                    kind = Kind::Double;
+                }
+                if pool.rule_type == "LINKAGE" {
+                    scope = Scope::Pool;
+                    if featured[0].len() != 1
+                        || featured[1].is_empty()
+                        || featured[1].len() > 2
+                        || pool.linkage_rule_id.is_empty()
+                        || pool.guarantee_target_6_count.max(pool.loop_target_6_count) != 120
+                    {
+                        return None;
+                    }
+                    if !pool.guarantee_target_6_char.is_empty()
+                        && featured[0][0] != pool.guarantee_target_6_char
+                    {
+                        return None;
+                    }
+                    if featured[1].len() == 2 {
+                        texts.push(native_text::text(5,"首次获得任意一名当期概率上升的5星干员后，下一次获得5星干员时必定是另一名，仅一次。"));
+                    }
+                    if pool.loop_target_6_count == 120 {
+                        texts.push(native_text::text(5,"每120次内获得联动六星，获得后重新累计。前50次寻访没有获得本期出率上升的5星干员，则下一次五星为本期UP，仅一次。"));
+                    } else {
+                        texts.push(native_text::text(5, "前120次内必得本期联动六星，仅一次。"));
+                    }
+                }
+                if pool.rule_type == "LIMITED" || id == "NORM_6_0_4" {
+                    scope = Scope::Pool;
+                    shares[0] = 0.7;
+                    if featured[0].len() != 2 || featured[1].is_empty() {
+                        return None;
+                    }
+                    if id != "NORM_6_0_4" {
+                        if !featured[0].contains(&pool.limited_char_id.as_str())
+                            || pool.lmtgsid.is_empty()
+                        {
+                            return None;
+                        }
+                        limited.push(pool.limited_char_id.clone());
+                        let mut old: Vec<_> = self
+                            .limited
+                            .iter()
+                            .filter(|(start, c)| {
+                                *start < pool.open_time
+                                    && season(*start) == season(pool.open_time)
+                                    && unlimit(*start) <= pool.open_time
+                                    && !featured[0].contains(&c.as_str())
+                            })
+                            .cloned()
+                            .collect();
+                        old.sort_by(|a, b| b.0.cmp(&a.0));
+                        let mut seen = BTreeSet::new();
+                        old.retain(|x| seen.insert(x.1.clone()));
+                        for (i, (_, c)) in old.into_iter().enumerate() {
+                            join(&mut members, 5, &c);
+                            limited.push(c.clone());
+                            if i < 3 {
+                                weights.push(json!({"rarityRank":5,"charId":c,"weight":500}));
+                            }
+                        }
+                        texts.push(native_text::text(5,"当期双六星合占70%；已解限的同系列旧限定可出，最近三名非UP旧限定权重为普通候选五倍。每抽一份数据契约。"));
+                        if pool.has_free_char && pool.free_count == 300 {
+                            texts.push(native_text::text(
+                                5,
+                                "累计300次可额外领取当期限定一次，不增加契约，不改变六星保底。",
+                            ));
+                        }
+                    }
+                }
+                // The debut issue includes the whole release cohort immediately, even when
+                // an accompanying low-rarity operator has no UP slot. Other pools use admission.
+                if self.introductions.iter().any(|(debut, _, _, id)| {
+                    (*debut - pool.open_time).abs() <= 43200
+                        && featured.iter().flatten().any(|x| *x == id)
+                }) {
+                    for (debut, _, rank, id) in &self.introductions {
+                        if (*debut - pool.open_time).abs() <= 43200 && *debut <= ts + 43200 {
+                            join(&mut members, *rank, id);
+                        }
+                    }
+                }
+                for (i, ids) in featured.iter().enumerate() {
+                    let rank = 5 - i as i64;
+                    if strict[i] {
+                        members.insert(rank, ids.iter().map(|id| (*id).to_owned()).collect());
+                    } else {
+                        for id in ids {
+                            join(&mut members, rank, id);
+                        }
+                    }
+                    if !ids.is_empty() {
+                        ups.push(up(
+                            rank,
+                            &ids.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>(),
+                            shares[i],
+                        )?);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        for (rank, ids) in &mut members {
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.is_empty() || ids.iter().any(|id| char_rarity(package, id) != Some(*rank)) {
                 return None;
             }
-            (
-                self.standard.as_ref()?,
-                six.iter().map(|x| (*x).to_owned()).collect(),
-                five.iter().map(|x| (*x).to_owned()).collect(),
-            )
+        }
+        if members.len() != 4 {
+            return None;
+        }
+        let family = match scope {
+            Scope::Standard => "标准",
+            Scope::Classic => "中坚",
+            Scope::Pool => "本期独立",
         };
-        let facts = Published {
-            classic,
-            kind: match pool.rule_type.as_str() {
-                "DOUBLE" | "CLASSIC_DOUBLE" => Kind::Double,
-                "SINGLE" => Kind::Single,
-                "CLASSIC" => Kind::Plain,
-                _ => return None,
-            },
-        };
-        let ups=[(SIX_STAR,up6),(FIVE_STAR,up5)].into_iter().map(|(rank,ids)| json!({"rarityRank":rank,"count":ids.len(),"percent":0.5/(ids.len() as f64),"charIdList":ids})).collect::<Vec<_>>();
-        let avail = tier_rows(members);
-        let family = if classic { "中坚" } else { "标准" };
         let mut objects = vec![
-            native_text::text(0, &format!("{family}寻访")),
+            native_text::text(0, "本地历史规则推导"),
             native_text::render("UP_CHAR"),
             native_text::render("AVAIL_CHAR"),
             native_text::text(
                 5,
                 &format!(
-                    "六星基础出率2%；连续50抽未出六星，从第51抽起每抽增加2个百分点，上限100%。{family}池共享六星计数，获得六星即重置。前10抽至少获得一名五星或以上干员。"
+                    "六星基础出率2%；连续50抽未出六星，从第51抽起每抽增加2个百分点，上限100%。{family}保底，获得六星即重置。"
                 ),
             ),
         ];
-        match facts.kind {Kind::Double=>objects.push(native_text::text(5,"本期累计150抽以后，下一名六星为本期两名UP之一；累计300抽以后，下一名六星为另一名。各触发一次，不跨期。")),Kind::Single=>objects.push(native_text::text(5,"本期连续150抽未获当期六星UP，之后下一名六星必为该UP，仅一次，不跨期。")),Kind::Plain=>{}}
+        if pool.guarantee_five {
+            objects.push(native_text::text(5, "前10抽至少获得一名五星或以上干员。"));
+        }
+        match kind{Kind::Double=>objects.push(native_text::text(5,"本期累计150抽以后，下一个六星为本期双UP之一；累计300抽以后，下一个六星为另一名，各一次。")),Kind::Single=>objects.push(native_text::text(5,"连续150抽未获六星UP后，下一名六星为本期UP，仅一次。")),Kind::Plain=>{}}
+        objects.extend(texts);
         Some((
-            json!({"gachaObjGroups":null,"availCharInfo":{"perAvailList":avail},"upCharInfo":{"perCharList":ups},"limitedChar":[],"weightUpCharInfoList":[],"gachaObjList":objects}),
-            facts,
+            json!({"gachaObjGroups":null,"availCharInfo":{"perAvailList":tier_rows(&members)},"upCharInfo":{"perCharList":ups},"limitedChar":limited,"weightUpCharInfoList":weights,"gachaObjList":objects}),
+            Published { scope, kind },
         ))
     }
 }
-
-fn tier_rows(members: &Members) -> Vec<Value> {
-    members
-        .iter()
-        .rev()
-        .map(|(rank, ids)| {
-            json!({"rarityRank":rank,"charIdList":ids,
-        "totalPercent":match rank {5=>0.02,4=>0.08,3=>0.5,_=>0.4}})
-        })
-        .collect()
+fn tier_rows(m: &Members) -> Vec<Value> {
+    m.iter().rev().map(|(rank,ids)|json!({"rarityRank":rank,"charIdList":ids,"totalPercent":match rank{5=>0.02,4=>0.08,3=>0.5,_=>0.4}})).collect()
 }
-
-#[derive(Clone, Copy)]
-pub(super) enum Kind {
-    Plain,
-    Single,
-    Double,
-}
-#[derive(Clone, Copy)]
-pub(super) struct Published {
-    pub classic: bool,
-    pub kind: Kind,
-}
-
-// The recruitment label also covers recruit-only operators and collaboration banners.
-fn exclusive(id: &str, c: &Record<'_>) -> bool {
-    matches!(
-        id,
-        "char_211_adnach" | "char_127_estell" | "char_155_tiger" | "char_163_hpsts"
-    ) || matches!(
-        c.str("TeamId"),
-        Some("rainbow" | "laios" | "mujica" | "sees")
-    ) || c
-        .str("DisplayNumber")
-        .is_some_and(|code| code.starts_with("MH"))
-}
-
-// In this immutable edition every fixed kernel double from April 3, 2025 through
-// December 10, 2026 was verified individually. Non-fixed events have different rules.
-fn verified_window(pool: &PoolInfo) -> bool {
-    (pool.rule_type == "CLASSIC_DOUBLE" && (1743624000..=1796846400).contains(&pool.open_time))
-        || matches!(
-            pool.pool_id.as_str(),
-            "CLASSIC_37_0_1"
-                | "CLASSIC_37_0_2"
-                | "CLASSIC_38_0_3"
-                | "CLASSIC_41_0_1"
-                | "CLASSIC_42_0_1"
-                | "CLASSIC_42_0_2"
-                | "CLASSIC_42_0_3"
-                | "CLASSIC_45_0_1"
-                | "CLASSIC_47_0_3"
-                | "CLASSIC_48_0_1"
-                | "CLASSIC_48_0_2"
-                | "CLASSIC_49_0_1"
-                | "CLASSIC_51_0_1"
-                | "CLASSIC_53_0_1"
-                | "CLASSIC_55_0_2"
-                | "CLASSIC_56_0_2"
-                | "CLASSIC_57_0_3"
-                | "CLASSIC_58_0_4"
-                | "SINGLE_80_0_1"
-                | "SINGLE_80_0_3"
-                | "DOUBLE_80_0_2"
-                | "DOUBLE_80_0_4"
-        )
+fn up(rank: i64, ids: &[String], share: f64) -> Option<Value> {
+    if ids.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"rarityRank":rank,"charIdList":ids,"count":ids.len(),"percent":share/ids.len() as f64}),
+    )
 }

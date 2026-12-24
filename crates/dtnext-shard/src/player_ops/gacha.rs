@@ -1,5 +1,5 @@
-use crate::*;
 use crate::persist::{OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR};
+use crate::*;
 use dtnext_rules::gacha::Draw;
 
 player_operation! { |uid, now|
@@ -11,10 +11,10 @@ player_operation! { |uid, now|
 
 player_operation! {
     GachaPoolDetail { pool_id: String, group_type: Option<i64> }
-    [Skip] |worker, uid, _now| {
+    [Skip] |worker, uid, now| {
         let gacha = worker.resources.gacha.clone();
         let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
-        let pool = dtnext_rules::pool_detail(gacha.as_deref(), &mut player.player, &pool_id)?;
+        let pool = dtnext_rules::pool_detail(gacha.as_deref(), &mut player.player, &pool_id, now)?;
         Ok(ShardReply::plain(response::get_pool_detail_body(
             &serde_json::to_vec(&pool.detail)?,
             group_type.unwrap_or(0),

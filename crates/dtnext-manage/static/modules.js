@@ -46,7 +46,7 @@ async function loadCatalog() {
         const pool = item.poolData;
         const images = [...(pool?.carousels || []).map(row => row.spriteId), ...(pool?.bundles || [])];
         values.push(images.join(" · ") || "无已关联图片",
-          !pool ? "—" : pool.resolution === "edition-and-public-rules" ? "原包与当期公告已核对" : pool.nativeDetailStatus === "validated" ? "原包详情已验证" : "缺少完整规则");
+          !pool ? "—" : pool.resolution === "prts-derived" ? "本地历史规则推导" : pool.nativeDetailStatus === "validated" ? "原包详情已验证" : "缺少完整规则");
       }
       return tableRow(...values.map((value, i) => cell(value, i === 1 ? "mono" : "")));
     });

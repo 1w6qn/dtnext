@@ -440,7 +440,7 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
                             .or_else(|| data["bundles"][0].as_str())
                             .unwrap_or("无已关联图片");
                         let status = match data["resolution"].as_str() {
-                            Some("edition-and-public-rules") => "原包与当期公告已核对",
+                            Some("prts-derived") => "本地历史规则推导",
                             Some("native-text") => "原包详情已验证",
                             _ if data["nativeDetailStatus"] == "validated" => "已验证",
                             _ => "缺少可执行的本期规则",

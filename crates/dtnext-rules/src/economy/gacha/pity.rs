@@ -25,7 +25,11 @@ pub(super) mod shared {
             .pool(pool_id)
             .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
         if let Some(facts) = tables.published.get(pool_id) {
-            return Ok(if facts.classic { "classic" } else { "standard" }.to_owned());
+            return Ok(match facts.scope {
+                super::super::published::Scope::Classic => "classic".to_owned(),
+                super::super::published::Scope::Standard => "standard".to_owned(),
+                super::super::published::Scope::Pool => format!("pool:{pool_id}"),
+            });
         }
         if pool.rule_type == "BACKFLOW" {
             return Ok(format!("pool:{pool_id}"));
@@ -33,9 +37,7 @@ pub(super) mod shared {
         fn collect(value: &Value, scopes: &mut (bool, bool)) {
             match value {
                 Value::Array(values) => values.iter().for_each(|value| collect(value, scopes)),
-                Value::Object(object)
-                    if object.field_str("gachaObject") == Some("TEXT") =>
-                {
+                Value::Object(object) if object.field_str("gachaObject") == Some("TEXT") => {
                     let text = some_or!(object.field_str("param"), return);
                     let mut plain = String::with_capacity(text.len());
                     let mut in_tag = false;
@@ -75,9 +77,9 @@ pub(super) mod shared {
         pool_id: &str,
     ) -> RuleResult<String> {
         if tables.published.contains_key(pool_id)
-            || tables.pool(pool_id).is_some_and(|pool| {
-                matches!(pool.rule_type.as_str(), "SINGLE" | "CLASSIC_DOUBLE")
-            })
+            || tables
+                .pool(pool_id)
+                .is_some_and(|pool| matches!(pool.rule_type.as_str(), "SINGLE" | "CLASSIC_DOUBLE"))
         {
             let isolated = format!("pool:{pool_id}");
             if state.contains(&["dnExt", "gacha", "pityV3", &isolated]) {
@@ -99,24 +101,37 @@ pub(super) mod shared {
             "fresh" | "wal" | "six_star" => record.non_hit_before.is_some(),
             _ => false,
         };
-        RuleError::internal_if(!scope_valid || !count_valid || !source_valid || record.source_ts < 0, "v3 寻访保底来源记录无效")?;
+        RuleError::internal_if(
+            !scope_valid || !count_valid || !source_valid || record.source_ts < 0,
+            "v3 寻访保底来源记录无效",
+        )?;
         Ok(())
     }
 
-    pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64) -> RuleResult {
+    pub(crate) fn reset_return_pity(
+        state: &mut PlayerState,
+        pool_id: &str,
+        now: i64,
+    ) -> RuleResult {
         state.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
         state.remove_value_with_delta(&["gacha", "normal", pool_id])?;
         crate::ext::ext_remove(state, &["gacha", "normal", pool_id])?;
         fresh_origin_v3(state)?;
-        store_pity_record(state, &GachaPityRecord {
-            scope: format!("pool:{pool_id}"),
-            non_hit_before: Some(0),
-            source: "wal".into(),
-            source_ts: now,
-        })
+        store_pity_record(
+            state,
+            &GachaPityRecord {
+                scope: format!("pool:{pool_id}"),
+                non_hit_before: Some(0),
+                source: "wal".into(),
+                source_ts: now,
+            },
+        )
     }
 
-    pub(in super::super) fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> RuleResult {
+    pub(in super::super) fn store_pity_record(
+        state: &mut PlayerState,
+        record: &GachaPityRecord,
+    ) -> RuleResult {
         let path = ["gacha", "pityV3", record.scope.as_str()];
         ext_set_i64(state, &[path[0], path[1], path[2], "version"], 3)?;
         crate::ext::ext_set(
@@ -184,7 +199,10 @@ pub(super) mod shared {
             return Ok(None);
         }
         let count = state.get(&["dnExt", "gacha", "pityV3", &scope, "nonHit"]);
-        RuleError::internal_if(count.as_ref().is_some_and(|value| value.as_i64().is_none()), "v3 寻访保底计数类型无效")?;
+        RuleError::internal_if(
+            count.as_ref().is_some_and(|value| value.as_i64().is_none()),
+            "v3 寻访保底计数类型无效",
+        )?;
         fresh_origin_v3(state)?;
         let record = GachaPityRecord {
             non_hit_before: count.and_then(|value| value.as_i64()),
@@ -223,15 +241,17 @@ pub(super) mod shared {
         Ok(record)
     }
 
-    pub(in super::super) fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> RuleResult {
+    pub(in super::super) fn advance_pity_v3(
+        record: &mut GachaPityRecord,
+        rank: i64,
+        now: i64,
+    ) -> RuleResult {
         if rank == SIX_STAR {
             record.non_hit_before = Some(0);
             record.source = "six_star".to_string();
             record.source_ts = now;
         } else if let Some(count) = record.non_hit_before {
-            record.non_hit_before = Some(
-                count.checked_add(1).or_internal("v3 寻访连续计数溢出")?,
-            );
+            record.non_hit_before = Some(count.checked_add(1).or_internal("v3 寻访连续计数溢出")?);
         }
         Ok(())
     }
@@ -241,13 +261,20 @@ pub(super) mod shared {
         PityState {
             cnt: state.get_i64_or_zero(&["gacha", "normal", pool_id, "cnt"]),
             max_cnt: pool.guarantee_five_count.unwrap_or(0),
-            avail: pool.guarantee_five && state.get(&["gacha", "normal", pool_id, "avail"])
-                .and_then(|value| value.as_bool()).unwrap_or(true),
+            avail: pool.guarantee_five
+                && state
+                    .get(&["gacha", "normal", pool_id, "avail"])
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(true),
             non_hit: ext_get_i64(state, &["gacha", "normal", pool_id, "nonHit"]).unwrap_or(0),
         }
     }
 
-    pub(in super::super) fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> RuleResult {
+    pub(in super::super) fn write_pity(
+        state: &mut PlayerState,
+        pool_id: &str,
+        pity: &PityState,
+    ) -> RuleResult {
         // 客户端展示的 rarity 从 4 起。逐字段写入，避免 Raw 对象阻断后续子路径。
         if !state.contains(&["gacha", "normal", pool_id]) {
             state.set_i64(&["gacha", "normal", pool_id, "cnt"], 0)?;
@@ -271,14 +298,14 @@ pub(super) mod shared {
 pub(super) mod guarantee {
     // 目标保障仅改变已抽中星级内的候选，不提高该星级概率。next5 含义未确认，一次性五星记录仅存于 dnExt。
 
-    use std::collections::BTreeSet;
-    use dtnext_rules_core::prelude::*;
-    use serde::{Deserialize, Serialize};
     use super::super::{
-        avail_chars, char_rarity, gacha_pity_scope, static_up_list, GachaTables, PoolInfo, FIVE_STAR,
-        SIX_STAR,
+        FIVE_STAR, GachaTables, PoolInfo, SIX_STAR, avail_chars, char_rarity, gacha_pity_scope,
+        static_up_list,
     };
     use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
+    use dtnext_rules_core::prelude::*;
+    use serde::{Deserialize, Serialize};
+    use std::collections::BTreeSet;
 
     const LEDGER_ROOT: &str = "guaranteesV3";
     const LOCAL_SOURCE: &str = "local_v3";
@@ -342,7 +369,10 @@ pub(super) mod guarantee {
     }
 
     fn existing(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<Option<Ledger>> {
-        let value = some_or!(ext_get(state, &["gacha", LEDGER_ROOT, &pool.pool_id]), return Ok(None));
+        let value = some_or!(
+            ext_get(state, &["gacha", LEDGER_ROOT, &pool.pool_id]),
+            return Ok(None)
+        );
         let ledger: Ledger = serde_json::from_value(value)
             .map_err(|error| RuleError::internal(format!("目标保障账本解码失败：{error}")))?;
         ledger.validate(pool)?;
@@ -350,15 +380,18 @@ pub(super) mod guarantee {
     }
 
     /// 必须在本次 write_pity 之前调用，避免把刚写出的 cnt=1 误当作旧档计数。
-    fn initialize(state: &mut PlayerState, tables: &GachaTables, pool: &PoolInfo) -> RuleResult<Ledger> {
+    fn initialize(
+        state: &mut PlayerState,
+        tables: &GachaTables,
+        pool: &PoolInfo,
+    ) -> RuleResult<Ledger> {
         if let Some(ledger) = existing(state, pool)? {
             return Ok(ledger);
         }
         let count = state.get_i64(&["gacha", "normal", &pool.pool_id, "cnt"]);
         let fresh_origin = ext_get_i64(state, &["gacha", "freshOriginV3"]) == Some(1);
         let scope = gacha_pity_scope(tables, &pool.pool_id)?;
-        let fresh_scope = ext_get_str(state, &["gacha", "pityV3", &scope, "source"])
-            .as_deref()
+        let fresh_scope = ext_get_str(state, &["gacha", "pityV3", &scope, "source"]).as_deref()
             == Some("fresh")
             && ext_get_i64(state, &["gacha", "pityV3", &scope, "nonHit"]) == Some(0);
         // 非零官方计数优先：即使共享组六星来源 fresh，也不能抹去这个池已有的历史。
@@ -397,7 +430,8 @@ pub(super) mod guarantee {
                 ledger.single_used = used;
             }
         } else if matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") {
-            if let Some(sixes) = state.get_i64(&["gacha", "attain", &pool.pool_id, "attain6Count"]) {
+            if let Some(sixes) = state.get_i64(&["gacha", "attain", &pool.pool_id, "attain6Count"])
+            {
                 RuleError::internal_if(sixes < 0, "首六星保障计数无效")?;
                 ledger.history = "official_attain".to_string();
                 ledger.attain_sixes = sixes;
@@ -430,7 +464,9 @@ pub(super) mod guarantee {
     }
 
     fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<String> {
-        let detail = tables.detail(&pool.pool_id).or_internal("卡池缺少本期保障详情")?;
+        let detail = tables
+            .detail(&pool.pool_id)
+            .or_internal("卡池缺少本期保障详情")?;
         let mut text = String::new();
         if let Some(list) = detail.get("gachaObjList") {
             plain_text(list, &mut text);
@@ -514,7 +550,9 @@ pub(super) mod guarantee {
         } else if matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") {
             RuleError::internal_if(pool.attain_rare_6_num != 1, "首六星保障次数配置尚未核验")?;
             if rank == SIX_STAR && ledger.known() && ledger.attain_sixes < pool.attain_rare_6_num {
-                let detail = tables.detail(&pool.pool_id).or_internal("首六星保障缺少本池候选")?;
+                let detail = tables
+                    .detail(&pool.pool_id)
+                    .or_internal("首六星保障缺少本池候选")?;
                 let all = valid_ids(package, avail_chars(detail, SIX_STAR), SIX_STAR);
                 let mut owned: BTreeSet<String> = state
                     .get(&["dexNav", "character"])
@@ -523,8 +561,7 @@ pub(super) mod guarantee {
                         characters
                             .into_iter()
                             .filter_map(|(id, value)| {
-                                let obtained = value.field_i64("count").unwrap_or(0)
-                                    > 0
+                                let obtained = value.field_i64("count").unwrap_or(0) > 0
                                     || value.field_i64("charInstId").unwrap_or(0) > 0;
                                 obtained.then_some(id)
                             })
@@ -533,10 +570,11 @@ pub(super) mod guarantee {
                     .unwrap_or_default();
                 // 图鉴记录表示“曾获得过”；在队实例也能证明已持有，避免不完整导入档误算未持有。
                 if let Some(Value::Object(characters)) = state.get(&["troop", "chars"]) {
-                    owned.extend(characters.values().filter_map(|character| {
-                        character.field_str("charId")
-                            .map(str::to_string)
-                    }));
+                    owned.extend(
+                        characters.values().filter_map(|character| {
+                            character.field_str("charId").map(str::to_string)
+                        }),
+                    );
                 }
                 let missing: Vec<String> = all
                     .iter()
@@ -555,7 +593,8 @@ pub(super) mod guarantee {
                     return nonempty(up.into_iter().filter(|id| id != first).collect());
                 }
             }
-            let first_threshold = number_between(&text, "前", "次寻访没有获得本期出率上升的5星干员");
+            let first_threshold =
+                number_between(&text, "前", "次寻访没有获得本期出率上升的5星干员");
             if ledger.first_up_five.is_none()
                 && first_threshold.is_some_and(|threshold| ledger.pulls >= threshold)
             {
@@ -582,11 +621,11 @@ pub(super) mod guarantee {
         }
         RuleError::internal_if(now < 0, "寻访目标保障业务时间无效")?;
         let rank = char_rarity(package, char_id).or_internal("寻访目标保障收到未知干员")?;
-        let mut ledger =
-            existing(state, pool)?.or_internal("寻访目标保障缺少抽前初始化")?;
+        let mut ledger = existing(state, pool)?.or_internal("寻访目标保障缺少抽前初始化")?;
         ledger.pulls = ledger
             .pulls
-            .checked_add(1).or_internal("寻访目标保障次数溢出")?;
+            .checked_add(1)
+            .or_internal("寻访目标保障次数溢出")?;
         ledger.updated_at = Some(now);
         if pool.rule_type == "SINGLE" && ledger.known() {
             let threshold = single_threshold(tables, pool)?;
@@ -600,7 +639,8 @@ pub(super) mod guarantee {
                 } else {
                     ledger.single_misses = ledger
                         .single_misses
-                        .checked_add(1).or_internal("定向选调连续次数溢出")?;
+                        .checked_add(1)
+                        .or_internal("定向选调连续次数溢出")?;
                 }
             }
             state.set_i64(
@@ -619,7 +659,8 @@ pub(super) mod guarantee {
                     json!(up[0]),
                 )?;
             }
-        } else if matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") && rank == SIX_STAR {
+        } else if matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") && rank == SIX_STAR
+        {
             if ledger.known() {
                 if ledger.attain_sixes < pool.attain_rare_6_num {
                     ledger.attain_sixes += 1;
