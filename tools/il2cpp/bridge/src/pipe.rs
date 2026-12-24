@@ -103,6 +103,7 @@ mod sys {
             security_attributes: *mut c_void,
         ) -> *mut c_void;
         pub fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
+        pub fn GetNamedPipeServerProcessId(pipe: *mut c_void, pid: *mut u32) -> i32;
         pub fn DisconnectNamedPipe(pipe: *mut c_void) -> i32;
         pub fn ReadFile(
             file: *mut c_void,
@@ -158,6 +159,7 @@ mod sys {
     pub const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
     pub const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
     pub const PIPE_WAIT: u32 = 0x0000_0000;
+    pub const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x0000_0008;
     pub const PIPE_UNLIMITED_INSTANCES: u32 = 255;
     pub const GENERIC_READ: u32 = 0x8000_0000;
     pub const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -201,7 +203,7 @@ fn serve_named_pipe<H: Host>(
             CreateNamedPipeW(
                 name.as_ptr(),
                 PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 PIPE_UNLIMITED_INSTANCES,
                 64 * 1024,
                 64 * 1024,
@@ -415,6 +417,7 @@ fn exchange_named_pipe_timeout(
     pipe_name: &str,
     request_line: &str,
     timeout: Duration,
+    expected_pid: Option<u32>,
 ) -> Result<String> {
     use sys::*;
     let request = request_line.trim();
@@ -456,6 +459,15 @@ fn exchange_named_pipe_timeout(
         }
         std::thread::sleep(remaining(deadline, "连接")?.min(Duration::from_millis(25)));
     };
+    if let Some(expected) = expected_pid {
+        let mut actual = 0u32;
+        if expected == 0
+            || unsafe { GetNamedPipeServerProcessId(handle.0, &mut actual) } == 0
+            || actual != expected
+        {
+            bail!("safe observation pipe server PID mismatch")
+        }
+    }
     let mut payload = request.as_bytes().to_vec();
     payload.push(b'\n');
     let mut offset = 0;
@@ -521,6 +533,7 @@ fn exchange_named_pipe_timeout(
     _pipe_name: &str,
     _request_line: &str,
     _timeout: Duration,
+    _expected_pid: Option<u32>,
 ) -> Result<String> {
     bail!("命名管道只在 Windows 上实现")
 }
@@ -546,7 +559,16 @@ pub fn exchange_timeout(endpoint: &str, request_line: &str, timeout: Duration) -
         };
         return exchange_tcp(address, &request, timeout);
     }
-    exchange_named_pipe_timeout(endpoint, request_line, timeout)
+    exchange_named_pipe_timeout(endpoint, request_line, timeout, None)
+}
+
+pub fn exchange_safe_pid(request: &str, expected_pid: u32) -> Result<String> {
+    exchange_named_pipe_timeout(
+        crate::DEFAULT_PIPE,
+        request,
+        Duration::from_secs(3),
+        Some(expected_pid),
+    )
 }
 
 fn request_bytes(request_line: &str) -> Result<Vec<u8>> {

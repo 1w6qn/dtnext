@@ -18,15 +18,16 @@ pub mod automation;
 pub(crate) mod battle_video;
 include!("plugin/settings.rs");
 pub mod catalog;
-pub mod lua_package;
-pub mod repository;
 pub mod copilot_import;
 pub mod hotkeys;
 pub mod loader;
+pub mod lua_package;
 pub mod network;
 #[cfg(any(windows, target_os = "android"))]
 pub mod overlay;
 pub mod recording;
+pub mod repository;
+pub(crate) mod safe_observation;
 
 /// 动态插件 ABI 版本。新增字段时递增，加载器会拒绝不认识的版本。
 pub const PLUGIN_API_VERSION: u32 = 1;

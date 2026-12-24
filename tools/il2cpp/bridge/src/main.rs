@@ -273,6 +273,13 @@ enum Command {
         #[command(subcommand)]
         action: NetworkCommand,
     },
+    /// Explicit local-only safe observations; never starts or installs the adapter.
+    SafeNetwork {
+        #[arg(long)]
+        expected_pid: u32,
+        #[command(subcommand)]
+        action: SafeNetworkCommand,
+    },
     /// 读取插件事件（默认最近 100 条）。
     Events {
         #[arg(long)]
@@ -347,6 +354,26 @@ enum ClientSolverAction {
     Status,
     /// 停止提交后续操作。
     Stop,
+}
+
+#[derive(Subcommand)]
+enum SafeNetworkCommand {
+    Status,
+    Start,
+    List {
+        #[arg(long)]
+        session: u64,
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+        #[arg(long, default_value_t = 100)]
+        limit: u64,
+    },
+    Stop {
+        #[arg(long)]
+        session: u64,
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -470,17 +497,80 @@ fn main_inner() -> Result<()> {
     if let Command::Host { dll, via_dll } = &cli.command {
         return host_command(&cli.pipe, dll, via_dll.as_deref());
     }
-    if let Command::ClientSolver { action, expected_pid } = &cli.command {
+    if let Command::SafeNetwork {
+        expected_pid,
+        action,
+    } = &cli.command
+    {
+        if !cfg!(windows) || cli.pipe != DEFAULT_PIPE || *expected_pid == 0 {
+            bail!("safe observation requires the checked Windows local pipe")
+        }
+        let (name, args) = match action {
+            SafeNetworkCommand::Status => ("safe-status", json!({})),
+            SafeNetworkCommand::Start => ("safe-start", json!({})),
+            SafeNetworkCommand::List {
+                session,
+                since,
+                limit,
+            } => (
+                "safe-list",
+                json!({"session":session,"since":since,"limit":limit}),
+            ),
+            SafeNetworkCommand::Stop { session, since } => {
+                ("safe-stop", json!({"session":session,"since":since}))
+            }
+        };
+        let req = json!({"op":"safe_network","name":name,"args":[args]});
+        let response = il2cpp_bridge::pipe::exchange_safe_pid(&req.to_string(), *expected_pid)?;
+        let value: Value = serde_json::from_str(&response)
+            .map_err(|_| anyhow::anyhow!("invalid safe observation response"))?;
+        if value["ok"] != true {
+            bail!("safe observation unavailable, producer inactive or lease expired")
+        }
+        let mut page: dtnext_ops::official_observation::SafePage =
+            serde_json::from_value(value["data"].clone()).map_err(|_| {
+                anyhow::anyhow!("bridge lacks compatible safe observation capability")
+            })?;
+        if page.capability != dtnext_ops::official_observation::CAPABILITY {
+            bail!("safe observation capability mismatch")
+        }
+        page.rows = page
+            .rows
+            .into_iter()
+            .filter(|row| row.source == dtnext_ops::official_observation::Source::LiveOfficial)
+            .filter_map(|row| row.checked())
+            .collect();
+        page.adapters
+            .retain(|adapter| dtnext_ops::official_observation::supported_adapter(adapter));
+        println!("{}", serde_json::to_string(&page)?);
+        return Ok(());
+    }
+    if let Command::ClientSolver {
+        action,
+        expected_pid,
+    } = &cli.command
+    {
         let mut params = match action {
-            ClientSolverAction::Plan { step, plan_id, attempt_id, team, speed, ticks, skip_story } => {
+            ClientSolverAction::Plan {
+                step,
+                plan_id,
+                attempt_id,
+                team,
+                speed,
+                ticks,
+                skip_story,
+            } => {
                 use sha2::{Digest, Sha256};
                 use std::io::Read;
-                if expected_pid.is_none() || [plan_id, attempt_id].iter().any(|id| {
-                    id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit())
-                }) {
+                if expected_pid.is_none()
+                    || [plan_id, attempt_id]
+                        .iter()
+                        .any(|id| id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()))
+                {
                     bail!("执行方案需要指定 PID、方案摘要和尝试标识");
                 }
-                let mut request = json!({"action":step,"team":team,"planId":plan_id,"attemptId":attempt_id});
+                let mut request =
+                    json!({"action":step,"team":team,"planId":plan_id,"attemptId":attempt_id});
                 if matches!(step.as_str(), "apply" | "check" | "arm") {
                     let mut raw = Vec::new();
                     std::io::stdin().take(262145).read_to_end(&mut raw)?;
@@ -488,7 +578,9 @@ fn main_inner() -> Result<()> {
                         bail!("方案超过 256 KiB 或摘要不匹配");
                     }
                     let mut plan: Value = serde_json::from_slice(&raw)?;
-                    if plan["format"] != "dtnext-practice-v1" || !matches!(plan["difficulty"].as_u64(), Some(1 | 2)) {
+                    if plan["format"] != "dtnext-practice-v1"
+                        || !matches!(plan["difficulty"].as_u64(), Some(1 | 2))
+                    {
                         bail!("只接受普通或突袭单人演习的封存方案");
                     }
                     plan["planId"] = json!(plan_id);
@@ -499,8 +591,17 @@ fn main_inner() -> Result<()> {
                 }
                 request
             }
-            ClientSolverAction::Start { stage, difficulty, ticks, skip_story, speed } => {
-                if stage.trim().is_empty() || stage.len() > 128 || stage.chars().any(char::is_control) {
+            ClientSolverAction::Start {
+                stage,
+                difficulty,
+                ticks,
+                skip_story,
+                speed,
+            } => {
+                if stage.trim().is_empty()
+                    || stage.len() > 128
+                    || stage.chars().any(char::is_control)
+                {
                     bail!("需要 1–128 字节的准确关卡 ID");
                 }
                 json!({"action":"start","stage":stage,"difficulty":difficulty,"ticks":ticks,"skipStory":skip_story,"speed":speed.parse::<u8>()?})
@@ -524,15 +625,25 @@ fn main_inner() -> Result<()> {
                 None if *defaults => il2cpp_bridge::plugin::config::defaults(),
                 None => il2cpp_bridge::plugin::config::describe_schema(),
             };
-            println!("{}",serde_json::to_string_pretty(&value)?);
+            println!("{}", serde_json::to_string_pretty(&value)?);
             return Ok(());
         }
         Command::PluginCheck { package } => {
-            println!("{}", serde_json::to_string_pretty(&Bundle::load(package)?.info()?)?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&Bundle::load(package)?.info()?)?
+            );
             return Ok(());
         }
-        Command::PluginKeygen { private_key, public_key } => return catalog::keygen(private_key, public_key),
-        Command::PluginSign { input, private_key, output } => return catalog::sign(input, private_key, output),
+        Command::PluginKeygen {
+            private_key,
+            public_key,
+        } => return catalog::keygen(private_key, public_key),
+        Command::PluginSign {
+            input,
+            private_key,
+            output,
+        } => return catalog::sign(input, private_key, output),
         _ => {}
     }
     let mut request = json!({ "id": 1u64 });
@@ -717,20 +828,29 @@ fn main_inner() -> Result<()> {
         Command::TraceHooks => "trace_hooks",
         Command::TraceUnhookAll => "trace_unhook_all",
         Command::Plugins => "plugins",
-        Command::PluginReload { id, entry: Some(path), .. } => {
+        Command::PluginReload {
+            id,
+            entry: Some(path),
+            ..
+        } => {
             // Keep source edits on the existing explicit, local Lua channel.
             request["code"] = json!(il2cpp_bridge::plugin::lua_package::builtin_entry(id, path)?);
             request["chunk"] = json!(format!("reload-entry:{id}"));
             "lua_eval"
         }
-        Command::PluginReload { id, package, installed, .. } => {
+        Command::PluginReload {
+            id,
+            package,
+            installed,
+            ..
+        } => {
             request["name"] = json!(id);
             if let Some(path) = package {
                 let bundle = Bundle::load(path)?;
                 bundle.check_id(id)?;
                 request["args"] = json!([bundle]);
             } else if let Some(store) = installed {
-                let bundle = il2cpp_bridge::plugin::repository::installed_bundle(store,id)?;
+                let bundle = il2cpp_bridge::plugin::repository::installed_bundle(store, id)?;
                 request["args"] = json!([bundle]);
             }
             "plugin_reload"
@@ -745,7 +865,11 @@ fn main_inner() -> Result<()> {
             request["code"] = json!(payload);
             "plugin_sync"
         }
-        Command::PluginRepo { .. } | Command::PluginConfig { .. } | Command::PluginCheck { .. } | Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
+        Command::PluginRepo { .. }
+        | Command::PluginConfig { .. }
+        | Command::PluginCheck { .. }
+        | Command::PluginKeygen { .. }
+        | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
         Command::Network { action } => {
             let (name, payload) = match action {
                 NetworkCommand::Start => ("start", json!({})),
@@ -756,10 +880,17 @@ fn main_inner() -> Result<()> {
                     since,
                     filter,
                 } => ("list", json!({"limit":limit,"since":since,"filter":filter})),
-                NetworkCommand::Detail { seq, preview_bytes } => ("detail", json!({"seq":seq,"previewBytes":preview_bytes})),
+                NetworkCommand::Detail { seq, preview_bytes } => {
+                    ("detail", json!({"seq":seq,"previewBytes":preview_bytes}))
+                }
                 NetworkCommand::Clear => ("clear", json!({})),
-                NetworkCommand::Export { format, directory, output } => (
-                    "export", json!({"format":format,"directory":directory,"path":output})
+                NetworkCommand::Export {
+                    format,
+                    directory,
+                    output,
+                } => (
+                    "export",
+                    json!({"format":format,"directory":directory,"path":output}),
                 ),
             };
             request["name"] = json!(name);
@@ -786,7 +917,10 @@ fn main_inner() -> Result<()> {
             }
             "events"
         }
-        Command::Host { .. } | Command::Mcp { .. } | Command::ClientSolver { .. } => {
+        Command::Host { .. }
+        | Command::Mcp { .. }
+        | Command::ClientSolver { .. }
+        | Command::SafeNetwork { .. } => {
             unreachable!("Host / MCP / 客户端求解在上面提前处理")
         }
         Command::Raw { json } => {

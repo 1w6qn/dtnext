@@ -191,6 +191,7 @@ mod bridge {
                 && match purpose {
                     "solver" => has("client-solver"),
                     "runtime" => has("lua-eval"),
+                    "official-observation" => has("safe-network"),
                     "plugins" => true,
                     _ => false,
                 },

@@ -4,6 +4,7 @@ mod controls;
 mod dialogs;
 mod logs;
 mod official_import;
+mod official_observation;
 mod pages;
 mod tasks;
 
@@ -41,15 +42,17 @@ enum Page {
     Client,
     Server,
     Logs,
+    OfficialObservation,
     Settings,
 }
 
-const PAGES: [(Page, &str, &str); 7] = [
+const PAGES: [(Page, &str, &str); 8] = [
     (Page::Home, "home", "启动台"),
     (Page::Resources, "layers", "资源版本"),
     (Page::Saves, "archive", "存档管理"),
     (Page::Client, "monitor", "客户端"),
     (Page::Server, "server", "服务端"),
+    (Page::OfficialObservation, "requests", "官服观察"),
     (Page::Logs, "terminal", "运行日志"),
     (Page::Settings, "settings", "设置"),
 ];
@@ -77,6 +80,7 @@ struct Desktop {
     portal_owner: Option<u32>,
     backups: Vec<Backup>,
     logs: logs::Logs,
+    observation: official_observation::Observation,
     official: bool,
     history: bool,
     show_backups: bool,
@@ -113,6 +117,7 @@ impl Desktop {
             portal_owner: None,
             backups: vec![],
             logs: logs::Logs::new(window, cx),
+            observation: Default::default(),
             official: false,
             history: false,
             show_backups: false,
@@ -132,6 +137,7 @@ impl Desktop {
                         if app.page == Page::Logs {
                             app.refresh_logs(cx);
                         }
+                        app.observation_tick(cx);
                         ticks += 1;
                         if ticks >= 8
                             && window.is_window_active()
@@ -212,6 +218,7 @@ impl Render for Desktop {
             Page::Client => self.client_page(compact, cx),
             Page::Server => self.server_page(compact, cx),
             Page::Logs => self.logs_page(window, cx),
+            Page::OfficialObservation => self.observation_page(compact, cx),
             Page::Settings => self.settings(compact, cx),
         };
         let gutter = if compact {

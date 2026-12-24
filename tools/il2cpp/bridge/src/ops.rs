@@ -110,6 +110,7 @@ impl<H: Host> Bridge<H> {
             "overlay_toggle" => self.overlay_toggle(),
             "overlay_clear" => self.overlay_clear(),
             "network" => self.network(request),
+            "safe_network" => self.safe_network(request),
             "automation" => self.automation(request),
             other => bail!("未知操作：{other}（用 help 列全部）"),
         }
@@ -135,6 +136,39 @@ impl<H: Host> Bridge<H> {
         }
     }
 
+    fn safe_network(&self, request: &Request) -> Result<serde_json::Value> {
+        let action = request.name.as_deref().unwrap_or("safe-status");
+        if !matches!(
+            action,
+            "safe-status" | "safe-start" | "safe-list" | "safe-stop"
+        ) {
+            bail!("DTNEXT_SAFE_OBSERVATION_V1: invalid safe observation action")
+        }
+        #[cfg(windows)]
+        {
+            if action == "safe-start"
+                && crate::plugin::safe_observation::policy()
+                && !crate::plugin::safe_observation::active()
+            {
+                crate::runtime::tcp::clear_pending();
+                crate::runtime::hgsdk::clear_pending();
+            }
+            if (action == "safe-list" || action == "safe-stop")
+                && crate::plugin::safe_observation::policy()
+            {
+                if action == "safe-stop" {
+                    crate::runtime::tcp::drain_all();
+                } else {
+                    crate::runtime::tcp::drain();
+                }
+                crate::runtime::hgsdk::drain();
+            }
+        }
+        crate::plugin::safe_observation::dispatch(
+            action,
+            &request.args.first().cloned().unwrap_or_else(|| json!({})),
+        )
+    }
     /// Capture data stays native; plugin lifecycle changes run on the Lua thread.
     fn network(&self, request: &Request) -> Result<serde_json::Value> {
         let action = request.name.as_deref().unwrap_or("status");
@@ -340,20 +374,32 @@ impl<H: Host> Bridge<H> {
     }
 
     fn plugin_lifecycle(&self, request: &Request) -> Result<serde_json::Value> {
-        use crate::plugin::catalog::{catalog_call,local_call};
+        use crate::plugin::catalog::{catalog_call, local_call};
         let code = match request.op.as_str() {
             "plugin_sync" => {
-                if request.args.len()!=1 { bail!("plugin_sync requires the locally pinned key"); }
-                let pin: [u8;32] = serde_json::from_value(request.args[0].clone())?;
-                catalog_call(request.code.as_deref().context("missing catalog envelope")?.as_bytes(),pin)?
+                if request.args.len() != 1 {
+                    bail!("plugin_sync requires the locally pinned key");
+                }
+                let pin: [u8; 32] = serde_json::from_value(request.args[0].clone())?;
+                catalog_call(
+                    request
+                        .code
+                        .as_deref()
+                        .context("missing catalog envelope")?
+                        .as_bytes(),
+                    pin,
+                )?
             }
             "plugin_unload" | "plugin_reload" => {
-                let id=request.name.as_deref().context("missing plugin id")?;
-                if request.code.is_some() { bail!("local reload requires a Lua package, not raw source"); }
+                let id = request.name.as_deref().context("missing plugin id")?;
+                if request.code.is_some() {
+                    bail!("local reload requires a Lua package, not raw source");
+                }
                 match (request.op.as_str(), request.args.as_slice()) {
                     ("plugin_reload", [bundle]) => {
                         let bundle: crate::plugin::lua_package::Bundle =
-                            serde_json::from_value(bundle.clone()).context("invalid local Lua package bundle")?;
+                            serde_json::from_value(bundle.clone())
+                                .context("invalid local Lua package bundle")?;
                         bundle.reload_call(id)?
                     }
                     ("plugin_reload", []) => local_call(id, false)?,
@@ -363,15 +409,15 @@ impl<H: Host> Bridge<H> {
             }
             _ => unreachable!("only plugin request modes"),
         };
-        #[cfg(any(windows,target_os="android"))]
+        #[cfg(any(windows, target_os = "android"))]
         {
             crate::runtime::lua::install(true)?;
-            let pending=crate::runtime::lua::enqueue_user(code,request.op.clone())?;
+            let pending = crate::runtime::lua::enqueue_user(code, request.op.clone())?;
             Ok(json!({"queued":true,"pending":pending}))
         }
-        #[cfg(not(any(windows,target_os="android")))]
+        #[cfg(not(any(windows, target_os = "android")))]
         {
-            let _=code;
+            let _ = code;
             bail!("plugin activation requires the Windows or Android game runtime")
         }
     }

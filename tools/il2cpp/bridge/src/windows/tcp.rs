@@ -222,9 +222,13 @@ fn enqueue(
     sub: u64,
     data: &[u8],
 ) {
+    let safe_mode = crate::plugin::safe_observation::policy();
+    if safe_mode && (!crate::plugin::safe_observation::active() || matches!(main, 0 | 5 | 6)) {
+        return;
+    }
     OBSERVED.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut q) = QUEUE.try_lock() {
-        let capture = PAYLOADS.load(Ordering::Relaxed);
+        let capture = !safe_mode && PAYLOADS.load(Ordering::Relaxed);
         let size = if capture {
             data.len().min(LIMIT.load(Ordering::Relaxed))
         } else {
@@ -241,9 +245,17 @@ fn enqueue(
                 at: crate::plugin::recording::now_ms(),
                 source: protocol.source(),
                 direction,
-                connection: connection_for(serializer),
+                connection: if safe_mode {
+                    Connection {
+                        id: String::new(),
+                        epoch: 0,
+                        remote: String::new(),
+                    }
+                } else {
+                    connection_for(serializer)
+                },
                 main,
-                sub,
+                sub: if safe_mode { 0 } else { sub },
                 length: data.len(),
                 payload: capture.then(|| data[..size].to_vec()),
             };
@@ -260,7 +272,10 @@ fn enqueue(
     DROPPED.fetch_add(1, Ordering::Relaxed);
 }
 fn send(protocol: Protocol, serializer: usize, msg: usize) {
-    if !ENABLED.load(Ordering::Acquire) || msg == 0 {
+    if !ENABLED.load(Ordering::Acquire)
+        || msg == 0
+        || (crate::plugin::safe_observation::policy() && !crate::plugin::safe_observation::active())
+    {
         return;
     }
     let generation = GENERATION.load(Ordering::Acquire);
@@ -353,7 +368,10 @@ fn frame(data: &[u8], available: i32, little: bool, protocol: Protocol) -> Frame
     }
 }
 fn receive(protocol: Protocol, serializer: usize, buffer: usize, left: usize) {
-    if !ENABLED.load(Ordering::Acquire) || left == 0 {
+    if !ENABLED.load(Ordering::Acquire)
+        || left == 0
+        || (crate::plugin::safe_observation::policy() && !crate::plugin::safe_observation::active())
+    {
         return;
     }
     let generation = GENERATION.load(Ordering::Acquire);
@@ -725,7 +743,7 @@ pub fn clear_pending() {
     q.items.clear();
     q.bytes = 0;
 }
-fn drain_all() {
+pub(crate) fn drain_all() {
     consume(MAX_QUEUE, MAX_QUEUE_BYTES, true);
 }
 pub fn status() -> Value {

@@ -3,9 +3,9 @@
 //! 安装、更新和恢复共用同一份路径校验、摘要核对与原子替换规则；桌面端和
 //! `cargo xtask` 都从这里进入，不在脚本或界面里重复实现文件事务。
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, Metadata},
@@ -86,7 +86,11 @@ fn plain_metadata(path: &Path, directory: bool) -> Result<Metadata> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(!is_reparse(&meta), "路径不能经过链接或重解析点");
     ensure!(
-        if directory { meta.is_dir() } else { meta.is_file() },
+        if directory {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        },
         "不是预期的{} {}",
         if directory { "目录" } else { "普通文件" },
         path.display()
@@ -102,11 +106,23 @@ fn source_metadata(path: &Path) -> Result<Metadata> {
     );
     for part in path.ancestors().skip(1) {
         let meta = fs::symlink_metadata(part)?;
-        ensure!(meta.is_dir() && !is_reparse(&meta), "来源路径包含非常规目录 {}", part.display());
+        ensure!(
+            meta.is_dir() && !is_reparse(&meta),
+            "来源路径包含非常规目录 {}",
+            part.display()
+        );
     }
     let meta = fs::symlink_metadata(&path)?;
-    ensure!(!is_reparse(&meta) && meta.is_file(), "来源必须为普通文件 {}", path.display());
-    ensure!(meta.len() <= FILE_LIMIT, "来源文件超过大小上限 {}", path.display());
+    ensure!(
+        !is_reparse(&meta) && meta.is_file(),
+        "来源必须为普通文件 {}",
+        path.display()
+    );
+    ensure!(
+        meta.len() <= FILE_LIMIT,
+        "来源文件超过大小上限 {}",
+        path.display()
+    );
     Ok(meta)
 }
 
@@ -146,7 +162,11 @@ fn hash_game_file(path: &Path, expected: bool) -> Result<Option<String>> {
         }
     }
     let meta = plain_metadata(path, false)?;
-    ensure!(meta.len() <= FILE_LIMIT, "文件超过大小上限 {}", path.display());
+    ensure!(
+        meta.len() <= FILE_LIMIT,
+        "文件超过大小上限 {}",
+        path.display()
+    );
     Ok(Some(digest(path)?.1))
 }
 
@@ -161,7 +181,9 @@ fn read_record(path: &Path) -> Result<(Value, String)> {
     let meta = plain_metadata(path, false)?;
     ensure!(meta.len() <= STATE_LIMIT, "安装记录超过 64 KiB");
     let mut data = Vec::new();
-    File::open(path)?.take(STATE_LIMIT + 1).read_to_end(&mut data)?;
+    File::open(path)?
+        .take(STATE_LIMIT + 1)
+        .read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= STATE_LIMIT, "安装记录超过 64 KiB");
     let state: Value = serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
         .context("安装记录无法读取")?;
@@ -177,9 +199,7 @@ fn state_field(state: &Value, key: &str) -> Result<String> {
 }
 
 fn record_values(state: &Value) -> Result<Record> {
-    let game_dir = state["gameDir"]
-        .as_str()
-        .context("安装记录缺少 gameDir")?;
+    let game_dir = state["gameDir"].as_str().context("安装记录缺少 gameDir")?;
     Ok(Record {
         game_dir: PathBuf::from(game_dir),
         proxy_sha: state_field(state, "proxySha256")?,
@@ -310,7 +330,10 @@ fn replace_with_source(source: &Path, target: &Path, expected: &str) -> Result<(
         hash.update(&buf[..n]);
     }
     file.as_file().sync_all()?;
-    ensure!(format!("{:x}", hash.finalize()) == expected, "暂存副本摘要不符");
+    ensure!(
+        format!("{:x}", hash.finalize()) == expected,
+        "暂存副本摘要不符"
+    );
     let temp = file.into_temp_path();
     if target.try_exists()? {
         replace_file(target, &temp)?;
@@ -322,7 +345,10 @@ fn replace_with_source(source: &Path, target: &Path, expected: &str) -> Result<(
 }
 
 fn backup_name(hash: &str) -> String {
-    format!("d3dcompiler_47.{}.original.dll", &hash[..12.min(hash.len())])
+    format!(
+        "d3dcompiler_47.{}.original.dll",
+        &hash[..12.min(hash.len())]
+    )
 }
 
 fn write_backup(dir: &Path, source: &Path, original_sha: &str) -> Result<PathBuf> {
@@ -333,7 +359,10 @@ fn write_backup(dir: &Path, source: &Path, original_sha: &str) -> Result<PathBuf
         Ok(_) => {
             let meta = source_metadata(&backup)?;
             ensure!(meta.len() <= BACKUP_LIMIT, "备份文件过大");
-            ensure!(digest(&backup)?.1 == original_sha, "已有备份与原始 DLL 摘要不符");
+            ensure!(
+                digest(&backup)?.1 == original_sha,
+                "已有备份与原始 DLL 摘要不符"
+            );
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -349,7 +378,10 @@ fn write_backup(dir: &Path, source: &Path, original_sha: &str) -> Result<PathBuf
                 hash.update(&buf[..n]);
             }
             file.as_file().sync_all()?;
-            ensure!(format!("{:x}", hash.finalize()) == original_sha, "备份时原始 DLL 已变化");
+            ensure!(
+                format!("{:x}", hash.finalize()) == original_sha,
+                "备份时原始 DLL 已变化"
+            );
             file.persist(&backup).map_err(|e| e.error)?;
         }
         Err(e) => return Err(e.into()),
@@ -376,6 +408,83 @@ fn state_object(existing: Option<&Value>) -> Map<String, Value> {
 }
 
 /// 将代理加载器和客户端桥 DLL 安装到已确认关闭的客户端目录。
+#[cfg(windows)]
+fn safe_install_facts(game: &Path, bridge: &Path) -> (Option<String>, Option<u64>) {
+    let version = (|| -> Result<String> {
+        let file = game.join("Arknights_Data/globalgamemanagers");
+        let meta = plain_metadata(&file, false)?;
+        ensure!(meta.len() <= 16 << 20, "client version metadata too large");
+        let bytes = fs::read(file)?;
+        let prefix = b"\x01\x00\x01\x01\x01\x00\x00\x00";
+        let mut versions = std::collections::BTreeSet::new();
+        for (offset, window) in bytes.windows(prefix.len()).enumerate() {
+            if window != prefix {
+                continue;
+            }
+            let at = offset + prefix.len();
+            let Some(header) = bytes.get(at..at + 4) else {
+                continue;
+            };
+            let n = usize::from(header[0]);
+            if !(5..=16).contains(&n) || header[1..] != [0, 0, 0] {
+                continue;
+            }
+            let Some(value) = bytes.get(at + 4..at + 4 + n) else {
+                continue;
+            };
+            let Ok(value) = std::str::from_utf8(value) else {
+                continue;
+            };
+            let parts: Vec<_> = value.split('.').collect();
+            if parts.len() != 3
+                || parts.iter().zip([3, 3, 5]).any(|(part, max)| {
+                    part.is_empty() || part.len() > max || !part.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                continue;
+            }
+            let mut end = at + 4 + n;
+            while bytes.get(end) == Some(&0) {
+                end += 1;
+            }
+            if bytes.get(end..end + 4) == Some(&[1, 0, 0, 0]) {
+                versions.insert(value.to_owned());
+            }
+        }
+        ensure!(
+            versions.len() == 1,
+            "client version is not uniquely verified"
+        );
+        Ok(versions.into_iter().next().unwrap())
+    })()
+    .ok();
+    let capability = (|| -> Result<u64> {
+        let path = std::path::absolute(bridge)?;
+        source_metadata(&path)?;
+        let bytes = fs::read(path)?;
+        let marker = b"DTNEXT_SAFE_OBSERVATION_V1";
+        ensure!(
+            bytes.windows(marker.len()).any(|row| row == marker),
+            "bridge has no safe observation capability marker"
+        );
+        Ok(1)
+    })()
+    .ok();
+    (version, capability)
+}
+#[cfg(windows)]
+fn set_safe_facts(object: &mut Map<String, Value>, facts: &(Option<String>, Option<u64>)) {
+    object.insert("clientVersion".into(), json!(facts.0));
+    object.insert("safeObservationCapability".into(), json!(facts.1));
+}
+#[cfg(windows)]
+fn same_safe_facts(existing: Option<&Value>, facts: &(Option<String>, Option<u64>)) -> bool {
+    existing.is_some_and(|state| {
+        state.get("clientVersion") == Some(&json!(facts.0))
+            && state.get("safeObservationCapability") == Some(&json!(facts.1))
+    })
+}
+
 pub fn install(
     game_dir: &Path,
     bridge_dll: &Path,
@@ -444,7 +553,10 @@ pub fn install(
                 }
                 ensure!(original_sha != proxy_sha, "当前代理与原始 DLL 摘要相同");
                 if let Some(old) = &bridge_old_sha {
-                    ensure!(old == &bridge_sha, "游戏目录里已有不同的桥 DLL，请先恢复原文件");
+                    ensure!(
+                        old == &bridge_sha,
+                        "游戏目录里已有不同的桥 DLL，请先恢复原文件"
+                    );
                 }
                 original_sha
             }
@@ -463,13 +575,15 @@ pub fn install(
         };
         ensure!(original_sha != proxy_sha, "代理 DLL 与原文件摘要相同");
 
-        let current_state_ready = record.as_ref().is_some_and(|record| {
-            record.proxy_sha == proxy_sha
-                && record.original_sha == original_sha
-                && record.bridge_sha == bridge_sha
-                && target_sha == proxy_sha
-                && bridge_old_sha.as_deref() == Some(bridge_sha.as_str())
-        });
+        let facts = safe_install_facts(game, bridge_dll);
+        let current_state_ready = same_safe_facts(existing.as_ref(), &facts)
+            && record.as_ref().is_some_and(|record| {
+                record.proxy_sha == proxy_sha
+                    && record.original_sha == original_sha
+                    && record.bridge_sha == bridge_sha
+                    && target_sha == proxy_sha
+                    && bridge_old_sha.as_deref() == Some(bridge_sha.as_str())
+            });
         let backup = match (&record, &bridge_old_sha) {
             (Some(record), Some(old_sha))
                 if record.bridge_sha != bridge_sha && old_sha != &bridge_sha =>
@@ -523,20 +637,21 @@ pub fn install(
             .map(str::to_owned)
             .unwrap_or_else(|| now.clone());
         object.insert("gameDir".into(), json!(clean_path(game)));
-        object.insert(
-            "exe".into(),
-            json!(clean_path(&game.join("Arknights.exe"))),
-        );
+        object.insert("exe".into(), json!(clean_path(&game.join("Arknights.exe"))));
         object.insert("installedAt".into(), json!(installed_at));
         object.insert("proxySha256".into(), json!(proxy_sha));
         object.insert("originalSha256".into(), json!(original_sha));
         object.insert("bridgeSha256".into(), json!(bridge_sha));
         object.insert("updatedAt".into(), json!(now));
+        set_safe_facts(&mut object, &facts);
         if let Some(backup) = &backup {
             object.insert("previousBridge".into(), json!(backup));
         }
         if !current_state_ready {
-            persist_temp(&state_path, &serde_json::to_vec_pretty(&Value::Object(object))?)?;
+            persist_temp(
+                &state_path,
+                &serde_json::to_vec_pretty(&Value::Object(object))?,
+            )?;
             changed = true;
         }
         Ok(Outcome {
@@ -603,7 +718,10 @@ pub fn update(game_dir: &Path, bridge_dll: &Path, state_path: &Path) -> Result<O
         let mut backup = None;
         if old_bridge_sha.as_deref() != Some(bridge_sha.as_str()) {
             if let Some(old_sha) = &old_bridge_sha {
-                let path = game.join(format!("il2cpp_bridge.before-update.{}.dll", &old_sha[..12]));
+                let path = game.join(format!(
+                    "il2cpp_bridge.before-update.{}.dll",
+                    &old_sha[..12]
+                ));
                 match fs::symlink_metadata(&path) {
                     Ok(_) => ensure!(
                         hash_game_file(&path, true)?.as_deref() == Some(old_sha.as_str()),
@@ -617,7 +735,11 @@ pub fn update(game_dir: &Path, bridge_dll: &Path, state_path: &Path) -> Result<O
                 }
                 backup = Some(clean_path(&path));
             }
-            replace_with_source(&std::path::absolute(bridge_dll)?, &bridge_target, &bridge_sha)?;
+            replace_with_source(
+                &std::path::absolute(bridge_dll)?,
+                &bridge_target,
+                &bridge_sha,
+            )?;
             changed = true;
         }
         if hash_game_file(&bridge_target, true)?.as_deref() != Some(bridge_sha.as_str()) {
@@ -625,18 +747,24 @@ pub fn update(game_dir: &Path, bridge_dll: &Path, state_path: &Path) -> Result<O
         }
 
         let now = now_rfc3339();
-        let installed_at = record
-            .installed_at
-            .clone()
-            .unwrap_or_else(|| now.clone());
-        if record.bridge_sha != bridge_sha || backup.is_some() || changed {
+        let installed_at = record.installed_at.clone().unwrap_or_else(|| now.clone());
+        let facts = safe_install_facts(game, bridge_dll);
+        if record.bridge_sha != bridge_sha
+            || backup.is_some()
+            || changed
+            || !same_safe_facts(Some(&existing), &facts)
+        {
             let mut object = state_object(Some(&existing));
             object.insert("bridgeSha256".into(), json!(bridge_sha));
             object.insert("updatedAt".into(), json!(now));
+            set_safe_facts(&mut object, &facts);
             if let Some(backup) = &backup {
                 object.insert("previousBridge".into(), json!(backup));
             }
-            persist_temp(&state_path, &serde_json::to_vec_pretty(&Value::Object(object))?)?;
+            persist_temp(
+                &state_path,
+                &serde_json::to_vec_pretty(&Value::Object(object))?,
+            )?;
             changed = true;
         }
         Ok(Outcome {
@@ -663,10 +791,7 @@ fn find_gcc() -> Result<PathBuf> {
     }
     let mut candidates = Vec::new();
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
-        candidates.push(
-            PathBuf::from(program_files)
-                .join("msys64/mingw64/bin/gcc.exe"),
-        );
+        candidates.push(PathBuf::from(program_files).join("msys64/mingw64/bin/gcc.exe"));
     }
     candidates.extend([
         PathBuf::from(r"D:\Program Files\msys64\mingw64\bin\gcc.exe"),
@@ -707,9 +832,7 @@ pub fn proxy_build_command(repo: &Path) -> Result<Command> {
 pub fn build_proxy(repo: &Path) -> Result<PathBuf> {
     let mut command = proxy_build_command(repo)?;
     fs::create_dir_all(repo.join(LOADER_DIST))?;
-    let status = command
-        .status()
-        .context("无法启动 gcc 构建代理加载器")?;
+    let status = command.status().context("无法启动 gcc 构建代理加载器")?;
     ensure!(status.success(), "gcc 构建代理加载器失败 ({status})");
     let path = default_proxy_path(repo);
     ensure!(source_metadata(&path)?.len() > 0, "代理 DLL 为空");

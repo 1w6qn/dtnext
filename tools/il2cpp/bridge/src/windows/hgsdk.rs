@@ -3,7 +3,9 @@
 #[path = "hgsdk/qt.rs"]
 mod qt;
 use super::{trace_hook_is_installed, trace_hook_matches, unhook_trace_hook, TraceHook};
+use crate::plugin::safe_observation as safe;
 use anyhow::{bail, Context, Result};
+use dtnext_ops::official_observation::{self as projection, classify, Method};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -46,6 +48,7 @@ struct Core {
 struct Pending {
     id: String,
     at: u64,
+    public_version: bool,
 }
 struct Event {
     generation: u64,
@@ -100,14 +103,40 @@ unsafe fn request(
     request: usize,
     device: usize,
     generation: u64,
-) -> Result<Event> {
+) -> Result<Option<Event>> {
     let api = api()?;
     let url = api.url(request as qt::Ptr, false)?;
     if !url.starts_with("https://") && !url.starts_with("http://") {
         bail!("not an HTTP SDK request");
     }
-    let headers = api.headers(request as qt::Ptr, false)?;
-    let (size, body, truncated) = if BODIES.load(Ordering::Relaxed) {
+    let method = match operation {
+        1 => "HEAD",
+        2 => "GET",
+        3 => "PUT",
+        4 => "POST",
+        5 => "DELETE",
+        _ => "CUSTOM",
+    }
+    .to_owned();
+    let safe_mode = safe::policy();
+    let url = if safe_mode {
+        if !safe::active()
+            || Method::parse(&method)
+                .and_then(|m| classify(&url, m))
+                .is_none()
+        {
+            return Ok(None);
+        }
+        url.split('?').next().unwrap_or_default().to_owned()
+    } else {
+        url
+    };
+    let headers = if safe_mode {
+        BTreeMap::new()
+    } else {
+        api.headers(request as qt::Ptr, false)?
+    };
+    let (size, body, truncated) = if !safe_mode && BODIES.load(Ordering::Relaxed) {
         match api.request_body(device as qt::Ptr, LIMIT.load(Ordering::Relaxed))? {
             Some((size, body)) => {
                 let truncated = body.is_none();
@@ -118,16 +147,7 @@ unsafe fn request(
     } else {
         (None, None, false)
     };
-    let method = match operation {
-        1 => "HEAD",
-        2 => "GET",
-        3 => "PUT",
-        4 => "POST",
-        5 => "DELETE",
-        _ => "CUSTOM",
-    }
-    .to_owned();
-    Ok(Event {
+    Ok(Some(Event {
         generation,
         kind: "request",
         id: format!(
@@ -144,7 +164,7 @@ unsafe fn request(
         truncated,
         status: None,
         error: None,
-    })
+    }))
 }
 unsafe extern "C" fn create_callback(
     manager: usize,
@@ -153,9 +173,9 @@ unsafe extern "C" fn create_callback(
     device: usize,
 ) -> usize {
     let generation = GENERATION.load(Ordering::SeqCst);
-    let event = if ENABLED.load(Ordering::Acquire) {
+    let event = if ENABLED.load(Ordering::Acquire) && (!safe::policy() || safe::active()) {
         match std::panic::catch_unwind(|| request(operation, req, device, generation)) {
-            Ok(Ok(value)) => Some(value),
+            Ok(Ok(value)) => value,
             _ => {
                 INVALID.fetch_add(1, Ordering::Relaxed);
                 None
@@ -181,6 +201,10 @@ unsafe extern "C" fn create_callback(
                     let pending = Pending {
                         id: event.id.clone(),
                         at: event.at,
+                        public_version: safe::policy()
+                            && Method::parse(&event.method)
+                                .and_then(|method| classify(&event.url, method))
+                                == Some(projection::Route::Version),
                     };
                     if push(&mut core, event) {
                         core.pending
@@ -199,7 +223,7 @@ unsafe extern "C" fn create_callback(
     reply
 }
 unsafe extern "C" fn finished_callback(reply: usize, _: usize, _: usize, _: usize) {
-    if !ENABLED.load(Ordering::Acquire) {
+    if !ENABLED.load(Ordering::Acquire) || (safe::policy() && !safe::active()) {
         return;
     }
     let generation = GENERATION.load(Ordering::SeqCst);
@@ -216,11 +240,47 @@ unsafe extern "C" fn finished_callback(reply: usize, _: usize, _: usize, _: usiz
     let result = std::panic::catch_unwind(|| -> Result<Event> {
         let api = api()?;
         let (status, error) = api.status(reply as qt::Ptr);
-        let headers = api.headers(reply as qt::Ptr, true)?;
-        let (size, body, truncated) = if BODIES.load(Ordering::Relaxed) {
+        let safe_mode = safe::policy();
+        let headers = if safe_mode {
+            BTreeMap::new()
+        } else {
+            api.headers(reply as qt::Ptr, true)?
+        };
+        let (size, body, truncated) = if !safe_mode && BODIES.load(Ordering::Relaxed) {
             let (n, body) = api.response_body(reply as qt::Ptr, LIMIT.load(Ordering::Relaxed))?;
             let truncated = body.is_none();
             (Some(n), body, truncated)
+        } else if safe_mode && pending.public_version {
+            // Only the public version document may contribute version fields.
+            // The Qt unread-buffer bytes are discarded before entering the queue.
+            let (n, body) = api.response_body(reply as qt::Ptr, projection::MAX_BODY_BYTES)?;
+            let truncated = body.is_none();
+            let projected = projection::project_payload(
+                projection::Route::Version,
+                false,
+                body.as_deref().and_then(|v| std::str::from_utf8(v).ok()),
+                Some(n as u64),
+                truncated,
+            );
+            let mut public = serde_json::Map::new();
+            for field in projected.fields {
+                match field {
+                    projection::Field::ClientVersion(v) => {
+                        public.insert("clientVersion".into(), v.into());
+                    }
+                    projection::Field::ResourceVersion(v) => {
+                        public.insert("resVersion".into(), v.into());
+                    }
+                    _ => {}
+                }
+            }
+            (
+                Some(n),
+                (!public.is_empty())
+                    .then(|| serde_json::to_vec(&public))
+                    .transpose()?,
+                truncated,
+            )
         } else {
             (None, None, false)
         };
@@ -288,7 +348,10 @@ pub fn start(payload: Value) -> Result<Value> {
     let limit = match payload.get("bodyLimitKb") {
         Some(v) => v
             .as_u64()
-            .filter(|n| (1..=64).contains(n) || *n == (crate::plugin::network::FULL_HTTP_LIMIT / 1024) as u64)
+            .filter(|n| {
+                (1..=64).contains(n)
+                    || *n == (crate::plugin::network::FULL_HTTP_LIMIT / 1024) as u64
+            })
             .context("bodyLimitKb must be 1..64 or 4096")?,
         None => 16,
     };

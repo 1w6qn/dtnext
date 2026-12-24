@@ -550,3 +550,82 @@ fn create_file(path: &Path, bytes: &[u8]) -> Result<()> {
     file.persist_noclobber(path).map_err(|e| e.error)?;
     Ok(())
 }
+
+pub(super) fn official_observation_pid(repo: &Path, pid: u32) -> Result<PathBuf> {
+    let file = repo.join("run/native-gpui/client-switch/switch.state.json");
+    ensure!(
+        os::plain(&file),
+        "未找到明确的 PC 官服启动记录；Android 不支持实时观察。"
+    );
+    let doc = bridge::record(&file);
+    ensure!(
+        doc["mode"] == "Official"
+            && doc["status"] == "game-started-awaiting-client-verification"
+            && doc["gamePid"].as_u64() == Some(pid as u64),
+        "当前不是经启动器明确选择的官服 PC 会话"
+    );
+    let exe = PathBuf::from(doc["gameExe"].as_str().context("缺少客户端路径")?);
+    let game = exe.parent().context("客户端路径无效")?.to_owned();
+    ensure!(
+        os::plain(&exe) && os::processes("Arknights") == vec![pid] && matches_game(pid, &game),
+        "官服客户端进程已退出、变化或不唯一"
+    );
+    Ok(game)
+}
+pub(super) fn official_observation_target(repo: &Path) -> Result<(PathBuf, u32)> {
+    let pids = os::processes("Arknights");
+    let [pid] = pids.as_slice() else {
+        bail!("请先明确启动唯一的官服 PC 客户端；Android 不支持实时观察。")
+    };
+    let game = official_observation_pid(repo, *pid)?;
+    let receipt = bridge::record(&repo.join("tools/il2cpp/bridge/loader/install.state.json"));
+    let version = version(&game)?;
+    ensure!(
+        receipt["clientVersion"].as_str() == Some(version.as_str())
+            && receipt["safeObservationCapability"].as_u64()
+                == Some(dtnext_ops::official_observation::CAPABILITY as u64),
+        "现有桥登记缺少当前客户端版本及安全观察能力证明；实时不可用，仍可导入日志。"
+    );
+    let (cli, _) = bridge::resolve(repo, &game, "official-observation")?;
+    Ok((cli, *pid))
+}
+pub(super) fn official_observation_output(cli: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    use std::{
+        io::Read,
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+    let mut child = backend::command(cli, cli.parent().context("桥目录无效")?)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut pipe = child.stdout.take().context("无法读取安全桥响应")?;
+    let reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        (&mut pipe).take((16 << 20) + 1).read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>(bytes)
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if start.elapsed() > Duration::from_secs(3) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(25));
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("安全桥输出异常"))??;
+    ensure!(
+        status.is_some_and(|s| s.success()) && bytes.len() <= 16 << 20,
+        "安全桥响应失败、超时或超过上限"
+    );
+    Ok(bytes)
+}

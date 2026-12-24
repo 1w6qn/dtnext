@@ -572,6 +572,7 @@ mod config_schema {
             "network-monitor",
             &[
                 b!("enabled", false),
+                b!("safeObservation", true),
                 b!("captureBodies", false),
                 b!("fullHttpBodies", false),
                 Field {

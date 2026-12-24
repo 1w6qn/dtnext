@@ -18,7 +18,7 @@ end
 function M:tcpCommand(action)
   if type(dtnext.tcp_capture)~='function' then return nil,'需要更新桥 DLL 后使用 TCP 抓包，HTTP 采集继续可用' end
   local ok,result,err=pcall(dtnext.tcp_capture,action,B.json({
-    capturePayloads=self.options.captureTcpPayloads==true,bodyLimitKb=self.options.bodyLimitKb or 16}))
+    capturePayloads=self.options.safeObservation==false and self.options.captureTcpPayloads==true,bodyLimitKb=self.options.bodyLimitKb or 16}))
   if not ok then return nil,tostring(result) end
   return result,err
 end
@@ -49,7 +49,7 @@ function M:syncTcp()
 end
 function M:hgsdkCommand(action)
   if type(dtnext.hgsdk_capture)~='function' then return nil,'需要更新桥 DLL 后使用 HGSDK 抓包' end
-  local ok,result,err=pcall(dtnext.hgsdk_capture,action,B.json({captureBodies=self:wantsHttpBody(),bodyLimitKb=self:httpBodyLimitKb()}))
+  local ok,result,err=pcall(dtnext.hgsdk_capture,action,B.json({captureBodies=self.options.safeObservation==false and self:wantsHttpBody(),bodyLimitKb=self:httpBodyLimitKb()}))
   if not ok then return nil,tostring(result) end
   return result,err
 end
@@ -113,9 +113,10 @@ function M:command(action,payload)
   return result,err
 end
 function M:wantsHttpBody()
-  return self.options.captureBodies==true or self.options.fullHttpBodies==true
+  return self.options.safeObservation~=false or self.options.captureBodies==true or self.options.fullHttpBodies==true
 end
 function M:httpBodyLimitKb()
+  if self.options.safeObservation~=false then return 16 end
   return self.options.fullHttpBodies==true and 4096 or self.options.bodyLimitKb or 16
 end
 function M:body(record,bytes)
@@ -134,27 +135,36 @@ function M:write(action,payload)
 end
 function M:request(request,kind,at)
   if not request or self.pending[request] then return end
-  local url,method,headers,bytes
+  local url,method
   if kind=='besthttp' then
     local uri=B.get(request,'Uri') or B.get(request,'CurrentUri')
     url=B.get(uri,'AbsoluteUri'); method=enumName(B.get(request,'MethodType'))
-    headers=dictionary(B.get(request,'Headers')); bytes=B.get(request,'RawData')
   else
     url=B.get(request,'url'); method=B.get(request,'method','GET')
-    if self:wantsHttpBody() then
-      local upload=B.get(request,'uploadHandler'); bytes=B.get(upload,'data')
-    end
-    -- Unity has no public enumeration of outgoing request headers.
-    headers={}
   end
   if type(url)~='string' or url=='' then self.lost=self.lost+1; return end
+  method=method~='' and method:upper() or 'POST'
+  local bodyAllowed=true
+  local safe=self.options.safeObservation~=false
+  if safe then
+    local permit=dtnext.network('safe-allow',B.json({url=url,method=method}))
+    if not permit or not permit.allowed then return end
+    url=permit.url; bodyAllowed=permit.bodyAllowed==true
+  end
+  local headers,bytes={}
+  if kind=='besthttp' then
+    if not safe then headers=dictionary(B.get(request,'Headers')) end
+    if bodyAllowed and self:wantsHttpBody() then bytes=B.get(request,'RawData') end
+  elseif bodyAllowed and self:wantsHttpBody() then
+    local upload=B.get(request,'uploadHandler'); bytes=B.get(upload,'data')
+  end
   DTNEXT_NETWORK_SEQUENCE=(DTNEXT_NETWORK_SEQUENCE or 0)+1
   local id=tostring(at or 0)..'-'..tostring(DTNEXT_NETWORK_SEQUENCE)
-  local record={id=id,url=url,method=method~='' and method:upper() or 'POST',headers=headers,atMs=at,transport=kind}
-  self:body(record,bytes)
+  local record={id=id,url=url,method=method,headers=headers,atMs=at,transport=kind}
+  if bodyAllowed then self:body(record,bytes) else record.bodyBytesKnown=false end
   local accepted=self:write('request',record)
   if accepted.accepted==false then return end
-  local item={id=id,request=request,kind=kind,started=B.clock()}
+  local item={id=id,request=request,kind=kind,started=B.clock(),bodyAllowed=bodyAllowed,safe=safe}
   self.pending[request]=item; self.order[#self.order+1]=item
   while #self.order>(self.options.capacity or 200) do
     local evicted=table.remove(self.order,1)
@@ -163,14 +173,19 @@ function M:request(request,kind,at)
 end
 function M:finish(request,at)
   local item=self.pending[request]; if not item then return end
+  if item.safe then
+    local state=dtnext.network('safe-active','{}')
+    if not state or not state.active then self.pending[request]=nil; return end
+  end
   local record={id=item.id,atMs=at}
   if item.kind=='besthttp' then
     local state=enumName(B.get(request,'State'))
     if state~='Finished' and state~='Error' and state~='Aborted' and state~='ConnectionTimedOut' and state~='TimedOut' then return end
     local response=B.get(request,'Response')
     record.status=B.number(B.get(response,'StatusCode'))
-    record.headers=dictionary(B.get(response,'Headers')); self:body(record,B.get(response,'Data'))
-    if state~='Finished' or B.get(request,'Exception') or not response then record.error=state~='' and state or 'transport_error' end
+    if not item.safe then record.headers=dictionary(B.get(response,'Headers')) end
+    if item.bodyAllowed then self:body(record,B.get(response,'Data')) else record.bodyBytesKnown=false end
+    if state~='Finished' or B.get(request,'Exception') or not response then record.error='transport_error' end
   else
     local done=B.get(request,'isDone')
     if done==false then return end
@@ -180,14 +195,16 @@ function M:finish(request,at)
       self:write('response',record); self.pending[request]=nil; return
     end
     record.status=B.number(B.get(request,'responseCode'))
-    local ok,headers=pcall(function() return request:GetResponseHeaders() end)
-    record.headers=ok and dictionary(headers) or {}
+    if not item.safe then
+      local ok,headers=pcall(function() return request:GetResponseHeaders() end)
+      record.headers=ok and dictionary(headers) or {}
+    end
     local handler=B.get(request,'downloadHandler'); local length=B.number(B.get(request,'downloadedBytes')) or 0
     record.bodyBytes=length
     record.bodyBytesKnown=true
-    if self:wantsHttpBody() then
+    if item.bodyAllowed and self:wantsHttpBody() then
       if length>self:httpBodyLimitKb()*1024 then record.bodyTruncated=true
-      else self:body(record,B.get(handler,'data')); record.bodyBytes=math.max(length,record.bodyBytes or 0); record.bodyBytesKnown=true end
+      else self:body(record,B.get(handler,'data'));record.bodyBytes=math.max(length,record.bodyBytes or 0);record.bodyBytesKnown=true end
     end
     if B.get(request,'error') then record.error='transport_error' end
   end
@@ -230,7 +247,10 @@ function M:install()
   if #self.adapters==0 then error(table.concat(self.installErrors,'; '),0) end
 end
 function M:configure(options)
+  local wasEnabled=self.enabled and (self.options.safeObservation~=false)~=(options.safeObservation~=false)
+  if wasEnabled then self:disable() end
   self.options=options
+  if wasEnabled then self:enable(); return end
   if self.cleanupPending then self:disable() end
   if self.enabled then
     local clean=self:syncTcp()
@@ -239,9 +259,26 @@ function M:configure(options)
     if not clean then error(self.error or 'TCP 清理尚未完成',0) end
   end
 end
+function M:officialObservationReady()
+  if self.options.safeObservation==false or #self.adapters==0 or not DTNEXT_MANAGER then return false end
+  local ok,localService,remote=pcall(function()
+    return DTNEXT_MANAGER:Get('local-service'), CS.System.Environment.GetEnvironmentVariable('DTNEXT_REMOTE_SERVER_ORIGIN_V1')
+  end)
+  return ok and type(localService)=='table' and localService.enabled==false and (remote==nil or remote=='')
+end
+function M:refreshSafePolicy(force)
+  local safe=self.options.safeObservation~=false
+  local ready=safe and self:officialObservationReady()
+  if force or ready~=self.safeProducerReady then
+    self:write('safe-policy',{enabled=safe,ready=ready,adapters=B.array(self.adapters)})
+    self.safeProducerReady=ready
+  end
+end
 function M:startStore()
-  return self:write('start',{captureBodies=self.options.captureBodies==true,fullHttpBodies=self.options.fullHttpBodies==true,capacity=self.options.capacity or 200,
-    captureTcp=self.options.captureTcp~=false,captureTcpPayloads=self.options.captureTcpPayloads==true,
+  local safe=self.options.safeObservation~=false
+  self:refreshSafePolicy(true)
+  return self:write('start',{captureBodies=not safe and self.options.captureBodies==true,fullHttpBodies=not safe and self.options.fullHttpBodies==true,capacity=self.options.capacity or 200,
+    captureTcp=self.options.captureTcp~=false,captureTcpPayloads=not safe and self.options.captureTcpPayloads==true,
     bodyLimitKb=self.options.bodyLimitKb or 16,adapters=B.array(self.adapters)})
 end
 function M:enable()
@@ -249,7 +286,10 @@ function M:enable()
   if self.enabled then return end
   if not dtnext.network then error('需要更新桥 DLL 后使用网络监控',0) end
   self.error=nil; self.storeError=nil; self.lost=0
-  local ok,err=pcall(function() self:install(); self:startStore(); self.enabled=true end)
+  local ok,err=pcall(function()
+    self:write('safe-policy',{enabled=self.options.safeObservation~=false,ready=false})
+    self:install(); self:startStore(); self.enabled=true
+  end)
   if not ok then
     local cleaned,cleanupError=pcall(self.disable,self)
     error(tostring(err)..(not cleaned and ('; '..tostring(cleanupError)) or ''),0)
@@ -257,6 +297,7 @@ function M:enable()
 end
 function M:disable()
   self.enabled=false
+  if dtnext.network and self.options.safeObservation~=false then pcall(self.write,self,'safe-policy',{enabled=true,ready=false}) end
   local failures={}
   if self.hgsdkTouched then
     local result,err=self:hgsdkCommand('stop')
@@ -283,9 +324,11 @@ function M:disable()
   end
   self.hooks={}; self.pending={}; self.order={}; self.httpAdapters={}; self.httpInstallErrors={}
   self.tcpActive=false; self.tcpTouched=false; self.tcpError=nil; self.storeError=nil; self:refreshAdapters()
+  if dtnext.network then self:write('safe-policy',{enabled=false,ready=false}) end
 end
 function M:update()
   if not self.enabled then return end
+  if self.options.safeObservation~=false then self:refreshSafePolicy(false) end
   local retained={}; local now=B.clock()
   for _,item in ipairs(self.order) do
     if self.pending[item.request]==item then

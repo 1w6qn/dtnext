@@ -162,12 +162,18 @@ impl Store {
         }
     }
     fn http_body_limit(&self) -> usize {
-        if self.full_http_bodies { FULL_HTTP_LIMIT } else { self.body_limit_kb * 1024 }
+        if self.full_http_bodies {
+            FULL_HTTP_LIMIT
+        } else {
+            self.body_limit_kb * 1024
+        }
     }
     fn trim(&mut self) {
         let mut bytes: usize = self.entries.iter().map(payload_bytes).sum();
         while self.entries.len() > self.capacity || bytes > MAX_RETAINED_PAYLOAD_BYTES {
-            let Some(entry) = self.entries.pop_front() else { break };
+            let Some(entry) = self.entries.pop_front() else {
+                break;
+            };
             bytes -= payload_bytes(&entry);
             self.dropped += 1;
         }
@@ -242,7 +248,11 @@ impl Store {
                     bail!("invalid HTTP method");
                 }
                 let at = p["atMs"].as_u64().unwrap_or(now);
-                let request = message(p, self.capture_bodies || self.full_http_bodies, self.http_body_limit());
+                let request = message(
+                    p,
+                    self.capture_bodies || self.full_http_bodies,
+                    self.http_body_limit(),
+                );
                 self.seq = self.seq.saturating_add(1);
                 let seq = self.seq;
                 self.entries.push_back(Entry {
@@ -353,8 +363,11 @@ impl Store {
                 });
                 let failed = error.is_some() || status.map_or(true, |s| s >= 400);
                 let at = p["atMs"].as_u64().unwrap_or(now);
-                self.entries[index].response =
-                    message(p, self.capture_bodies || self.full_http_bodies, self.http_body_limit());
+                self.entries[index].response = message(
+                    p,
+                    self.capture_bodies || self.full_http_bodies,
+                    self.http_body_limit(),
+                );
                 self.entries[index].status = status;
                 if p["timing"] == "observed-poll" {
                     self.entries[index].timing = "observed-poll".into();
@@ -389,17 +402,24 @@ impl Store {
                     .find(|e| e.seq == seq)
                     .context("observation was not retained")?;
                 if let Some(max) = p.get("previewBytes") {
-                    let max = max.as_u64().filter(|n| *n <= 65536)
-                        .context("previewBytes must be 0..65536")? as usize;
+                    let max = max
+                        .as_u64()
+                        .filter(|n| *n <= 65536)
+                        .context("previewBytes must be 0..65536")?
+                        as usize;
                     let mut out = summary(e);
                     for (key, msg) in [("request", &e.request), ("response", &e.response)] {
                         out[key]["headers"] = json!(msg.headers);
                         out[key]["bodyScope"] = json!(msg.body_scope);
                         out[key]["body"] = json!(msg.body.as_deref().map(|s| preview(s, max)));
-                        out[key]["bodyPreviewTruncated"] = json!(msg.body.as_ref().is_some_and(|s| s.len() > max));
+                        out[key]["bodyPreviewTruncated"] =
+                            json!(msg.body.as_ref().is_some_and(|s| s.len() > max));
                     }
                     if let Some(tcp) = &e.tcp {
-                        out["tcp"]["payloadHex"] = json!(tcp.payload_hex.as_deref().map(|s| preview(s, max - max % 2)));
+                        out["tcp"]["payloadHex"] = json!(tcp
+                            .payload_hex
+                            .as_deref()
+                            .map(|s| preview(s, max - max % 2)));
                     }
                     return Ok(out);
                 }
@@ -424,13 +444,18 @@ impl Store {
 }
 fn preview(value: &str, max: usize) -> &str {
     let mut end = value.len().min(max);
-    while !value.is_char_boundary(end) { end -= 1; }
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
     &value[..end]
 }
 fn payload_bytes(e: &Entry) -> usize {
     e.request.body.as_ref().map_or(0, String::len)
         + e.response.body.as_ref().map_or(0, String::len)
-        + e.tcp.as_ref().and_then(|t| t.payload_hex.as_ref()).map_or(0, String::len)
+        + e.tcp
+            .as_ref()
+            .and_then(|t| t.payload_hex.as_ref())
+            .map_or(0, String::len)
 }
 fn summary(e: &Entry) -> Value {
     let mut value = json!({
@@ -880,17 +905,33 @@ fn local_export_path(raw: &str) -> Result<PathBuf> {
     #[cfg(windows)]
     {
         use std::path::Prefix;
-        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))) {
+        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        {
             bail!("export path must be on a local drive");
         }
         for component in path.components() {
             if let Component::Normal(name) = component {
                 let name = name.to_string_lossy();
-                let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-                let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-                    || (["COM", "LPT"].iter().any(|prefix| stem.starts_with(prefix))
-                        && stem.get(3..).is_some_and(|suffix| matches!(suffix, "1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³")));
-                if reserved || name.ends_with([' ', '.']) || name.contains([':', '<', '>', '"', '|', '?', '*']) {
+                let stem = name
+                    .split('.')
+                    .next()
+                    .unwrap_or("")
+                    .trim_end()
+                    .to_ascii_uppercase();
+                let reserved = matches!(
+                    stem.as_str(),
+                    "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+                ) || (["COM", "LPT"].iter().any(|prefix| stem.starts_with(prefix))
+                    && stem.get(3..).is_some_and(|suffix| {
+                        matches!(
+                            suffix,
+                            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                        )
+                    }));
+                if reserved
+                    || name.ends_with([' ', '.'])
+                    || name.contains([':', '<', '>', '"', '|', '?', '*'])
+                {
                     bail!("export path contains an invalid Windows filename");
                 }
             }
@@ -902,25 +943,44 @@ fn local_export_path(raw: &str) -> Result<PathBuf> {
 fn configured_export_path(payload: &Value, format: &str) -> Result<(PathBuf, Option<PathBuf>)> {
     let parse = |key| match payload.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(value) => local_export_path(value.as_str().context("export path must be text")?).map(Some),
+        Some(value) => {
+            local_export_path(value.as_str().context("export path must be text")?).map(Some)
+        }
     };
     let directory_path = parse("directory")?;
     let file = parse("path")?;
     if let Some(file) = file {
-        if directory_path.is_some() { bail!("choose an export directory or file, not both"); }
-        if !file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(format)) {
+        if directory_path.is_some() {
+            bail!("choose an export directory or file, not both");
+        }
+        if !file
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(format))
+        {
             bail!("export file extension must match the selected format");
         }
-        let parent = file.parent().context("export file requires a parent directory")?.to_path_buf();
+        let parent = file
+            .parent()
+            .context("export file requires a parent directory")?
+            .to_path_buf();
         return Ok((parent, Some(file)));
     }
     Ok((directory_path.unwrap_or_else(directory), None))
 }
 
-fn write_export(target: &std::path::Path, directory: &std::path::Path, entries: &[Entry], format: &str) -> Result<()> {
+fn write_export(
+    target: &std::path::Path,
+    directory: &std::path::Path,
+    entries: &[Entry],
+    format: &str,
+) -> Result<()> {
     std::fs::create_dir_all(directory)?;
     // If open fails (notably AlreadyExists), never delete the existing file.
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
     let result = (|| -> Result<()> {
         let mut writer = BufWriter::new(file);
         serde_json::to_writer_pretty(&mut writer, &export_document(entries, format))?;
@@ -928,7 +988,9 @@ fn write_export(target: &std::path::Path, directory: &std::path::Path, entries: 
         writer.get_ref().sync_all()?;
         Ok(())
     })();
-    if result.is_err() { let _ = std::fs::remove_file(target); }
+    if result.is_err() {
+        let _ = std::fs::remove_file(target);
+    }
     result
 }
 
@@ -943,11 +1005,20 @@ fn export_to(shared: &Arc<Mutex<Store>>, format: &str, payload: &Value) -> Resul
     }
     s.expire(super::recording::now_ms());
     let snapshot: Vec<_> = s.entries.iter().cloned().collect();
-    let target = target.unwrap_or_else(|| directory.join(format!(
-        "network-{}-{}-{}.{}",
-        std::process::id(), super::recording::now_ms(), s.seq, format
-    )));
-    s.export = Export { busy: true, path: None, error: None };
+    let target = target.unwrap_or_else(|| {
+        directory.join(format!(
+            "network-{}-{}-{}.{}",
+            std::process::id(),
+            super::recording::now_ms(),
+            s.seq,
+            format
+        ))
+    });
+    s.export = Export {
+        busy: true,
+        path: None,
+        error: None,
+    };
     let state = shared.clone();
     let format = format.to_owned();
     let spawned = std::thread::Builder::new()
@@ -970,6 +1041,12 @@ fn export_to(shared: &Arc<Mutex<Store>>, format: &str, payload: &Value) -> Resul
 }
 /// Host API used by the Lua plugin, named pipe and command-line client.
 pub fn dispatch(action: &str, payload: Value) -> Result<Value> {
+    if action.starts_with("safe-") {
+        return super::safe_observation::dispatch(action, &payload);
+    }
+    if super::safe_observation::policy() && matches!(action, "request" | "response" | "tcp") {
+        return super::safe_observation::observe(action, &payload);
+    }
     let shared = STORE.get_or_init(|| Arc::new(Mutex::new(Store::default())));
     if action == "export" {
         return export_to(
@@ -979,7 +1056,11 @@ pub fn dispatch(action: &str, payload: Value) -> Result<Value> {
         );
     }
     if action == "validate-export-directory" {
-        let path = local_export_path(payload["directory"].as_str().context("directory is required")?)?;
+        let path = local_export_path(
+            payload["directory"]
+                .as_str()
+                .context("directory is required")?,
+        )?;
         return Ok(json!({"directory":path.display().to_string()}));
     }
     shared.lock().unwrap_or_else(|p| p.into_inner()).action(
