@@ -17,7 +17,7 @@ use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use protocol::{with_security, ApiError};
 use routes::route;
 use std::collections::HashMap;
@@ -75,8 +75,16 @@ async fn accept_loop<B: Backend + 'static>(
     listener: TcpListener,
     state: Arc<State<B>>,
 ) -> std::io::Result<()> {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = match listener.accept().await {
+            Err(err) if matches!(err.kind(), ConnectionAborted | ConnectionReset | Interrupted) => {
+                tokio::task::yield_now().await;
+                continue;
+            }
+            result => result?,
+        };
         let io = TokioIo::new(stream);
         let state = Arc::clone(&state);
         tokio::task::spawn_local(async move {
@@ -85,6 +93,8 @@ async fn accept_loop<B: Backend + 'static>(
                 async move { dispatch(req, state).await }
             });
             if let Err(err) = hyper::server::conn::http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(30))
                 .keep_alive(true)
                 .serve_connection(io, service)
                 .await

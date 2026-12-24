@@ -381,7 +381,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
     let mut tasks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
-            result = listener.accept() => {
+            result = crate::accept(&listener) => {
                 let (stream, peer) = result?;
                 let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else { continue };
                 let state = Arc::clone(&state);

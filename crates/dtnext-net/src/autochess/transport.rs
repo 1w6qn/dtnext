@@ -50,7 +50,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
-            accepted = listener.accept() => {
+            accepted = crate::accept(&listener) => {
                 let (stream, peer) = accepted?;
                 let Ok(permit) = permits.clone().try_acquire_owned() else { continue; };
                 let state = state.clone();

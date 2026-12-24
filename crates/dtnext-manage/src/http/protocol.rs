@@ -45,7 +45,11 @@ pub(super) async fn read_body(
     max: usize,
 ) -> Result<Bytes, ApiError> {
     check_declared_len(headers, max)?;
-    let collected = Limited::new(body, max).collect().await.map_err(|err| {
+    let read = Limited::new(body, max).collect();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(30), read)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::REQUEST_TIMEOUT, "ADMIN_BODY_TIMEOUT", "读取请求体超时"))?;
+    let collected = result.map_err(|err| {
         if err.is::<LengthLimitError>() {
             ApiError::too_large(format!("请求体超过上限 {} 字节", max))
         } else {

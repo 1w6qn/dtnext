@@ -406,7 +406,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
     tokio::pin!(ticks);
     loop {
         tokio::select! {
-            accepted = listener.accept() => {
+            accepted = crate::accept(&listener) => {
                 let (socket, peer) = accepted?;
                 let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else {continue};
                 let state = Arc::clone(&state);
