@@ -148,6 +148,15 @@ fn start_instance(
         .iter()
         .find(|r| r.id == release_id)
         .context("资源版本不在当前资源库中")?;
+    ensure!(
+        release.superseded_by.is_none(),
+        "当前资源发布已有同源原生类型修正版，不能继续启动旧版"
+    );
+    // Do not stop a functioning service until the explicitly chosen replacement
+    // has passed the normal release verification.
+    if replace.is_some() || release.native_schema_rebuilt {
+        crate::library::verify_for_start(&library.root, release_id)?;
+    }
     if provisional_import {
         ensure!(
             slot.template == "normal" && id.starts_with("slot-") && replace.is_none(),
@@ -597,19 +606,27 @@ impl Service {
         }
     }
 
-    pub fn restart(&self, repo: &Path, library: &Library) -> Result<Service> {
+    pub fn restart(&self, repo: &Path, library: &Library, target: &str) -> Result<Service> {
+        let current = library
+            .effective_release(&self.release)
+            .context("运行中的资源不在当前库中")?;
+        ensure!(
+            target == current.id
+                || (Some(&self.slot) == library.selected_slot.as_ref()
+                    && Some(target) == library.selected_release.as_deref()),
+            "资源或存档选择已经变化，请刷新后重新确认"
+        );
         start_instance(
             repo,
             library,
             &self.slot,
-            &self.release,
+            target,
             self.game,
             self.manage,
             Some(self),
             false,
         )
     }
-
     pub fn launch(&self, repo: &Path, library: &Library, game_dir: &str) -> Result<()> {
         let release = library
             .releases

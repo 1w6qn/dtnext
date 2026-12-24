@@ -15,7 +15,7 @@ pub(super) enum Dialog {
     PluginSummary,
     ClientInfo,
     Bridge(bool),
-    Stop(Service, bool),
+    Stop(Service, bool, Option<String>),
     Update(String, Value),
 }
 
@@ -350,10 +350,10 @@ impl Desktop {
                     c,
                 );
             }
-            Some(Dialog::Stop(s, restart)) => {
+            Some(Dialog::Stop(s, restart, target)) => {
                 let s = s.clone();
                 let restart = *restart;
-                let lib = self.library.clone();
+                let target = target.clone();
                 self.dialog = None;
                 self.run(
                     if restart {
@@ -363,14 +363,27 @@ impl Desktop {
                     },
                     move |repo| {
                         if restart {
-                            s.restart(repo, &lib).map(Some)
+                            let lib = library::load(repo)?;
+                            let target = target.as_deref().unwrap_or(&s.release);
+                            let effective = lib
+                                .effective_release(target)
+                                .context("确认的资源已经不可用，请刷新")?;
+                            ensure!(
+                                target == effective.id,
+                                "这份发布已有同源修正版，请刷新后确认应用"
+                            );
+                            let restarted = s.restart(repo, &lib, target)?;
+                            Ok((Some(restarted), Some(lib)))
                         } else {
                             s.stop()?;
-                            Ok(None)
+                            Ok((None, None))
                         }
                     },
-                    |a, s, _, c| {
-                        a.switch_service(s);
+                    |a, (service, lib), _, c| {
+                        if let Some(lib) = lib {
+                            a.library = lib;
+                        }
+                        a.switch_service(service);
                         a.refresh_service(c);
                     },
                     w,
@@ -745,16 +758,30 @@ impl Desktop {
                 submit = Some(if *update { "更新" } else { "安装" });
                 "客户端桥"
             }
-            Dialog::Stop(s, restart) => {
+            Dialog::Stop(s, restart, target) => {
                 body = body.child(format!(
                     "将断开本地服务 127.0.0.1:{} 的连接并保存进度。",
                     s.game
                 ));
-                submit = Some(if *restart {
-                    "重启服务"
+                if *restart {
+                    let target = target.as_deref().unwrap_or(&s.release);
+                    if target != s.release {
+                        body = body.child(format!(
+                            "资源发布 {} → {}；同一存档重启。",
+                            &s.release[..s.release.len().min(8)],
+                            &target[..target.len().min(8)]
+                        ));
+                        submit = Some("应用资源并重启");
+                    } else {
+                        body = body.child(format!(
+                            "保持运行版本 {}，不会自动切换其他已选资源。",
+                            &s.release[..s.release.len().min(8)]
+                        ));
+                        submit = Some("重启服务");
+                    }
                 } else {
-                    "停止服务"
-                });
+                    submit = Some("停止服务");
+                }
                 "确认操作"
             }
             Dialog::Update(_, info) => {

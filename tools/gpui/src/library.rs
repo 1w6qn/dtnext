@@ -81,16 +81,44 @@ mod resources {
         library
             .releases
             .sort_by(|a, b| b.version.cmp(&a.version).then(a.id.cmp(&b.id)));
-        let find = |id: &str| library.releases.iter().find(|r| r.id == id);
-        // 手动固定的发布缺失时保留未选状态，避免切换到不同版本。
-        let selected = match prefs.and_then(|p| p.selected.as_deref()) {
-            Some(id) => find(id),
-            None => resources::current_id_if_present(&library.root)?
-                .as_deref()
-                .and_then(find)
-                .or_else(|| library.releases.first()),
+        let supersessions: Vec<_> = library
+            .releases
+            .iter()
+            .map(|release| {
+                if release.native_schema_rebuilt || release.original_inputs.is_none() {
+                    return None;
+                }
+                let mut candidates = library.releases.iter().filter(|candidate| {
+                    candidate.native_schema_rebuilt && release.same_original(candidate)
+                });
+                let candidate = candidates.next()?;
+                candidates.next().is_none().then(|| candidate.id.clone())
+            })
+            .collect();
+        for (release, replacement) in library.releases.iter_mut().zip(supersessions) {
+            release.superseded_by = replacement;
+        }
+        let authored = if let Some(id) = prefs.and_then(|p| p.selected.clone()) {
+            Some(id)
+        } else {
+            resources::current_id_if_present(&library.root)?
         };
-        library.selected_release = selected.map(|r| r.id.clone());
+        // An absent pinned release is not an invitation to launch a different payload.
+        library.selected_release = if let Some(id) = authored {
+            library
+                .effective_release(&id)
+                .map(|release| release.id.clone())
+        } else {
+            let version = library.releases.first().map(|r| r.version.as_str());
+            let mut newest = library
+                .releases
+                .iter()
+                .filter(|r| Some(r.version.as_str()) == version && r.superseded_by.is_none());
+            newest
+                .next()
+                .filter(|_| newest.next().is_none())
+                .map(|r| r.id.clone())
+        };
         Ok(())
     }
 
@@ -116,10 +144,10 @@ mod resources {
         let pkg: dtnext_data::manifest::PackageManifest =
             serde_json::from_slice(&backend::read_limit(&descriptor, 2 * 1024 * 1024)?)?;
         ensure!(pkg.content_hash == hash, "内容包指纹不符");
-        for table in pkg.tables {
-            let expected = table.payload_sha256.context("表缺少摘要")?;
+        for table in &pkg.tables {
+            let expected = table.payload_sha256.as_ref().context("表缺少摘要")?;
             ensure!(
-                manifest.files.get(&format!("{package}/{}", table.file)) == Some(&expected),
+                manifest.files.get(&format!("{package}/{}", table.file)) == Some(expected),
                 "表摘要与发布不符"
             );
         }
@@ -135,16 +163,60 @@ mod resources {
                         .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
             })
             .context("客户端版本无效")?;
+        // The existing importer records its actual native-rule schema reconstruction
+        // separately; compare the same original Excel inputs, not class-count heuristics.
+        let package_manifest_path = format!("{package}/manifest.json");
+        let schema_path = format!("{package}/{}", pkg.schema_file());
+        let input_path = dir.join("excel-input.json");
+        let original_inputs = if manifest.files.contains_key("excel-input.json")
+            && input_path.canonicalize().ok().as_ref() == Some(&input_path)
+        {
+            Some(backend::read_json(&input_path, 4 * 1024 * 1024)?)
+        } else {
+            None
+        };
+        let mut original_inputs = original_inputs;
+        let native_schema_rebuilt = original_inputs
+            .as_mut()
+            .and_then(|input| input.as_object_mut())
+            .and_then(|input| input.remove("native_rules_schema"))
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .is_some_and(|marker| manifest.files.get(&schema_path) == Some(&marker));
+        let payload_files = manifest
+            .files
+            .iter()
+            .filter(|(name, _)| {
+                name.as_str() != "excel-input.json"
+                    && name.as_str() != package_manifest_path.as_str()
+                    && name.as_str() != schema_path.as_str()
+            })
+            .map(|(name, digest)| (name.clone(), digest.clone()))
+            .collect();
         Ok(Release {
             id: id.into(),
             version,
             client,
             package: hash.into(),
+            native_schema_rebuilt,
+            original_inputs,
+            payload_files,
+            producer: (pkg.tool, pkg.version),
+            superseded_by: None,
         })
     }
 
     pub fn select_release(repo: &Path, id: &str) -> Result<()> {
         resources::validate_release_id(id)?;
+        let library = super::load(repo)?;
+        let release = library
+            .releases
+            .iter()
+            .find(|r| r.id == id)
+            .context("资源不在本地库中")?;
+        ensure!(
+            release.superseded_by.is_none(),
+            "该发布已有经过原生类型重建的同源修正版，请选择修正版"
+        );
         REGISTRY.update(repo, |registry: &mut Registry| {
             let root = registry.root(repo)?;
             describe(&root.join("releases").join(id), id)?;
@@ -186,6 +258,10 @@ mod resources {
         verify_dir(&root.join("releases").join(id), id)
     }
 
+    pub fn verify_for_start(root: &Path, id: &str) -> Result<()> {
+        resources::validate_release_id(id)?;
+        verify_dir(&root.join("releases").join(id), id)
+    }
     fn prepare_root(repo: &Path) -> Result<PathBuf> {
         let root = REGISTRY.read::<Registry>(repo)?.root(repo)?;
         if root == repo.join("data/resources") && !root.try_exists()? {
@@ -354,7 +430,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::backend;
-pub(crate) use resources::{acquire, import, select_release, verify};
+pub(crate) use resources::{acquire, import, select_release, verify, verify_for_start};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Slot {
@@ -377,8 +453,24 @@ pub(crate) struct Release {
     pub version: String,
     pub client: String,
     pub package: String,
+    pub native_schema_rebuilt: bool,
+    pub superseded_by: Option<String>,
+    original_inputs: Option<serde_json::Value>,
+    payload_files: BTreeMap<String, String>,
+    producer: (Option<String>, Option<String>),
 }
 
+impl Release {
+    fn same_original(&self, other: &Self) -> bool {
+        self.client == other.client
+            && self.version == other.version
+            && self.package == other.package
+            && self.producer == other.producer
+            && self.original_inputs.is_some()
+            && self.original_inputs == other.original_inputs
+            && self.payload_files == other.payload_files
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Library {
     pub slots: Vec<Slot>,
@@ -389,6 +481,15 @@ pub(crate) struct Library {
     pub schemas: Option<PathBuf>,
 }
 
+impl Library {
+    pub fn effective_release(&self, id: &str) -> Option<&Release> {
+        let release = self.releases.iter().find(|r| r.id == id)?;
+        match release.superseded_by.as_deref() {
+            Some(replacement) => self.releases.iter().find(|r| r.id == replacement),
+            None => Some(release),
+        }
+    }
+}
 pub fn load(repo: &Path) -> Result<Library> {
     let saves: Saves = SAVES.read(repo)?;
     saves.validate()?;

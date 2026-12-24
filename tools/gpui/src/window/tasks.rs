@@ -323,35 +323,19 @@ impl Desktop {
             self.go(Page::Client, cx);
             return self.notice("请先选择游戏安装目录", true, cx);
         }
-        if !official {
-            if self.library.selected_slot.is_none() {
-                self.go(Page::Saves, cx);
-                return self.slot_dialog(None, w, cx);
-            }
-            if self.library.selected_release.is_none() {
-                self.go(Page::Resources, cx);
-                return self.notice("请先获取资源包或选择已有版本", true, cx);
-            }
-            if launch
-                && self.library.releases.iter().any(|r| {
-                    Some(&r.id) == self.library.selected_release.as_ref()
-                        && self.client["version"] != r.client
-                })
-            {
-                self.go(Page::Resources, cx);
-                return self.notice("请选择与当前客户端版本匹配的资源", true, cx);
-            }
-            if launch
-                && (self.client["bridgeStatus"] != "registered"
-                    || self.client["bridgeVersionMismatch"] == true)
-            {
-                self.go(Page::Client, cx);
-                return self.notice("请先安装或更新匹配的客户端桥", true, cx);
-            }
+        if !official
+            && launch
+            && (self.client["bridgeStatus"] != "registered"
+                || self.client["bridgeVersionMismatch"] == true)
+        {
+            self.go(Page::Client, cx);
+            return self.notice("请先安装或更新匹配的客户端桥", true, cx);
         }
         let dir = self.game_path().to_owned();
-        let lib = self.library.clone();
-        let service = self.service.clone();
+        let visible_release = self.library.selected_release.clone();
+        let visible_slot = self.library.selected_slot.clone();
+        let client_version = self.client["version"].as_str().map(str::to_owned);
+        let previous_service = self.service.as_ref().map(|service| service.pid);
         self.run(
             if launch {
                 "正在启动游戏…"
@@ -367,25 +351,40 @@ impl Desktop {
                     )?;
                     return Ok(None);
                 }
+                // The root registry is authoritative even if another tool changed
+                // its selection while this desktop window remained open.
+                let lib=library::load(repo)?;
+                let slot=lib.selected_slot.as_ref().context("请先选择存档")?;
+                let selected=lib.selected_release.as_deref().context("请选择可用资源（同版本多份未确认时不会任意选取）")?;
+                ensure!(visible_slot.as_ref().is_none_or(|old|old==slot),"存档选择已变化，请刷新后再启动");
+                ensure!(visible_release.as_deref().is_none_or(|old|lib.effective_release(old).is_some_and(|release|release.id==selected)),
+                    "资源选择已变化，请刷新后再启动");
+                let release=lib.effective_release(selected).context("已选资源已失效")?;
+                if launch {
+                    ensure!(client_version.as_deref()==Some(release.client.as_str()),"请选择与当前客户端版本匹配的资源");
+                }
+                let instances=service::discover(repo)?;
+                let service=instances.iter().find(|s|Some(s.pid)==previous_service)
+                    .or_else(||instances.iter().find(|s|s.slot==*slot || s.game==8080 || s.manage==8081))
+                    .cloned();
                 let instance = if let Some(s) = service {
                     ensure!(
-                        Some(&s.slot) == lib.selected_slot.as_ref()
-                            && Some(&s.release) == lib.selected_release.as_ref(),
-                        "运行中的服务使用其他存档或资源，请先停止该服务，或切换到匹配的配置"
+                        s.slot == *slot && s.release == selected,
+                        "运行中的服务使用其他存档或资源，请使用服务页「应用所选资源并重启」或停止原实例"
                     );
                     s
                 } else {
                     service::start(repo, &lib, 8080, 8081)?
-                };
-                let result = if launch {
+                };                let result = if launch {
                     instance.launch(repo, &lib, &dir)
                 } else {
                     Ok(())
                 };
-                Ok(Some((instance, result)))
+                Ok(Some((instance, result, lib)))
             },
             move |app, instance, w, cx| {
-                if let Some((instance, result)) = instance {
+                if let Some((instance, result, lib)) = instance {
+                    app.library=lib;
                     app.switch_service(Some(instance));
                     app.refresh_service(cx);
                     if let Err(e) = result {

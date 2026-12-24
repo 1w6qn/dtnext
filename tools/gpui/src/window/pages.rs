@@ -353,13 +353,31 @@ impl Desktop {
                         .flex_1()
                         .gap(px(5.))
                         .child(bold(r.version.clone(), 21., p.text).truncate())
-                        .child(label(format!("客户端  {}", r.client), 16., p.muted)),
+                        .child(label(
+                            format!("客户端 {} · 发布 {}", r.client, &r.id[..r.id.len().min(8)]),
+                            16.,
+                            p.muted,
+                        )),
                 );
             let id = r.id.clone();
-            if mismatch {
+            if let Some(replacement) = r.superseded_by.as_deref() {
+                item = item.child(label(
+                    format!("同源修正版 {}", &replacement[..replacement.len().min(8)]),
+                    15.,
+                    p.warning,
+                ));
+            } else if mismatch {
                 item = item.child(label("客户端版本不符", 15., p.warning));
             } else if selected {
-                item = item.child(ghost("check", "使用中", p.good));
+                item = item.child(ghost(
+                    "check",
+                    if r.native_schema_rebuilt {
+                        "已选修正版"
+                    } else {
+                        "已选择"
+                    },
+                    p.good,
+                ));
             } else {
                 item = item.child(click(
                     ("select-version", i),
@@ -865,7 +883,37 @@ impl Desktop {
                             .border_1()
                             .border_color(white().opacity(0.45)),
                         cx,
-                        move |a, _, _| a.dialog = Some(Dialog::Stop(service.clone(), restart)),
+                        move |a, _, _| {
+                            let target = restart
+                                .then(|| {
+                                    a.library
+                                        .effective_release(&service.release)
+                                        .map(|r| r.id.clone())
+                                })
+                                .flatten();
+                            a.dialog = Some(Dialog::Stop(service.clone(), restart, target));
+                        },
+                    ));
+                }
+                if let Some(target) = self.library.selected_release.as_ref().filter(|id| {
+                    id.as_str() != s.release.as_str()
+                        && Some(&s.slot) == self.library.selected_slot.as_ref()
+                }) {
+                    let target = target.clone();
+                    let service = s.clone();
+                    actions = actions.child(click(
+                        "apply-selected-release",
+                        button(
+                            "refresh",
+                            "应用所选资源并重启",
+                            rgb(0x151125).into(),
+                            white(),
+                        ),
+                        cx,
+                        move |a, _, _| {
+                            a.dialog =
+                                Some(Dialog::Stop(service.clone(), true, Some(target.clone())))
+                        },
                     ));
                 }
             } else {
